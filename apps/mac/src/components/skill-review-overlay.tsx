@@ -1,5 +1,11 @@
 import { productAction, useProductView } from "./desktop-usage.js";
-import { EyeIcon, MessageSquareIcon, PencilIcon, XIcon } from "lucide-react";
+import {
+  EyeIcon,
+  FolderIcon,
+  MessageSquareIcon,
+  PencilIcon,
+  XIcon,
+} from "lucide-react";
 import { type IconGlyph } from "./icons.js";
 import React, {
   useCallback,
@@ -25,6 +31,7 @@ import { Icon } from "./icon.js";
 import { IconButton } from "./icon-button.js";
 import { LoadingRegion } from "./loading-region.js";
 import { FileDiffCard } from "./file-diff.js";
+import { homeRelativePath, sourcePath } from "./project-sources.js";
 import { ReaderState } from "./skill-state.js";
 import {
   changedFiles,
@@ -121,6 +128,9 @@ export function SkillReviewOverlay({
         ? "Review skill removal"
         : "Review local update";
   const binding = skillBinding(state, resource);
+  // The copies on this Mac that an incoming review installs over.
+  const copies = mode === "incoming" ? (binding?.paths ?? []) : [];
+  const folder = sourcePath(project, resource.sourceId);
   const outgoingDraft =
     mode === "outgoing" ? skillDraft(state, resource) : undefined;
   const signature = JSON.stringify([
@@ -539,6 +549,28 @@ export function SkillReviewOverlay({
       </header>
       <div className="review-scroll">
         <div className="review-body" ref={bodyRef} onScroll={measure}>
+          {copies.length > 0 && (
+            <section className="review-copies" aria-label="Affected copies">
+              <p className="review-note">
+                {binding?.skillReviewFingerprint
+                  ? "Copies don’t match"
+                  : "Affected copies"}
+                {` · ${copies.length} ${copies.length === 1 ? "copy" : "copies"}`}
+              </p>
+              <ul>
+                {copies.map((path) => (
+                  <li key={path}>
+                    <Icon icon={FolderIcon} size="sm" />
+                    <span title={path}>
+                      {folder && path.startsWith(`${folder}/`)
+                        ? path.slice(folder.length + 1)
+                        : homeRelativePath(path)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {phase.status === "error" ? (
             <ReaderState
               size="overlay"
