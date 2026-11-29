@@ -11,10 +11,14 @@ async function loadFixture(
 
 async function openReview(page: Page) {
   await page.locator(".workspace-header .sync-status").click();
-  await page
-    .getByRole("region", { name: "Changes that need review" })
-    .getByRole("group", { name: "Release checklist in Product", exact: true })
-    .getByRole("button", { name: "Review upload", exact: true })
+  const row = page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .getByRole("list", { name: "Product" })
+    .getByRole("listitem")
+    .filter({ hasText: "Release checklist" });
+  await expect(row).toContainText("Shared version changed since you queued it");
+  await row
+    .getByRole("button", { name: "Review Release checklist", exact: true })
     .click();
   return page.getByRole("dialog", {
     name: "Review queued upload",

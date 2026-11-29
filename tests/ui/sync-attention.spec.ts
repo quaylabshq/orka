@@ -2,6 +2,9 @@ import { test, expect, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
 
+const chip = (page: Page) => page.locator(".workspace-header .sync-status");
+const panel = (page: Page) =>
+  page.getByRole("dialog", { name: "Sync status and notifications" });
 const reviews = (page: Page) =>
   page.getByRole("region", { name: "Reviews", exact: true });
 const viewButton = (page: Page, name: "Open" | "History") =>
@@ -9,68 +12,89 @@ const viewButton = (page: Page, name: "Open" | "History") =>
     .getByRole("group", { name: "Reviews view", exact: true })
     .getByRole("button", { name, exact: true });
 
+async function openPanel(page: Page) {
+  await chip(page).click();
+  await expect(panel(page)).toBeVisible();
+  return panel(page);
+}
+
+/** A pending request from a teammate on a resource with no other issue. */
+async function addTeamRequest(page: Page) {
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    const [pending] = fixture.state.reviewRequests!;
+    fixture.state = {
+      ...fixture.state,
+      reviewRequests: [
+        ...fixture.state.reviewRequests!,
+        {
+          ...pending,
+          id: "team",
+          title: "Team notes",
+          author: "teammate",
+          resourceId: "notes",
+        },
+      ],
+    };
+  });
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 5 items");
+}
+
 test.beforeEach(async ({ page }) => {
   await syncAttentionFixture(page);
   await page.goto("/");
 });
 
-test("modal counts unique project resources and preserves completed activity in history", async ({
+test("Needs you covers every project with one row per resource and one action each", async ({
   page,
 }) => {
-  const status = page.locator(".workspace-header .sync-status");
-  await expect(status).toHaveAttribute(
-    "aria-label",
-    "Needs attention, 3 notifications",
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
+  await expect(chip(page)).toHaveText("Needs you4");
+  const dialog = await openPanel(page);
+  const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
+  await expect(needsYou).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator(".sync-needs-project")).toHaveText([
+    "Product",
+    "Docs",
+  ]);
+  const product = dialog.getByRole("list", { name: "Product" });
+  await expect(product.locator(".sync-needs-copy strong")).toHaveText([
+    "Writing guide",
+    "Implementation session",
+    "Release checklist",
+  ]);
+  await expect(product.getByRole("listitem").nth(0)).toContainText(
+    "Local copies need review",
   );
-  await status.click();
-  const modal = page.getByRole("dialog", {
-    name: "Sync status and notifications",
-  });
-  await expect(
-    modal.getByRole("group", { name: "Writing guide", exact: true }),
-  ).toHaveCount(1);
-  await expect(
-    modal.getByText(
-      "Local skill edits preserved; resolve them before applying the shared update",
-      { exact: true },
-    ),
-  ).toHaveCount(1);
-  await expect(
-    modal.getByRole("group", { name: "Writing guide", exact: true }),
-  ).toContainText("Skill installation recovery pending");
-  await expect(
-    modal.getByRole("group", { name: "Writing guide", exact: true }),
-  ).toContainText("Publication needs a fresh review");
-  await expect(
-    modal
-      .getByRole("group", { name: "Writing guide", exact: true })
-      .getByRole("button", { name: "Review local copies" }),
-  ).toBeVisible();
-  await expect(
-    modal.getByRole("group", { name: "Release checklist", exact: true }),
-  ).toContainText("409: Resource changed");
-  await expect(
-    modal.getByRole("button", { name: "Retry uploads" }),
-  ).toHaveCount(0);
-  await expect(
-    modal.getByRole("button", { name: "Review conflict" }),
-  ).toBeVisible();
-  await expect(modal).not.toContainText("Docs access changed");
-  await expect(
-    modal.getByText("Project setup notes", { exact: true }),
-  ).not.toBeVisible();
-  await modal.locator("summary").filter({ hasText: "History (" }).click();
-  await expect(
-    modal.getByRole("listitem").filter({ hasText: "Project setup notes" }),
-  ).toContainText("approved");
-  await expect(
-    modal.getByRole("listitem").filter({ hasText: "Earlier writing guide" }),
-  ).toContainText("superseded");
-  await expect(modal.getByRole("button", { name: "View copy" })).toBeVisible();
-  await expect(status).toHaveAttribute(
-    "aria-label",
-    "Needs attention, 3 notifications",
+  await expect(product.getByRole("listitem").nth(1)).toContainText(
+    "Edited here and in the team copy",
   );
+  await expect(product.getByRole("listitem").nth(2)).toContainText(
+    "Rejected by server · 409: Resource changed",
+  );
+  const docs = dialog.getByRole("list", { name: "Docs" });
+  await expect(docs.getByRole("listitem")).toHaveCount(1);
+  await expect(docs).toContainText(
+    "Rejected by server · 403: Docs access changed",
+  );
+  await expect(
+    dialog
+      .locator(".sync-needs-row")
+      .evaluateAll((rows) =>
+        rows.map((row) => row.querySelectorAll("button").length),
+      ),
+  ).resolves.toEqual([1, 1, 1, 1]);
+  await expect(
+    dialog.getByRole("button", { name: "Resolve Implementation session" }),
+  ).toBeVisible();
+  await expect(dialog.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  await expect(dialog).not.toContainText("History");
+  await expect(dialog).not.toContainText("All projects");
+  await dialog.getByRole("tab", { name: /Up next/ }).click();
+  const waiting = dialog.locator(".sync-next-row");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Proposed team guide");
+  await expect(waiting.locator(".sync-pill")).toHaveText("Waiting on team");
   const accessibility = await new AxeBuilder({ page })
     .include(".sync-menu")
     .analyze();
@@ -78,42 +102,39 @@ test("modal counts unique project resources and preserves completed activity in 
   await page.keyboard.press("Escape");
   await page.getByRole("combobox", { name: /Select project/ }).click();
   await page.getByRole("option", { name: "Docs", exact: true }).click();
-  await expect(status).toHaveAttribute(
-    "aria-label",
-    "Needs attention, 2 notifications",
-  );
-  await status.click();
-  await expect(modal).toContainText("Docs access changed");
-  await expect(
-    modal.getByRole("group", { name: "Writing guide in Product", exact: true }),
-  ).toBeVisible();
-  await expect(modal).not.toContainText("Release checklist");
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
 
-// History lists decided requests only. The read-only preview of a saved local
-// change that this test also covered was removed with the Reviews tab.
-test("request history opens decided requests read-only and exposes no decision controls", async ({
+test("Resolve opens the session that was edited in two places", async ({
+  page,
+}) => {
+  const dialog = await openPanel(page);
+  await dialog
+    .getByRole("button", { name: "Resolve Implementation session" })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByText("Two session versions need a choice."),
+  ).toBeVisible();
+});
+
+test("a request row opens Requests, and decided requests stay read-only in History", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  await page.locator(".workspace-header .sync-status").click();
-  const modal = page.getByRole("dialog", {
-    name: "Sync status and notifications",
-  });
-  await modal
-    .locator("summary")
-    .filter({ hasText: "History (" })
-    .press("Enter");
-  const openHistory = modal.getByRole("button", {
-    name: "Open request history",
-  });
-  await expect(openHistory).toHaveCSS("border-top-width", "1px");
-  await expect(openHistory).toHaveCSS("height", "32px");
-  await openHistory.press("Enter");
-  await expect(viewButton(page, "History")).toHaveAttribute(
+  await addTeamRequest(page);
+  const dialog = await openPanel(page);
+  const row = dialog
+    .locator(".sync-needs-row")
+    .filter({ hasText: "Team notes" });
+  await expect(row).toContainText("requested your review");
+  await row.getByRole("button", { name: "Review Team notes" }).press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(viewButton(page, "Open")).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  await viewButton(page, "History").click();
   const history = reviews(page).getByRole("region", {
     name: "Requests",
     exact: true,
@@ -133,7 +154,6 @@ test("request history opens decided requests read-only and exposes no decision c
   await expect(
     request.getByRole("heading", { name: "Project setup notes", exact: true }),
   ).toBeVisible();
-  // The status sits in the details panel, or on the details line when narrow.
   await expect(request).toContainText("Approved");
   await expect(
     request.getByRole("button", { name: "Approve", exact: true }),
@@ -153,37 +173,15 @@ test("request history opens decided requests read-only and exposes no decision c
   expect(mutations).toEqual([]);
 });
 
-// Opening History from the sync menu also moves the keyboard there.
-test("opening request history moves focus to the History view", async ({
+test("a row that leaves the panel respects a Settings draft", async ({
   page,
 }) => {
-  await page.locator(".workspace-header .sync-status").click();
-  const modal = page.getByRole("dialog", {
-    name: "Sync status and notifications",
-  });
-  await modal
-    .locator("summary")
-    .filter({ hasText: "History (" })
-    .press("Enter");
-  await modal
-    .getByRole("button", { name: "Open request history", exact: true })
-    .press("Enter");
-  await expect(viewButton(page, "History")).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await expect(viewButton(page, "History")).toBeFocused();
-});
-
-test("history navigation respects a Settings draft and does not replay after opening Settings again", async ({
-  page,
-}) => {
+  await addTeamRequest(page);
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   const openSettings = page.getByRole("button", {
     name: "Settings",
     exact: true,
   });
-  const sync = page.locator(".workspace-header .sync-status");
   await openSettings.click();
   await settings
     .getByRole("button", { name: "Sync & startup", exact: true })
@@ -191,36 +189,55 @@ test("history navigation respects a Settings draft and does not replay after ope
   const interval = settings.getByRole("button", { name: "5 min", exact: true });
   await interval.click();
 
-  const openHistory = async () => {
-    await sync.press("Enter");
-    const popover = page.getByRole("dialog", {
-      name: "Sync status and notifications",
-    });
-    await popover
-      .locator("summary")
-      .filter({ hasText: "History (" })
-      .press("Enter");
-    await popover
-      .getByRole("button", { name: "Open request history", exact: true })
+  const openRequests = async () => {
+    await chip(page).press("Enter");
+    await panel(page)
+      .getByRole("button", { name: "Review Team notes" })
       .press("Enter");
   };
   const guard = page.getByRole("dialog", { name: "Save your changes?" });
-  await openHistory();
+  await openRequests();
   await guard.getByRole("button", { name: "Stay", exact: true }).press("Enter");
   await expect(interval).toHaveAttribute("aria-pressed", "true");
-  await expect(sync).toBeFocused();
+  await expect(chip(page)).toBeFocused();
 
-  await openHistory();
+  await openRequests();
   await guard
     .getByRole("button", { name: "Discard", exact: true })
     .press("Enter");
-  const history = viewButton(page, "History");
-  await expect(history).toHaveAttribute("aria-pressed", "true");
-  await viewButton(page, "Open").press("Enter");
-  await expect(history).toHaveAttribute("aria-pressed", "false");
-
+  await expect(viewButton(page, "Open")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await openSettings.click();
   await page.keyboard.press("Escape");
   await expect(reviews(page)).toBeVisible();
-  await expect(history).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a failed action raises an error toast and a row you can dismiss", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    window.attentionFixture.fail = { sync_now: "Cloud refused the request" };
+  });
+  const dialog = await openPanel(page);
+  await dialog.getByRole("button", { name: "Sync now", exact: true }).click();
+  const toast = page
+    .getByRole("alert")
+    .filter({ hasText: "Couldn’t request sync" });
+  await expect(toast).toBeVisible();
+  await expect(page.getByText("Sync requested")).toHaveCount(0);
+  const row = dialog
+    .locator(".sync-needs-row")
+    .filter({ hasText: "Couldn’t request sync" });
+  await expect(row).toContainText("Cloud refused the request");
+  await expect(dialog.locator(".sync-needs-row").first()).toHaveText(
+    /^Couldn’t request sync/,
+  );
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 5 items");
+  await row
+    .getByRole("button", { name: "Dismiss Couldn’t request sync" })
+    .click();
+  await expect(row).toHaveCount(0);
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });

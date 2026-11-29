@@ -1,0 +1,826 @@
+import type { Project, Snapshot, SyncQueueEntry } from "../types.js";
+import { projectLabel } from "./project-navigation.js";
+import { homeRelativePath } from "./project-sources.js";
+import {
+  isSkillConflictMessage,
+  projectAttention,
+  type AttentionItem,
+} from "./sync-attention.js";
+import {
+  isFolderError,
+  isTerminalUploadError,
+  localOnlyReason,
+} from "./sync-issues.js";
+import {
+  lastSyncLabel,
+  queueStateLabel,
+  retryIn,
+  retryTime,
+} from "./sync-queue.js";
+
+/** What sync is doing right now. The first matching state in `resolveNow` wins. */
+export type NowState =
+  | { kind: "signedOut" }
+  | { kind: "syncOff" }
+  | { kind: "accountError"; error: string; nextTry: number | null }
+  | { kind: "offline" }
+  | { kind: "stopping"; item: string | null }
+  | {
+      kind: "transfer";
+      direction: "upload" | "download" | null;
+      label: string;
+      completed: number;
+      total: number;
+      item: string | null;
+      stop: string | null;
+    }
+  | { kind: "checking"; label: string; detail: string; stop: string | null }
+  | { kind: "waiting"; retryAt: number }
+  | { kind: "pending"; count: number }
+  | { kind: "connecting" }
+  | { kind: "neverSynced" }
+  | { kind: "upToDate"; lastSync: string; projects: number };
+
+export type SyncPanelAction =
+  | { kind: "syncNow" }
+  | { kind: "cancel"; projectId: string }
+  | { kind: "turnOn" }
+  | { kind: "signIn" }
+  | { kind: "retryUploads"; projectId: string }
+  | { kind: "resumeSetup" }
+  | { kind: "reconnect"; projectId: string; sourceId?: string; path?: string }
+  | { kind: "open"; projectId: string; resourceId: string }
+  | { kind: "review"; projectId: string; item: AttentionItem }
+  | { kind: "reviewUpload"; uploadId: string }
+  | { kind: "requests"; projectId: string }
+  | { kind: "dismissError" }
+  | { kind: "refresh" };
+
+const navigations = new Set<SyncPanelAction["kind"]>([
+  "signIn",
+  "resumeSetup",
+  "open",
+  "review",
+  "reviewUpload",
+  "requests",
+]);
+/** Actions that open another screen close the panel; the rest confirm in place. */
+export const leavesPanel = (action: SyncPanelAction) =>
+  navigations.has(action.kind);
+
+export type PanelIcon =
+  | "upload"
+  | "download"
+  | "sync"
+  | "pending"
+  | "ring"
+  | "check"
+  | "clock"
+  | "wifiOff"
+  | "info"
+  | "cloudOff";
+
+export interface NowView {
+  icon: PanelIcon;
+  tone?: "amber";
+  heading: string;
+  detail: string;
+  /** A disabled button keeps its place when it has no action to run. */
+  action: { label: string; run: SyncPanelAction | null } | null;
+  progress?: { label: string; completed: number; total: number };
+}
+
+const syncNow = { label: "Sync now", run: { kind: "syncNow" } } as const;
+const stop = (projectId: string | null) => ({
+  label: "Stop",
+  run: projectId ? ({ kind: "cancel", projectId } as const) : null,
+});
+const count = (n: number, one: string, many: string) =>
+  `${n} ${n === 1 ? one : many}`;
+
+const nowViews: {
+  [K in NowState["kind"]]: (
+    state: Extract<NowState, { kind: K }>,
+    now: number,
+  ) => NowView;
+} = {
+  signedOut: () => ({
+    icon: "info",
+    heading: "Signed out",
+    detail: "Sign in to sync your projects",
+    action: { label: "Sign in", run: { kind: "signIn" } },
+  }),
+  syncOff: () => ({
+    icon: "sync",
+    heading: "Sync is off",
+    detail: "Background sync is off",
+    action: { label: "Turn on", run: { kind: "turnOn" } },
+  }),
+  accountError: ({ error, nextTry }, now) => ({
+    icon: "cloudOff",
+    tone: "amber",
+    heading: "Can’t connect",
+    detail: nextTry === null ? error : `Next try ${retryIn(nextTry, now)}`,
+    action: { label: "Retry", run: { kind: "syncNow" } },
+  }),
+  offline: () => ({
+    icon: "wifiOff",
+    heading: "Offline",
+    detail: "Changes sync when you’re back online",
+    action: null,
+  }),
+  stopping: ({ item }) => ({
+    icon: "ring",
+    heading: "Stopping…",
+    detail: item ? `Finishing ${item}` : "Finishing the current step",
+    action: stop(null),
+  }),
+  transfer: (state) => ({
+    icon: state.direction ?? "sync",
+    heading: state.label,
+    detail: [
+      `${state.completed} of ${state.total} ${
+        state.direction === "download" ? "updates" : "changes"
+      }`,
+      state.item,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    progress: {
+      label: state.label,
+      completed: state.completed,
+      total: state.total,
+    },
+    action: stop(state.stop),
+  }),
+  checking: ({ label, detail, stop: project }) => ({
+    icon: "ring",
+    heading: label,
+    detail,
+    action: stop(project),
+  }),
+  waiting: ({ retryAt }, now) => ({
+    icon: "clock",
+    tone: "amber",
+    heading: "Waiting to retry",
+    detail: `Retry ${retryIn(retryAt, now)}`,
+    action: syncNow,
+  }),
+  pending: ({ count: n }) => ({
+    icon: "pending",
+    heading: `${count(n, "change", "changes")} waiting`,
+    detail: `${n === 1 ? "It uploads" : "They upload"} on the next sync`,
+    action: syncNow,
+  }),
+  connecting: () => ({
+    icon: "clock",
+    heading: "Connecting…",
+    detail: "Sync starts once Orka reaches your account",
+    action: null,
+  }),
+  neverSynced: () => ({
+    icon: "check",
+    heading: "Connected",
+    detail: "Not synced yet",
+    action: syncNow,
+  }),
+  upToDate: ({ lastSync, projects }, now) => ({
+    icon: "check",
+    heading: "Up to date",
+    detail: `${lastSyncLabel(lastSync, now)} · ${count(projects, "project", "projects")}`,
+    action: syncNow,
+  }),
+};
+
+export const presentNow = (state: NowState, now: number): NowView =>
+  (nowViews[state.kind] as (state: NowState, now: number) => NowView)(
+    state,
+    now,
+  );
+
+/** The data each Needs you row kind is built from. */
+interface Subjects {
+  conflict: { projectId: string; item: AttentionItem };
+  skillCopies: { projectId: string; item: AttentionItem };
+  sharedVersionChanged: {
+    projectId: string;
+    item: AttentionItem;
+    uploadId: string;
+  };
+  queuedUpload: { projectId: string; item: AttentionItem; uploadId: string };
+  request: { projectId: string; item: AttentionItem; reason: string };
+  review: { projectId: string; item: AttentionItem; reason: string };
+  folder: {
+    projectId: string;
+    heading: string;
+    path: string;
+    sourceId?: string;
+  };
+  uploadFailed: { projectId: string; item: AttentionItem; error: string };
+  uploadRejected: { projectId: string; item: AttentionItem; error: string };
+  tooLarge: { projectId: string; item: AttentionItem };
+  unsupported: { projectId: string; item: AttentionItem };
+  linkedFile: { projectId: string; item: AttentionItem };
+  issue: { projectId: string; item: AttentionItem; error: string };
+  projectIssue: { projectId: string; item: AttentionItem; error: string };
+  setupPaused: { synced: number; total: number };
+  setupSaved: Record<string, never>;
+  setupError: { name: string; error: string };
+  actionError: { title: string; error: string };
+  refreshError: { error: string };
+}
+export type RowKind = keyof Subjects;
+
+const open = ({
+  projectId,
+  item,
+}: {
+  projectId: string;
+  item: AttentionItem;
+}) =>
+  item.resourceId
+    ? ({ kind: "open", projectId, resourceId: item.resourceId } as const)
+    : null;
+const review = ({
+  projectId,
+  item,
+}: {
+  projectId: string;
+  item: AttentionItem;
+}) => ({ kind: "review", projectId, item }) as const;
+
+/** Each row kind's copy and its one action. Order sets the order within a
+    group: decisions first, in the design's order, then fixes. */
+const rowKinds: {
+  [K in RowKind]: {
+    label: string;
+    copy: (subject: Subjects[K]) => [heading: string, reason: string];
+    action: (subject: Subjects[K]) => SyncPanelAction | null;
+  };
+} = {
+  review: {
+    label: "Review",
+    copy: ({ item, reason }) => [item.title, reason],
+    action: review,
+  },
+  skillCopies: {
+    label: "Review",
+    copy: ({ item }) => [item.title, "Local copies need review"],
+    action: review,
+  },
+  queuedUpload: {
+    label: "Review",
+    copy: ({ item }) => [item.title, "Upload held for review"],
+    action: ({ uploadId }) => ({ kind: "reviewUpload", uploadId }),
+  },
+  request: {
+    label: "Review",
+    copy: ({ item, reason }) => [item.title, reason],
+    action: ({ projectId }) => ({ kind: "requests", projectId }),
+  },
+  conflict: {
+    label: "Resolve",
+    copy: ({ item }) => [item.title, "Edited here and in the team copy"],
+    action: ({ projectId, item }) => ({
+      kind: "open",
+      projectId,
+      resourceId: item.conflicts[0].resourceId,
+    }),
+  },
+  sharedVersionChanged: {
+    label: "Review",
+    copy: ({ item }) => [
+      item.title,
+      "Shared version changed since you queued it",
+    ],
+    action: ({ uploadId }) => ({ kind: "reviewUpload", uploadId }),
+  },
+  folder: {
+    label: "Reconnect",
+    copy: ({ heading, path }) => [
+      heading,
+      `${homeRelativePath(path)} can’t be found`,
+    ],
+    action: ({ projectId, sourceId, path }) => ({
+      kind: "reconnect",
+      projectId,
+      sourceId,
+      path,
+    }),
+  },
+  uploadFailed: {
+    label: "Retry",
+    copy: ({ item, error }) => [item.title, `Upload failed · ${error}`],
+    action: ({ projectId }) => ({ kind: "retryUploads", projectId }),
+  },
+  uploadRejected: {
+    label: "View",
+    copy: ({ item, error }) => [item.title, `Rejected by server · ${error}`],
+    action: open,
+  },
+  tooLarge: {
+    label: "Open",
+    copy: ({ item }) => [item.title, "Over 128 MB, stays on this Mac"],
+    action: open,
+  },
+  unsupported: {
+    label: "Open",
+    copy: ({ item }) => [
+      item.title,
+      item.kind === "session"
+        ? "Unsupported transcript format"
+        : "Unsupported format",
+    ],
+    action: open,
+  },
+  linkedFile: {
+    label: "Open",
+    copy: ({ item }) => [item.title, "Linked file, stays on this Mac"],
+    action: open,
+  },
+  issue: {
+    label: "Open",
+    copy: ({ item, error }) => [item.title, error],
+    action: open,
+  },
+  projectIssue: {
+    label: "Retry",
+    copy: ({ item, error }) => [item.title, error],
+    action: ({ projectId }) => ({ kind: "retryUploads", projectId }),
+  },
+  setupPaused: {
+    label: "Resume",
+    copy: ({ synced, total }) => [
+      "Setup paused",
+      `${synced} of ${count(total, "project", "projects")} synced`,
+    ],
+    action: () => ({ kind: "resumeSetup" }),
+  },
+  setupSaved: {
+    label: "Resume",
+    copy: () => ["Setup saved", "Pick up where you left off"],
+    action: () => ({ kind: "resumeSetup" }),
+  },
+  setupError: {
+    label: "Retry",
+    copy: ({ name, error }) => [name, `Setup failed · ${error}`],
+    action: () => ({ kind: "resumeSetup" }),
+  },
+  actionError: {
+    label: "Dismiss",
+    copy: ({ title, error }) => [title, error],
+    action: () => ({ kind: "dismissError" }),
+  },
+  refreshError: {
+    label: "Retry",
+    copy: ({ error }) => ["Couldn’t refresh sync status", error],
+    action: () => ({ kind: "refresh" }),
+  },
+};
+const kindOrder = Object.keys(rowKinds) as RowKind[];
+
+export interface NeedsYouRow {
+  key: string;
+  kind: RowKind;
+  heading: string;
+  reason: string;
+  label: string;
+  action: SyncPanelAction | null;
+}
+
+function row<K extends RowKind>(
+  key: string,
+  kind: K,
+  subject: Subjects[K],
+): NeedsYouRow {
+  const spec = rowKinds[kind];
+  const [heading, reason] = spec.copy(subject);
+  return {
+    key,
+    kind,
+    heading,
+    reason,
+    label: spec.label,
+    action: spec.action(subject),
+  };
+}
+
+export interface NeedsYouGroup {
+  projectId: string | null;
+  /** Shown only when more than one project has rows. */
+  label: string | null;
+  rows: NeedsYouRow[];
+}
+
+export interface UpNextRow {
+  key: string;
+  name: string;
+  pill: string;
+  tone: "amber" | "blue" | "neutral";
+  title?: string;
+  /** The project a × cancels; absent for rows that cannot be cancelled. */
+  cancel?: string;
+}
+
+export type ChipIndicator =
+  | { kind: "dot"; tone: "green" | "amber" }
+  | { kind: "icon"; icon: PanelIcon; tone: "default" | "muted" | "amber" };
+
+export interface ChipState {
+  label: string;
+  /** The accessible name, which also counts what needs you. */
+  name: string;
+  indicator: ChipIndicator;
+  count: number;
+}
+
+export type SyncTab = "needsYou" | "upNext";
+
+export interface SyncPanel {
+  now: NowState;
+  needsYou: NeedsYouGroup[];
+  needsYouCount: number;
+  upNext: UpNextRow[];
+  tabs: SyncTab[];
+  defaultTab: SyncTab;
+  chip: ChipState;
+}
+
+export interface SyncPanelInput {
+  state: Snapshot;
+  queue: SyncQueueEntry[];
+  now: number;
+  /** The last workspace action's failure, until it is dismissed. */
+  actionError?: { title: string; error: string } | null;
+  /** The latest snapshot read failed, so the panel may be stale. */
+  refreshError?: string;
+  memberName: (id: string, projectId: string) => string;
+}
+
+const stale =
+  "409: Resource changed; refresh and review the exact version again";
+
+/** One row per attention item; the first kind that matches decides it. */
+function itemRow(
+  projectId: string,
+  item: AttentionItem,
+  memberName: SyncPanelInput["memberName"],
+  user: string | null,
+): NeedsYouRow | null {
+  const key = `${projectId}:${item.key}`;
+  const subject = { projectId, item };
+  if (item.conflicts.length) return row(key, "conflict", subject);
+  if (
+    item.kind === "skill" &&
+    item.binding?.installationState !== "kept_local" &&
+    (item.binding?.skillReviewFingerprint ||
+      item.messages.some(isSkillConflictMessage))
+  )
+    return row(key, "skillCopies", subject);
+  const held = item.uploads.find(
+    (upload) => upload.kind === "plan" && upload.reviewable,
+  );
+  if (held)
+    return row(
+      key,
+      held.error === stale ? "sharedVersionChanged" : "queuedUpload",
+      { ...subject, uploadId: held.id },
+    );
+  const [request] = item.requests;
+  if (request)
+    return row(key, "request", {
+      ...subject,
+      reason:
+        request.author === user
+          ? "Your request needs a decision"
+          : `${memberName(request.author, projectId)} requested your review`,
+    });
+  if (item.binding || item.draft)
+    return row(key, "review", {
+      ...subject,
+      reason:
+        item.kind === "session" && item.binding
+          ? "Continued on another Mac"
+          : item.binding?.installationState === "locally_modified"
+            ? "Local edits kept, shared update waiting"
+            : item.binding
+              ? "Shared update ready"
+              : "Local changes ready to share",
+    });
+  const failed = item.uploads.find((upload) => upload.error);
+  if (failed?.error)
+    return isTerminalUploadError(failed.error)
+      ? row(key, "uploadRejected", { ...subject, error: failed.error })
+      : row(key, "uploadFailed", { ...subject, error: failed.error });
+  for (const error of item.messages) {
+    const reason = localOnlyReason(error);
+    if (reason) return row(key, reason, subject);
+  }
+  const [error] = item.messages;
+  if (!error) return null;
+  return row(key, item.resourceId ? "issue" : "projectIssue", {
+    ...subject,
+    error,
+  });
+}
+
+/** Folders that had a path on this Mac and can no longer be read. */
+function folderRows(project: Project): NeedsYouRow[] {
+  const sources = (project.sources ?? []).filter((s) => !s.removedAt);
+  const missing = project.sources
+    ? sources.filter((s) => s.path && s.folderState === "reconnect")
+    : project.path && project.folderState === "reconnect"
+      ? [{ id: undefined, name: "", path: project.path }]
+      : [];
+  return missing.map((source) =>
+    row(`${project.id}:folder:${source.id ?? ""}`, "folder", {
+      projectId: project.id,
+      heading: sources.length > 1 ? source.name : "Project folder",
+      path: source.path!,
+      sourceId: source.id,
+    }),
+  );
+}
+
+function setupRows(state: Snapshot): NeedsYouRow[] {
+  const setup = state.onboarding?.setup;
+  if (!setup) return [];
+  if (setup.deferred) return [row("setup", "setupSaved", {})];
+  if (setup.step === "syncing" || setup.step === "retrying") return [];
+  const projects = setup.projects.filter((p) =>
+    setup.selected.includes(p.path),
+  );
+  const failed = projects.filter((p) => p.status === "error");
+  return failed.length
+    ? failed.map((p) =>
+        row(`setup:${p.path}`, "setupError", {
+          name: p.name,
+          error: p.error || "Couldn’t sync",
+        }),
+      )
+    : [
+        row("setup", "setupPaused", {
+          synced: projects.filter((p) => p.status === "synced").length,
+          total: projects.length,
+        }),
+      ];
+}
+
+function resolveNow(
+  { state, queue, now }: SyncPanelInput,
+  projectName: (id: string) => string,
+): NowState {
+  const sync = state.sync;
+  if (!state.user || (sync?.online === false && sync.reason === "signedOut"))
+    return { kind: "signedOut" };
+  if (!state.daemon?.running) return { kind: "syncOff" };
+  const waiting = queue.filter((entry) => entry.state === "waiting");
+  const nextRetry = Math.min(
+    ...waiting.map((entry) => new Date(entry.notBefore ?? NaN).getTime()),
+  );
+  if (sync?.online === false && sync.reason !== "offline")
+    return {
+      kind: "accountError",
+      error: sync.error || "Orka couldn’t reach your account",
+      nextTry: Number.isFinite(nextRetry) && nextRetry > now ? nextRetry : null,
+    };
+  if (sync?.online === false) return { kind: "offline" };
+  const active = queue.find((entry) => entry.state === "running");
+  const live = state.syncProgress ?? null;
+  const progress = active && live?.projectId !== active.projectId ? null : live;
+  const project = active?.projectId ?? progress?.projectId;
+  const name = project ? projectName(project) : null;
+  const item =
+    progress?.detail && name && progress.detail.startsWith(`${name} · `)
+      ? progress.detail.slice(name.length + 3)
+      : progress?.detail === name
+        ? null
+        : (progress?.detail ?? null);
+  if (active?.cancelRequested) return { kind: "stopping", item };
+  const total = progress?.total ?? 0;
+  if (progress && total > 0 && progress.completed !== undefined)
+    return {
+      kind: "transfer",
+      direction: progress.direction ?? null,
+      label: progress.label,
+      completed: Math.min(total, Math.max(0, progress.completed)),
+      total,
+      item,
+      stop: active?.projectId ?? null,
+    };
+  if (active || progress)
+    return {
+      kind: "checking",
+      label: progress?.label ?? "Preparing sync",
+      detail:
+        item ??
+        name ??
+        count(queue.length || state.projects.length, "project", "projects"),
+      stop: active?.projectId ?? null,
+    };
+  if (waiting.length) return { kind: "waiting", retryAt: nextRetry };
+  const pending = state.outbox.filter((upload) => !upload.error).length;
+  if (pending) return { kind: "pending", count: pending };
+  if (!sync) return { kind: "connecting" };
+  if (!sync.lastSync) return { kind: "neverSynced" };
+  return {
+    kind: "upToDate",
+    lastSync: sync.lastSync,
+    projects: state.projects.length,
+  };
+}
+
+interface ChipSpec {
+  label: string;
+  name?: string;
+  indicator: ChipIndicator;
+}
+const chips: Record<NowState["kind"], ChipSpec> = {
+  signedOut: {
+    label: "Signed out",
+    indicator: { kind: "icon", icon: "info", tone: "muted" },
+  },
+  syncOff: {
+    label: "Sync off",
+    indicator: { kind: "icon", icon: "sync", tone: "muted" },
+  },
+  accountError: {
+    label: "Can’t connect",
+    indicator: { kind: "icon", icon: "cloudOff", tone: "amber" },
+  },
+  offline: {
+    label: "Offline",
+    indicator: { kind: "icon", icon: "wifiOff", tone: "muted" },
+  },
+  stopping: {
+    label: "Stopping…",
+    indicator: { kind: "icon", icon: "pending", tone: "default" },
+  },
+  transfer: {
+    label: "Syncing",
+    indicator: { kind: "icon", icon: "pending", tone: "default" },
+  },
+  checking: {
+    label: "Syncing",
+    indicator: { kind: "icon", icon: "pending", tone: "default" },
+  },
+  waiting: {
+    label: "Waiting to retry",
+    indicator: { kind: "icon", icon: "clock", tone: "amber" },
+  },
+  pending: {
+    label: "Pending",
+    name: "Changes pending",
+    indicator: { kind: "icon", icon: "pending", tone: "muted" },
+  },
+  connecting: {
+    label: "Connecting",
+    indicator: { kind: "icon", icon: "clock", tone: "muted" },
+  },
+  neverSynced: {
+    label: "Connected",
+    indicator: { kind: "dot", tone: "green" },
+  },
+  upToDate: { label: "Up to date", indicator: { kind: "dot", tone: "green" } },
+};
+
+function resolveChip(now: NowState, needsYou: number): ChipState {
+  const idle = now.kind === "upToDate" || now.kind === "neverSynced";
+  const chip: ChipSpec =
+    idle && needsYou
+      ? { label: "Needs you", indicator: { kind: "dot", tone: "amber" } }
+      : chips[now.kind];
+  const base = chip.name ?? chip.label;
+  const items = count(needsYou, "item", "items");
+  return {
+    label: chip.label,
+    indicator: chip.indicator,
+    count: needsYou,
+    name: !needsYou
+      ? base
+      : idle
+        ? `${base}, ${items}`
+        : `${base}, ${items} ${needsYou === 1 ? "needs" : "need"} you`,
+  };
+}
+
+export function resolveSyncPanel(input: SyncPanelInput): SyncPanel {
+  const { state, queue, now, memberName } = input;
+  const projects = new Map(state.projects.map((p) => [p.id, p]));
+  const projectName = (id: string) => {
+    const project = projects.get(id);
+    return project ? projectLabel(project) : "Project";
+  };
+  const nowState = resolveNow(input, projectName);
+  if (nowState.kind === "signedOut")
+    return {
+      now: nowState,
+      needsYou: [],
+      needsYouCount: 0,
+      upNext: [],
+      tabs: [],
+      defaultTab: "needsYou",
+      chip: resolveChip(nowState, 0),
+    };
+
+  const attention = state.projects.map((project) => ({
+    project,
+    ...projectAttention(state, project.id),
+  }));
+  const messages = new Set(
+    attention.flatMap(({ items }) => items.flatMap((item) => item.messages)),
+  );
+  const workspace = [
+    ...setupRows(state),
+    ...(input.actionError &&
+    !messages.has(input.actionError.error) &&
+    input.actionError.error !== state.sync?.error
+      ? [row("action-error", "actionError", input.actionError)]
+      : []),
+    ...(input.refreshError
+      ? [row("refresh-error", "refreshError", { error: input.refreshError })]
+      : []),
+  ];
+  const projectGroups = attention.flatMap(({ project, items }) => {
+    const folders = folderRows(project);
+    const rows = [
+      ...folders,
+      ...items.flatMap((item) =>
+        folders.length &&
+        item.messages.length &&
+        item.messages.every(isFolderError)
+          ? []
+          : (itemRow(project.id, item, memberName, state.user) ?? []),
+      ),
+    ].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
+    return rows.length
+      ? [{ projectId: project.id, label: projectLabel(project), rows }]
+      : [];
+  });
+  const labelled = projectGroups.length > 1;
+  const needsYou: NeedsYouGroup[] = [
+    ...(workspace.length
+      ? [{ projectId: null, label: null, rows: workspace }]
+      : []),
+    ...projectGroups.map((group) => ({
+      ...group,
+      label: labelled ? group.label : null,
+    })),
+  ];
+  const needsYouCount = needsYou.reduce((n, g) => n + g.rows.length, 0);
+
+  const shown =
+    nowState.kind === "stopping" ||
+    nowState.kind === "transfer" ||
+    nowState.kind === "checking";
+  const upNext: UpNextRow[] = [
+    ...queue
+      .filter((entry) => !(shown && entry.state === "running"))
+      .map((entry) => ({
+        key: `queue:${entry.projectId}`,
+        name: projectName(entry.projectId),
+        pill: entry.cancelRequested
+          ? "Stopping…"
+          : nowState.kind === "offline"
+            ? "Offline"
+            : queueStateLabel(entry, now),
+        tone:
+          entry.cancelRequested || nowState.kind === "offline"
+            ? ("neutral" as const)
+            : entry.state === "waiting"
+              ? ("amber" as const)
+              : entry.state === "scheduled"
+                ? ("blue" as const)
+                : ("neutral" as const),
+        title: retryTime(entry),
+        cancel: entry.cancelRequested ? undefined : entry.projectId,
+      })),
+    ...attention.flatMap(({ project, waitingRequests }) =>
+      waitingRequests.map((request) => ({
+        key: `request:${project.id}:${request.id}`,
+        name: request.title,
+        pill: "Waiting on team",
+        tone: "neutral" as const,
+      })),
+    ),
+  ];
+
+  const tabs: SyncTab[] =
+    nowState.kind === "syncOff"
+      ? needsYouCount
+        ? ["needsYou"]
+        : []
+      : needsYouCount || upNext.length
+        ? ["needsYou", "upNext"]
+        : [];
+  return {
+    now: nowState,
+    needsYou,
+    needsYouCount,
+    upNext: nowState.kind === "syncOff" ? [] : upNext,
+    tabs,
+    defaultTab:
+      needsYouCount || !tabs.includes("upNext") ? "needsYou" : "upNext",
+    chip: resolveChip(nowState, needsYouCount),
+  };
+}

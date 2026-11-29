@@ -866,13 +866,18 @@ test("pending memories keep owner review available after setup without claiming 
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await page.getByRole("button", { name: "Not now", exact: true }).click();
   await page.getByRole("button", { name: "Open Orka", exact: true }).click();
-  await page.getByRole("button", { name: /1 notification/ }).click();
-  await expect(
-    page.getByText("Local changes are ready for review.", { exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Review changes", exact: true })
-    .click();
+  const chip = page.locator(".workspace-header .sync-status");
+  await expect(chip).toHaveAttribute(
+    "aria-label",
+    "Sync off, 1 item needs you",
+  );
+  await chip.click();
+  const row = page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .locator(".sync-needs-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Local changes ready to share");
+  await row.getByRole("button", { name: /^Review / }).click();
   const local = page
     .getByRole("region", { name: "Reviews", exact: true })
     .getByRole("region", { name: /^On this Mac \d+$/ });
@@ -2706,9 +2711,14 @@ test("search keeps offscreen selections and a suggested destination requires con
     .click();
   await expect(start).toBeEnabled();
   await page.getByRole("button", { name: "Set up later" }).click();
-  await page.getByRole("button", { name: /Sync stopped/ }).click();
-  await expect(page.getByText("Project setup saved")).toBeVisible();
-  await page.getByRole("button", { name: "Resume setup" }).click();
+  await page.locator(".workspace-header .sync-status").click();
+  const saved = page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .locator(".sync-needs-row");
+  await expect(saved).toHaveText(/^Setup savedPick up where you left off/);
+  await saved
+    .getByRole("button", { name: "Resume Setup saved", exact: true })
+    .click();
   await expect(
     page.getByRole("combobox", { name: "Connect Orka to project" }),
   ).toContainText("Personal Orka");
@@ -2726,9 +2736,17 @@ test("the sync overlay exposes completion count and continues into the workspace
     "1 of 3 projects synced",
   );
   await dialog.getByRole("button", { name: "Open Orka" }).click();
-  await page.getByRole("button", { name: /Sync stopped/ }).click();
-  await expect(page.getByText("Initial project sync")).toBeVisible();
-  await expect(page.getByText("1 of 3 projects synced")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  // A setup that is still syncing needs nothing from you, so the sync panel
+  // reports sync once and lists no setup row.
+  await page.locator(".workspace-header .sync-status").click();
+  const panel = page.getByRole("dialog", {
+    name: "Sync status and notifications",
+  });
+  await expect(
+    panel.getByRole("region", { name: "Current sync" }),
+  ).toBeVisible();
+  await expect(panel.locator(".sync-needs-row")).toHaveCount(0);
 });
 
 test("local sync exclusions identify the resource and explain recovery", async ({

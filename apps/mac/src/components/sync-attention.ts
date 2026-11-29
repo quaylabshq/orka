@@ -1,8 +1,4 @@
-import type {
-  Activity,
-  ReviewRequest,
-  SessionConflict,
-} from "@portable/protocol";
+import type { ReviewRequest, SessionConflict } from "@portable/protocol";
 import type {
   Binding,
   LocalDraft,
@@ -53,13 +49,8 @@ export interface AttentionItem {
 
 export interface ProjectAttention {
   items: AttentionItem[];
-  outbox: Snapshot["outbox"];
-  accountError?: string;
   waitingRequests: ReviewRequest[];
   historyRequests: ReviewRequest[];
-  historyDrafts: LocalDraft[];
-  activity: Activity[];
-  accountIssues: Snapshot["errors"];
 }
 
 const skillConflictMessages = new Set([
@@ -69,92 +60,11 @@ const skillConflictMessages = new Set([
 export const isSkillConflictMessage = (message: string) =>
   skillConflictMessages.has(message);
 
-const staleVersionMessage =
-  "409: Resource changed; refresh and review the exact version again";
-const needsPlanReview = (upload: Snapshot["outbox"][number]) =>
-  upload.kind === "plan" && upload.reviewable === true;
-
-export interface SyncReviewItem {
-  projectId: string;
-  item: AttentionItem;
-  reason:
-    | "Local skill copies need review"
-    | "Shared version changed"
-    | "Queued upload needs review";
-  uploadId?: string;
-  showDetails: boolean;
-}
-
-/** Find decisions across the active workspace, with the same deduplication as Requests. */
-export function syncReviewItems(
-  state: Snapshot,
-  selectedProjectId: string,
-  selectedAttention: ProjectAttention,
-): SyncReviewItem[] {
-  const skillSources = new Set(
-    state.errors
-      .filter(({ error }) => isSkillConflictMessage(error))
-      .map(({ source }) => source),
+/** Local history the service could not attribute to a project. */
+export const accountIssues = (state: Snapshot) =>
+  state.errors.filter((error) =>
+    error.source.startsWith("history:unattributed:"),
   );
-  const candidates = new Set([
-    selectedProjectId,
-    ...state.bindings
-      .filter(({ skillReviewFingerprint }) => skillReviewFingerprint)
-      .map(bindingProjectId),
-    ...Array.from(skillSources, (source) => source.split(":", 1)[0]),
-    ...state.resources
-      .filter(({ resourceId }) => skillSources.has(resourceId))
-      .map(({ projectId }) => projectId),
-    ...state.outbox.filter(needsPlanReview).map(({ project }) => project),
-  ]);
-  return state.projects.flatMap(({ id }) => {
-    if (!candidates.has(id)) return [];
-    const { items } =
-      id === selectedProjectId
-        ? selectedAttention
-        : projectAttention(state, id);
-    return items.flatMap<SyncReviewItem>((item) => {
-      const hasOtherReview = Boolean(
-        item.requests.length || item.draft || item.conflicts.length,
-      );
-      if (
-        item.kind === "skill" &&
-        item.binding?.installationState !== "kept_local" &&
-        (item.binding?.skillReviewFingerprint ||
-          item.messages.some(isSkillConflictMessage))
-      )
-        return [
-          {
-            projectId: id,
-            item,
-            reason: "Local skill copies need review",
-            showDetails:
-              hasOtherReview ||
-              item.uploads.length > 0 ||
-              item.messages.some((m) => !isSkillConflictMessage(m)),
-          },
-        ];
-      const upload = item.uploads.find(needsPlanReview);
-      return upload
-        ? [
-            {
-              projectId: id,
-              item,
-              reason:
-                upload.error === staleVersionMessage
-                  ? "Shared version changed"
-                  : "Queued upload needs review",
-              uploadId: upload.id,
-              showDetails:
-                hasOtherReview ||
-                item.uploads.length > 1 ||
-                item.messages.some((m) => m !== upload.error),
-            },
-          ]
-        : [];
-    });
-  });
-}
 
 /** One attention item per resource, regardless of how many local records describe it. */
 export function projectAttention(
@@ -262,7 +172,6 @@ export function projectAttention(
         .map((resource) => resource.resourceId),
     );
   };
-  const latest = latestProjectDrafts(allDrafts, projectId);
   const activeDrafts = latestProjectDrafts(
     allDrafts.filter(
       (draft) =>
@@ -359,42 +268,11 @@ export function projectAttention(
     entry.messages = [...new Set(entry.messages)];
     entry.paths = [...new Set(entry.paths)];
   }
-  const accountError = state.sync?.error;
-  const resourceError =
-    state.sync?.online !== false &&
-    accountError &&
-    [
-      ...state.errors.map((error) => error.error),
-      ...state.outbox.map((upload) => upload.error),
-    ].includes(accountError);
   return {
     items: [...items.values()],
-    outbox,
-    accountError: resourceError ? undefined : accountError,
     waitingRequests: requests.filter(
       (r) => r.status === "pending" && !r.canReview,
     ),
     historyRequests: requests.filter((r) => r.status !== "pending"),
-    historyDrafts: allDrafts
-      .filter(
-        (draft) =>
-          !activeDrafts.includes(draft) &&
-          draft.status !== "proposed" &&
-          (!latest.includes(draft) ||
-            ["published", "approved", "dismissed", "rejected"].includes(
-              draft.status,
-            )),
-      )
-      .sort((a, b) =>
-        (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt),
-      ),
-    accountIssues: state.errors.filter((error) =>
-      error.source.startsWith("history:unattributed:"),
-    ),
-    activity: state.activity.filter(
-      (activity) =>
-        activity.notifyOwner === state.user &&
-        resources.get(activity.copyId)?.projectId === projectId,
-    ),
   };
 }

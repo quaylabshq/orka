@@ -20,14 +20,13 @@ for (const section of ["General", "Profile"])
     });
     const reviews = page.getByRole("region", { name: "Reviews", exact: true });
     const openRequests = async () => {
+      const chip = page.locator(".workspace-header .sync-status");
+      await expect(chip).toHaveAttribute("aria-label", /1 item/);
+      await chip.click();
       await page
-        .getByRole("button", {
-          name: "Needs attention, 1 notification",
-          exact: true,
-        })
-        .click();
-      await page
-        .getByRole("button", { name: "Review changes", exact: true })
+        .getByRole("dialog", { name: "Sync status and notifications" })
+        .locator(".sync-needs-row")
+        .getByRole("button", { name: /^Review / })
         .click();
     };
     const returnToSection = async () => {

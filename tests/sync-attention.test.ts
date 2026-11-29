@@ -6,7 +6,10 @@ import type {
   ProjectResource,
   Snapshot,
 } from "../apps/mac/src/types.js";
-import { projectAttention } from "../apps/mac/src/components/sync-attention.js";
+import {
+  accountIssues,
+  projectAttention,
+} from "../apps/mac/src/components/sync-attention.js";
 import {
   applyPageFilters,
   defaultIndexFilters,
@@ -140,14 +143,11 @@ await test("foreign project operations and their last-error copy do not leak int
     outbox: [{ id: "upload", project: "two", resourceId: "other", error }],
     sync: { online: true, error },
   });
-  const selected = projectAttention(state, "one");
-  assert.equal(selected.items.length, 0);
-  assert.equal(selected.outbox.length, 0);
-  assert.equal(selected.accountError, undefined);
+  assert.equal(projectAttention(state, "one").items.length, 0);
   assert.equal(projectAttention(state, "two").items.length, 1);
 });
 
-await test("distinct project errors and genuine account connectivity remain available", () => {
+await test("distinct project errors stay separate and unattributed history is an account issue", () => {
   const state = snapshot({
     errors: [
       { source: "one:folder-a", error: "Folder unavailable" },
@@ -157,12 +157,9 @@ await test("distinct project errors and genuine account connectivity remain avai
         error: "Transcript cannot be read",
       },
     ],
-    sync: { online: false, error: "Service unavailable" },
   });
-  const selected = projectAttention(state, "one");
-  assert.equal(selected.items.length, 2);
-  assert.equal(selected.accountError, "Service unavailable");
-  assert.deepEqual(selected.accountIssues, [
+  assert.equal(projectAttention(state, "one").items.length, 2);
+  assert.deepEqual(accountIssues(state), [
     {
       source: "history:unattributed:session.jsonl",
       error: "Transcript cannot be read",
@@ -179,13 +176,9 @@ await test("newer publication does not hide a still-unresolved local snapshot", 
     "one",
   );
   assert.equal(selected.items[0].draft?.id, "unresolved");
-  assert.deepEqual(
-    selected.historyDrafts.map((d) => d.id),
-    ["published"],
-  );
 });
 
-await test("newest actionable capture is one review while older and archived bytes stay in history", () => {
+await test("newest actionable capture is one review", () => {
   const saved = {
     ...draft("older"),
     resource: {
@@ -206,14 +199,9 @@ await test("newest actionable capture is one review while older and archived byt
   );
   assert.equal(selected.items.length, 1);
   assert.equal(selected.items[0].draft?.id, "newer");
-  assert.deepEqual(
-    selected.historyDrafts.map((d) => d.id),
-    ["older", "archived"],
-  );
-  assert.equal(selected.historyDrafts[0].resource.files[0].hash, "old-bytes");
 });
 
-await test("session conflicts stay actionable while copy activity is history", () => {
+await test("session conflicts stay actionable", () => {
   const session = {
     ...resource,
     resourceId: "session",
@@ -253,7 +241,6 @@ await test("session conflicts stay actionable while copy activity is history", (
   const selected = projectAttention(state, "one");
   assert.equal(selected.items.length, 1);
   assert.deepEqual(selected.items[0].conflicts, [conflict]);
-  assert.equal(selected.activity.length, 1);
 });
 
 await test("detached bindings with no resource do not invent review targets", () => {
