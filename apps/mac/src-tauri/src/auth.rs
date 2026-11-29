@@ -70,7 +70,10 @@ fn save(value: &Value, config: &Value) -> Result<()> {
     db::profile(value["user"]["id"].as_str().unwrap())?;
     let db = db::open()?;
     db::set(&db, "user", &value["user"]["id"])?;
-    crate::sync::settle_sign_in(&db)
+    // The session is saved; a status that stays stale only lasts until the
+    // next run, so it never fails the sign-in.
+    let _ = crate::sync::settle_sign_in(&db);
+    Ok(())
 }
 fn save_or_hold(value: &Value, config: &Value) -> Result<()> {
     let mut value = value.clone();
