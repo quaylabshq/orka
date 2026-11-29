@@ -241,3 +241,45 @@ test("a failed action raises an error toast and a row you can dismiss", async ({
   await expect(row).toHaveCount(0);
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
+
+test("account diagnostics live in Settings, not in the panel", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      errors: [
+        ...fixture.state.errors,
+        {
+          source: "history:unattributed:/Users/me/.codex/sessions/a.jsonl",
+          error: "Session history has no matching account",
+        },
+      ],
+    };
+  });
+  const dialog = await openPanel(page);
+  await expect(dialog.locator(".sync-needs-row")).toHaveCount(4);
+  await expect(dialog).not.toContainText("no matching account");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await settings
+    .getByRole("button", { name: "Sync & startup", exact: true })
+    .click();
+  const diagnostics = settings.locator(".settings-diagnostics");
+  await expect(diagnostics).toContainText("Diagnostics");
+  await expect(diagnostics).toContainText("1 account issue from the last sync");
+  const logs = diagnostics.getByRole("button", { name: "View logs" });
+  await expect(logs).toHaveAttribute("aria-expanded", "false");
+  await logs.click();
+  const list = diagnostics.getByRole("list");
+  await expect(list).toContainText("Session history has no matching account");
+  await expect(list).toContainText("/Users/me/.codex/sessions/a.jsonl");
+  await diagnostics.getByRole("button", { name: "Hide logs" }).click();
+  await expect(list).toHaveCount(0);
+  const accessibility = await new AxeBuilder({ page })
+    .include(".settings-diagnostics")
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+});
