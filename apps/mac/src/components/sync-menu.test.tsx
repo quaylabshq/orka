@@ -261,6 +261,31 @@ test("a busy action hands focus back to its control once the workspace settles",
   expect(document.activeElement).toBe(cancel);
 });
 
+test("Stop that stays disabled moves focus to Close, never to another project's ×", () => {
+  const onAction = vi.fn();
+  const queue = [entry("one", { state: "running" }), entry("two")];
+  const view = render(menu(uploading, queue, onAction));
+  expect(
+    screen.getByRole("tab", { name: /Up next/ }).getAttribute("aria-selected"),
+  ).toBe("true");
+  const stop = within(nowBlock()).getByRole("button", { name: "Stop" });
+  stop.focus();
+  fireEvent.click(stop);
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "cancel",
+    projectId: "one",
+  });
+  view.rerender(menu(uploading, queue, onAction, true));
+  // A fast action settles before the browser drops focus from the
+  // disabled control, so Stop still holds it here.
+  const stopping = [{ ...queue[0], cancelRequested: true }, queue[1]];
+  view.rerender(menu(uploading, stopping, onAction, false));
+  expect(nowBlock().textContent).toContain("Stopping…");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close sync status" }),
+  );
+});
+
 test("signed out shows only Sign in", () => {
   const onAction = vi.fn();
   render(

@@ -58,9 +58,10 @@ const tabNames: Record<SyncTab, string> = {
 };
 
 /** Where focus goes, in order, when the control that held it leaves and
-    does not come back. */
-const fallbackFocus = [
-  ".sync-next-cancel:not(:disabled)",
+    does not come back. Only a cancelled row hands focus to the next ×, so a
+    second press of Stop can never cancel another project. */
+const fallbackFocus = (from: string | undefined) => [
+  ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
   ".sync-now-action:not(:disabled)",
   "button[aria-label='Close sync status']",
 ];
@@ -190,14 +191,21 @@ export function SyncMenu({
 
   // A busy action disables its button, which drops focus to the page. Once
   // the workspace settles, focus returns to that control, or moves on when
-  // its row has gone.
+  // its row has gone or it stays disabled. The browser drops focus from a
+  // disabled control only at its next frame, so a fast action can settle
+  // while the disabled control still holds it.
   const content = useRef<HTMLDivElement>(null);
   const focusInside = useRef(false);
   const lastFocused = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!open || busy || !focusInside.current) return;
-    if (document.activeElement !== document.body) return;
     const root = content.current;
+    const active = document.activeElement;
+    const stranded =
+      active instanceof HTMLButtonElement &&
+      active.disabled &&
+      Boolean(root?.contains(active));
+    if (active !== document.body && !stranded) return;
     const same = Array.from(
       root?.querySelectorAll<HTMLButtonElement>("[data-focus]") ?? [],
     ).find(
@@ -205,7 +213,7 @@ export function SyncMenu({
         control.dataset.focus === lastFocused.current && !control.disabled,
     );
     if (same) return same.focus();
-    for (const selector of fallbackFocus) {
+    for (const selector of fallbackFocus(lastFocused.current)) {
       const target = root?.querySelector<HTMLElement>(selector);
       if (target) return target.focus();
     }
