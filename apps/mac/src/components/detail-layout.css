@@ -53,22 +53,6 @@
   line-height: 20px;
   letter-spacing: 0;
 }
-.workspace-header.workspace-header--detail .sync-status[data-offline] {
-  background: var(--amber-surface);
-  color: var(--amber-text);
-}
-.workspace-header--detail .sync-status[data-offline] .sync-status-indicator {
-  background: var(--amber-surface);
-}
-.workspace-header--detail .sync-status[data-offline] .dot {
-  border-color: var(--amber-text);
-  background: var(--amber-text);
-}
-.workspace-header--detail
-  .sync-status[data-only-offline-notice]
-  .sync-status-count {
-  display: none;
-}
 .app[data-detail-kind]:not([data-detail-kind="session"])
   > main
   > .toast-viewport {
