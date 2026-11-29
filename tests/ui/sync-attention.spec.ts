@@ -242,6 +242,39 @@ test("a failed action raises an error toast and a row you can dismiss", async ({
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
 
+test("a failed status read keeps its row and Retry reads again", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
+  await page.evaluate(() => {
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (name: string, args?: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    internals.invoke = async (name, args) => {
+      if (name === "snapshot") throw "Snapshot unavailable";
+      return invoke(name, args);
+    };
+  });
+  const dialog = await openPanel(page);
+  const row = dialog
+    .locator(".sync-needs-row")
+    .filter({ hasText: "Couldn’t refresh sync status" });
+  await expect(row).toContainText("Snapshot unavailable");
+  await row
+    .getByRole("button", { name: "Retry Couldn’t refresh sync status" })
+    .click();
+  await expect(row).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(errors).toEqual([]);
+});
+
 test("account diagnostics live in Settings, not in the panel", async ({
   page,
 }) => {

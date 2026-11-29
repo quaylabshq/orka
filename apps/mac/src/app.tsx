@@ -982,7 +982,8 @@ function WorkspaceApp({
       case "dismissError":
         return setError("");
       case "refresh":
-        return refresh();
+        // A failed read already keeps its row in Needs you.
+        return refresh().catch(() => {});
     }
   };
   const closeDetail = () => {
