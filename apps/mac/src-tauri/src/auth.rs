@@ -68,7 +68,9 @@ fn save(value: &Value, config: &Value) -> Result<()> {
         .set_password(&value.to_string())
         .map_err(keychain_error)?;
     db::profile(value["user"]["id"].as_str().unwrap())?;
-    db::set(&db::open()?, "user", &value["user"]["id"])
+    let db = db::open()?;
+    db::set(&db, "user", &value["user"]["id"])?;
+    crate::sync::settle_sign_in(&db)
 }
 fn save_or_hold(value: &Value, config: &Value) -> Result<()> {
     let mut value = value.clone();

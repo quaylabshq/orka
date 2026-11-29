@@ -1942,6 +1942,26 @@ pub(crate) fn settle_retry_error(
     .map_err(|error| error.to_string())
 }
 
+/// A saved session settles a failure that only signing in could fix, so the
+/// app stops asking for a sign-in it already has.
+pub(crate) fn settle_sign_in(db: &rusqlite::Connection) -> Result<()> {
+    let previous = db::get(db, "sync")?;
+    if previous["reason"] != "signedOut" {
+        return Ok(());
+    }
+    let mut current = previous.clone();
+    current["online"] = json!(true);
+    let fields = current.as_object_mut().ok_or("Invalid sync status")?;
+    fields.remove("error");
+    fields.remove("reason");
+    db.execute(
+        "UPDATE meta SET value=?1 WHERE key='sync' AND value=?2",
+        params![current.to_string(), previous.to_string()],
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
+}
+
 fn preflight_project(db: &rusqlite::Connection, project: &Value, retry_only: bool) -> Result<()> {
     if !retry_only {
         let mut discovery = project.clone();
@@ -4303,6 +4323,25 @@ mod queue_tests {
                 vec![requests[0].clone(), requests[1].clone(), fresh]
             );
         }
+    }
+
+    #[test]
+    fn a_saved_session_settles_only_a_signed_out_failure() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let db = db::open().unwrap();
+        let offline = json!({"online":false,"lastSync":"2026-11-18T00:00:00Z","error":"Cloud unavailable; local work stays queued","reason":"offline","updatedAt":"2026-11-18T01:00:00Z"});
+        db::set(&db, "sync", &offline).unwrap();
+        settle_sign_in(&db).unwrap();
+        assert_eq!(db::get(&db, "sync").unwrap(), offline);
+
+        let signed_out = json!({"online":false,"lastSync":"2026-11-18T00:00:00Z","error":"401: Sign in required","reason":"signedOut","updatedAt":"2026-11-18T01:00:00Z"});
+        db::set(&db, "sync", &signed_out).unwrap();
+        settle_sign_in(&db).unwrap();
+        assert_eq!(
+            db::get(&db, "sync").unwrap(),
+            json!({"online":true,"lastSync":"2026-11-18T00:00:00Z","updatedAt":"2026-11-18T01:00:00Z"})
+        );
     }
 
     #[tokio::test]
