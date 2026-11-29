@@ -1605,7 +1605,39 @@ pub(crate) fn progress(
     completed: usize,
     total: Option<usize>,
 ) -> Result<()> {
-    let mut value = json!({"label":label,"detail":detail,"completed":completed,"total":total});
+    set_progress(
+        db,
+        json!({"label":label,"detail":detail,"completed":completed,"total":total}),
+    )
+}
+
+/// Which way a transfer moves data. The app chooses its icon from this field
+/// rather than from the label.
+#[derive(Clone, Copy)]
+enum Direction {
+    Upload,
+    Download,
+}
+
+fn transfer_progress(
+    db: &rusqlite::Connection,
+    direction: Direction,
+    label: &str,
+    detail: Option<&str>,
+    completed: usize,
+    total: Option<usize>,
+) -> Result<()> {
+    let direction = match direction {
+        Direction::Upload => "upload",
+        Direction::Download => "download",
+    };
+    set_progress(
+        db,
+        json!({"label":label,"detail":detail,"completed":completed,"total":total,"direction":direction}),
+    )
+}
+
+fn set_progress(db: &rusqlite::Connection, mut value: Value) -> Result<()> {
     if let Some(project) = SyncQueue::progress_project(db)? {
         value["projectId"] = json!(project);
     }
@@ -1680,8 +1712,9 @@ pub fn current_progress(db: &rusqlite::Connection, running: bool) -> Result<Valu
 async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &str) -> Result<()> {
     let mut downloaded = 0;
     loop {
-        progress(
+        transfer_progress(
             db,
+            Direction::Download,
             "Downloading updates",
             Some(&format!("{name} · {downloaded} updates received")),
             downloaded,
@@ -1846,9 +1879,7 @@ async fn workspace_cycle(
             json!({"online":true,"lastSync":db::now(),"updatedAt":db::now()})
         }
         Ok(WorkspaceSync::Yielded) => previous.clone(),
-        Err(error) => {
-            json!({"online":false,"lastSync":previous["lastSync"],"error":error,"updatedAt":db::now()})
-        }
+        Err(error) => failed_status(&previous, error),
     };
     let tx = db.transaction().map_err(|e| e.to_string())?;
     db::set(&tx, &status_key, &status)?;
@@ -1900,10 +1931,9 @@ pub(crate) fn settle_retry_error(
     }
     let mut current = previous.clone();
     current["online"] = json!(true);
-    current
-        .as_object_mut()
-        .ok_or("Invalid sync status")?
-        .remove("error");
+    let fields = current.as_object_mut().ok_or("Invalid sync status")?;
+    fields.remove("error");
+    fields.remove("reason");
     db.execute(
         "UPDATE meta SET value=?1 WHERE key='sync' AND value=?2",
         params![current.to_string(), previous.to_string()],
@@ -2597,8 +2627,9 @@ impl<'a> SyncPass<'a> {
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" · ");
-            progress(
+            transfer_progress(
                 db,
+                Direction::Upload,
                 "Uploading changes",
                 Some(&detail),
                 index,
@@ -2756,8 +2787,9 @@ impl<'a> SyncPass<'a> {
                 }
             }
             outbox.advance(db, &q["sequence"])?;
-            progress(
+            transfer_progress(
                 db,
+                Direction::Upload,
                 "Uploading changes",
                 Some(&detail),
                 index + 1,
@@ -2894,8 +2926,9 @@ impl<'a> SyncPass<'a> {
                     .unwrap_or("Update")
             );
             if last_progress.is_none_or(|at| at.elapsed() >= Duration::from_millis(100)) {
-                progress(
+                transfer_progress(
                     db,
+                    Direction::Download,
                     "Applying updates on this Mac",
                     Some(&detail),
                     index,
@@ -2921,8 +2954,9 @@ impl<'a> SyncPass<'a> {
             if index + 1 == pending.len()
                 || last_progress.is_none_or(|at| at.elapsed() >= Duration::from_millis(100))
             {
-                progress(
+                transfer_progress(
                     db,
+                    Direction::Download,
                     "Applying updates on this Mac",
                     Some(&detail),
                     index + 1,
@@ -3101,6 +3135,24 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     }
 }
 
+/// A failed run's status. `reason` tells the app whether the service was out
+/// of reach or needs a new sign-in, so the app never matches the wording.
+fn failed_status(previous: &Value, error: &str) -> Value {
+    let reason = if error == "Cloud unavailable; local work stays queued" {
+        "offline"
+    } else if SyncError(error).status() == Some(401)
+        || matches!(
+            error,
+            "Sign in required" | "Missing sign-in session" | "Session is invalid"
+        )
+    {
+        "signedOut"
+    } else {
+        "service"
+    };
+    json!({"online":false,"lastSync":previous["lastSync"],"error":error,"reason":reason,"updatedAt":db::now()})
+}
+
 /// One queue job, in full-scan mode: the workspace-wide steps or one project's.
 async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -> Result<Outcome> {
     let result = sync_job(db, job).await;
@@ -3122,9 +3174,7 @@ async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) ->
             record_result(db, &job.project, Err(error.clone()))?;
             previous
         }
-        Err(error) => {
-            json!({"online":false,"lastSync":previous["lastSync"],"error":error,"updatedAt":db::now()})
-        }
+        Err(error) => failed_status(&previous, error),
     };
     db::set(db, "sync", &status)?;
     // Stop showing progress before giving up the workspace lock. Settlement
