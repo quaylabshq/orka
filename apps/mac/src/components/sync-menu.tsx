@@ -211,7 +211,7 @@ export function SyncMenu({
     }
   });
 
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement | null>(null);
   const [fade, setFade] = useState(false);
   const updateFade = useCallback(() => {
     const element = list.current;
@@ -221,6 +221,21 @@ export function SyncMenu({
     );
   }, []);
   useLayoutEffect(updateFade);
+  // The popover caps the list's height after it first renders, and a window
+  // resize changes it without a render, so the list's size decides too.
+  const observeList = useCallback(
+    (element: HTMLDivElement | null) => {
+      list.current = element;
+      if (!element) return;
+      const observer = new ResizeObserver(updateFade);
+      observer.observe(element);
+      return () => {
+        observer.disconnect();
+        list.current = null;
+      };
+    },
+    [updateFade],
+  );
 
   const tabs = useRef<Partial<Record<SyncTab, HTMLButtonElement | null>>>({});
   const moveTab = (event: React.KeyboardEvent, current: SyncTab) => {
@@ -381,7 +396,7 @@ export function SyncMenu({
                 ))}
               </div>
               <div
-                ref={list}
+                ref={observeList}
                 id="sync-tab-panel"
                 className="sync-list"
                 role="tabpanel"

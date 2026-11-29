@@ -906,6 +906,37 @@ for (const size of [
   });
 }
 
+test("an overflowing list fades as soon as the panel opens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => {
+    window.syncProgressFixture.errors = Array.from({ length: 24 }, (_, i) => ({
+      source: `one:file-${i}`,
+      error: `File ${i} needs review before syncing`,
+    }));
+  });
+  await expect(chip(page)).toHaveAttribute("aria-label", /24 items/);
+  // Hold later snapshots so only the panel's own layout can show the fade.
+  await page.evaluate(() => {
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (name: string, args?: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    internals.invoke = (name, args) =>
+      name === "snapshot" ? new Promise(() => {}) : invoke(name, args);
+  });
+  const dialog = await openSync(page);
+  const list = dialog.getByRole("tabpanel");
+  await expect(list).toHaveAttribute("data-fade", "true");
+  await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(list).not.toHaveAttribute("data-fade");
+});
+
 for (const size of [
   { width: 1160, height: 800 },
   { width: 900, height: 640 },
