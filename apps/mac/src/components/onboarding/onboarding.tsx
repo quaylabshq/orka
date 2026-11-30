@@ -1,6 +1,12 @@
 import { useProductView } from "../desktop-usage.js";
 import { ArrowRightIcon, FolderIcon, UserPlusIcon } from "lucide-react";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Button } from "../button.js";
 import { TextField } from "../text-field.js";
@@ -13,8 +19,10 @@ import { AuthRecovery } from "../auth-recovery.js";
 import { ProfileStep } from "./profile-step.js";
 import { RecoveryStep } from "./recovery-step.js";
 import {
+  activityTime,
   destinationCandidates,
   frameForStep,
+  rankedProjects,
   readableSelection,
   suggestedSource,
   type DiscoveredProject,
@@ -102,7 +110,12 @@ export function Onboarding({
     (step === "ready" && showProgress);
   const now = new Date();
   const query = search.trim().toLowerCase();
-  const visibleProjects = draft.projects.filter((p) =>
+  // A restored review can return to the picker without running discovery again.
+  const pickerProjects = useMemo(
+    () => (step === "select" ? rankedProjects(draft.projects) : draft.projects),
+    [draft.projects, step],
+  );
+  const visibleProjects = pickerProjects.filter((p) =>
     [p.repository, p.name, p.path, p.displayPath].some((value) =>
       value?.toLowerCase().includes(query),
     ),
@@ -497,7 +510,7 @@ export function Onboarding({
                             onChange={() => flow.toggle(project.path)}
                           />
                           <span className="onboarding-flow__project-details">
-                            <strong>
+                            <strong title={project.repository ?? project.name}>
                               {project.repository ?? project.name}
                             </strong>
                             <small title={project.path}>
@@ -850,13 +863,16 @@ function ProjectActivity({
   now: Date;
 }) {
   const sessions = project.sessions ?? 0;
-  const lastActive = project.lastActiveAt ?? 0;
+  const lastActive = activityTime(project.lastActiveAt);
+  const exactCount = project.sessionsPartial === false;
   if (!sessions && !lastActive) return null;
   return (
     <span className="onboarding-flow__activity">
       {sessions > 0 && (
         <span>
-          {sessions} {sessions === 1 ? "session" : "sessions"}
+          {sessions}
+          {exactCount ? "" : "+"}{" "}
+          {sessions === 1 && exactCount ? "session" : "sessions"}
         </span>
       )}
       {lastActive > 0 && (

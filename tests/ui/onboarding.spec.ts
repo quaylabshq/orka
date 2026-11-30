@@ -93,6 +93,10 @@ async function fixture(
     pauseDiscovery?: boolean;
     reverseRank?: boolean;
     repositories?: Record<string, string>;
+    activity?: Record<
+      string,
+      { lastActiveAt?: number; sessions?: number; sessionsPartial?: boolean }
+    >;
     staleRows?: string[];
     unselectedStaleRows?: string[];
     unknownFolderPaths?: string[];
@@ -167,8 +171,11 @@ async function fixture(
         (name, index) => ({
           name,
           // The first name was used an hour ago, each next one a day earlier.
-          lastActiveAt: Date.now() - (1 + 24 * index) * 3_600_000,
-          sessions: Math.max(1, 48 - 5 * index),
+          ...(options.activity?.[name] ?? {
+            lastActiveAt: Date.now() - (1 + 24 * index) * 3_600_000,
+            sessions: Math.max(1, 48 - 5 * index),
+            sessionsPartial: false,
+          }),
           repository: options.repositories?.[name],
           relevance: options.reverseRank ? index : names.length - index,
           worktreePaths: options.worktreePaths?.[name],
@@ -2367,6 +2374,110 @@ test("finding projects lists them newest first with their activity", async ({
   await page.getByRole("searchbox", { name: "Search projects" }).fill("");
   await page.screenshot({ path: info.outputPath("recent-projects.png") });
 });
+
+test("an invalid activity date leaves the project selectable after dated rows", async ({
+  page,
+}) => {
+  await fixture(page, {
+    step: "discover",
+    sample: true,
+    activity: {
+      Orka: {
+        lastActiveAt: 1_795_000_000_000_000_000,
+        sessions: 48,
+        sessionsPartial: false,
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Find my projects" }).click();
+  const rows = page.locator(".onboarding-flow__project");
+  await expect(rows.locator("strong")).toHaveText(["Nimbus", "Zephyr", "Orka"]);
+  const undated = rows.last();
+  await expect(undated.locator("time")).toHaveCount(0);
+  await expect(undated.getByText("48 sessions", { exact: true })).toBeVisible();
+  await undated.getByRole("checkbox").check();
+  await expect(page.getByRole("button", { name: "Proceed" })).toBeEnabled();
+});
+
+test("returning from a saved review sorts rows by activity and preserves choices", async ({
+  page,
+}) => {
+  await fixture(page, {
+    step: "review",
+    sample: true,
+    unselected: [1],
+    activity: { Orka: { lastActiveAt: 1 } },
+  });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  const rows = page.locator(".onboarding-flow__project");
+  await expect(rows.locator("strong")).toHaveText(["Nimbus", "Zephyr", "Orka"]);
+  await expect(rows.first().getByRole("checkbox")).not.toBeChecked();
+  await expect(rows.last().getByRole("checkbox")).toBeChecked();
+});
+
+test("bounded session counts are labeled as lower bounds", async ({ page }) => {
+  await fixture(page, {
+    step: "discover",
+    sample: true,
+    historyTruncated: true,
+    activity: { Orka: { sessions: 1000, sessionsPartial: true } },
+  });
+  await page.getByRole("button", { name: "Find my projects" }).click();
+  await expect(page.getByText("1000+ sessions", { exact: true })).toBeVisible();
+});
+
+test("a saved review with legacy activity distinguishes absent counts from unverified counts", async ({
+  page,
+}) => {
+  await fixture(page, {
+    step: "review",
+    projectNames: ["Orka", "Nimbus"],
+    activity: { Orka: {}, Nimbus: { sessions: 9 } },
+  });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  const rows = page.locator(".onboarding-flow__project");
+  await expect(rows.locator("strong")).toHaveText(["Orka", "Nimbus"]);
+  await expect(rows.first().locator(".onboarding-flow__activity")).toHaveCount(
+    0,
+  );
+  await expect(rows.first().getByRole("checkbox")).toBeChecked();
+  await expect(
+    rows.last().getByText("9+ sessions", { exact: true }),
+  ).toBeVisible();
+});
+
+for (const width of [900, 1160]) {
+  test(`long repository names leave room for source badges and activity at ${width}px`, async ({
+    page,
+  }) => {
+    const repository =
+      "payments-infrastructure/documentation_management_portal_service";
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await fixture(page, { step: "select", repositories: { Orka: repository } });
+    const row = page.locator(".onboarding-flow__project").first();
+    const name = row.locator("strong");
+    await expect(name).toHaveText(repository);
+    await expect(name).toHaveAttribute("title", repository);
+    await page.evaluate(() => document.fonts.ready);
+    const clipped = await name.evaluate((el) => ({
+      overflow: getComputedStyle(el).overflowX,
+      textOverflow: getComputedStyle(el).textOverflow,
+      truncated: el.scrollWidth > el.clientWidth,
+    }));
+    expect(clipped).toEqual({
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      truncated: true,
+    });
+    const bounds = await name.boundingBox();
+    const badges = await row.locator(".onboarding-flow__tools").boundingBox();
+    const activity = await row
+      .locator(".onboarding-flow__activity")
+      .boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(badges!.x);
+    expect(badges!.x + badges!.width).toBeLessThanOrEqual(activity!.x);
+  });
+}
 
 test("ambiguous cloud matches require a project choice before sync", async ({
   page,

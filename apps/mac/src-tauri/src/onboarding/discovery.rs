@@ -43,6 +43,7 @@ impl Candidate {
     }
 }
 const DAY: u64 = 86_400_000;
+const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Day numbers for history file times, used for the active-day signal.
 fn active_days<I: IntoIterator<Item = u64>>(times: I) -> BTreeSet<u64> {
     times
@@ -154,7 +155,7 @@ impl Budget {
         }
     }
     fn next(&mut self) -> bool {
-        if self.files >= 2000 || self.start.elapsed() >= Duration::from_secs(5) {
+        if self.files >= 2000 || self.start.elapsed() >= SCAN_TIMEOUT {
             self.truncated = true;
             return false;
         }
@@ -163,7 +164,7 @@ impl Budget {
     }
     fn tick(&mut self) -> bool {
         self.walked += 1;
-        if self.walked > 20_000 || self.start.elapsed() >= Duration::from_secs(5) {
+        if self.walked > 20_000 || self.start.elapsed() >= SCAN_TIMEOUT {
             self.truncated = true;
             return false;
         }
@@ -188,7 +189,7 @@ impl Budget {
             Ok(entries) => {
                 for entry in entries {
                     // After the deadline we can no longer tell what's in the directory.
-                    if self.start.elapsed() >= Duration::from_secs(5) {
+                    if self.start.elapsed() >= SCAN_TIMEOUT {
                         self.truncated = true;
                         break;
                     }
@@ -696,7 +697,11 @@ fn claude(
                 if !budget.next() {
                     break;
                 }
-                let last = data["lastSessionDate"].as_u64().unwrap_or(0);
+                // The renderer consumes epoch milliseconds within JavaScript Date’s range.
+                let last = data["lastSessionDate"]
+                    .as_u64()
+                    .filter(|last| *last <= 8_640_000_000_000_000)
+                    .unwrap_or(0);
                 records.push(Record {
                     cwd: PathBuf::from(path),
                     tool: Some("claude"),
@@ -1110,7 +1115,10 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
                 "alreadyConnected":connected_folders.contains_key(&path),
                 "pendingChanges":connected_folders.get(&path).copied().unwrap_or(0)
             });
-            if let Some(repository) = repository_name(&path) {
+            if c.sessions > 0 {
+                project["sessionsPartial"] = json!(budget.incomplete());
+            }
+            if let Some(repository) = repository_name(&path, budget.start + SCAN_TIMEOUT) {
                 project["repository"] = json!(repository);
             }
             if !c.worktree_paths.is_empty() {
@@ -1163,9 +1171,9 @@ pub fn normalize_remote(raw: &str) -> Option<String> {
     Some(format!("{host}/{path}"))
 }
 /// `owner/repo` from the checkout's origin remote, or its first other remote.
-fn repository_name(root: &Path) -> Option<String> {
-    let (origin, other) = remote_urls(root).ok()?;
-    let remote = normalize_remote(origin.last().or(other.first())?)?;
+fn repository_name(root: &Path, deadline: Instant) -> Option<String> {
+    let (origin, other) = remote_urls(root, Some(deadline)).ok()?;
+    let remote = normalize_remote(origin.first().or(other.first())?)?;
     let (_, path) = remote.split_once('/')?;
     Some(path.to_owned())
 }
@@ -1175,7 +1183,7 @@ pub(crate) fn key_for_remote(url: &str) -> Option<String> {
 
 pub fn remote_key(path: &str) -> Result<Option<String>> {
     let root = fs::canonicalize(path).map_err(|_| "Project folder is unavailable")?;
-    let (origin, other) = remote_urls(&root)?;
+    let (origin, other) = remote_urls(&root, None)?;
     Ok(origin
         .last()
         .or(other.first())
@@ -1198,7 +1206,7 @@ fn source_remote_keys(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
     else {
         return Ok(Vec::new());
     };
-    let (origin, other) = remote_urls(root)?;
+    let (origin, other) = remote_urls(root, None)?;
     Ok(origin
         .into_iter()
         .chain(other)
@@ -1206,7 +1214,12 @@ fn source_remote_keys(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
         .collect())
 }
 
-fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
+/// Source identity uses only literal URLs in this checkout's config. A display
+/// name can also consult Git for checkout-local includes and their conditions.
+fn remote_urls(
+    root: &Path,
+    display_deadline: Option<Instant>,
+) -> Result<(Vec<String>, Vec<String>)> {
     if !root.join(".git").exists() {
         return Ok(Default::default());
     }
@@ -1231,7 +1244,16 @@ fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
             Err(error) => return Err(error.to_string()),
         };
         let line = line.trim();
-        if line.starts_with('[') {
+        if let Some(header) = line.strip_prefix('[') {
+            let section = header
+                .split([']', ' ', '\t', '.'])
+                .next()
+                .unwrap_or_default();
+            if let Some(deadline) = display_deadline.filter(|_| {
+                section.eq_ignore_ascii_case("include") || section.eq_ignore_ascii_case("includeIf")
+            }) {
+                return Ok(included_remote_urls(root, deadline).unwrap_or_default());
+            }
             current = line.to_string();
         } else if current.starts_with("[remote ") {
             if let Some((key, value)) = line.split_once('=') {
@@ -1247,6 +1269,46 @@ fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
         }
     }
     Ok((origin, other))
+}
+/// Ask Git to expand includes in config order. Ordinary checkouts take the
+/// in-process path above. This optional label shares the history scan deadline.
+fn included_remote_urls(root: &Path, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
+    let timeout = deadline
+        .checked_duration_since(Instant::now())?
+        .min(Duration::from_millis(250));
+    let mut command = std::process::Command::new("/usr/bin/git");
+    command
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", db::home().ok()?)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .arg("--git-dir")
+        .arg(root.join(".git"))
+        .args([
+            "config",
+            "--local",
+            "--includes",
+            "--null",
+            "--get-regexp",
+            r"^remote\..*\.url$",
+        ]);
+    let output = crate::session_launcher::output(&mut command, timeout).ok()?;
+    if !output.status.success() || output.stdout.len() > 65_536 {
+        return None;
+    }
+    let data = std::str::from_utf8(&output.stdout).ok()?;
+    let mut origin = Vec::new();
+    let mut other = Vec::new();
+    for entry in data.split_terminator('\0') {
+        let (key, url) = entry.split_once('\n')?;
+        if key == "remote.origin.url" {
+            origin.push(url.to_owned());
+        } else {
+            other.push(url.to_owned());
+        }
+    }
+    Some((origin, other))
 }
 #[cfg(test)]
 mod tests {
@@ -1628,23 +1690,62 @@ mod tests {
         assert!(rows[0].relevance > 70.0);
     }
     #[test]
-    fn repository_name_reads_the_origin_remote() {
+    fn repository_name_uses_the_first_fetch_url_of_origin_or_the_first_other_remote() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
+        let name = || repository_name(root, Instant::now() + SCAN_TIMEOUT);
         fs::create_dir_all(root.join(".git")).unwrap();
-        assert_eq!(repository_name(root), None);
+        assert_eq!(name(), None);
         fs::write(
             root.join(".git/config"),
-            "[remote \"upstream\"]\nurl = git@github.com:Other/Fork.git\n[remote \"origin\"]\nurl = https://github.com/QuayLabsHQ/Orka.git\n",
+            "[remote \"upstream\"]\nurl = git@github.com:Other/Fork.git\n[remote \"origin\"]\nurl = https://github.com/QuayLabsHQ/Orka.git\nurl = https://github.com/Mirror/Copy.git\n",
         )
         .unwrap();
-        assert_eq!(repository_name(root).as_deref(), Some("quaylabshq/orka"));
+        assert_eq!(name().as_deref(), Some("quaylabshq/orka"));
         fs::write(
             root.join(".git/config"),
             "[remote \"upstream\"]\nurl = git@gitlab.com:team/app.git\n",
         )
         .unwrap();
-        assert_eq!(repository_name(root).as_deref(), Some("team/app"));
+        assert_eq!(name().as_deref(), Some("team/app"));
+    }
+    #[test]
+    fn repository_name_reads_local_includes_in_place_without_changing_source_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success());
+        fs::write(
+            root.join(".git/fixture-remotes"),
+            "[remote \"origin\"]\nurl = https://github.com/team/source.git\n",
+        )
+        .unwrap();
+        fs::write(root.join(".git/config"), "[include]\npath = fixture-remotes\n[remote \"origin\"]\nurl = https://github.com/team/mirror.git\n").unwrap();
+        assert_eq!(
+            repository_name(root, Instant::now() + SCAN_TIMEOUT).as_deref(),
+            Some("team/source")
+        );
+        assert_eq!(
+            remote_key(root.to_str().unwrap()).unwrap(),
+            key_for_remote("https://github.com/team/mirror.git")
+        );
+        assert_eq!(repository_name(root, Instant::now()), None);
+        fs::write(
+            root.join(".git/config"),
+            format!(
+                "[includeIf \"gitdir:{}/.git\"]\npath = fixture-remotes\n",
+                root.canonicalize().unwrap().display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            repository_name(root, Instant::now() + SCAN_TIMEOUT).as_deref(),
+            Some("team/source")
+        );
     }
     #[test]
     fn active_days_count_the_last_ninety_days() {
@@ -2242,6 +2343,8 @@ mod tests {
             )
             .unwrap();
         }
+        // A broken config timestamp must not supersede the valid transcript time.
+        fs::write(home.join(".claude.json"), json!({"projects":{project.to_str().unwrap():{"lastSessionDate":1_780_000_000_000_000_000_u64}}}).to_string()).unwrap();
         let records = claude(
             &home,
             &claude_home,
