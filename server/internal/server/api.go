@@ -477,7 +477,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		})
 		if err == nil {
 			if _, updateErr := s.transaction(r.Context(), func(q *Queries) any {
-				q.Exec("update orka.projects set last_sync_at=now() where id=$1", project)
+				q.Exec("update orka.projects set last_sync_at=greatest(last_sync_at, now()) where id=$1", project)
 				return nil
 			}); updateErr != nil {
 				log.Print("project_last_sync_update_failed")
