@@ -775,7 +775,7 @@ pub(crate) struct InspectionSource {
 }
 
 impl InspectionSource {
-    fn read(self, db: &rusqlite::Connection) -> Result<crate::history::SessionRead> {
+    pub(crate) fn read(self, db: &rusqlite::Connection) -> Result<crate::history::SessionRead> {
         if self.stored {
             Ok(crate::history::SessionRead::stored(self.resource))
         } else {
@@ -1151,7 +1151,7 @@ pub async fn session_handoff_prompt(
         let Some(selection) = session_snapshot else {
             return crate::session_launcher::handoff_prompt(&id);
         };
-        let snapshot = validated_session_snapshot(&db::open()?, &id, selection)?;
+        let snapshot = validated_session_snapshot(&db::open()?, &id, &selection)?;
         crate::session_launcher::snapshot_handoff_prompt(&snapshot, &snapshot.resource["revision"])
     })
     .await
@@ -1180,7 +1180,7 @@ pub async fn resume_session(
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshotSelection {
     #[serde(skip_serializing_if = "Option::is_none")]
-    conflict_id: Option<String>,
+    pub(crate) conflict_id: Option<String>,
     #[serde(flatten)]
     version: SessionSnapshotVersion,
 }
@@ -1201,7 +1201,7 @@ enum SessionSnapshotVersion {
     Reviewed { reviewed: Value },
 }
 
-const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
+pub(crate) const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
 
 /// A fork can materialize new history without changing its catalog revision.
 /// Compare the actual session files and provider; title or timestamp edits do
@@ -1223,10 +1223,10 @@ pub(crate) fn session_snapshot_hash(session: &Value) -> String {
     db::digest(snapshot.to_string().as_bytes())
 }
 
-fn validated_session_snapshot(
+pub(crate) fn validated_session_snapshot(
     db: &rusqlite::Connection,
     id: &str,
-    snapshot: SessionSnapshotSelection,
+    snapshot: &SessionSnapshotSelection,
 ) -> Result<crate::history::SessionRead> {
     let source = inspection_source(db, id, snapshot.conflict_id.as_deref()).map_err(|error| {
         if error == CONFLICT_PREVIEW_MISSING {
@@ -1235,13 +1235,13 @@ fn validated_session_snapshot(
             error
         }
     })?;
-    let expected = match snapshot.version {
-        SessionSnapshotVersion::Hash { snapshot_hash } => snapshot_hash,
+    let expected = match &snapshot.version {
+        SessionSnapshotVersion::Hash { snapshot_hash } => snapshot_hash.clone(),
         SessionSnapshotVersion::Reviewed { reviewed } => {
             if !source.stored || source.resource["deleted"] == true {
                 return Err(SESSION_SNAPSHOT_CHANGED.into());
             }
-            session_snapshot_hash(&reviewed)
+            session_snapshot_hash(reviewed)
         }
     };
     let resource = source.read(db)?;
@@ -1265,7 +1265,7 @@ pub fn export_bundle(
     let Some(snapshot) = session_snapshot else {
         return bundles::export(&db, &id, &path);
     };
-    let resource = validated_session_snapshot(&db, &id, snapshot)?;
+    let resource = validated_session_snapshot(&db, &id, &snapshot)?;
     bundles::export_snapshot(&db, &resource, &path)
 }
 /// Exports the authorized snapshot, returning true when fresh capture was

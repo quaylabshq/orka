@@ -206,6 +206,11 @@ pub fn run() {
                 )),
                 "handoff-candidates" => crate::handoffs::candidates_command(
                     super::field(&input, "sessionId")?,
+                    serde_json::from_value::<Option<crate::commands::SessionSnapshotSelection>>(
+                        input["sessionSnapshot"].clone(),
+                    )
+                    .map_err(|e| e.to_string())?
+                    .as_ref(),
                     input["accountId"].as_str().map(str::to_owned),
                     input["serviceOrigin"].as_str().map(str::to_owned),
                 ),
