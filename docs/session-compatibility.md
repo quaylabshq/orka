@@ -74,12 +74,18 @@ candidate with the same session and folder identity. It never starts Codex's app
 server or changes an existing rollout.
 
 Compressed histories and archived current rollouts retain their native state.
+Codex can compress a rollout after recording its path, so the index may still
+name the original `.jsonl` file. When that file is gone, discovery uses its
+`.jsonl.zst` copy and applies the same identity checks.
 Normal segmented histories, including legacy segments inherited by a v2
 continuation, still use exact inherited byte and ordinal boundaries. If the
 index is unavailable, unfamiliar, or cannot identify a safe replacement,
 conflicting histories remain preserved and discovery reports the problem.
 Repeated identical discovery warnings appear once; distinct failures remain
-visible, and a successful local refresh clears resolved warnings.
+visible, and a successful local refresh clears resolved warnings. A refresh that
+completes but cannot read some items keeps the partial warning with **Check
+again**; **Couldn’t refresh** and **Try again** appear only when the refresh
+itself fails.
 
 ## Native import strategies
 

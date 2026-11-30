@@ -70,7 +70,7 @@ export interface ResourceIndexProps {
   /** Session titles still loading. */
   loading?: boolean;
   discovering?: boolean;
-  discoveryResult?: { errors: string[] };
+  discoveryResult?: { errors: string[]; failed?: boolean };
   onRefreshLocal?: () => void;
   /** A notice above the toolbar, such as unavailable session titles. */
   status?: React.ReactNode;
@@ -138,7 +138,9 @@ export function ResourceIndex({
     )
       return;
     setRefreshRequest(null);
-    setRefreshFailed(Boolean(discoveryResult?.errors.length));
+    // A completed refresh can still report items it couldn't read. Only a
+    // refresh that didn't run says so; repeating it won't fix those items.
+    setRefreshFailed(Boolean(discoveryResult?.failed));
     if (!discoveryResult?.errors.length)
       notify({
         kind: "success",
@@ -469,7 +471,11 @@ export function ResourceIndex({
                 <span className={refreshing ? "sync-activity-icon" : ""}>
                   <Icon icon={RefreshCwIcon} size="sm" />
                 </span>
-                {refreshing ? "Checking…" : "Try again"}
+                {refreshing
+                  ? "Checking…"
+                  : discoveryResult?.failed
+                    ? "Try again"
+                    : "Check again"}
               </Button>
             )}
           </div>
