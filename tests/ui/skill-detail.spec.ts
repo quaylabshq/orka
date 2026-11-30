@@ -1441,26 +1441,36 @@ test("an up-to-date preview needs no install action", async ({ page }) => {
   await expect(dialog.locator(".review-footer")).toHaveCount(0);
 });
 
-for (const primary of ["approved", "older", "missing"] as const) {
-  test(`incoming review includes a divergent second copy when the first is ${primary}`, async ({
+for (const primary of ["approved", "older", "missing", "matching"] as const) {
+  test(`incoming review compares local copies when the first is ${primary}`, async ({
     page,
   }) => {
     const approved = { "SKILL.md": "Approved instructions\n" };
     const manifest = [{ path: "SKILL.md", hash: "approved", binary: false }];
+    const second = { "SKILL.md": "Private Claude instructions\n" };
     const first: Record<string, string> =
       primary === "missing"
         ? {}
-        : {
-            "SKILL.md":
-              primary === "approved"
-                ? approved["SKILL.md"]
-                : "Older instructions\n",
-          };
+        : primary === "matching"
+          ? second
+          : {
+              "SKILL.md":
+                primary === "approved"
+                  ? approved["SKILL.md"]
+                  : "Older instructions\n",
+            };
     const firstManifest =
-      primary === "missing" ? [] : [{ ...manifest[0], hash: primary }];
-    const second = { "SKILL.md": "Private Claude instructions\n" };
+      primary === "missing"
+        ? []
+        : [
+            {
+              ...manifest[0],
+              hash: primary === "matching" ? "private" : primary,
+            },
+          ];
     await skillFixture(page, {
       installation: "blocked",
+      skillReviewFingerprint: "local-conflict",
       preview: {
         dirty: true,
         before: primary === "missing" ? second : first,
@@ -1491,6 +1501,18 @@ for (const primary of ["approved", "older", "missing"] as const) {
       name: "Review local update",
       exact: true,
     });
+    const summary = dialog.locator(".review-copies");
+    await expect(summary.locator(".review-note")).toHaveText(
+      primary === "missing"
+        ? "Affected locations · 2 locations"
+        : primary === "matching"
+          ? "Affected copies · 2 copies"
+          : "Copies don’t match · 2 copies",
+    );
+    await expect(summary.locator("li")).toHaveText([
+      ".agents/skills/example",
+      ".claude/skills/example",
+    ]);
     await expect(dialog.getByText("Up to date", { exact: true })).toHaveCount(
       0,
     );

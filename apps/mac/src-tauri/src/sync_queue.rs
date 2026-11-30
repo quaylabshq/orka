@@ -92,12 +92,7 @@ fn outage(error: &str) -> bool {
     let code = error
         .split_once(':')
         .and_then(|(code, _)| code.parse::<u16>().ok());
-    matches!(
-        error,
-        "Cloud unavailable; local work stays queued"
-            | "Blob upload failed; retry retained"
-            | "Blob download failed"
-    ) || matches!(code, Some(408 | 500..=599))
+    crate::sync::cloud_transport_error(error) || matches!(code, Some(408 | 500..=599))
 }
 
 fn iso(at: i64) -> Option<String> {
