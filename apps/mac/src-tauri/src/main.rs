@@ -370,6 +370,7 @@ fn main() {
                 commands::retry_sign_in_storage,
                 commands::sign_out,
                 commands::sync_now,
+                commands::rescan_project,
                 commands::cancel_sync,
                 commands::sync_queue_state,
                 commands::sync_progress,

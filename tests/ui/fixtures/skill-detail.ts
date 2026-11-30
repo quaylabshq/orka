@@ -28,6 +28,7 @@ export type SkillFixtureOptions = {
   /** Stay on the Skills index instead of opening the skill. */
   open?: false;
   previewFailure?: "once";
+  skillReviewFingerprint?: string;
   preview?: Partial<InstallPreview>;
 };
 
@@ -161,6 +162,7 @@ export async function skillFixture(
               ? "locally_modified"
               : "current",
         availableRevision: 3,
+        skillReviewFingerprint: options.skillReviewFingerprint,
       };
       const drafts = options.draft
         ? [

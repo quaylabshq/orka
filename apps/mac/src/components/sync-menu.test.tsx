@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -7,7 +8,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Snapshot, SyncQueueEntry } from "../types.js";
-import type { ProjectAttention } from "./sync-attention.js";
 import { SyncMenu } from "./sync-menu.js";
 
 const state: Snapshot = {
@@ -24,21 +24,14 @@ const state: Snapshot = {
   activity: [],
   outbox: [],
   errors: [],
-  sync: { online: true, lastSync: "2026-11-19T00:00:00Z" },
+  sync: {
+    online: true,
+    lastSync: new Date(Date.now() - 5 * 60_000).toISOString(),
+  },
   daemon: { running: true },
   devices: [],
   deviceId: "device",
   background: true,
-};
-
-const attention: ProjectAttention = {
-  items: [],
-  outbox: [],
-  waitingRequests: [],
-  historyRequests: [],
-  historyDrafts: [],
-  activity: [],
-  accountIssues: [],
 };
 
 const entry = (
@@ -53,38 +46,67 @@ const entry = (
   ...extra,
 });
 
+const uploading: Snapshot = {
+  ...state,
+  syncProgress: {
+    projectId: "one",
+    label: "Uploading changes",
+    detail: "Orka · AGENTS.md",
+    completed: 2,
+    total: 8,
+    direction: "upload",
+  },
+};
+
+const failedUpload: Snapshot = {
+  ...state,
+  resources: [
+    {
+      resourceId: "guide",
+      projectId: "two",
+      kind: "skill",
+      title: "Writing guide",
+      source: "shared",
+      logicalPath: "writing-guide",
+      files: [],
+      deleted: false,
+      owner: "user",
+      updatedBy: "user",
+      updatedAt: "2026-11-19T00:00:00Z",
+      hash: "hash",
+      revision: 1,
+    },
+  ],
+  outbox: [
+    {
+      id: "up",
+      project: "two",
+      resourceId: "guide",
+      error: "503: Service unavailable",
+    },
+  ],
+};
+
 function menu(
-  queue: SyncQueueEntry[],
-  snapshot = state,
-  onCancel = vi.fn(),
-  review: ProjectAttention = attention,
+  snapshot: Snapshot,
+  queue: SyncQueueEntry[] = [],
+  onAction: (action: unknown) => unknown = vi.fn(),
+  busy = false,
 ) {
   return (
     <SyncMenu
-      placement="header"
       state={snapshot}
-      attention={review}
-      busy={false}
-      open
+      projectId="one"
       queue={queue}
-      onCancel={onCancel}
-      onSync={vi.fn()}
-      onRetry={vi.fn()}
+      busy={busy}
+      open
+      onAction={onAction}
       onSettings={vi.fn()}
-      onConnect={vi.fn()}
-      onOpen={vi.fn()}
     />
   );
 }
 
-function row(project: string) {
-  const rows = Array.from(
-    document.querySelectorAll<HTMLElement>(".sync-queue-row"),
-  );
-  const result = rows.find((element) => element.textContent?.includes(project));
-  expect(result, `Queue row for ${project}`).toBeTruthy();
-  return result!;
-}
+const nowBlock = () => screen.getByRole("region", { name: "Current sync" });
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -102,231 +124,243 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("the panel identifies its scope and keeps an idle queue compact", () => {
-  render(menu([]));
-  expect(screen.getByText("All projects")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Sync now" })).toBeTruthy();
-  expect(document.querySelector(".sync-queue-row")).toBeNull();
+test("an idle workspace is one Now block with Sync now and nothing else", () => {
+  const onAction = vi.fn();
+  render(menu(state, [], onAction));
+  expect(nowBlock().textContent).toContain("Up to date");
+  expect(nowBlock().textContent).toContain("Synced 5 min ago · 3 projects");
+  expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
-});
-
-test("pending uploads cannot be presented as up to date", () => {
-  const outbox: Snapshot["outbox"] = [
-    { id: "pending", project: "one", error: null },
-  ];
-  render(menu([], { ...state, outbox }, vi.fn(), { ...attention, outbox }));
-  expect(document.querySelector(".sync-menu-status")?.textContent).toContain(
-    "Changes pending",
-  );
-  expect(document.querySelector(".sync-status")?.textContent).toBe("Pending");
-  expect(screen.queryByText("Up to date", { exact: true })).toBeNull();
-});
-
-test("queued projects give the overview and trigger the same queued state", () => {
-  render(menu([entry("two")]));
-  expect(document.querySelector(".sync-menu-status")?.textContent).toContain(
-    "Sync queued",
-  );
-  expect(document.querySelector(".sync-status")?.textContent).toBe("Queued");
-  expect(screen.queryByText("Up to date", { exact: true })).toBeNull();
-});
-
-test("waiting retries give the overview and trigger the same waiting state", () => {
-  render(
-    menu([
-      entry("three", {
-        state: "waiting",
-        attempts: 2,
-        notBefore: new Date(Date.now() + 120_000).toISOString(),
-      }),
-    ]),
-  );
-  expect(document.querySelector(".sync-menu-status")?.textContent).toContain(
-    "Waiting to retry",
-  );
-  expect(document.querySelector(".sync-status")?.textContent).toBe(
-    "Waiting to retry",
-  );
-  expect(screen.queryByText("Up to date", { exact: true })).toBeNull();
-});
-
-test("active project progress belongs to its row above the waiting projects", () => {
-  render(
-    menu([entry("one", { state: "running" }), entry("two")], {
-      ...state,
-      syncProgress: {
-        projectId: "one",
-        label: "Uploading changes",
-        detail: "Orka · AGENTS.md",
-        completed: 2,
-        total: 8,
-      },
-    }),
-  );
-  const active = row("Orka");
-  expect(active.closest(".sync-menu-progress")).toBeTruthy();
+  expect(screen.queryByText("All projects")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({ kind: "syncNow" });
   expect(
-    within(active).getByRole("button", { name: "Cancel sync for Orka" }),
-  ).toBeTruthy();
-  expect(document.querySelector(".sync-menu-progress")?.textContent).toContain(
-    "Uploading changes",
+    screen.getAllByRole("button", { name: "Up to date" })[0].textContent,
+  ).toBe("Up to date");
+});
+
+test("a transfer shows its count, item, progress line and Stop for its project", () => {
+  const onAction = vi.fn();
+  render(
+    menu(
+      uploading,
+      [entry("one", { state: "running" }), entry("two")],
+      onAction,
+    ),
   );
-  expect(document.querySelector(".sync-menu-progress")?.textContent).toContain(
-    "AGENTS.md",
-  );
+  expect(nowBlock().textContent).toContain("Uploading changes");
+  expect(nowBlock().textContent).toContain("Orka · 2 of 8 changes · AGENTS.md");
   const bar = screen.getByRole("progressbar", { name: "Uploading changes" });
   expect(bar.getAttribute("aria-valuenow")).toBe("2");
   expect(bar.getAttribute("aria-valuemax")).toBe("8");
-  expect(row("Docs").closest(".sync-menu-feed")).toBeTruthy();
-  expect(document.querySelectorAll(".sync-queue-row")).toHaveLength(2);
-});
-
-test("waiting retries have a relative label, an exact retry time and Cancel", () => {
-  const at = new Date(Date.now() + 120_000);
-  const onCancel = vi.fn();
-  render(
-    menu(
-      [
-        entry("three", {
-          state: "waiting",
-          attempts: 2,
-          notBefore: at.toISOString(),
-        }),
-      ],
-      state,
-      onCancel,
-    ),
-  );
-  const waiting = row("Site");
-  expect(waiting.textContent).toContain("Waiting to retry");
-  expect(waiting.textContent).toMatch(/in 2 min/);
-  expect(
-    Array.from(waiting.querySelectorAll("[title]")).some((element) =>
-      element.getAttribute("title")?.includes(at.toLocaleString()),
-    ),
-  ).toBe(true);
   fireEvent.click(
-    within(waiting).getByRole("button", { name: "Cancel sync for Site" }),
+    within(nowBlock()).getByRole("button", { name: "Stop sync for Orka" }),
   );
-  expect(onCancel).toHaveBeenCalledExactlyOnceWith("three");
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "cancel",
+    projectId: "one",
+  });
+  const upNext = screen.getByRole("tab", { name: /Up next/ });
+  expect(upNext.getAttribute("aria-selected")).toBe("true");
+  const rows = screen.getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual(["DocsQueued"]);
 });
 
-test("Cancel targets each running or queued project's identity", () => {
-  const onCancel = vi.fn();
+test("stopping disables Stop until the worker settles", () => {
   render(
-    menu([entry("one", { state: "running" }), entry("two")], state, onCancel),
+    menu(uploading, [
+      entry("one", { state: "running", cancelRequested: true }),
+    ]),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Cancel sync for Docs" }));
-  fireEvent.click(screen.getByRole("button", { name: "Cancel sync for Orka" }));
-  expect(onCancel.mock.calls).toEqual([["two"], ["one"]]);
-});
-
-test("a cancelled active project stays visible as stopping until its worker settles", () => {
-  const onCancel = vi.fn();
-  const view = render(
-    menu([entry("one", { state: "running" }), entry("two")], state, onCancel),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Cancel sync for Orka" }));
-  view.rerender(
-    menu(
-      [entry("one", { state: "running", cancelRequested: true }), entry("two")],
-      state,
-      onCancel,
-    ),
-  );
-  const stopping = row("Orka");
-  expect(stopping.textContent).toContain("Stopping");
-  const stop = within(stopping).getByRole("button");
-  expect(stop.hasAttribute("disabled")).toBe(true);
-  fireEvent.click(stop);
-  expect(onCancel).toHaveBeenCalledExactlyOnceWith("one");
-  view.rerender(menu([entry("two")], state, onCancel));
-  expect(document.querySelector(".sync-menu-progress")).toBeNull();
-  expect(document.querySelectorAll(".sync-queue-row")).toHaveLength(1);
-  expect(row("Docs")).toBeTruthy();
-});
-
-test("a stale phase from a different project is not attributed to the active one", () => {
-  render(
-    menu([entry("one", { state: "running" })], {
-      ...state,
-      syncProgress: {
-        projectId: "two",
-        label: "Downloading updates",
-        detail: "Docs-only private phase",
-        completed: 4,
-        total: 5,
-      },
-    }),
-  );
-  expect(row("Orka")).toBeTruthy();
-  expect(screen.queryByText("Docs-only private phase")).toBeNull();
-  expect(
-    screen.queryByRole("progressbar", { name: "Downloading updates" }),
-  ).toBeNull();
-});
-
-test("legacy and workspace progress remains readable without a project identity", () => {
-  render(
-    menu([], {
-      ...state,
-      syncProgress: {
-        label: "Connecting to sync service",
-        detail: "Refreshing devices",
-        completed: 0,
-        total: null,
-      },
-    }),
-  );
-  expect(document.querySelector(".sync-menu-progress")?.textContent).toContain(
-    "Connecting to sync service",
-  );
-  expect(document.querySelector(".sync-menu-progress")?.textContent).toContain(
-    "Refreshing devices",
-  );
+  expect(nowBlock().textContent).toContain("Stopping…");
+  expect(nowBlock().textContent).toContain("Finishing AGENTS.md");
   expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(
+    within(nowBlock())
+      .getByRole("button", { name: "Stop sync for Orka" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
 });
 
-test("project activity precedes attention and technical diagnostics stay collapsed", () => {
-  render(
-    menu([entry("two")], state, vi.fn(), {
-      ...attention,
-      items: [
-        {
-          key: "file",
-          title: "A changed file",
-          messages: ["Review this file"],
-          errors: [],
-          paths: [],
-          requests: [],
-          conflicts: [],
-          uploads: [],
-        },
-      ],
-      accountIssues: [
-        {
-          source: "history:unattributed:fixture",
-          error: "Some local history is unavailable",
-        },
-      ],
+test("the pressed action reads Working… while the workspace is busy", () => {
+  let finish = () => {};
+  const onAction = vi.fn(
+    () => new Promise<void>((resolve) => (finish = resolve)),
+  );
+  const view = render(menu(state, [], onAction));
+  fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+  view.rerender(menu(state, [], onAction, true));
+  const working = within(nowBlock()).getByRole("button", { name: "Working…" });
+  expect(working.hasAttribute("disabled")).toBe(true);
+  act(() => finish());
+});
+
+test("Needs you opens first, rows act once, and arrow keys switch tabs", () => {
+  const onAction = vi.fn();
+  render(menu(failedUpload, [entry("three")], onAction));
+  const needsYou = screen.getByRole("tab", { name: /Needs you/ });
+  expect(needsYou.getAttribute("aria-selected")).toBe("true");
+  expect(needsYou.textContent).toBe("Needs you1");
+  const panel = screen.getByRole("tabpanel");
+  expect(panel.textContent).toContain("Writing guide");
+  expect(panel.textContent).toContain(
+    "Upload failed · 503: Service unavailable",
+  );
+  fireEvent.click(
+    within(panel).getByRole("button", {
+      name: "Retry project uploads for Docs",
     }),
   );
-  const heading = screen.getByRole("heading", { name: /attention/i });
-  expect(
-    Boolean(
-      row("Docs").compareDocumentPosition(heading) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-    ),
-  ).toBe(true);
-  const details = document.querySelector(
-    "[aria-label='Account diagnostics'] details",
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "retryUploads",
+    projectId: "two",
+  });
+  fireEvent.keyDown(needsYou, { key: "ArrowRight" });
+  const upNext = screen.getByRole("tab", { name: /Up next/ });
+  expect(upNext.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(upNext);
+  expect(screen.getByRole("tabpanel").textContent).toContain("Site");
+  fireEvent.keyDown(upNext, { key: "Home" });
+  expect(needsYou.getAttribute("aria-selected")).toBe("true");
+});
+
+test("an empty tab is a quiet empty state", () => {
+  render(menu(failedUpload));
+  fireEvent.click(screen.getByRole("tab", { name: /Up next/ }));
+  expect(screen.getByRole("tabpanel").textContent).toBe("Nothing queued");
+});
+
+test("Cancel targets its project and focus moves on when the row leaves", () => {
+  const onAction = vi.fn();
+  const queue = [
+    entry("two"),
+    entry("three", {
+      state: "waiting",
+      notBefore: new Date(Date.now() + 120_000).toISOString(),
+    }),
+  ];
+  const view = render(menu(state, queue, onAction));
+  expect(screen.getByRole("tabpanel").textContent).toContain("Retry in 2 min");
+  const cancel = screen.getByRole("button", { name: "Cancel sync for Docs" });
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "cancel",
+    projectId: "two",
+  });
+  view.rerender(menu(state, queue.slice(1), onAction));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Cancel sync for Site" }),
   );
-  expect(details).toBeTruthy();
-  expect(details!.hasAttribute("open")).toBe(false);
+});
+
+test("a busy action hands focus back to its control once the workspace settles", () => {
+  const queue = [entry("two"), entry("three")];
+  const view = render(menu(state, queue));
+  const cancel = screen.getByRole("button", { name: "Cancel sync for Site" });
+  cancel.focus();
+  view.rerender(menu(state, queue, vi.fn(), true));
+  // A disabled control loses focus to the page in a real browser.
+  cancel.blur();
+  view.rerender(menu(state, queue, vi.fn(), false));
+  expect(document.activeElement).toBe(cancel);
+});
+
+test("Stop that stays disabled moves focus to Close, never to another project's ×", () => {
+  const onAction = vi.fn();
+  const queue = [entry("one", { state: "running" }), entry("two")];
+  const view = render(menu(uploading, queue, onAction));
   expect(
-    Boolean(
-      heading.compareDocumentPosition(details!) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
+    screen.getByRole("tab", { name: /Up next/ }).getAttribute("aria-selected"),
+  ).toBe("true");
+  const stop = within(nowBlock()).getByRole("button", {
+    name: "Stop sync for Orka",
+  });
+  stop.focus();
+  fireEvent.click(stop);
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "cancel",
+    projectId: "one",
+  });
+  view.rerender(menu(uploading, queue, onAction, true));
+  // A fast action settles before the browser drops focus from the
+  // disabled control, so Stop still holds it here.
+  const stopping = [{ ...queue[0], cancelRequested: true }, queue[1]];
+  view.rerender(menu(uploading, stopping, onAction, false));
+  expect(nowBlock().textContent).toContain("Stopping…");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Close sync status" }),
+  );
+});
+
+test("signed out shows only Sign in", () => {
+  const onAction = vi.fn();
+  render(
+    menu(
+      {
+        ...failedUpload,
+        sync: { online: false, error: "Sign in required", reason: "signedOut" },
+      },
+      [entry("two")],
+      onAction,
     ),
-  ).toBe(true);
+  );
+  expect(nowBlock().textContent).toContain("Sign in to sync your projects");
+  expect(screen.queryByRole("tablist")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({ kind: "signIn" });
+});
+
+test("the chip mirrors the Now block and caps its Needs you badge", () => {
+  const errors = Array.from({ length: 120 }, (_, i) => ({
+    source: `one:file-${i}`,
+    error: `File ${i} needs review`,
+  }));
+  render(menu({ ...state, errors }));
+  const chip = document.querySelector(".sync-status")!;
+  expect(chip.getAttribute("aria-label")).toBe("Needs you, 120 items");
+  expect(chip.textContent).toBe("Needs you99+");
+});
+
+test("the closed chip reuses attention across progress polls and updates after a catalog refresh", () => {
+  let reads = 0;
+  const resource = {
+    ...failedUpload.resources[0],
+    get resourceId() {
+      reads++;
+      return "guide";
+    },
+  };
+  const snapshot = { ...state, resources: [resource] };
+  const props = {
+    projectId: "one",
+    busy: false,
+    open: false,
+    onAction: vi.fn(),
+    onSettings: vi.fn(),
+  };
+  const view = render(<SyncMenu {...props} state={snapshot} />);
+  expect(reads).toBeGreaterThan(0);
+  const initialReads = reads;
+  view.rerender(
+    <SyncMenu
+      {...props}
+      state={{ ...snapshot, syncProgress: uploading.syncProgress }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Syncing" })).toBeTruthy();
+  expect(reads).toBe(initialReads);
+  view.rerender(
+    <SyncMenu
+      {...props}
+      state={{
+        ...snapshot,
+        errors: [{ source: "guide", error: "Read failed" }],
+      }}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Needs you, 1 item" }),
+  ).toBeTruthy();
+  expect(reads).toBeGreaterThan(initialReads);
 });

@@ -1,8 +1,25 @@
+/** Why an error keeps an item on this Mac instead of syncing it. */
+export function localOnlyReason(
+  error: string,
+): "linkedFile" | "tooLarge" | "unsupported" | undefined {
+  if (/package contains symlink/i.test(error)) return "linkedFile";
+  if (/session exceeds 128 mb/i.test(error)) return "tooLarge";
+  if (/unsupported.*version|unsupported.*format/i.test(error))
+    return "unsupported";
+}
+
 export function syncIssueRecovery(error: string): string | undefined {
-  if (/package contains symlink/i.test(error))
-    return "The skill stays on this Mac. Replace the link with a regular file you intend to share, then scan again.";
-  if (/session exceeds 128 mb/i.test(error))
-    return "This session stays on this Mac. Start a new session for future work that you want to sync.";
+  switch (localOnlyReason(error)) {
+    case "linkedFile":
+      return "The skill stays on this Mac. Replace the link with a regular file you intend to share, then scan again.";
+    case "tooLarge":
+      return "This session stays on this Mac. Start a new session for future work that you want to sync.";
+  }
+}
+
+/** A scan stopped because a connected folder moved, changed or unmounted. */
+export function isFolderError(error: string): boolean {
+  return /folder (changed|unavailable)|mount is missing/i.test(error);
 }
 
 export function isTerminalUploadError(error: string | null): boolean {

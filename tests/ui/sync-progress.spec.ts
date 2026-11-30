@@ -202,6 +202,10 @@ test.beforeEach(async ({ page }) => {
             });
             return;
           }
+          if (name === "background_agent") {
+            fixture.running = true;
+            return null;
+          }
           if (name === "sync_now") {
             fixture.progress = { label: "Waiting for sync to start…" };
             return;
@@ -221,151 +225,286 @@ async function setProgress(page: Page, progress: SyncProgress | null) {
   }, progress);
 }
 
+const chip = (page: Page) => page.locator(".workspace-header .sync-status");
+
 async function openSync(page: Page) {
-  await page.locator(".workspace-header .sync-status").click();
-  return page.getByRole("dialog", { name: "Sync status and notifications" });
+  await chip(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Sync status and notifications",
+  });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }
 
-test("Sync now shows queued and local file activity without an estimated bar", async ({
+const nowBlock = (page: Page) =>
+  page.getByRole("region", { name: "Current sync" });
+
+test("Sync now confirms in place without a toast or an estimated bar", async ({
   page,
 }) => {
   const dialog = await openSync(page);
   await dialog.getByRole("button", { name: "Sync now", exact: true }).click();
-  const footer = dialog.locator(".sync-menu-progress");
-  await expect(footer).toContainText("Waiting for sync to start…");
+  await expect(nowBlock(page)).toContainText("Waiting for sync to start…");
   await expect(dialog.getByRole("progressbar")).toHaveCount(0);
-  await expect(
-    dialog.getByRole("button", { name: "Syncing…", exact: true }),
-  ).toHaveCount(0);
+  await expect(dialog.locator(".sync-ring")).toBeVisible();
+  await expect(page.getByText("Sync requested")).toHaveCount(0);
   await setProgress(page, {
     label: "Checking local files",
     detail: "Orka · .agents/skills/writing/SKILL.md",
     completed: 0,
     total: null,
   });
-  await expect(footer).toContainText(".agents/skills/writing/SKILL.md");
-  await expect(footer).not.toContainText("%");
+  await expect(nowBlock(page)).toContainText(".agents/skills/writing/SKILL.md");
+  await expect(nowBlock(page)).not.toContainText("%");
   await expect(dialog.getByRole("progressbar")).toHaveCount(0);
-  await expect(page.locator(".workspace-header .sync-status")).toContainText(
-    "Syncing…",
-  );
+  await expect(chip(page)).toHaveText("Syncing");
   expect(await page.evaluate(() => window.syncProgressFixture.calls)).toContain(
     "sync_now",
   );
 });
 
-test("known batches show live phase counts and survive closing the modal", async ({
+test("known batches show the count, item and progress line and survive closing", async ({
   page,
 }) => {
   await setProgress(page, {
+    projectId: "one",
     label: "Uploading changes",
     detail: "Orka · AGENTS.md",
     completed: 2,
     total: 8,
+    direction: "upload",
   });
   const dialog = await openSync(page);
   const bar = dialog.getByRole("progressbar", { name: "Uploading changes" });
   await expect(bar).toHaveAttribute("aria-valuenow", "2");
   await expect(bar).toHaveAttribute("aria-valuemax", "8");
-  await expect(bar).toHaveAttribute("aria-valuetext", "2 of 8 complete (25%)");
-  await expect(dialog.locator(".sync-menu-progress-count")).toHaveText(
-    "2 of 8",
+  await expect(bar).toHaveAttribute("aria-valuetext", "2 of 8 complete");
+  await expect(nowBlock(page)).toContainText(
+    "Orka · 2 of 8 changes · AGENTS.md",
   );
   await page.keyboard.press("Escape");
-  await expect(page.locator(".workspace-header .sync-status")).toBeFocused();
+  await expect(chip(page)).toBeFocused();
   await setProgress(page, {
+    projectId: "one",
     label: "Uploading changes",
     detail: "Orka · CLAUDE.md",
     completed: 5,
     total: 8,
+    direction: "upload",
   });
   await openSync(page);
   await expect(bar).toHaveAttribute("aria-valuenow", "5");
-  await expect(dialog.locator(".sync-menu-progress")).toContainText(
-    "CLAUDE.md",
-  );
-  await dialog.screenshot({ path: "artifacts/sync-progress.png" });
+  await expect(nowBlock(page)).toContainText("5 of 8 changes · CLAUDE.md");
   await setProgress(page, {
+    projectId: "one",
     label: "Downloading updates",
     detail: "Orka · 30 updates received",
     completed: 30,
     total: null,
+    direction: "download",
   });
-  await expect(bar).toHaveCount(0);
-  await expect(dialog.locator(".sync-menu-progress-count")).toHaveCount(0);
-  await expect(dialog.locator(".sync-menu-progress")).toContainText(
-    "30 updates received",
-  );
+  await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+  await expect(nowBlock(page)).toContainText("Downloading updates");
+  await expect(nowBlock(page)).toContainText("30 updates received");
 });
 
-test("unknown and empty totals never produce a progress bar", async ({
+test("unknown and empty totals spin a ring and never draw a line", async ({
   page,
 }) => {
   const dialog = await openSync(page);
   for (const total of [undefined, null, 0]) {
-    await setProgress(page, {
-      label: "Preparing sync",
-      completed: 0,
-      total,
-    });
-    await expect(dialog.locator(".sync-menu-progress")).toBeVisible();
+    await setProgress(page, { label: "Preparing sync", completed: 0, total });
+    await expect(nowBlock(page)).toContainText("Preparing sync");
+    await expect(dialog.locator(".sync-ring")).toBeVisible();
     await expect(dialog.getByRole("progressbar")).toHaveCount(0);
   }
 });
 
-test("completion and failure clear active progress and allow another sync", async ({
+test("completion returns to Up to date and offline has no action", async ({
   page,
 }) => {
   const dialog = await openSync(page);
   const sync = dialog.getByRole("button", { name: "Sync now", exact: true });
   await sync.click();
-  await expect(dialog.locator(".sync-menu-progress")).toBeVisible();
+  await expect(nowBlock(page)).toContainText("Waiting for sync to start…");
   await setProgress(page, null);
-  await expect(dialog.locator(".sync-menu-progress")).toHaveCount(0);
+  await expect(nowBlock(page)).toContainText("Up to date");
+  await expect(nowBlock(page)).toContainText("· 3 projects");
   await expect(sync).toBeEnabled();
-  await expect(page.locator(".workspace-header .sync-status")).toContainText(
-    "Up to date",
-  );
+  await expect(chip(page)).toHaveText("Up to date");
   await sync.click();
-  await expect(dialog.locator(".sync-menu-progress")).toBeVisible();
+  await expect(nowBlock(page)).toContainText("Waiting for sync to start…");
   await page.evaluate(() => {
     window.syncProgressFixture.progress = null;
     window.syncProgressFixture.sync = {
       online: false,
       lastSync: "2026-11-13T08:00:00Z",
       error: "Cloud unavailable; local work stays queued",
+      reason: "offline",
     };
   });
-  await expect(dialog.locator(".sync-menu-progress")).toHaveCount(0);
-  await expect(dialog).toContainText(
-    "Cloud unavailable; local work stays queued",
+  await expect(nowBlock(page)).toContainText("Offline");
+  await expect(nowBlock(page)).toContainText(
+    "Changes sync when you’re back online",
   );
-  await expect(sync).toBeEnabled();
-  await expect(page.locator(".workspace-header .sync-status")).toContainText(
-    "Offline",
-  );
+  await expect(nowBlock(page).getByRole("button")).toHaveCount(0);
+  await expect(chip(page)).toHaveText("Offline");
 });
 
-test("stopped sync hides stale activity", async ({ page }) => {
+test("offline keeps queued work in Up next with Offline pills", async ({
+  page,
+}) => {
+  await queueThreeProjects(page);
   await page.evaluate(() => {
-    window.syncProgressFixture.running = false;
-    window.syncProgressFixture.progress = {
-      label: "Uploading changes",
-      completed: 1,
-      total: 10,
+    window.syncProgressFixture.sync = {
+      online: false,
+      lastSync: "2026-11-13T08:00:00Z",
+      error: "Cloud unavailable; local work stays queued",
+      reason: "offline",
     };
   });
-  await expect(page.locator(".workspace-header .sync-status")).toContainText(
-    "Stopped",
-  );
+  await expect(chip(page)).toHaveText("Offline");
   const dialog = await openSync(page);
-  await expect(dialog.locator(".sync-menu-progress")).toHaveCount(0);
+  const rows = dialog.locator(".sync-next-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.locator(".sync-pill")).toHaveText([
+    "Offline",
+    "Offline",
+    "Offline",
+  ]);
+});
+
+test("a service failure reads Can’t connect and Retry asks for a sync", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => {
+    const fixture = window.syncProgressFixture;
+    fixture.sync = {
+      online: false,
+      lastSync: "2026-11-13T08:00:00Z",
+      error:
+        "Sync authentication: Cannot read Orka's Keychain session: access denied",
+      reason: "service",
+    };
+    fixture.queue = [
+      {
+        projectId: "three",
+        state: "waiting",
+        reason: "timer",
+        attempts: 1,
+        notBefore: new Date(Date.now() + 60_000).toISOString(),
+      },
+    ];
+  });
+  await expect(chip(page)).toHaveText("Can’t connect");
+  const dialog = await openSync(page);
+  await expect(nowBlock(page)).toContainText("Can’t connect");
+  await expect(nowBlock(page)).toContainText("Next try in 1 min");
+  const detail = nowBlock(page).getByText(
+    /Cannot read Orka's Keychain session/,
+  );
+  await expect(detail).toBeInViewport({ ratio: 1 });
+  expect(
+    await detail.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+    ),
+  ).toBe(true);
   await expect(
-    dialog.getByRole("button", { name: "Sync now", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    dialog.getByRole("button", { name: "Set up background sync", exact: true }),
-  ).toBeEnabled();
+    dialog.locator(".sync-next-row").filter({ hasText: "Site" }),
+  ).toContainText("Retry in 1 min");
+  await nowBlock(page).getByRole("button", { name: "Retry" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.syncProgressFixture.calls))
+    .toContain("sync_now");
+});
+
+test("sync off offers Turn on, which starts background sync in place", async ({
+  page,
+}) => {
+  await queueThreeProjects(page);
+  await page.evaluate(() => {
+    window.syncProgressFixture.running = false;
+  });
+  await expect(chip(page)).toHaveText("Sync off");
+  const dialog = await openSync(page);
+  await expect(nowBlock(page)).toContainText("Sync is off");
+  await expect(nowBlock(page)).toContainText("Background sync is off");
+  await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+  await expect(dialog.getByRole("tablist")).toHaveCount(0);
+  await expect(dialog.locator(".sync-next-row")).toHaveCount(0);
+  await nowBlock(page).getByRole("button", { name: "Turn on" }).click();
+  await expect
+    .poll(() => page.evaluate(() => window.syncProgressFixture.calls))
+    .toEqual(expect.arrayContaining(["background_agent", "sync_now"]));
+  await expect(dialog).toBeVisible();
+  await expect(nowBlock(page)).not.toContainText("Sync is off");
+  await expect(chip(page)).not.toHaveText("Sync off");
+});
+
+test("signed out offers only Sign in", async ({ page }) => {
+  await queueThreeProjects(page);
+  await page.evaluate(() => {
+    window.syncProgressFixture.progress = null;
+    window.syncProgressFixture.sync = {
+      online: false,
+      error: "Sign in required",
+      reason: "signedOut",
+    };
+  });
+  await expect(chip(page)).toHaveText("Signed out");
+  const dialog = await openSync(page);
+  await expect(nowBlock(page)).toContainText("Sign in to sync your projects");
+  await expect(dialog.getByRole("tablist")).toHaveCount(0);
+  await expect(dialog.getByRole("tabpanel")).toHaveCount(0);
+  await nowBlock(page).getByRole("button", { name: "Sign in" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => window.syncProgressFixture.calls))
+    .toContain("sign_out");
+});
+
+test("quiet states each read once in the Now block and the chip", async ({
+  page,
+}) => {
+  const states = [
+    {
+      sync: null,
+      outbox: [],
+      heading: "Connecting…",
+      chip: "Connecting",
+      action: null,
+    },
+    {
+      sync: { online: true },
+      outbox: [],
+      heading: "Not synced yet",
+      chip: "Connected",
+      action: "Sync now",
+    },
+    {
+      sync: { online: true, lastSync: "2026-11-13T08:00:00Z" },
+      outbox: [{ id: "up", project: "one", resourceId: "notes", error: null }],
+      heading: "1 change waiting",
+      chip: "Pending",
+      action: "Sync now",
+    },
+  ];
+  const dialog = await openSync(page);
+  for (const state of states) {
+    await page.evaluate(({ sync, outbox }) => {
+      window.syncProgressFixture.sync = sync;
+      window.syncProgressFixture.outbox = outbox;
+    }, state);
+    await expect(nowBlock(page)).toContainText(state.heading);
+    await expect(chip(page)).toHaveText(state.chip);
+    await expect(nowBlock(page).getByRole("button")).toHaveText(
+      state.action ? [state.action] : [],
+    );
+    await expect(dialog.getByRole("tablist")).toHaveCount(0);
+  }
+  await expect(chip(page)).toHaveAttribute("aria-label", "Changes pending");
 });
 
 async function queueThreeProjects(page: Page) {
@@ -399,6 +538,7 @@ async function queueThreeProjects(page: Page) {
       detail: "Orka · AGENTS.md",
       completed: 2,
       total: 8,
+      direction: "upload",
     };
   });
 }
@@ -460,42 +600,55 @@ async function seedSyncReviews(page: Page) {
   });
 }
 
-test("skill reviews from another project stay separate from automatic retries", async ({
+test("skill reviews from another project open first and leave retries in Up next", async ({
   page,
 }) => {
   await seedSyncReviews(page);
+  await expect(chip(page)).toHaveAttribute(
+    "aria-label",
+    "Waiting to retry, 3 items need you",
+  );
   const dialog = await openSync(page);
-  const reviews = dialog.getByRole("region", {
-    name: "Changes that need review",
-  });
-  const retries = dialog.getByRole("region", { name: "Sync queue" });
-  await expect(retries).toContainText("Site");
-  await expect(retries).toContainText("Waiting to retry");
-  await expect(retries).not.toContainText("Docs");
-  await expect(reviews.getByRole("group")).toHaveCount(3);
-  const review = reviews.getByRole("group", { name: "Writing guide in Docs" });
-  await expect(review).toContainText("Local skill copies need review");
-  await expect(
-    review.getByRole("button", { name: "Review Writing guide" }),
-  ).toBeEnabled();
+  await expect(nowBlock(page)).toContainText("Waiting to retry");
+  await expect(nowBlock(page)).toContainText("Retry in 2 min");
+  const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
+  await expect(needsYou).toHaveAttribute("aria-selected", "true");
+  await expect(needsYou).toHaveText("Needs you3");
+  const rows = dialog.locator(".sync-needs-row");
+  await expect(rows).toHaveCount(3);
+  await expect(dialog.locator(".sync-needs-project")).toHaveText("Docs");
+  await expect(rows.first()).toContainText("Local copies need review");
+  const action = dialog.getByRole("button", { name: "Review Writing guide" });
+  await expect(action).toBeEnabled();
   const accessibility = await new AxeBuilder({ page })
     .include(".sync-menu")
     .analyze();
   expect(accessibility.violations).toEqual([]);
+  await dialog.getByRole("tab", { name: /Up next/ }).click();
+  const retry = dialog.locator(".sync-next-row");
+  await expect(retry).toHaveCount(1);
+  await expect(retry).toContainText("Site");
+  await expect(retry).toContainText("Retry in 2 min");
 
   await page.evaluate(() => {
     window.syncProgressFixture.queue = [];
   });
-  await expect(retries).toHaveCount(0);
-  await expect(page.locator(".workspace-header .sync-status")).toContainText(
-    "Needs review",
-  );
-  const action = review.getByRole("button", { name: "Review Writing guide" });
+  await expect(retry).toHaveCount(0);
+  await expect(dialog.getByRole("tabpanel")).toHaveText("Nothing queued");
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 3 items");
+  await expect(chip(page)).toHaveText("Needs you3");
+  await needsYou.click();
   await action.focus();
   await action.press("Enter");
   await expect(dialog).toHaveCount(0);
   const preview = page.getByRole("dialog", { name: "Review local update" });
   await expect(preview).toBeVisible();
+  const copies = preview.getByRole("region", { name: "Affected copies" });
+  await expect(copies).toContainText("Copies don’t match · 2 copies");
+  await expect(copies.getByRole("listitem")).toHaveText([
+    ".agents/skills/skill-0",
+    ".claude/skills/skill-0",
+  ]);
   await expect
     .poll(() => page.evaluate(() => window.syncProgressFixture.previews))
     .toEqual([{ projectId: "two", resourceId: "skill-0" }]);
@@ -507,11 +660,11 @@ test("skill reviews from another project stay separate from automatic retries", 
     { projectId: "two", resourceId: "skill-0", token: "review-token" },
   ]);
   await openSync(page);
-  await expect(review).toHaveCount(0);
-  await expect(reviews.getByRole("group")).toHaveCount(2);
+  await expect(action).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
 });
 
-test("a stale plan opens its exact shared-versus-queued review from the Sync panel", async ({
+test("a stale plan opens its exact shared-versus-queued review from its row", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
@@ -550,18 +703,14 @@ test("a stale plan opens its exact shared-versus-queued review from the Sync pan
       },
     ];
   });
-  await expect(page.locator(".workspace-header .sync-status")).toContainText(
-    "Needs review",
-  );
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 1 item");
   const dialog = await openSync(page);
-  const review = dialog.getByRole("group", { name: "Release plan in Docs" });
-  await expect(review).toContainText("Shared version changed");
-  await expect(
-    dialog.getByRole("button", { name: "Retry uploads" }),
-  ).toHaveCount(0);
-  await review
-    .getByRole("button", { name: "Review upload", exact: true })
-    .click();
+  const row = dialog.locator(".sync-needs-row");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Release plan");
+  await expect(row).toContainText("Shared version changed since you queued it");
+  await expect(dialog.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
+  await row.getByRole("button", { name: "Review Release plan" }).click();
   await expect(dialog).toHaveCount(0);
   const preview = page.getByRole("dialog", { name: "Review queued upload" });
   await expect(preview).toContainText("Shared milestone");
@@ -574,36 +723,41 @@ test("a stale plan opens its exact shared-versus-queued review from the Sync pan
   ).toEqual([{ projectId: "two", resourceId: "plan-0", uploadId: "upload-0" }]);
 });
 
-test("the project queue has one active block and consistent Cancel actions", async ({
+test("Up next lists the rest of the queue with exact retry times and Cancel", async ({
   page,
+  browserName,
 }) => {
   await queueThreeProjects(page);
   const dialog = await openSync(page);
-  await expect(dialog.getByText("All projects", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("All projects", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(nowBlock(page)).toContainText("Uploading changes");
+  await expect(nowBlock(page)).toContainText(
+    "Orka · 2 of 8 changes · AGENTS.md",
+  );
+  await expect(dialog.getByRole("tab", { name: /Up next/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   const row = (name: string) =>
-    dialog.locator(".sync-queue-row").filter({ hasText: name });
-  await expect(row("Orka")).toHaveCount(1);
-  await expect(dialog.locator(".sync-menu-progress")).toContainText("Orka");
-  await expect(dialog.locator(".sync-menu-progress")).toContainText(
-    "Uploading changes",
+    dialog.locator(".sync-next-row").filter({ hasText: name });
+  await expect(dialog.locator(".sync-next-row")).toHaveCount(2);
+  await expect(row("Orka")).toHaveCount(0);
+  await expect(row("Docs").locator(".sync-pill")).toHaveText("Queued");
+  await expect(row("Site").locator(".sync-pill")).toHaveText("Retry in 2 min");
+  await expect(row("Site").locator(".sync-pill")).toHaveAttribute(
+    "data-tone",
+    "amber",
   );
-  await expect(dialog.locator(".sync-menu-progress")).toContainText(
-    "AGENTS.md",
-  );
-  await expect(row("Docs")).toContainText("Queued");
-  await expect(row("Site")).toContainText("Waiting to retry");
-  await expect(row("Site")).toContainText(/in 2 min/);
   const exactRetryTime = await page.evaluate(() =>
     new Date(window.syncProgressFixture.queue[2].notBefore!).toLocaleString(),
   );
-  expect(
-    await row("Site")
-      .locator("[title]")
-      .evaluateAll((elements) =>
-        elements.map((element) => element.getAttribute("title")),
-      ),
-  ).toEqual(expect.arrayContaining([expect.stringContaining(exactRetryTime)]));
-  for (const name of ["Orka", "Docs", "Site"]) {
+  await expect(row("Site").locator(".sync-pill")).toHaveAttribute(
+    "title",
+    `Retry scheduled for ${exactRetryTime}`,
+  );
+  for (const name of ["Docs", "Site"]) {
     await expect(
       row(name).getByRole("button", { name: `Cancel sync for ${name}` }),
     ).toBeEnabled();
@@ -612,37 +766,49 @@ test("the project queue has one active block and consistent Cancel actions", asy
     .include(".sync-menu")
     .analyze();
   expect(accessibility.violations).toEqual([]);
-  await row("Docs")
-    .getByRole("button", { name: "Cancel sync for Docs" })
-    .click();
+  await dialog.getByRole("tabpanel").focus();
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  const docsCancel = row("Docs").getByRole("button", {
+    name: "Cancel sync for Docs",
+  });
+  await expect(docsCancel).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(row("Docs")).toHaveCount(0);
-  await row("Site")
-    .getByRole("button", { name: "Cancel sync for Site" })
-    .click();
+  const siteCancel = row("Site").getByRole("button", {
+    name: "Cancel sync for Site",
+  });
+  await expect(siteCancel).toBeFocused();
+  await siteCancel.press("Enter");
   await expect(row("Site")).toHaveCount(0);
-  await expect(row("Orka")).toContainText("Syncing");
+  await expect(dialog.getByRole("tablist")).toHaveCount(0);
+  await expect(
+    nowBlock(page).getByRole("button", { name: "Stop sync for Orka" }),
+  ).toBeFocused();
   expect(
     await page.evaluate(() => window.syncProgressFixture.cancelled),
   ).toEqual(["two", "three"]);
-  await dialog.screenshot({ path: "artifacts/sync-queue.png" });
 });
 
-test("running cancellation stays stopping until the worker settles and the next project starts", async ({
+test("Stop holds Stopping… until the worker settles and the next project starts", async ({
   page,
 }) => {
   await queueThreeProjects(page);
   const dialog = await openSync(page);
-  const active = dialog.locator(".sync-queue-row").filter({ hasText: "Orka" });
-  await active.getByRole("button", { name: "Cancel sync for Orka" }).click();
-  await expect(active).toContainText("Stopping");
-  await expect(active.getByRole("button")).toBeDisabled();
+  const stop = nowBlock(page).getByRole("button", {
+    name: "Stop sync for Orka",
+  });
+  await stop.click();
+  await expect(nowBlock(page)).toContainText("Stopping…");
+  await expect(nowBlock(page)).toContainText("Finishing AGENTS.md");
+  await expect(stop).toBeDisabled();
+  await expect(dialog.getByRole("progressbar")).toHaveCount(0);
+  await expect(chip(page)).toHaveText("Stopping…");
   await expect(page.getByText("Sync cancelled", { exact: true })).toHaveCount(
     0,
   );
   expect(
     await page.evaluate(() => window.syncProgressFixture.cancelled),
   ).toEqual(["one"]);
-  await dialog.screenshot({ path: "artifacts/sync-queue-stopping.png" });
   await page.evaluate(() => {
     window.syncProgressFixture.queue = window.syncProgressFixture.queue
       .filter((entry) => entry.projectId !== "one")
@@ -655,21 +821,22 @@ test("running cancellation stays stopping until the worker settles and the next 
       detail: "Docs · README.md",
       completed: 1,
       total: 3,
+      direction: "download",
     };
   });
-  await expect(active).toHaveCount(0);
-  await expect(dialog.locator(".sync-menu-progress")).toContainText("Docs");
-  await expect(dialog.locator(".sync-menu-progress")).toContainText(
-    "README.md",
-  );
+  await expect(nowBlock(page)).toContainText("Downloading updates");
+  await expect(nowBlock(page)).toContainText("1 of 3 updates · README.md");
   await expect(
-    dialog.getByRole("button", { name: "Cancel sync for Docs" }),
+    nowBlock(page).getByRole("button", { name: "Stop sync for Docs" }),
   ).toBeEnabled();
+  await expect(dialog.locator(".sync-next-row")).toHaveText([
+    /^Site.*Retry in 2 min/,
+  ]);
   await page.keyboard.press("Escape");
-  await expect(page.locator(".workspace-header .sync-status")).toBeFocused();
+  await expect(chip(page)).toBeFocused();
 });
 
-test("a stale project's progress cannot be shown under a different active project", async ({
+test("a stale project's progress cannot show under a different active project", async ({
   page,
 }) => {
   await queueThreeProjects(page);
@@ -681,30 +848,23 @@ test("a stale project's progress cannot be shown under a different active projec
     total: 5,
   });
   const dialog = await openSync(page);
-  await expect(dialog.locator(".sync-menu-progress")).toContainText("Orka");
+  await expect(nowBlock(page)).toContainText("Preparing sync");
+  await expect(nowBlock(page)).toContainText("Orka");
   await expect(dialog).not.toContainText("Docs-only stale file");
-  await expect(
-    dialog.getByRole("progressbar", { name: "Downloading updates" }),
-  ).toHaveCount(0);
+  await expect(dialog.getByRole("progressbar")).toHaveCount(0);
 });
 
 for (const size of [
   { width: 1160, height: 800 },
   { width: 900, height: 640 },
 ]) {
-  test(`active project stays visible above scrolling issues at ${size.width}`, async ({
+  test(`the Now block and switcher stay put above scrolling issues at ${size.width}`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
     await page.emulateMedia({ reducedMotion: "reduce" });
     const detail = `Orka · ${"WWWWWWWWWWWW/".repeat(60)}AGENTS.md`;
-    await page.evaluate((detail) => {
-      window.syncProgressFixture.progress = {
-        label: "Applying updates on this Mac",
-        detail,
-        completed: 3,
-        total: 12,
-      };
+    await page.evaluate(() => {
       window.syncProgressFixture.errors = Array.from(
         { length: 24 },
         (_, i) => ({
@@ -712,7 +872,7 @@ for (const size of [
           error: `File ${i} needs review before syncing`,
         }),
       );
-    }, detail);
+    });
     await queueThreeProjects(page);
     await setProgress(page, {
       projectId: "one",
@@ -720,121 +880,136 @@ for (const size of [
       detail,
       completed: 3,
       total: 12,
+      direction: "download",
     });
     const dialog = await openSync(page);
-    await expect(
-      dialog.getByText("File 0 needs review before syncing", { exact: true }),
-    ).toBeVisible();
-    const footer = dialog.locator(".sync-menu-progress");
-    await expect(footer.locator(".sync-menu-progress-copy p")).toHaveAttribute(
-      "title",
-      detail,
-    );
-    const bounds = (await dialog.boundingBox())!;
-    const progressBounds = (await footer.boundingBox())!;
-    const feedBounds = (await dialog.locator(".sync-menu-feed").boundingBox())!;
-    expect(progressBounds.y + progressBounds.height).toBeLessThanOrEqual(
-      feedBounds.y + 1,
-    );
-    expect(bounds.y + bounds.height).toBeLessThanOrEqual(size.height - 11);
-    expect(
-      await dialog
-        .locator(".sync-menu-feed")
-        .evaluate((element) => element.scrollHeight > element.clientHeight),
-    ).toBe(true);
     const firstIssue = dialog.getByText("File 0 needs review before syncing", {
       exact: true,
     });
-    await expect(firstIssue).toBeInViewport({ ratio: 1 });
+    await expect(firstIssue).toBeVisible();
+    await expect(nowBlock(page).locator("p")).toHaveAttribute(
+      "title",
+      `Orka · 3 of 12 updates · ${detail.slice("Orka · ".length)}`,
+    );
+    const list = dialog.getByRole("tabpanel");
+    const bounds = (await dialog.boundingBox())!;
+    const nowBounds = (await nowBlock(page).boundingBox())!;
+    const tabBounds = (await dialog.getByRole("tablist").boundingBox())!;
+    const listBounds = (await list.boundingBox())!;
+    expect(nowBounds.y + nowBounds.height).toBeLessThanOrEqual(tabBounds.y);
+    expect(tabBounds.y + tabBounds.height).toBeLessThanOrEqual(
+      listBounds.y + 1,
+    );
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(size.height - 11);
     expect(
-      await dialog.evaluate((element) => {
-        const queued = Array.from(
-          element.querySelectorAll(".sync-queue-row"),
-        ).find((row) => row.textContent?.includes("Docs"))!;
-        const issue = Array.from(element.querySelectorAll("p")).find(
-          (item) => item.textContent === "File 0 needs review before syncing",
-        )!;
-        return Boolean(
-          queued.compareDocumentPosition(issue) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-        );
-      }),
+      await list.evaluate(
+        (element) => element.scrollHeight > element.clientHeight,
+      ),
     ).toBe(true);
+    await expect(list).toHaveAttribute("data-fade", "true");
+    await expect(firstIssue).toBeInViewport({ ratio: 1 });
     const lastIssue = dialog.getByText("File 23 needs review before syncing", {
       exact: true,
     });
     await lastIssue.scrollIntoViewIfNeeded();
     await expect(lastIssue).toBeInViewport({ ratio: 1 });
+    await expect(list).not.toHaveAttribute("data-fade");
     await expect(dialog.getByRole("progressbar")).toBeInViewport({ ratio: 1 });
-    const afterScroll = (await footer.boundingBox())!;
-    expect(afterScroll.y).toBeCloseTo(progressBounds.y, 0);
-    expect(afterScroll.height).toBeCloseTo(progressBounds.height, 0);
+    const afterScroll = (await nowBlock(page).boundingBox())!;
+    expect(afterScroll.y).toBeCloseTo(nowBounds.y, 0);
+    expect(afterScroll.height).toBeCloseTo(nowBounds.height, 0);
     expect(
-      await footer
-        .locator(".sync-activity-icon svg")
-        .evaluateAll((icons) =>
-          icons.every(
-            (icon) => getComputedStyle(icon).animationName === "none",
-          ),
-        ),
-    ).toBe(true);
+      await dialog
+        .locator(".sync-now-track > span")
+        .evaluate((bar) => getComputedStyle(bar).transitionDuration),
+    ).toBe("0s");
     const accessibility = await new AxeBuilder({ page })
       .include(".sync-menu")
       .analyze();
     expect(accessibility.violations).toEqual([]);
-    await page.screenshot({
-      path: `artifacts/sync-progress-${size.width}.png`,
-    });
   });
 }
+
+test("an overflowing list fades as soon as the panel opens", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => {
+    window.syncProgressFixture.errors = Array.from({ length: 24 }, (_, i) => ({
+      source: `one:file-${i}`,
+      error: `File ${i} needs review before syncing`,
+    }));
+  });
+  await expect(chip(page)).toHaveAttribute("aria-label", /24 items/);
+  // Hold later snapshots so only the panel's own layout can show the fade.
+  await page.evaluate(() => {
+    const internals = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (name: string, args?: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    internals.invoke = (name, args) =>
+      name === "snapshot" ? new Promise(() => {}) : invoke(name, args);
+  });
+  const dialog = await openSync(page);
+  const list = dialog.getByRole("tabpanel");
+  await expect(list).toHaveAttribute("data-fade", "true");
+  await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(list).not.toHaveAttribute("data-fade");
+});
 
 for (const size of [
   { width: 1160, height: 800 },
   { width: 900, height: 640 },
 ]) {
-  test(`long project names preserve aligned Cancel controls at ${size.width}`, async ({
+  test(`long project names truncate and pills stay on one line at ${size.width}`, async ({
     page,
   }) => {
     await page.setViewportSize(size);
     await page.evaluate(() => {
-      window.syncProgressFixture.projectNames.one =
-        "Orka desktop with a very long project name and connected repositories";
+      window.syncProgressFixture.projectNames.one = "Website";
       window.syncProgressFixture.projectNames.two =
         "Documentation and onboarding guidance across every repository";
-      window.syncProgressFixture.projectNames.three = "Website";
+      window.syncProgressFixture.projectNames.three =
+        "Orka desktop with a very long project name and connected repositories";
     });
     await queueThreeProjects(page);
     const dialog = await openSync(page);
-    const rows = dialog.locator(".sync-queue-row");
-    await expect(rows).toHaveCount(3);
+    const rows = dialog.locator(".sync-next-row");
+    await expect(rows).toHaveCount(2);
     await expect(rows.first()).toContainText(
-      "Orka desktop with a very long project name and connected repositories",
-    );
-    await expect(rows.nth(1)).toContainText(
       "Documentation and onboarding guidance across every repository",
     );
-    const buttons = rows.getByRole("button");
-    const rects = await buttons.evaluateAll((elements) =>
+    const layout = await rows.evaluateAll((elements) =>
       elements.map((element) => {
-        const bounds = element.getBoundingClientRect();
+        const name = element.querySelector(".sync-next-name")!;
+        const pill = element.querySelector(".sync-pill")!;
+        const style = getComputedStyle(pill);
+        const text =
+          pill.getBoundingClientRect().height -
+          parseFloat(style.paddingTop) -
+          parseFloat(style.paddingBottom);
         return {
-          right: bounds.right,
-          height: bounds.height,
-          width: bounds.width,
+          fits: element.scrollWidth <= element.clientWidth + 1,
+          truncated: name.scrollWidth > name.clientWidth,
+          pillLines: Math.round(text / parseFloat(style.lineHeight)),
         };
       }),
     );
-    for (const rect of rects) {
-      expect(rect.right).toBeCloseTo(rects[0].right, 0);
-      expect(rect.height).toBe(32);
+    for (const row of layout) {
+      expect(row).toEqual({ fits: true, truncated: true, pillLines: 1 });
     }
-    expect(
-      await rows.evaluateAll((elements) =>
-        elements.every(
-          (element) => element.scrollWidth <= element.clientWidth + 1,
-        ),
-      ),
-    ).toBe(true);
+    await rows.first().hover();
+    const cancel = rows
+      .first()
+      .getByRole("button", { name: /^Cancel sync for Documentation/ });
+    await expect(cancel).toBeVisible();
+    const hit = (await cancel.boundingBox())!;
+    expect(hit.width).toBe(24);
+    expect(hit.height).toBe(24);
     const bounds = (await dialog.boundingBox())!;
     expect(bounds.x).toBeGreaterThanOrEqual(11);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(size.width - 11);
@@ -842,8 +1017,5 @@ for (const size of [
       .include(".sync-menu")
       .analyze();
     expect(accessibility.violations).toEqual([]);
-    await dialog.screenshot({
-      path: `artifacts/sync-queue-long-${size.width}.png`,
-    });
   });
 }
