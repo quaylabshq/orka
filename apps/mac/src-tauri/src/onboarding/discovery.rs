@@ -1273,13 +1273,13 @@ fn remote_urls(
 /// Ask Git to expand includes in config order. Ordinary checkouts take the
 /// in-process path above. This optional label shares the history scan deadline.
 fn included_remote_urls(root: &Path, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
-    let timeout = deadline
-        .checked_duration_since(Instant::now())?
-        .min(Duration::from_millis(250));
+    // The system Git shim may need to locate the developer tools on first use.
+    let timeout = deadline.checked_duration_since(Instant::now())?;
     let mut command = std::process::Command::new("/usr/bin/git");
     command
         .current_dir(root)
         .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
         .env("HOME", db::home().ok()?)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -1293,6 +1293,9 @@ fn included_remote_urls(root: &Path, deadline: Instant) -> Option<(Vec<String>, 
             "--get-regexp",
             r"^remote\..*\.url$",
         ]);
+    if let Some(developer_dir) = std::env::var_os("DEVELOPER_DIR") {
+        command.env("DEVELOPER_DIR", developer_dir);
+    }
     let output = crate::session_launcher::output(&mut command, timeout).ok()?;
     if !output.status.success() || output.stdout.len() > 65_536 {
         return None;
@@ -1724,7 +1727,9 @@ mod tests {
             "[remote \"origin\"]\nurl = https://github.com/team/source.git\n",
         )
         .unwrap();
-        fs::write(root.join(".git/config"), "[include]\npath = fixture-remotes\n[remote \"origin\"]\nurl = https://github.com/team/mirror.git\n").unwrap();
+        let config = root.join(".git/config");
+        let initial = fs::read_to_string(&config).unwrap();
+        fs::write(&config, format!("{initial}\n[include]\npath = fixture-remotes\n[remote \"origin\"]\nurl = https://github.com/team/mirror.git\n")).unwrap();
         assert_eq!(
             repository_name(root, Instant::now() + SCAN_TIMEOUT).as_deref(),
             Some("team/source")
@@ -1735,9 +1740,9 @@ mod tests {
         );
         assert_eq!(repository_name(root, Instant::now()), None);
         fs::write(
-            root.join(".git/config"),
+            &config,
             format!(
-                "[includeIf \"gitdir:{}/.git\"]\npath = fixture-remotes\n",
+                "{initial}\n[includeIf \"gitdir:{}/.git\"]\npath = fixture-remotes\n",
                 root.canonicalize().unwrap().display()
             ),
         )
