@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,6 +17,27 @@ import { Store } from "./bridge/store.js";
 import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { createApi } from "./bridge/main.js";
 import type { MemoryResolver } from "./fixtures/memory-fixtures.js";
+
+await test("retained memory and mirror revisions survive sync retries and receipt replay", () => {
+  assert.ok(process.env.DATABASE_URL);
+  execFileSync(
+    "go",
+    [
+      "test",
+      "-count=1",
+      "-run",
+      "^TestMemory(OwnerDecision|Mirror)Postgres$",
+      "./internal/server",
+    ],
+    {
+      env: {
+        ...process.env,
+        ORKA_TEST_MEMORY_DECISION_DATABASE_URL: process.env.DATABASE_URL,
+      },
+      stdio: "inherit",
+    },
+  );
+});
 
 async function fixture(resolver?: MemoryResolver) {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -230,6 +252,7 @@ await test("HTTP memory consolidation: all sources, JEV decisions, snapshots, re
     const retried = await f.api("/v2/sync/push", "POST", pending);
     assert.equal(retried.status, 200);
     assert.match(await f.text(retried.data), /Node 26/);
+    choice = "keep_both";
     const beforeAdds = calls;
     const full = await f.text(retried.data);
     const changes = await Promise.all([
@@ -245,7 +268,7 @@ await test("HTTP memory consolidation: all sources, JEV decisions, snapshots, re
     )[0];
     assert.match(await f.text(newest.data), /A note/);
     assert.match(await f.text(newest.data), /B note/);
-    assert.equal(calls, beforeAdds);
+    assert.equal(calls, beforeAdds + 1);
     const feed = await f.api(
       `/v2/sync/pull?projectId=${f.project}&cursor=${first.data.event.revision}`,
     );
@@ -267,7 +290,7 @@ await test("HTTP memory consolidation: all sources, JEV decisions, snapshots, re
     });
     assert.equal(deleted.status, 200);
     assert.equal(deleted.data.event.resource.deleted, true);
-    assert.equal(calls, beforeAdds);
+    assert.equal(calls, beforeAdds + 1);
   } finally {
     await f.close();
   }
@@ -334,7 +357,28 @@ await test(
             files: [await f.file(incomingText)],
           },
         };
-        const result = await f.api("/v2/sync/push", "POST", update);
+        const route = "/v2/sync/push?memoryDecision=2";
+        const result = await f.api(route, "POST", update);
+        if (result.data.memoryDecision?.status === "held") {
+          assert.equal(result.status, 200, name);
+          assert.equal(result.data.memoryDecision.requestId, update.id);
+          assert.equal(await f.text(result.data), currentText);
+          const rows = await f.api("/v2/governance/action", "POST", {
+            action: "requests",
+            input: { projectId: f.project },
+          });
+          assert.ok(
+            rows.data.every(
+              (row: { status: string }) => row.status !== "pending",
+            ),
+          );
+          assert.deepEqual(
+            (await f.api(route, "POST", update)).data,
+            result.data,
+          );
+          console.log(`Live JEV: ${name} → quietly held`);
+          continue;
+        }
         assert.equal(
           result.status,
           200,

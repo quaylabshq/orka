@@ -297,7 +297,7 @@ async fn fetched_blob<T>(
             response.status().as_u16()
         ));
     }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    let bytes = response.bytes().await.map_err(|_| "Blob download failed")?;
     if bytes.len() as u64 != size || db::digest(&bytes) != hash {
         return Err("Downloaded blob failed verification".into());
     }
@@ -1646,7 +1646,39 @@ pub(crate) fn progress(
     completed: usize,
     total: Option<usize>,
 ) -> Result<()> {
-    let mut value = json!({"label":label,"detail":detail,"completed":completed,"total":total});
+    set_progress(
+        db,
+        json!({"label":label,"detail":detail,"completed":completed,"total":total}),
+    )
+}
+
+/// Which way a transfer moves data. The app chooses its icon from this field
+/// rather than from the label.
+#[derive(Clone, Copy)]
+enum Direction {
+    Upload,
+    Download,
+}
+
+fn transfer_progress(
+    db: &rusqlite::Connection,
+    direction: Direction,
+    label: &str,
+    detail: Option<&str>,
+    completed: usize,
+    total: Option<usize>,
+) -> Result<()> {
+    let direction = match direction {
+        Direction::Upload => "upload",
+        Direction::Download => "download",
+    };
+    set_progress(
+        db,
+        json!({"label":label,"detail":detail,"completed":completed,"total":total,"direction":direction}),
+    )
+}
+
+fn set_progress(db: &rusqlite::Connection, mut value: Value) -> Result<()> {
     if let Some(project) = SyncQueue::progress_project(db)? {
         value["projectId"] = json!(project);
     }
@@ -1721,8 +1753,9 @@ pub fn current_progress(db: &rusqlite::Connection, running: bool) -> Result<Valu
 async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &str) -> Result<()> {
     let mut downloaded = 0;
     loop {
-        progress(
+        transfer_progress(
             db,
+            Direction::Download,
             "Downloading updates",
             Some(&format!("{name} · {downloaded} updates received")),
             downloaded,
@@ -1770,7 +1803,12 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
             .cloned()
             .unwrap_or_else(|| json!([]));
         db::set(&tx, &format!("requests:{project}"), &requests)?;
-        crate::governance::reconcile_requests(&tx, project, &requests)?;
+        crate::governance::reconcile_request_page(
+            &tx,
+            project,
+            &requests,
+            response["hasMore"] != true,
+        )?;
         for e in response["events"].as_array().ok_or("Invalid events")? {
             apply_event(&tx, e)?;
         }
@@ -1887,9 +1925,7 @@ async fn workspace_cycle(
             json!({"online":true,"lastSync":db::now(),"updatedAt":db::now()})
         }
         Ok(WorkspaceSync::Yielded) => previous.clone(),
-        Err(error) => {
-            json!({"online":false,"lastSync":previous["lastSync"],"error":error,"updatedAt":db::now()})
-        }
+        Err(error) => failed_status(&previous, error),
     };
     let tx = db.transaction().map_err(|e| e.to_string())?;
     db::set(&tx, &status_key, &status)?;
@@ -1941,15 +1977,34 @@ pub(crate) fn settle_retry_error(
     }
     let mut current = previous.clone();
     current["online"] = json!(true);
-    current
-        .as_object_mut()
-        .ok_or("Invalid sync status")?
-        .remove("error");
+    let fields = current.as_object_mut().ok_or("Invalid sync status")?;
+    fields.remove("error");
+    fields.remove("reason");
     db.execute(
         "UPDATE meta SET value=?1 WHERE key='sync' AND value=?2",
         params![current.to_string(), previous.to_string()],
     )
     .map(|changed| changed > 0)
+    .map_err(|error| error.to_string())
+}
+
+/// A saved session settles a failure that only signing in could fix, so the
+/// app stops asking for a sign-in it already has.
+pub(crate) fn settle_sign_in(db: &rusqlite::Connection) -> Result<()> {
+    let previous = db::get(db, "sync")?;
+    if previous["reason"] != "signedOut" {
+        return Ok(());
+    }
+    let mut current = previous.clone();
+    current["online"] = json!(true);
+    let fields = current.as_object_mut().ok_or("Invalid sync status")?;
+    fields.remove("error");
+    fields.remove("reason");
+    db.execute(
+        "UPDATE meta SET value=?1 WHERE key='sync' AND value=?2",
+        params![current.to_string(), previous.to_string()],
+    )
+    .map(|_| ())
     .map_err(|error| error.to_string())
 }
 
@@ -2638,8 +2693,9 @@ impl<'a> SyncPass<'a> {
                 .flatten()
                 .collect::<Vec<_>>()
                 .join(" · ");
-            progress(
+            transfer_progress(
                 db,
+                Direction::Upload,
                 "Uploading changes",
                 Some(&detail),
                 index,
@@ -2730,7 +2786,7 @@ impl<'a> SyncPass<'a> {
                 if q["path"] == crate::global_skills::IMPORT_PATH
                     || q["path"] == crate::context_sharing::QUEUE_PATH
                 {
-                    return crate::context_sharing::share(db, owner, &q).await.map(Some);
+                    return crate::context_sharing::share(db, owner, &q).await;
                 }
                 api_as(
                     owner,
@@ -2797,8 +2853,9 @@ impl<'a> SyncPass<'a> {
                 }
             }
             outbox.advance(db, &q["sequence"])?;
-            progress(
+            transfer_progress(
                 db,
+                Direction::Upload,
                 "Uploading changes",
                 Some(&detail),
                 index + 1,
@@ -2935,8 +2992,9 @@ impl<'a> SyncPass<'a> {
                     .unwrap_or("Update")
             );
             if last_progress.is_none_or(|at| at.elapsed() >= Duration::from_millis(100)) {
-                progress(
+                transfer_progress(
                     db,
+                    Direction::Download,
                     "Applying updates on this Mac",
                     Some(&detail),
                     index,
@@ -2962,8 +3020,9 @@ impl<'a> SyncPass<'a> {
             if index + 1 == pending.len()
                 || last_progress.is_none_or(|at| at.elapsed() >= Duration::from_millis(100))
             {
-                progress(
+                transfer_progress(
                     db,
+                    Direction::Download,
                     "Applying updates on this Mac",
                     Some(&detail),
                     index + 1,
@@ -3142,6 +3201,28 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     }
 }
 
+/// A failed run's status. `reason` tells the app whether the service was out
+/// of reach or needs a new sign-in, so the app never matches the wording.
+fn failed_status(previous: &Value, error: &str) -> Value {
+    let reason = if offline_error(error) {
+        "offline"
+    } else if SyncError(error).status() == Some(401)
+        || matches!(
+            error,
+            "Sign in required"
+                | "Missing sign-in session"
+                | "Session is invalid"
+                | "Sync authentication: Sign in required"
+                | "Sync authentication: Session is invalid"
+        )
+    {
+        "signedOut"
+    } else {
+        "service"
+    };
+    json!({"online":false,"lastSync":previous["lastSync"],"error":error,"reason":reason,"updatedAt":db::now()})
+}
+
 /// One queue job, in full-scan mode: the workspace-wide steps or one project's.
 async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -> Result<Outcome> {
     let result = sync_job(db, job).await;
@@ -3163,9 +3244,7 @@ async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) ->
             record_result(db, &job.project, Err(error.clone()))?;
             previous
         }
-        Err(error) => {
-            json!({"online":false,"lastSync":previous["lastSync"],"error":error,"updatedAt":db::now()})
-        }
+        Err(error) => failed_status(&previous, error),
     };
     db::set(db, "sync", &status)?;
     // Stop showing progress before giving up the workspace lock. Settlement
@@ -3380,14 +3459,41 @@ pub(crate) fn record_result(
     Ok(())
 }
 
+pub(crate) fn cloud_transport_error(error: &str) -> bool {
+    matches!(
+        error,
+        "Cloud unavailable; local work stays queued"
+            | "Blob upload failed; retry retained"
+            | "Blob download failed"
+    )
+}
+
+fn offline_error(error: &str) -> bool {
+    cloud_transport_error(error) || error == "Sync authentication: Cannot reach the sign-in service"
+}
+
+fn temporary_service_failure(error: &str) -> bool {
+    offline_error(error) || matches!(SyncError(error).status(), Some(408 | 429 | 500..=599))
+}
+
+pub(crate) fn transient_upload_error(error: &str) -> bool {
+    // These 503s retain the item but require an operator change or a smaller memory.
+    temporary_service_failure(error)
+        && !matches!(
+            error.strip_prefix(CONSOLIDATION_PENDING),
+            Some(
+                "jev_disabled"
+                    | "jev_missing_key"
+                    | "jev_context_limit"
+                    | "jev_http_401"
+                    | "jev_http_403"
+            )
+        )
+}
+
 pub(crate) fn service_error(error: &str) -> bool {
-    let code = error
-        .split_once(':')
-        .and_then(|(code, _)| code.parse::<u16>().ok());
-    matches!(code, Some(401 | 408 | 429 | 500..=599))
-        || error == "Cloud unavailable; local work stays queued"
-        || error == "Blob download failed"
-        || error == "Blob upload failed; retry retained"
+    temporary_service_failure(error)
+        || SyncError(error).status() == Some(401)
         || error == "Sign in required"
         || error == "Missing sign-in session"
         || error == "Session is invalid"
@@ -3408,6 +3514,8 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
 
 // Match only the packaged backend's resource-local MemoryUnavailable contract.
 // General 503s, blob failures, auth failures and transport errors remain fatal.
+const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
+
 fn consolidation_pending(queued: &Value, error: &str) -> bool {
     if !matches!(
         queued["path"].as_str(),
@@ -3420,7 +3528,7 @@ fn consolidation_pending(queued: &Value, error: &str) -> bool {
     {
         return false;
     }
-    let Some(reason) = error.strip_prefix("503: Memory consolidation pending: ") else {
+    let Some(reason) = error.strip_prefix(CONSOLIDATION_PENDING) else {
         return false;
     };
     matches!(
@@ -3454,6 +3562,7 @@ impl<'p> ProjectOutbox<'p> {
 
     fn open(db: &rusqlite::Connection, project: &'p str) -> Result<Self> {
         Self::migrate(db)?;
+        crate::memory_upload::reconcile(db, project)?;
         let cursor_key = format!("{}:{project}", Self::LEGACY_CURSOR);
         let cursor = db::get(db, &cursor_key)?.as_i64().unwrap_or(0);
         Ok(Self {
@@ -3535,6 +3644,7 @@ pub(crate) fn record_upload_failure(
         params![(!held).then_some(error), queued["id"].as_str()],
     )
     .map_err(|e| e.to_string())?;
+    crate::memory_upload::settle_failure(&tx, queued, error)?;
     if !held && terminal_error(error) && queued["path"] == crate::selective_sharing::QUEUE_PATH {
         tx.execute("DELETE FROM meta WHERE key LIKE 'share-preview:%' AND json_extract(value,'$.change.id')=?", [queued["id"].as_str()])
             .map_err(|e| e.to_string())?;
@@ -4296,6 +4406,42 @@ mod queue_tests {
         }
     }
 
+    #[test]
+    fn a_saved_session_settles_only_a_signed_out_failure() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let db = db::open().unwrap();
+        let offline = json!({"online":false,"lastSync":"2026-11-18T00:00:00Z","error":"Cloud unavailable; local work stays queued","reason":"offline","updatedAt":"2026-11-18T01:00:00Z"});
+        db::set(&db, "sync", &offline).unwrap();
+        settle_sign_in(&db).unwrap();
+        assert_eq!(db::get(&db, "sync").unwrap(), offline);
+
+        let signed_out = json!({"online":false,"lastSync":"2026-11-18T00:00:00Z","error":"401: Sign in required","reason":"signedOut","updatedAt":"2026-11-18T01:00:00Z"});
+        db::set(&db, "sync", &signed_out).unwrap();
+        settle_sign_in(&db).unwrap();
+        assert_eq!(
+            db::get(&db, "sync").unwrap(),
+            json!({"online":true,"lastSync":"2026-11-18T00:00:00Z","updatedAt":"2026-11-18T01:00:00Z"})
+        );
+    }
+
+    #[test]
+    fn blob_failures_distinguish_transport_authentication_and_service_errors() {
+        for (error, expected) in [
+            ("Blob upload failed; retry retained", "offline"),
+            ("Blob download failed", "offline"),
+            ("401: Blob download rejected", "signedOut"),
+            ("503: Blob upload rejected", "service"),
+        ] {
+            assert_eq!(
+                failed_status(&Value::Null, error)["reason"],
+                expected,
+                "{error}"
+            );
+        }
+        assert!(!service_error("Downloaded blob failed verification"));
+    }
+
     #[tokio::test]
     async fn removing_an_inactive_project_does_not_record_a_cloud_sync() {
         let home = tempfile::tempdir().unwrap();
@@ -4720,7 +4866,11 @@ mod queue_tests {
         let manifest = json!({"hash":hash,"size":bytes.len()});
         let expected_path = format!("GET /v2/blobs/fixture-project/{hash} HTTP/1.1\r\n");
         let server = tokio::spawn(async move {
-            for body in [bytes.as_slice(), b"corrupt snapshot".as_slice()] {
+            for body in [
+                bytes.as_slice(),
+                b"corrupt snapshot".as_slice(),
+                b"short".as_slice(),
+            ] {
                 let (socket, _) = listener.accept().await.unwrap();
                 let mut socket = BufReader::new(socket);
                 let mut line = String::new();
@@ -4737,7 +4887,7 @@ mod queue_tests {
                     .write_all(
                         format!(
                             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
+                            bytes.len()
                         )
                         .as_bytes(),
                     )
@@ -4771,6 +4921,17 @@ mod queue_tests {
         .await
         .unwrap_err();
         assert_eq!(error, "Downloaded blob failed verification");
+        let interrupted = read_preview_blob::<()>(
+            &owner,
+            &origin,
+            "fixture-project",
+            &manifest,
+            &reader,
+            |_| panic!("incomplete bytes reached the preview"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(interrupted, "Blob download failed");
         assert!(reader(&hash).is_err());
         server.await.unwrap();
     }

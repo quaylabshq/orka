@@ -149,9 +149,13 @@ func (r Reader) run(ctx context.Context, name string, input Object) (any, error)
 			r.sourceFilter(q, project, source, scope)
 			resources, next := r.visible(q, project, []string{"memory", "plan"}, input["cursor"])
 			superseded := map[string]bool{}
+			held := map[string]bool{}
+			for _, id := range r.Store.heldMemoryIDs(q, r.User, project) {
+				held[id] = true
+			}
 			for _, row := range q.Rows("select payload from orka.resources where project_id=$1 and payload->>'kind'='memory' and payload->>'deleted'='false' and payload->'memory' ? 'supersedes'", project) {
 				payload := object(row["payload"])
-				if r.Store.canRead(q, r.User, project, text(payload["resourceId"])) {
+				if !held[text(payload["resourceId"])] && r.Store.canRead(q, r.User, project, text(payload["resourceId"])) {
 					for _, id := range stringsOf(field(payload["memory"], "supersedes")) {
 						superseded[id] = true
 					}
@@ -159,7 +163,7 @@ func (r Reader) run(ctx context.Context, name string, input Object) (any, error)
 			}
 			items := []Object{}
 			for _, resource := range resources {
-				if source != "" && text(resource["sourceId"]) != source || superseded[text(resource["resourceId"])] {
+				if source != "" && text(resource["sourceId"]) != source || superseded[text(resource["resourceId"])] || held[text(resource["resourceId"])] {
 					continue
 				}
 				resourceScope := text(field(resource["memory"], "scope"))

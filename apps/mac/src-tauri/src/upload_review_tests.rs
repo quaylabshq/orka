@@ -244,7 +244,14 @@ fn upload_review_only_marks_rejected_push_plans_and_snapshot_keeps_wire_body_pri
     }
     let snapshot = crate::commands::snapshot().unwrap();
     assert_eq!(snapshot["outbox"][0]["reviewable"], true);
-    for field in ["value", "raw", "path", "reviewPath", "reviewResource"] {
+    for field in [
+        "value",
+        "raw",
+        "path",
+        "reviewPath",
+        "reviewResource",
+        "queueSource",
+    ] {
         assert!(snapshot["outbox"][0].get(field).is_none(), "{field}");
     }
     f.db.execute("UPDATE outbox SET error=NULL", []).unwrap();
@@ -263,6 +270,61 @@ fn upload_review_only_marks_rejected_push_plans_and_snapshot_keeps_wire_body_pri
         crate::commands::snapshot().unwrap()["outbox"][0]["reviewable"],
         false
     );
+}
+
+#[test]
+fn snapshot_identifies_temporary_upload_errors_only_for_eligible_sharing() {
+    let (f, _, _, _, _) = prepare();
+    let transient =
+        || crate::commands::snapshot().unwrap()["outbox"][0]["transientFailure"].clone();
+    for (error, expected) in [
+        ("Blob upload failed; retry retained", true),
+        (
+            "Sync authentication: Cannot reach the sign-in service",
+            true,
+        ),
+        ("408: Request timed out", true),
+        ("429: Rate limited", true),
+        ("503: Service unavailable", true),
+        ("503: Memory consolidation pending: jev_network", true),
+        ("503: Memory consolidation pending: jev_missing_key", false),
+        ("401: Sign in required", false),
+        ("409: Shared version changed", false),
+        ("Local upload: missing blob", false),
+    ] {
+        f.db.execute("UPDATE outbox SET error=?", [error]).unwrap();
+        assert_eq!(transient(), expected, "{error}");
+    }
+    let id = f.project["id"].as_str().unwrap();
+    let mut project = f.project.clone();
+    project["sharing"] = json!({"plan":false});
+    db::upsert(&f.db, "projects", id, "", &project).unwrap();
+    f.db.execute("UPDATE outbox SET error='503: Service unavailable'", [])
+        .unwrap();
+    assert_eq!(transient(), false);
+    project["sharing"]["plan"] = json!(true);
+    project["sources"] =
+        json!([{"id":"broken","path":f.root.join("missing")},{"id":"healthy","path":f.root}]);
+    db::upsert(&f.db, "projects", id, "", &project).unwrap();
+    // An older row without a source could belong to the missing repository.
+    assert_eq!(transient(), false);
+    project["sources"][0]["removedAt"] = json!("2026-11-29T00:00:00Z");
+    db::upsert(&f.db, "projects", id, "", &project).unwrap();
+    assert_eq!(transient(), true);
+    f.db.execute(
+        "UPDATE outbox SET value=json_set(value,'$.resource.sourceId','broken')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(transient(), false);
+    f.db.execute(
+        "UPDATE outbox SET value=json_set(value,'$.resource.sourceId','healthy')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(transient(), true);
+    f.db.execute("UPDATE outbox SET error=NULL", []).unwrap();
+    assert!(transient().is_null());
 }
 
 #[test]

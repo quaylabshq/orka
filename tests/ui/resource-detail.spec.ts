@@ -499,9 +499,10 @@ async function detailFixture(page: Page, options: Options = {}) {
 
 const heading = (page: Page) => page.locator(".workspace-header h1");
 
-for (const [action, title] of [
-  ["Review conflict", "Polish navigation"],
-  ["View copy", "Shared planning"],
+// Copy activity left the sync panel with History; a conflict still opens
+// its session from a Needs you row.
+for (const [action, row, title] of [
+  ["Resolve", "Imported session", "Polish navigation"],
 ])
   test(`header ${action} guards Settings drafts and opens the session`, async ({
     page,
@@ -521,19 +522,11 @@ for (const [action, title] of [
     });
     await name.fill("Unsaved project name");
     const openSession = async () => {
+      await page.locator(".workspace-header .sync-status").click();
       await page
-        .getByRole("button", {
-          name: "Needs attention, 1 notification",
-          exact: true,
-        })
+        .getByRole("dialog", { name: "Sync status and notifications" })
+        .getByRole("button", { name: `${action} ${row}`, exact: true })
         .click();
-      if (action === "View copy")
-        await page
-          .getByRole("dialog", { name: "Sync status and notifications" })
-          .locator("summary")
-          .filter({ hasText: "History (" })
-          .click();
-      await page.getByRole("button", { name: action, exact: true }).click();
     };
     const dialog = page.getByRole("dialog", {
       name: "Save your changes?",
@@ -815,17 +808,17 @@ for (const [width, height, memberCatalog] of [
     }
     await page.screenshot({ path: `artifacts/member-names-${width}.png` });
     await page.locator(".workspace-header .sync-status").click();
-    await page
-      .getByRole("dialog", { name: "Sync status and notifications" })
-      .locator("summary")
-      .filter({ hasText: "History (" })
-      .click();
-    await expect(
-      page.getByRole("dialog", {
-        name: "Sync status and notifications",
-        exact: true,
-      }),
-    ).toContainText("Mira Shah continued your session as a copy.");
+    const panel = page.getByRole("dialog", {
+      name: "Sync status and notifications",
+      exact: true,
+    });
+    await expect(panel).toBeVisible();
+    await expect(panel).not.toContainText(
+      "11111111-1111-4111-8111-111111111111",
+    );
+    await expect(panel).not.toContainText(
+      "22222222-2222-4222-8222-222222222222",
+    );
     await page.keyboard.press("Escape");
     if (memberCatalog === "cached")
       expect(await calls(page, "governance_command")).toEqual([]);
