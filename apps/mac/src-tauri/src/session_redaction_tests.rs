@@ -40,8 +40,10 @@ fn titles_are_redacted_after_composer_escapes_are_decoded() {
         (url, None),
         // An assignment is only recognized at the start of a line.
         (
-            "[$deploy](/Users/test/.codex/skills/deploy/SKILL.md)&#x20;\n\nAPI_KEY=hunter2-plain-secret"
-                .into(),
+            format!(
+                "[$deploy](/Users/test/.codex/skills/deploy/SKILL.md)&#x20;\n\nAPI_KEY={}",
+                ["synthetic", "plain", "value"].join("-")
+            ),
             Some("$deploy API_KEY=[REDACTED]"),
         ),
     ] {

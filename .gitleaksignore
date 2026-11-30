@@ -14,3 +14,6 @@ b379426d9ccccd2d2585faf7cb74020422dfbc8c:pr-188/aa36680e3c13eb044cc8eea35629a671
 
 # Synthetic redaction input in the original PR #205 test commit.
 99e64935f66a005d6cda2dd223b014c0f1f9467d:apps/mac/src-tauri/src/transcript_tests.rs:generic-api-key:268
+
+# Synthetic redaction input in the original PR #246 test commit.
+fc8417274e382ae92909d78773c17cb6d1684da8:apps/mac/src-tauri/src/session_redaction_tests.rs:generic-api-key:43
