@@ -52,3 +52,11 @@ The unfiltered audit reports [RUSTSEC-2026-0387](https://rustsec.org/advisories/
 The Security workflow ignores only this advisory. In the reviewed desktop, `env/crypto.rs` generates and parses `age::x25519::Identity` and `age::x25519::Recipient` explicitly. It does not construct age's P256-based `tag` or `tagpq` recipients, which bring in the affected dependency. ENV functionality is also currently disabled by the shared desktop feature flag. This is a reviewed call-path exception, not a claim that crypto-bigint has been patched.
 
 Reassess the exception when updating age, changing recipient parsing or cryptography, enabling additional key types, or re-enabling ENV support. Remove it when a compatible upstream fix is available. Other vulnerability findings still fail CI; maintenance and platform-specific warnings remain visible. Native encryption, signatures, recipient isolation, tampering, and protocol-fixture tests remain required.
+
+### Scoped exception: RUSTSEC-2026-0620
+
+[RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html), published 29 November 2026, reports an arithmetic bug in curve25519-dalek's AVX-512 backend. The lockfile has curve25519-dalek 4.1.3 through `age 0.12.1 → x25519-dalek 2` and the direct `ed25519-dalek 2` dependency. The patched range starts at 5.1.0. age 0.12.1 requires curve25519-dalek `^4` and x25519-dalek `^2`, so a compatible lockfile update cannot select it.
+
+For 4.0.0–4.1.3 the advisory applies only to builds compiled with nightly Rust on a CPU with `avx512ifma` and `avx512vl`. Orka's CI and release workflows build with stable Rust, so the affected backend is never compiled. The advisory also states that x-only multiplication, which x25519-dalek uses, is unaffected. The Security workflow ignores only this advisory.
+
+Reassess the exception if a workflow moves to nightly Rust or sets `curve25519_dalek_backend`. Remove it when age supports curve25519-dalek 5.1 or later, and upgrade ed25519-dalek to 3.x at the same time.
