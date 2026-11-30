@@ -106,9 +106,9 @@ import {
   bindingProjectId,
   bindingResourceId,
   projectAttention,
-  syncReviewItems,
-  type SyncReviewItem,
+  type AttentionItem,
 } from "./components/sync-attention.js";
+import type { SyncPanelAction } from "./components/sync-panel-model.js";
 import { skillReviewState } from "./components/skill-review-state.js";
 import { skillStatus, type IndexStatus } from "./components/skill-status.js";
 import { listStatus } from "./components/list-status.js";
@@ -465,6 +465,12 @@ function WorkspaceApp({
     };
   }, []);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [syncDetailsRequest, setSyncDetailsRequest] = useState(0);
+  const showSyncDetails = useCallback(() => {
+    // An explicit destination opens on the current issue, even from another sync tab.
+    setSyncDetailsRequest((request) => request + 1);
+    setSyncOpen(true);
+  }, []);
   const syncStatusTrigger = useRef<HTMLButtonElement>(null);
   const projectScope = JSON.stringify([workspaceScope, project]);
   const [reviewsDestination, setReviewsDestination] = useState<{
@@ -527,14 +533,14 @@ function WorkspaceApp({
           setSettings(null);
           setGovernance(null);
           if (destination === "requests") openManagement("requests");
-          else if (destination === "sync") setSyncOpen(true);
+          else if (destination === "sync") showSyncDetails();
           else setTab("env");
         };
         if (settingsNavigation.current)
           settingsNavigation.current.requestExit(navigate);
         else navigate();
       },
-      [openManagement],
+      [openManagement, showSyncDetails],
     ),
   );
   const setNotice = useToastNotice();
@@ -745,9 +751,17 @@ function WorkspaceApp({
             label: "Try again",
             onClick: () => void act(errorFeedback.retry!, errorFeedback),
           }
-        : { label: "View details", onClick: () => setSyncOpen(true) },
+        : { label: "View details", onClick: showSyncDetails },
     });
-  }, [error, errorFeedback, state.user, setup.dialog, notify, act]);
+  }, [
+    error,
+    errorFeedback,
+    state.user,
+    setup.dialog,
+    notify,
+    act,
+    showSyncDetails,
+  ]);
   const attention = useMemo(
     () => projectAttention(state, project),
     [state, project],
@@ -797,10 +811,6 @@ function WorkspaceApp({
       return cache.get(id) ?? null;
     };
   }, [attention, conflicted, state, project, selectedProject?.governed]);
-  const syncReviews = useMemo(
-    () => syncReviewItems(state, project, attention),
-    [state, project, attention],
-  );
   const updatesDialog =
     settings === "updates" && (!state.user || state.onboarding?.active) ? (
       <Modal
@@ -885,7 +895,13 @@ function WorkspaceApp({
     setResource(id);
     view.setChanges(false);
   };
-  const openSyncReview = ({ projectId, item }: SyncReviewItem) => {
+  const openSyncReview = ({
+    projectId,
+    item,
+  }: {
+    projectId: string;
+    item: AttentionItem;
+  }) => {
     const targetProject = state.projects.find((p) => p.id === projectId);
     if (!targetProject) return;
     const target = catalogResources.find(
@@ -904,6 +920,97 @@ function WorkspaceApp({
       openResource(target.resourceId);
     } else {
       openManagement("requests", "open", projectId);
+    }
+  };
+  const runSyncAction = (action: SyncPanelAction) => {
+    switch (action.kind) {
+      case "syncNow":
+        return act(() => invoke("sync_now"), {
+          errorTitle: "Couldn’t request sync",
+        });
+      case "cancel":
+        return act(
+          async () => {
+            await invoke("cancel_sync", { projectId: action.projectId });
+            await refreshQueue();
+          },
+          { errorTitle: "Couldn’t cancel sync" },
+        );
+      case "turnOn":
+        return act(
+          async () => {
+            await invoke("background_agent", { enabled: true });
+            productAction()("settings_background_sync_changed", true);
+            await invoke("sync_now");
+          },
+          { errorTitle: "Couldn’t turn on sync" },
+        );
+      case "signIn":
+        return leaveSettings(() => {
+          void act(
+            async () => {
+              await invoke("sign_out");
+              setResource("");
+              setEnvSet("");
+              setTab("home");
+            },
+            { errorTitle: "Couldn’t start sign-in" },
+          );
+        });
+      case "copyPath":
+        return act(() => navigator.clipboard.writeText(action.path), {
+          successTitle: "Path copied",
+          errorTitle: "Couldn’t copy path",
+        });
+      case "rescanProject":
+        return act(
+          () => invoke("rescan_project", { projectId: action.projectId }),
+          { errorTitle: "Couldn’t retry scan" },
+        );
+      case "retryUploads":
+        return act(
+          () => invoke("retry_uploads", { projectId: action.projectId }),
+          { errorTitle: "Couldn’t retry uploads" },
+        );
+      case "resumeSetup":
+        return act(
+          () =>
+            onboardingCommand(
+              "resume-setup",
+              {},
+              { user: state.user, service: state.config?.apiUrl },
+            ),
+          { errorTitle: "Couldn’t reopen project setup" },
+        );
+      case "reconnect":
+        return act(() =>
+          connectProject(action.projectId, action.sourceId, action.path),
+        );
+      case "open":
+        return leaveSettings(() => {
+          setProject(action.projectId);
+          openResource(action.resourceId);
+          const kind = state.resources.find(
+            (r) =>
+              r.resourceId === action.resourceId &&
+              r.projectId === action.projectId,
+          )?.kind;
+          if (kind) setTab(kind);
+        });
+      case "review":
+        return leaveSettings(() => openSyncReview(action));
+      case "reviewUpload":
+        return;
+      case "requests":
+        return leaveSettings(() => {
+          setProject(action.projectId);
+          openManagement("requests", "open", action.projectId);
+        });
+      case "dismissError":
+        return setError("");
+      case "refresh":
+        // A failed read already keeps its row in Needs you.
+        return refresh().catch(() => {});
     }
   };
   const closeDetail = () => {
@@ -1266,85 +1373,27 @@ function WorkspaceApp({
             }
             status={
               <SyncMenu
-                placement="header"
+                key={syncDetailsRequest}
+                projectId={project}
                 triggerRef={syncStatusTrigger}
                 open={syncOpen}
                 onOpenChange={setSyncOpen}
-                key={project}
-                canConnect={Boolean(selectedProject)}
                 state={state}
-                attention={attention}
-                projectId={project}
-                reviews={syncReviews}
-                onReviewItem={(review) =>
-                  leaveSettings(() => openSyncReview(review))
-                }
                 queue={queue}
-                onCancel={(projectId) =>
-                  void act(
-                    async () => {
-                      await invoke("cancel_sync", { projectId });
-                      await refreshQueue();
-                    },
-                    {
-                      successTitle: "Cancellation requested",
-                      kind: "queued",
-                      errorTitle: "Couldn’t cancel sync",
-                    },
-                  )
-                }
-                onReview={() => leaveSettings(() => openManagement("requests"))}
-                onOpenRequestHistory={() =>
-                  leaveSettings(
-                    () => openManagement("requests", "history"),
-                    (accepted) => {
-                      if (!accepted) syncStatusTrigger.current?.focus();
-                    },
-                  )
-                }
                 busy={busy}
-                actionError={error || refreshError}
-                onDismissError={error ? () => setError("") : undefined}
-                onSync={() =>
-                  void act(() => invoke("sync_now"), {
-                    successTitle: "Sync requested",
-                    kind: "queued",
-                    errorTitle: "Couldn’t request sync",
-                  })
+                actionError={
+                  error
+                    ? {
+                        title:
+                          errorFeedback?.errorTitle ??
+                          "Couldn’t complete this action",
+                        error,
+                      }
+                    : null
                 }
-                onRetry={() =>
-                  void act(
-                    () =>
-                      invoke("retry_uploads", { projectId: project || null }),
-                    {
-                      successTitle: "Upload retry requested",
-                      kind: "queued",
-                      errorTitle: "Couldn’t retry uploads",
-                    },
-                  )
-                }
-                onResumeSetup={() =>
-                  void act(
-                    () =>
-                      onboardingCommand(
-                        "resume-setup",
-                        {},
-                        { user: state.user, service: state.config?.apiUrl },
-                      ),
-                    { errorTitle: "Couldn’t reopen project setup" },
-                  )
-                }
+                refreshError={refreshError}
+                onAction={runSyncAction}
                 onSettings={() => openSettings("sync")}
-                onConnect={() => void act(() => connectProject(project))}
-                onOpen={(id) =>
-                  leaveSettings(() => {
-                    openResource(id);
-                    const kind = state.resources.find(
-                      (r) => r.resourceId === id,
-                    )?.kind;
-                    if (kind) setTab(kind);
-                  })
-                }
               />
             }
           />
@@ -1382,7 +1431,7 @@ function WorkspaceApp({
                 setEnvSet("");
                 setTab("home");
                 setSettings(null);
-                setSyncOpen(true);
+                showSyncDetails();
               }}
               onSignedOut={() => {
                 setSettings(null);
