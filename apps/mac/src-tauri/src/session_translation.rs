@@ -41,9 +41,11 @@ pub fn metadata<'a>(tool: &str, records: &'a [Value]) -> Result<&'a Value> {
     }
 }
 
-/// The working directory a native session most recently recorded. Codex resumes
-/// against its latest turn context and asks to choose when the shell differs.
-pub fn latest_cwd(tool: &str, records: &[Value]) -> Option<std::path::PathBuf> {
+/// The folder a native CLI expects to resume a session from. Codex compares the
+/// shell with its latest turn context and otherwise asks which folder to use.
+/// Claude Code keeps the folder it started in, or a recorded relocation; later
+/// records follow the shell's `cd`.
+pub fn resume_cwd(tool: &str, records: &[Value]) -> Option<std::path::PathBuf> {
     let cwd = match tool {
         "codex" => records
             .iter()
@@ -54,8 +56,9 @@ pub fn latest_cwd(tool: &str, records: &[Value]) -> Option<std::path::PathBuf> {
         "claude" => records
             .iter()
             .rev()
-            .filter(|r| r["isSidechain"] != true && r["sessionId"].is_string())
-            .find_map(|r| r["cwd"].as_str()),
+            .filter(|r| r["isSidechain"] != true)
+            .find_map(|r| r["relocatedCwd"].as_str())
+            .or_else(|| metadata(tool, records).ok()?["cwd"].as_str()),
         _ => metadata(tool, records).ok()?["cwd"].as_str(),
     };
     let cwd = Path::new(cwd?);
@@ -351,27 +354,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn latest_cwd_follows_the_most_recent_main_conversation_folder() {
+    fn resume_cwd_matches_each_cli_resume_folder() {
         let codex = [
             json!({"type":"session_meta","payload":{"id":"a","cwd":"/repo"}}),
             json!({"type":"turn_context","payload":{"cwd":"/repo/tree"}}),
             json!({"type":"turn_context","payload":{"cwd":"/repo/tree/docs"}}),
             json!({"type":"response_item","payload":{"type":"message"}}),
         ];
-        assert_eq!(latest_cwd("codex", &codex), Some("/repo/tree/docs".into()));
-        assert_eq!(latest_cwd("codex", &codex[..1]), Some("/repo".into()));
-        let claude = [
-            json!({"type":"user","sessionId":"b","cwd":"/repo"}),
-            json!({"type":"assistant","sessionId":"b","cwd":"/repo/app"}),
+        assert_eq!(resume_cwd("codex", &codex), Some("/repo/tree/docs".into()));
+        assert_eq!(resume_cwd("codex", &codex[..1]), Some("/repo".into()));
+        // Claude records follow the shell; the session belongs to where it started.
+        let mut claude = vec![
+            json!({"type":"user","sessionId":"b","cwd":"/repo/app"}),
+            json!({"type":"assistant","sessionId":"b","cwd":"/repo/app/src"}),
             json!({"type":"assistant","sessionId":"b","cwd":"/repo/other","isSidechain":true}),
-            json!({"type":"summary","cwd":"/elsewhere"}),
         ];
-        assert_eq!(latest_cwd("claude", &claude), Some("/repo/app".into()));
+        assert_eq!(resume_cwd("claude", &claude), Some("/repo/app".into()));
+        claude.push(json!({"type":"relocated-cwd","sessionId":"b","relocatedCwd":"/repo/tree"}));
+        claude.push(json!({"type":"relocated-cwd","sessionId":"b","relocatedCwd":"/elsewhere","isSidechain":true}));
+        assert_eq!(resume_cwd("claude", &claude), Some("/repo/tree".into()));
         let pi = [json!({"type":"session","id":"c","cwd":"/repo/pi"})];
-        assert_eq!(latest_cwd("pi", &pi), Some("/repo/pi".into()));
+        assert_eq!(resume_cwd("pi", &pi), Some("/repo/pi".into()));
         for unsafe_cwd in ["relative/path", "/repo/../elsewhere"] {
             let records = [json!({"type":"user","sessionId":"d","cwd":unsafe_cwd})];
-            assert_eq!(latest_cwd("claude", &records), None);
+            assert_eq!(resume_cwd("claude", &records), None);
         }
     }
 

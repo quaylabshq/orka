@@ -18,6 +18,7 @@ type Options = {
   sessionLineageFirst?: boolean;
   sessionLinkError?: boolean;
   terminalSaveError?: boolean;
+  savedTerminal?: "warp" | "iterm2";
   sessionMessages?: [string, string];
   deepLink?: string;
   slowSnapshot?: boolean;
@@ -275,9 +276,15 @@ async function detailFixture(page: Page, options: Options = {}) {
             const selected = resources.find((r) => r.resourceId === args?.id);
             if (options.noApps) return [];
             const tools = [source, source === "codex" ? "claude" : "codex"];
+            // The native layer lists a saved terminal first.
+            const terminals = ["terminal", "warp", "iterm2"].sort(
+              (a, b) =>
+                Number(b === options.savedTerminal) -
+                Number(a === options.savedTerminal),
+            );
             const destinations = options.cliOrigin
-              ? ["terminal", "warp", "iterm2", "desktop"]
-              : ["desktop", "terminal", "warp", "iterm2"];
+              ? [...terminals, "desktop"]
+              : ["desktop", ...terminals];
             const result = tools.flatMap((tool) =>
               destinations.map((destination) => ({
                 tool,
@@ -1837,6 +1844,28 @@ test("a chosen terminal is saved as the default for every session", async ({
     tool: "codex",
     destination: "iterm2",
   });
+});
+
+test("a saved terminal is the default terminal for another session", async ({
+  page,
+}) => {
+  await detailFixture(page, { savedTerminal: "iterm2" });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("iTerm2");
+  await page
+    .getByRole("menuitem", { name: /^(Open|Fork) in Codex CLI/ })
+    .first()
+    .click();
+  expect((await calls(page, "resume_session")).at(-1)).toMatchObject({
+    tool: "codex",
+    destination: "iterm2",
+  });
+  expect(await calls(page, "set_session_terminal")).toEqual([]);
 });
 
 test("a terminal choice that cannot be saved reports the error", async ({

@@ -697,10 +697,11 @@ pub(crate) fn unchanged_session_file(
     }))
 }
 
-/// Where an own native session last worked, while that folder is still part of
-/// the checkout its source routes to: the connected folder, a folder inside it
-/// or a registered Git worktree. Copies and teammate sessions have no such
-/// folder; Orka writes them for the connected folder.
+/// The folder an own native session's CLI resumes from, while that folder
+/// still routes to the session's source: the connected folder, a folder inside
+/// it or a registered Git worktree. Otherwise the session's own checkout.
+/// Copies and teammate sessions have no such folder; Orka writes them for the
+/// connected folder.
 pub fn launch_folder(db: &Connection, resource: &Value) -> Result<Option<PathBuf>> {
     if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
         return Ok(None);
@@ -714,14 +715,26 @@ pub fn launch_folder(db: &Connection, resource: &Value) -> Result<Option<PathBuf
     }
     let session = resolve_session(db, &project, &entry, false)?;
     // A removed worktree only keeps its attribution; its folder is gone.
-    let Some(scope) = session.scope else {
+    let Some(checkout) = session.scope else {
         return Ok(None);
     };
+    let source = sources::for_resource(&project, &entry["resource"])
+        .ok_or("Connect this session's repository")?;
+    let root = Path::new(source["path"].as_str().ok_or("Missing source")?);
+    let sources = worktrees::session_sources(db, &source)?;
+    let worktrees_home = worktrees::home()?;
+    let routes =
+        worktrees::SessionScope::new(db, &source, root, &sources, &worktrees_home)?.read_only();
+    let routed = |folder: &Path| {
+        folder.is_dir()
+            && routes
+                .checkout_scope(folder)
+                .is_some_and(|route| !route.historical)
+    };
     Ok(
-        crate::session_translation::latest_cwd(session.tool, &session.records)
-            .into_iter()
-            .chain([scope.clone()])
-            .find(|folder| folder.starts_with(&scope) && folder.is_dir())
+        crate::session_translation::resume_cwd(session.tool, &session.records)
+            .filter(|folder| routed(folder))
+            .or_else(|| checkout.is_dir().then_some(checkout))
             .map(|folder| folder.components().collect()),
     )
 }

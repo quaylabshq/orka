@@ -2789,9 +2789,9 @@ fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
         .join(format!("projects/fixture/{claude_id}.jsonl"));
     fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     fs::write(&transcript, native::encode(&[
-        json!({"type":"user","cwd":f.root,"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Start at the root"}}),
-        json!({"type":"assistant","cwd":f.root.join("app"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"assistant","content":[{"type":"text","text":"Moved into app"}]}}),
-        json!({"type":"assistant","cwd":f.root.join("docs"),"sessionId":claude_id,"isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"Subagent"}]}}),
+        json!({"type":"user","cwd":f.root.join("app"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Start in app"}}),
+        // Claude records follow the shell after `cd`; it resumes where it started.
+        json!({"type":"assistant","cwd":f.root.join("docs"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"assistant","content":[{"type":"text","text":"Looked in docs"}]}}),
     ])).unwrap();
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let resource = |source: &str| {
@@ -2850,6 +2850,64 @@ fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
         opened(&codex, Tool::Codex, Destination::Terminal),
         json!(f.root)
     );
+}
+
+#[test]
+fn recorded_folders_must_still_route_to_the_session_source() {
+    let mut f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    f.project["sharing"] =
+        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    let other = crate::worktrees::home().unwrap().join("other");
+    super::worktree_tests::worktree(&f.root, &other);
+    let outside = crate::worktrees::home().unwrap().join("unrelated");
+    fs::create_dir_all(&outside).unwrap();
+    let codex_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":f.root,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":outside}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Leave the repository"}}),
+    ])).unwrap();
+    let claude_id = uuid::Uuid::new_v4().to_string();
+    let transcript = native::claude_home()
+        .unwrap()
+        .join(format!("projects/fixture/{claude_id}.jsonl"));
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, native::encode(&[
+        json!({"type":"user","cwd":f.root,"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Move to the other worktree"}}),
+        json!({"type":"relocated-cwd","sessionId":claude_id,"relocatedCwd":other}),
+    ])).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let resource = |source: &str| {
+        catalog["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["source"] == source)
+            .unwrap_or_else(|| panic!("missing {source} session: {catalog}"))["resourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let host = FakeHost::default();
+    let opened = |id: &str, tool: Tool| {
+        session_launcher::launch_with(id, tool, Destination::Terminal, false, &host).unwrap();
+        host.calls.borrow().last().unwrap()["root"].clone()
+    };
+    // An existing folder in another repository never becomes the launch folder.
+    assert_eq!(opened(&resource("codex"), Tool::Codex), json!(f.root));
+    // Another registered worktree of the same repository does.
+    assert_eq!(opened(&resource("claude"), Tool::Claude), json!(other));
 }
 
 #[test]

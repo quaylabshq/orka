@@ -1368,7 +1368,12 @@ pub(crate) fn launch_with(
     if tool == Tool::Codex {
         crate::codex_import::finish(&db, &native_id)?;
     }
-    let folder = launch_folder(&db, &target, &root);
+    // Codex Desktop opens the thread by ID and keeps its own folder.
+    let folder = if destination == Destination::Desktop && tool == Tool::Codex {
+        root.clone()
+    } else {
+        launch_folder(&db, &target, &root)
+    };
     revalidate(&db, &scope, &session)?;
     let target_session = Session {
         resource: target.clone(),
