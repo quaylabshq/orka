@@ -110,7 +110,7 @@ test("each sync tab remembers its own scroll position while the panel is open", 
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await page.evaluate(() => {
-    const { state } = window.attentionFixture;
+    const state = structuredClone(window.attentionFixture.state);
     const waiting = state.reviewRequests!.find(
       (request) => request.id === "waiting",
     )!;
@@ -126,6 +126,7 @@ test("each sync tab remembers its own scroll position while the panel is open", 
         title: `Team guide ${i}`,
       });
     }
+    window.attentionFixture.state = state;
   });
   const dialog = await openPanel(page);
   const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
