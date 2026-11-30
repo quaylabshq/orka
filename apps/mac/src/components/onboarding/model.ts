@@ -44,7 +44,12 @@ export interface DiscoveredProject {
   readable?: boolean;
   alreadyConnected?: boolean;
   lastActiveAt?: number;
-  // Drafts saved before 0.3.16 have no relevance, so ranking falls back to recency.
+  sessions?: number;
+  // Older drafts stored counts without recording whether the scan completed.
+  sessionsPartial?: boolean;
+  // GitHub-style `owner/repo` from the checkout's remote.
+  repository?: string;
+  // Drafts saved before 0.3.16 have no relevance score.
   relevance?: number;
   worktrees?: number;
   worktreePaths?: string[];
@@ -100,6 +105,26 @@ export interface OnboardingDraft {
   completedAt?: string;
   deferred?: boolean;
 }
+/** Unknown activity sorts last. External history can exceed the JavaScript Date range. */
+export function activityTime(value?: number): number {
+  return typeof value === "number" &&
+    value > 0 &&
+    value <= 8_640_000_000_000_000
+    ? value
+    : 0;
+}
+
+export function rankedProjects(projects: DiscoveredProject[]) {
+  return [...projects].sort(
+    (a, b) =>
+      activityTime(b.lastActiveAt) - activityTime(a.lastActiveAt) ||
+      (b.relevance ?? 0) - (a.relevance ?? 0) ||
+      (b.pendingChanges ?? 0) - (a.pendingChanges ?? 0) ||
+      a.name.localeCompare(b.name) ||
+      a.path.localeCompare(b.path),
+  );
+}
+
 export function readableSelection(draft: OnboardingDraft) {
   const selected = new Set(draft.selected);
   return draft.projects.filter(
