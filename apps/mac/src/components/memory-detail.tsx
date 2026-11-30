@@ -26,6 +26,7 @@ import type { ResourceView } from "./use-resource-view.js";
 import type { ResourceActionHandlers } from "./use-resource-actions.js";
 
 export interface MemoryDetailProps {
+  evidence?: React.ReactNode;
   resource: Resource;
   title: string;
   project: Project;
@@ -43,6 +44,7 @@ export interface MemoryDetailProps {
 
 /** The memory and plan reader on the shared detail shell. */
 export function MemoryDetail({
+  evidence,
   resource,
   title,
   project,
@@ -84,7 +86,14 @@ export function MemoryDetail({
       meta={detailMeta(resource, author)}
       facts={detailFacts(resource, author)}
       accessRequest={accessRequest}
-      note={note && <p className="detail-info-note">{note}</p>}
+      note={
+        note || evidence ? (
+          <>
+            {note && <p className="detail-info-note">{note}</p>}
+            {evidence}
+          </>
+        ) : null
+      }
       infoActions={
         <div className="detail-info-actions">
           <ResourceMenuButton

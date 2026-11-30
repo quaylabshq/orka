@@ -13,6 +13,11 @@ func passiveMemory(request Object) bool {
 }
 
 func heldSummary(request Object) Object {
+	// A pre-score terminal disposition may have used an older evidence rule.
+	// Preserve it without assigning proof from its status alone.
+	if request["evidenceScore"] == nil && request["status"] != "reconciled" {
+		request = merge(request, Object{"evidenceScore": 0, "evidenceReason": "no_verified_evidence"})
+	}
 	return merge(request, Object{"status": "rejected", "retained": true, "canReview": false, "unread": false})
 }
 
@@ -28,8 +33,20 @@ func compatibleMemoryReceipt(receipt Object, version string) Object {
 	return receipt
 }
 
-func (s *Store) acknowledgeMemoryHold(q *Queries, user string, input, current Object) Object {
-	receipt := Object{"conflict": false, "event": Object{"revision": current["revision"], "resource": current, "activity": nil, "conflicts": []any{}}, "memoryDecision": Object{"requestId": input["id"], "status": "held", "withholdContext": s.hasMemoryHold(q, text(input["projectId"]), text(current["resourceId"]))}}
+func (s *Store) acknowledgeMemoryHold(q *Queries, user string, input, current, decision Object) Object {
+	// "held" acknowledges durable retention of the immutable original upload;
+	// older waiting clients use it to retire that upload. A score of 2 on
+	// the first ACK can already have cleared the live hold. Return the actual
+	// accepted target, including a revision installed during legacy recovery.
+	if decision["status"] == "reconciled" {
+		current = s.resource(q, text(input["projectId"]), text(decision["resourceId"]))
+	}
+	decision = heldSummary(decision)
+	outcome := Object{"requestId": input["id"], "status": "held", "withholdContext": s.hasMemoryHold(q, text(input["projectId"]), text(current["resourceId"]))}
+	if decision["evidenceScore"] != nil {
+		outcome["evidenceScore"], outcome["evidenceReason"] = decision["evidenceScore"], decision["evidenceReason"]
+	}
+	receipt := Object{"conflict": false, "event": Object{"revision": current["revision"], "resource": current, "activity": nil, "conflicts": []any{}}, "memoryDecision": outcome}
 	q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", input["projectId"], user, input["id"], Hash(input), receipt)
 	return receipt
 }
@@ -86,7 +103,8 @@ func (s *Store) queueMemoryDecision(q *Queries, user string, input, policy, base
 	if !q.Require(inserted != nil, 409, "Retry ID reused with different content") {
 		return nil
 	}
-	return s.acknowledgeMemoryHold(q, user, input, current)
+	request = s.inspectMemoryHold(q, project, request, content)
+	return s.acknowledgeMemoryHold(q, user, input, current, request)
 }
 
 func (s *Store) memoryDecisionText(q *Queries, project string, r Object) string {
@@ -116,7 +134,7 @@ func (s *Store) disputedMemoryIDs(q *Queries, project string) []string {
 		if q.One("select 1 from orka.members where project_id=$1 and user_id=$2", project, user) == nil {
 			continue
 		}
-		if s.access(q, user, project, s.resource(q, project, id))["mode"] == "publish" && s.requestReadable(q, user, project, request, object(field(row["content"], "resource"))) {
+		if s.access(q, user, project, s.resource(q, project, id))["mode"] == "publish" && s.requestReadable(q, user, project, request, object(row["content"])) {
 			ids = append(ids, id)
 		}
 	}
@@ -152,63 +170,6 @@ func (s *Store) heldMemoryIDs(q *Queries, user, project string) []string {
 
 func (s *Store) hasMemoryHold(q *Queries, project, id string) bool {
 	return includes(s.contextHoldIDs(q, project), id)
-}
-
-// Revisit only records for this accepted target or its explicitly bound mirrors.
-// A matching source revision authorizes the held bytes; a different timestamp,
-// lineage-free edit, or delayed provider response cannot trigger publication.
-func (s *Store) reconcileMemoryHolds(q *Queries, accepted Object) {
-	project, resource := text(accepted["projectId"]), text(accepted["resourceId"])
-	hash := memoryFileHash(accepted)
-	if hash == "" {
-		return
-	}
-	for _, row := range q.Rows("select id,author,payload,content from orka.review_requests where project_id=$1 and "+openMemoryHold+" and (payload->>'resourceId'=$2 or content->'resource'->'memory'->>'mirrorOf'=$2) order by (payload->>'resourceId'=$2) desc,id for update", project, resource) {
-		request, content := object(row["payload"]), object(row["content"])
-		input, proposal := object(content["change"]), object(content["resource"])
-		target := s.resource(q, project, text(request["resourceId"]))
-		matchedProposal := memoryFileHash(proposal) == hash
-		outcome := "proposal"
-		if target["resourceId"] == resource && (!matchedProposal || number(target["revision"]) != number(accepted["revision"]) || memoryFileHash(target) != hash || text(field(target["memory"], "scope")) != text(field(proposal["memory"], "scope"))) {
-			continue
-		}
-		sourceRevision := accepted["revision"]
-		if target["resourceId"] != resource {
-			user := text(row["author"])
-			// A suggestion can never gain publication rights through delayed reconciliation.
-			if q.One("select 1 from orka.members where project_id=$1 and user_id=$2", project, user) == nil || flag(content["suggestion"]) || flag(target["deleted"]) || text(field(target["memory"], "mirrorOf")) != resource || !s.requestReadable(q, user, project, request, proposal) {
-				continue
-			}
-			source := s.memoryMirrorSource(q, user, project, target, proposal)
-			if source == nil || memoryFileHash(source) != hash || number(request["baseRevision"]) != number(target["revision"]) || number(source["revision"]) <= number(content["sourceRevision"]) {
-				continue
-			}
-			sourceRevision = source["revision"]
-			if !matchedProposal {
-				if memoryFileHash(object(content["keepResource"])) != hash || memoryFileHash(target) != hash || s.access(q, user, project, target)["mode"] != "publish" {
-					continue
-				}
-				outcome = "current"
-			} else {
-				// Keep the original receipt and historical variants immutable. Publish only
-				// the proved file content, retaining the target's latest metadata and access.
-				update := resourceInputOnly(target)
-				files := array(update["files"])
-				if len(files) != 1 {
-					continue
-				}
-				file := object(files[0])
-				provedFile := object(array(proposal["files"])[0])
-				update["files"] = []any{merge(file, Object{"hash": hash, "size": provedFile["size"]})}
-				update["contextSources"] = unique(append(stringsOf(update["contextSources"]), stringsOf(proposal["contextSources"])...))
-				change := merge(input, Object{"id": newID(), "baseRevision": target["revision"], "resource": update})
-				if !s.applyProvedMemory(q, user, change) {
-					continue
-				}
-			}
-		}
-		q.Exec("update orka.review_requests set payload=payload || $3::jsonb where project_id=$1 and id=$2", project, row["id"], Object{"status": "reconciled", "resolvedByResource": resource, "resolvedByRevision": sourceRevision, "resolvedAlternative": outcome})
-	}
 }
 
 // Permission, device and size limits can change while a variant is retained.

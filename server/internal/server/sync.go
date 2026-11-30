@@ -34,6 +34,13 @@ func (s *Store) beginChange(q *Queries, user string, input Object) (int64, Objec
 			return 0, nil, nil
 		}
 		receipt["event"] = event
+		if decision := object(prior["decision"]); heldMemoryReceipt(receipt) && passiveMemory(decision) {
+			content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", project, input["id"])["content"])
+			if !q.Require(s.requestReadable(q, user, project, decision, content), 403, "Receipt access denied") {
+				return 0, nil, nil
+			}
+			s.inspectMemoryHold(q, project, decision, content)
+		}
 		return number(locked["revision"]), receipt, nil
 	}
 	pending := object(prior["decision"])
@@ -104,6 +111,9 @@ func (s *Store) saveChange(q *Queries, user string, input Object, revision int64
 	q.Exec("insert into orka.resources values($1,$2,$3,$4) on conflict(project_id,id) do update set revision=excluded.revision,payload=excluded.payload", project, resource["resourceId"], resource["revision"], resource)
 	s.saveSnapshot(q, project, resource)
 	event := Object{"revision": revision, "resource": resource, "conflicts": conflicts, "activity": activity}
+	if proof := object(resource["memorySource"]); proof["resourceId"] != nil && number(proof["revision"]) > 0 {
+		event["evidenceScore"], event["evidenceReason"] = 2, "verified_source_revision"
+	}
 	if len(resolutions) > 0 {
 		event["memoryResolutions"] = resolutions
 	}
@@ -303,7 +313,8 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 			}
 			if passiveMemory(previous) {
 				// The older owner-review path already retained both versions on disk.
-				return s.acknowledgeMemoryHold(q, user, identity, current)
+				content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", project, identity["id"])["content"])
+				return s.acknowledgeMemoryHold(q, user, identity, current, s.inspectMemoryHold(q, project, previous, content))
 			}
 		}
 		resolver := s.Resolver

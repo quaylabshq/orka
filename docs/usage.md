@@ -152,6 +152,16 @@ unresolved session branches stay preserved for review. A matching existing
 instruction file can establish its installation baseline without being rewritten;
 an incoming instruction change still requires local review.
 
+### Queued memory edits
+
+Orka can keep facts that apply to different environments. A memory created as an exact copy of a designated source can follow a verified revision of that source. When the evidence leaves a conflict open, the service saves both versions and sync continues without an owner prompt. The accepted file stays available in history. Orka omits disputed publisher memories and memories that depend on them from new agent context until the evidence settles the conflict. A suggestion still follows the project’s sharing permissions.
+
+The author can open the memory details to see its **Change evidence** score. **0/2** means the evidence is missing or conflicts. **1/2** means a readable citation or source supports one version, but the revision history does not establish which version to use. **2/2** means Orka verified the change. Sync checks the memory, its designated source and its citations for new revisions. A later accepted version can settle the hold without an owner prompt.
+
+For a held skill, open the shared skill’s details on the Mac where the edit was made. **0/2** means the files conflict. **1/2** means Orka has a possible combination saved locally. **2/2** means the edits passed the automatic merge checks or the files match an accepted revision of that skill. Sync checks the current shared revision and the saved local files again as they change. At 0 or 1 the shared skill stays available and the local edit is preserved.
+
+Older services may show the edit in **Reviews** or keep an oversized upload on this Mac. When the service gains support for quiet holds, Sync retries the saved snapshot automatically.
+
 ### Opt-in project sharing
 
 Create and Join offer independent **Share automatically** and **Only when asked**

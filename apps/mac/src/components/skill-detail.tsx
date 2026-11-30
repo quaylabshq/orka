@@ -5,6 +5,7 @@ import type {
   ProjectResource as Resource,
   Snapshot,
 } from "../types.js";
+import { evidenceNote } from "./change-evidence.js";
 import { Button } from "./button.js";
 import { IconButton } from "./icon-button.js";
 import { CopyLinkButton } from "./copy-link-button.js";
@@ -85,6 +86,13 @@ export function SkillDetail({
   const sharing = skillSharing(resource);
   const review = skillReviewState(resource, state, project);
   const status = reviewStatus(review);
+  const binding = review.binding;
+  const evidence =
+    !resource.local &&
+    binding?.evidenceRevision === resource.revision &&
+    (binding?.projectId ?? binding?.base?.projectId) === project.id
+      ? evidenceNote(binding)
+      : null;
   const [overlay, setOverlay] = useState<ReviewMode | null>(null);
   const incomingRef = useRef<HTMLButtonElement>(null);
   const outgoingRef = useRef<HTMLButtonElement>(null);
@@ -284,7 +292,14 @@ export function SkillDetail({
             : [{ label: "Version", value: versionLabel }]),
       ]}
       accessRequest={sharedAccessRequest}
-      note={localNote}
+      note={
+        localNote || evidence ? (
+          <>
+            {localNote}
+            {evidence}
+          </>
+        ) : null
+      }
       infoActions={infoActions}
       primaryActions={
         <EditorActions

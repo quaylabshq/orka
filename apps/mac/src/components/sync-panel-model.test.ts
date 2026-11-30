@@ -4,6 +4,7 @@ import type { Snapshot, SyncQueueEntry } from "../types.js";
 import {
   presentNow,
   resolveSyncPanel,
+  type NeedsYouGroup,
   type SyncPanelInput,
 } from "./sync-panel-model.js";
 import { lastSyncLabel, queueStateLabel } from "./sync-queue.js";
@@ -99,8 +100,35 @@ function panel(
   });
 }
 
+const simpleRow = (row: NeedsYouGroup["rows"][number]) => {
+  if (row.kind === "sessionRecovery")
+    throw new Error("Expected a single-action row");
+  return row;
+};
 const rows = (result: ReturnType<typeof panel>) =>
-  result.needsYou.flatMap((group) => group.rows);
+  result.needsYou.flatMap((group) => group.rows.map(simpleRow));
+
+function recoverySessions(ids: string[], projectId = "one") {
+  const resources = ids.map((id) => ({
+    ...resource(id, projectId, "session", id),
+    deleted: true,
+  }));
+  const conflicts = resources.map((r) => ({
+    id: `incoming-${r.resourceId}`,
+    resourceId: r.resourceId,
+    revision: r.revision,
+    author: r.owner,
+    deviceId: "laptop",
+    candidate: {
+      ...r,
+      deleted: false,
+      files: [
+        { path: "session.jsonl", hash: "file", size: 1, executable: false },
+      ],
+    },
+  }));
+  return { resources, conflicts };
+}
 
 describe("Now priority", () => {
   test("no account shows only Sign in, whatever else is happening", () => {
@@ -461,6 +489,130 @@ describe("Now priority", () => {
 });
 
 describe("Needs you", () => {
+  test("counts recovery episodes once and keeps single conflicts in their own project", () => {
+    const pair = recoverySessions(["a", "b"], "two");
+    const single = recoverySessions(["c"]);
+    const state = {
+      resources: [...pair.resources, ...single.resources],
+      conflicts: [...pair.conflicts, ...single.conflicts],
+    };
+    for (const projectId of ["one", "two"]) {
+      const result = panel(state, [], { projectId });
+      expect(result.needsYouCount).toBe(2);
+      expect(result.chip.name).toBe("Needs you, 2 items");
+      expect(result.needsYou).toMatchObject([
+        {
+          projectId: "one",
+          label: "Product",
+          rows: [
+            {
+              kind: "conflict",
+              action: { kind: "open", resourceId: "c", projectId: "one" },
+            },
+          ],
+        },
+        {
+          projectId: "two",
+          label: "Docs",
+          rows: [
+            {
+              kind: "sessionRecovery",
+              projectId: "two",
+              episode: {
+                device: "laptop",
+                sessions: [
+                  { id: "a", conflictId: "incoming-a", revision: 1 },
+                  { id: "b", conflictId: "incoming-b", revision: 1 },
+                ],
+              },
+            },
+          ],
+        },
+      ]);
+    }
+    const teammate = panel({ ...state, user: "teammate" });
+    expect(teammate.needsYouCount).toBe(3);
+    expect(rows(teammate).map(({ kind }) => kind)).toEqual([
+      "conflict",
+      "conflict",
+      "conflict",
+    ]);
+    expect(panel({ ...state, user: null }).needsYou).toEqual([]);
+  });
+
+  test("a queued session decision covers only its exact conflict and expected diagnostics", () => {
+    const state = recoverySessions(["a"]);
+    const choice = {
+      id: "choice",
+      error: null,
+      resourceId: "a",
+      project: "one",
+      sessionResolution: { conflictId: "incoming-a", revision: 1 },
+    };
+    const errors = [
+      {
+        source: "a",
+        error: "Session conflict: choose Keep, Override, or Create copy",
+      },
+      {
+        source: "a",
+        error: "Local changes are queued; incoming version staged",
+      },
+    ];
+    expect(panel({ ...state, outbox: [choice], errors }).needsYouCount).toBe(0);
+    const stillNeedsAttention: Partial<Snapshot>[] = [
+      { outbox: [{ ...choice, project: "two" }] },
+      { outbox: [{ ...choice, error: "503: Service unavailable" }] },
+      {
+        outbox: [
+          { ...choice, sessionResolution: { conflictId: "new", revision: 1 } },
+        ],
+      },
+      { resources: [{ ...state.resources[0], revision: 2 }] },
+      { resources: [{ ...state.resources[0], deleted: false }] },
+      { conflicts: [{ ...state.conflicts[0], revision: 2 }] },
+      { conflicts: [...state.conflicts, { ...state.conflicts[0], id: "new" }] },
+      { errors: [...errors, { source: "a", error: "Another problem" }] },
+    ];
+    for (const overrides of stillNeedsAttention)
+      expect(
+        panel({ ...state, errors, outbox: [choice], ...overrides }).needsYou[0]
+          .rows[0].kind,
+      ).toBe("conflict");
+  });
+
+  test("a held memory opens its frozen snapshot during a project retry", () => {
+    const result = panel(
+      {
+        resources: [resource("memory", "two", "memory", "Release notes")],
+        outbox: [
+          {
+            id: "memory-upload",
+            project: "two",
+            resourceId: "memory",
+            kind: "memory",
+            reviewable: true,
+            error: "503: Memory consolidation pending: jev_context_limit",
+          },
+        ],
+      },
+      [entry("two", { state: "waiting" })],
+    );
+    expect(result.needsYou).toMatchObject([
+      {
+        projectId: "two",
+        rows: [
+          {
+            kind: "queuedUpload",
+            heading: "Release notes",
+            label: "Review",
+            action: { kind: "reviewUpload", uploadId: "memory-upload" },
+          },
+        ],
+      },
+    ]);
+  });
+
   test("groups every project and identifies a lone group outside the selected project", () => {
     const both = panel({
       resources: [
@@ -480,9 +632,9 @@ describe("Needs you", () => {
     expect(
       both.needsYou.map((group) => [
         group.label,
-        group.rows.map(
-          (row) => `${row.heading} / ${row.reason} / ${row.label}`,
-        ),
+        group.rows
+          .map(simpleRow)
+          .map((row) => `${row.heading} / ${row.reason} / ${row.label}`),
       ]),
     ).toEqual([
       [
@@ -496,7 +648,7 @@ describe("Needs you", () => {
         ],
       ],
     ]);
-    expect(both.needsYou[1].rows[0].accessibleLabel).toBe(
+    expect(simpleRow(both.needsYou[1].rows[0]).accessibleLabel).toBe(
       "Retry project uploads for Docs",
     );
     expect(both.chip).toMatchObject({

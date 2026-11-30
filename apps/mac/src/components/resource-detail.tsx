@@ -8,6 +8,7 @@ import type {
 import { displayText } from "./resource-presentation.js";
 import { SessionDetail } from "./session-detail.js";
 import { SkillDetail } from "./skill-detail.js";
+import { memoryEvidenceNote } from "./change-evidence.js";
 import { MemoryDetail } from "./memory-detail.js";
 import { useSkillMetadata } from "./skill-metadata.js";
 import type { SkillSummary } from "./use-skill-summaries.js";
@@ -117,6 +118,7 @@ export function ResourceDetail(props: ResourceDetailProps) {
     );
   return (
     <MemoryDetail
+      evidence={memoryEvidenceNote(resource, state.reviewRequests, props.user)}
       resource={resource}
       title={title}
       project={props.project}

@@ -1405,23 +1405,37 @@ for (const removed of [false, true]) {
         pressed: true,
       }),
     });
+    const conversation = page.getByLabel("Conversation", { exact: true });
+    await expect(conversation).toContainText("The submitted session version");
+    if (removed) {
+      await expect(candidate).toContainText("This shared session was deleted.");
+      await expect(candidate).toContainText(
+        "Recovery choices require “Share automatically”",
+      );
+      await expect(
+        candidate.getByRole("button", { name: "View shared version" }),
+      ).toHaveCount(0);
+      for (const name of ["Keep deleted", "Restore session", "Create copy"]) {
+        await expect(
+          candidate.getByRole("button", { name, exact: true }),
+        ).toBeDisabled();
+      }
+      return;
+    }
+
     await expect(candidate).toContainText(
       "Two session versions need a choice.",
     );
-    const conversation = page.getByLabel("Conversation", { exact: true });
-    await expect(conversation).toContainText("The submitted session version");
-    if (!removed) {
-      await page.getByRole("button", { name: "More resource actions" }).click();
-      await page
-        .getByRole("menuitem", { name: "Continue or fork in…", exact: true })
-        .click();
-      const launcher = page.getByRole("dialog", {
-        name: "Continue or fork session",
-      });
-      await expect(launcher).toBeVisible();
-      await expect(launcher.getByRole("alert")).toHaveCount(0);
-      await page.keyboard.press("Escape");
-    }
+    await page.getByRole("button", { name: "More resource actions" }).click();
+    await page
+      .getByRole("menuitem", { name: "Continue or fork in…", exact: true })
+      .click();
+    const launcher = page.getByRole("dialog", {
+      name: "Continue or fork session",
+    });
+    await expect(launcher).toBeVisible();
+    await expect(launcher.getByRole("alert")).toHaveCount(0);
+    await page.keyboard.press("Escape");
     await expect(
       candidate.getByRole("button", { name: "Override", exact: true }),
     ).toBeEnabled();
@@ -1448,9 +1462,7 @@ for (const removed of [false, true]) {
     await candidate
       .getByRole("button", { name: "View shared version", exact: true })
       .click();
-    await expect(conversation).toContainText(
-      removed ? "Removed in this version" : "The shared session version",
-    );
+    await expect(conversation).toContainText("The shared session version");
   });
 }
 
@@ -1516,6 +1528,7 @@ for (const [review, title, pill, kind, view] of [
 
 for (const [outcome, title, kind, reason] of [
   ["published", "Shared with team", "success"],
+  ["held", "Memory edit saved separately", "info"],
   ["conflict", "Someone changed it first", "warning"],
   ["queued", "Queued to share", "queued"],
   ["queued", "Queued until project restore", "warning", "project_inactive"],

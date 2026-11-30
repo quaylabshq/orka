@@ -180,7 +180,7 @@ export function SessionDetail({
             )}
           </>
         ),
-        infoActions: (
+        infoActions: !resource.deleted && (
           <div className="detail-info-actions">
             {!resource.deleted && (
               <ResourceMenuButton
@@ -242,11 +242,28 @@ export function SessionDetail({
             deviceId={deviceId}
             user={user}
             owner={resource.owner}
+            sharingOff={resource.deleted && project.sharing?.session === false}
+            recovery={resource.deleted && !conflict.candidate.deleted}
+            multipleCandidates={resourceConflicts.length > 1}
+            canCopy={
+              !resource.deleted ||
+              (conflict.candidate.owner === user &&
+                (!resource.access ||
+                  (resource.access.mode !== "hidden" &&
+                    (!resource.access.create ||
+                      resource.access.create === "publish"))))
+            }
+            canPublish={!resource.access || resource.access.mode === "publish"}
             busy={busy}
             preview={view.preview}
             onPreview={view.setPreview}
             onResolve={(action, conflictId, selected) =>
-              void actions.sessionAction(action, conflictId, selected)
+              void actions.sessionAction(
+                action,
+                conflictId,
+                selected,
+                resource.deleted && !conflict.candidate.deleted,
+              )
             }
           />
         )),

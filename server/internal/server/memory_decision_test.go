@@ -84,6 +84,15 @@ func TestLearnedMemoryDecisionLimits(t *testing.T) {
 	}
 }
 
+func TestLegacyReconciledMemoryHasNoInventedEvidence(t *testing.T) {
+	legacy := Object{"decisionKind": memoryConflict, "status": "reconciled", "resolvedByRevision": 3}
+	summary := heldSummary(legacy)
+	if _, ok := summary["evidenceScore"]; ok || summary["evidenceReason"] != nil || summary["status"] != "rejected" || summary["retained"] != true ||
+		legacy["status"] != "reconciled" {
+		t.Fatal("pre-score terminal disposition should remain closed with unknown evidence")
+	}
+}
+
 // The fixture calls the actual v2 routes, including missing acknowledgments, on a
 // disposable database. Both project modes share the same API implementation.
 func TestMemoryOwnerDecisionPostgres(t *testing.T) {
@@ -154,11 +163,17 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 				t.Helper()
 				return call(user, "/v2/governance/action", Object{"action": name, "input": merge(input, Object{"projectId": project})}, code)
 			}
+			checkEvidence := func(value any, score int64, reason string) {
+				t.Helper()
+				if field(value, "evidenceScore") == nil || number(field(value, "evidenceScore")) != score || field(value, "evidenceReason") != reason {
+					t.Fatalf("wanted evidence %d (%s), got score %v (%v)", score, reason, field(value, "evidenceScore"), field(value, "evidenceReason"))
+				}
+			}
 			const push = "/v2/sync/push"
 			refID := newID()
 			ref := change(0, "Upstream notes\n")
 			ref["resource"] = merge(object(ref["resource"]), Object{"resourceId": refID, "logicalPath": "codex/upstream.md"})
-			call(writer, push, ref, 200)
+			refEvent := field(call(writer, push, ref, 200), "event")
 			first := call(writer, push, change(0, "Quota 10\nChecks\n"), 200)
 			base := number(field(field(first, "event"), "revision"))
 			incoming := change(base, "Quota 20\nChecks\nRun audit\n")
@@ -193,6 +208,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 				}
 				receipt = field(ack, "receipt")
 			}
+			checkEvidence(field(receipt, "memoryDecision"), 0, "no_verified_evidence")
 			if !heldMemoryReceipt(receipt) || number(field(field(receipt, "event"), "revision")) != base {
 				t.Fatal("wrong hold receipt")
 			}
@@ -218,6 +234,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 				t.Fatal("lost independent edits")
 			}
 			status := field(detail, "request")
+			checkEvidence(status, 0, "no_verified_evidence")
 			action(owner, "decide", merge(id, Object{"previewHash": field(status, "previewHash"), "expectedPolicyRevision": field(status, "policyRevision"), "decision": "approve", "memoryChoice": "accept_incoming"}), 409)
 			if Canonical(run(func(q *Queries) any { return store.heldMemoryIDs(q, owner, project) })) != Canonical([]string{resource}) {
 				t.Fatal("active context included a disputed memory")
@@ -272,10 +289,26 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 				}
 				return result, nil
 			})
+			// A later ordinary citation can corroborate the proposed bytes without
+			// publishing the disputed target or mutating its original receipt.
+			movedRef := change(number(field(refEvent, "revision")), "Quota 20\nChecks\nRun audit\n")
+			movedRef["resource"] = merge(object(movedRef["resource"]), Object{"resourceId": refID, "logicalPath": "codex/upstream.md"})
+			citedRevision := number(field(field(call(writer, push, movedRef, 200), "event"), "revision"))
+			liveRequest := func(id any) Object {
+				t.Helper()
+				return object(run(func(q *Queries) any {
+					return q.One("select payload from orka.review_requests where project_id=$1 and id=$2", project, id)["payload"]
+				}))
+			}
+			checkEvidence(liveRequest(incoming["id"]), 1, "corroborating_citation")
+			if !includes(stringsOf(run(func(q *Queries) any { return store.heldMemoryIDs(q, owner, project) })), resource) {
+				t.Fatal("ordinary citation released retained text")
+			}
 			confirmed := call(writer, push, change(base, "Quota 20\nChecks\nRun audit\n"), 200)
-			if number(field(field(confirmed, "event"), "revision")) != base+1 || len(run(func(q *Queries) any { return store.heldMemoryIDs(q, owner, project) }).([]string)) != 0 {
+			if number(field(field(confirmed, "event"), "revision")) != citedRevision+1 || len(run(func(q *Queries) any { return store.heldMemoryIDs(q, owner, project) }).([]string)) != 0 {
 				t.Fatal("accepted candidate did not clear context hold")
 			}
+			checkEvidence(liveRequest(incoming["id"]), 2, "accepted_target_revision")
 			found := false
 			for _, item := range contextItems() {
 				if field(item, "id") == resource {
@@ -304,12 +337,14 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 			sourceAck := call(writer, push, withResource(src, 0, "signed limit 14\n", ""), 200)
 			sourceRev := number(field(field(sourceAck, "event"), "revision"))
 			mirrorAck := call(writer, push, withResource(mir, 0, "signed limit 14\n", src), 200)
+			checkEvidence(field(mirrorAck, "event"), 2, "verified_source_revision")
 			mirrorRev := number(field(field(mirrorAck, "event"), "revision"))
 			child := withResource(derived, 0, "Derived limit.\n", "")
 			object(child["resource"])["contextSources"] = []any{mir}
 			call(writer, push, child, 200)
 			wantMirror := withResource(mir, mirrorRev, "signed limit 22\n", src)
 			held := call(writer, push+"?memoryDecision=2", wantMirror, 200)
+			checkEvidence(field(held, "memoryDecision"), 1, "source_matches_without_proof")
 			if !heldMemoryReceipt(held) || field(field(held, "memoryDecision"), "withholdContext") != true {
 				t.Fatal("mirror candidate overrode its source")
 			}
@@ -317,19 +352,76 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 			if !includes(suppressed, mir) || !includes(suppressed, derived) {
 				t.Fatalf("did not withhold derived disputed values: %v", suppressed)
 			}
+			renamed := withResource(src, sourceRev, "signed limit 14\n", "")
+			object(renamed["resource"])["title"] = "Renamed catalog"
+			call(writer, push, renamed, 200)
+			checkEvidence(liveRequest(wantMirror["id"]), 1, "source_matches_without_proof")
+			// A stale upload can produce a byte-for-byte identical snapshot
+			// without explicitly confirming the current revision.
+			stale := withResource(src, sourceRev, "signed limit 14\n", "")
+			object(stale["resource"])["title"] = "Renamed catalog"
+			staleRevision := number(field(field(call(writer, push, stale, 200), "event"), "revision"))
+			if liveRequest(wantMirror["id"])["status"] != "held" {
+				t.Fatal("metadata or a stale no-op settled the mirror")
+			}
 			latest := "signed limit 22\n"
 			if tc.selected {
 				latest = "signed limit 14\n"
 			}
-			call(writer, push, withResource(src, sourceRev, latest, ""), 200)
+			confirmedSource := withResource(src, staleRevision, latest, "")
+			object(confirmedSource["resource"])["title"] = "Renamed catalog"
+			call(writer, push, confirmedSource, 200)
 			proved := run(func(q *Queries) any { return store.memoryDecisionText(q, project, store.resource(q, project, mir)) })
+			checkEvidence(liveRequest(wantMirror["id"]), 2, "verified_source_revision")
 			if proved != latest || len(run(func(q *Queries) any { return store.heldMemoryIDs(q, owner, project) }).([]string)) != 0 {
 				t.Fatalf("verified source did not settle its mirror: %q", proved)
 			}
 			if Canonical(call(writer, push+"?memoryDecision=2", wantMirror, 200)) != Canonical(held) {
 				t.Fatal("source recheck mutated original receipt")
 			}
+			// A pre-upgrade row stored the source revision at request arrival.
+			// A normal sync discovers the independently reaffirmed pinned target.
+			if tc.selected {
+				acceptedSource := run(func(q *Queries) any { return store.resource(q, project, src)["revision"] })
+				run(func(q *Queries) any {
+					q.Exec(`update orka.review_requests set
+                        payload=(payload - 'evidenceScore' - 'evidenceReason' - 'resolvedByRevision' - 'resolvedByResource' - 'resolvedAlternative') || '{"status":"held"}',
+                        content=jsonb_set(content,'{sourceRevision}',to_jsonb($3::bigint))
+                        where project_id=$1 and id=$2`, project, wantMirror["id"], number(acceptedSource))
+					return nil
+				})
+				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, true) })
+				if includes(stringsOf(field(pulled, "heldMemoryIds")), mir) {
+					t.Fatal("first normal pull missed old source attestation")
+				}
+				migrated := liveRequest(wantMirror["id"])
+				checkEvidence(migrated, 2, "verified_source_revision")
+				immediate := withResource(mir, mirrorRev, "competing later upload\n", src)
+				ack := call(writer, push+"?memoryDecision=2", immediate, 200)
+				checkEvidence(field(ack, "memoryDecision"), 2, "verified_source_revision")
+				if !heldMemoryReceipt(ack) || field(field(ack, "memoryDecision"), "withholdContext") != false ||
+					number(field(field(ack, "event"), "revision")) != mirrorRev ||
+					memoryFileHash(object(field(field(ack, "event"), "resource"))) != memoryFileHash(object(field(field(mirrorAck, "event"), "resource"))) {
+					t.Fatal("settled first acknowledgement changed target or withheld confirmed context")
+				}
+				if migrated["resolvedAlternative"] != "current" || number(migrated["resolvedByRevision"]) != number(acceptedSource) {
+					t.Fatal("sync did not report the committed source revision")
+				}
+			}
 			if !tc.selected {
+				// The mirror's target still contains the old proposal, but its bound
+				// authority has moved again. An old held row must stay quiet.
+				currentSource := number(run(func(q *Queries) any { return store.resource(q, project, src)["revision"] }))
+				call(writer, push, withResource(src, currentSource, "revised upstream only\n", ""), 200)
+				run(func(q *Queries) any {
+					q.Exec(`update orka.review_requests set payload=(payload - 'evidenceScore' - 'evidenceReason' - 'resolvedByRevision' - 'resolvedByResource' - 'resolvedAlternative') || '{"status":"held"}' where project_id=$1 and id=$2`, project, wantMirror["id"])
+					return nil
+				})
+				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, true) })
+				checkEvidence(liveRequest(wantMirror["id"]), 0, "no_verified_evidence")
+				if !includes(stringsOf(field(pulled, "heldMemoryIds")), mir) || liveRequest(wantMirror["id"])["status"] != "held" {
+					t.Fatal("old target overrode a mirror source that since moved")
+				}
 				// The provider context bound also makes a passive durable hold.
 				store.Resolver = &JevResolver{}
 				var large = change(number(field(field(confirmed, "event"), "revision")), strings.Repeat("oversized ", 3000)+"\n")

@@ -5,6 +5,8 @@ type Options = {
   browserHandoffs?: "conflict" | "live";
   holdIncomingConversation?: boolean;
   forks?: number;
+  evidence?: 0 | 1 | 2;
+  skillEvidenceRevision?: number;
   appIcons?: Record<string, string | null>;
   launchOptions?: "missing-default" | "slow" | "error";
   disconnected?: boolean;
@@ -240,7 +242,46 @@ async function detailFixture(page: Page, options: Options = {}) {
                 },
               ],
               resources: resources.map((resource) => ({ ...resource })),
-              bindings: [],
+              bindings:
+                options.evidence === undefined
+                  ? []
+                  : [
+                      {
+                        resourceId: "skill-e",
+                        projectId: "one",
+                        evidenceScore: options.evidence,
+                        evidenceRevision: options.skillEvidenceRevision ?? 1,
+                        installationState: "retained",
+                        evidenceReason: "unverified_combination",
+                      },
+                    ],
+              reviewRequests:
+                options.evidence === undefined
+                  ? []
+                  : [
+                      {
+                        id: "my-upload",
+                        projectId: "one",
+                        resourceId: "memory-a",
+                        author: user,
+                        decisionKind: "memory_conflict",
+                        retained: true,
+                        status: "rejected",
+                        createdAt: "2026-12-01T00:01:00Z",
+                        evidenceScore: options.evidence,
+                      },
+                      {
+                        id: "other-project",
+                        projectId: "two",
+                        resourceId: "memory-a",
+                        author: user,
+                        decisionKind: "memory_conflict",
+                        retained: true,
+                        status: "rejected",
+                        createdAt: "2026-12-01T00:02:00Z",
+                        evidenceScore: 1,
+                      },
+                    ],
               conflicts:
                 options.browserHandoffs === "live"
                   ? []
@@ -1159,6 +1200,56 @@ test("another owner's session shows the copy note and hides Remove from history"
   await more(page).click();
   await expect(menu(page)).not.toContainText("Continue in Claude");
   await expect(menu(page)).toContainText("Remove from history");
+});
+
+for (const [width, score] of [
+  [1160, 0],
+  [900, 2],
+] as const) {
+  test(`memory evidence shows the scoped score at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await detailFixture(page, { evidence: score });
+    await openMemory(page);
+    const detail = page.getByRole("region", { name: "Memory details" });
+    await expect(
+      detail.getByText(new RegExp(`Change evidence ${score}/2`)),
+    ).toBeVisible();
+    await expect(detail.getByText(/Change evidence 1\/2/)).toHaveCount(0);
+  });
+}
+
+test("skill details show the reason for a held candidate without an owner action", async ({
+  page,
+}) => {
+  await detailFixture(page, { evidence: 1 });
+  await page.getByRole("button", { name: /^Skills/ }).click();
+  await page
+    .locator(".index-table tbody tr")
+    .filter({ hasText: "Review checklist" })
+    .click();
+  const detail = page.getByRole("region", { name: "Skill details" });
+  await expect(
+    detail.getByText(
+      "Change evidence 1/2. A combined version still needs verification.",
+    ),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Review changes" }),
+  ).toHaveCount(0);
+});
+
+test("skill details hide evidence from another revision", async ({ page }) => {
+  await detailFixture(page, { evidence: 1, skillEvidenceRevision: 3 });
+  await page.getByRole("button", { name: /^Skills/ }).click();
+  await page
+    .locator(".index-table tbody tr")
+    .filter({ hasText: "Review checklist" })
+    .click();
+  const detail = page.getByRole("region", { name: "Skill details" });
+  await expect(detail).toBeVisible();
+  await expect(detail.getByText(/Change evidence/)).toHaveCount(0);
 });
 
 test("ZIP export sits in Skill info for skills and moves into the session launcher", async ({
