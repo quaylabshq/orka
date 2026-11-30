@@ -1375,16 +1375,6 @@ async fn create_in(
     }))
 }
 
-fn active(handoff: &Value) -> bool {
-    if !handoff["revokedAt"].is_null() || handoff["revoked"] == true {
-        return false;
-    }
-    handoff["expiresAt"]
-        .as_str()
-        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
-        .is_none_or(|expires| expires > chrono::Utc::now())
-}
-
 async fn list(scope: Scope) -> Result<Value> {
     let Some(browser) = scope.browser_origin().await? else {
         return Ok(json!({"supported":false,"handoffs":[]}));
@@ -1393,36 +1383,52 @@ async fn list(scope: Scope) -> Result<Value> {
         .api("GET", "/v2/handoffs", None)
         .await
         .map_err(service_error)?;
-    let handoffs = value["items"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(active)
-        .filter_map(|handoff| {
-            let id = Uuid::parse_str(handoff["id"].as_str()?).ok()?;
-            let mut entry = json!({"id":id.to_string()});
-            for key in [
-                "title",
-                "source",
-                "createdAt",
-                "expiresAt",
-                "includeToolCalls",
-                "messageCount",
-                "toolCallCount",
-                "memoryCount",
-            ] {
-                if !handoff[key].is_null() {
-                    entry[key] = handoff[key].clone();
-                }
+    let invalid =
+        "The Orka service returned an invalid list of active handoffs. Refresh to try again.";
+    let items = value["items"].as_array().ok_or(invalid)?;
+    let mut handoffs = Vec::with_capacity(items.len());
+    for handoff in items {
+        // An absent ID can confirm an ambiguous revoke. Never silently drop
+        // an unidentifiable row or judge expiry using this Mac's clock.
+        let id = Uuid::parse_str(handoff["id"].as_str().ok_or(invalid)?).map_err(|_| invalid)?;
+        let revoked = Option::<bool>::deserialize(&handoff["revoked"]).map_err(|_| invalid)?;
+        let revoked_at =
+            Option::<chrono::DateTime<chrono::FixedOffset>>::deserialize(&handoff["revokedAt"])
+                .map_err(|_| invalid)?;
+        if revoked == Some(true) || revoked_at.is_some() {
+            continue;
+        }
+        let mut entry = json!({"id":id.to_string()});
+        for key in [
+            "title",
+            "source",
+            "createdAt",
+            "expiresAt",
+            "includeToolCalls",
+            "messageCount",
+            "toolCallCount",
+            "memoryCount",
+        ] {
+            let field = &handoff[key];
+            if field.is_null() {
+                continue;
             }
-            entry["url"] = handoff["url"]
-                .as_str()
-                .and_then(|url| checked_link(url, &browser).ok())
-                .map_or(Value::Null, Value::String);
-            Some(entry)
-        })
-        .collect::<Vec<_>>();
+            let valid = match key {
+                "messageCount" | "toolCallCount" | "memoryCount" => field.is_u64(),
+                "includeToolCalls" => field.is_boolean(),
+                _ => field.is_string(),
+            };
+            if !valid {
+                return Err(invalid.into());
+            }
+            entry[key] = field.clone();
+        }
+        entry["url"] = handoff["url"]
+            .as_str()
+            .and_then(|url| checked_link(url, &browser).ok())
+            .map_or(Value::Null, Value::String);
+        handoffs.push(entry);
+    }
     Ok(json!({"supported":true,"handoffs":handoffs}))
 }
 

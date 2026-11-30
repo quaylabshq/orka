@@ -949,7 +949,7 @@ async fn list_and_revoke_handoffs_stay_scoped_and_tolerate_older_services() {
     let linked = uuid::Uuid::new_v4().to_string();
     let spoofed = uuid::Uuid::new_v4().to_string();
     let revoked = uuid::Uuid::new_v4().to_string();
-    let expired = uuid::Uuid::new_v4().to_string();
+    let behind_mac_clock = uuid::Uuid::new_v4().to_string();
     let service = Service::start(
         vec![
             instance(browser),
@@ -962,8 +962,7 @@ async fn list_and_revoke_handoffs_stay_scoped_and_tolerate_older_services() {
                     {"id":linked,"title":"Linked","url":format!("{browser}/handoff/{token}"),"expiresAt":"2999-01-01T00:00:00Z"},
                     {"id":spoofed,"title":"Spoofed","url":format!("https://evil.example/handoff/{token}"),"expiresAt":"2999-01-01T00:00:00Z"},
                     {"id":revoked,"title":"Revoked","revokedAt":"2026-11-27T00:00:00Z"},
-                    {"id":expired,"title":"Expired","expiresAt":"2020-01-01T00:00:00Z"},
-                    {"id":"not-a-uuid","title":"Invalid"}
+                    {"id":behind_mac_clock,"title":"Still active on server","expiresAt":"2020-01-01T00:00:00Z"}
                 ]}),
             ),
             (
@@ -983,7 +982,7 @@ async fn list_and_revoke_handoffs_stay_scoped_and_tolerate_older_services() {
         .unwrap();
     assert_eq!(listed["supported"], true);
     let handoffs = listed["handoffs"].as_array().unwrap();
-    assert_eq!(handoffs.len(), 3);
+    assert_eq!(handoffs.len(), 4);
     assert_eq!(handoffs[0]["id"], active);
     assert!(handoffs[0]["url"].is_null());
     assert_eq!(handoffs[0]["memoryCount"], 2);
@@ -994,6 +993,7 @@ async fn list_and_revoke_handoffs_stay_scoped_and_tolerate_older_services() {
     assert_eq!(handoffs[1]["url"], format!("{browser}/handoff/{token}"));
     assert_eq!(handoffs[2]["id"], spoofed);
     assert!(handoffs[2]["url"].is_null());
+    assert_eq!(handoffs[3]["id"], behind_mac_clock);
 
     assert_eq!(
         handoffs::revoke_with("not-a-uuid".into(), account.clone(), origin.clone())
@@ -1031,6 +1031,40 @@ async fn list_and_revoke_handoffs_stay_scoped_and_tolerate_older_services() {
             "GET /v2/handoffs".to_owned(),
             format!("DELETE /v2/handoffs/{active}"),
         ]
+    );
+}
+
+#[tokio::test]
+async fn only_a_complete_readable_active_list_can_confirm_an_absent_handoff() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let id = uuid::Uuid::new_v4().to_string();
+    let invalid = [
+        json!({}),
+        json!({"items":{}}),
+        json!({"items":[{"id":id},{"title":"Missing ID"}]}),
+        json!({"items":[{"id":"not-a-uuid","revoked":true}]}),
+        json!({"items":[{"id":id,"revokedAt":false}]}),
+        json!({"items":[{"id":id,"title":{}}]}),
+    ];
+    let mut routes = Vec::new();
+    for body in invalid.iter().cloned().chain([json!({"items":[]})]) {
+        routes.push(instance(browser));
+        routes.push(("GET /v2/handoffs".into(), 200, body));
+    }
+    let service = Service::start(routes, None).await;
+    let scope = signed_in(&mut f, &service.url);
+    let account = scope["accountId"].as_str().map(str::to_owned);
+    let origin = Some(service.url.clone());
+    for body in invalid {
+        let error = handoffs::list_with(account.clone(), origin.clone())
+            .await
+            .unwrap_err();
+        assert!(error.contains("invalid list"), "{body}: {error}");
+    }
+    assert_eq!(
+        handoffs::list_with(account, origin).await.unwrap(),
+        json!({"supported":true,"handoffs":[]})
     );
 }
 
@@ -2176,6 +2210,26 @@ fn create_uses_the_reviewed_conflict_side_and_refuses_changed_snapshots() {
     let selection =
         serde_json::from_value(json!({"conflictId":conflict, "reviewed":candidate})).unwrap();
     let incoming_preview = handoffs::candidates_with(&f.db, &session, Some(&selection)).unwrap();
+    for (conflict_id, preview) in [
+        (None, &shared_preview),
+        (Some(conflict.clone()), &incoming_preview),
+    ] {
+        let page = tauri::async_runtime::block_on(crate::commands::session_messages(
+            session.clone(),
+            conflict_id,
+            None,
+            Some(1),
+        ))
+        .unwrap();
+        assert_eq!(
+            page["sessionSnapshot"]["conflictId"],
+            preview["sessionSnapshot"]["conflictId"]
+        );
+        assert_eq!(
+            page["sessionSnapshot"]["snapshotHash"],
+            preview["sessionSnapshot"]["snapshotHash"]
+        );
+    }
     let input_for = |preview: &Value| {
         let mut input = json!({"sessionId":session});
         select_preview(&mut input, preview);
