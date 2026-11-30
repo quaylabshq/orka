@@ -56,7 +56,7 @@ pub fn resume_cwd(tool: &str, records: &[Value]) -> Option<std::path::PathBuf> {
         "claude" => records
             .iter()
             .rev()
-            .filter(|r| r["isSidechain"] != true)
+            .filter(|r| r["type"] == "relocated")
             .find_map(|r| r["relocatedCwd"].as_str())
             .or_else(|| metadata(tool, records).ok()?["cwd"].as_str()),
         _ => metadata(tool, records).ok()?["cwd"].as_str(),
@@ -345,6 +345,10 @@ pub fn relocate_claude(records: &[Value], id: &str, root: &Path) -> Result<Vec<V
         if record["cwd"].is_string() {
             record["cwd"] = json!(root);
         }
+        // Claude resumes a relocated session from its relocation folder.
+        if record["relocatedCwd"].is_string() {
+            record["relocatedCwd"] = json!(root);
+        }
     }
     Ok(mapped)
 }
@@ -370,8 +374,8 @@ mod tests {
             json!({"type":"assistant","sessionId":"b","cwd":"/repo/other","isSidechain":true}),
         ];
         assert_eq!(resume_cwd("claude", &claude), Some("/repo/app".into()));
-        claude.push(json!({"type":"relocated-cwd","sessionId":"b","relocatedCwd":"/repo/tree"}));
-        claude.push(json!({"type":"relocated-cwd","sessionId":"b","relocatedCwd":"/elsewhere","isSidechain":true}));
+        claude.push(json!({"type":"relocated","sessionId":"b","relocatedCwd":"/repo/tree"}));
+        claude.push(json!({"type":"summary","sessionId":"b","relocatedCwd":"/elsewhere"}));
         assert_eq!(resume_cwd("claude", &claude), Some("/repo/tree".into()));
         let pi = [json!({"type":"session","id":"c","cwd":"/repo/pi"})];
         assert_eq!(resume_cwd("pi", &pi), Some("/repo/pi".into()));
@@ -523,5 +527,11 @@ mod tests {
         assert_eq!(mapped[1]["parentUuid"], records[1]["parentUuid"]);
         assert_eq!(mapped[1]["message"], records[1]["message"]);
         assert_eq!(mapped[0]["version"], "2.1.277");
+        // A copy starts in its new folder, not where the source was relocated.
+        let mut relocated = records.clone();
+        relocated.push(json!({"type":"relocated","sessionId":records[0]["sessionId"],"relocatedCwd":"/old/worktree"}));
+        let mapped = relocate_claude(&relocated, &id, Path::new("/new/接続")).unwrap();
+        assert_eq!(mapped[2]["sessionId"], id);
+        assert_eq!(resume_cwd("claude", &mapped), Some("/new/接続".into()));
     }
 }

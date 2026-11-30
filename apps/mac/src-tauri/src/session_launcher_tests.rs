@@ -2885,7 +2885,7 @@ fn recorded_folders_must_still_route_to_the_session_source() {
     fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     fs::write(&transcript, native::encode(&[
         json!({"type":"user","cwd":f.root,"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Move to the other worktree"}}),
-        json!({"type":"relocated-cwd","sessionId":claude_id,"relocatedCwd":other}),
+        json!({"type":"relocated","sessionId":claude_id,"relocatedCwd":other}),
     ])).unwrap();
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let resource = |source: &str| {
@@ -2905,9 +2905,32 @@ fn recorded_folders_must_still_route_to_the_session_source() {
         host.calls.borrow().last().unwrap()["root"].clone()
     };
     // An existing folder in another repository never becomes the launch folder.
-    assert_eq!(opened(&resource("codex"), Tool::Codex), json!(f.root));
+    let codex = resource("codex");
+    assert_eq!(opened(&codex, Tool::Codex), json!(f.root));
     // Another registered worktree of the same repository does.
     assert_eq!(opened(&resource("claude"), Tool::Claude), json!(other));
+    // A folder inside the checkout that another connected source owns does not.
+    let nested = f.root.join("app");
+    let owner = json!({"id":uuid::Uuid::new_v4().to_string(),"name":"app","path":nested});
+    db::upsert(&f.db, "projects", owner["id"].as_str().unwrap(), "", &owner).unwrap();
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":f.root,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":nested}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Leave the repository"}}),
+    ])).unwrap();
+    assert_eq!(opened(&codex, Tool::Codex), json!(f.root));
+    // Once that source is gone, the folder belongs to this session's checkout.
+    let mut removed = owner.clone();
+    removed["deletedAt"] = json!("2026-12-01T00:00:00Z");
+    db::upsert(
+        &f.db,
+        "projects",
+        owner["id"].as_str().unwrap(),
+        "",
+        &removed,
+    )
+    .unwrap();
+    assert_eq!(opened(&codex, Tool::Codex), json!(nested));
 }
 
 #[test]
