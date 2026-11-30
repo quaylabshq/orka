@@ -20,6 +20,7 @@ interface HandoffControls {
   createdInputs: Record<string, unknown>[];
   memories: {
     id: string;
+    version: string;
     slug: string;
     title: string;
     scope: "local" | "shared";
@@ -59,6 +60,7 @@ async function handoffFixture(
       const memories = [
         {
           id: "mem-root",
+          version: "root-version",
           slug: "claude-md",
           title: "CLAUDE.md",
           scope: "shared" as const,
@@ -68,6 +70,7 @@ async function handoffFixture(
         },
         {
           id: "mem-notes",
+          version: "notes-version",
           slug: "auth-migration-notes",
           title:
             "Long project memory title that should stay on a single horizontal row and truncate with an ellipsis cleanly",
@@ -78,6 +81,7 @@ async function handoffFixture(
         },
         ...Array.from({ length: extraMemories }, (_, index) => ({
           id: `mem-extra-${index}`,
+          version: `version-${index}`,
           slug: `extra-memory-${index}`,
           title: `Extra project memory ${index + 1}`,
           scope: (index % 2 === 0 ? "shared" : "local") as "shared" | "local",
@@ -125,8 +129,16 @@ async function handoffFixture(
               messageCount: 12,
               toolCallCount: 4,
             },
+            sessionSnapshot: {
+              snapshotHash: "candidate-hash",
+              title: "Reviewed session",
+            },
             memories: controls.memories,
           };
+        }
+        if (command === "open_web_link") {
+          host.library.calls.push({ command, args });
+          return;
         }
         if (command === "create_handoff") {
           host.library.calls.push({ command, args });
@@ -274,6 +286,18 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
     "Copy this link before closing. Orka cannot show it again.",
   );
 
+  await expect(
+    readyDialog.getByText(/Anyone with the link can view and download/),
+  ).toBeVisible();
+  await readyDialog.getByRole("button", { name: "Preview in browser" }).click();
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as HandoffWindow).library.calls
+          .filter((call) => call.command === "open_web_link")
+          .at(-1)?.args,
+    ),
+  ).toEqual({ url: VALID_URL });
   await copyButton.click();
   await expect(readyDialog.getByRole("status")).toHaveText("Link copied.");
   await expect(page.locator("html")).toHaveAttribute(
@@ -600,3 +624,30 @@ for (const viewport of [
     expect(receiptAxe.violations).toEqual([]);
   });
 }
+
+test("selects at most 50 memories and sends the reviewed versions", async ({
+  page,
+}) => {
+  await handoffFixture(page, { extraMemories: 49 });
+  await openSessions(page);
+  await openHandoffFromRow(page, "Private session notes");
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  await dialog.getByRole("button", { name: "Select up to 50" }).click();
+  await expect(dialog.getByText("50 of 51 selected")).toBeVisible();
+  await expect(dialog.getByRole("checkbox").last()).toBeDisabled();
+  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Handoff link ready" }),
+  ).toBeVisible();
+  const [input] = await page.evaluate(
+    () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
+  );
+  expect(input.memoryIds).toHaveLength(50);
+  expect(
+    Object.keys(input.memoryVersions as Record<string, string>),
+  ).toHaveLength(50);
+  expect(input.sessionSnapshot).toEqual({
+    snapshotHash: "candidate-hash",
+    title: "Reviewed session",
+  });
+});

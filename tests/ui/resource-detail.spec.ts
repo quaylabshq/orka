@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
+  browserHandoffs?: boolean;
   forks?: number;
   appIcons?: Record<string, string | null>;
   launchOptions?: "missing-default" | "slow" | "error";
@@ -182,6 +183,29 @@ async function detailFixture(page: Page, options: Options = {}) {
         unregisterCallback: () => {},
         invoke: async (name: string, args?: Record<string, unknown>) => {
           calls.push({ name, args });
+          if (options.browserHandoffs && name === "auth_capabilities")
+            return {
+              browserHandoffs: 1,
+              auth: { browserOrigin: "https://dashboard.example" },
+            };
+          if (name === "handoff_candidates")
+            return {
+              session: {
+                id: "session-c",
+                title: "Incoming session",
+                source: "codex",
+                messageCount: 1,
+                toolCallCount: 0,
+              },
+              sessionSnapshot: {
+                conflictId: "conflict-1",
+                snapshotHash: "incoming-content",
+                title: "Incoming session",
+              },
+              memories: [],
+            };
+          if (name === "create_handoff")
+            throw new Error("Test stopped after recording the request.");
           if (name === "snapshot") {
             if (options.slowSnapshot && snapshots++ === 0)
               await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3393,4 +3417,55 @@ test("a late prompt cannot copy context after selecting another session", async 
     }),
   ).toBeEnabled();
   expect(await page.evaluate(() => (window as any).copiedText)).toBeUndefined();
+});
+
+test("hands off the reviewed incoming version from the detail menu and session launcher", async ({
+  page,
+}) => {
+  await detailFixture(page, { browserHandoffs: true });
+  await openSession(page);
+  await page.getByRole("button", { name: "View incoming version" }).click();
+  await expect
+    .poll(() => calls(page, "session_messages"))
+    .toContainEqual(
+      expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
+    );
+  for (const trigger of [
+    "More resource actions",
+    "Choose how to open session",
+  ]) {
+    await page.getByRole("button", { name: trigger, exact: true }).click();
+    if (trigger === "More resource actions")
+      await page
+        .getByRole("menuitem", { name: "More actions", exact: true })
+        .press("ArrowRight");
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Test stopped after recording the request.",
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+  const selection = expect.objectContaining({
+    sessionId: "session-c",
+    sessionSnapshot: reviewedSession("conflict-1").sessionSnapshot,
+  });
+  expect(await calls(page, "handoff_candidates")).toEqual([
+    selection,
+    selection,
+  ]);
+  const create = {
+    input: expect.objectContaining({
+      sessionId: "session-c",
+      sessionSnapshot: {
+        conflictId: "conflict-1",
+        snapshotHash: "incoming-content",
+        title: "Incoming session",
+      },
+    }),
+  };
+  expect(await calls(page, "create_handoff")).toEqual([create, create]);
 });

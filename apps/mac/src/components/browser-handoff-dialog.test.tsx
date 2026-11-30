@@ -46,6 +46,10 @@ const validToken = "a".repeat(64);
 const validUrl = `https://dashboard.example/handoff/${validToken}`;
 
 const defaultCandidates: HandoffCandidates = {
+  sessionSnapshot: {
+    snapshotHash: "reviewed-hash",
+    title: sessionResource.title,
+  },
   session: {
     id: sessionResource.resourceId,
     title: "Investigate flaky webhook retries",
@@ -56,6 +60,7 @@ const defaultCandidates: HandoffCandidates = {
   memories: [
     {
       id: "mem-1",
+      version: "root-version",
       slug: "claude-md",
       title: "CLAUDE.md",
       scope: "shared",
@@ -65,6 +70,7 @@ const defaultCandidates: HandoffCandidates = {
     },
     {
       id: "mem-2",
+      version: "notes-version",
       slug: "webhook-notes",
       title: "Webhook retry architecture notes",
       scope: "local",
@@ -187,6 +193,13 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
     "Copy this link before closing. Orka cannot show it again.",
   );
 
+  expect(
+    screen.getByText(/Anyone with the link can view and download/),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Preview in browser" }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("open_web_link", { url: validUrl }),
+  );
   fireEvent.click(copyBtn);
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toBe("Link copied."),
@@ -200,6 +213,8 @@ test("loads candidates, preselects recommended memories, toggles bulk actions, a
     input: {
       sessionId: sessionResource.resourceId,
       memoryIds: ["mem-2"],
+      memoryVersions: { "mem-2": "notes-version" },
+      sessionSnapshot: defaultCandidates.sessionSnapshot,
       handoffNote: "Check the backoff loop first.",
       includeToolCalls: true,
       requestId: expect.stringMatching(
@@ -307,6 +322,7 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
           messageCount: 0,
           toolCallCount: 0,
         },
+        sessionSnapshot: defaultCandidates.sessionSnapshot,
         memories: [],
       } satisfies HandoffCandidates;
     }
@@ -994,4 +1010,89 @@ test("classifies legacy stripped 400 strings and plain message objects without r
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[1]);
   expect(seenRequestIds[3]).not.toBe(seenRequestIds[2]);
   expect(seenRequestIds[4]).toBe(seenRequestIds[3]);
+});
+
+test("keeps the incoming reviewed snapshot through creation and blocks another send after the content changes", async () => {
+  const selection = {
+    conflictId: "incoming",
+    reviewed: {
+      projectId: sessionResource.projectId,
+      resourceId: sessionResource.resourceId,
+      source: sessionResource.source,
+      files: [{ path: "session.jsonl", hash: "incoming-hash" }],
+    },
+  };
+  const sessionSnapshot = {
+    conflictId: "incoming",
+    snapshotHash: "candidate-hash",
+    title: "Incoming session",
+  };
+  const changed =
+    "The session or a selected memory changed. Reopen the handoff to review it again.";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "handoff_candidates")
+      return { ...defaultCandidates, sessionSnapshot };
+    if (command === "create_handoff") throw new Error(changed);
+    return {};
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      sessionSelection={selection}
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByLabelText(/CLAUDE\.md/);
+  expect(invoke).toHaveBeenCalledWith(
+    "handoff_candidates",
+    expect.objectContaining({ sessionSnapshot: selection }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByText(changed);
+  expect(invoke).toHaveBeenCalledWith("create_handoff", {
+    input: expect.objectContaining({
+      sessionSnapshot,
+      memoryVersions: { "mem-1": "root-version" },
+    }),
+  });
+  expect(
+    screen.queryByRole("button", { name: /Try again|Create handoff link/ }),
+  ).toBeNull();
+});
+
+test("preselection, individual choices and bulk selection respect the 50-memory limit", async () => {
+  const memories = Array.from({ length: 52 }, (_, index) => ({
+    ...defaultCandidates.memories[0],
+    id: String(index),
+    title: "Memory " + index,
+    preselected: index < 51,
+  }));
+  vi.mocked(invoke).mockResolvedValue({ ...defaultCandidates, memories });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByText("50 of 52 selected");
+  const boxes = screen.getAllByRole<HTMLInputElement>("checkbox");
+  expect(boxes[50].disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  fireEvent.click(boxes[51]);
+  fireEvent.click(screen.getByRole("button", { name: "Select up to 50" }));
+  expect(boxes.filter((box) => box.checked)).toHaveLength(50);
+  expect(boxes[51].checked).toBe(true);
+  expect(boxes[50].disabled).toBe(true);
+  fireEvent.click(boxes[0]);
+  fireEvent.click(boxes[50]);
+  expect(boxes[50].checked).toBe(true);
+  expect(screen.getByText("50 of 52 selected")).toBeTruthy();
 });

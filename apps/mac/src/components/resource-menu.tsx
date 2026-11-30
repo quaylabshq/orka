@@ -384,6 +384,7 @@ export function ResourceMenuProvider({
             resource={request.resource}
             accountId={account}
             serviceOrigin={service}
+            sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
             stale={!hasSession(request.resource)}
             onClose={() => setRequest(null)}
@@ -428,6 +429,7 @@ export function useBrowserHandoff() {
     available,
     open: (
       resource: ProjectResource,
+      sessionSelection?: SessionSnapshotSelection,
       returnFocus?: () => HTMLElement | null,
     ) => {
       if (
@@ -435,7 +437,10 @@ export function useBrowserHandoff() {
         resource.kind === "session" &&
         !resource.deleted
       )
-        context.request("browser-handoff", resource, { returnFocus });
+        context.request("browser-handoff", resource, {
+          sessionSelection,
+          returnFocus,
+        });
     },
   };
 }
@@ -772,6 +777,7 @@ function ResourceMenuTarget({
   if (
     resource.kind === "session" &&
     !resource.deleted &&
+    sessionSelection !== null &&
     context.browserHandoffOrigin
   )
     secondary.unshift({
@@ -780,7 +786,10 @@ function ResourceMenuTarget({
       label: "Share handoff link…",
       disabled: context.busy,
       onSelect: () =>
-        context.request("browser-handoff", resource, { returnFocus }),
+        context.request("browser-handoff", resource, {
+          sessionSelection,
+          returnFocus,
+        }),
     });
   const configureAction = (item: ItemMenuAction): ItemMenuAction => ({
     ...item,
