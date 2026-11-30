@@ -39,6 +39,10 @@
     --action-solid: #f2eeeb;
     --action-solid-hover: #dddbd9;
     --brand-copper: #c4865a;
+    /* Sync progress paints a copper gradient: the deep and light stops sit on
+       either side of --brand-copper. They are not part of the 24. */
+    --brand-copper-deep: #7a4b2c;
+    --brand-copper-light: #e6b48c;
     --green-text: #4ade80;
     --green-surface: rgb(74 222 128 / 12%);
     --red-text: #f87171;

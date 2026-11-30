@@ -373,6 +373,26 @@
   .settings-row h3 {
     @apply mb-1;
   }
+  .settings-diagnostics {
+    @apply flex-wrap;
+  }
+  .settings-diagnostics-list {
+    @apply m-0 w-full list-none rounded-lg border border-line p-0;
+  }
+  .settings-diagnostics-list > li {
+    @apply px-3 py-2.5;
+  }
+  .settings-diagnostics-list > li + li {
+    @apply border-t border-line;
+  }
+  .settings-diagnostics-list p {
+    @apply m-0 text-body-xs text-foreground;
+    overflow-wrap: anywhere;
+  }
+  .settings-diagnostics-list small {
+    @apply text-body-xs text-muted;
+    overflow-wrap: anywhere;
+  }
   .settings-row .actions {
     @apply flex-none flex-wrap justify-end;
   }

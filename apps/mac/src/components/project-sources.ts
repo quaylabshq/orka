@@ -1,5 +1,10 @@
 import type { Project } from "../types.js";
 
+const homeFolder = /^\/Users\/[^/]+(?=\/|$)/;
+
+/** A path on this Mac with its home folder shortened to "~". */
+export const homeRelativePath = (path: string) => path.replace(homeFolder, "~");
+
 export function activeSources<T extends { removedAt?: string | null }>(
   sources: T[] | undefined,
 ) {

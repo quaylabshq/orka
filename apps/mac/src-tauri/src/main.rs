@@ -22,6 +22,7 @@ mod indexer;
 mod local_resources;
 mod main_window;
 mod memory_context;
+mod memory_upload;
 mod menu_bar;
 mod native;
 mod onboarding;
@@ -371,6 +372,7 @@ fn main() {
                 commands::retry_sign_in_storage,
                 commands::sign_out,
                 commands::sync_now,
+                commands::rescan_project,
                 commands::cancel_sync,
                 commands::sync_queue_state,
                 commands::sync_progress,
