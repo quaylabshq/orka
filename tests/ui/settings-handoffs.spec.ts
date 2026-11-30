@@ -160,6 +160,10 @@ test("Manage links from receipt opens Settings -> Handoff links", async ({
             messageCount: 6,
             toolCallCount: 2,
           },
+          sessionSnapshot: {
+            snapshotHash: "reviewed-hash",
+            title: "My shared session",
+          },
           memories: [],
         };
       }
@@ -314,3 +318,33 @@ for (const viewport of [
     expect(modalAxe.violations).toEqual([]);
   });
 }
+
+test("closes revoke confirmation when the refreshed list confirms the link is inactive", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { loseRevokeResponse: true });
+  await settings
+    .getByRole("button", { name: "Handoff links", exact: true })
+    .click();
+  const rows = settings.getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await rows
+    .first()
+    .getByRole("button", { name: "Revoke", exact: true })
+    .click();
+  const modal = page.getByRole("dialog", { name: "Revoke handoff link?" });
+  await modal.getByRole("button", { name: "Revoke link", exact: true }).click();
+  await expect(modal).toBeHidden();
+  await expect(rows).toHaveCount(1);
+  await expect(settings.getByRole("status")).toHaveText(
+    "Handoff link is no longer active.",
+  );
+  await expect(
+    rows.first().getByRole("button", { name: "Revoke", exact: true }),
+  ).toBeFocused();
+  expect(
+    (await settingsCalls(page)).filter(
+      (call) => call.command === "revoke_handoff",
+    ),
+  ).toHaveLength(1);
+});

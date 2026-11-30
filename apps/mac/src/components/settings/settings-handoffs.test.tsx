@@ -116,6 +116,8 @@ test("renders loading state, populated active links without copy buttons, and re
 
   native.invoke.mockImplementation((command) => {
     if (command === "list_handoffs") {
+      if (revokeAttempt > 0)
+        return Promise.resolve({ supported: true, handoffs: sampleHandoffs });
       return new Promise<ListHandoffsResponse>((resolve) => {
         resolveList = resolve;
       });
@@ -240,46 +242,53 @@ test("renders empty, unsupported, error+retry, and signed-out states cleanly", a
   expect(await screen.findByText(/No active handoff links\./)).toBeTruthy();
 });
 
-test("refreshes the active list when revoke fails with a server error such as 404", async () => {
-  let listCalls = 0;
-  native.invoke.mockImplementation(async (command) => {
-    if (command === "list_handoffs") {
-      listCalls += 1;
-      if (listCalls === 1) {
-        return { supported: true, handoffs: sampleHandoffs };
+test.each(["404: Handoff not found", "Connection lost"])(
+  "closes confirmation when the service reports an inactive link after %s",
+  async (failure) => {
+    let listCalls = 0;
+    native.invoke.mockImplementation(async (command) => {
+      if (command === "list_handoffs") {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return { supported: true, handoffs: sampleHandoffs };
+        }
+        // Background refresh after 404 reflects the already-expired/revoked link
+        return { supported: true, handoffs: [sampleHandoffs[1]] };
       }
-      // Background refresh after 404 reflects the already-expired/revoked link
-      return { supported: true, handoffs: [sampleHandoffs[1]] };
-    }
-    if (command === "revoke_handoff") {
-      throw new Error("404: Handoff not found");
-    }
-    return {};
-  });
+      if (command === "revoke_handoff") {
+        throw new Error(failure);
+      }
+      return {};
+    });
 
-  renderHandoffs();
-  expect(await screen.findByText("Investigate webhook retries")).toBeTruthy();
+    renderHandoffs();
+    expect(await screen.findByText("Investigate webhook retries")).toBeTruthy();
 
-  fireEvent.click(
-    within(screen.getAllByRole("listitem")[0]).getByRole("button", {
-      name: "Revoke",
-    }),
-  );
-  const modal = await screen.findByRole("dialog", {
-    name: "Revoke handoff link?",
-  });
-  fireEvent.click(within(modal).getByRole("button", { name: "Revoke link" }));
+    fireEvent.click(
+      within(screen.getAllByRole("listitem")[0]).getByRole("button", {
+        name: "Revoke",
+      }),
+    );
+    const modal = await screen.findByRole("dialog", {
+      name: "Revoke handoff link?",
+    });
+    fireEvent.click(within(modal).getByRole("button", { name: "Revoke link" }));
 
-  expect((await within(modal).findByRole("alert")).textContent).toContain(
-    "404: Handoff not found",
-  );
-  await waitFor(() => expect(listCalls).toBe(2));
-  fireEvent.click(within(modal).getByRole("button", { name: "Cancel" }));
-  await waitFor(() =>
-    expect(screen.queryByText("Investigate webhook retries")).toBeNull(),
-  );
-  expect(screen.getAllByRole("listitem")).toHaveLength(1);
-});
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Revoke handoff link?" }),
+      ).toBeNull(),
+    );
+    expect(listCalls).toBe(2);
+    expect(screen.getByRole("status").textContent).toBe(
+      "Handoff link is no longer active.",
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Investigate webhook retries")).toBeNull(),
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+  },
+);
 
 test("ignores stale revoke completion when account switches mid-revoke", async () => {
   let resolveRevoke: () => void = () => {};

@@ -210,10 +210,20 @@ export function SettingsHandoffs({ state }: { state: Snapshot }) {
       setNotice("Handoff link revoked.");
     } catch (failure: unknown) {
       if (!activeRef.current || scopeRef.current !== startedScope) return;
-      setRevokeError(
-        failure instanceof Error ? failure.message : String(failure),
-      );
-      void query.refresh();
+      const refreshed = await query.refresh();
+      if (!activeRef.current || scopeRef.current !== startedScope) return;
+      if (
+        refreshed?.response.supported &&
+        !refreshed.response.handoffs.some((item) => item.id === target.id)
+      ) {
+        revokedRef.current = true;
+        setConfirmTarget(null);
+        setNotice("Handoff link is no longer active.");
+      } else {
+        setRevokeError(
+          failure instanceof Error ? failure.message : String(failure),
+        );
+      }
     } finally {
       if (activeRef.current && scopeRef.current === startedScope)
         setRevoking(false);

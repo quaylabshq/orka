@@ -60,6 +60,7 @@ export async function settingsFixture(
         }[];
     handoffsDelay?: number;
     revokeHandoffError?: string;
+    loseRevokeResponse?: boolean;
     deviceRows?: {
       id: string;
       name: string;
@@ -593,6 +594,8 @@ export async function settingsFixture(
             controls.handoffs = controls.handoffs.filter(
               (item: { id: string }) => item.id !== args.id,
             );
+            if (options.loseRevokeResponse)
+              throw new Error("Connection interrupted");
             return { id: args.id, revoked: true };
           }
           if (command === "auth_capabilities") {
