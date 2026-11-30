@@ -12,7 +12,8 @@ icon = os.path.join(app, "Contents/Resources/icon.icns")
 # background@2x.png next to it is picked up for Retina displays.
 background = os.path.join(here, "background.png")
 
-window_rect = ((200, 120), (640, 400))
+# The height includes the title bar, so the 640 × 400 background fills the content area.
+window_rect = ((200, 120), (640, 432))
 default_view = "icon-view"
 show_status_bar = False
 show_tab_view = False
