@@ -6,18 +6,18 @@ static CONTEXT_BLOCKS: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?s)<(?:environment_context|INSTRUCTIONS|user_instructions|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|in-app-browser-context|external_codex_apps_open_page)(?:\s[^>]*)?>.*?</(?:environment_context|INSTRUCTIONS|user_instructions|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|in-app-browser-context|external_codex_apps_open_page)>").unwrap()
 });
 
-/// Links keep their visible text. Codex skill mentions link to the skill file,
-/// so the path must not use up the title.
-static MARKDOWN_LINK: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"!?\[([^\]\n]*)\]\([^)\n]*\)").unwrap());
-/// CommonMark backslash escapes of ASCII punctuation, such as `\#` or `\~`.
-static MARKDOWN_ESCAPE: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"\\([!-/:-@\[-`{-~])").unwrap());
-/// The Codex composer stores trailing spaces as `&#x20;` and characters beside
-/// emphasis delimiters as numeric character references.
-static CHARACTER_REFERENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"&(?:#[xX]([0-9a-fA-F]{1,6})|#([0-9]{1,7})|(amp|lt|gt|quot|apos|nbsp));")
-        .unwrap()
+/// Markdown inline text, read left to right so an escape protects what follows it:
+/// backslash escapes of ASCII punctuation, links (which keep their visible text, so
+/// a Codex skill mention's file path does not use up the title), and character
+/// references, which the Codex composer uses for trailing spaces (`&#x20;`) and for
+/// characters beside emphasis delimiters.
+static INLINE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"\\([!-/:-@\[-`{-~])",
+        r"|!?\[((?:\\.|[^\]\\\n])*)\]\((?:[^()\n]|\([^()\n]*\))*\)",
+        r"|&(?:#[xX]([0-9a-fA-F]{1,6})|#([0-9]{1,7})|(amp|lt|gt|quot|apos|nbsp));",
+    ))
+    .unwrap()
 });
 
 fn clean_request(text: &str) -> Option<String> {
@@ -46,6 +46,40 @@ fn clean_request(text: &str) -> Option<String> {
     Some(clean.to_owned())
 }
 
+fn inline_text(text: &str) -> String {
+    INLINE
+        .replace_all(text, |inline: &regex::Captures| {
+            if let Some(escaped) = inline.get(1) {
+                return escaped.as_str().to_owned();
+            }
+            if let Some(link) = inline.get(2) {
+                return inline_text(link.as_str());
+            }
+            let decoded = if let Some(hex) = inline.get(3) {
+                u32::from_str_radix(hex.as_str(), 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            } else if let Some(decimal) = inline.get(4) {
+                decimal.as_str().parse().ok().and_then(char::from_u32)
+            } else {
+                Some(match &inline[5] {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    _ => ' ',
+                })
+            };
+            match decoded {
+                Some(character) if character.is_control() => " ".to_owned(),
+                Some(character) => character.to_string(),
+                None => inline[0].to_owned(),
+            }
+        })
+        .into_owned()
+}
+
 /// One Markdown source line as the plain text a reader sees.
 fn plain_line(line: &str) -> String {
     let line = line.trim().trim_start_matches('#').trim_start();
@@ -53,32 +87,10 @@ fn plain_line(line: &str) -> String {
         .iter()
         .find_map(|bullet| line.strip_prefix(bullet))
         .unwrap_or(line);
-    let line = MARKDOWN_LINK.replace_all(line, "$1").replace("**", "");
-    let line = MARKDOWN_ESCAPE.replace_all(&line, "$1");
-    let line = CHARACTER_REFERENCE.replace_all(&line, |reference: &regex::Captures| {
-        let decoded = if let Some(hex) = reference.get(1) {
-            u32::from_str_radix(hex.as_str(), 16)
-                .ok()
-                .and_then(char::from_u32)
-        } else if let Some(decimal) = reference.get(2) {
-            decimal.as_str().parse().ok().and_then(char::from_u32)
-        } else {
-            Some(match &reference[3] {
-                "amp" => '&',
-                "lt" => '<',
-                "gt" => '>',
-                "quot" => '"',
-                "apos" => '\'',
-                _ => ' ',
-            })
-        };
-        match decoded {
-            Some(character) if character.is_control() => " ".to_owned(),
-            Some(character) => character.to_string(),
-            None => reference[0].to_owned(),
-        }
-    });
-    line.split_whitespace().collect::<Vec<_>>().join(" ")
+    inline_text(&line.replace("**", ""))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A single display line, clipped at a word boundary.
@@ -146,11 +158,16 @@ pub fn native_name(records: &[Value]) -> Option<String> {
 /// Orka's title for a session without a readable request.
 pub const UNTITLED: &str = "Imported session";
 
-/// Imported Codex threads carry the title Orka wrote when importing them, which may
-/// predate this cleanup, so a native name is read like a request. Forked imports can
-/// also carry a " (copy)" suffix.
+/// Native names are plain text, but an imported Codex thread carries the title Orka
+/// wrote when importing it, which can predate this cleanup: setup text, escaped
+/// Markdown or the untitled placeholder, with " (copy)" on a forked import.
 pub fn name_title(name: &str) -> Option<String> {
-    request_text(name).filter(|title| title.trim_end_matches(" (copy)") != UNTITLED)
+    let name = clean_request(name)?;
+    let line = name.lines().map(str::trim).find(|line| !line.is_empty())?;
+    if line.starts_with('<') {
+        return None;
+    }
+    title_line(&inline_text(line)).filter(|title| title.trim_end_matches(" (copy)") != UNTITLED)
 }
 
 pub fn title(records: &[Value]) -> Option<String> {
@@ -340,6 +357,15 @@ mod tests {
             request_text(&skill),
             Some("$review check the held uploads".into())
         );
+        // An escape protects the character after it from link and reference reading.
+        assert_eq!(
+            request_text(r"keep \[x\](y) and \&lt;div&gt; literal"),
+            Some("keep [x](y) and &lt;div> literal".into())
+        );
+        assert_eq!(
+            request_text("read [the spec](https://example.com/a_(b)) first"),
+            Some("read the spec first".into())
+        );
     }
     #[test]
     fn titles_skip_side_conversation_notice_and_prefer_native_names() {
@@ -363,7 +389,10 @@ mod tests {
         assert_eq!(title(&records).as_deref(), Some("Session title fix"));
     }
     #[test]
-    fn names_written_back_on_import_are_cleaned_like_requests() {
+    fn native_names_stay_plain_and_imported_names_are_cleaned() {
+        for name in ["#246 titles", "Fix the `**` parser", "Release notes (copy)"] {
+            assert_eq!(name_title(name).as_deref(), Some(name));
+        }
         assert_eq!(
             name_title("So how are we gonna fix it&#x20;").as_deref(),
             Some("So how are we gonna fix it")
@@ -373,9 +402,5 @@ mod tests {
             None
         );
         assert_eq!(name_title("Imported session (copy)"), None);
-        assert_eq!(
-            name_title("Release notes (copy)").as_deref(),
-            Some("Release notes (copy)")
-        );
     }
 }

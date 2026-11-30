@@ -183,3 +183,27 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     .await
     .is_err());
 }
+
+#[test]
+fn a_codex_thread_name_alone_does_not_requeue_a_shared_session() {
+    let mut f = Fixture::new();
+    seed(&f);
+    set_sharing(&mut f, &["session"]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = f.outbox();
+    assert_eq!(queued.len(), 1);
+    f.accept(&queued[0]["resource"]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+    let binding = &db::rows(&f.db, "SELECT value FROM bindings", &[]).unwrap()[0];
+    fs::write(
+        native::codex_home().unwrap().join("session_index.jsonl"),
+        format!(
+            "{}\n",
+            json!({"id":binding["nativeId"],"thread_name":"Review held uploads"})
+        ),
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}

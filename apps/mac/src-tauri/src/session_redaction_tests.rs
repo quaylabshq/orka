@@ -23,6 +23,21 @@ fn scanned_session_queues_a_redacted_title() {
 }
 
 #[test]
+fn titles_are_redacted_after_composer_escapes_are_decoded() {
+    let f = Fixture::new();
+    let token = format!("ghp_{}", "a".repeat(36));
+    // The Codex composer escapes `_`, which hides the token from the first pass.
+    let prompt = format!("use {} for the release", token.replace('_', r"\_"));
+    let records = [
+        json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4(),"cwd":f.root,"cli_version":"0.159.2"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}}),
+    ];
+    let (_, _, title) = native::session_info("codex", &records).unwrap();
+    assert_eq!(title, "use [REDACTED] for the release");
+    crate::session_redaction::SessionRedactor::check_upload(title.as_bytes()).unwrap();
+}
+
+#[test]
 fn previously_queued_raw_session_is_blocked_before_upload() {
     let f = Fixture::new();
     let project = f.project["id"].as_str().unwrap();

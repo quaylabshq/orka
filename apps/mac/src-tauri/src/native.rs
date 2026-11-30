@@ -262,9 +262,16 @@ pub fn codex_thread_name(id: &str) -> Option<String> {
         .cloned()
 }
 
+/// Redacted before and after the title is read as plain text, because decoding
+/// escaped Markdown can reveal a secret the first pass could not recognize.
+fn redacted_title(text: &str, read: fn(&str) -> Option<String>) -> Option<String> {
+    use crate::session_redaction::SessionRedactor;
+    read(&SessionRedactor::text(text)).map(|title| SessionRedactor::text(&title))
+}
+
 /// A native session name prepared like any other uploaded session title.
 fn native_title(name: &str) -> Option<String> {
-    crate::session_presentation::name_title(&crate::session_redaction::SessionRedactor::text(name))
+    redacted_title(name, crate::session_presentation::name_title)
 }
 
 pub fn codex_thread_title(id: &str) -> Option<String> {
@@ -550,8 +557,7 @@ fn transcript_title(records: &[Value]) -> String {
 }
 fn title_from_record(record: &Value) -> Option<String> {
     let text = session_translation::user_text(record)?;
-    let redacted = crate::session_redaction::SessionRedactor::text(&text);
-    crate::session_presentation::request_text(&redacted)
+    redacted_title(&text, crate::session_presentation::request_text)
 }
 pub fn transcript_messages(records: &[Value]) -> Vec<Value> {
     session_translation::messages(records)
