@@ -1,7 +1,7 @@
 //! Each former writer of the `syncRequest` flag now queues the projects it
 //! changed. The flag stays readable for older builds, but nothing here writes it.
 use super::*;
-use crate::sync_queue::WORKSPACE;
+use crate::sync_queue::{Priority, SyncQueue, WORKSPACE};
 
 fn queue(f: &Fixture) -> Vec<Value> {
     db::rows(
@@ -29,6 +29,23 @@ fn sync_now_queues_the_workspace_and_every_project_at_user_priority() {
         assert_user(job, job["project"].as_str().unwrap(), "sync now");
     }
     assert!(db::get(&f.db, "syncRequest").unwrap().is_null());
+}
+
+#[test]
+fn retrying_a_scan_only_queues_the_affected_project() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap();
+    let mut other = f.project.clone();
+    other["id"] = json!("other");
+    db::upsert(&f.db, "projects", "other", "", &other).unwrap();
+    SyncQueue::request(&f.db, "other", Priority::User, "project").unwrap();
+    SyncQueue::cancel(&f.db, "other").unwrap();
+
+    crate::commands::rescan_project(project.into()).unwrap();
+    let jobs = queue(&f);
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_user(&jobs[0], project, "rescan");
+    assert!(crate::commands::rescan_project("missing".into()).is_err());
 }
 
 #[test]

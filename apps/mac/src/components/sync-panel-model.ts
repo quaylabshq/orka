@@ -3,7 +3,8 @@ import { projectLabel } from "./project-navigation.js";
 import { homeRelativePath } from "./project-sources.js";
 import {
   isSkillConflictMessage,
-  projectAttention,
+  scanTarget,
+  workspaceAttention,
   type AttentionItem,
 } from "./sync-attention.js";
 import {
@@ -12,10 +13,11 @@ import {
   localOnlyReason,
 } from "./sync-issues.js";
 import {
+  firstSyncLabel,
   lastSyncLabel,
   queueStateLabel,
   retryIn,
-  retryTime,
+  queueScheduleTitle,
 } from "./sync-queue.js";
 
 /** What sync is doing right now. The first matching state in `resolveNow` wins. */
@@ -24,9 +26,10 @@ export type NowState =
   | { kind: "syncOff" }
   | { kind: "accountError"; error: string; nextTry: number | null }
   | { kind: "offline" }
-  | { kind: "stopping"; item: string | null }
+  | { kind: "stopping"; projectName: string; item: string | null }
   | {
       kind: "transfer";
+      projectName: string | null;
       direction: "upload" | "download" | null;
       label: string;
       completed: number;
@@ -34,7 +37,15 @@ export type NowState =
       item: string | null;
       stop: string | null;
     }
-  | { kind: "checking"; label: string; detail: string; stop: string | null }
+  | {
+      kind: "checking";
+      label: string;
+      detail: string;
+      projectName: string | null;
+      stop: string | null;
+    }
+  | { kind: "queued"; count: number }
+  | { kind: "scheduled"; startsAt: number }
   | { kind: "waiting"; retryAt: number }
   | { kind: "pending"; count: number }
   | { kind: "connecting" }
@@ -46,7 +57,9 @@ export type SyncPanelAction =
   | { kind: "cancel"; projectId: string }
   | { kind: "turnOn" }
   | { kind: "signIn" }
+  | { kind: "copyPath"; path: string }
   | { kind: "retryUploads"; projectId: string }
+  | { kind: "rescanProject"; projectId: string }
   | { kind: "resumeSetup" }
   | { kind: "reconnect"; projectId: string; sourceId?: string; path?: string }
   | { kind: "open"; projectId: string; resourceId: string }
@@ -86,13 +99,18 @@ export interface NowView {
   heading: string;
   detail: string;
   /** A disabled button keeps its place when it has no action to run. */
-  action: { label: string; run: SyncPanelAction | null } | null;
+  action: {
+    label: string;
+    accessibleLabel?: string;
+    run: SyncPanelAction | null;
+  } | null;
   progress?: { label: string; completed: number; total: number };
 }
 
 const syncNow = { label: "Sync now", run: { kind: "syncNow" } } as const;
-const stop = (projectId: string | null) => ({
+const stop = (projectId: string | null, projectName: string | null) => ({
   label: "Stop",
+  accessibleLabel: projectName ? `Stop sync for ${projectName}` : undefined,
   run: projectId ? ({ kind: "cancel", projectId } as const) : null,
 });
 const count = (n: number, one: string, many: string) =>
@@ -129,16 +147,17 @@ const nowViews: {
     detail: "Changes sync when you’re back online",
     action: null,
   }),
-  stopping: ({ item }) => ({
+  stopping: ({ projectName, item }) => ({
     icon: "ring",
     heading: "Stopping…",
-    detail: item ? `Finishing ${item}` : "Finishing the current step",
-    action: stop(null),
+    detail: `${projectName} · Finishing ${item ?? "the current step"}`,
+    action: stop(null, projectName),
   }),
   transfer: (state) => ({
     icon: state.direction ?? "sync",
     heading: state.label,
     detail: [
+      state.projectName,
       `${state.completed} of ${state.total} ${
         state.direction === "download" ? "updates" : "changes"
       }`,
@@ -151,13 +170,25 @@ const nowViews: {
       completed: state.completed,
       total: state.total,
     },
-    action: stop(state.stop),
+    action: stop(state.stop, state.projectName),
   }),
-  checking: ({ label, detail, stop: project }) => ({
+  checking: ({ label, detail, stop: project, projectName }) => ({
     icon: "ring",
     heading: label,
     detail,
-    action: stop(project),
+    action: stop(project, projectName),
+  }),
+  queued: ({ count: n }) => ({
+    icon: "pending",
+    heading: "Sync queued",
+    detail: `${count(n, "project", "projects")} waiting to sync`,
+    action: syncNow,
+  }),
+  scheduled: ({ startsAt }, now) => ({
+    icon: "clock",
+    heading: "First sync scheduled",
+    detail: firstSyncLabel(startsAt, now),
+    action: null,
   }),
   waiting: ({ retryAt }, now) => ({
     icon: "clock",
@@ -222,7 +253,8 @@ interface Subjects {
   unsupported: { projectId: string; item: AttentionItem };
   linkedFile: { projectId: string; item: AttentionItem };
   issue: { projectId: string; item: AttentionItem; error: string };
-  projectIssue: { projectId: string; item: AttentionItem; error: string };
+  projectIssue: { projectId: string; heading: string; error: string };
+  unindexedFile: { heading: string; reason: string; path?: string };
   setupPaused: { synced: number; total: number };
   setupSaved: Record<string, never>;
   setupError: { name: string; error: string };
@@ -345,8 +377,13 @@ const rowKinds: {
   },
   projectIssue: {
     label: "Retry",
-    copy: ({ item, error }) => [item.title, error],
-    action: ({ projectId }) => ({ kind: "retryUploads", projectId }),
+    copy: ({ heading, error }) => [heading, error],
+    action: ({ projectId }) => ({ kind: "rescanProject", projectId }),
+  },
+  unindexedFile: {
+    label: "Copy path",
+    copy: ({ heading, reason }) => [heading, reason],
+    action: ({ path }) => (path ? { kind: "copyPath", path } : null),
   },
   setupPaused: {
     label: "Resume",
@@ -407,7 +444,7 @@ function row<K extends RowKind>(
 
 export interface NeedsYouGroup {
   projectId: string | null;
-  /** Shown only when more than one project has rows. */
+  /** Omitted for a lone group belonging to the selected project. */
   label: string | null;
   rows: NeedsYouRow[];
 }
@@ -447,6 +484,7 @@ export interface SyncPanel {
 }
 
 export interface SyncPanelInput {
+  projectId?: string;
   state: Snapshot;
   queue: SyncQueueEntry[];
   now: number;
@@ -512,15 +550,40 @@ function itemRow(
     return isTerminalUploadError(failed.error)
       ? row(key, "uploadRejected", { ...subject, error: failed.error })
       : row(key, "uploadFailed", { ...subject, error: failed.error });
-  for (const error of item.messages) {
-    const reason = localOnlyReason(error);
-    if (reason) return row(key, reason, subject);
+  for (const issue of item.errors) {
+    const reason = localOnlyReason(issue.error);
+    if (!reason) continue;
+    if (item.resourceId) return row(key, reason, subject);
+    const target = scanTarget(projectId, issue.source)?.target;
+    // Plan discovery can report the absolute transcript path after "plans:".
+    const path = target?.startsWith("plans:/")
+      ? target.slice("plans:".length)
+      : target;
+    const heading = path ? homeRelativePath(path) : item.title;
+    if (reason === "linkedFile")
+      return row(key, "projectIssue", {
+        projectId,
+        heading,
+        error: "Replace the symbolic link with a regular file, then retry.",
+      });
+    return row(key, "unindexedFile", {
+      heading,
+      reason:
+        reason === "tooLarge"
+          ? "Over 128 MB. Start a new session to sync future work."
+          : "This file needs a supported format before it can sync.",
+      path: path?.startsWith("/") ? path : undefined,
+    });
   }
-  const [error] = item.messages;
-  if (!error) return null;
-  return row(key, item.resourceId ? "issue" : "projectIssue", {
-    ...subject,
-    error,
+  const [issue] = item.errors;
+  if (!issue) return null;
+  if (item.resourceId)
+    return row(key, "issue", { ...subject, error: issue.error });
+  const target = scanTarget(projectId, issue.source)?.target;
+  return row(key, "projectIssue", {
+    projectId,
+    heading: target ? homeRelativePath(target) : item.title,
+    error: issue.error,
   });
 }
 
@@ -596,11 +659,17 @@ function resolveNow(
       : progress?.detail === name
         ? null
         : (progress?.detail ?? null);
-  if (active?.cancelRequested) return { kind: "stopping", item };
+  if (active?.cancelRequested)
+    return {
+      kind: "stopping",
+      projectName: projectName(active.projectId),
+      item,
+    };
   const total = progress?.total ?? 0;
   if (progress && total > 0 && progress.completed !== undefined)
     return {
       kind: "transfer",
+      projectName: name,
       direction: progress.direction ?? null,
       label: progress.label,
       completed: Math.min(total, Math.max(0, progress.completed)),
@@ -612,13 +681,21 @@ function resolveNow(
     return {
       kind: "checking",
       label: progress?.label ?? "Preparing sync",
+      projectName: name,
       detail:
-        item ??
-        name ??
+        [name, item].filter(Boolean).join(" · ") ||
         count(queue.length || state.projects.length, "project", "projects"),
       stop: active?.projectId ?? null,
     };
+  const queued = queue.filter((entry) => entry.state === "queued");
+  if (queued.length) return { kind: "queued", count: queued.length };
   if (waiting.length) return { kind: "waiting", retryAt: nextRetry };
+  if (queue.length) {
+    const startsAt = Math.min(
+      ...queue.map((entry) => new Date(entry.notBefore ?? NaN).getTime()),
+    );
+    return { kind: "scheduled", startsAt };
+  }
   const pending = state.outbox.filter((upload) => !upload.error).length;
   if (pending) return { kind: "pending", count: pending };
   if (!sync) return { kind: "connecting" };
@@ -664,6 +741,14 @@ const chips: Record<NowState["kind"], ChipSpec> = {
     label: "Syncing",
     indicator: { kind: "icon", icon: "pending", tone: "default" },
   },
+  queued: {
+    label: "Queued",
+    indicator: { kind: "icon", icon: "pending", tone: "muted" },
+  },
+  scheduled: {
+    label: "First sync scheduled",
+    indicator: { kind: "icon", icon: "clock", tone: "muted" },
+  },
   waiting: {
     label: "Waiting to retry",
     indicator: { kind: "icon", icon: "clock", tone: "amber" },
@@ -704,7 +789,10 @@ function resolveChip(now: NowState, needsYou: number): ChipState {
   };
 }
 
-export function resolveSyncPanel(input: SyncPanelInput): SyncPanel {
+export function resolveSyncPanel(
+  input: SyncPanelInput,
+  indexedAttention?: ReturnType<typeof workspaceAttention>,
+): SyncPanel {
   const { state, queue, now, memberName } = input;
   const projects = new Map(state.projects.map((p) => [p.id, p]));
   const projectName = (id: string) => {
@@ -723,10 +811,7 @@ export function resolveSyncPanel(input: SyncPanelInput): SyncPanel {
       chip: resolveChip(nowState, 0),
     };
 
-  const attention = state.projects.map((project) => ({
-    project,
-    ...projectAttention(state, project.id),
-  }));
+  const attention = indexedAttention ?? workspaceAttention(state);
   const messages = new Set(
     attention.flatMap(({ items }) => items.flatMap((item) => item.messages)),
   );
@@ -764,7 +849,8 @@ export function resolveSyncPanel(input: SyncPanelInput): SyncPanel {
       : []),
     ...projectGroups.map((group) => ({
       ...group,
-      label: labelled ? group.label : null,
+      label:
+        labelled || group.projectId !== input.projectId ? group.label : null,
     })),
   ];
   const needsYouCount = needsYou.reduce((n, g) => n + g.rows.length, 0);
@@ -792,7 +878,7 @@ export function resolveSyncPanel(input: SyncPanelInput): SyncPanel {
               : entry.state === "scheduled"
                 ? ("blue" as const)
                 : ("neutral" as const),
-        title: retryTime(entry),
+        title: queueScheduleTitle(entry),
         cancel: entry.cancelRequested ? undefined : entry.projectId,
       })),
     ...attention.flatMap(({ project, waitingRequests }) =>

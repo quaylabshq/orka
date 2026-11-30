@@ -91,6 +91,7 @@ function panel(
 ) {
   return resolveSyncPanel({
     state: { ...base, ...overrides },
+    projectId: "one",
     queue,
     now,
     memberName: (id) => (id === "sam" ? "Sam" : id),
@@ -223,11 +224,15 @@ describe("Now priority", () => {
       },
       [entry("one", { state: "running", cancelRequested: true }), entry("two")],
     );
-    expect(result.now).toEqual({ kind: "stopping", item: "AGENTS.md" });
+    expect(result.now).toEqual({
+      kind: "stopping",
+      projectName: "Product",
+      item: "AGENTS.md",
+    });
     expect(presentNow(result.now, now)).toMatchObject({
       icon: "ring",
       heading: "Stopping…",
-      detail: "Finishing AGENTS.md",
+      detail: "Product · Finishing AGENTS.md",
       action: { label: "Stop", run: null },
     });
     expect(result.upNext.map((row) => row.name)).toEqual(["Docs"]);
@@ -250,9 +255,13 @@ describe("Now priority", () => {
     expect(presentNow(result.now, now)).toEqual({
       icon: "upload",
       heading: "Uploading changes",
-      detail: "2 of 8 changes · AGENTS.md",
+      detail: "Product · 2 of 8 changes · AGENTS.md",
       progress: { label: "Uploading changes", completed: 2, total: 8 },
-      action: { label: "Stop", run: { kind: "cancel", projectId: "one" } },
+      action: {
+        label: "Stop",
+        accessibleLabel: "Stop sync for Product",
+        run: { kind: "cancel", projectId: "one" },
+      },
     });
     expect(result.upNext).toEqual([]);
     expect(result.chip).toMatchObject({ label: "Syncing", count: 0 });
@@ -274,7 +283,7 @@ describe("Now priority", () => {
     );
     expect(presentNow(result.now, now)).toMatchObject({
       icon: "download",
-      detail: "5 of 12 updates · plan.md",
+      detail: "Product · 5 of 12 updates · plan.md",
     });
     const legacy = panel({
       syncProgress: { label: "Downloading updates", completed: 1, total: 4 },
@@ -297,8 +306,9 @@ describe("Now priority", () => {
     );
     expect(unknown.now).toEqual({
       kind: "checking",
+      projectName: "Product",
       label: "Checking local files",
-      detail: ".agents/skills/writing/SKILL.md",
+      detail: "Product · .agents/skills/writing/SKILL.md",
       stop: "one",
     });
     const stale = panel(
@@ -315,6 +325,7 @@ describe("Now priority", () => {
     );
     expect(stale.now).toEqual({
       kind: "checking",
+      projectName: "Product",
       label: "Preparing sync",
       detail: "Product",
       stop: "one",
@@ -347,6 +358,30 @@ describe("Now priority", () => {
       cancel: "two",
     });
     expect(result.chip.label).toBe("Waiting to retry");
+  });
+
+  test("queued work and a scheduled first sync stay visible after a successful sync", () => {
+    const scheduled = entry("two", {
+      state: "scheduled",
+      notBefore: minutes(5),
+    });
+    const first = panel({}, [scheduled]);
+    expect(first.chip.label).toBe("First sync scheduled");
+    expect(first.upNext[0].title).toBe(
+      `First sync scheduled for ${new Date(minutes(5)).toLocaleString()}`,
+    );
+    expect(presentNow(first.now, now)).toMatchObject({
+      heading: "First sync scheduled",
+      detail: "Starts in 5 min",
+      action: null,
+    });
+
+    const ready = panel({}, [scheduled, entry("one")]);
+    expect(ready.chip.label).toBe("Queued");
+    expect(presentNow(ready.now, now)).toMatchObject({
+      heading: "Sync queued",
+      detail: "1 project waiting to sync",
+    });
   });
 
   test("pending changes, connecting, never synced and up to date", () => {
@@ -393,7 +428,7 @@ describe("Now priority", () => {
 });
 
 describe("Needs you", () => {
-  test("covers every project, grouped and labelled only when more than one has rows", () => {
+  test("groups every project and identifies a lone group outside the selected project", () => {
     const both = panel({
       resources: [
         ...conflicted.resources!,
@@ -432,6 +467,9 @@ describe("Needs you", () => {
       indicator: { kind: "dot", tone: "amber" },
     });
     expect(panel(conflicted).needsYou[0].label).toBeNull();
+    expect(panel(conflicted, [], { projectId: "two" }).needsYou[0].label).toBe(
+      "Product",
+    );
   });
 
   test("a missing folder absorbs its scan errors and keeps the project's other rows", () => {
@@ -594,8 +632,52 @@ describe("Needs you", () => {
       resourceId: "rejected",
     });
     expect(actions.projectIssue).toEqual({
-      kind: "retryUploads",
+      kind: "rescanProject",
       projectId: "one",
+    });
+  });
+
+  test("scan recovery works before the item has a resource ID", () => {
+    const errors = [
+      {
+        source: "one:source:repo:scan:/Users/me/chats/big.jsonl",
+        error: "Session exceeds 128 MB; source preserved",
+      },
+      {
+        source: "one:repo:scan:plans:/Users/me/chats/plans:old.jsonl",
+        error: "Unsupported transcript format",
+      },
+      { source: "one:scan:skills/writing", error: "Package contains symlink" },
+      {
+        source: "one:scan:/Users/me/chats/corrupt.jsonl",
+        error: "Unknown or corrupt native transcript; source preserved",
+      },
+      {
+        source: "one:metadata:/not-a-scan-path",
+        error: "Unsupported metadata format",
+      },
+    ];
+    const byHeading = new Map(
+      rows(panel({ errors })).map((row) => [row.heading, row]),
+    );
+    expect(byHeading.get("~/chats/big.jsonl")).toMatchObject({
+      action: { kind: "copyPath", path: "/Users/me/chats/big.jsonl" },
+      reason: expect.stringMatching(/start a new session/i),
+    });
+    expect(byHeading.get("~/chats/plans:old.jsonl")).toMatchObject({
+      action: { kind: "copyPath", path: "/Users/me/chats/plans:old.jsonl" },
+    });
+    expect(byHeading.get("skills/writing")).toMatchObject({
+      action: { kind: "rescanProject", projectId: "one" },
+      reason: expect.stringMatching(/replace the symbolic link/i),
+    });
+    expect(byHeading.get("~/chats/corrupt.jsonl")).toMatchObject({
+      action: { kind: "rescanProject", projectId: "one" },
+      label: "Retry",
+    });
+    expect(byHeading.get("metadata:/not-a-scan-path")).toMatchObject({
+      action: null,
+      reason: expect.stringMatching(/supported format/),
     });
   });
 

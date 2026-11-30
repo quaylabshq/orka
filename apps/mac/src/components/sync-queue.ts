@@ -31,11 +31,11 @@ export function firstSyncLabel(at: number, now = Date.now()): string {
   return `Starts in ${minutes} min`;
 }
 
-export function retryTime(entry: SyncQueueEntry): string | undefined {
+export function queueScheduleTitle(entry: SyncQueueEntry): string | undefined {
   const at = entry.notBefore ? new Date(entry.notBefore) : null;
-  return at && Number.isFinite(at.getTime())
-    ? `Retry scheduled for ${at.toLocaleString()}`
-    : undefined;
+  if (!at || !Number.isFinite(at.getTime())) return undefined;
+  const event = entry.state === "scheduled" ? "First sync" : "Retry";
+  return `${event} scheduled for ${at.toLocaleString()}`;
 }
 
 export function lastSyncLabel(

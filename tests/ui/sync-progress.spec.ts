@@ -279,7 +279,9 @@ test("known batches show the count, item and progress line and survive closing",
   await expect(bar).toHaveAttribute("aria-valuenow", "2");
   await expect(bar).toHaveAttribute("aria-valuemax", "8");
   await expect(bar).toHaveAttribute("aria-valuetext", "2 of 8 complete");
-  await expect(nowBlock(page)).toContainText("2 of 8 changes · AGENTS.md");
+  await expect(nowBlock(page)).toContainText(
+    "Orka · 2 of 8 changes · AGENTS.md",
+  );
   await page.keyboard.press("Escape");
   await expect(chip(page)).toBeFocused();
   await setProgress(page, {
@@ -602,7 +604,7 @@ test("skill reviews from another project open first and leave retries in Up next
   await expect(needsYou).toHaveText("Needs you3");
   const rows = dialog.locator(".sync-needs-row");
   await expect(rows).toHaveCount(3);
-  await expect(dialog.locator(".sync-needs-project")).toHaveCount(0);
+  await expect(dialog.locator(".sync-needs-project")).toHaveText("Docs");
   await expect(rows.first()).toContainText("Local copies need review");
   const action = dialog.getByRole("button", { name: "Review Writing guide" });
   await expect(action).toBeEnabled();
@@ -711,6 +713,7 @@ test("a stale plan opens its exact shared-versus-queued review from its row", as
 
 test("Up next lists the rest of the queue with exact retry times and Cancel", async ({
   page,
+  browserName,
 }) => {
   await queueThreeProjects(page);
   const dialog = await openSync(page);
@@ -718,7 +721,9 @@ test("Up next lists the rest of the queue with exact retry times and Cancel", as
     0,
   );
   await expect(nowBlock(page)).toContainText("Uploading changes");
-  await expect(nowBlock(page)).toContainText("2 of 8 changes · AGENTS.md");
+  await expect(nowBlock(page)).toContainText(
+    "Orka · 2 of 8 changes · AGENTS.md",
+  );
   await expect(dialog.getByRole("tab", { name: /Up next/ })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -749,10 +754,13 @@ test("Up next lists the rest of the queue with exact retry times and Cancel", as
     .include(".sync-menu")
     .analyze();
   expect(accessibility.violations).toEqual([]);
-  await row("Docs").hover();
-  await row("Docs")
-    .getByRole("button", { name: "Cancel sync for Docs" })
-    .click();
+  await dialog.getByRole("tabpanel").focus();
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  const docsCancel = row("Docs").getByRole("button", {
+    name: "Cancel sync for Docs",
+  });
+  await expect(docsCancel).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(row("Docs")).toHaveCount(0);
   const siteCancel = row("Site").getByRole("button", {
     name: "Cancel sync for Site",
@@ -762,7 +770,7 @@ test("Up next lists the rest of the queue with exact retry times and Cancel", as
   await expect(row("Site")).toHaveCount(0);
   await expect(dialog.getByRole("tablist")).toHaveCount(0);
   await expect(
-    nowBlock(page).getByRole("button", { name: "Stop" }),
+    nowBlock(page).getByRole("button", { name: "Stop sync for Orka" }),
   ).toBeFocused();
   expect(
     await page.evaluate(() => window.syncProgressFixture.cancelled),
@@ -774,7 +782,9 @@ test("Stop holds Stopping… until the worker settles and the next project start
 }) => {
   await queueThreeProjects(page);
   const dialog = await openSync(page);
-  const stop = nowBlock(page).getByRole("button", { name: "Stop" });
+  const stop = nowBlock(page).getByRole("button", {
+    name: "Stop sync for Orka",
+  });
   await stop.click();
   await expect(nowBlock(page)).toContainText("Stopping…");
   await expect(nowBlock(page)).toContainText("Finishing AGENTS.md");
@@ -804,7 +814,9 @@ test("Stop holds Stopping… until the worker settles and the next project start
   });
   await expect(nowBlock(page)).toContainText("Downloading updates");
   await expect(nowBlock(page)).toContainText("1 of 3 updates · README.md");
-  await expect(stop).toBeEnabled();
+  await expect(
+    nowBlock(page).getByRole("button", { name: "Stop sync for Docs" }),
+  ).toBeEnabled();
   await expect(dialog.locator(".sync-next-row")).toHaveText([
     /^Site.*Retry in 2 min/,
   ]);
@@ -865,7 +877,7 @@ for (const size of [
     await expect(firstIssue).toBeVisible();
     await expect(nowBlock(page).locator("p")).toHaveAttribute(
       "title",
-      `3 of 12 updates · ${detail.slice("Orka · ".length)}`,
+      `Orka · 3 of 12 updates · ${detail.slice("Orka · ".length)}`,
     );
     const list = dialog.getByRole("tabpanel");
     const bounds = (await dialog.boundingBox())!;

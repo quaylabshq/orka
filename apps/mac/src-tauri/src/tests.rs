@@ -3483,9 +3483,11 @@ fn dismissed_missing_folder_does_not_block_an_existing_projects_first_scan() {
     )
     .unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    // The fixture has no session, so the remote phase will fail after the local scan.
+    // A lost Keychain session fails the remote phase after the local scan.
+    crate::env::test_support::install_memory_keychain();
     let error = runtime.block_on(sync::once()).unwrap_err();
-    assert!(error.starts_with("Sync authentication:"), "{error}");
+    assert_eq!(error, "Sync authentication: Sign in required");
+    assert_eq!(db::get(&f.db, "sync").unwrap()["reason"], "signedOut");
     assert!(db::get(
         &f.db,
         &format!("firstScan:{}", f.project["id"].as_str().unwrap())

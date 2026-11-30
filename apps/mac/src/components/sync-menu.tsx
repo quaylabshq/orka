@@ -30,6 +30,7 @@ import type { IconGlyph } from "./icons.js";
 import { useMemberLabel } from "./member-names.js";
 import { memberLabel } from "./project-permissions.js";
 import { useQueuedUploadReview } from "./resource-menu.js";
+import { workspaceAttention } from "./sync-attention.js";
 import {
   leavesPanel,
   presentNow,
@@ -92,6 +93,7 @@ function ChipGlyph({ indicator }: { indicator: ChipIndicator }) {
 
 export function SyncMenu({
   state,
+  projectId,
   queue = [],
   busy,
   actionError = null,
@@ -103,6 +105,7 @@ export function SyncMenu({
   onSettings,
 }: {
   state: Snapshot;
+  projectId?: string;
   queue?: SyncQueueEntry[];
   busy: boolean;
   actionError?: { title: string; error: string } | null;
@@ -126,30 +129,78 @@ export function SyncMenu({
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [open]);
+  const {
+    projects,
+    resources,
+    bindings,
+    conflicts,
+    outbox,
+    errors,
+    reviewRequests,
+    drafts,
+  } = state;
+  // The 500 ms progress poll leaves these snapshot collections unchanged.
+  const attention = useMemo(
+    () =>
+      workspaceAttention({
+        projects,
+        resources,
+        bindings,
+        conflicts,
+        outbox,
+        errors,
+        reviewRequests,
+        drafts,
+      }),
+    [
+      projects,
+      resources,
+      bindings,
+      conflicts,
+      outbox,
+      errors,
+      reviewRequests,
+      drafts,
+    ],
+  );
   const panel = useMemo(
     () =>
-      resolveSyncPanel({
-        state,
-        queue,
-        now,
-        actionError,
-        refreshError,
-        memberName: (id, projectId) => {
-          const members = state.governance?.find(
-            (entry) => entry.projectId === projectId,
-          )?.catalog.members;
-          return members
-            ? memberLabel(id, state.user, members)
-            : selectedMemberName(id);
+      resolveSyncPanel(
+        {
+          state,
+          projectId,
+          queue,
+          now,
+          actionError,
+          refreshError,
+          memberName: (id, projectId) => {
+            const members = state.governance?.find(
+              (entry) => entry.projectId === projectId,
+            )?.catalog.members;
+            return members
+              ? memberLabel(id, state.user, members)
+              : selectedMemberName(id);
+          },
         },
-      }),
-    [state, queue, now, actionError, refreshError, selectedMemberName],
+        attention,
+      ),
+    [
+      state,
+      attention,
+      projectId,
+      queue,
+      now,
+      actionError,
+      refreshError,
+      selectedMemberName,
+    ],
   );
   const view = presentNow(panel.now, now);
   useProductView(
     open && panel.needsYouCount > 0 ? "sync_issue_viewed" : undefined,
   );
 
+  const scrollOffsets = useRef<Partial<Record<SyncTab, number>>>({});
   const [chosenTab, setChosenTab] = useState<SyncTab | null>(null);
   const tab =
     chosenTab && panel.tabs.includes(chosenTab)
@@ -158,7 +209,10 @@ export function SyncMenu({
         ? panel.defaultTab
         : panel.tabs[0];
   const changeOpen = (next: boolean) => {
-    if (next) setChosenTab(null);
+    if (next) {
+      setChosenTab(null);
+      scrollOffsets.current = {};
+    }
     setOpen(next);
   };
 
@@ -234,7 +288,8 @@ export function SyncMenu({
   const observeList = useCallback(
     (element: HTMLDivElement | null) => {
       list.current = element;
-      if (!element) return;
+      if (!element || !tab) return;
+      element.scrollTop = scrollOffsets.current[tab] ?? 0;
       const observer = new ResizeObserver(updateFade);
       observer.observe(element);
       return () => {
@@ -242,7 +297,7 @@ export function SyncMenu({
         list.current = null;
       };
     },
-    [updateFade],
+    [tab, updateFade],
   );
 
   const tabs = useRef<Partial<Record<SyncTab, HTMLButtonElement | null>>>({});
@@ -351,6 +406,9 @@ export function SyncMenu({
                   variant="secondary"
                   size="sm"
                   className="sync-now-action"
+                  aria-label={
+                    working("now") ? undefined : view.action.accessibleLabel
+                  }
                   data-focus="now"
                   disabled={busy || !view.action.run}
                   onClick={() => run("now", view.action!.run!)}
@@ -404,6 +462,7 @@ export function SyncMenu({
                 ))}
               </div>
               <div
+                key={tab}
                 ref={observeList}
                 id="sync-tab-panel"
                 className="sync-list"
@@ -411,7 +470,10 @@ export function SyncMenu({
                 aria-labelledby={`sync-tab-${tab}`}
                 tabIndex={0}
                 data-fade={fade || undefined}
-                onScroll={updateFade}
+                onScroll={(event) => {
+                  scrollOffsets.current[tab] = event.currentTarget.scrollTop;
+                  updateFade();
+                }}
               >
                 {tab === "needsYou" ? (
                   panel.needsYou.length ? (

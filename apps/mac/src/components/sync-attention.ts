@@ -66,12 +66,106 @@ export const accountIssues = (state: Snapshot) =>
     error.source.startsWith("history:unattributed:"),
   );
 
+type AttentionRecords = Pick<
+  Snapshot,
+  | "resources"
+  | "bindings"
+  | "conflicts"
+  | "outbox"
+  | "errors"
+  | "reviewRequests"
+  | "drafts"
+>;
+
+/** Native scanners prefix targets with the project and, on multi-source projects, the source ID. */
+export function scanTarget(projectId: string, source: string) {
+  const prefix = `${projectId}:`;
+  if (!source.startsWith(prefix)) return;
+  const scan = /^(?:(?:source:)?([^:]+):)?scan:(.+)$/.exec(
+    source.slice(prefix.length),
+  );
+  if (scan) return { sourceId: scan[1], target: scan[2] };
+}
+
+/** Split the native snapshot once so the header does not reindex the full catalog for every project. */
+export function workspaceAttention(
+  state: AttentionRecords & Pick<Snapshot, "projects">,
+) {
+  const byProject = new Map<string, Required<AttentionRecords>>();
+  for (const project of state.projects)
+    byProject.set(project.id, {
+      resources: [],
+      bindings: [],
+      conflicts: [],
+      outbox: [],
+      errors: [],
+      reviewRequests: [],
+      drafts: [],
+    });
+  const owners =
+    state.errors.length || state.conflicts.length
+      ? new Map<string, string>()
+      : null;
+  for (const draft of state.drafts ?? []) {
+    byProject.get(draft.projectId)?.drafts.push(draft);
+    owners?.set(draft.resource.resourceId, draft.projectId);
+  }
+  for (const resource of state.resources) {
+    byProject.get(resource.projectId)?.resources.push(resource);
+    owners?.set(resource.resourceId, resource.projectId);
+  }
+  for (const request of state.reviewRequests ?? [])
+    byProject.get(request.projectId)?.reviewRequests.push(request);
+  for (const binding of state.bindings) {
+    const id = bindingProjectId(binding);
+    if (id) byProject.get(id)?.bindings.push(binding);
+  }
+  for (const upload of state.outbox)
+    byProject.get(upload.project)?.outbox.push(upload);
+  for (const conflict of state.conflicts) {
+    const id = owners?.get(conflict.resourceId);
+    if (id) byProject.get(id)?.conflicts.push(conflict);
+  }
+  for (const error of state.errors) {
+    const id = owners?.get(error.source) ?? error.source.split(":", 1)[0];
+    byProject.get(id)?.errors.push(error);
+  }
+  return state.projects.map((project) => ({
+    project,
+    ...projectAttention(byProject.get(project.id)!, project.id),
+  }));
+}
+
+function indexBindingPaths(
+  bindings: Binding[],
+  resources: Map<string, ProjectResource>,
+  projectId: string,
+) {
+  const paths = new Map<string, ProjectResource[]>();
+  for (const binding of bindings) {
+    if (bindingProjectId(binding) !== projectId) continue;
+    const id = bindingResourceId(binding);
+    const resource = id ? resources.get(id) : undefined;
+    if (!resource || (resource.kind !== "session" && resource.kind !== "plan"))
+      continue;
+    for (const path of binding.paths ?? []) {
+      const entries = paths.get(path);
+      if (entries) entries.push(resource);
+      else paths.set(path, [resource]);
+    }
+  }
+  return paths;
+}
+
 /** One attention item per resource, regardless of how many local records describe it. */
 export function projectAttention(
-  state: Snapshot,
+  state: AttentionRecords,
   projectId: string,
 ): ProjectAttention {
-  const resources = new Map(state.resources.map((r) => [r.resourceId, r]));
+  const resources = new Map<string, ProjectResource>();
+  for (const resource of state.resources)
+    if (resource.projectId === projectId)
+      resources.set(resource.resourceId, resource);
   const items = new Map<string, AttentionItem>();
   const outbox = state.outbox.filter((entry) => entry.project === projectId);
   const requests = (state.reviewRequests ?? []).filter(
@@ -80,12 +174,15 @@ export function projectAttention(
   const allDrafts = (state.drafts ?? []).filter(
     (d) => d.projectId === projectId,
   );
-  const knownResources = new Map(
-    [
-      ...allDrafts.map((draft) => draft.resource),
-      ...state.resources.filter((resource) => resource.projectId === projectId),
-    ].map((resource) => [resource.resourceId, resource]),
-  );
+  const knownResources = allDrafts.length
+    ? new Map([
+        ...allDrafts.map(
+          (draft) => [draft.resource.resourceId, draft.resource] as const,
+        ),
+        ...resources,
+      ])
+    : resources;
+  let bindingPaths: ReturnType<typeof indexBindingPaths> | undefined;
   const errorResourceId = (source: string): string | undefined => {
     if (knownResources.has(source)) return source;
     const installation = `${projectId}:installation:`;
@@ -120,13 +217,23 @@ export function projectAttention(
           ),
       ]);
     }
-    const prefix = `${projectId}:`;
-    if (!source.startsWith(prefix)) return;
-    const scan = /^(?:(?:source:)?([^:]+):)?scan:(.+)$/.exec(
-      source.slice(prefix.length),
-    );
+    const scan = scanTarget(projectId, source);
     if (!scan) return;
-    const [, sourceId, target] = scan;
+    const { sourceId, target } = scan;
+    if (target.startsWith("/")) {
+      bindingPaths ??= indexBindingPaths(
+        state.bindings,
+        knownResources,
+        projectId,
+      );
+      const exact = knownResources.get(target);
+      return uniqueResourceId([
+        exact && exact.sourceId === sourceId ? exact.resourceId : undefined,
+        ...(bindingPaths.get(target) ?? [])
+          .filter((resource) => resource.sourceId === sourceId)
+          .map((resource) => resource.resourceId),
+      ]);
+    }
     return uniqueResourceId(
       [...knownResources.values()]
         .filter((resource) => {
@@ -153,21 +260,7 @@ export function projectAttention(
                 `${embedded[1]}/sessions/${embedded[2]}/${embedded[3]}.md`
             );
           }
-          if (resource.resourceId === target) return true;
-          const path =
-            target.startsWith("/") &&
-            ["session", "plan"].includes(resource.kind)
-              ? target
-              : undefined;
-          return (
-            path !== undefined &&
-            state.bindings.some(
-              (binding) =>
-                bindingProjectId(binding) === projectId &&
-                bindingResourceId(binding) === resource.resourceId &&
-                binding.paths?.includes(path),
-            )
-          );
+          return resource.resourceId === target;
         })
         .map((resource) => resource.resourceId),
     );
@@ -206,7 +299,7 @@ export function projectAttention(
     item(key, request.resourceId, request.title).requests.push(request);
   }
   for (const conflict of state.conflicts) {
-    if (resources.get(conflict.resourceId)?.projectId !== projectId) continue;
+    if (!resources.has(conflict.resourceId)) continue;
     item(conflict.resourceId, conflict.resourceId).conflicts.push(conflict);
   }
   for (const binding of state.bindings) {

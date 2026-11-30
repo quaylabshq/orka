@@ -96,6 +96,7 @@ function menu(
   return (
     <SyncMenu
       state={snapshot}
+      projectId="one"
       queue={queue}
       busy={busy}
       open
@@ -148,11 +149,13 @@ test("a transfer shows its count, item, progress line and Stop for its project",
     ),
   );
   expect(nowBlock().textContent).toContain("Uploading changes");
-  expect(nowBlock().textContent).toContain("2 of 8 changes · AGENTS.md");
+  expect(nowBlock().textContent).toContain("Orka · 2 of 8 changes · AGENTS.md");
   const bar = screen.getByRole("progressbar", { name: "Uploading changes" });
   expect(bar.getAttribute("aria-valuenow")).toBe("2");
   expect(bar.getAttribute("aria-valuemax")).toBe("8");
-  fireEvent.click(within(nowBlock()).getByRole("button", { name: "Stop" }));
+  fireEvent.click(
+    within(nowBlock()).getByRole("button", { name: "Stop sync for Orka" }),
+  );
   expect(onAction).toHaveBeenCalledExactlyOnceWith({
     kind: "cancel",
     projectId: "one",
@@ -174,7 +177,7 @@ test("stopping disables Stop until the worker settles", () => {
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(
     within(nowBlock())
-      .getByRole("button", { name: "Stop" })
+      .getByRole("button", { name: "Stop sync for Orka" })
       .hasAttribute("disabled"),
   ).toBe(true);
 });
@@ -268,7 +271,9 @@ test("Stop that stays disabled moves focus to Close, never to another project's 
   expect(
     screen.getByRole("tab", { name: /Up next/ }).getAttribute("aria-selected"),
   ).toBe("true");
-  const stop = within(nowBlock()).getByRole("button", { name: "Stop" });
+  const stop = within(nowBlock()).getByRole("button", {
+    name: "Stop sync for Orka",
+  });
   stop.focus();
   fireEvent.click(stop);
   expect(onAction).toHaveBeenCalledExactlyOnceWith({
@@ -313,4 +318,47 @@ test("the chip mirrors the Now block and caps its Needs you badge", () => {
   const chip = document.querySelector(".sync-status")!;
   expect(chip.getAttribute("aria-label")).toBe("Needs you, 120 items");
   expect(chip.textContent).toBe("Needs you99+");
+});
+
+test("the closed chip reuses attention across progress polls and updates after a catalog refresh", () => {
+  let reads = 0;
+  const resource = {
+    ...failedUpload.resources[0],
+    get resourceId() {
+      reads++;
+      return "guide";
+    },
+  };
+  const snapshot = { ...state, resources: [resource] };
+  const props = {
+    projectId: "one",
+    busy: false,
+    open: false,
+    onAction: vi.fn(),
+    onSettings: vi.fn(),
+  };
+  const view = render(<SyncMenu {...props} state={snapshot} />);
+  expect(reads).toBeGreaterThan(0);
+  const initialReads = reads;
+  view.rerender(
+    <SyncMenu
+      {...props}
+      state={{ ...snapshot, syncProgress: uploading.syncProgress }}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Syncing" })).toBeTruthy();
+  expect(reads).toBe(initialReads);
+  view.rerender(
+    <SyncMenu
+      {...props}
+      state={{
+        ...snapshot,
+        errors: [{ source: "guide", error: "Read failed" }],
+      }}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Needs you, 1 item" }),
+  ).toBeTruthy();
+  expect(reads).toBeGreaterThan(initialReads);
 });

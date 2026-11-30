@@ -932,14 +932,24 @@ function WorkspaceApp({
           { errorTitle: "Couldn’t turn on sync" },
         );
       case "signIn":
-        // The session is already gone; signing out shows the sign-in form.
-        return act(async () => {
-          await invoke("sign_out");
-          setSettings(null);
-          setResource("");
-          setEnvSet("");
-          setTab("home");
+        return leaveSettings(() => {
+          void act(async () => {
+            await invoke("sign_out");
+            setResource("");
+            setEnvSet("");
+            setTab("home");
+          });
         });
+      case "copyPath":
+        return act(() => navigator.clipboard.writeText(action.path), {
+          successTitle: "Path copied",
+          errorTitle: "Couldn’t copy path",
+        });
+      case "rescanProject":
+        return act(
+          () => invoke("rescan_project", { projectId: action.projectId }),
+          { errorTitle: "Couldn’t retry scan" },
+        );
       case "retryUploads":
         return act(
           () => invoke("retry_uploads", { projectId: action.projectId }),
@@ -1346,6 +1356,7 @@ function WorkspaceApp({
             }
             status={
               <SyncMenu
+                projectId={project}
                 triggerRef={syncStatusTrigger}
                 open={syncOpen}
                 onOpenChange={setSyncOpen}

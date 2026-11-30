@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::{LazyLock, Mutex};
 const REDIRECT: &str = "orka://auth/callback";
+const REFRESH_PATH: &str = "/token?grant_type=refresh_token";
 struct UnsavedSession {
     value: Value,
     config: Value,
@@ -40,7 +41,7 @@ pub fn session() -> Result<Value> {
         keyring::Error::NoEntry => "Sign in required".into(),
         other => format!("Cannot read Orka's Keychain session: {other}"),
     })?;
-    serde_json::from_str(&raw).map_err(|e| e.to_string())
+    serde_json::from_str(&raw).map_err(|_| "Session is invalid".into())
 }
 fn save(value: &Value, config: &Value) -> Result<()> {
     if db::get(&db::open()?, "config")?["apiUrl"] != config["apiUrl"] {
@@ -150,15 +151,45 @@ pub async fn request(config: &Value, method: &str, path: &str, body: Value) -> R
         .await
         .map_err(|_| "Invalid response from sign-in service")?;
     if !status.is_success() {
-        return Err(value["msg"]
+        let message = value["msg"]
             .as_str()
             .or(value["error_description"].as_str())
             .or(value["error"].as_str())
-            .unwrap_or("Sign-in failed")
-            .into());
+            .or(value["message"].as_str())
+            .unwrap_or("Sign-in failed");
+        if path == REFRESH_PATH {
+            return Err(refresh_rejection(status.as_u16(), &value, message));
+        }
+        return Err(message.into());
     }
     Ok(value)
 }
+// The refresh grant identifies a lost session by its GoTrue or OAuth error code.
+fn refresh_rejection(status: u16, response: &Value, message: &str) -> String {
+    let code = response["error_code"]
+        .as_str()
+        .or(response["code"].as_str())
+        .or(response["error"].as_str());
+    let lost_session = match code {
+        Some(
+            "invalid_grant"
+            | "refresh_token_not_found"
+            | "refresh_token_already_used"
+            | "session_not_found"
+            | "session_expired",
+        ) => true,
+        // Older GoTrue responses may have only the numeric HTTP code and a message.
+        None | Some("validation_failed") => {
+            message == "Refresh token is not valid" || message.starts_with("Invalid Refresh Token:")
+        }
+        _ => false,
+    };
+    if matches!(status, 400 | 401 | 403) && lost_session {
+        return "Sign in required".into();
+    }
+    format!("Session refresh failed: {message}")
+}
+
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let _lock = crate::projects::lock()?;
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
@@ -459,11 +490,15 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
     if let Some(token) = fresh_access_token(&value)? {
         return Ok(token);
     }
+    let refresh_token = value["refresh_token"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .ok_or("Session is invalid")?;
     let refreshed = request(
         &config,
         "POST",
-        "/token?grant_type=refresh_token",
-        json!({"refresh_token":value["refresh_token"]}),
+        REFRESH_PATH,
+        json!({"refresh_token":refresh_token}),
     )
     .await?;
     if session()?["refresh_token"] != value["refresh_token"] {
@@ -509,6 +544,32 @@ mod tests {
             assert!(callback_code(url).is_err());
         }
     }
+    #[test]
+    fn refresh_rejection_only_requires_sign_in_for_credential_errors() {
+        for response in [
+            json!({"error_code":"refresh_token_not_found"}),
+            json!({"code":"session_expired"}),
+            json!({"error":"invalid_grant"}),
+            json!({"code":400,"msg":"Invalid Refresh Token: Already Used"}),
+        ] {
+            let message = response["msg"].as_str().unwrap_or("Refresh rejected");
+            assert_eq!(
+                refresh_rejection(400, &response, message),
+                "Sign in required"
+            );
+        }
+        for (status, response) in [
+            (503, json!({"error":"invalid_grant"})),
+            (429, json!({"error_code":"over_request_rate_limit"})),
+            (400, json!({"error":"invalid_client"})),
+        ] {
+            assert_eq!(
+                refresh_rejection(status, &response, "Sign in required"),
+                "Session refresh failed: Sign in required"
+            );
+        }
+    }
+
     #[test]
     fn pkce_secrets_are_unpredictable_and_url_safe() {
         let a = random_secret();

@@ -105,6 +105,49 @@ test("Needs you covers every project with one row per resource and one action ea
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
 
+test("each sync tab remembers its own scroll position while the panel is open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => {
+    const { state } = window.attentionFixture;
+    const waiting = state.reviewRequests!.find(
+      (request) => request.id === "waiting",
+    )!;
+    for (let i = 0; i < 30; i++) {
+      state.errors.push({
+        source: `one:file-${i}`,
+        error: `File ${i} needs review`,
+      });
+      state.reviewRequests!.push({
+        ...waiting,
+        id: `waiting-${i}`,
+        resourceId: `guide-${i}`,
+        title: `Team guide ${i}`,
+      });
+    }
+  });
+  const dialog = await openPanel(page);
+  const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
+  const upNext = dialog.getByRole("tab", { name: /Up next/ });
+  const list = dialog.getByRole("tabpanel");
+  const scrollTop = () => list.evaluate((element) => element.scrollTop);
+  await expect(upNext).toContainText("31");
+  await expect(list).toHaveAttribute("data-fade", "true");
+  await list.evaluate((element) => element.scrollTo(0, 400));
+  await expect.poll(scrollTop).toBe(400);
+  await needsYou.press("ArrowRight");
+  await expect(upNext).toBeFocused();
+  await expect.poll(scrollTop).toBe(0);
+  await expect(list.getByRole("listitem").first()).toBeInViewport({ ratio: 1 });
+  await list.evaluate((element) => element.scrollTo(0, 160));
+  await expect.poll(scrollTop).toBe(160);
+  await upNext.press("ArrowLeft");
+  await expect.poll(scrollTop).toBe(400);
+  await needsYou.press("ArrowRight");
+  await expect.poll(scrollTop).toBe(160);
+});
+
 test("Resolve opens the session that was edited in two places", async ({
   page,
 }) => {
@@ -214,6 +257,57 @@ test("a row that leaves the panel respects a Settings draft", async ({
   await expect(reviews(page)).toBeVisible();
 });
 
+test("signing in preserves a Settings draft until the user chooses Save", async ({
+  page,
+}) => {
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings
+    .getByRole("button", { name: "Sync & startup", exact: true })
+    .click();
+  const interval = settings.getByRole("button", { name: "5 min", exact: true });
+  await interval.click();
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      sync: {
+        online: false,
+        reason: "signedOut",
+        error: "401: Sign in required",
+      },
+    };
+  });
+  await expect(chip(page)).toHaveText("Signed out");
+  const signIn = async () => {
+    await chip(page).press("Enter");
+    await panel(page)
+      .getByRole("button", { name: "Sign in", exact: true })
+      .press("Enter");
+  };
+  const writes = () =>
+    page.evaluate(() =>
+      window.attentionFixture.calls.filter(
+        ({ name }) => name === "configure" || name === "sign_out",
+      ),
+    );
+  const guard = page.getByRole("dialog", { name: "Save your changes?" });
+  await signIn();
+  await guard.getByRole("button", { name: "Stay", exact: true }).press("Enter");
+  await expect(interval).toHaveAttribute("aria-pressed", "true");
+  expect(await writes()).toEqual([]);
+  await expect(chip(page)).toBeFocused();
+  await signIn();
+  await guard.getByRole("button", { name: "Save", exact: true }).press("Enter");
+  await expect
+    .poll(writes)
+    .toMatchObject([
+      { name: "configure", args: { config: { syncMinutes: 5 } } },
+      { name: "sign_out" },
+    ]);
+  await expect(settings).toHaveCount(0);
+});
+
 test("a failed action raises an error toast and a row you can dismiss", async ({
   page,
 }) => {
@@ -315,4 +409,65 @@ test("account diagnostics live in Settings, not in the panel", async ({
     .include(".settings-diagnostics")
     .analyze();
   expect(accessibility.violations).toEqual([]);
+});
+
+test("unindexed files offer their source path and Retry requests a full scan", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      errors: [
+        {
+          source: "one:product-source:scan:/Users/test/chats/big.jsonl",
+          error: "Session exceeds 128 MB; source preserved",
+        },
+        {
+          source: "two:scan:/Users/test/chats/fixed.jsonl",
+          error: "Unknown or corrupt native transcript; source preserved",
+        },
+      ],
+      resources: [],
+      bindings: [],
+      conflicts: [],
+      outbox: [],
+      drafts: [],
+      reviewRequests: [],
+    };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: async (path: string) =>
+          fixture.calls.push({ name: "clipboard", args: { path } }),
+      },
+    });
+  });
+  const dialog = await openPanel(page);
+  await dialog
+    .getByRole("button", { name: "Copy path ~/chats/big.jsonl" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.attentionFixture.calls.filter(
+          (call) => call.name === "clipboard",
+        ),
+      ),
+    )
+    .toEqual([
+      { name: "clipboard", args: { path: "/Users/test/chats/big.jsonl" } },
+    ]);
+  await dialog
+    .getByRole("button", { name: "Retry ~/chats/fixed.jsonl" })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.attentionFixture.calls.filter((call) =>
+          ["sync_now", "retry_uploads", "rescan_project"].includes(call.name),
+        ),
+      ),
+    )
+    .toEqual([{ name: "rescan_project", args: { projectId: "two" } }]);
 });

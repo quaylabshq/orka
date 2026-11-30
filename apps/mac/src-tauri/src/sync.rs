@@ -3158,12 +3158,20 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
 /// A failed run's status. `reason` tells the app whether the service was out
 /// of reach or needs a new sign-in, so the app never matches the wording.
 fn failed_status(previous: &Value, error: &str) -> Value {
-    let reason = if error == "Cloud unavailable; local work stays queued" {
+    let reason = if matches!(
+        error,
+        "Cloud unavailable; local work stays queued"
+            | "Sync authentication: Cannot reach the sign-in service"
+    ) {
         "offline"
     } else if SyncError(error).status() == Some(401)
         || matches!(
             error,
-            "Sign in required" | "Missing sign-in session" | "Session is invalid"
+            "Sign in required"
+                | "Missing sign-in session"
+                | "Session is invalid"
+                | "Sync authentication: Sign in required"
+                | "Sync authentication: Session is invalid"
         )
     {
         "signedOut"

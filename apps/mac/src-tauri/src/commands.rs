@@ -336,6 +336,12 @@ pub fn sign_out() -> Result<()> {
 pub fn sync_now() -> Result<()> {
     SyncQueue::request_all(&db::open()?, Priority::User, "sync now")
 }
+#[tauri::command(async)]
+pub fn rescan_project(project_id: String) -> Result<()> {
+    let db = db::open()?;
+    projects::active(&db, &project_id)?;
+    SyncQueue::request(&db, &project_id, Priority::User, "rescan")
+}
 #[tauri::command]
 pub fn cancel_sync(project_id: String) -> Result<()> {
     SyncQueue::cancel(&db::open()?, &project_id)
