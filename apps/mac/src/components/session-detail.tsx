@@ -1,7 +1,11 @@
-import React from "react";
+import React, { useState } from "react";
 import { DownloadIcon } from "lucide-react";
 import type { SessionConflict } from "@portable/protocol";
-import type { Project, ProjectResource as Resource } from "../types.js";
+import type {
+  Project,
+  SessionSnapshotDownload,
+  ProjectResource as Resource,
+} from "../types.js";
 import { IconButton } from "./icon-button.js";
 import { ConflictPanel } from "./conflict-panel.js";
 import { CopyLinkButton } from "./copy-link-button.js";
@@ -65,6 +69,15 @@ export function SessionDetail({
   const shared = !resource.local && resource.revision > 0;
   const menuActions = resourceViewMenuActions(view, true);
   const { sessionSelection } = view;
+  const [conversationSnapshot, setConversationSnapshot] =
+    useState<SessionSnapshotDownload | null>(null);
+  const [transcriptSnapshot, setTranscriptSnapshot] =
+    useState<SessionSnapshotDownload | null>(null);
+  const handoffSelection = view.fullTranscript
+    ? transcriptSnapshot
+    : sessionSelection === undefined
+      ? conversationSnapshot
+      : sessionSelection;
   const version = view.sessionVersion ?? resource;
   const notes = [
     resource.local && "This session is on this Mac and hasn’t been shared.",
@@ -78,6 +91,7 @@ export function SessionDetail({
       key={view.sessionVersion ? "comparison" : "session"}
       id={resource.resourceId}
       contentKey={view.sessionContentKey}
+      onConversationSnapshot={setConversationSnapshot}
       refreshOnMount={Boolean(
         resource.local || resource.localChanges || resource.fork,
       )}
@@ -103,6 +117,7 @@ export function SessionDetail({
           busy={busy || sessionSelection === null}
           offline={offline}
           onReady={view.onTranscriptReady}
+          onSnapshotChange={setTranscriptSnapshot}
           onDownload={(snapshot) =>
             void actions.exportZip(
               snapshot ?? sessionSelection ?? undefined,
@@ -123,6 +138,7 @@ export function SessionDetail({
         resource: resource.deleted ? undefined : resource,
         file: view.file,
         sessionSelection,
+        handoffSelection,
         menuActions,
         title,
         status: (resource.fork || sharingStatus(resource)) && (
@@ -168,6 +184,7 @@ export function SessionDetail({
                 resource={resource}
                 file={view.file}
                 sessionSelection={sessionSelection}
+                handoffSelection={handoffSelection}
                 extraActions={menuActions}
               />
             )}
@@ -207,9 +224,9 @@ export function SessionDetail({
             actions={actions}
             sessionSelection={sessionSelection}
             onShareHandoff={
-              browserHandoff.available && sessionSelection !== null
+              browserHandoff.available && handoffSelection !== null
                 ? (returnFocus) =>
-                    browserHandoff.open(resource, sessionSelection, returnFocus)
+                    browserHandoff.open(resource, handoffSelection, returnFocus)
                 : undefined
             }
             onError={onError}

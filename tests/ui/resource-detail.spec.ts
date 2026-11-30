@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
-  browserHandoffs?: boolean;
+  browserHandoffs?: "conflict" | "live";
   forks?: number;
   appIcons?: Record<string, string | null>;
   launchOptions?: "missing-default" | "slow" | "error";
@@ -188,6 +188,14 @@ async function detailFixture(page: Page, options: Options = {}) {
               browserHandoffs: 1,
               auth: { browserOrigin: "https://dashboard.example" },
             };
+          if (
+            name === "handoff_candidates" &&
+            options.browserHandoffs === "live" &&
+            args?.sessionSnapshot
+          )
+            throw new Error(
+              "The session or a selected memory changed. Reopen the handoff to review it again.",
+            );
           if (name === "handoff_candidates")
             return {
               session: {
@@ -232,18 +240,21 @@ async function detailFixture(page: Page, options: Options = {}) {
               ],
               resources: resources.map((resource) => ({ ...resource })),
               bindings: [],
-              conflicts: [
-                {
-                  id: "conflict-1",
-                  resourceId: "session-c",
-                  author: teammate,
-                  deviceId: "other-device",
-                  candidate: resources.find(
-                    (r) => r.resourceId === "session-c",
-                  ),
-                  revision: 1,
-                },
-              ],
+              conflicts:
+                options.browserHandoffs === "live"
+                  ? []
+                  : [
+                      {
+                        id: "conflict-1",
+                        resourceId: "session-c",
+                        author: teammate,
+                        deviceId: "other-device",
+                        candidate: resources.find(
+                          (r) => r.resourceId === "session-c",
+                        ),
+                        revision: 1,
+                      },
+                    ],
               activity: options.memberCatalog
                 ? [
                     {
@@ -401,6 +412,7 @@ async function detailFixture(page: Page, options: Options = {}) {
             return titles[String(args?.id)] ?? null;
           if (name === "session_messages")
             return {
+              sessionSnapshot: { snapshotHash: "conversation-version" },
               messages: [
                 {
                   index: 0,
@@ -3422,7 +3434,7 @@ test("a late prompt cannot copy context after selecting another session", async 
 test("hands off the reviewed incoming version from the detail menu and session launcher", async ({
   page,
 }) => {
-  await detailFixture(page, { browserHandoffs: true });
+  await detailFixture(page, { browserHandoffs: "conflict" });
   await openSession(page);
   await page.getByRole("button", { name: "View incoming version" }).click();
   await expect
@@ -3468,4 +3480,40 @@ test("hands off the reviewed incoming version from the detail menu and session l
     }),
   };
   expect(await calls(page, "create_handoff")).toEqual([create, create]);
+});
+
+test("a changed live conversation or full transcript must be reviewed before sharing", async ({
+  page,
+}) => {
+  await detailFixture(page, { browserHandoffs: "live" });
+  await openSession(page);
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  for (const mode of ["Conversation", "Transcript"]) {
+    if (mode === "Transcript")
+      await page
+        .getByRole("button", { name: "Transcript", exact: true })
+        .click();
+    await page
+      .getByRole("button", { name: "Choose how to open session" })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Reopen the session to review it",
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toHaveCount(0);
+    await dialog
+      .getByRole("button", { name: "Close", exact: true })
+      .last()
+      .click();
+  }
+  expect(await calls(page, "handoff_candidates")).toEqual(
+    ["conversation-version", "shared-snapshot"].map((snapshotHash) =>
+      expect.objectContaining({ sessionSnapshot: { snapshotHash } }),
+    ),
+  );
+  expect(await calls(page, "create_handoff")).toEqual([]);
 });

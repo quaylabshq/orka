@@ -521,6 +521,7 @@ function ResourceMenuTarget({
   resource,
   file,
   sessionSelection,
+  handoffSelection = sessionSelection,
   extraActions = [],
   returnFocus,
   children,
@@ -528,6 +529,7 @@ function ResourceMenuTarget({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: SessionSnapshotSelection | null;
   extraActions?: ItemMenuAction[];
   returnFocus?: () => HTMLElement | null;
   children: (actions: ItemMenuAction[]) => React.ReactNode;
@@ -777,7 +779,7 @@ function ResourceMenuTarget({
   if (
     resource.kind === "session" &&
     !resource.deleted &&
-    sessionSelection !== null &&
+    handoffSelection !== null &&
     context.browserHandoffOrigin
   )
     secondary.unshift({
@@ -787,7 +789,7 @@ function ResourceMenuTarget({
       disabled: context.busy,
       onSelect: () =>
         context.request("browser-handoff", resource, {
-          sessionSelection,
+          sessionSelection: handoffSelection,
           returnFocus,
         }),
     });
@@ -845,6 +847,7 @@ export function ResourceItemMenu({
   resource,
   file,
   sessionSelection,
+  handoffSelection,
   extraActions,
   flat = false,
   onOpenChange,
@@ -853,6 +856,7 @@ export function ResourceItemMenu({
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: SessionSnapshotSelection | null;
   extraActions?: ItemMenuAction[];
   /** Show every action in one list instead of nesting the rest under More. */
   flat?: boolean;
@@ -866,6 +870,7 @@ export function ResourceItemMenu({
       resource={resource}
       file={file}
       sessionSelection={sessionSelection}
+      handoffSelection={handoffSelection}
       extraActions={extraActions}
     >
       {(nested) => {
@@ -888,12 +893,14 @@ export function ResourceMenuButton({
   resource,
   file,
   sessionSelection,
+  handoffSelection,
   extraActions,
   label = "More resource actions",
 }: {
   resource: ProjectResource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: SessionSnapshotSelection | null;
   extraActions?: ItemMenuAction[];
   label?: string;
 }) {
@@ -905,6 +912,7 @@ export function ResourceMenuButton({
       resource={resource}
       file={file}
       sessionSelection={sessionSelection}
+      handoffSelection={handoffSelection}
       extraActions={extraActions}
       returnFocus={() => triggerRef.current}
     >

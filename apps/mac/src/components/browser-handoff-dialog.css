@@ -184,6 +184,11 @@
   background: var(--surface-secondary);
 }
 
+/* Make room for the limit hint while keeping the tool selection visible. */
+.browser-handoff-memory-limit + .browser-handoff-memory-list {
+  max-height: 76px;
+}
+
 .browser-handoff-memory-row {
   display: flex;
   flex-direction: row;
