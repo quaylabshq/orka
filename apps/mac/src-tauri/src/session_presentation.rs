@@ -94,7 +94,7 @@ fn plain_line(line: &str) -> String {
 }
 
 /// A single display line, clipped at a word boundary.
-fn title_line(text: &str) -> Option<String> {
+pub fn title_line(text: &str) -> Option<String> {
     let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if title.is_empty() {
         return None;
@@ -112,6 +112,11 @@ fn title_line(text: &str) -> Option<String> {
 }
 
 pub fn request_text(text: &str) -> Option<String> {
+    title_line(&request_line(text)?)
+}
+
+/// The first request as one plain-text line, before clipping.
+pub fn request_line(text: &str) -> Option<String> {
     let clean = clean_request(text)?;
     let mut lines = clean
         .lines()
@@ -127,7 +132,7 @@ pub fn request_text(text: &str) -> Option<String> {
         let Some(next) = lines.next() else { break };
         title = format!("{title} {next}");
     }
-    title_line(&title)
+    Some(title)
 }
 
 /// The name the native tool shows for this session: a Claude rename or generated
@@ -158,16 +163,27 @@ pub fn native_name(records: &[Value]) -> Option<String> {
 /// Orka's title for a session without a readable request.
 pub const UNTITLED: &str = "Imported session";
 
+pub fn name_title(name: &str) -> Option<String> {
+    title_line(&name_line(name)?)
+}
+
 /// Native names are plain text, but an imported Codex thread carries the title Orka
 /// wrote when importing it, which can predate this cleanup: setup text, escaped
-/// Markdown or the untitled placeholder, with " (copy)" on a forked import.
-pub fn name_title(name: &str) -> Option<String> {
+/// Markdown, a lone skill mention or the untitled placeholder, with " (copy)" on a
+/// forked import. Returns the name as one line, before clipping.
+pub fn name_line(name: &str) -> Option<String> {
     let name = clean_request(name)?;
     let line = name.lines().map(str::trim).find(|line| !line.is_empty())?;
     if line.starts_with('<') {
         return None;
     }
-    title_line(&inline_text(line)).filter(|title| title.trim_end_matches(" (copy)") != UNTITLED)
+    let line = inline_text(line)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let named = line.trim_end_matches(" (copy)") != UNTITLED
+        && !line.split_whitespace().all(|word| word.starts_with('$'));
+    named.then_some(line)
 }
 
 pub fn title(records: &[Value]) -> Option<String> {
@@ -402,5 +418,9 @@ mod tests {
             None
         );
         assert_eq!(name_title("Imported session (copy)"), None);
+        assert_eq!(
+            name_title("[$review](/Users/test/.codex/skills/review/SKILL.md)&#x20;"),
+            None
+        );
     }
 }

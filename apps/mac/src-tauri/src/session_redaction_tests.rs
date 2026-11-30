@@ -26,15 +26,33 @@ fn scanned_session_queues_a_redacted_title() {
 fn titles_are_redacted_after_composer_escapes_are_decoded() {
     let f = Fixture::new();
     let token = format!("ghp_{}", "a".repeat(36));
-    // The Codex composer escapes `_`, which hides the token from the first pass.
-    let prompt = format!("use {} for the release", token.replace('_', r"\_"));
-    let records = [
-        json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4(),"cwd":f.root,"cli_version":"0.159.2"}}),
-        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}}),
-    ];
-    let (_, _, title) = native::session_info("codex", &records).unwrap();
-    assert_eq!(title, "use [REDACTED] for the release");
-    crate::session_redaction::SessionRedactor::check_upload(title.as_bytes()).unwrap();
+    // The Codex composer escapes `_`, which hides a token from redaction until decoded.
+    let escaped = token.replace('_', r"\_");
+    let project_key = format!("sk-proj-{}\\_{}", "A".repeat(24), "B".repeat(30));
+    let url = format!("https://example.com/?q={}&t={escaped}", "x".repeat(88));
+    for (prompt, expected) in [
+        (
+            format!("use {escaped} for the release"),
+            Some("use [REDACTED] for the release"),
+        ),
+        (format!("use {project_key} for the API"), None),
+        // The token crosses the clip; redacting after clipping would leave its start.
+        (url, None),
+    ] {
+        let records = [
+            json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4(),"cwd":f.root,"cli_version":"0.159.2"}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}}),
+        ];
+        let (_, _, title) = native::session_info("codex", &records).unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(title, expected);
+        }
+        assert!(
+            !title.contains("ghp_") && !title.contains("BBBBBBBBBB"),
+            "{title}"
+        );
+        crate::session_redaction::SessionRedactor::check_upload(title.as_bytes()).unwrap();
+    }
 }
 
 #[test]
