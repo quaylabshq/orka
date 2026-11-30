@@ -684,6 +684,7 @@ fn owners_submit_memory_directly_and_legacy_pending_requests_finish_without_self
         1
     );
     for variant in [
+        "memory-conflict",
         "other-author",
         "cannot-review",
         "already-decided",
@@ -693,6 +694,7 @@ fn owners_submit_memory_directly_and_legacy_pending_requests_finish_without_self
         let mut catalog = catalog.clone();
         let mut project = f.project.clone();
         match variant {
+            "memory-conflict" => catalog["requests"][0]["decisionKind"] = json!("memory_conflict"),
             "other-author" => catalog["requests"][0]["author"] = json!("teammate"),
             "cannot-review" => catalog["requests"][0]["canReview"] = json!(false),
             "already-decided" => catalog["requests"][0]["status"] = json!("rejected"),
@@ -728,6 +730,36 @@ fn owners_submit_memory_directly_and_legacy_pending_requests_finish_without_self
             .unwrap()["resourceId"],
         change["value"]["resource"]["resourceId"]
     );
+}
+
+#[test]
+fn settled_memory_receipt_records_the_owner_choice_and_checks_its_request() {
+    let f = fixture("owner");
+    let (project, source, _) = source_project(&f);
+    let resource = source_memory(&source);
+    let draft = governance::capture(&f.db, &project, &resource, &json!([])).unwrap();
+    context_sharing::queue(&f.db, &project, &draft).unwrap();
+    let queued = queued(&f);
+    let mut accepted = queued["value"]["resource"].clone();
+    accepted["projectId"] = f.project["id"].clone();
+    accepted["revision"] = json!(2);
+    let mut receipt = json!({"event":{"resource":accepted,"conflicts":[]},"memoryDecision":{"requestId":queued["id"],"status":"rejected"}});
+    for (status, expected) in [("rejected", "rejected"), ("approved", "published")] {
+        receipt["memoryDecision"]["status"] = json!(status);
+        context_sharing::complete(&f.db, &queued, &receipt).unwrap();
+        assert_eq!(
+            db::rows(&f.db, "SELECT value FROM drafts WHERE id=?", &[&draft]).unwrap()[0]["status"],
+            expected
+        );
+    }
+    receipt["event"]["resource"]["deleted"] = json!(true);
+    receipt["event"]["resource"]["files"] = json!([]);
+    assert!(context_sharing::complete(&f.db, &queued, &receipt).is_err());
+    receipt["memoryDecision"]["status"] = json!("rejected");
+    context_sharing::complete(&f.db, &queued, &receipt).unwrap();
+    assert_eq!(f.resources()[0]["deleted"], true);
+    receipt["memoryDecision"]["requestId"] = json!("other");
+    assert!(context_sharing::complete(&f.db, &queued, &receipt).is_err());
 }
 
 #[test]
@@ -900,7 +932,13 @@ fn replaced_learned_memory_cannot_send_its_blobs_or_publish_a_scheduled_snapshot
         .block_on(context_sharing::upload(&f.db, "no network access", &first))
         .unwrap();
     assert!(runtime
-        .block_on(context_sharing::share(&f.db, "no network access", &first))
+        .block_on(context_sharing::share(
+            &f.db,
+            "no network access",
+            "https://example.invalid",
+            &first,
+            crate::memory_upload_review::MemoryPush::Legacy
+        ))
         .unwrap()
         .is_none());
     assert_eq!(queued(&f), replacement);
@@ -1215,6 +1253,86 @@ fn old_inline_memory_suggestion_preserves_its_publication_id_across_a_b_a() {
 }
 
 #[test]
+fn retained_memory_suggestion_stays_held_across_acknowledgment_and_governed_pulls() {
+    let f = fixture("suggest");
+    let project = f.project["id"].as_str().unwrap();
+    let path = native_memory(&f, "Private proposed wording\n");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let row = queued(&f);
+    let draft_id = &row["value"]["contextDraft"];
+    let request_id = row["id"].as_str().unwrap();
+    let original = saved_draft(&f.db, draft_id);
+    let owner = db::get(&f.db, "user").unwrap();
+    let held = json!({"id":request_id,"projectId":project,"resourceId":row["value"]["resource"]["resourceId"],
+        "type":"change","decisionKind":"memory_conflict","status":"rejected","retained":true,"author":owner});
+    for (key, wrong) in [
+        ("author", "someone else"),
+        ("resourceId", "another target"),
+        ("projectId", "another project"),
+        ("id", "another request"),
+        ("decisionKind", "another decision"),
+        ("type", "access"),
+    ] {
+        let mut mismatched = held.clone();
+        mismatched[key] = json!(wrong);
+        assert!(context_sharing::complete(&f.db, &row, &json!({"proposal":mismatched})).is_err());
+        governance::reconcile_request_page(&f.db, project, &json!([mismatched]), true).unwrap();
+        assert_eq!(saved_draft(&f.db, draft_id), original);
+    }
+    context_sharing::complete(&f.db, &row, &json!({"proposal":held})).unwrap();
+    assert_eq!(saved_draft(&f.db, draft_id)["status"], "held");
+    governance::reconcile_request_page(&f.db, project, &json!([held]), true).unwrap();
+    let local = saved_draft(&f.db, draft_id);
+    assert_eq!(local["status"], "held");
+    assert_eq!(local["submission"], original["submission"]);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "Private proposed wording\n"
+    );
+    f.db.execute("DELETE FROM outbox WHERE id=?", [request_id])
+        .unwrap();
+    assert_eq!(
+        context_sharing::queue(&f.db, &f.project, draft_id.as_str().unwrap()).unwrap()["status"],
+        "held"
+    );
+    assert!(f.outbox().is_empty());
+
+    // A delayed response can belong to a replaced upload. Settle that exact
+    // historical submission while leaving the active successor untouched.
+    let mut successor = original.clone();
+    successor["requestId"] = json!("next submission");
+    successor["retiredMemoryUploads"][request_id] =
+        json!({"status":"pending","change":row["value"]});
+    db::upsert(
+        &f.db,
+        "drafts",
+        draft_id.as_str().unwrap(),
+        project,
+        &successor,
+    )
+    .unwrap();
+    context_sharing::complete(&f.db, &row, &json!({"proposal":held})).unwrap();
+    let local = saved_draft(&f.db, draft_id);
+    assert_eq!(local["status"], successor["status"]);
+    assert_eq!(local["retiredMemoryUploads"][request_id]["status"], "held");
+    for (server, expected) in [("pending", "proposed"), ("rejected", "rejected")] {
+        let ordinary = json!({"id":request_id,"projectId":project,"resourceId":row["value"]["resource"]["resourceId"],"status":server});
+        db::upsert(
+            &f.db,
+            "drafts",
+            draft_id.as_str().unwrap(),
+            project,
+            &original,
+        )
+        .unwrap();
+        context_sharing::complete(&f.db, &row, &json!({"proposal":ordinary})).unwrap();
+        assert_eq!(saved_draft(&f.db, draft_id)["status"], expected);
+        governance::reconcile_request_page(&f.db, project, &json!([ordinary]), true).unwrap();
+        assert_eq!(saved_draft(&f.db, draft_id)["status"], expected);
+    }
+}
+
+#[test]
 fn upgrading_a_lost_inline_suggestion_holds_its_already_frozen_successor() {
     let f = fixture("suggest");
     let project = f.project["id"].as_str().unwrap();
@@ -1359,4 +1477,47 @@ async fn manual_memory_suggestion_freezes_the_reviewed_base_and_route_before_net
     assert!(sent.get("reviewRequired").is_none());
     assert!(f.outbox().is_empty());
     assert_eq!(saved_draft(&f.db, &json!(draft))["status"], "proposed");
+}
+
+#[test]
+fn late_owner_approval_holds_the_replaced_request_after_content_id_reuse() {
+    let f = fixture("owner");
+    let project = f.project["id"].as_str().unwrap();
+    let path = native_memory(&f, "A\n");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = queued(&f);
+    assert!(crate::memory_upload::begin_dispatch(&f.db, &first).unwrap());
+    fs::write(&path, "B\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    fs::write(&path, "A\n").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let draft_id = &first["value"]["contextDraft"];
+    let before = saved_draft(&f.db, draft_id);
+    let id = first["id"].as_str().unwrap();
+    assert_eq!(before["status"], "local");
+    assert_ne!(before["requestId"], first["id"]);
+    assert_eq!(before["retiredMemoryUploads"][id]["status"], "unknown");
+    let request = json!({"id":id,"projectId":project,"resourceId":first["value"]["resource"]["resourceId"],"decisionKind":"memory_conflict","status":"pending"});
+    crate::memory_upload_review::record_pending(
+        &f.db,
+        &first,
+        &json!({"status":"approval_required","request":request}),
+    )
+    .unwrap();
+    // A later pull can omit this review, for example while permissions change.
+    governance::reconcile_request_page(&f.db, project, &json!([]), true).unwrap();
+    let after = saved_draft(&f.db, draft_id);
+    assert_eq!(after["retiredMemoryUploads"][id]["status"], "pending");
+    assert_eq!(after["retiredMemoryUploads"][id]["change"], first["value"]);
+    assert_eq!(after["status"], "local");
+    assert_eq!(after["resource"], before["resource"]);
+    assert_eq!(after["requestId"], before["requestId"]);
+    assert!(crate::memory_upload::allow_reviewed(
+        &f.db,
+        project,
+        &after,
+        &json!({"reviewedRevision":0,"reviewedFiles":after["resource"]["files"]})
+    )
+    .is_err());
+    assert!(f.outbox().is_empty());
 }

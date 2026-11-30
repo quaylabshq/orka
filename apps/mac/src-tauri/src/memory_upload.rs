@@ -12,11 +12,35 @@ use uuid::Uuid;
 
 // An older executable cannot clear our dispatch marker. After a restart, an
 // unacknowledged legacy-compatible request is conservatively treated as sent.
-const CONTEXT_LIMIT: &str = "503: Memory consolidation pending: jev_context_limit";
+use crate::memory_upload_review::{CONTEXT_LIMIT, LOCAL_REVIEW};
 static PROCESS: LazyLock<String> = LazyLock::new(|| Uuid::new_v4().to_string());
 
 pub fn learned(resource: &Value) -> bool {
     resource["kind"] == "memory" && !governance::protected(resource)
+}
+
+/// The governance API represents a private hold as a closed request so older
+/// clients can drain it. Accept that marker only for the author's frozen upload.
+pub fn retained_request(change: &Value, request: &Value, owner: Option<&str>) -> Result<bool> {
+    if request["retained"] != true {
+        return Ok(false);
+    }
+    if owner.is_some()
+        && request["author"].as_str() == owner
+        && request["type"] == "change"
+        && request["decisionKind"] == "memory_conflict"
+        && request["status"] == "rejected"
+        && learned(&change["resource"])
+        && change["id"].is_string()
+        && change["id"] == request["id"]
+        && change["projectId"].is_string()
+        && change["projectId"] == request["projectId"]
+        && change["resource"]["resourceId"].is_string()
+        && change["resource"]["resourceId"] == request["resourceId"]
+    {
+        return Ok(true);
+    }
+    Err("Retained memory differs from the frozen submission".into())
 }
 
 pub fn applies(queued: &Value) -> bool {
@@ -109,8 +133,10 @@ pub fn reconcile(db: &Connection, project: &str) -> Result<()> {
         if draft["status"] == "local" && draft["requestId"] == id {
             continue;
         }
-        let rejected = row["error"] == CONTEXT_LIMIT;
-        let state = if draft["retiredMemoryUploads"][id]["status"] == "pending" {
+        let rejected = matches!(row["error"].as_str(), Some(CONTEXT_LIMIT | LOCAL_REVIEW));
+        let state = if draft["retiredMemoryUploads"][id]["status"] == "pending"
+            || row["error"] == crate::selective_sharing::OWNER_DECISION_PENDING
+        {
             "pending"
         } else if rejected || unsent(draft, id) {
             "retired"
@@ -265,7 +291,7 @@ pub fn unsettled(db: &Connection, project: &str, resource: &Value) -> Result<Vec
 /// Called at the end of a successful pull. A visible approval is stronger
 /// evidence than an absent one. An absent request alone cannot prove a write
 /// failed, so preserve that case for review against the refreshed revision.
-pub fn refresh(draft: &mut Value, requests: &[Value], pulled: bool) -> bool {
+pub fn refresh(draft: &mut Value, requests: &[Value], pulled: bool, owner: Option<&str>) -> bool {
     let Some(history) = draft
         .get_mut("retiredMemoryUploads")
         .and_then(Value::as_object_mut)
@@ -285,9 +311,18 @@ pub fn refresh(draft: &mut Value, requests: &[Value], pulled: bool) -> bool {
                 && r["resourceId"] == entry["change"]["resource"]["resourceId"]
                 && r["projectId"] == entry["change"]["projectId"]
         }) {
-            request["status"]
-                .as_str()
-                .filter(|s| matches!(*s, "pending" | "approved" | "rejected" | "stale"))
+            let Ok(retained) = retained_request(&entry["change"], request, owner) else {
+                continue;
+            };
+            if retained {
+                Some("held")
+            } else if request["decisionKind"] == "memory_conflict" && request["status"] == "stale" {
+                Some("pending")
+            } else {
+                request["status"]
+                    .as_str()
+                    .filter(|s| matches!(*s, "pending" | "approved" | "rejected" | "stale"))
+            }
         } else if pulled && entry["status"] == "unknown" {
             Some("checked")
         } else {

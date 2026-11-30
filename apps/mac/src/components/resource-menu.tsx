@@ -344,7 +344,7 @@ export function ResourceMenuProvider({
               resourceId: request.upload.resourceId!,
               uploadId: request.upload.id,
             }}
-            title={request.upload.title ?? "Queued plan"}
+            title={request.upload.title ?? "Queued upload"}
             stale={
               !props.state.outbox.some(
                 (upload) =>

@@ -152,6 +152,12 @@ unresolved session branches stay preserved for review. A matching existing
 instruction file can establish its installation baseline without being rewritten;
 an incoming instruction change still requires local review.
 
+### Queued memory edits
+
+Orka can keep facts that apply to different environments. A memory created as an exact copy of a designated source can follow a verified revision of that source. When the evidence leaves a conflict open, the service saves both versions and sync continues without an owner prompt. The accepted file stays available in history. Orka omits disputed publisher memories and memories that depend on them from new agent context until the evidence settles the conflict. A suggestion still follows the project’s sharing permissions.
+
+Older services may show the edit in **Reviews** or keep an oversized upload on this Mac. When the service gains support for quiet holds, Sync retries the saved snapshot automatically.
+
 ### Opt-in project sharing
 
 Create and Join offer independent **Share automatically** and **Only when asked**

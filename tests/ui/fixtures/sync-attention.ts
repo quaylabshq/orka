@@ -11,6 +11,7 @@ declare global {
       uploadPreviewCount: number;
       /** Commands that reject with this message. */
       fail?: Record<string, string>;
+      failRecoveryId?: string;
     };
   }
 }
@@ -20,6 +21,8 @@ export async function syncAttentionFixture(
   page: Page,
   options: {
     planUploadReview?: boolean;
+    memoryUploadReview?: "legacy" | "held";
+    sessionRecovery?: boolean;
     queuedPlanContent?: string;
     planUnavailable?: "deleted" | "missing";
   } = {},
@@ -28,7 +31,7 @@ export async function syncAttentionFixture(
     const resource = (
       id: string,
       title: string,
-      kind: "skill" | "plan" | "session",
+      kind: "skill" | "plan" | "session" | "memory",
       projectId = "one",
     ) => ({
       resourceId: id,
@@ -255,6 +258,78 @@ export async function syncAttentionFixture(
         background: true,
       },
     };
+    if (options.sessionRecovery) {
+      const titles = [
+        "Release checklist",
+        "Design walkthrough",
+        "Desktop sync notes",
+      ];
+      const sessions = titles.map((title, i) => ({
+        ...resource("recovery-" + i, title, "session"),
+        access: {
+          mode: "publish" as const,
+          create: "publish" as const,
+          governed: true,
+          canShare: true,
+          policyRevision: 1,
+        },
+        updatedAt: "2026-11-13T10:00:00Z",
+        revision: i + 5,
+      }));
+      Object.assign(fixture.state, {
+        resources: sessions.map((s) => ({ ...s, deleted: true, files: [] })),
+        conflicts: sessions.map((s, i) => ({
+          id: "candidate-" + i,
+          resourceId: s.resourceId,
+          revision: s.revision,
+          author: s.owner,
+          deviceId: "laptop",
+          candidate: { ...s, updatedAt: "2026-11-13T11:0" + i + ":00Z" },
+        })),
+        devices: [
+          {
+            id: "laptop",
+            name: "Work MacBook",
+            seen_at: "2026-11-13T11:05:00Z",
+          },
+        ],
+        drafts: [],
+        errors: sessions.map((s) => ({
+          source: s.resourceId,
+          error: "Session conflict: choose Keep, Override, or Create copy",
+        })),
+        bindings: [],
+        outbox: [],
+        activity: [],
+        reviewRequests: [],
+      });
+    }
+    if (options.memoryUploadReview) {
+      const memory = resource("memory", "Release notes", "memory");
+      Object.assign(fixture.state, {
+        resources: [memory],
+        errors: [],
+        conflicts: [],
+        drafts: [],
+        bindings: [],
+        activity: [],
+        reviewRequests: [],
+        outbox: [
+          {
+            id: "memory-upload",
+            project: "one",
+            resourceId: memory.resourceId,
+            title: memory.title,
+            kind: memory.kind,
+            reviewable: options.memoryUploadReview === "held",
+            error:
+              options.memoryUploadReview === "held"
+                ? "409: This memory exceeds the service's consolidation limit. Review the queued snapshot."
+                : "503: Memory consolidation pending: jev_context_limit",
+          },
+        ],
+      });
+    }
     if (options.planUploadReview) fixture.state.outbox[0].reviewable = true;
     if (options.planUnavailable === "deleted") plan.deleted = true;
     if (options.planUnavailable === "missing")
@@ -269,10 +344,39 @@ export async function syncAttentionFixture(
         transformCallback: () => 1,
         unregisterCallback: () => {},
         invoke: async (name: string, args?: Record<string, unknown>) => {
-          if (name === "snapshot") return fixture.state;
+          if (name === "snapshot")
+            return options.sessionRecovery
+              ? structuredClone(fixture.state)
+              : fixture.state;
           if (name === "sync_progress") return { user: "user", progress: null };
           fixture.calls.push({ name, args });
           if (fixture.fail?.[name]) throw new Error(fixture.fail[name]);
+          if (name === "resolve_session_recovery") {
+            const current = fixture.state.resources.find(
+              (r) => r.resourceId === args?.id,
+            );
+            if (
+              !current ||
+              current.revision !== args?.expectedRevision ||
+              fixture.failRecoveryId === args?.id
+            )
+              throw new Error(
+                "The session changed. Review it again before choosing.",
+              );
+            fixture.state.outbox.push({
+              id: "queued-" + current.resourceId,
+              sessionResolution: {
+                conflictId: String(args?.conflictId),
+                revision: current.revision,
+              },
+              project: current.projectId,
+              resourceId: current.resourceId,
+              error: null,
+            });
+            return;
+          }
+          if (name === "session_messages" && options.sessionRecovery)
+            return { messages: [], total: 0, offset: 0 };
           if (name.startsWith("plugin:")) return null;
           if (name === "resource_command") {
             if (args?.action === "preview-upload") {
@@ -285,6 +389,24 @@ export async function syncAttentionFixture(
                   "Cloud unavailable; the queued snapshot was kept",
                 );
               fixture.uploadPreviewCount++;
+              if (options.memoryUploadReview)
+                return {
+                  previewToken: `review-${fixture.uploadPreviewCount}`,
+                  title: "Release notes",
+                  kind: "memory",
+                  files: {
+                    "memory.md":
+                      "Document the release decision and the rollback steps in the handoff.",
+                  },
+                  afterManifest: [
+                    {
+                      path: "memory.md",
+                      hash: "memory-snapshot",
+                      binary: false,
+                    },
+                  ],
+                  note: "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review.",
+                };
               return {
                 previewToken: `review-${fixture.uploadPreviewCount}`,
                 title: plan.title,
@@ -306,6 +428,15 @@ export async function syncAttentionFixture(
                 ],
                 note: "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.",
               };
+            }
+            if (
+              args?.action === "keep-upload-local" &&
+              options.memoryUploadReview
+            ) {
+              fixture.state.outbox = fixture.state.outbox.filter(
+                (row) => row.id !== "memory-upload",
+              );
+              return { status: "local" };
             }
             if (args?.action === "retry-upload") {
               if (fixture.uploadReviewFailure)
