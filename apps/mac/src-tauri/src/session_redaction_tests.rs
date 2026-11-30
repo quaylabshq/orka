@@ -38,6 +38,12 @@ fn titles_are_redacted_after_composer_escapes_are_decoded() {
         (format!("use {project_key} for the API"), None),
         // The token crosses the clip; redacting after clipping would leave its start.
         (url, None),
+        // An assignment is only recognized at the start of a line.
+        (
+            "[$deploy](/Users/test/.codex/skills/deploy/SKILL.md)&#x20;\n\nAPI_KEY=hunter2-plain-secret"
+                .into(),
+            Some("$deploy API_KEY=[REDACTED]"),
+        ),
     ] {
         let records = [
             json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4(),"cwd":f.root,"cli_version":"0.159.2"}}),

@@ -115,7 +115,8 @@ pub fn request_text(text: &str) -> Option<String> {
     title_line(&request_line(text)?)
 }
 
-/// The first request as one plain-text line, before clipping.
+/// The first request as plain text, before clipping. A skill mention keeps the
+/// request after it on its own line, so line-based redaction still applies.
 pub fn request_line(text: &str) -> Option<String> {
     let clean = clean_request(text)?;
     let mut lines = clean
@@ -130,7 +131,7 @@ pub fn request_line(text: &str) -> Option<String> {
     // A leading skill mention names the workflow; the request follows it.
     while title.split_whitespace().all(|word| word.starts_with('$')) {
         let Some(next) = lines.next() else { break };
-        title = format!("{title} {next}");
+        title = format!("{title}\n{next}");
     }
     Some(title)
 }
