@@ -9,6 +9,8 @@ declare global {
       failUploadPreview?: boolean;
       uploadReviewFailure?: string;
       uploadPreviewCount: number;
+      /** Commands that reject with this message. */
+      fail?: Record<string, string>;
     };
   }
 }
@@ -270,6 +272,7 @@ export async function syncAttentionFixture(
           if (name === "snapshot") return fixture.state;
           if (name === "sync_progress") return { user: "user", progress: null };
           fixture.calls.push({ name, args });
+          if (fixture.fail?.[name]) throw new Error(fixture.fail[name]);
           if (name.startsWith("plugin:")) return null;
           if (name === "resource_command") {
             if (args?.action === "preview-upload") {

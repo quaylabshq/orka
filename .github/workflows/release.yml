@@ -125,7 +125,18 @@ jobs:
         if: inputs.signing == 'development'
         env:
           APPLE_SIGNING_IDENTITY: "-"
-        run: npm run mac -- --ci --target "$BUILD_TARGET"
+        run: |
+          # Release tags predating the installer builder use their original Tauri packaging.
+          if [[ "$BUILD_SOURCE" != main && ! -e scripts/make-installer.sh ]]; then
+            exec npm run mac -- --ci --target "$BUILD_TARGET"
+          fi
+          npm run mac -- --ci --target "$BUILD_TARGET" --bundles app
+          app="$BUNDLE_DIR/macos/Orka.app"
+          version=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")
+          arch=${BUILD_TARGET%%-*}
+          if [[ "$arch" == x86_64 ]]; then arch=x64; fi
+          mkdir -p "$BUNDLE_DIR/dmg"
+          scripts/make-installer.sh "$app" "$BUNDLE_DIR/dmg/Orka_${version}_${arch}.dmg"
       - name: Build app for recovery packaging
         id: recovery_app
         if: inputs.signing == 'notarized'

@@ -1,0 +1,481 @@
+/* The header sync chip and its panel: a title bar, the Now block, a tab
+   switcher and one list. Spacing follows the Figma benchmark (3440:3894). */
+.sync-status {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.sync-status-indicator {
+  display: inline-flex;
+  flex: 0 0 12px;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  color: var(--text-primary);
+}
+
+.sync-status-indicator .ui-icon {
+  --icon-container: 12px;
+}
+
+.sync-status-indicator[data-tone="muted"] {
+  color: var(--text-tertiary);
+}
+
+.sync-status-indicator[data-tone="amber"] {
+  color: var(--amber-text);
+}
+
+.sync-status-indicator[data-tone="green"] {
+  color: var(--green-text);
+}
+
+.sync-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: currentColor;
+}
+
+/* The badge counts what needs you; it stays inside the 32px chip. */
+.sync-status-count {
+  display: inline-flex;
+  min-width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 6px;
+  border-radius: var(--radius-full);
+  background: var(--text-primary);
+  color: var(--surface-secondary);
+  font-size: var(--label-caption-font-size);
+  font-weight: var(--label-caption-font-weight);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sync-menu {
+  z-index: 40;
+  display: flex;
+  width: 400px;
+  max-width: calc(100vw - 24px);
+  max-height: min(640px, var(--radix-popover-content-available-height));
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 8px;
+  border-radius: var(--radius-overlay);
+  background: var(--surface-tertiary);
+  box-shadow: var(--shadow-modal);
+  transform-origin: var(--radix-popover-content-transform-origin);
+}
+
+.sync-menu-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px 8px 16px;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.sync-menu-heading h2 {
+  flex: 1;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--label-item-font-size);
+  font-weight: var(--label-item-font-weight);
+  line-height: var(--label-item-line-height);
+  letter-spacing: var(--label-item-letter-spacing);
+}
+
+.sync-now {
+  display: flex;
+  flex-shrink: 0;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 8px 0;
+  padding: 12px;
+  border-radius: var(--radius-surface);
+  background: var(--state-hover);
+}
+
+/* Alone in the panel, the block keeps the same 12px below as above. */
+.sync-now:last-child {
+  margin-bottom: 4px;
+}
+
+.sync-now-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sync-now-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sync-now-copy strong {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  font-size: var(--label-sm-font-size);
+  font-weight: var(--label-sm-font-weight);
+  line-height: var(--label-sm-line-height);
+  letter-spacing: var(--label-sm-letter-spacing);
+}
+
+.sync-now-copy strong > span:last-child,
+.sync-now-copy p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-now-copy p {
+  margin: 0;
+  padding-left: 24px;
+  color: var(--text-secondary);
+  font-size: var(--body-caption-font-size);
+  line-height: var(--body-caption-line-height);
+}
+
+.sync-now-copy .sync-account-error,
+.sync-needs-copy .sync-recovery-error {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.sync-now-copy .sync-account-error {
+  max-height: min(8rem, 24vh);
+  overflow-y: auto;
+}
+
+.sync-now-icon {
+  display: inline-flex;
+  flex: 0 0 16px;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.sync-now-icon .ui-icon {
+  --icon-container: 16px;
+  --icon-size: 16px;
+}
+
+.sync-now-icon[data-tone="amber"] {
+  color: var(--amber-text);
+}
+
+/* Secondary actions on this surface carry an 8% white fill, between the
+   hover and pressed overlays, so they read on the raised panel. The extra
+   class outranks the shared button fills, which load after this file. */
+.sync-menu .ui-button.sync-now-action,
+.sync-menu .ui-button.sync-row-action {
+  background: color-mix(in srgb, var(--state-hover), var(--state-pressed));
+}
+
+.sync-menu .sync-row-action:focus-visible,
+.sync-account-error:focus-visible,
+.sync-tab:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.sync-now-track {
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--border-default);
+}
+
+.sync-now-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    var(--brand-copper-deep) 0%,
+    var(--brand-copper) 75%,
+    var(--brand-copper-light) 100%
+  );
+  transition: width 160ms var(--motion-control-ease);
+}
+
+/* Unknown totals spin a ring of the same copper stops on the track color. */
+.sync-ring {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: conic-gradient(
+    var(--border-default) 0 25%,
+    var(--brand-copper-deep) 25%,
+    var(--brand-copper) 81.25%,
+    var(--brand-copper-light) 100%
+  );
+  mask: radial-gradient(
+    farthest-side,
+    transparent calc(100% - 2px),
+    black calc(100% - 2px)
+  );
+  animation: sync-activity-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-ring {
+    animation: none;
+  }
+  .sync-now-track > span {
+    transition: none;
+  }
+}
+
+.sync-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 20px;
+  margin: 8px 16px 0;
+  border-bottom: 1px solid var(--border-default);
+}
+
+.sync-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -1px;
+  padding: 8px 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: var(--label-caption-font-size);
+  font-weight: var(--label-caption-font-weight);
+  line-height: var(--label-caption-line-height);
+  cursor: pointer;
+}
+
+.sync-tab:hover {
+  color: var(--text-secondary);
+}
+
+.sync-tab[aria-selected="true"] {
+  border-bottom-color: var(--text-primary);
+  color: var(--text-primary);
+}
+
+.sync-tab-count {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--border-default);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The list scrolls under a soft fade, 60% at the edge so a half-hidden
+   button never reads as disabled, while everything above it stays put. */
+.sync-list {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  outline: none;
+}
+
+.sync-list:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+}
+
+.sync-list[data-fade] {
+  mask-image: linear-gradient(
+    to bottom,
+    black calc(100% - 40px),
+    rgb(0 0 0 / 40%)
+  );
+}
+
+.sync-needs-group:first-child {
+  padding-top: 4px;
+}
+
+.sync-needs-project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 16px 4px;
+  color: var(--text-tertiary);
+  font-size: var(--body-caption-font-size);
+  line-height: var(--body-caption-line-height);
+}
+
+.sync-needs-project .ui-icon {
+  --icon-container: 12px;
+}
+
+.sync-needs-project > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-needs {
+  margin: 0;
+  padding: 0 8px;
+  list-style: none;
+}
+
+.sync-needs-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px;
+  border-radius: var(--radius-control);
+}
+
+.sync-needs-row:hover {
+  background: var(--state-pressed);
+}
+
+.sync-needs-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sync-needs-copy > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-needs-copy strong {
+  color: var(--text-primary);
+  font-size: var(--body-sm-font-size);
+  font-weight: var(--body-sm-font-weight);
+  line-height: var(--body-sm-line-height);
+  letter-spacing: var(--body-sm-letter-spacing);
+}
+
+.sync-needs-copy span {
+  color: var(--text-secondary);
+  font-size: var(--body-caption-font-size);
+  line-height: var(--body-caption-line-height);
+}
+
+.sync-next {
+  margin: 12px 8px 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-surface);
+  list-style: none;
+}
+
+.sync-next-row {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px 12px;
+}
+
+.sync-next-row + .sync-next-row {
+  border-top: 1px solid var(--border-default);
+}
+
+.sync-next-row:hover,
+.sync-next-row:focus-within {
+  background: var(--state-pressed);
+}
+
+.sync-next-row > .ui-icon {
+  --icon-container: 16px;
+  --icon-size: 16px;
+}
+
+.sync-next-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--body-sm-font-size);
+  line-height: var(--body-sm-line-height);
+  letter-spacing: var(--body-sm-letter-spacing);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sync-pill {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--border-default);
+  color: var(--text-secondary);
+  font-size: var(--label-caption-font-size);
+  font-weight: var(--label-caption-font-weight);
+  line-height: var(--label-caption-line-height);
+  white-space: nowrap;
+}
+
+.sync-pill[data-tone="amber"] {
+  background: var(--amber-surface);
+  color: var(--amber-text);
+}
+
+.sync-pill[data-tone="blue"] {
+  background: var(--blue-surface);
+  color: var(--blue-text);
+}
+
+/* Cancel takes no room until its row is hovered or holds focus. */
+.sync-next-cancel.ui-button {
+  --control-height: 24px;
+  width: 0;
+  flex: 0 0 0;
+  margin-left: -8px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.sync-next-row:is(:hover, :focus-within) .sync-next-cancel.ui-button {
+  width: 24px;
+  flex-basis: 24px;
+  margin-left: 0;
+  opacity: 1;
+}
+
+.sync-empty {
+  display: flex;
+  height: 104px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--body-caption-font-size);
+  line-height: var(--body-caption-line-height);
+}
+
+.sync-empty .ui-icon {
+  --icon-container: 20px;
+  --icon-size: 20px;
+  color: var(--text-tertiary);
+}

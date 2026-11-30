@@ -686,7 +686,7 @@ export function useOnboarding(
         if (location.ok) await checkpoint({ step: "profile" });
         else
           throw new Error(
-            "Open the copy of Orka in Applications, then check again.",
+            "Open the copy of Orka you installed, then check again.",
           );
       }),
   };

@@ -106,6 +106,8 @@ export interface SyncProgress {
   detail?: string | null;
   completed?: number;
   total?: number | null;
+  /** Set by transfers, so the icon never depends on the label's wording. */
+  direction?: "upload" | "download";
 }
 /** One queued project from `sync_queue_state`; the workspace `*` row is not sent. */
 export interface SyncQueueEntry {
@@ -159,9 +161,17 @@ export interface Snapshot {
     title?: string | null;
     kind?: Resource["kind"] | null;
     reviewable?: boolean;
+    /** Native identified a temporary upload failure eligible for automatic retry. */
+    transientFailure?: boolean;
   }[];
   errors: { source: string; error: string }[];
-  sync: { online: boolean; lastSync?: string; error?: string } | null;
+  sync: {
+    online: boolean;
+    lastSync?: string;
+    error?: string;
+    /** Why the last run failed: no connection, a lost sign-in, or the service. */
+    reason?: "offline" | "signedOut" | "service";
+  } | null;
   syncProgress?: SyncProgress | null;
   daemon: { running: boolean; heartbeat?: string; error?: string } | null;
   devices:

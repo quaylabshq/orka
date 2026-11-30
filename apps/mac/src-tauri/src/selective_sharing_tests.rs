@@ -935,6 +935,38 @@ fn enqueue_reviewed(f: &Fixture, request: &Value) -> Value {
     db::rows(&f.db, "SELECT json_object('id',id,'project',project,'path',path,'value',json(value)) FROM outbox WHERE id=?", &[&receipt["requestId"].as_str()]).unwrap().remove(0)
 }
 
+#[test]
+fn snapshot_identifies_a_backed_off_one_off_share_only_with_its_original_consent() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    f.db = db::open().unwrap();
+    let request = preview_memory(&f, "Reviewed memory", input(&f));
+    let queued = enqueue_reviewed(&f, &request);
+    f.db.execute(
+        "UPDATE outbox SET error='429: Rate limited' WHERE id=?",
+        [queued["id"].as_str()],
+    )
+    .unwrap();
+    let transient =
+        || crate::commands::snapshot().unwrap()["outbox"][0]["transientFailure"].clone();
+    assert_eq!(transient(), false);
+    f.db.execute(
+        "UPDATE sync_queue SET attempts=1,not_before=? WHERE project=?",
+        rusqlite::params![
+            crate::sync_queue::SyncQueue::now() + 60_000,
+            f.project["id"].as_str()
+        ],
+    )
+    .unwrap();
+    assert_eq!(transient(), true);
+    f.db.execute(
+        "UPDATE outbox SET value=json_set(value,'$.resource.title','changed') WHERE id=?",
+        [queued["id"].as_str()],
+    )
+    .unwrap();
+    assert_eq!(transient(), false);
+}
+
 #[tokio::test]
 async fn sharing_unchanged_bytes_after_a_synced_rejection_returns_the_closed_review() {
     let mut f = Fixture::new();

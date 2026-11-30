@@ -61,13 +61,19 @@ export function AuthRecovery({
           </h1>
           <p>
             {location
-              ? "Drag Orka into Applications in Finder, then open that copy."
+              ? "Quit Orka before replacing an existing copy. Drag Orka into Applications in Finder, then open the installed copy."
               : serverError
                 ? "Check the server address and connection. Connect to your team’s VPN if required."
                 : locked
                   ? "To save your sign-in, unlock your login keychain in the macOS prompt."
                   : "Allow Orka’s Keychain request to save your sign-in, then try again."}
           </p>
+          {location && (
+            <p>
+              If you can’t copy there, use the Applications folder in your home
+              folder (~/Applications).
+            </p>
+          )}
         </div>
         {serverError && server && (
           <p className="onboarding-auth-recovery__server">{server}</p>

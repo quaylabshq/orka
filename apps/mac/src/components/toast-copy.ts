@@ -28,11 +28,7 @@ export function noticeToast(message: string): ToastInput {
     [/^Reviewed draft ready/i, "Reviewed draft ready", "info"],
     [/^Review and publish this new/i, "Replacement draft ready", "info"],
     [/^Publishing access requested/i, "Publishing access requested", "queued"],
-    [
-      /queued$|^Sync requested|^Upload retry requested/i,
-      message.replace(/[.]$/, ""),
-      "queued",
-    ],
+    [/queued$/i, message.replace(/[.]$/, ""), "queued"],
   ];
   const match = known.find(([pattern]) => pattern.test(message));
   return {

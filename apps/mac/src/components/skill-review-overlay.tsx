@@ -1,5 +1,11 @@
 import { productAction, useProductView } from "./desktop-usage.js";
-import { EyeIcon, MessageSquareIcon, PencilIcon, XIcon } from "lucide-react";
+import {
+  EyeIcon,
+  FolderIcon,
+  MessageSquareIcon,
+  PencilIcon,
+  XIcon,
+} from "lucide-react";
 import { type IconGlyph } from "./icons.js";
 import React, {
   useCallback,
@@ -25,6 +31,7 @@ import { Icon } from "./icon.js";
 import { IconButton } from "./icon-button.js";
 import { LoadingRegion } from "./loading-region.js";
 import { FileDiffCard } from "./file-diff.js";
+import { homeRelativePath, sourcePath } from "./project-sources.js";
 import { ReaderState } from "./skill-state.js";
 import {
   changedFiles,
@@ -51,7 +58,7 @@ interface Loaded {
   revision: number;
   token?: string;
   dirty: boolean;
-  otherCopies: number;
+  localCopies?: { paths: string[]; allPresent: boolean; differ: boolean };
   draft?: LocalDraft;
   /** What the preview was built from; a different snapshot makes it stale. */
   signature: string;
@@ -73,7 +80,6 @@ const sampleLoaded: Loaded = {
   ],
   revision: 1,
   dirty: false,
-  otherCopies: 0,
   signature: "",
 };
 
@@ -121,6 +127,7 @@ export function SkillReviewOverlay({
         ? "Review skill removal"
         : "Review local update";
   const binding = skillBinding(state, resource);
+  const folder = sourcePath(project, resource.sourceId);
   const outgoingDraft =
     mode === "outgoing" ? skillDraft(state, resource) : undefined;
   const signature = JSON.stringify([
@@ -175,7 +182,28 @@ export function SkillReviewOverlay({
                 manifest: preview.beforeManifest,
               },
             ];
+        const present = copies.filter((copy) =>
+          copy.manifest
+            ? copy.manifest.length > 0
+            : Object.keys(copy.files).length > 0,
+        );
+        const [first, ...others] = present;
+        const paths = preview.copies?.length
+          ? preview.copies.map((copy) => copy.path)
+          : (skillBinding(currentState, currentResource)?.paths ?? []);
         loaded = {
+          localCopies: {
+            paths,
+            allPresent:
+              Boolean(preview.copies?.length) &&
+              present.length === paths.length,
+            differ: others.some((copy) =>
+              changedFiles(first.files, copy.files, {
+                beforeManifest: first.manifest,
+                afterManifest: copy.manifest,
+              }).some((change) => !change.comparisonUnavailable),
+            ),
+          },
           changes: copies.flatMap((copy) =>
             changedFiles(copy.files, removal ? {} : preview.after, {
               beforeManifest: copy.manifest,
@@ -188,7 +216,6 @@ export function SkillReviewOverlay({
           revision: preview.revision,
           token: preview.token,
           dirty: preview.dirty,
-          otherCopies: Math.max((preview.copies?.length ?? 1) - 1, 0),
           signature: currentSignature,
         };
       } else {
@@ -198,7 +225,6 @@ export function SkillReviewOverlay({
             changes: [],
             revision: currentResource.revision,
             dirty: false,
-            otherCopies: 0,
             signature: currentSignature,
           };
         else {
@@ -230,7 +256,6 @@ export function SkillReviewOverlay({
             }),
             revision: currentResource.revision,
             dirty: false,
-            otherCopies: 0,
             draft: detail.draft ?? draft,
             signature: currentSignature,
           };
@@ -374,6 +399,11 @@ export function SkillReviewOverlay({
   }, [measure, phase]);
 
   const ready = phase.status === "ready" ? phase : null;
+  const copies = ready?.localCopies;
+  const copiesLabel = copies?.allPresent
+    ? "Affected copies"
+    : "Affected locations";
+  const otherCopies = copies?.allPresent ? copies.paths.length - 1 : 0;
   const draftActionable = Boolean(
     ready?.draft && actionableDraftStatuses.includes(ready.draft.status),
   );
@@ -539,6 +569,34 @@ export function SkillReviewOverlay({
       </header>
       <div className="review-scroll">
         <div className="review-body" ref={bodyRef} onScroll={measure}>
+          {copies && copies.paths.length > 0 && (
+            <section className="review-copies" aria-label={copiesLabel}>
+              <p className="review-note">
+                {copies.differ ? "Copies don’t match" : copiesLabel}
+                {" · "}
+                {copies.paths.length}{" "}
+                {copies.allPresent
+                  ? copies.paths.length === 1
+                    ? "copy"
+                    : "copies"
+                  : copies.paths.length === 1
+                    ? "location"
+                    : "locations"}
+              </p>
+              <ul>
+                {copies.paths.map((path) => (
+                  <li key={path}>
+                    <Icon icon={FolderIcon} size="sm" />
+                    <span title={path}>
+                      {folder && path.startsWith(`${folder}/`)
+                        ? path.slice(folder.length + 1)
+                        : homeRelativePath(path)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {phase.status === "error" ? (
             <ReaderState
               size="overlay"
@@ -596,14 +654,14 @@ export function SkillReviewOverlay({
                         Files changed since this preview.
                       </p>
                     )}
-                    {mode === "incoming" && loaded.otherCopies > 0 && (
+                    {otherCopies > 0 && (
                       <p className="review-note">
                         {removal
                           ? "Removing this skill also affects "
                           : "Installing the shared version also updates "}
-                        {loaded.otherCopies === 1
+                        {otherCopies === 1
                           ? "one other local copy"
-                          : `${loaded.otherCopies} other local copies`}
+                          : `${otherCopies} other local copies`}
                         {" on this Mac."}
                       </p>
                     )}
