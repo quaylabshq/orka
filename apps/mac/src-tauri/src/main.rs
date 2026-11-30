@@ -21,6 +21,7 @@ mod indexer;
 mod local_resources;
 mod main_window;
 mod memory_context;
+mod memory_upload;
 mod menu_bar;
 mod native;
 mod onboarding;
