@@ -441,3 +441,29 @@ test("keeps the first displayed snapshot when a growing conversation has newer l
   const turn = await screen.findByText("Newer page");
   expect(turn.closest("section")?.dataset.snapshot).toBe("first-page");
 });
+
+test("a removed later page invalidates the displayed conversation for sharing", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({
+      ...page("First displayed turn"),
+      total: 2,
+      sessionSnapshot: { snapshotHash: "first-page" },
+    })
+    .mockResolvedValueOnce({
+      messages: [],
+      offset: 1,
+      total: 0,
+      removed: true,
+    });
+  render(
+    <WorkspaceCacheProvider state={state}>
+      <Sessions contentKey="live" />
+    </WorkspaceCacheProvider>,
+  );
+  const turn = await screen.findByText("First displayed turn");
+  expect(turn.closest("section")?.dataset.snapshot).toBe("first-page");
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  await waitFor(() =>
+    expect(turn.closest("section")?.dataset.snapshot).toBeUndefined(),
+  );
+});

@@ -3,6 +3,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
   browserHandoffs?: "conflict" | "live";
+  holdIncomingConversation?: boolean;
   forks?: number;
   appIcons?: Record<string, string | null>;
   launchOptions?: "missing-default" | "slow" | "error";
@@ -410,14 +411,29 @@ async function detailFixture(page: Page, options: Options = {}) {
             throw new Error("Destination is not writable");
           if (name === "session_display_title")
             return titles[String(args?.id)] ?? null;
-          if (name === "session_messages")
+          if (name === "session_messages") {
+            if (options.holdIncomingConversation && args?.conflictId)
+              await new Promise<void>((resolve) => {
+                (
+                  window as unknown as { finishIncomingRead: () => void }
+                ).finishIncomingRead = resolve;
+              });
             return {
-              sessionSnapshot: { snapshotHash: "conversation-version" },
+              sessionSnapshot: args?.conflictId
+                ? {
+                    conflictId: args.conflictId,
+                    snapshotHash: "incoming-content",
+                  }
+                : { snapshotHash: "conversation-version" },
               messages: [
                 {
                   index: 0,
                   role: "user",
-                  text: options.sessionMessages?.[0] ?? "Session conversation",
+                  text:
+                    options.sessionMessages?.[0] ??
+                    (args?.conflictId
+                      ? "Incoming conversation"
+                      : "Session conversation"),
                 },
                 {
                   index: 1,
@@ -428,6 +444,7 @@ async function detailFixture(page: Page, options: Options = {}) {
               total: 2,
               offset: 0,
             };
+          }
           if (name === "open_transcript")
             return {
               readerId:
@@ -3434,7 +3451,10 @@ test("a late prompt cannot copy context after selecting another session", async 
 test("hands off the reviewed incoming version from the detail menu and session launcher", async ({
   page,
 }) => {
-  await detailFixture(page, { browserHandoffs: "conflict" });
+  await detailFixture(page, {
+    browserHandoffs: "conflict",
+    holdIncomingConversation: true,
+  });
   await openSession(page);
   await page.getByRole("button", { name: "View incoming version" }).click();
   await expect
@@ -3442,6 +3462,24 @@ test("hands off the reviewed incoming version from the detail menu and session l
     .toContainEqual(
       expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
     );
+  await page
+    .getByRole("button", { name: "Choose how to open session", exact: true })
+    .click();
+  await expect(
+    page.getByRole("menu", { name: "Open session", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Share handoff link…", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() =>
+    (
+      window as unknown as { finishIncomingRead: () => void }
+    ).finishIncomingRead(),
+  );
+  await expect(
+    page.getByText("Incoming conversation", { exact: true }),
+  ).toBeVisible();
   for (const trigger of [
     "More resource actions",
     "Choose how to open session",
@@ -3463,7 +3501,10 @@ test("hands off the reviewed incoming version from the detail menu and session l
   }
   const selection = expect.objectContaining({
     sessionId: "session-c",
-    sessionSnapshot: reviewedSession("conflict-1").sessionSnapshot,
+    sessionSnapshot: {
+      conflictId: "conflict-1",
+      snapshotHash: "incoming-content",
+    },
   });
   expect(await calls(page, "handoff_candidates")).toEqual([
     selection,
