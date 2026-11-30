@@ -1014,3 +1014,16 @@
     transform: translateX(60%);
   }
 }
+.onboarding-flow__activity {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  min-width: 72px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

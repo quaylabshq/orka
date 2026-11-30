@@ -92,6 +92,7 @@ async function fixture(
     legacyMatch?: boolean;
     pauseDiscovery?: boolean;
     reverseRank?: boolean;
+    repositories?: Record<string, string>;
     staleRows?: string[];
     unselectedStaleRows?: string[];
     unknownFolderPaths?: string[];
@@ -165,7 +166,10 @@ async function fixture(
       const projects = (options.sample ? names.slice(0, 3) : names).map(
         (name, index) => ({
           name,
-          lastActiveAt: names.length - index,
+          // The first name was used an hour ago, each next one a day earlier.
+          lastActiveAt: Date.now() - (1 + 24 * index) * 3_600_000,
+          sessions: Math.max(1, 48 - 5 * index),
+          repository: options.repositories?.[name],
           relevance: options.reverseRank ? index : names.length - index,
           worktreePaths: options.worktreePaths?.[name],
           linkedWorktreePaths: options.linkedWorktreePaths?.[name],
@@ -2330,16 +2334,38 @@ test("an acknowledged access issue stays on the restored selection step", async 
   await expect(page.getByRole("checkbox").nth(2)).toBeDisabled();
 });
 
-test("finding projects ranks them by relevance, not only by recency", async ({
+test("finding projects lists them newest first with their activity", async ({
   page,
-}) => {
-  await fixture(page, { step: "discover", reverseRank: true });
+}, info) => {
+  await fixture(page, {
+    step: "discover",
+    reverseRank: true,
+    repositories: { Orka: "quaylabshq/orka" },
+  });
   await page
     .getByRole("button", { name: "Find my projects", exact: true })
     .click();
-  await expect(
-    page.locator(".onboarding-flow__project-details strong").first(),
-  ).toHaveText("Aether");
+  const rows = page.locator(".onboarding-flow__project");
+  // Aether has the highest relevance but the oldest activity.
+  await expect(rows.locator("strong").first()).toHaveText("quaylabshq/orka");
+  await expect(rows.locator("strong").last()).toHaveText("Aether");
+  await expect(rows.first().locator("small")).toHaveText("~/Developer/orka");
+  await expect(rows.first().locator(".onboarding-flow__activity")).toHaveText(
+    "48 sessions1h ago",
+  );
+  await expect(rows.nth(1).locator(".onboarding-flow__activity")).toHaveText(
+    "43 sessions1d ago",
+  );
+  await expect(rows.first().locator("time")).toHaveAttribute(
+    "title",
+    /^Last active /,
+  );
+  await page
+    .getByRole("searchbox", { name: "Search projects" })
+    .fill("quaylabs");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("searchbox", { name: "Search projects" }).fill("");
+  await page.screenshot({ path: info.outputPath("recent-projects.png") });
 });
 
 test("ambiguous cloud matches require a project choice before sync", async ({

@@ -83,7 +83,8 @@ fn chat(path: &Path, home: &Path) -> bool {
         path != root && path.starts_with(root)
     })
 }
-/// Relevance blends recency, sessions, active days, and a working tree.
+/// Relevance blends recency, sessions, active days, and a working tree. It
+/// orders projects last active at the same time.
 fn relevance(candidate: &Candidate, kind: Kind, now: u64) -> f64 {
     let age = now.saturating_sub(candidate.last) as f64 / DAY as f64;
     let recency = (-age / 14.0).exp();
@@ -123,10 +124,12 @@ fn ranked(found: BTreeMap<PathBuf, Candidate>, home: &Path, now: u64) -> Vec<Ran
             }
         })
         .collect();
+    // Newest first, so the list matches what someone last worked on.
     rows.sort_by(|a, b| {
-        b.relevance
-            .total_cmp(&a.relevance)
-            .then(b.candidate.last.cmp(&a.candidate.last))
+        b.candidate
+            .last
+            .cmp(&a.candidate.last)
+            .then(b.relevance.total_cmp(&a.relevance))
             .then(a.path.cmp(&b.path))
     });
     rows
@@ -1107,6 +1110,9 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
                 "alreadyConnected":connected_folders.contains_key(&path),
                 "pendingChanges":connected_folders.get(&path).copied().unwrap_or(0)
             });
+            if let Some(repository) = repository_name(&path) {
+                project["repository"] = json!(repository);
+            }
             if !c.worktree_paths.is_empty() {
                 project["worktreePaths"] = json!(c.worktree_paths);
             }
@@ -1155,6 +1161,13 @@ pub fn normalize_remote(raw: &str) -> Option<String> {
         return None;
     }
     Some(format!("{host}/{path}"))
+}
+/// `owner/repo` from the checkout's origin remote, or its first other remote.
+fn repository_name(root: &Path) -> Option<String> {
+    let (origin, other) = remote_urls(root).ok()?;
+    let remote = normalize_remote(origin.last().or(other.first())?)?;
+    let (_, path) = remote.split_once('/')?;
+    Some(path.to_owned())
 }
 pub(crate) fn key_for_remote(url: &str) -> Option<String> {
     normalize_remote(url).map(|value| db::digest(format!("orka-remote-v1:{value}").as_bytes()))
@@ -1563,7 +1576,7 @@ mod tests {
         candidate
     }
     #[test]
-    fn relevance_ranks_active_repositories_above_quiet_folders_and_chats() {
+    fn projects_are_listed_newest_first_with_relevance_breaking_ties() {
         let temp = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(temp.path()).unwrap();
         let repository = home.join("Development/orka");
@@ -1607,12 +1620,31 @@ mod tests {
         let order: Vec<_> = rows.iter().map(|row| row.path.clone()).collect();
         assert_eq!(
             order,
-            vec![repository, quiet, notes, conversation],
-            "recent sessions on a checkout outrank a quiet checkout, a plain folder, and a chat"
+            vec![repository, notes, conversation, quiet],
+            "a quiet checkout follows anything used more recently; same-day rows keep relevance order"
         );
-        assert_eq!(rows.last().unwrap().kind, Kind::Chat);
-        assert!(rows.last().unwrap().relevance < 11.0);
+        assert_eq!(rows[2].kind, Kind::Chat);
+        assert!(rows[2].relevance < 11.0);
         assert!(rows[0].relevance > 70.0);
+    }
+    #[test]
+    fn repository_name_reads_the_origin_remote() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        assert_eq!(repository_name(root), None);
+        fs::write(
+            root.join(".git/config"),
+            "[remote \"upstream\"]\nurl = git@github.com:Other/Fork.git\n[remote \"origin\"]\nurl = https://github.com/QuayLabsHQ/Orka.git\n",
+        )
+        .unwrap();
+        assert_eq!(repository_name(root).as_deref(), Some("quaylabshq/orka"));
+        fs::write(
+            root.join(".git/config"),
+            "[remote \"upstream\"]\nurl = git@gitlab.com:team/app.git\n",
+        )
+        .unwrap();
+        assert_eq!(repository_name(root).as_deref(), Some("team/app"));
     }
     #[test]
     fn active_days_count_the_last_ninety_days() {
