@@ -73,11 +73,14 @@ export function SessionDetail({
     useState<SessionSnapshotDownload | null>(null);
   const [transcriptSnapshot, setTranscriptSnapshot] =
     useState<SessionSnapshotDownload | null>(null);
-  const handoffSelection = view.fullTranscript
+  const displayedSnapshot = view.fullTranscript
     ? transcriptSnapshot
-    : sessionSelection === undefined
-      ? conversationSnapshot
-      : sessionSelection;
+    : conversationSnapshot;
+  const handoffSelection =
+    sessionSelection !== null &&
+    (displayedSnapshot?.conflictId ?? "") === view.preview
+      ? displayedSnapshot
+      : null;
   const version = view.sessionVersion ?? resource;
   const notes = [
     resource.local && "This session is on this Mac and hasn’t been shared.",
