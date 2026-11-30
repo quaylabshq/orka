@@ -293,6 +293,7 @@ export function SyncMenu({
       const observer = new ResizeObserver(updateFade);
       observer.observe(element);
       return () => {
+        scrollOffsets.current[tab] = element.scrollTop;
         observer.disconnect();
         list.current = null;
       };
@@ -399,7 +400,19 @@ export function SyncMenu({
                   </span>
                   <span>{view.heading}</span>
                 </strong>
-                {view.detail && <p title={view.detail}>{view.detail}</p>}
+                {view.detail && (
+                  <p
+                    title={view.detail}
+                    className={
+                      panel.now.kind === "accountError"
+                        ? "sync-account-error"
+                        : undefined
+                    }
+                    tabIndex={panel.now.kind === "accountError" ? 0 : undefined}
+                  >
+                    {view.detail}
+                  </p>
+                )}
               </div>
               {view.action && (
                 <Button
@@ -470,10 +483,7 @@ export function SyncMenu({
                 aria-labelledby={`sync-tab-${tab}`}
                 tabIndex={0}
                 data-fade={fade || undefined}
-                onScroll={(event) => {
-                  scrollOffsets.current[tab] = event.currentTarget.scrollTop;
-                  updateFade();
-                }}
+                onScroll={updateFade}
               >
                 {tab === "needsYou" ? (
                   panel.needsYou.length ? (
@@ -498,7 +508,17 @@ export function SyncMenu({
                                 <strong title={row.heading}>
                                   {row.heading}
                                 </strong>
-                                <span title={row.reason}>{row.reason}</span>
+                                <span
+                                  title={row.reason}
+                                  className={
+                                    row.kind === "actionError" ||
+                                    row.kind === "refreshError"
+                                      ? "sync-recovery-error"
+                                      : undefined
+                                  }
+                                >
+                                  {row.reason}
+                                </span>
                               </div>
                               {row.action && (
                                 <Button
@@ -509,7 +529,8 @@ export function SyncMenu({
                                   aria-label={
                                     working(row.key)
                                       ? undefined
-                                      : `${row.label} ${row.heading}`
+                                      : (row.accessibleLabel ??
+                                        `${row.label} ${row.heading}`)
                                   }
                                   disabled={busy}
                                   onClick={() => run(row.key, row.action!)}

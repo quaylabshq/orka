@@ -134,14 +134,7 @@ pub fn snapshot() -> Result<Value> {
         }
     }
     crate::session_forks::annotate(&db, &mut resources)?;
-    let outbox: Vec<Value> = db::rows(&db,&format!("SELECT json_object('id',o.id,'project',o.project,'error',o.error,'resourceId',coalesce(json_extract(o.value,'$.resource.resourceId'),json_extract(o.value,'$.resourceId')),'title',coalesce(json_extract(o.value,'$.resource.title'),json_extract(r.value,'$.title')),'kind',coalesce(json_extract(o.value,'$.resource.kind'),json_extract(r.value,'$.kind')),'reviewPath',o.path,'reviewResource',json_extract(o.value,'$.resource')) FROM outbox o LEFT JOIN resources r ON r.project=o.project AND r.id=coalesce(json_extract(o.value,'$.resource.resourceId'),json_extract(o.value,'$.resourceId')) WHERE o.project IN ({visible})"),&[])?.into_iter().map(|mut row| {
-        row["reviewable"] = json!(crate::upload_review::reviewable(row["reviewPath"].as_str().unwrap_or(""), row["error"].as_str(), &row["reviewResource"]));
-        if let Some(fields) = row.as_object_mut() {
-            fields.remove("reviewPath");
-            fields.remove("reviewResource");
-        }
-        row
-    }).collect();
+    let outbox = snapshot_uploads(&db, &visible, &projects)?;
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
         "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
@@ -158,6 +151,103 @@ pub fn snapshot() -> Result<Value> {
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background
     }))
 }
+fn snapshot_uploads(
+    db: &rusqlite::Connection,
+    visible: &str,
+    projects: &[Value],
+) -> Result<Vec<Value>> {
+    let projects: std::collections::HashMap<_, _> = projects
+        .iter()
+        .filter_map(|project| Some((project["id"].as_str()?, project)))
+        .collect();
+    let source = crate::sources::OUTBOX_SOURCE;
+    let mut rows = db::rows(
+        db,
+        &format!(
+            "SELECT json_object('id',o.id,'project',o.project,'error',o.error,
+             'resourceId',coalesce(json_extract(o.value,'$.resource.resourceId'),json_extract(o.value,'$.resourceId')),
+             'title',coalesce(json_extract(o.value,'$.resource.title'),json_extract(r.value,'$.title')),
+             'kind',coalesce(json_extract(o.value,'$.resource.kind'),json_extract(r.value,'$.kind')),
+             'reviewPath',o.path,'reviewResource',json_object('kind',json_extract(o.value,'$.resource.kind'),
+                 'deleted',json(CASE WHEN json_type(o.value,'$.resource.deleted')='true' THEN 'true' ELSE 'false' END)),
+             'queueSource',CASE WHEN o.error IS NOT NULL THEN {source} END)
+             FROM outbox o LEFT JOIN resources r ON r.project=o.project
+             AND r.id=coalesce(json_extract(o.value,'$.resource.resourceId'),json_extract(o.value,'$.resourceId'))
+             WHERE o.project IN ({visible})"
+        ),
+        &[],
+    )?;
+    for row in &mut rows {
+        let path = row["reviewPath"].as_str().unwrap_or("");
+        let error = row["error"].as_str();
+        let resource = &row["reviewResource"];
+        let reviewable = crate::upload_review::reviewable(path, error, resource);
+        if let Some(error) = error {
+            let project = projects.get(row["project"].as_str().unwrap_or(""));
+            let transient = sync::transient_upload_error(error)
+                && project.is_some_and(|project| {
+                    upload_source_ready(project, &row["queueSource"])
+                        && if path == crate::selective_sharing::QUEUE_PATH {
+                            selected_share_retry(db, row, error)
+                        } else {
+                            projects::sharing_allowed(
+                                project,
+                                projects::queued_resource_kind(path, resource),
+                            )
+                        }
+                });
+            row["transientFailure"] = json!(transient);
+        }
+        row["reviewable"] = json!(reviewable);
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("reviewPath");
+            fields.remove("reviewResource");
+            fields.remove("queueSource");
+        }
+    }
+    Ok(rows)
+}
+
+// A selected share can retry even when automatic sharing is off. Check its
+// frozen manifest only while the project is backing off; the file contents
+// are stored separately and aren't needed for the authorization check.
+fn selected_share_retry(db: &rusqlite::Connection, row: &Value, error: &str) -> bool {
+    let selected = db::rows(db,
+        "SELECT json_object('id',o.id,'project',o.project,'path',o.path,'value',json(o.value))
+         FROM outbox o JOIN sync_queue q ON q.project=o.project
+         WHERE o.id=? AND o.error=? AND q.attempts>0 AND q.not_before>?
+         AND NOT EXISTS(SELECT 1 FROM meta WHERE key='syncClaim:'||o.project AND json_type(value)='text')",
+        &[&row["id"].as_str(), &error, &SyncQueue::now()]);
+    selected.is_ok_and(|rows| {
+        rows.first().is_some_and(|queued| {
+            crate::selective_sharing::authorized_origin(db, queued)
+                .is_ok_and(|origin| origin.is_some())
+        })
+    })
+}
+
+fn upload_source_ready(project: &Value, source_id: &Value) -> bool {
+    let ready = |source: &Value| {
+        source["removedAt"].is_null()
+            && source["syncStartsAt"].is_null()
+            && !matches!(
+                source["folderState"].as_str(),
+                Some("reconnect" | "repository-conflict")
+            )
+    };
+    match project["sources"].as_array() {
+        Some(sources) if source_id.is_string() => sources
+            .iter()
+            .find(|source| source["id"] == *source_id)
+            .is_some_and(ready),
+        Some(sources) => sources
+            .iter()
+            .filter(|source| source["removedAt"].is_null())
+            .all(ready),
+        None => ready(project),
+    }
+}
+
 #[tauri::command]
 pub fn sync_progress() -> Result<Value> {
     let db = db::open()?;
@@ -340,7 +430,36 @@ pub fn sync_now() -> Result<()> {
 pub fn rescan_project(project_id: String) -> Result<()> {
     let db = db::open()?;
     projects::active(&db, &project_id)?;
-    SyncQueue::request(&db, &project_id, Priority::User, "retry")
+    SyncQueue::request(&db, &project_id, Priority::User, "retry")?;
+    if db::daemon_running()? || sync::foreground_enabled(&db)? {
+        return Ok(());
+    }
+    if db::get(&db, "backgroundHandoff")? == true {
+        return Err("Scan retry queued. It will run when the sync service starts.".into());
+    }
+    // Wake only the registered agent. Reinstalling it here could override a
+    // concurrent change to the user's Login Items preference.
+    let started = start_registered_agent();
+    if started || db::daemon_running()? {
+        return Ok(());
+    }
+    Err("Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.".into())
+}
+
+fn start_registered_agent() -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ORKA_TEST_HOME").is_some() {
+        return false;
+    }
+    let target = format!(
+        "gui/{}/{}",
+        unsafe { libc::geteuid() },
+        crate::profiles::label()
+    );
+    Command::new("/bin/launchctl")
+        .args(["kickstart", &target])
+        .output()
+        .is_ok_and(|output| output.status.success())
 }
 #[tauri::command]
 pub fn cancel_sync(project_id: String) -> Result<()> {

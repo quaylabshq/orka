@@ -141,9 +141,13 @@ test("each sync tab remembers its own scroll position while the panel is open", 
   await expect(upNext).toBeFocused();
   await expect.poll(scrollTop).toBe(0);
   await expect(list.getByRole("listitem").first()).toBeInViewport({ ratio: 1 });
-  await list.evaluate((element) => element.scrollTo(0, 160));
-  await expect.poll(scrollTop).toBe(160);
-  await upNext.press("ArrowLeft");
+  // A quick tab switch can happen before the browser delivers its scroll event.
+  await upNext.evaluate((button) => {
+    document.getElementById("sync-tab-panel")!.scrollTo(0, 160);
+    button.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
+    );
+  });
   await expect.poll(scrollTop).toBe(400);
   await needsYou.press("ArrowRight");
   await expect.poll(scrollTop).toBe(160);
@@ -309,6 +313,36 @@ test("signing in preserves a Settings draft until the user chooses Save", async 
   await expect(settings).toHaveCount(0);
 });
 
+test("View details explains a failed Sign in and keeps cached project rows hidden", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      sync: {
+        online: false,
+        reason: "signedOut",
+        error: "401: Sign in required",
+      },
+    };
+    fixture.fail = { sign_out: "Keychain is locked" };
+  });
+  await expect(chip(page)).toHaveText("Signed out");
+  const dialog = await openPanel(page);
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText("Couldn’t start sign-in");
+  await page.getByRole("button", { name: "View details", exact: true }).click();
+  const issue = dialog.getByRole("listitem");
+  await expect(issue).toHaveCount(1);
+  await expect(issue).toContainText("Keychain is locked");
+  await issue.getByRole("button", { name: /Dismiss/ }).click();
+  await expect(dialog.getByRole("tablist")).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeEnabled();
+});
+
 test("a failed action raises an error toast and a row you can dismiss", async ({
   page,
 }) => {
@@ -437,7 +471,9 @@ test("account diagnostics live in Settings, not in the panel", async ({
     .click();
   const diagnostics = settings.locator(".settings-diagnostics");
   await expect(diagnostics).toContainText("Diagnostics");
-  await expect(diagnostics).toContainText("1 account issue from the last sync");
+  await expect(diagnostics).toContainText(
+    "1 session history issue from the last sync",
+  );
   const logs = diagnostics.getByRole("button", { name: "View logs" });
   await expect(logs).toHaveAttribute("aria-expanded", "false");
   await logs.click();
@@ -511,4 +547,37 @@ test("unindexed files offer their source path and Retry requests a full scan", a
       ),
     )
     .toEqual([{ name: "rescan_project", args: { projectId: "two" } }]);
+});
+
+test("View details brings a failed retry into view when the same error is below other reviews", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const cause = "Upload service unavailable";
+  await page.evaluate((cause) => {
+    const fixture = window.attentionFixture;
+    const { reviewRequests, outbox } = fixture.state;
+    fixture.state = {
+      ...fixture.state,
+      reviewRequests: Array.from({ length: 20 }, (_, i) => ({
+        ...reviewRequests![0],
+        id: `request-${i}`,
+        resourceId: `document-${i}`,
+        title: `Document ${i}`,
+      })),
+      outbox: [{ ...outbox[1], error: String(new Error(cause)) }],
+    };
+    fixture.fail = { retry_uploads: cause };
+  }, cause);
+  const dialog = await openPanel(page);
+  await dialog
+    .getByRole("button", { name: "Retry project uploads for Docs" })
+    .click();
+  await page.getByRole("button", { name: "View details", exact: true }).click();
+  const issue = dialog.getByRole("listitem").filter({
+    hasText: "Couldn’t retry uploads",
+  });
+  await expect(
+    issue.getByText(String(new Error(cause)), { exact: true }),
+  ).toBeInViewport({ ratio: 1 });
 });

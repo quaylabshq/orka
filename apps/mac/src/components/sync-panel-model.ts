@@ -138,7 +138,8 @@ const nowViews: {
     icon: "cloudOff",
     tone: "amber",
     heading: "Can’t connect",
-    detail: nextTry === null ? error : `Next try ${retryIn(nextTry, now)}`,
+    detail:
+      nextTry === null ? error : `${error} · Next try ${retryIn(nextTry, now)}`,
     action: { label: "Retry", run: { kind: "syncNow" } },
   }),
   offline: () => ({
@@ -341,7 +342,7 @@ const rowKinds: {
     }),
   },
   uploadFailed: {
-    label: "Retry",
+    label: "Retry project uploads",
     copy: ({ item, error }) => [item.title, `Upload failed · ${error}`],
     action: ({ projectId }) => ({ kind: "retryUploads", projectId }),
   },
@@ -422,6 +423,7 @@ export interface NeedsYouRow {
   heading: string;
   reason: string;
   label: string;
+  accessibleLabel?: string;
   action: SyncPanelAction | null;
 }
 
@@ -500,11 +502,13 @@ const stale =
 
 /** One row per attention item; the first kind that matches decides it. */
 function itemRow(
-  projectId: string,
+  project: Project,
   item: AttentionItem,
-  memberName: SyncPanelInput["memberName"],
-  user: string | null,
+  { memberName, state }: SyncPanelInput,
+  retrying: boolean,
+  missingFolders: NeedsYouRow[],
 ): NeedsYouRow | null {
+  const projectId = project.id;
   const key = `${projectId}:${item.key}`;
   const subject = { projectId, item };
   if (item.conflicts.length) return row(key, "conflict", subject);
@@ -529,7 +533,7 @@ function itemRow(
     return row(key, "request", {
       ...subject,
       reason:
-        request.author === user
+        request.author === state.user
           ? "Your request needs a decision"
           : `${memberName(request.author, projectId)} requested your review`,
     });
@@ -545,12 +549,48 @@ function itemRow(
               ? "Shared update ready"
               : "Local changes ready to share",
     });
-  const failed = item.uploads.find((upload) => upload.error);
-  if (failed?.error)
-    return isTerminalUploadError(failed.error)
-      ? row(key, "uploadRejected", { ...subject, error: failed.error })
-      : row(key, "uploadFailed", { ...subject, error: failed.error });
-  for (const issue of item.errors) {
+  // Older snapshots report only the HTTP status or workspace connectivity
+  // failure. Keep unknown or local failures visible until a person acts.
+  const scheduledRetry = (upload: Snapshot["outbox"][number]) =>
+    retrying &&
+    upload.error &&
+    (upload.transientFailure ??
+      (/^(408|429|5\d\d):/.test(upload.error) ||
+        (state.sync?.online === false &&
+          state.sync.reason === "offline" &&
+          state.sync.error === upload.error)));
+  const failed = item.uploads.find(
+    (upload) => upload.error && !scheduledRetry(upload),
+  );
+  if (failed?.error) {
+    if (isTerminalUploadError(failed.error))
+      return row(key, "uploadRejected", { ...subject, error: failed.error });
+    return {
+      ...row(key, "uploadFailed", { ...subject, error: failed.error }),
+      accessibleLabel: `Retry project uploads for ${projectLabel(project)}`,
+    };
+  }
+
+  // Fold only the covered diagnostic into its folder or queue row. Decisions
+  // above and independent errors on the same resource still need attention.
+  const issues = item.errors.filter((issue) => {
+    if (
+      retrying &&
+      item.uploads.some(
+        (upload) => upload.error === issue.error && scheduledRetry(upload),
+      )
+    )
+      return false;
+    if (!missingFolders.length || !isFolderError(issue.error)) return true;
+    const sourceId =
+      scanTarget(projectId, issue.source)?.sourceId ?? item.sourceId;
+    return !missingFolders.some(
+      ({ action }) =>
+        action?.kind === "reconnect" &&
+        (!sourceId || action.sourceId === sourceId),
+    );
+  });
+  for (const issue of issues) {
     const reason = localOnlyReason(issue.error);
     if (!reason) continue;
     if (item.resourceId) return row(key, reason, subject);
@@ -575,7 +615,7 @@ function itemRow(
       path: path?.startsWith("/") ? path : undefined,
     });
   }
-  const [issue] = item.errors;
+  const [issue] = issues;
   if (!issue) return null;
   if (item.resourceId)
     return row(key, "issue", { ...subject, error: issue.error });
@@ -793,55 +833,55 @@ export function resolveSyncPanel(
   input: SyncPanelInput,
   indexedAttention?: ReturnType<typeof workspaceAttention>,
 ): SyncPanel {
-  const { state, queue, now, memberName } = input;
+  const { state, queue, now } = input;
   const projects = new Map(state.projects.map((p) => [p.id, p]));
   const projectName = (id: string) => {
     const project = projects.get(id);
     return project ? projectLabel(project) : "Project";
   };
   const nowState = resolveNow(input, projectName);
-  if (nowState.kind === "signedOut")
-    return {
-      now: nowState,
-      needsYou: [],
-      needsYouCount: 0,
-      upNext: [],
-      tabs: [],
-      defaultTab: "needsYou",
-      chip: resolveChip(nowState, 0),
-    };
-
-  const attention = indexedAttention ?? workspaceAttention(state);
-  const messages = new Set(
-    attention.flatMap(({ items }) => items.flatMap((item) => item.messages)),
+  const signedOut = nowState.kind === "signedOut";
+  const hideQueue = signedOut || nowState.kind === "syncOff";
+  const attention = signedOut
+    ? []
+    : (indexedAttention ?? workspaceAttention(state));
+  const retrying = new Set(
+    queue
+      .filter(
+        (entry) =>
+          !hideQueue && entry.state === "waiting" && !entry.cancelRequested,
+      )
+      .map((entry) => entry.projectId),
   );
-  const workspace = [
-    ...setupRows(state),
-    ...(input.actionError &&
-    !messages.has(input.actionError.error) &&
-    input.actionError.error !== state.sync?.error
-      ? [row("action-error", "actionError", input.actionError)]
-      : []),
-    ...(input.refreshError
-      ? [row("refresh-error", "refreshError", { error: input.refreshError })]
-      : []),
-  ];
   const projectGroups = attention.flatMap(({ project, items }) => {
     const folders = folderRows(project);
     const rows = [
       ...folders,
-      ...items.flatMap((item) =>
-        folders.length &&
-        item.messages.length &&
-        item.messages.every(isFolderError)
-          ? []
-          : (itemRow(project.id, item, memberName, state.user) ?? []),
+      ...items.flatMap(
+        (item) =>
+          itemRow(project, item, input, retrying.has(project.id), folders) ??
+          [],
       ),
     ].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
     return rows.length
       ? [{ projectId: project.id, label: projectLabel(project), rows }]
       : [];
   });
+  const workspace: NeedsYouRow[] = [];
+  const actionError = input.actionError;
+  // View details opens at the start of the list. A matching resource error
+  // can be below the fold and does not identify the command that just failed.
+  if (
+    state.user &&
+    actionError &&
+    !(nowState.kind === "accountError" && nowState.error === actionError.error)
+  )
+    workspace.push(row("action-error", "actionError", actionError));
+  if (state.user && input.refreshError)
+    workspace.push(
+      row("refresh-error", "refreshError", { error: input.refreshError }),
+    );
+  if (!signedOut) workspace.push(...setupRows(state));
   const labelled = projectGroups.length > 1;
   const needsYou: NeedsYouGroup[] = [
     ...(workspace.length
@@ -859,51 +899,55 @@ export function resolveSyncPanel(
     nowState.kind === "stopping" ||
     nowState.kind === "transfer" ||
     nowState.kind === "checking";
-  const upNext: UpNextRow[] = [
-    ...queue
-      .filter((entry) => !(shown && entry.state === "running"))
-      .map((entry) => ({
-        key: `queue:${entry.projectId}`,
-        name: projectName(entry.projectId),
-        pill: entry.cancelRequested
-          ? "Stopping…"
-          : nowState.kind === "offline"
-            ? "Offline"
-            : queueStateLabel(entry, now),
-        tone:
-          entry.cancelRequested || nowState.kind === "offline"
-            ? ("neutral" as const)
-            : entry.state === "waiting"
-              ? ("amber" as const)
-              : entry.state === "scheduled"
-                ? ("blue" as const)
-                : ("neutral" as const),
-        title: queueScheduleTitle(entry),
-        cancel: entry.cancelRequested ? undefined : entry.projectId,
-      })),
-    ...attention.flatMap(({ project, waitingRequests }) =>
-      waitingRequests.map((request) => ({
-        key: `request:${project.id}:${request.id}`,
-        name: request.title,
-        pill: "Waiting on team",
-        tone: "neutral" as const,
-      })),
-    ),
-  ];
+  const upNext: UpNextRow[] = hideQueue
+    ? []
+    : [
+        ...queue
+          .filter((entry) => !(shown && entry.state === "running"))
+          .map((entry) => ({
+            key: `queue:${entry.projectId}`,
+            name: projectName(entry.projectId),
+            pill: entry.cancelRequested
+              ? "Stopping…"
+              : nowState.kind === "offline"
+                ? "Offline"
+                : queueStateLabel(entry, now),
+            tone:
+              entry.cancelRequested || nowState.kind === "offline"
+                ? ("neutral" as const)
+                : entry.state === "waiting"
+                  ? ("amber" as const)
+                  : entry.state === "scheduled"
+                    ? ("blue" as const)
+                    : ("neutral" as const),
+            title: queueScheduleTitle(entry),
+            cancel: entry.cancelRequested ? undefined : entry.projectId,
+          })),
+        ...attention.flatMap(({ project, waitingRequests }) =>
+          waitingRequests.map((request) => ({
+            key: `request:${project.id}:${request.id}`,
+            name:
+              project.id === input.projectId
+                ? request.title
+                : `${projectLabel(project)} · ${request.title}`,
+            pill: "Waiting on team",
+            tone: "neutral" as const,
+          })),
+        ),
+      ];
 
-  const tabs: SyncTab[] =
-    nowState.kind === "syncOff"
-      ? needsYouCount
-        ? ["needsYou"]
-        : []
-      : needsYouCount || upNext.length
-        ? ["needsYou", "upNext"]
-        : [];
+  const tabs: SyncTab[] = hideQueue
+    ? needsYouCount
+      ? ["needsYou"]
+      : []
+    : needsYouCount || upNext.length
+      ? ["needsYou", "upNext"]
+      : [];
   return {
     now: nowState,
     needsYou,
     needsYouCount,
-    upNext: nowState.kind === "syncOff" ? [] : upNext,
+    upNext,
     tabs,
     defaultTab:
       needsYouCount || !tabs.includes("upNext") ? "needsYou" : "upNext",

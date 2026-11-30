@@ -161,6 +161,8 @@ export interface Snapshot {
     title?: string | null;
     kind?: Resource["kind"] | null;
     reviewable?: boolean;
+    /** Native identified a temporary upload failure eligible for automatic retry. */
+    transientFailure?: boolean;
   }[];
   errors: { source: string; error: string }[];
   sync: {

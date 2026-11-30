@@ -377,12 +377,14 @@ test("offline keeps queued work in Up next with Offline pills", async ({
 test("a service failure reads Can’t connect and Retry asks for a sync", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
   await page.evaluate(() => {
     const fixture = window.syncProgressFixture;
     fixture.sync = {
       online: false,
       lastSync: "2026-11-13T08:00:00Z",
-      error: "503: Service unavailable",
+      error:
+        "Sync authentication: Cannot read Orka's Keychain session: access denied",
       reason: "service",
     };
     fixture.queue = [
@@ -399,6 +401,16 @@ test("a service failure reads Can’t connect and Retry asks for a sync", async 
   const dialog = await openSync(page);
   await expect(nowBlock(page)).toContainText("Can’t connect");
   await expect(nowBlock(page)).toContainText("Next try in 1 min");
+  const detail = nowBlock(page).getByText(
+    /Cannot read Orka's Keychain session/,
+  );
+  await expect(detail).toBeInViewport({ ratio: 1 });
+  expect(
+    await detail.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+    ),
+  ).toBe(true);
   await expect(
     dialog.locator(".sync-next-row").filter({ hasText: "Site" }),
   ).toContainText("Retry in 1 min");

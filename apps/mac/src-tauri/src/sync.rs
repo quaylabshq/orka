@@ -256,7 +256,7 @@ async fn fetched_blob<T>(
             response.status().as_u16()
         ));
     }
-    let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+    let bytes = response.bytes().await.map_err(|_| "Blob download failed")?;
     if bytes.len() as u64 != size || db::digest(&bytes) != hash {
         return Err("Downloaded blob failed verification".into());
     }
@@ -3158,11 +3158,7 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
 /// A failed run's status. `reason` tells the app whether the service was out
 /// of reach or needs a new sign-in, so the app never matches the wording.
 fn failed_status(previous: &Value, error: &str) -> Value {
-    let reason = if matches!(
-        error,
-        "Cloud unavailable; local work stays queued"
-            | "Sync authentication: Cannot reach the sign-in service"
-    ) {
+    let reason = if offline_error(error) {
         "offline"
     } else if SyncError(error).status() == Some(401)
         || matches!(
@@ -3417,14 +3413,41 @@ pub(crate) fn record_result(
     Ok(())
 }
 
+pub(crate) fn cloud_transport_error(error: &str) -> bool {
+    matches!(
+        error,
+        "Cloud unavailable; local work stays queued"
+            | "Blob upload failed; retry retained"
+            | "Blob download failed"
+    )
+}
+
+fn offline_error(error: &str) -> bool {
+    cloud_transport_error(error) || error == "Sync authentication: Cannot reach the sign-in service"
+}
+
+fn temporary_service_failure(error: &str) -> bool {
+    offline_error(error) || matches!(SyncError(error).status(), Some(408 | 429 | 500..=599))
+}
+
+pub(crate) fn transient_upload_error(error: &str) -> bool {
+    // These 503s retain the item but require an operator change or a smaller memory.
+    temporary_service_failure(error)
+        && !matches!(
+            error.strip_prefix(CONSOLIDATION_PENDING),
+            Some(
+                "jev_disabled"
+                    | "jev_missing_key"
+                    | "jev_context_limit"
+                    | "jev_http_401"
+                    | "jev_http_403"
+            )
+        )
+}
+
 pub(crate) fn service_error(error: &str) -> bool {
-    let code = error
-        .split_once(':')
-        .and_then(|(code, _)| code.parse::<u16>().ok());
-    matches!(code, Some(401 | 408 | 429 | 500..=599))
-        || error == "Cloud unavailable; local work stays queued"
-        || error == "Blob download failed"
-        || error == "Blob upload failed; retry retained"
+    temporary_service_failure(error)
+        || SyncError(error).status() == Some(401)
         || error == "Sign in required"
         || error == "Missing sign-in session"
         || error == "Session is invalid"
@@ -3445,6 +3468,8 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
 
 // Match only the packaged backend's resource-local MemoryUnavailable contract.
 // General 503s, blob failures, auth failures and transport errors remain fatal.
+const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
+
 fn consolidation_pending(queued: &Value, error: &str) -> bool {
     if !matches!(
         queued["path"].as_str(),
@@ -3457,7 +3482,7 @@ fn consolidation_pending(queued: &Value, error: &str) -> bool {
     {
         return false;
     }
-    let Some(reason) = error.strip_prefix("503: Memory consolidation pending: ") else {
+    let Some(reason) = error.strip_prefix(CONSOLIDATION_PENDING) else {
         return false;
     };
     matches!(
@@ -4352,6 +4377,23 @@ mod queue_tests {
         );
     }
 
+    #[test]
+    fn blob_failures_distinguish_transport_authentication_and_service_errors() {
+        for (error, expected) in [
+            ("Blob upload failed; retry retained", "offline"),
+            ("Blob download failed", "offline"),
+            ("401: Blob download rejected", "signedOut"),
+            ("503: Blob upload rejected", "service"),
+        ] {
+            assert_eq!(
+                failed_status(&Value::Null, error)["reason"],
+                expected,
+                "{error}"
+            );
+        }
+        assert!(!service_error("Downloaded blob failed verification"));
+    }
+
     #[tokio::test]
     async fn removing_an_inactive_project_does_not_record_a_cloud_sync() {
         let home = tempfile::tempdir().unwrap();
@@ -4776,7 +4818,11 @@ mod queue_tests {
         let manifest = json!({"hash":hash,"size":bytes.len()});
         let expected_path = format!("GET /v2/blobs/fixture-project/{hash} HTTP/1.1\r\n");
         let server = tokio::spawn(async move {
-            for body in [bytes.as_slice(), b"corrupt snapshot".as_slice()] {
+            for body in [
+                bytes.as_slice(),
+                b"corrupt snapshot".as_slice(),
+                b"short".as_slice(),
+            ] {
                 let (socket, _) = listener.accept().await.unwrap();
                 let mut socket = BufReader::new(socket);
                 let mut line = String::new();
@@ -4793,7 +4839,7 @@ mod queue_tests {
                     .write_all(
                         format!(
                             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
+                            bytes.len()
                         )
                         .as_bytes(),
                     )
@@ -4827,6 +4873,17 @@ mod queue_tests {
         .await
         .unwrap_err();
         assert_eq!(error, "Downloaded blob failed verification");
+        let interrupted = read_preview_blob::<()>(
+            &owner,
+            &origin,
+            "fixture-project",
+            &manifest,
+            &reader,
+            |_| panic!("incomplete bytes reached the preview"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(interrupted, "Blob download failed");
         assert!(reader(&hash).is_err());
         server.await.unwrap();
     }

@@ -207,7 +207,9 @@ test("Needs you opens first, rows act once, and arrow keys switch tabs", () => {
     "Upload failed · 503: Service unavailable",
   );
   fireEvent.click(
-    within(panel).getByRole("button", { name: "Retry Writing guide" }),
+    within(panel).getByRole("button", {
+      name: "Retry project uploads for Docs",
+    }),
   );
   expect(onAction).toHaveBeenCalledExactlyOnceWith({
     kind: "retryUploads",

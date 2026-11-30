@@ -947,12 +947,15 @@ function WorkspaceApp({
         );
       case "signIn":
         return leaveSettings(() => {
-          void act(async () => {
-            await invoke("sign_out");
-            setResource("");
-            setEnvSet("");
-            setTab("home");
-          });
+          void act(
+            async () => {
+              await invoke("sign_out");
+              setResource("");
+              setEnvSet("");
+              setTab("home");
+            },
+            { errorTitle: "Couldn’t start sign-in" },
+          );
         });
       case "copyPath":
         return act(() => navigator.clipboard.writeText(action.path), {

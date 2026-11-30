@@ -37,6 +37,7 @@ export interface AttentionItem {
   title: string;
   resourceId?: string;
   kind?: ProjectResource["kind"];
+  sourceId?: string;
   messages: string[];
   errors: Snapshot["errors"];
   paths: string[];
@@ -283,6 +284,7 @@ export function projectAttention(
       resourceId,
       title: resource?.title ?? title ?? "Sync issue",
       kind: resource?.kind,
+      sourceId: resource?.sourceId,
       messages: [],
       errors: [],
       paths: [],

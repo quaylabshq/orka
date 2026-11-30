@@ -104,9 +104,17 @@ const rows = (result: ReturnType<typeof panel>) =>
 
 describe("Now priority", () => {
   test("no account shows only Sign in, whatever else is happening", () => {
-    const result = panel({ user: null, ...conflicted }, [
-      entry("one", { state: "running" }),
-    ]);
+    const result = panel(
+      { user: null, ...conflicted },
+      [entry("one", { state: "running" })],
+      {
+        actionError: {
+          title: "Prior account action",
+          error: "Private details",
+        },
+        refreshError: "Prior account refresh",
+      },
+    );
     expect(result.now).toEqual({ kind: "signedOut" });
     expect(result.tabs).toEqual([]);
     expect(result.needsYou).toEqual([]);
@@ -124,6 +132,31 @@ describe("Now priority", () => {
     );
     expect(result.now.kind).toBe("signedOut");
     expect(result.chip.label).toBe("Signed out");
+  });
+
+  test("a cached account with expired credentials shows only recovery errors", () => {
+    const result = panel(
+      {
+        ...conflicted,
+        sync: { online: false, reason: "signedOut", error: "Expired session" },
+      },
+      [entry("one")],
+      {
+        actionError: {
+          title: "Couldn’t open sign-in",
+          error: "Keychain is locked",
+        },
+        refreshError: "Workspace read failed",
+      },
+    );
+    expect(result.now.kind).toBe("signedOut");
+    expect(result.tabs).toEqual(["needsYou"]);
+    expect(result.upNext).toEqual([]);
+    expect(result.chip.count).toBe(2);
+    expect(rows(result).map((row) => [row.reason, row.action])).toEqual([
+      ["Keychain is locked", { kind: "dismissError" }],
+      ["Workspace read failed", { kind: "refresh" }],
+    ]);
   });
 
   test("sync off keeps reviews reachable but hides the queue and the switcher", () => {
@@ -167,7 +200,7 @@ describe("Now priority", () => {
       icon: "cloudOff",
       tone: "amber",
       heading: "Can’t connect",
-      detail: "Next try in 1 min",
+      detail: "503: Service unavailable · Next try in 1 min",
       action: { label: "Retry", run: { kind: "syncNow" } },
     });
     expect(result.upNext.map((row) => [row.name, row.pill])).toEqual([
@@ -458,9 +491,14 @@ describe("Needs you", () => {
       ],
       [
         "Docs",
-        ["Writing guide / Upload failed · 503: Service unavailable / Retry"],
+        [
+          "Writing guide / Upload failed · 503: Service unavailable / Retry project uploads",
+        ],
       ],
     ]);
+    expect(both.needsYou[1].rows[0].accessibleLabel).toBe(
+      "Retry project uploads for Docs",
+    );
     expect(both.chip).toMatchObject({
       label: "Needs you",
       name: "Needs you, 2 items",
@@ -494,8 +532,8 @@ describe("Needs you", () => {
           source: "one:src:scan:skills/x",
           error: "Connected folder unavailable; deletions paused",
         },
+        { source: "notes", error: "Connected folder changed or unavailable" },
       ],
-      // An update with no message of its own is not a folder error.
       resources: [resource("notes", "one", "plan", "Release notes")],
       bindings: [
         {
@@ -519,6 +557,214 @@ describe("Needs you", () => {
         path: "/Users/me/code/docs",
       },
     });
+  });
+
+  test("a missing folder keeps the teammate decision and conflict on affected resources", () => {
+    const result = panel({
+      ...conflicted,
+      projects: [{ ...base.projects[0], folderState: "reconnect" }],
+      resources: [
+        ...conflicted.resources!,
+        resource("guide", "one", "skill", "Writing guide"),
+      ],
+      reviewRequests: [
+        {
+          id: "review",
+          resourceId: "guide",
+          projectId: "one",
+          title: "Writing guide",
+          author: "sam",
+          type: "change",
+          status: "pending",
+          canReview: true,
+          unread: true,
+          createdAt: minutes(-5),
+          baseRevision: 1,
+          policyRevision: 1,
+          previewHash: "hash",
+        },
+      ],
+      errors: ["guide", "session"].map((source) => ({
+        source,
+        error:
+          "Connected folder changed or unavailable; reconnect it in Settings",
+      })),
+    });
+    expect(rows(result).map((row) => row.kind)).toEqual([
+      "request",
+      "conflict",
+      "folder",
+    ]);
+  });
+
+  test("a missing source only absorbs its own errors and keeps an independent diagnostic on the same resource", () => {
+    const result = panel({
+      projects: [
+        {
+          ...base.projects[0],
+          sources: [
+            {
+              id: "missing",
+              name: "Missing",
+              path: "/missing",
+              folderState: "reconnect",
+            },
+            {
+              id: "other",
+              name: "Other",
+              path: "/other",
+              folderState: "connected",
+            },
+          ],
+        },
+      ],
+      resources: [
+        { ...resource("notes", "one", "plan", "Notes"), sourceId: "missing" },
+      ],
+      errors: [
+        {
+          source: "one:missing:scan:notes",
+          error: "Connected folder unavailable",
+        },
+        { source: "notes", error: "Local contents need repair" },
+        {
+          source: "one:other:scan:skills/x",
+          error: "Installation folder changed",
+        },
+      ],
+    });
+    expect(rows(result).map((row) => [row.kind, row.reason])).toEqual([
+      ["folder", "/missing can’t be found"],
+      ["issue", "Local contents need repair"],
+      ["projectIssue", "Installation folder changed"],
+    ]);
+  });
+
+  test("only a project's automatically retried uploads leave Needs you during backoff", () => {
+    const uploads = [
+      { id: "temporary", project: "one", error: "503: Busy" },
+      { id: "rate", project: "one", error: "429: Slow down" },
+      {
+        id: "network",
+        project: "one",
+        error: "Transport interruption",
+        transientFailure: true,
+      },
+      { id: "local", project: "one", error: "Local upload: missing files" },
+      {
+        id: "upgrade",
+        project: "one",
+        error: "Update the Orka service to share Pi sessions.",
+      },
+      { id: "credentials", project: "one", error: "401: Expired credentials" },
+      {
+        id: "manual",
+        project: "one",
+        error: "503: Busy",
+        transientFailure: false,
+      },
+      { id: "other", project: "two", error: "503: Busy" },
+      { id: "rejected", project: "one", error: "413: Too large" },
+    ].map((upload) => ({ ...upload, resourceId: upload.id, title: upload.id }));
+    const state = { outbox: uploads };
+    const result = panel(state, [
+      entry("one", { state: "waiting", notBefore: minutes(4) }),
+    ]);
+    expect(
+      rows(result)
+        .map((row) => row.heading)
+        .sort(),
+    ).toEqual([
+      "credentials",
+      "local",
+      "manual",
+      "other",
+      "rejected",
+      "upgrade",
+    ]);
+    expect(result.needsYouCount).toBe(6);
+    expect(rows(panel(state))).toHaveLength(uploads.length);
+    expect(
+      rows(
+        panel({ ...state, daemon: { running: false } }, [
+          entry("one", { state: "waiting" }),
+        ]),
+      ),
+    ).toHaveLength(uploads.length);
+  });
+
+  test("a legacy transport failure follows the matching offline status only", () => {
+    const state: Partial<Snapshot> = {
+      sync: {
+        online: false,
+        reason: "offline",
+        error: "Connection interrupted",
+      },
+      outbox: [
+        {
+          id: "network",
+          title: "Network",
+          project: "one",
+          error: "Connection interrupted",
+        },
+        {
+          id: "other",
+          title: "Other",
+          project: "one",
+          error: "Different local error",
+        },
+      ],
+    };
+    const queue = [entry("one", { state: "waiting", notBefore: minutes(4) })];
+    expect(rows(panel(state, queue)).map((row) => row.heading)).toEqual([
+      "Other",
+    ]);
+    expect(
+      rows(panel(state, [{ ...queue[0], cancelRequested: true }])),
+    ).toHaveLength(2);
+  });
+
+  test("an automatic upload retry keeps a manual rejection, review and independent error on the same resource", () => {
+    const ids = ["a", "b", "c"];
+    const result = panel(
+      {
+        resources: ids.map((id) => resource(id, "one", "plan", id)),
+        outbox: [
+          ...ids.map((id) => ({
+            id,
+            project: "one",
+            resourceId: id,
+            error: "503: Busy",
+          })),
+          {
+            id: "rejected",
+            project: "one",
+            resourceId: "a",
+            error: "403: Denied",
+          },
+          {
+            id: "held",
+            project: "one",
+            resourceId: "b",
+            kind: "plan",
+            reviewable: true,
+            error: "409: Changed",
+          },
+        ],
+        errors: [
+          { source: "c", error: "503: Busy" },
+          { source: "one:installation:c", error: "Couldn’t read local file" },
+        ],
+      },
+      [entry("one", { state: "waiting", notBefore: minutes(3) })],
+    );
+    expect(
+      rows(result).map((row) => [row.heading, row.kind, row.reason]),
+    ).toEqual([
+      ["b", "queuedUpload", "Upload held for review"],
+      ["a", "uploadRejected", "Rejected by server · 403: Denied"],
+      ["c", "issue", "Couldn’t read local file"],
+    ]);
   });
 
   test("each attention item gets exactly one kind, in the registry order", () => {
@@ -703,8 +949,8 @@ describe("Needs you", () => {
     expect(
       rows(paused).map((row) => [row.heading, row.reason, row.label]),
     ).toEqual([
-      ["Setup paused", "2 of 3 projects synced", "Resume"],
       ["Couldn’t save change", "No permission", "Dismiss"],
+      ["Setup paused", "2 of 3 projects synced", "Resume"],
     ]);
     expect(paused.needsYou[0].projectId).toBeNull();
     const saved = panel({
@@ -717,7 +963,30 @@ describe("Needs you", () => {
     expect(rows(running)).toEqual([]);
   });
 
-  test("a failed action already shown by the account or a row is not repeated", () => {
+  test("View details leads with the failed command even when a foreign upload has the same error", () => {
+    const error = "503: Service unavailable";
+    const result = panel(
+      {
+        ...conflicted,
+        outbox: [{ id: "q", project: "two", title: "Writing guide", error }],
+      },
+      [],
+      { actionError: { title: "Couldn’t retry uploads", error } },
+    );
+    expect(result.defaultTab).toBe("needsYou");
+    expect(result.needsYou.map((group) => group.projectId)).toEqual([
+      null,
+      "one",
+      "two",
+    ]);
+    expect(rows(result).map((row) => [row.kind, row.reason])).toEqual([
+      ["actionError", error],
+      ["conflict", "Edited here and in the team copy"],
+      ["uploadFailed", `Upload failed · ${error}`],
+    ]);
+  });
+
+  test("a failed action already shown in Now is not repeated", () => {
     const result = panel(
       { sync: { online: false, error: "503: down", reason: "service" } },
       [],
@@ -744,16 +1013,25 @@ describe("Up next", () => {
       policyRevision: 1,
       previewHash: "hash",
     };
-    const result = panel({ reviewRequests: [waiting] }, [
-      entry("one"),
-      entry("two", { state: "scheduled", notBefore: minutes(5) }),
-    ]);
+    const result = panel(
+      {
+        reviewRequests: [
+          waiting,
+          { ...waiting, id: "also-mine", projectId: "one" },
+        ],
+      },
+      [
+        entry("one"),
+        entry("two", { state: "scheduled", notBefore: minutes(5) }),
+      ],
+    );
     expect(
       result.upNext.map((row) => [row.name, row.pill, row.tone, row.cancel]),
     ).toEqual([
       ["Product", "Queued", "neutral", "one"],
       ["Docs", "Starts in 5 min", "blue", "two"],
       ["Team guide", "Waiting on team", "neutral", undefined],
+      ["Docs · Team guide", "Waiting on team", "neutral", undefined],
     ]);
     expect(result.defaultTab).toBe("upNext");
   });
