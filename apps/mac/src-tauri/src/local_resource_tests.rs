@@ -79,6 +79,54 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
 }
 
 #[tokio::test]
+async fn local_session_titles_follow_codex_thread_names_without_publishing() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let title = |f: &Fixture| {
+        local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"][0]["title"]
+            .clone()
+    };
+    assert_eq!(title(&f), "Private conversation");
+    let entry = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    let id = entry["resource"]["resourceId"].as_str().unwrap();
+    let thread = entry["nativeId"].as_str().unwrap();
+    let rollout = fs::read(entry["paths"][0].as_str().unwrap()).unwrap();
+    let index = native::codex_home().unwrap().join("session_index.jsonl");
+    // An earlier import can leave Orka's untitled placeholder as the Codex name.
+    let mut names = format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Imported session (copy)"})
+    );
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Private conversation");
+    names.push_str(&format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Review held uploads"})
+    ));
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Review held uploads");
+    // A rename only appends to the Codex index; the unchanged rollout stays cached.
+    names.push_str(&format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Restore held uploads"})
+    ));
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Restore held uploads");
+    assert_eq!(
+        commands::session_display_title(id.into()).await.unwrap(),
+        Some("Restore held uploads".into())
+    );
+    assert_eq!(
+        fs::read(entry["paths"][0].as_str().unwrap()).unwrap(),
+        rollout
+    );
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
+}
+
+#[tokio::test]
 async fn private_reader_and_exports_use_an_exact_frozen_share_when_unavailable() {
     let mut f = Fixture::new();
     prepare(&mut f);

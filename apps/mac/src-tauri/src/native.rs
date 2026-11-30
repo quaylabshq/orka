@@ -5,6 +5,7 @@ use crate::{
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -226,6 +227,48 @@ pub fn codex_home() -> Result<PathBuf> {
     Ok(std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or(db::home()?.join(".codex")))
+}
+
+/// Codex keeps thread names in its append-only session index, not the rollout,
+/// so the last entry for a thread is its current name.
+pub fn codex_thread_name(id: &str) -> Option<String> {
+    type Index = (PathBuf, std::time::SystemTime, u64, HashMap<String, String>);
+    static INDEX: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+    let path = codex_home().ok()?.join("session_index.jsonl");
+    let meta = fs::metadata(&path).ok()?;
+    let (modified, len) = (meta.modified().ok()?, meta.len());
+    let mut index = INDEX.lock().unwrap_or_else(|error| error.into_inner());
+    if !index
+        .as_ref()
+        .is_some_and(|(cached, at, size, _)| *cached == path && *at == modified && *size == len)
+    {
+        let names = String::from_utf8_lossy(&fs::read(&path).ok()?)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|entry| {
+                Some((
+                    entry["id"].as_str()?.to_owned(),
+                    entry["thread_name"].as_str()?.trim().to_owned(),
+                ))
+            })
+            .collect();
+        *index = Some((path, modified, len, names));
+    }
+    index
+        .as_ref()?
+        .3
+        .get(id)
+        .filter(|name| !name.is_empty())
+        .cloned()
+}
+
+/// A native session name prepared like any other uploaded session title.
+fn native_title(name: &str) -> Option<String> {
+    crate::session_presentation::name_title(&crate::session_redaction::SessionRedactor::text(name))
+}
+
+pub fn codex_thread_title(id: &str) -> Option<String> {
+    native_title(&codex_thread_name(id)?)
 }
 
 pub(crate) fn codex_memory_stores(home: &Path) -> [PathBuf; 2] {
@@ -500,10 +543,10 @@ pub fn validate_session_import(tool: &str, records: &[Value]) -> Result<()> {
     Ok(())
 }
 fn transcript_title(records: &[Value]) -> String {
-    records
-        .iter()
-        .find_map(title_from_record)
-        .unwrap_or_else(|| "Imported session".into())
+    crate::session_presentation::native_name(records)
+        .and_then(|name| native_title(&name))
+        .or_else(|| records.iter().find_map(title_from_record))
+        .unwrap_or_else(|| crate::session_presentation::UNTITLED.into())
 }
 fn title_from_record(record: &Value) -> Option<String> {
     let text = session_translation::user_text(record)?;

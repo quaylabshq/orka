@@ -6,6 +6,20 @@ static CONTEXT_BLOCKS: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?s)<(?:environment_context|INSTRUCTIONS|user_instructions|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|in-app-browser-context|external_codex_apps_open_page)(?:\s[^>]*)?>.*?</(?:environment_context|INSTRUCTIONS|user_instructions|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|in-app-browser-context|external_codex_apps_open_page)>").unwrap()
 });
 
+/// Links keep their visible text. Codex skill mentions link to the skill file,
+/// so the path must not use up the title.
+static MARKDOWN_LINK: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"!?\[([^\]\n]*)\]\([^)\n]*\)").unwrap());
+/// CommonMark backslash escapes of ASCII punctuation, such as `\#` or `\~`.
+static MARKDOWN_ESCAPE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\\([!-/:-@\[-`{-~])").unwrap());
+/// The Codex composer stores trailing spaces as `&#x20;` and characters beside
+/// emphasis delimiters as numeric character references.
+static CHARACTER_REFERENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"&(?:#[xX]([0-9a-fA-F]{1,6})|#([0-9]{1,7})|(amp|lt|gt|quot|apos|nbsp));")
+        .unwrap()
+});
+
 fn clean_request(text: &str) -> Option<String> {
     let text = text
         .split_once("## My request:")
@@ -24,21 +38,53 @@ fn clean_request(text: &str) -> Option<String> {
         || clean.starts_with("<external_codex_apps")
         || clean.starts_with("This session is being continued from a previous conversation")
         || clean.starts_with("You are continuing a task from a previous context window")
+        // Codex opens a side conversation with this notice before the user's first message.
+        || clean.starts_with("Side conversation boundary.")
     {
         return None;
     }
     Some(clean.to_owned())
 }
 
-pub fn request_text(text: &str) -> Option<String> {
-    let clean = clean_request(text)?;
-    let first_line = clean.lines().find(|line| !line.trim().is_empty())?.trim();
-    let title = first_line
-        .trim_start_matches('#')
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if title.is_empty() || title.starts_with('<') || title.starts_with("```") {
+/// One Markdown source line as the plain text a reader sees.
+fn plain_line(line: &str) -> String {
+    let line = line.trim().trim_start_matches('#').trim_start();
+    let line = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|bullet| line.strip_prefix(bullet))
+        .unwrap_or(line);
+    let line = MARKDOWN_LINK.replace_all(line, "$1").replace("**", "");
+    let line = MARKDOWN_ESCAPE.replace_all(&line, "$1");
+    let line = CHARACTER_REFERENCE.replace_all(&line, |reference: &regex::Captures| {
+        let decoded = if let Some(hex) = reference.get(1) {
+            u32::from_str_radix(hex.as_str(), 16)
+                .ok()
+                .and_then(char::from_u32)
+        } else if let Some(decimal) = reference.get(2) {
+            decimal.as_str().parse().ok().and_then(char::from_u32)
+        } else {
+            Some(match &reference[3] {
+                "amp" => '&',
+                "lt" => '<',
+                "gt" => '>',
+                "quot" => '"',
+                "apos" => '\'',
+                _ => ' ',
+            })
+        };
+        match decoded {
+            Some(character) if character.is_control() => " ".to_owned(),
+            Some(character) => character.to_string(),
+            None => reference[0].to_owned(),
+        }
+    });
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A single display line, clipped at a word boundary.
+fn title_line(text: &str) -> Option<String> {
+    let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
         return None;
     }
     if title.chars().count() <= 120 {
@@ -53,7 +99,64 @@ pub fn request_text(text: &str) -> Option<String> {
     ))
 }
 
+pub fn request_text(text: &str) -> Option<String> {
+    let clean = clean_request(text)?;
+    let mut lines = clean
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take_while(|line| {
+            !line.trim_start_matches('#').trim_start().starts_with('<') && !line.starts_with("```")
+        })
+        .map(plain_line);
+    let mut title = lines.next()?;
+    // A leading skill mention names the workflow; the request follows it.
+    while title.split_whitespace().all(|word| word.starts_with('$')) {
+        let Some(next) = lines.next() else { break };
+        title = format!("{title} {next}");
+    }
+    title_line(&title)
+}
+
+/// The name the native tool shows for this session: a Claude rename or generated
+/// title recorded in the transcript, otherwise the Codex thread name.
+pub fn native_name(records: &[Value]) -> Option<String> {
+    let (mut renamed, mut generated) = (None, None);
+    for record in records {
+        match record["type"].as_str() {
+            Some("custom-title") => renamed = record["customTitle"].as_str(),
+            Some("ai-title") => generated = record["aiTitle"].as_str(),
+            _ => (),
+        }
+    }
+    let named = |name: Option<&str>| {
+        name.map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    named(renamed).or_else(|| named(generated)).or_else(|| {
+        records
+            .first()
+            .filter(|record| record["type"] == "session_meta")
+            .and_then(|record| record["payload"]["id"].as_str())
+            .and_then(crate::native::codex_thread_name)
+    })
+}
+
+/// Orka's title for a session without a readable request.
+pub const UNTITLED: &str = "Imported session";
+
+/// Imported Codex threads carry the title Orka wrote when importing them, which may
+/// predate this cleanup, so a native name is read like a request. Forked imports can
+/// also carry a " (copy)" suffix.
+pub fn name_title(name: &str) -> Option<String> {
+    request_text(name).filter(|title| title.trim_end_matches(" (copy)") != UNTITLED)
+}
+
 pub fn title(records: &[Value]) -> Option<String> {
+    if let Some(name) = native_name(records).and_then(|name| name_title(&name)) {
+        return Some(name);
+    }
     if records
         .first()
         .is_some_and(|record| record["type"] == "session")
@@ -208,5 +311,71 @@ mod tests {
         );
         assert!(request_text(&"word ".repeat(60)).unwrap().chars().count() <= 121);
         assert_eq!(title(&[json!({"type": "session_meta"})]), None);
+    }
+    #[test]
+    fn codex_composer_markdown_reads_as_plain_text() {
+        assert_eq!(
+            request_text(
+                "create a local copy of the projects here:&#x20;\n\n- **Repository rules**"
+            ),
+            Some("create a local copy of the projects here:".into())
+        );
+        assert_eq!(
+            request_text("[$orka-pr-review-test](/Users/me/.codex/skills/orka-pr-review-test/SKILL.md)&#x20;\n\n- orka-api \\#54 server tests for held uploads"),
+            Some("$orka-pr-review-test orka-api #54 server tests for held uploads".into())
+        );
+        assert_eq!(
+            request_text("**Goal:&#x20;**&#x4C;et sessions sync&#xA0;live &amp; fast"),
+            Some("Goal: Let sessions sync live & fast".into())
+        );
+        assert_eq!(
+            request_text(r"install it in \~/Documents and keep C:\Users\me and &#xD800;"),
+            Some(r"install it in ~/Documents and keep C:\Users\me and &#xD800;".into())
+        );
+        let skill = format!(
+            "[$review]({}/SKILL.md) check the held uploads",
+            "/deep".repeat(40)
+        );
+        assert_eq!(
+            request_text(&skill),
+            Some("$review check the held uploads".into())
+        );
+    }
+    #[test]
+    fn titles_skip_side_conversation_notice_and_prefer_native_names() {
+        let mut records = vec![
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Side conversation boundary.\n\nEverything before this boundary is inherited history."}]}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"did you find the review skill?"}]}}),
+        ];
+        assert_eq!(
+            title(&records).as_deref(),
+            Some("did you find the review skill?")
+        );
+        records = vec![
+            json!({"type":"user","message":{"role":"user","content":"<command-message>investigate</command-message>\n<command-name>/investigate</command-name>\n<command-args>check titles</command-args>"}}),
+            json!({"type":"user","isMeta":true,"message":{"role":"user","content":"Skill instructions"}}),
+            json!({"type":"ai-title","aiTitle":"Broken session titles"}),
+        ];
+        assert_eq!(title(&records).as_deref(), Some("Broken session titles"));
+        records.push(json!({"type":"custom-title","customTitle":"First rename"}));
+        records.push(json!({"type":"ai-title","aiTitle":"Later generated title"}));
+        records.push(json!({"type":"custom-title","customTitle":"Session title fix"}));
+        assert_eq!(title(&records).as_deref(), Some("Session title fix"));
+    }
+    #[test]
+    fn names_written_back_on_import_are_cleaned_like_requests() {
+        assert_eq!(
+            name_title("So how are we gonna fix it&#x20;").as_deref(),
+            Some("So how are we gonna fix it")
+        );
+        assert_eq!(
+            name_title("# AGENTS.md instructions\n\n<INSTRUCTIONS>Team</INSTRUCTIONS>"),
+            None
+        );
+        assert_eq!(name_title("Imported session (copy)"), None);
+        assert_eq!(
+            name_title("Release notes (copy)").as_deref(),
+            Some("Release notes (copy)")
+        );
     }
 }

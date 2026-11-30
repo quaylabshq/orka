@@ -2550,6 +2550,11 @@ fn scan_source(
                                                         &mut seen,
                                                     )?;
                                                 }
+                                                // Codex renames a thread without changing its rollout.
+                                                let title = (tool == "codex")
+                                                    .then(|| native::codex_thread_title(&cached.id))
+                                                    .flatten()
+                                                    .unwrap_or_else(|| cached.title.clone());
                                                 let result = collect(
                                                     db,
                                                     project,
@@ -2557,7 +2562,7 @@ fn scan_source(
                                                         kind: "session",
                                                         source: tool,
                                                         logical: &cached.logical,
-                                                        title: &cached.title,
+                                                        title: &title,
                                                         files: cached.files,
                                                         paths: vec![e.path().into()],
                                                         native_id: Some(&cached.id),

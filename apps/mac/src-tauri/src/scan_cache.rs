@@ -13,7 +13,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const CACHE_VERSION: &str = concat!("v3-", env!("CARGO_PKG_VERSION"));
+const CACHE_VERSION: &str = concat!("v4-", env!("CARGO_PKG_VERSION"));
 
 /// These entries are optimization hints. A scan can validate or rebuild them
 /// from the original files if a cached blob has been reclaimed.
