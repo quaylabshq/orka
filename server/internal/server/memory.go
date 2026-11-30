@@ -37,7 +37,7 @@ func bothTexts(current, incoming string) string {
 	}
 	return current + incoming
 }
-func memoryPlan(base, current, incoming string) []memoryPart {
+func memoryPlan(base, current, incoming string, reviewInsertions bool) []memoryPart {
 	original := textLines(base)
 	pending := []taggedEdit{}
 	for _, edit := range DiffText(base, current) {
@@ -90,6 +90,8 @@ func memoryPlan(base, current, incoming string) []memoryPart {
 		switch {
 		case len(proposed) == 0 || part.current == part.incoming:
 			resolved = part.current
+		case insertions && reviewInsertions && len(accepted) > 0:
+			known = false
 		case insertions:
 			resolved = bothTexts(part.current, part.incoming)
 		case noReplacement && (len(accepted) == 0 || deletions):
@@ -112,12 +114,40 @@ func memoryPlan(base, current, incoming string) []memoryPart {
 	}
 	return parts
 }
+
+// MemoryOwnerDecision carries the two complete, immutable alternatives for disputed
+// spans. Both alternatives include every deterministic edit and every settled choice.
+type MemoryOwnerDecision struct {
+	CurrentText, ProposedText string
+}
+
+func (*MemoryOwnerDecision) Error() string { return "Memory requires an owner decision" }
+
 func ConsolidateMemory(ctx context.Context, base, current, incoming string, details Object, resolver MemoryResolver) (string, []any, error) {
+	return consolidateMemory(ctx, base, current, incoming, details, resolver, false)
+}
+
+// ConsolidateLearnedMemory also adjudicates concurrent, unequal additions at
+// the same base position. They can be complementary facts or incompatible values.
+func ConsolidateLearnedMemory(ctx context.Context, base, current, incoming string, details Object, resolver MemoryResolver) (string, []any, error) {
+	if mirror, ok := details["verifiedMirror"].(verifiedMemoryMirror); ok {
+		if mirror.sourceID != "" && mirror.revision > 0 {
+			return incoming, []any{}, nil
+		}
+		return "", nil, &MemoryOwnerDecision{CurrentText: current, ProposedText: incoming}
+	}
+	if independentMeasurements(base, current, incoming, false) {
+		return bothTexts(current, incoming), []any{}, nil
+	}
+	return consolidateMemory(ctx, base, current, incoming, details, resolver, true)
+}
+
+func consolidateMemory(ctx context.Context, base, current, incoming string, details Object, resolver MemoryResolver, reviewInsertions bool) (string, []any, error) {
 	resolutions := []any{}
 	if incoming == base || incoming == current {
 		return current, resolutions, nil
 	}
-	parts := memoryPlan(base, current, incoming)
+	parts := memoryPlan(base, current, incoming, reviewInsertions)
 	conflicts := []any{}
 	for _, part := range parts {
 		if part.resolved == nil {
@@ -137,15 +167,25 @@ func ConsolidateMemory(ctx context.Context, base, current, incoming string, deta
 	}
 	original := textLines(base)
 	position, index := 0, 0
-	var result strings.Builder
+	var result, proposed strings.Builder
+	needsOwner := false
+	for _, a := range answers {
+		if a["choice"] == "ask" {
+			needsOwner = true
+			break
+		}
+	}
 	for _, part := range parts {
 		resolved := ""
+		var alternative *string
 		if part.resolved != nil {
 			resolved = *part.resolved
 		} else {
 			answer := answers[index]
 			index++
 			switch text(answer["choice"]) {
+			case "ask":
+				resolved, alternative = part.current, &part.incoming
 			case "keep_current":
 				resolved = part.current
 			case "accept_incoming":
@@ -160,10 +200,24 @@ func ConsolidateMemory(ctx context.Context, base, current, incoming string, deta
 		if part.start-1 < position {
 			return "", nil, fmt.Errorf("overlapping consolidation plan")
 		}
-		result.WriteString(strings.Join(original[position:part.start-1], ""))
+		unchanged := strings.Join(original[position:part.start-1], "")
+		result.WriteString(unchanged)
+		if needsOwner {
+			proposed.WriteString(unchanged)
+			if alternative == nil {
+				proposed.WriteString(resolved)
+			} else {
+				proposed.WriteString(*alternative)
+			}
+		}
 		result.WriteString(resolved)
 		position = part.end - 1
 	}
-	result.WriteString(strings.Join(original[position:], ""))
+	suffix := strings.Join(original[position:], "")
+	result.WriteString(suffix)
+	if needsOwner {
+		proposed.WriteString(suffix)
+		return "", nil, &MemoryOwnerDecision{CurrentText: result.String(), ProposedText: proposed.String()}
+	}
 	return result.String(), resolutions, nil
 }

@@ -461,3 +461,138 @@ fn codex_v2_stale_index_never_hides_a_later_continuation() {
         unchanged(&before);
     }
 }
+
+fn compress(path: &Path) -> PathBuf {
+    let compressed = PathBuf::from(format!("{}.zst", path.display()));
+    let bytes = fs::read(path).unwrap();
+    fs::write(
+        &compressed,
+        zstd::stream::encode_all(bytes.as_slice(), 1).unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(path).unwrap();
+    compressed
+}
+
+#[test]
+fn codex_v2_index_naming_a_since_compressed_replacement_resolves_it() {
+    // Observed with Codex Desktop 0.171: the first turn is interrupted, Codex
+    // writes a v2 replacement from ordinal zero, then compresses both rollouts
+    // while its state index still names the replacement's `.jsonl` path.
+    let f = setup();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut stub = records(&f, &id, false, 0, "Interrupted first attempt");
+    stub.truncate(2);
+    stub.push(json!({"type":"event_msg","ordinal":2,"payload":{"type":"turn_aborted","reason":"interrupted"}}));
+    let original = compress(&write_rollout(&id, "", &stub));
+    let replacement = write_rollout(
+        &id,
+        &format!("_{}", uuid::Uuid::new_v4()),
+        &records(&f, &id, true, 0, "Complete v2 history"),
+    );
+    drop(state(5, &id, &replacement));
+    let compressed = compress(&replacement);
+    let state_path = native::codex_home().unwrap().join("state_5.sqlite");
+    let before = snapshot(&[&original, &compressed, &state_path]);
+    for path in [&original, &compressed] {
+        assert_eq!(history::current_path(path, &id).unwrap(), compressed);
+    }
+    let catalog = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(catalog["errors"], json!([]));
+    let resources = catalog["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 1);
+    assert_eq!(resources[0]["title"], "Complete v2 history");
+    assert!(!replacement.exists());
+    assert!(f.outbox().is_empty());
+    unchanged(&before);
+}
+
+#[test]
+fn codex_v2_compressed_sibling_keeps_every_index_guard() {
+    for case in ["neither_exists", "original_generation", "another_folder"] {
+        let f = setup();
+        let (id, original, replacement) = replacement_pair(&f);
+        let (indexed, current) = match case {
+            "neither_exists" => {
+                let missing = replacement.with_file_name(format!(
+                    "rollout-2026-11-19T00-00-00-{id}_{}.jsonl",
+                    uuid::Uuid::new_v4()
+                ));
+                (missing, vec![original.clone(), replacement.clone()])
+            }
+            "original_generation" => {
+                let compressed = compress(&original);
+                (original.clone(), vec![compressed, replacement.clone()])
+            }
+            "another_folder" => {
+                let mut moved = records(&f, &id, true, 0, "Complete v2 history");
+                moved[0]["payload"]["cwd"] = json!(f._home.path().join("another-project"));
+                fs::write(&replacement, native::encode(&moved)).unwrap();
+                let compressed = compress(&replacement);
+                (replacement.clone(), vec![original.clone(), compressed])
+            }
+            _ => unreachable!(),
+        };
+        assert!(!indexed.exists(), "{case}");
+        drop(state(5, &id, &indexed));
+        let before = snapshot(&current.iter().map(PathBuf::as_path).collect::<Vec<_>>());
+        assert_eq!(
+            history::current_path(&current[0], &id).unwrap_err(),
+            AMBIGUOUS,
+            "{case}"
+        );
+        unchanged(&before);
+    }
+}
+
+#[test]
+fn codex_v2_index_naming_an_existing_file_ignores_its_compressed_copy() {
+    let f = setup();
+    let (id, original, replacement) = replacement_pair(&f);
+    let bytes = fs::read(&replacement).unwrap();
+    let compressed = PathBuf::from(format!("{}.zst", replacement.display()));
+    fs::write(
+        &compressed,
+        zstd::stream::encode_all(bytes.as_slice(), 1).unwrap(),
+    )
+    .unwrap();
+    drop(state(5, &id, &replacement));
+    let before = snapshot(&[&original, &replacement, &compressed]);
+    assert_eq!(history::current_path(&original, &id).unwrap(), replacement);
+    unchanged(&before);
+}
+
+#[test]
+fn codex_v2_stale_index_naming_a_since_compressed_ancestor_never_hides_a_continuation() {
+    let f = setup();
+    let id = uuid::Uuid::new_v4().to_string();
+    let parent_records = records(&f, &id, true, 0, "V2 parent");
+    let parent = write_rollout(&id, "", &parent_records);
+    let mut child_records = records(&f, &id, true, 3, "Latest continuation");
+    child_records[0]["payload"]["history_base"] = json!({"thread_id":id,"end_ordinal_exclusive":3,"end_byte_offset":native::encode(&parent_records).len()});
+    let child = write_rollout(&id, &format!("_{}", uuid::Uuid::new_v4()), &child_records);
+    let obsolete = write_rollout(
+        &id,
+        &format!("_{}", uuid::Uuid::new_v4()),
+        &records(&f, &id, false, 0, "Obsolete generation"),
+    );
+    let db = state(5, &id, &parent);
+    let parent = compress(&parent);
+    let before = snapshot(&[&parent, &child, &obsolete]);
+    assert_eq!(history::current_path(&child, &id).unwrap_err(), AMBIGUOUS);
+    db.execute(
+        "UPDATE threads SET rollout_path=? WHERE id=?",
+        rusqlite::params![child.to_str().unwrap(), id],
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(history::current_path(&parent, &id).unwrap(), child);
+    assert_eq!(
+        History::local(&child, Some(&f.root))
+            .unwrap()
+            .records()
+            .len(),
+        6
+    );
+    unchanged(&before);
+}

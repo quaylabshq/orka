@@ -138,6 +138,10 @@ export function useSessionMessages(
   const error = query.error ? String(query.error) : "";
   return {
     messages: messages ?? [],
+    // Paging can cross a live-file update. Keep the identity of the first displayed page.
+    sessionSnapshot: last?.removed
+      ? null
+      : (data?.pages[0]?.sessionSnapshot ?? null),
     total: last ? (last.total ?? messages?.length ?? 0) : null,
     loading,
     /** No turns to show yet, from the cache or an earlier version. */

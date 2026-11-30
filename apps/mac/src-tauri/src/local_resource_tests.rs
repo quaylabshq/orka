@@ -40,17 +40,43 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
         .await
         .unwrap();
     assert_eq!(first["messages"][0]["text"], "Private conversation");
+    let first_snapshot = &first["sessionSnapshot"];
+    assert_eq!(
+        first_snapshot["snapshotHash"],
+        commands::session_snapshot_hash(&stored)
+    );
+    let cached_page = commands::session_messages(id.into(), None, Some(1), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(cached_page["sessionSnapshot"], *first_snapshot);
     let archive = native::codex_home().unwrap().join("archived_sessions");
     fs::create_dir_all(&archive).unwrap();
     let archived = archive.join(original.file_name().unwrap());
     let mut data = fs::read(&original).unwrap();
     data.extend(native::encode(&[json!({"type":"event_msg","payload":{"type":"user_message","message":"A later private turn"}})]));
     fs::write(&original, &data).unwrap();
+    // The reader follows the live bytes even before the catalog is refreshed.
+    let live = commands::session_messages(id.into(), None, Some(0), Some(200))
+        .await
+        .unwrap();
+    assert_ne!(live["sessionSnapshot"], *first_snapshot);
+    let previous = serde_json::from_value(first_snapshot.clone()).unwrap();
+    assert_eq!(
+        crate::handoffs::candidates_with(&f.db, id, Some(&previous)).unwrap_err(),
+        crate::handoffs::REVIEW_CHANGED
+    );
+    let shown = serde_json::from_value(live["sessionSnapshot"].clone()).unwrap();
+    let candidate = crate::handoffs::candidates_with(&f.db, id, Some(&shown)).unwrap();
+    assert_eq!(
+        candidate["sessionSnapshot"]["snapshotHash"],
+        live["sessionSnapshot"]["snapshotHash"]
+    );
     let refreshed = local_resources::catalog(&f.db, &f.project, "session").unwrap();
     fs::rename(&original, &archived).unwrap();
     let updated = commands::session_messages(id.into(), None, Some(0), Some(200))
         .await
         .unwrap();
+    assert_eq!(updated["sessionSnapshot"], live["sessionSnapshot"]);
     assert!(updated["messages"]
         .as_array()
         .unwrap()
