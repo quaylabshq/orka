@@ -1,4 +1,5 @@
 use super::*;
+use crate::governance;
 use crate::handoffs::{self, OUTPUT_OMITTED, PAYLOAD_LIMIT, TOOL_INPUT_LIMIT, TOOL_OUTPUT_LIMIT};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -214,10 +215,33 @@ fn assistant(content: Value) -> Value {
     json!({"type":"assistant","message":{"role":"assistant","content":content}})
 }
 
+fn review(db: &rusqlite::Connection, input: &mut Value) {
+    let candidates =
+        handoffs::candidates_with(db, input["sessionId"].as_str().unwrap(), None).unwrap();
+    select_preview(input, &candidates);
+}
+
+fn select_preview(input: &mut Value, candidates: &Value) {
+    input["sessionSnapshot"] = candidates["sessionSnapshot"].clone();
+    let mut versions = json!({});
+    for id in input["memoryIds"].as_array().into_iter().flatten() {
+        let memory = candidates["memories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == *id)
+            .unwrap();
+        versions[id.as_str().unwrap()] = memory["version"].clone();
+    }
+    input["memoryVersions"] = versions;
+}
+
 fn prepare(session: &str, options: Value) -> handoffs::Prepared {
     let mut input = options;
     input["sessionId"] = json!(session);
-    handoffs::prepare_with(&db::open().unwrap(), &input).unwrap()
+    let db = db::open().unwrap();
+    review(&db, &mut input);
+    handoffs::prepare_with(&db, &input).unwrap()
 }
 
 fn turns_of(prepared: &handoffs::Prepared) -> Vec<Value> {
@@ -370,7 +394,7 @@ fn candidates_preselect_delivered_and_root_instruction_memories() {
             format!("handoffSessionMemories:{project}:{native_id}")
         };
         db::set(&f.db, &key, &json!([delivered])).unwrap();
-        let result = handoffs::candidates_with(&f.db, &session).unwrap();
+        let result = handoffs::candidates_with(&f.db, &session, None).unwrap();
         assert_eq!(result["session"]["id"], session);
         assert_eq!(result["session"]["source"], "claude");
         assert_eq!(result["session"]["title"], "claude handoff session");
@@ -658,9 +682,9 @@ fn oversized_handoffs_shorten_older_tool_outputs_and_keep_conversation_text() {
         assistant(json!([{"type":"text","text":"ok"}])),
     ]);
     let (huge, _) = stored_session(&f, "claude", &huge);
-    let error = handoffs::prepare_with(&f.db, &json!({"sessionId":huge}))
-        .err()
-        .unwrap();
+    let mut input = json!({"sessionId":huge});
+    review(&f.db, &mut input);
+    let error = handoffs::prepare_with(&f.db, &input).err().unwrap();
     assert!(error.contains("too large"), "{error}");
 }
 
@@ -713,13 +737,12 @@ fn handoffs_redact_session_tool_and_memory_secrets() {
         .err()
         .unwrap();
     assert!(error.contains("500 characters"), "{error}");
-    let error = handoffs::prepare_with(
-        &f.db,
-        &json!({"sessionId":session,"memoryIds":[uuid::Uuid::new_v4().to_string()]}),
-    )
-    .err()
-    .unwrap();
-    assert!(error.contains("no longer available"), "{error}");
+    let mut input = json!({"sessionId":session,"memoryIds":[memory]});
+    review(&f.db, &mut input);
+    f.db.execute("DELETE FROM resources WHERE id=?1", [&memory])
+        .unwrap();
+    let error = handoffs::prepare_with(&f.db, &input).err().unwrap();
+    assert_eq!(error, handoffs::REVIEW_CHANGED);
 }
 
 fn instance(browser: &str) -> (String, u16, Value) {
@@ -759,6 +782,7 @@ async fn create_handoff_posts_the_reviewed_payload_and_validates_the_link() {
     input["memoryIds"] = json!([memory]);
     input["requestId"] = json!(request);
     input["handoffNote"] = json!("Finish the tag");
+    review(&f.db, &mut input);
     let result = handoffs::create(input.clone()).await.unwrap();
     assert_eq!(result["id"], id);
     assert_eq!(result["url"], link);
@@ -813,6 +837,7 @@ async fn create_handoff_posts_the_reviewed_payload_and_validates_the_link() {
         let (session, _) = stored_session(&f, "claude", &records);
         input["sessionId"] = json!(session);
         input["memoryIds"] = json!([]);
+        review(&f.db, &mut input);
         let error = handoffs::create(input.clone()).await.unwrap_err();
         assert!(
             error.contains("unexpected handoff link"),
@@ -850,6 +875,7 @@ async fn create_handoff_requires_service_support_and_a_stable_account() {
             assistant(json!([{"type":"text","text":"Ok"}])),
         ]);
         input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+        review(&f.db, &mut input);
         let error = handoffs::create(input).await.unwrap_err();
         if unsupported {
             assert_eq!(error, handoffs::UNSUPPORTED);
@@ -884,6 +910,7 @@ async fn create_handoff_requires_service_support_and_a_stable_account() {
         assistant(json!([{"type":"text","text":"Ok"}])),
     ]);
     input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+    review(&f.db, &mut input);
     let error = handoffs::create(input.clone()).await.unwrap_err();
     assert_eq!(error, handoffs::SCOPE_CHANGED);
     assert_eq!(service.routes(), vec!["GET /v2/instance"]);
@@ -1054,6 +1081,7 @@ async fn retrying_a_request_id_resends_the_exact_snapshot_after_new_turns() {
     let (session, _) = stored_session(&f, "claude", &records);
     input["sessionId"] = json!(session);
     input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut input);
 
     let error = handoffs::create(input.clone()).await.unwrap_err();
     assert_eq!(error, handoffs::UNCONFIRMED);
@@ -1067,6 +1095,13 @@ async fn retrying_a_request_id_resends_the_exact_snapshot_after_new_turns() {
     newer.push(answer);
     replace_snapshot(&f, &session, &newer);
 
+    let mut different = input.clone();
+    review(&f.db, &mut different);
+    assert_eq!(
+        handoffs::create(different).await.unwrap_err(),
+        "This request ID was already used for a different handoff"
+    );
+
     let error = handoffs::create(input.clone()).await.unwrap_err();
     assert_eq!(error, handoffs::UNCONFIRMED);
     let result = handoffs::create(input.clone()).await.unwrap();
@@ -1078,7 +1113,13 @@ async fn retrying_a_request_id_resends_the_exact_snapshot_after_new_turns() {
     assert!(sent.iter().all(|body| *body == sent[0]), "bodies differ");
     assert!(!String::from_utf8_lossy(&sent[0]).contains("New turn since first try"));
 
-    // A confirmed handoff releases its snapshot; the next send is rebuilt.
+    // A confirmed handoff releases cached bytes. Sending the updated version requires a new review.
+    assert_eq!(
+        handoffs::create(input.clone()).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    review(&f.db, &mut input);
+    input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
     handoffs::create(input).await.unwrap();
     let sent = service.raw_bodies("POST /v2/handoffs");
     assert!(String::from_utf8_lossy(&sent[3]).contains("New turn since first try"));
@@ -1139,6 +1180,7 @@ async fn create_handoff_reports_service_rejections_and_unsent_failures() {
             assistant(json!([{"type":"text","text":"Ok"}])),
         ]);
         input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+        review(&f.db, &mut input);
         let error = handoffs::create(input).await.unwrap_err();
         assert_eq!(error, expected, "{status}");
         if !matches!(status, 413 | 422) {
@@ -1161,6 +1203,7 @@ async fn create_handoff_reports_service_rejections_and_unsent_failures() {
         assistant(json!([{"type":"text","text":"Ok"}])),
     ]);
     input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+    review(&f.db, &mut input);
     assert_eq!(
         handoffs::create(input).await.unwrap_err(),
         handoffs::NOT_SENT
@@ -1187,7 +1230,7 @@ fn memory_file_names_never_carry_credentials_into_slugs() {
     assert!(!text
         .to_ascii_lowercase()
         .contains(&marker.to_ascii_lowercase()));
-    let candidates = handoffs::candidates_with(&f.db, &session).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
     let listed = candidates["memories"]
         .as_array()
         .unwrap()
@@ -1292,6 +1335,17 @@ fn live_claude_forks_never_read_through_a_replaced_parent_directory() {
     assert_eq!(
         prepare(&session, json!({})).body["turns"][0]["text"],
         "Live fork text"
+    );
+    // A live file can change while the catalog revision stays fixed.
+    let mut reviewed = json!({"sessionId": session});
+    review(&f.db, &mut reviewed);
+    let mut next_turn = live[0].clone();
+    next_turn["message"]["content"] = json!("Continue after the dialog opened");
+    live.push(next_turn);
+    fs::write(&path, native::encode(&live)).unwrap();
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &reviewed).err().unwrap(),
+        handoffs::REVIEW_CHANGED
     );
     fs::rename(&native_directory, native_directory.with_extension("parked")).unwrap();
     std::os::unix::fs::symlink(&outside, &native_directory).unwrap();
@@ -1486,15 +1540,14 @@ fn long_titles_and_post_redaction_notes_stay_within_api_char_limits() {
     resource["title"] = json!("é".repeat(300));
     db::upsert(&f.db, "resources", &session, project, &resource).unwrap();
 
-    let candidates = handoffs::candidates_with(&f.db, &session).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
     let listed_title = candidates["session"]["title"].as_str().unwrap();
     assert_eq!(listed_title.chars().count(), handoffs::TITLE_LIMIT);
 
     // 500 chars with a line-start secret expands past 500 when replaced with [REDACTED].
     let note = format!("password=x\n{}", "a".repeat(handoffs::NOTE_LIMIT - 11));
     assert_eq!(note.chars().count(), handoffs::NOTE_LIMIT);
-    let prepared =
-        handoffs::prepare_with(&f.db, &json!({"sessionId": session, "handoffNote": note})).unwrap();
+    let prepared = prepare(&session, json!({"handoffNote": note}));
     let sent_title = prepared.body["title"].as_str().unwrap();
     let sent_note = prepared.body["handoffNote"].as_str().unwrap();
     assert_eq!(sent_title.chars().count(), handoffs::TITLE_LIMIT);
@@ -1550,7 +1603,7 @@ fn oversized_memories_are_redacted_before_truncation() {
             );
         }
     }
-    let candidates = handoffs::candidates_with(&f.db, &session).unwrap();
+    let candidates = handoffs::candidates_with(&f.db, &session, None).unwrap();
     for id in [&token_memory, &key_memory] {
         let listed = candidates["memories"]
             .as_array()
@@ -1590,6 +1643,7 @@ async fn a_receipt_without_a_link_keeps_the_snapshot_for_the_retry() {
     let (session, _) = stored_session(&f, "claude", &records);
     input["sessionId"] = json!(session);
     input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut input);
     let error = handoffs::create(input.clone()).await.unwrap_err();
     assert!(error.contains("unexpected handoff link"), "{error}");
 
@@ -1634,6 +1688,7 @@ async fn an_unreachable_retry_after_an_unconfirmed_send_never_says_nothing_was_s
     ]);
     input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
     input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut input);
 
     assert_eq!(
         handoffs::create(input.clone()).await.unwrap_err(),
@@ -1747,6 +1802,7 @@ async fn overlapping_creates_for_the_same_request_id_keep_the_unconfirmed_snapsh
     let (session, _) = stored_session(&f, "claude", &records);
     input["sessionId"] = json!(session);
     input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut input);
 
     let first = tokio::spawn(handoffs::create(input.clone()));
     instance_started.notified().await;
@@ -1921,6 +1977,7 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
         ]);
         input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
         input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        review(&f.db, &mut input);
         let error = handoffs::create_outcome(input).await.unwrap_err();
         assert_eq!(error.kind, expected_kind, "status={status}");
         assert_eq!(
@@ -1952,6 +2009,7 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
     ]);
     offline_input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
     offline_input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut offline_input);
     assert_eq!(
         handoffs::create_outcome(offline_input).await.unwrap_err(),
         handoffs::CreateHandoffError {
@@ -1978,6 +2036,7 @@ async fn create_handoff_command_reports_explicit_retry_disposition() {
     ]);
     retry_input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
     retry_input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut retry_input);
     let first = handoffs::create_outcome(retry_input.clone())
         .await
         .unwrap_err();
@@ -2028,6 +2087,7 @@ async fn post_send_scope_read_failure_preserves_request_id_while_scope_change_cl
     let (session, _) = stored_session(&f, "claude", &records);
     input["sessionId"] = json!(session);
     input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut input);
 
     let post_send_error = handoffs::create_outcome(input.clone()).await.unwrap_err();
     assert_ne!(post_send_error.message, handoffs::SCOPE_CHANGED);
@@ -2083,8 +2143,173 @@ async fn post_send_scope_read_failure_preserves_request_id_while_scope_change_cl
     ]);
     input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
     input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut input);
     let changed = handoffs::create_outcome(input).await.unwrap_err();
     assert_eq!(changed.message, handoffs::SCOPE_CHANGED);
     assert_eq!(changed.kind, "general");
     assert!(!changed.preserve_request_id);
+}
+
+#[test]
+fn create_uses_the_reviewed_conflict_side_and_refuses_changed_snapshots() {
+    let mut f = Fixture::new();
+    save_project(&mut f, false);
+    let (_, shared) = claude_records(&[user(json!("Shared version"))]);
+    let (session, _) = stored_session(&f, "claude", &shared);
+    let (_, incoming) = claude_records(&[user(json!("Incoming version"))]);
+    let project = f.project["id"].as_str().unwrap();
+    let mut candidate = governance::resource(&f.db, &session).unwrap();
+    let bytes = native::encode(&incoming);
+    candidate["files"][0] =
+        json!({"path":"session.jsonl","hash":db::blob(&bytes).unwrap(),"size":bytes.len()});
+    let conflict = uuid::Uuid::new_v4().to_string();
+    db::upsert(
+        &f.db,
+        "conflicts",
+        &conflict,
+        project,
+        &json!({"resourceId":session,"candidate":candidate}),
+    )
+    .unwrap();
+
+    let shared_preview = handoffs::candidates_with(&f.db, &session, None).unwrap();
+    let selection =
+        serde_json::from_value(json!({"conflictId":conflict, "reviewed":candidate})).unwrap();
+    let incoming_preview = handoffs::candidates_with(&f.db, &session, Some(&selection)).unwrap();
+    let input_for = |preview: &Value| {
+        let mut input = json!({"sessionId":session});
+        select_preview(&mut input, preview);
+        input
+    };
+    let shared_input = input_for(&shared_preview);
+    let incoming_input = input_for(&incoming_preview);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &shared_input).unwrap().body["turns"][0]["text"],
+        "Shared version"
+    );
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &incoming_input).unwrap().body["turns"][0]["text"],
+        "Incoming version"
+    );
+    f.db.execute("DELETE FROM conflicts WHERE id=?", [&conflict])
+        .unwrap();
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &incoming_input)
+            .err()
+            .unwrap(),
+        handoffs::REVIEW_CHANGED
+    );
+    let (_, later) = claude_records(&[user(json!("Changed after preview"))]);
+    replace_snapshot(&f, &session, &later);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &shared_input).err().unwrap(),
+        handoffs::REVIEW_CHANGED
+    );
+}
+
+#[test]
+fn create_requires_review_of_selected_memory_versions_and_public_title() {
+    let mut f = Fixture::new();
+    save_project(&mut f, false);
+    let (_, records) = claude_records(&[user(json!("Continue the release"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let first = shared_memory(&f, "first.md", "First version");
+    let second = shared_memory(&f, "second.md", "Second version");
+    let mut input = json!({"sessionId":session,"memoryIds":[first]});
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).err().unwrap(),
+        handoffs::REVIEW_CHANGED
+    );
+    review(&f.db, &mut input);
+    let update_memory = |id: &str| {
+        let mut resource = governance::resource(&f.db, id).unwrap();
+        resource["files"][0]["hash"] = json!(db::blob(b"Edited memory").unwrap());
+        db::upsert(
+            &f.db,
+            "resources",
+            id,
+            f.project["id"].as_str().unwrap(),
+            &resource,
+        )
+        .unwrap();
+    };
+    update_memory(&second);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).unwrap().body["memories"][0]["content"],
+        "First version"
+    );
+    update_memory(&first);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).err().unwrap(),
+        handoffs::REVIEW_CHANGED
+    );
+    review(&f.db, &mut input);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).unwrap().body["memories"][0]["content"],
+        "Edited memory"
+    );
+    let mut renamed = governance::resource(&f.db, &session).unwrap();
+    renamed["title"] = json!("A different public title");
+    db::upsert(
+        &f.db,
+        "resources",
+        &session,
+        f.project["id"].as_str().unwrap(),
+        &renamed,
+    )
+    .unwrap();
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).err().unwrap(),
+        handoffs::REVIEW_CHANGED
+    );
+}
+
+#[test]
+fn native_create_enforces_the_services_fifty_memory_limit() {
+    let mut f = Fixture::new();
+    save_project(&mut f, false);
+    let (_, records) = claude_records(&[user(json!("Continue the release"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let memories = (0..51)
+        .map(|i| shared_memory(&f, &format!("note-{i}.md"), "Note"))
+        .collect::<Vec<_>>();
+    let mut input = json!({"sessionId":session,"memoryIds":memories[..50]});
+    review(&f.db, &mut input);
+    assert_eq!(handoffs::prepare_with(&f.db, &input).unwrap().memories, 50);
+    input["memoryIds"] = json!(memories);
+    review(&f.db, &mut input);
+    assert_eq!(
+        handoffs::prepare_with(&f.db, &input).err().unwrap(),
+        "Choose up to 50 memories per handoff."
+    );
+}
+
+#[test]
+fn handoff_links_are_redacted_from_the_outgoing_snapshot() {
+    let mut f = Fixture::new();
+    save_project(&mut f, false);
+    let token = "abcdef01".repeat(8);
+    let link = format!("https://old.dashboard.example/handoff/{token}");
+    let nested = json!({"detail":format!("See {link}.")}).to_string();
+    let (_, records) = claude_records(&[
+        user(json!(nested)),
+        assistant(json!([{"type":"tool_use","id":"call","name":"notes","input":{"detail":link}}])),
+    ]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let memory = shared_memory(&f, "notes.md", &link);
+    let prepared = prepare(
+        &session,
+        json!({"memoryIds":[memory],"handoffNote":link,"includeToolCalls":true}),
+    );
+    assert!(!prepared.body.to_string().contains(&token));
+    assert!(prepared.redactions >= 4);
+    assert!(prepared.body["turns"][0]["text"]
+        .as_str()
+        .unwrap()
+        .ends_with(r#"/handoff/[REDACTED]."}"#));
+    let unrelated = format!("{link}0");
+    assert_eq!(
+        crate::session_redaction::SessionRedactor::text(&unrelated),
+        unrelated
+    );
 }
