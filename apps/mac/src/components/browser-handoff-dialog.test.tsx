@@ -1052,7 +1052,9 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
     expect.objectContaining({ sessionSnapshot: selection }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
-  await screen.findByText(changed);
+  await screen.findByText(
+    "The content changed. Reopen the session to review it before sharing.",
+  );
   expect(invoke).toHaveBeenCalledWith("create_handoff", {
     input: expect.objectContaining({
       sessionSnapshot,

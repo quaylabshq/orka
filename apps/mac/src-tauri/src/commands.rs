@@ -850,6 +850,7 @@ fn inspected_resource(
 struct Conversation {
     turns: Vec<session_presentation::Message>,
     transcript_prefix: Option<Arc<[u8]>>,
+    session_snapshot: SessionSnapshotSelection,
 }
 
 type Conversations = Vec<(db::CacheScope, String, Option<String>, Arc<Conversation>)>;
@@ -914,6 +915,10 @@ fn conversation_turns(
     let value = Arc::new(Conversation {
         turns: session_presentation::readable_turns(messages),
         transcript_prefix: prefix,
+        session_snapshot: SessionSnapshotSelection::hashed(
+            conflict.clone(),
+            session_snapshot_hash(&snapshot.resource),
+        ),
     });
     let mut cache = CONVERSATIONS
         .lock()
@@ -952,19 +957,19 @@ pub async fn session_messages(
         } else {
             None
         };
-        let turns = match cached {
+        let conversation = match cached {
             Some(turns) => turns,
             None => {
                 let snapshot = source.read(&db)?;
                 conversation_turns(&snapshot, scope, conflict_id)?
             }
         };
-        let turns = &turns.turns;
+        let turns = &conversation.turns;
         let total = turns.len();
         let offset = offset.unwrap_or(0).min(total);
         let limit = limit.unwrap_or(40).clamp(1, 200);
         let end = (offset + limit).min(total);
-        Ok(json!({"messages":&turns[offset..end],"total":total,"offset":offset}))
+        Ok(json!({"messages":&turns[offset..end],"total":total,"offset":offset,"sessionSnapshot":conversation.session_snapshot}))
     })
     .await
     .map_err(|error| error.to_string())?

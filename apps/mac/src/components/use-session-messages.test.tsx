@@ -44,7 +44,10 @@ function Sessions({
   if (view.pending && !view.error)
     return <p role="status">Loading messages…</p>;
   return (
-    <section aria-busy={view.loading}>
+    <section
+      aria-busy={view.loading}
+      data-snapshot={view.sessionSnapshot?.snapshotHash}
+    >
       {view.error && (
         <p role="alert">
           {view.error} <button onClick={view.retry}>Retry</button>
@@ -415,3 +418,26 @@ for (const selection of ["session", "conflict", "user"] as const) {
     expect(screen.queryByText("Private earlier turn")).toBeNull();
   });
 }
+
+test("keeps the first displayed snapshot when a growing conversation has newer later pages", async () => {
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({
+      ...page("First displayed turn"),
+      total: 2,
+      sessionSnapshot: { snapshotHash: "first-page" },
+    })
+    .mockResolvedValueOnce({
+      messages: [{ index: 1, role: "user", text: "Newer page" }],
+      total: 2,
+      offset: 1,
+      sessionSnapshot: { snapshotHash: "next-page" },
+    });
+  render(
+    <WorkspaceCacheProvider state={state}>
+      <Sessions contentKey="live" />
+    </WorkspaceCacheProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  const turn = await screen.findByText("Newer page");
+  expect(turn.closest("section")?.dataset.snapshot).toBe("first-page");
+});

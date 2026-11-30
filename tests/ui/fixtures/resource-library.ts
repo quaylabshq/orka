@@ -344,6 +344,7 @@ export async function resourceLibraryFixture(
           }
           if (command === "session_messages" && args.id === "session-pi")
             return {
+              sessionSnapshot: { snapshotHash: "displayed-conversation" },
               messages: [
                 {
                   index: 0,
@@ -356,6 +357,7 @@ export async function resourceLibraryFixture(
             };
           if (command === "session_messages")
             return {
+              sessionSnapshot: { snapshotHash: "displayed-conversation" },
               messages: [
                 {
                   index: 0,

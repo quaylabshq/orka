@@ -14,7 +14,11 @@ import { Icon } from "./icon.js";
 import { SourceLabel, sourceName } from "./source-label.js";
 import { markdownComponents } from "./resource-content.js";
 import { useSessionMessages } from "./use-session-messages.js";
-import type { ResourceSource, SessionMessage } from "../types.js";
+import type {
+  ResourceSource,
+  SessionMessage,
+  SessionSnapshotDownload,
+} from "../types.js";
 import { DetailLayout, type DetailLayoutProps } from "./detail-layout.js";
 import { LoadingRegion } from "./loading-region.js";
 import { ReaderState } from "./skill-state.js";
@@ -99,6 +103,7 @@ export interface SessionViewProps {
   /** The shared detail shell around the turns. */
   shell: Omit<DetailLayoutProps, "children" | "readerRef" | "bodyClassName">;
   mode: SessionViewMode;
+  onConversationSnapshot?: (snapshot: SessionSnapshotDownload | null) => void;
   /** Show turns as literal text instead of rendered Markdown. */
   raw: boolean;
   /** The Transcript uses the shared reading column as its scroll element. */
@@ -117,6 +122,7 @@ export function SessionView({
   source,
   shell,
   mode,
+  onConversationSnapshot,
   raw,
   transcript,
   offline,
@@ -132,6 +138,10 @@ export function SessionView({
   );
   const { messages, total, loading, error, removed, hasMore, loadMore, retry } =
     session;
+  useLayoutEffect(() => {
+    onConversationSnapshot?.(session.sessionSnapshot);
+    return () => onConversationSnapshot?.(null);
+  }, [onConversationSnapshot, session.sessionSnapshot]);
   const initialLoading = session.pending && !error;
   const conversation = mode === "conversation";
   const conversationPosition = useRef(0);

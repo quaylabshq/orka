@@ -47,6 +47,7 @@ interface TranscriptReaderProps {
   busy: boolean;
   offline: boolean;
   onDownload: (snapshot: SessionSnapshotDownload | null) => void;
+  onSnapshotChange?: (snapshot: SessionSnapshotDownload | null) => void;
   onReady?: () => void;
 }
 
@@ -62,6 +63,12 @@ export function TranscriptReader(props: TranscriptReaderProps) {
   useLayoutEffect(() => {
     if (readerRef.current) readerRef.current.scrollTop = 0;
   }, [readerRef, opened?.viewKey]);
+  const { onSnapshotChange } = props;
+  const snapshot = opened?.removed ? null : (opened?.sessionSnapshot ?? null);
+  useLayoutEffect(() => {
+    onSnapshotChange?.(snapshot);
+    return () => onSnapshotChange?.(null);
+  }, [onSnapshotChange, snapshot]);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const openFailureRetry = useRef<HTMLButtonElement>(null);

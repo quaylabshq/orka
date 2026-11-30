@@ -673,7 +673,9 @@ export function BrowserHandoffDialog({
           {scopeChanged
             ? "Account or service changed. Open the handoff again."
             : snapshotChanged
-              ? SNAPSHOT_CHANGED
+              ? sessionSelection
+                ? "The content changed. Reopen the session to review it before sharing."
+                : SNAPSHOT_CHANGED
               : "This session is no longer available. Close this dialog to continue."}
         </p>
       ) : loading ? (
@@ -740,7 +742,7 @@ export function BrowserHandoffDialog({
                 )}
               </div>
               {memories.length > MEMORY_LIMIT && (
-                <p className="browser-handoff-status">
+                <p className="browser-handoff-status browser-handoff-memory-limit">
                   {selectionFull
                     ? "50 memories selected. Uncheck one to choose another."
                     : "Choose up to 50 memories per handoff."}
