@@ -395,6 +395,7 @@ fn main() {
                 commands::session_action,
                 commands::resume_session,
                 commands::session_launch_options,
+                commands::set_session_terminal,
                 commands::session_handoff_prompt,
                 commands::export_bundle,
                 commands::export_project,

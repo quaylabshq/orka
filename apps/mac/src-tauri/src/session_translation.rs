@@ -41,6 +41,31 @@ pub fn metadata<'a>(tool: &str, records: &'a [Value]) -> Result<&'a Value> {
     }
 }
 
+/// The working directory a native session most recently recorded. Codex resumes
+/// against its latest turn context and asks to choose when the shell differs.
+pub fn latest_cwd(tool: &str, records: &[Value]) -> Option<std::path::PathBuf> {
+    let cwd = match tool {
+        "codex" => records
+            .iter()
+            .rev()
+            .filter(|r| r["type"] == "turn_context")
+            .find_map(|r| r["payload"]["cwd"].as_str())
+            .or_else(|| metadata(tool, records).ok()?["cwd"].as_str()),
+        "claude" => records
+            .iter()
+            .rev()
+            .filter(|r| r["isSidechain"] != true && r["sessionId"].is_string())
+            .find_map(|r| r["cwd"].as_str()),
+        _ => metadata(tool, records).ok()?["cwd"].as_str(),
+    };
+    let cwd = Path::new(cwd?);
+    (cwd.is_absolute()
+        && !cwd
+            .components()
+            .any(|part| part == std::path::Component::ParentDir))
+    .then(|| cwd.to_path_buf())
+}
+
 pub fn format(tool: &str, records: &[Value]) -> Result<Format> {
     let meta = metadata(tool, records)?;
     let id_key = if tool == "claude" { "sessionId" } else { "id" };
@@ -324,6 +349,31 @@ pub fn relocate_claude(records: &[Value], id: &str, root: &Path) -> Result<Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn latest_cwd_follows_the_most_recent_main_conversation_folder() {
+        let codex = [
+            json!({"type":"session_meta","payload":{"id":"a","cwd":"/repo"}}),
+            json!({"type":"turn_context","payload":{"cwd":"/repo/tree"}}),
+            json!({"type":"turn_context","payload":{"cwd":"/repo/tree/docs"}}),
+            json!({"type":"response_item","payload":{"type":"message"}}),
+        ];
+        assert_eq!(latest_cwd("codex", &codex), Some("/repo/tree/docs".into()));
+        assert_eq!(latest_cwd("codex", &codex[..1]), Some("/repo".into()));
+        let claude = [
+            json!({"type":"user","sessionId":"b","cwd":"/repo"}),
+            json!({"type":"assistant","sessionId":"b","cwd":"/repo/app"}),
+            json!({"type":"assistant","sessionId":"b","cwd":"/repo/other","isSidechain":true}),
+            json!({"type":"summary","cwd":"/elsewhere"}),
+        ];
+        assert_eq!(latest_cwd("claude", &claude), Some("/repo/app".into()));
+        let pi = [json!({"type":"session","id":"c","cwd":"/repo/pi"})];
+        assert_eq!(latest_cwd("pi", &pi), Some("/repo/pi".into()));
+        for unsafe_cwd in ["relative/path", "/repo/../elsewhere"] {
+            let records = [json!({"type":"user","sessionId":"d","cwd":unsafe_cwd})];
+            assert_eq!(latest_cwd("claude", &records), None);
+        }
+    }
 
     #[test]
     fn version_strings_do_not_determine_transcript_compatibility() {

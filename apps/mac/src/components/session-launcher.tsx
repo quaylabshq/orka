@@ -416,9 +416,13 @@ export function SessionLauncher({
                 value: option.destination,
                 label: option.label,
               }))}
-              onChange={(destination) =>
-                setTerminalChoice({ key, destination })
-              }
+              onChange={(destination) => {
+                setTerminalChoice({ key, destination });
+                // The saved terminal becomes the default for every session.
+                void invoke("set_session_terminal", { destination }).catch(
+                  (error: unknown) => onError(String(error)),
+                );
+              }}
             />
           </div>
         )}

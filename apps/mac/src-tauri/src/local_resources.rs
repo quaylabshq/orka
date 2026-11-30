@@ -697,6 +697,35 @@ pub(crate) fn unchanged_session_file(
     }))
 }
 
+/// Where an own native session last worked, while that folder is still part of
+/// the checkout its source routes to: the connected folder, a folder inside it
+/// or a registered Git worktree. Copies and teammate sessions have no such
+/// folder; Orka writes them for the connected folder.
+pub fn launch_folder(db: &Connection, resource: &Value) -> Result<Option<PathBuf>> {
+    if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
+        return Ok(None);
+    }
+    let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
+    let Some((project, entry)) = local_entry(db, id)? else {
+        return Ok(None);
+    };
+    if entry["resource"]["nativeSession"] != true {
+        return Ok(None);
+    }
+    let session = resolve_session(db, &project, &entry, false)?;
+    // A removed worktree only keeps its attribution; its folder is gone.
+    let Some(scope) = session.scope else {
+        return Ok(None);
+    };
+    Ok(
+        crate::session_translation::latest_cwd(session.tool, &session.records)
+            .into_iter()
+            .chain([scope.clone()])
+            .find(|folder| folder.starts_with(&scope) && folder.is_dir())
+            .map(|folder| folder.components().collect()),
+    )
+}
+
 pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>> {
     if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
         return Ok(None);

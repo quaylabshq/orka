@@ -17,6 +17,7 @@ type Options = {
   sessionTitle?: string;
   sessionLineageFirst?: boolean;
   sessionLinkError?: boolean;
+  terminalSaveError?: boolean;
   sessionMessages?: [string, string];
   deepLink?: string;
   slowSnapshot?: boolean;
@@ -410,6 +411,8 @@ async function detailFixture(page: Page, options: Options = {}) {
           if (name === "close_transcript") return null;
           if (name === "open_web_link" && options.sessionLinkError)
             throw new Error("Cannot open your browser");
+          if (name === "set_session_terminal" && options.terminalSaveError)
+            throw new Error("Couldn’t save the terminal choice");
           if (
             name === "inspect_resource" &&
             args?.file === "SKILL.md" &&
@@ -1812,6 +1815,51 @@ test("opening retains the existing fork and only the explicit action creates ano
   await expect(page.getByRole("img", { name: "Forked session" })).toHaveCount(
     2,
   );
+});
+
+test("a chosen terminal is saved as the default for every session", async ({
+  page,
+}) => {
+  await detailFixture(page, { cliOrigin: true });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await chooseTerminal(page, "iTerm2");
+  await expect
+    .poll(() => calls(page, "set_session_terminal"))
+    .toEqual([{ destination: "iterm2" }]);
+  await page
+    .getByRole("menuitem", { name: /^(Open|Fork) in Codex CLI/ })
+    .first()
+    .click();
+  expect((await calls(page, "resume_session")).at(-1)).toMatchObject({
+    tool: "codex",
+    destination: "iterm2",
+  });
+});
+
+test("a terminal choice that cannot be saved reports the error", async ({
+  page,
+}) => {
+  await detailFixture(page, { cliOrigin: true, terminalSaveError: true });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await chooseTerminal(page, "Warp");
+  const toast = page.locator("[data-orka-toast]");
+  await expect(toast.getByRole("alert")).toHaveText(
+    "Couldn’t complete this action",
+  );
+  await toast.getByRole("button", { name: "View details" }).click();
+  await expect(
+    page.getByText("Couldn’t save the terminal choice"),
+  ).toBeVisible();
+  // The choice still applies to this menu.
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("Warp");
 });
 
 test("explicit forks can use the selected terminal without changing the opening default", async ({
