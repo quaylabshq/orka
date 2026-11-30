@@ -337,6 +337,46 @@ test("a failed action raises an error toast and a row you can dismiss", async ({
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
 });
 
+for (const closePanel of [false, true]) {
+  test(`View details reveals the sync error when Up next was ${closePanel ? "closed" : "open"}`, async ({
+    page,
+  }) => {
+    await page.evaluate(() => {
+      window.attentionFixture.fail = { sync_now: "Cloud refused the request" };
+    });
+    const dialog = await openPanel(page);
+    await dialog.getByRole("tab", { name: /Up next/ }).click();
+    await dialog.getByRole("button", { name: "Sync now" }).click();
+    const details = page.getByRole("button", {
+      name: "View details",
+      exact: true,
+    });
+    await expect(details).toBeVisible();
+    await expect(dialog.getByRole("tab", { name: /Up next/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    if (closePanel) {
+      await dialog.getByRole("button", { name: "Close sync status" }).click();
+      await expect(dialog).toHaveCount(0);
+    }
+    await details.click();
+    await expect(
+      dialog.getByRole("tab", { name: /Needs you/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByText("Cloud refused the request")).toBeInViewport({
+      ratio: 1,
+    });
+    await expect
+      .poll(() =>
+        dialog.evaluate((element) => element.contains(document.activeElement)),
+      )
+      .toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(chip(page)).toBeFocused();
+  });
+}
+
 test("a failed status read keeps its row and Retry reads again", async ({
   page,
 }) => {

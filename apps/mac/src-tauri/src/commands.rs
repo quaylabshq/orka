@@ -340,7 +340,7 @@ pub fn sync_now() -> Result<()> {
 pub fn rescan_project(project_id: String) -> Result<()> {
     let db = db::open()?;
     projects::active(&db, &project_id)?;
-    SyncQueue::request(&db, &project_id, Priority::User, "rescan")
+    SyncQueue::request(&db, &project_id, Priority::User, "retry")
 }
 #[tauri::command]
 pub fn cancel_sync(project_id: String) -> Result<()> {

@@ -44,7 +44,7 @@ fn retrying_a_scan_only_queues_the_affected_project() {
     crate::commands::rescan_project(project.into()).unwrap();
     let jobs = queue(&f);
     assert_eq!(jobs.len(), 1, "{jobs:?}");
-    assert_user(&jobs[0], project, "rescan");
+    assert_user(&jobs[0], project, "retry");
     assert!(crate::commands::rescan_project("missing".into()).is_err());
 }
 

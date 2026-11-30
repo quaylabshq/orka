@@ -465,6 +465,12 @@ function WorkspaceApp({
     };
   }, []);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [syncDetailsRequest, setSyncDetailsRequest] = useState(0);
+  const showSyncDetails = useCallback(() => {
+    // An explicit destination opens on the current issue, even from another sync tab.
+    setSyncDetailsRequest((request) => request + 1);
+    setSyncOpen(true);
+  }, []);
   const syncStatusTrigger = useRef<HTMLButtonElement>(null);
   const projectScope = JSON.stringify([workspaceScope, project]);
   const [reviewsDestination, setReviewsDestination] = useState<{
@@ -527,14 +533,14 @@ function WorkspaceApp({
           setSettings(null);
           setGovernance(null);
           if (destination === "requests") openManagement("requests");
-          else if (destination === "sync") setSyncOpen(true);
+          else if (destination === "sync") showSyncDetails();
           else setTab("env");
         };
         if (settingsNavigation.current)
           settingsNavigation.current.requestExit(navigate);
         else navigate();
       },
-      [openManagement],
+      [openManagement, showSyncDetails],
     ),
   );
   const setNotice = useToastNotice();
@@ -745,9 +751,17 @@ function WorkspaceApp({
             label: "Try again",
             onClick: () => void act(errorFeedback.retry!, errorFeedback),
           }
-        : { label: "View details", onClick: () => setSyncOpen(true) },
+        : { label: "View details", onClick: showSyncDetails },
     });
-  }, [error, errorFeedback, state.user, setup.dialog, notify, act]);
+  }, [
+    error,
+    errorFeedback,
+    state.user,
+    setup.dialog,
+    notify,
+    act,
+    showSyncDetails,
+  ]);
   const attention = useMemo(
     () => projectAttention(state, project),
     [state, project],
@@ -1356,6 +1370,7 @@ function WorkspaceApp({
             }
             status={
               <SyncMenu
+                key={syncDetailsRequest}
                 projectId={project}
                 triggerRef={syncStatusTrigger}
                 open={syncOpen}
@@ -1413,7 +1428,7 @@ function WorkspaceApp({
                 setEnvSet("");
                 setTab("home");
                 setSettings(null);
-                setSyncOpen(true);
+                showSyncDetails();
               }}
               onSignedOut={() => {
                 setSettings(null);
