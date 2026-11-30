@@ -4,6 +4,7 @@ import { isInstructionFile } from "./list-status.js";
 import { useLocalLocation } from "./resource-menu.js";
 import { isFork } from "./index-pages.js";
 import { UpdatedTime } from "./updated-time.js";
+import { homeRelativePath } from "./project-sources.js";
 
 /** A session's place among its forks, read from the whole collection. */
 interface SessionFamily {
@@ -15,8 +16,6 @@ interface SessionFamily {
 /** A plan extracted from a session transcript. */
 const inSession = (plan: ProjectResource) =>
   /^[^/]+\/sessions\//.test(plan.logicalPath);
-
-const homeFolder = /^\/Users\/[^/]+(?=\/|$)/;
 
 function Updated({ value }: { value: string }) {
   return (
@@ -77,7 +76,7 @@ export function ListPeek({
       {kind}
       {path && (
         <span className="index-table-peek-path" title={path}>
-          {path.replace(homeFolder, "~")}
+          {homeRelativePath(path)}
         </span>
       )}
       {resource.kind !== "memory" && <Updated value={resource.updatedAt} />}

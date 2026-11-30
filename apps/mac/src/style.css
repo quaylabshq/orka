@@ -293,21 +293,6 @@
     box-shadow: none;
     background-image: none;
   }
-  .sync-status {
-    @apply relative flex min-h-9 w-full shrink-0 items-center justify-start gap-2 rounded-md bg-transparent px-3 py-2 text-sm text-secondary;
-    white-space: nowrap;
-    transition:
-      background-color 120ms ease,
-      color 120ms ease;
-  }
-  .sync-status .dot.connected {
-    background: var(--green-text);
-    border-color: var(--green-text);
-  }
-  .sidebar .sync-status {
-    border-radius: var(--radius-control);
-    background: color-mix(in srgb, var(--surface-tertiary) 70%, transparent);
-  }
   .sidebar {
     overflow: hidden;
     /* Motion owns the deliberate width reflow; labels fade independently. */
@@ -538,185 +523,8 @@
   .sidebar-update-changelog:focus-visible {
     @apply text-foreground underline;
   }
-  .sidebar .sync-status:hover,
-  .sidebar .sync-status[data-state="open"] {
-    background: color-mix(in srgb, var(--surface-tertiary) 95%, transparent);
-    color: var(--text-primary);
-  }
-  .sync-status-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding-inline: 4px;
-    border-radius: var(--radius-full);
-    background: var(--surface-tertiary);
-    color: var(--text-primary);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
-  }
-  .sync-menu {
-    @apply z-40 flex w-[400px] flex-col overflow-hidden rounded-xl border border-line bg-raised shadow-2xl;
-    max-width: calc(100vw - 24px);
-    max-height: min(640px, var(--radix-popover-content-available-height));
-    transform-origin: var(--radix-popover-content-transform-origin);
-  }
-  .sync-menu-heading {
-    @apply flex shrink-0 items-center gap-1 px-4 pb-2 pt-3;
-  }
-  .sync-menu-heading-copy {
-    @apply mr-auto flex min-w-0 items-baseline gap-2;
-  }
-  .sync-menu-heading h2 {
-    @apply m-0 text-label-sm;
-  }
-  .sync-menu-heading-copy > span {
-    @apply text-body-xs text-muted;
-  }
-  .sync-menu-status {
-    @apply flex shrink-0 items-center justify-between gap-3 px-4 pb-4 pt-2;
-  }
-  .sync-menu-status > strong {
-    @apply text-body-sm font-medium;
-  }
-  .sync-menu-actions {
-    @apply flex shrink-0 flex-wrap gap-2;
-  }
-  .sync-menu-feed {
-    @apply min-h-0 flex-1 overflow-y-auto border-t border-line px-4;
-  }
-  .sync-menu-progress {
-    @apply shrink-0 px-4 pb-4 pt-1;
-  }
-  .sync-menu-progress-status {
-    @apply mt-2 flex items-start gap-2 text-secondary;
-  }
-  .sync-menu-progress-copy {
-    @apply min-w-0 flex-1;
-  }
-  .sync-menu-progress-copy strong {
-    @apply block text-body-xs text-secondary;
-  }
-  .sync-menu-progress-copy p {
-    @apply m-0 mt-1 line-clamp-2 text-body-xs text-muted;
-    overflow-wrap: anywhere;
-  }
-  .sync-menu-progress-count {
-    @apply shrink-0 text-body-xs text-secondary;
-    font-variant-numeric: tabular-nums;
-  }
-  .sync-menu-progress-track {
-    @apply mt-3 h-1 overflow-hidden rounded-full bg-panel;
-  }
-  .sync-menu-progress-track > span {
-    @apply block h-full rounded-full bg-foreground;
-    transition: width 160ms var(--motion-control-ease);
-  }
   .sync-activity-icon svg {
     animation: sync-activity-spin 1.2s linear infinite;
-  }
-  .sync-menu-feed h3 {
-    @apply mb-2 mt-0 text-label-xs text-muted;
-  }
-  .sync-menu-feed .sync-menu-attention-heading {
-    @apply mb-0 pt-3 text-foreground;
-  }
-  .sync-menu-queue {
-    @apply border-b border-line py-3;
-  }
-  .sync-menu-queue:last-child {
-    @apply border-0;
-  }
-  .sync-menu-notification {
-    @apply flex flex-col items-start gap-2 border-b border-line py-3 text-xs;
-    overflow-wrap: anywhere;
-  }
-  .sync-menu-notification:last-child {
-    @apply border-0;
-  }
-  .sync-menu-notification p,
-  .sync-menu-notification h4 {
-    @apply m-0;
-  }
-  .sync-menu-notification details {
-    @apply w-full text-secondary;
-  }
-  .sync-menu-notification summary {
-    @apply flex cursor-pointer list-none items-center gap-1.5 rounded;
-  }
-  .sync-menu-notification summary::-webkit-details-marker {
-    display: none;
-  }
-  .sync-menu-notification summary::marker {
-    content: "";
-  }
-  .sync-disclosure-chevron {
-    transition: transform 120ms var(--motion-control-ease);
-  }
-  .sync-menu-notification details[open] > summary .sync-disclosure-chevron {
-    transform: rotate(90deg);
-  }
-  .sync-menu-notification ul {
-    @apply mb-0 mt-2 list-disc space-y-2 pl-4;
-  }
-  .sync-menu-notification small {
-    @apply text-xs text-muted;
-  }
-  .sync-history-content {
-    @apply mt-3 flex flex-col items-start gap-3;
-  }
-  .sync-menu-notification .sync-history-list {
-    @apply m-0 w-full list-none rounded-lg border border-line bg-panel p-0;
-  }
-  .sync-history-list > li {
-    @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5;
-  }
-  .sync-history-list > li + li {
-    @apply border-t border-line;
-  }
-  .sync-history-list p {
-    @apply text-foreground;
-  }
-  .sync-history-status {
-    @apply capitalize;
-  }
-  .sync-menu .sync-history-action {
-    padding: calc(var(--control-padding-y) - 1px)
-      calc(var(--control-padding-x) - 1px);
-    border: 1px solid var(--border-default);
-    background: var(--surface-secondary);
-  }
-  .sync-queue-row {
-    @apply grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2;
-  }
-  .sync-queue-row[data-active] {
-    @apply py-0;
-  }
-  .sync-queue-project {
-    @apply min-w-0;
-  }
-  .sync-queue-project strong {
-    @apply block truncate text-body-sm font-medium text-foreground;
-  }
-  .sync-queue-project small {
-    @apply mt-1 block truncate text-body-xs text-secondary;
-  }
-  .sync-queue-action {
-    @apply min-w-20 shrink-0;
-  }
-  .sync-menu-health {
-    @apply flex shrink-0 items-center justify-between gap-3 border-t border-line px-4 py-3 text-body-xs text-muted;
-  }
-  .sync-menu-health > span {
-    @apply flex shrink-0 items-center gap-2;
-  }
-  .sync-menu-health > time {
-    @apply min-w-0 truncate text-right;
-  }
-  .sync-menu-health .dot.connected {
-    background: var(--green-text);
-    border-color: var(--green-text);
   }
   .navigation-action {
     @apply relative z-10 inline-flex h-9 w-full shrink-0 items-center justify-start gap-2 overflow-hidden rounded-lg bg-transparent px-2.5 py-2 text-label-sm text-muted;
@@ -765,9 +573,6 @@
   }
   .spacer {
     @apply flex-1;
-  }
-  .dot {
-    @apply inline-block h-1.5 w-1.5 shrink-0 rounded-full border border-secondary;
   }
   .source-label {
     @apply inline-flex items-center gap-1.5 text-xs font-normal text-secondary;
@@ -1919,29 +1724,6 @@
   }
 }
 
-.sync-status-indicator {
-  display: flex;
-  width: 16px;
-  height: 20px;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.sync-status-count {
-  margin-left: auto;
-}
-.sidebar-collapsed .sync-status-label {
-  display: none;
-}
-.sidebar-collapsed .sync-status-count {
-  position: absolute;
-  top: 0;
-  right: 0;
-  min-width: 14px;
-  height: 14px;
-  padding-inline: 2px;
-  font-size: 9px;
-}
 .resource-index-body > .resource-access-request {
   display: flex;
   width: fit-content;
@@ -2112,16 +1894,6 @@
 }
 .repository-menu-option:focus-visible {
   outline: 1px solid var(--border-focus);
-}
-.sync-status--header .sync-status-indicator {
-  display: grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-}
-.sync-status--header .sync-status-indicator.connected {
-  background: var(--green-surface);
 }
 .workspace-header .sync-status:hover,
 .workspace-header .workspace-repository-filter:hover,

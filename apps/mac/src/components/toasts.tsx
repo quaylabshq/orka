@@ -317,14 +317,13 @@ export function useToastNotice() {
     (message: string) => {
       if (!message) return;
       const toast = noticeToast(message);
-      const destination: ToastDestination | null =
-        /queued$|^Sync requested|^Upload retry requested/.test(toast.title)
-          ? "sync"
-          : /^Request |^Suggestion /.test(toast.title)
-            ? "requests"
-            : /^ENV set published|^Old ENV set|draft ready$/.test(toast.title)
-              ? "env"
-              : null;
+      const destination: ToastDestination | null = /queued$/.test(toast.title)
+        ? "sync"
+        : /^Request |^Suggestion /.test(toast.title)
+          ? "requests"
+          : /^ENV set published|^Old ENV set|draft ready$/.test(toast.title)
+            ? "env"
+            : null;
       if (!ENV_ENABLED && destination === "env") return;
       notify({
         ...toast,

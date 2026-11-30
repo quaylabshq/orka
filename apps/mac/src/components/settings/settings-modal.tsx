@@ -26,6 +26,7 @@ import {
 } from "./settings-navigation.js";
 import { SettingsGeneral, SettingsFolder } from "./settings-sections.js";
 import { SettingsDanger } from "./settings-danger.js";
+import { SettingsDiagnostics } from "./settings-diagnostics.js";
 import { SettingsDeviceScreen } from "./settings-devices.js";
 import { SettingsProfile } from "./settings-profile.js";
 import { SettingsMembers } from "./settings-members.js";
@@ -931,6 +932,7 @@ export const SettingsModal = forwardRef<
                           )}
                         </LoadingRegion>
                       </div>
+                      <SettingsDiagnostics state={state} />
                     </div>
                     {syncExtended && (
                       <p>
