@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -540,6 +541,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			}
 			content, err := s.Blobs.Read(project, hash)
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil, false, &HTTPError{Status: 404, Message: "Blob not found"}
+				}
 				return nil, false, err
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
