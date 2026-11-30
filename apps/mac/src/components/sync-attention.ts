@@ -1,8 +1,4 @@
-import type {
-  Activity,
-  ReviewRequest,
-  SessionConflict,
-} from "@portable/protocol";
+import type { ReviewRequest, SessionConflict } from "@portable/protocol";
 import type {
   Binding,
   LocalDraft,
@@ -41,6 +37,7 @@ export interface AttentionItem {
   title: string;
   resourceId?: string;
   kind?: ProjectResource["kind"];
+  sourceId?: string;
   messages: string[];
   errors: Snapshot["errors"];
   paths: string[];
@@ -53,13 +50,8 @@ export interface AttentionItem {
 
 export interface ProjectAttention {
   items: AttentionItem[];
-  outbox: Snapshot["outbox"];
-  accountError?: string;
   waitingRequests: ReviewRequest[];
   historyRequests: ReviewRequest[];
-  historyDrafts: LocalDraft[];
-  activity: Activity[];
-  accountIssues: Snapshot["errors"];
 }
 
 const skillConflictMessages = new Set([
@@ -69,99 +61,112 @@ const skillConflictMessages = new Set([
 export const isSkillConflictMessage = (message: string) =>
   skillConflictMessages.has(message);
 
-const staleVersionMessage =
-  "409: Resource changed; refresh and review the exact version again";
-const needsPlanReview = (upload: Snapshot["outbox"][number]) =>
-  upload.kind === "plan" && upload.reviewable === true;
+/** Local history the service could not attribute to a project. */
+export const accountIssues = (state: Snapshot) =>
+  state.errors.filter((error) =>
+    error.source.startsWith("history:unattributed:"),
+  );
 
-export interface SyncReviewItem {
-  projectId: string;
-  item: AttentionItem;
-  reason:
-    | "Local skill copies need review"
-    | "Shared version changed"
-    | "Queued upload needs review";
-  uploadId?: string;
-  showDetails: boolean;
+type AttentionRecords = Pick<
+  Snapshot,
+  | "resources"
+  | "bindings"
+  | "conflicts"
+  | "outbox"
+  | "errors"
+  | "reviewRequests"
+  | "drafts"
+>;
+
+/** Native scanners prefix targets with the project and, on multi-source projects, the source ID. */
+export function scanTarget(projectId: string, source: string) {
+  const prefix = `${projectId}:`;
+  if (!source.startsWith(prefix)) return;
+  const scan = /^(?:(?:source:)?([^:]+):)?scan:(.+)$/.exec(
+    source.slice(prefix.length),
+  );
+  if (scan) return { sourceId: scan[1], target: scan[2] };
 }
 
-/** Find decisions across the active workspace, with the same deduplication as Requests. */
-export function syncReviewItems(
-  state: Snapshot,
-  selectedProjectId: string,
-  selectedAttention: ProjectAttention,
-): SyncReviewItem[] {
-  const skillSources = new Set(
-    state.errors
-      .filter(({ error }) => isSkillConflictMessage(error))
-      .map(({ source }) => source),
-  );
-  const candidates = new Set([
-    selectedProjectId,
-    ...state.bindings
-      .filter(({ skillReviewFingerprint }) => skillReviewFingerprint)
-      .map(bindingProjectId),
-    ...Array.from(skillSources, (source) => source.split(":", 1)[0]),
-    ...state.resources
-      .filter(({ resourceId }) => skillSources.has(resourceId))
-      .map(({ projectId }) => projectId),
-    ...state.outbox.filter(needsPlanReview).map(({ project }) => project),
-  ]);
-  return state.projects.flatMap(({ id }) => {
-    if (!candidates.has(id)) return [];
-    const { items } =
-      id === selectedProjectId
-        ? selectedAttention
-        : projectAttention(state, id);
-    return items.flatMap<SyncReviewItem>((item) => {
-      const hasOtherReview = Boolean(
-        item.requests.length || item.draft || item.conflicts.length,
-      );
-      if (
-        item.kind === "skill" &&
-        item.binding?.installationState !== "kept_local" &&
-        (item.binding?.skillReviewFingerprint ||
-          item.messages.some(isSkillConflictMessage))
-      )
-        return [
-          {
-            projectId: id,
-            item,
-            reason: "Local skill copies need review",
-            showDetails:
-              hasOtherReview ||
-              item.uploads.length > 0 ||
-              item.messages.some((m) => !isSkillConflictMessage(m)),
-          },
-        ];
-      const upload = item.uploads.find(needsPlanReview);
-      return upload
-        ? [
-            {
-              projectId: id,
-              item,
-              reason:
-                upload.error === staleVersionMessage
-                  ? "Shared version changed"
-                  : "Queued upload needs review",
-              uploadId: upload.id,
-              showDetails:
-                hasOtherReview ||
-                item.uploads.length > 1 ||
-                item.messages.some((m) => m !== upload.error),
-            },
-          ]
-        : [];
+/** Split the native snapshot once so the header does not reindex the full catalog for every project. */
+export function workspaceAttention(
+  state: AttentionRecords & Pick<Snapshot, "projects">,
+) {
+  const byProject = new Map<string, Required<AttentionRecords>>();
+  for (const project of state.projects)
+    byProject.set(project.id, {
+      resources: [],
+      bindings: [],
+      conflicts: [],
+      outbox: [],
+      errors: [],
+      reviewRequests: [],
+      drafts: [],
     });
-  });
+  const owners =
+    state.errors.length || state.conflicts.length
+      ? new Map<string, string>()
+      : null;
+  for (const draft of state.drafts ?? []) {
+    byProject.get(draft.projectId)?.drafts.push(draft);
+    owners?.set(draft.resource.resourceId, draft.projectId);
+  }
+  for (const resource of state.resources) {
+    byProject.get(resource.projectId)?.resources.push(resource);
+    owners?.set(resource.resourceId, resource.projectId);
+  }
+  for (const request of state.reviewRequests ?? [])
+    byProject.get(request.projectId)?.reviewRequests.push(request);
+  for (const binding of state.bindings) {
+    const id = bindingProjectId(binding);
+    if (id) byProject.get(id)?.bindings.push(binding);
+  }
+  for (const upload of state.outbox)
+    byProject.get(upload.project)?.outbox.push(upload);
+  for (const conflict of state.conflicts) {
+    const id = owners?.get(conflict.resourceId);
+    if (id) byProject.get(id)?.conflicts.push(conflict);
+  }
+  for (const error of state.errors) {
+    const id = owners?.get(error.source) ?? error.source.split(":", 1)[0];
+    byProject.get(id)?.errors.push(error);
+  }
+  return state.projects.map((project) => ({
+    project,
+    ...projectAttention(byProject.get(project.id)!, project.id),
+  }));
+}
+
+function indexBindingPaths(
+  bindings: Binding[],
+  resources: Map<string, ProjectResource>,
+  projectId: string,
+) {
+  const paths = new Map<string, ProjectResource[]>();
+  for (const binding of bindings) {
+    if (bindingProjectId(binding) !== projectId) continue;
+    const id = bindingResourceId(binding);
+    const resource = id ? resources.get(id) : undefined;
+    if (!resource || (resource.kind !== "session" && resource.kind !== "plan"))
+      continue;
+    for (const path of binding.paths ?? []) {
+      const entries = paths.get(path);
+      if (entries) entries.push(resource);
+      else paths.set(path, [resource]);
+    }
+  }
+  return paths;
 }
 
 /** One attention item per resource, regardless of how many local records describe it. */
 export function projectAttention(
-  state: Snapshot,
+  state: AttentionRecords,
   projectId: string,
 ): ProjectAttention {
-  const resources = new Map(state.resources.map((r) => [r.resourceId, r]));
+  const resources = new Map<string, ProjectResource>();
+  for (const resource of state.resources)
+    if (resource.projectId === projectId)
+      resources.set(resource.resourceId, resource);
   const items = new Map<string, AttentionItem>();
   const outbox = state.outbox.filter((entry) => entry.project === projectId);
   const requests = (state.reviewRequests ?? []).filter(
@@ -170,12 +175,15 @@ export function projectAttention(
   const allDrafts = (state.drafts ?? []).filter(
     (d) => d.projectId === projectId,
   );
-  const knownResources = new Map(
-    [
-      ...allDrafts.map((draft) => draft.resource),
-      ...state.resources.filter((resource) => resource.projectId === projectId),
-    ].map((resource) => [resource.resourceId, resource]),
-  );
+  const knownResources = allDrafts.length
+    ? new Map([
+        ...allDrafts.map(
+          (draft) => [draft.resource.resourceId, draft.resource] as const,
+        ),
+        ...resources,
+      ])
+    : resources;
+  let bindingPaths: ReturnType<typeof indexBindingPaths> | undefined;
   const errorResourceId = (source: string): string | undefined => {
     if (knownResources.has(source)) return source;
     const installation = `${projectId}:installation:`;
@@ -210,13 +218,23 @@ export function projectAttention(
           ),
       ]);
     }
-    const prefix = `${projectId}:`;
-    if (!source.startsWith(prefix)) return;
-    const scan = /^(?:(?:source:)?([^:]+):)?scan:(.+)$/.exec(
-      source.slice(prefix.length),
-    );
+    const scan = scanTarget(projectId, source);
     if (!scan) return;
-    const [, sourceId, target] = scan;
+    const { sourceId, target } = scan;
+    if (target.startsWith("/")) {
+      bindingPaths ??= indexBindingPaths(
+        state.bindings,
+        knownResources,
+        projectId,
+      );
+      const exact = knownResources.get(target);
+      return uniqueResourceId([
+        exact && exact.sourceId === sourceId ? exact.resourceId : undefined,
+        ...(bindingPaths.get(target) ?? [])
+          .filter((resource) => resource.sourceId === sourceId)
+          .map((resource) => resource.resourceId),
+      ]);
+    }
     return uniqueResourceId(
       [...knownResources.values()]
         .filter((resource) => {
@@ -243,26 +261,11 @@ export function projectAttention(
                 `${embedded[1]}/sessions/${embedded[2]}/${embedded[3]}.md`
             );
           }
-          if (resource.resourceId === target) return true;
-          const path =
-            target.startsWith("/") &&
-            ["session", "plan"].includes(resource.kind)
-              ? target
-              : undefined;
-          return (
-            path !== undefined &&
-            state.bindings.some(
-              (binding) =>
-                bindingProjectId(binding) === projectId &&
-                bindingResourceId(binding) === resource.resourceId &&
-                binding.paths?.includes(path),
-            )
-          );
+          return resource.resourceId === target;
         })
         .map((resource) => resource.resourceId),
     );
   };
-  const latest = latestProjectDrafts(allDrafts, projectId);
   const activeDrafts = latestProjectDrafts(
     allDrafts.filter(
       (draft) =>
@@ -281,6 +284,7 @@ export function projectAttention(
       resourceId,
       title: resource?.title ?? title ?? "Sync issue",
       kind: resource?.kind,
+      sourceId: resource?.sourceId,
       messages: [],
       errors: [],
       paths: [],
@@ -297,7 +301,7 @@ export function projectAttention(
     item(key, request.resourceId, request.title).requests.push(request);
   }
   for (const conflict of state.conflicts) {
-    if (resources.get(conflict.resourceId)?.projectId !== projectId) continue;
+    if (!resources.has(conflict.resourceId)) continue;
     item(conflict.resourceId, conflict.resourceId).conflicts.push(conflict);
   }
   for (const binding of state.bindings) {
@@ -359,42 +363,11 @@ export function projectAttention(
     entry.messages = [...new Set(entry.messages)];
     entry.paths = [...new Set(entry.paths)];
   }
-  const accountError = state.sync?.error;
-  const resourceError =
-    state.sync?.online !== false &&
-    accountError &&
-    [
-      ...state.errors.map((error) => error.error),
-      ...state.outbox.map((upload) => upload.error),
-    ].includes(accountError);
   return {
     items: [...items.values()],
-    outbox,
-    accountError: resourceError ? undefined : accountError,
     waitingRequests: requests.filter(
       (r) => r.status === "pending" && !r.canReview,
     ),
     historyRequests: requests.filter((r) => r.status !== "pending"),
-    historyDrafts: allDrafts
-      .filter(
-        (draft) =>
-          !activeDrafts.includes(draft) &&
-          draft.status !== "proposed" &&
-          (!latest.includes(draft) ||
-            ["published", "approved", "dismissed", "rejected"].includes(
-              draft.status,
-            )),
-      )
-      .sort((a, b) =>
-        (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt),
-      ),
-    accountIssues: state.errors.filter((error) =>
-      error.source.startsWith("history:unattributed:"),
-    ),
-    activity: state.activity.filter(
-      (activity) =>
-        activity.notifyOwner === state.user &&
-        resources.get(activity.copyId)?.projectId === projectId,
-    ),
   };
 }

@@ -66,6 +66,7 @@ const simple: Outcomes = {
   import_bundle: "resource_bundle_imported",
   sync_now: "sync_manual_requested",
   retry_uploads: "sync_retry_requested",
+  rescan_project: "sync_retry_requested",
   start_source_sync: "sync_manual_requested",
 };
 

@@ -221,10 +221,14 @@ impl ProjectLifecycle for Connection {
 }
 
 pub fn queued_kind<'a>(path: &str, input: &'a Value) -> &'a str {
+    queued_resource_kind(path, &input["resource"])
+}
+
+pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a str {
     if matches!(path, "/v2/sessions/copy" | "/v2/sessions/resolve") {
         "session"
     } else {
-        input["resource"]["kind"].as_str().unwrap_or("")
+        resource["kind"].as_str().unwrap_or("")
     }
 }
 
