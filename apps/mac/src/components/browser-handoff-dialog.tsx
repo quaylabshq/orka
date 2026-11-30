@@ -6,7 +6,11 @@ import {
   ShieldAlertIcon,
 } from "lucide-react";
 import React, { useEffect, useId, useRef, useState } from "react";
-import type { ProjectResource } from "../types.js";
+import type {
+  ProjectResource,
+  SessionSnapshotDownload,
+  SessionSnapshotSelection,
+} from "../types.js";
 import { ActivityIndicator } from "./activity-indicator.js";
 import { Button } from "./button.js";
 import { Icon } from "./icon.js";
@@ -18,9 +22,15 @@ import { TextField } from "./text-field.js";
 import "./browser-handoff-dialog.css";
 
 const NOTE_LIMIT = 500;
+const MEMORY_LIMIT = 50;
+const SNAPSHOT_CHANGED =
+  "The session or a selected memory changed. Reopen the handoff to review it again.";
+const PUBLIC_ACCESS =
+  "Anyone with the link can view and download this redacted copy without signing in.";
 const SECRET_PREFIX = "HANDOFF_SECRET:";
 
 export interface HandoffCandidateMemory {
+  version: string;
   id: string;
   slug: string;
   title: string;
@@ -31,6 +41,7 @@ export interface HandoffCandidateMemory {
 }
 
 export interface HandoffCandidates {
+  sessionSnapshot: SessionSnapshotDownload & { title: string };
   session: {
     id: string;
     title: string;
@@ -83,26 +94,19 @@ function countLabel(count: number, singular: string, plural: string) {
 
 function validateReceiptUrl(raw: unknown, linkOrigin: string | null): string {
   const invalid = "The Orka service returned an unexpected handoff link.";
-  if (typeof raw !== "string" || !raw) throw new Error(invalid);
+  if (typeof raw !== "string" || !raw || !linkOrigin) throw new Error(invalid);
   let url: URL;
+  let expected: URL;
   try {
     url = new URL(raw);
+    expected = new URL(linkOrigin);
   } catch {
     throw new Error(invalid);
   }
   if (url.protocol !== "https:" && url.protocol !== "http:")
     throw new Error(invalid);
-  if (linkOrigin) {
-    let expected: URL;
-    try {
-      expected = new URL(linkOrigin);
-    } catch {
-      throw new Error(invalid);
-    }
-    if (url.origin !== expected.origin || url.protocol !== expected.protocol)
-      throw new Error(invalid);
-  }
   if (
+    url.origin !== expected.origin ||
     !/^\/handoff\/[a-f0-9]{64}$/.test(url.pathname) ||
     url.username ||
     url.password ||
@@ -184,6 +188,7 @@ function parseHandoffFailure(failure: unknown): {
 
 export function BrowserHandoffDialog({
   resource,
+  sessionSelection,
   accountId,
   serviceOrigin,
   linkOrigin,
@@ -193,6 +198,7 @@ export function BrowserHandoffDialog({
   onCloseAutoFocus,
 }: {
   resource: ProjectResource;
+  sessionSelection?: SessionSnapshotSelection;
   accountId: string | null;
   serviceOrigin?: string;
   linkOrigin: string | null;
@@ -210,6 +216,7 @@ export function BrowserHandoffDialog({
 
   const [candidates, setCandidates] = useState<HandoffCandidates | null>(null);
   const [loading, setLoading] = useState(!(stale || scopeChanged));
+  const [snapshotChanged, setSnapshotChanged] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
 
@@ -224,10 +231,11 @@ export function BrowserHandoffDialog({
   } | null>(null);
   const [receipt, setReceipt] = useState<CreateHandoffReceipt | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
-  const [copyError, setCopyError] = useState("");
+  const [receiptError, setReceiptError] = useState("");
 
   const showReceipt = Boolean(receipt && !scopeChanged);
-  const showStale = !showReceipt && (scopeChanged || (stale && !submitting));
+  const showStale =
+    !showReceipt && (scopeChanged || snapshotChanged || (stale && !submitting));
 
   const activeRef = useRef(true);
   const scopeRef = useRef({ accountId, serviceOrigin });
@@ -274,6 +282,7 @@ export function BrowserHandoffDialog({
     pendingRequestRef.current = null;
     void invoke<HandoffCandidates>("handoff_candidates", {
       sessionId: resource.resourceId,
+      sessionSnapshot: sessionSelection,
       accountId,
       serviceOrigin,
     })
@@ -283,6 +292,7 @@ export function BrowserHandoffDialog({
         setSelectedIds(
           result.memories
             .filter((memory) => memory.preselected)
+            .slice(0, MEMORY_LIMIT)
             .map((memory) => memory.id),
         );
         setIncludeToolCalls(false);
@@ -291,9 +301,9 @@ export function BrowserHandoffDialog({
       .catch((failure: unknown) => {
         if (canceled || !activeRef.current) return;
         setCandidates(null);
-        setLoadError(
-          failure instanceof Error ? failure.message : String(failure),
-        );
+        const { message } = parseHandoffFailure(failure);
+        if (message === SNAPSHOT_CHANGED) setSnapshotChanged(true);
+        else setLoadError(message);
       })
       .finally(() => {
         if (!canceled && activeRef.current) setLoading(false);
@@ -301,13 +311,22 @@ export function BrowserHandoffDialog({
     return () => {
       canceled = true;
     };
-  }, [loadAttempt, resource.resourceId, accountId, serviceOrigin, showStale]);
+  }, [
+    loadAttempt,
+    resource.resourceId,
+    sessionSelection,
+    accountId,
+    serviceOrigin,
+    showStale,
+  ]);
 
   const memories = candidates?.memories ?? [];
   const selectedSet = new Set(selectedIds);
-  const orderedMemoryIds = memories
-    .filter((memory) => selectedSet.has(memory.id))
-    .map((memory) => memory.id);
+  const selectedMemories = memories.filter((memory) =>
+    selectedSet.has(memory.id),
+  );
+  const orderedMemoryIds = selectedMemories.map((memory) => memory.id);
+  const selectionFull = selectedIds.length >= MEMORY_LIMIT;
   const trimmedNote = handoffNote.trim();
   const noteChars = Array.from(trimmedNote).length;
   const noteTooLong = noteChars > NOTE_LIMIT;
@@ -323,16 +342,25 @@ export function BrowserHandoffDialog({
 
   const toggleMemory = (id: string) => {
     setSubmitError(null);
-    setSelectedIds((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id],
-    );
+    setSelectedIds((current) => {
+      if (current.includes(id)) return current.filter((item) => item !== id);
+      return current.length < MEMORY_LIMIT ? [...current, id] : current;
+    });
   };
 
   const selectAllMemories = () => {
     setSubmitError(null);
-    setSelectedIds(memories.map((memory) => memory.id));
+    setSelectedIds((current) => {
+      const remaining = memories.filter(
+        (memory) => !current.includes(memory.id),
+      );
+      return [
+        ...current,
+        ...remaining
+          .slice(0, MEMORY_LIMIT - current.length)
+          .map((memory) => memory.id),
+      ];
+    });
   };
 
   const clearMemories = () => {
@@ -365,7 +393,11 @@ export function BrowserHandoffDialog({
       const result = await invoke<CreateHandoffReceipt>("create_handoff", {
         input: {
           sessionId: resource.resourceId,
+          sessionSnapshot: candidates.sessionSnapshot,
           memoryIds: orderedMemoryIds,
+          memoryVersions: Object.fromEntries(
+            selectedMemories.map((memory) => [memory.id, memory.version]),
+          ),
           handoffNote: trimmedNote || null,
           includeToolCalls: effectiveIncludeTools,
           requestId,
@@ -395,7 +427,7 @@ export function BrowserHandoffDialog({
       pendingRequestRef.current = null;
       setReceipt({ ...result, url: validatedUrl });
       setCopyStatus("");
-      setCopyError("");
+      setReceiptError("");
     } catch (failure: unknown) {
       if (
         !activeRef.current ||
@@ -404,6 +436,11 @@ export function BrowserHandoffDialog({
       )
         return;
       const parsed = parseHandoffFailure(failure);
+      if (parsed.message === SNAPSHOT_CHANGED) {
+        pendingRequestRef.current = null;
+        setSnapshotChanged(true);
+        return;
+      }
       if (!parsed.preserveRequestId) {
         pendingRequestRef.current = null;
       }
@@ -418,10 +455,12 @@ export function BrowserHandoffDialog({
     try {
       await navigator.clipboard.writeText(receipt.url);
       setCopyStatus("Link copied.");
-      setCopyError("");
+      setReceiptError("");
     } catch {
       setCopyStatus("");
-      setCopyError("Couldn’t copy the link. Select it and copy it manually.");
+      setReceiptError(
+        "Couldn’t copy the link. Select it and copy it manually.",
+      );
     }
   };
 
@@ -575,6 +614,25 @@ export function BrowserHandoffDialog({
               Copy link
             </Button>
           </div>
+          <div className="browser-handoff-disclosure">
+            <Icon icon={GlobeIcon} size="sm" variant="secondary" />
+            <p>{PUBLIC_ACCESS}</p>
+          </div>
+          <div>
+            <Button
+              size="sm"
+              onClick={() => {
+                setReceiptError("");
+                void invoke("open_web_link", { url: receipt.url }).catch(() =>
+                  setReceiptError(
+                    "Couldn’t open your browser. Copy the link to open it manually.",
+                  ),
+                );
+              }}
+            >
+              Preview in browser
+            </Button>
+          </div>
           <dl className="browser-handoff-summary" aria-label="Handoff contents">
             <div>
               <dt>Conversation</dt>
@@ -600,9 +658,9 @@ export function BrowserHandoffDialog({
               <dd>{expiresLabel ?? "In 7 days"}</dd>
             </div>
           </dl>
-          {copyError && (
+          {receiptError && (
             <p className="browser-handoff-alert" role="alert">
-              {copyError}
+              {receiptError}
             </p>
           )}
           <p className="browser-handoff-status" role="status">
@@ -614,7 +672,9 @@ export function BrowserHandoffDialog({
         <p className="browser-handoff-alert" role="alert">
           {scopeChanged
             ? "Account or service changed. Open the handoff again."
-            : "This session is no longer available. Close this dialog to continue."}
+            : snapshotChanged
+              ? SNAPSHOT_CHANGED
+              : "This session is no longer available. Close this dialog to continue."}
         </p>
       ) : loading ? (
         <div className="browser-handoff-loading" aria-busy="true">
@@ -658,11 +718,14 @@ export function BrowserHandoffDialog({
                       className="browser-handoff-bulk-action"
                       disabled={
                         submitting ||
+                        selectionFull ||
                         orderedMemoryIds.length === memories.length
                       }
                       onClick={selectAllMemories}
                     >
-                      Select all
+                      {memories.length > MEMORY_LIMIT
+                        ? "Select up to 50"
+                        : "Select all"}
                     </Button>
                     <Button
                       size="sm"
@@ -676,6 +739,13 @@ export function BrowserHandoffDialog({
                   </div>
                 )}
               </div>
+              {memories.length > MEMORY_LIMIT && (
+                <p className="browser-handoff-status">
+                  {selectionFull
+                    ? "50 memories selected. Uncheck one to choose another."
+                    : "Choose up to 50 memories per handoff."}
+                </p>
+              )}
               {memories.length === 0 ? (
                 <p className="browser-handoff-empty">
                   No project memories available to attach.
@@ -688,16 +758,17 @@ export function BrowserHandoffDialog({
                 >
                   {memories.map((memory) => {
                     const checked = selectedSet.has(memory.id);
+                    const disabled = submitting || (!checked && selectionFull);
                     return (
                       <label
                         key={memory.id}
                         className="browser-handoff-memory-row"
-                        data-disabled={submitting || undefined}
+                        data-disabled={disabled || undefined}
                       >
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={submitting}
+                          disabled={disabled}
                           onChange={() => toggleMemory(memory.id)}
                         />
                         <span
@@ -791,10 +862,7 @@ export function BrowserHandoffDialog({
 
           <div className="browser-handoff-disclosure">
             <Icon icon={GlobeIcon} size="sm" variant="secondary" />
-            <p>
-              Anyone with the link can view and download this redacted copy
-              without signing in. Expires in 7 days.
-            </p>
+            <p>{PUBLIC_ACCESS} Expires in 7 days.</p>
           </div>
         </div>
       ) : null}

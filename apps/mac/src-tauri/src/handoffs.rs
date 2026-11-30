@@ -2,13 +2,14 @@
 //! project memories that the Orka service serves at a private browser link.
 //! Nothing here changes sharing, sync or governance state.
 use crate::{
+    commands::{self, SessionSnapshotSelection},
     db::{self, Result},
-    governance, indexer, local_resources, native, projects, session_forks, session_presentation,
+    governance, indexer, local_resources, native, projects, session_presentation,
     session_redaction::SessionRedactor,
     session_translation, sync,
 };
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -45,9 +46,11 @@ pub(crate) const TOO_LARGE: &str =
 /// The leading code of every error for a secret that blocked a handoff,
 /// whether this Mac or the service found it.
 pub(crate) const SECRET_CODE: &str = "HANDOFF_SECRET";
-const MEMORY_UNAVAILABLE: &str =
-    "A selected memory is no longer available. Refresh the handoff and try again.";
+const SESSION_UNAVAILABLE: &str = "This session is no longer available.";
 const SENT_LIMIT: usize = 4;
+const MAX_MEMORIES: usize = 50;
+pub(crate) const REVIEW_CHANGED: &str =
+    "The session or a selected memory changed. Reopen the handoff to review it again.";
 
 /// The account and service a request started with. Every service call is bound
 /// to it, and the local database is rechecked around each call.
@@ -237,15 +240,16 @@ fn remember(sending: Sending) {
 }
 
 /// The bytes already sent for this request ID with the same selection.
-fn resend(key: &SentKey, selection: &Value) -> Option<(Vec<u8>, [usize; 4])> {
-    let mut sent = sent();
-    let at = sent.iter().position(|sending| sending.key == *key)?;
-    if sent[at].selection != *selection {
-        // A changed selection is a different handoff; the service decides.
-        sent.remove(at);
-        return None;
+fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 4])>> {
+    let cache = sent();
+    let Some(sending) = cache.iter().find(|sending| sending.key == *key) else {
+        return Ok(None);
+    };
+    if sending.selection != *selection {
+        // Keep the original bytes recoverable after a lost acknowledgement.
+        return Err("This request ID was already used for a different handoff".into());
     }
-    Some((sent[at].body.clone(), sent[at].summary))
+    Ok(Some((sending.body.clone(), sending.summary)))
 }
 
 /// Map a rejected create to user copy. A secret keeps its leading code.
@@ -672,15 +676,34 @@ struct Session {
     records: Vec<Value>,
 }
 
-fn session(db: &Connection, id: &str) -> Result<Session> {
+fn session(
+    db: &Connection,
+    id: &str,
+    snapshot: Option<&SessionSnapshotSelection>,
+) -> Result<Session> {
     Uuid::parse_str(id).map_err(|_| "Invalid session")?;
     let resource = local_resources::resource(db, id)?;
     if resource["kind"] != "session"
         || resource["deleted"] == true
         || resource["access"]["mode"] == "hidden"
     {
-        return Err("This session is no longer available.".into());
+        return Err(SESSION_UNAVAILABLE.into());
     }
+    let read = match snapshot {
+        Some(snapshot) => commands::validated_session_snapshot(db, id, snapshot).map_err(|e| {
+            if e == commands::SESSION_SNAPSHOT_CHANGED {
+                REVIEW_CHANGED.to_owned()
+            } else {
+                e
+            }
+        })?,
+        None => commands::inspection_source(db, id, None)?.read(db)?,
+    };
+    if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
+        return Err(SESSION_UNAVAILABLE.into());
+    }
+    let records = read.records()?.into_owned();
+    let resource = read.resource;
     let source = match resource["source"].as_str() {
         Some("claude") => "claude",
         Some("codex") => "codex",
@@ -695,10 +718,6 @@ fn session(db: &Connection, id: &str) -> Result<Session> {
             .as_str()
             .map(str::to_owned),
     };
-    // Local sessions read their current native file; synced ones their snapshot.
-    let records = session_forks::reading_resource(db, &resource)?
-        .records()?
-        .into_owned();
     Ok(Session {
         resource,
         project,
@@ -781,6 +800,18 @@ impl Memory {
         } else {
             slugify(&scrubbed)
         }
+    }
+
+    fn version(&self) -> String {
+        // File hashes bind the content. The other fields determine the exported
+        // title, filename and scope and can change without a file edit.
+        let identity = json!([
+            self.resource["files"],
+            self.name(),
+            self.title(),
+            self.scope
+        ]);
+        db::digest(identity.to_string().as_bytes())
     }
 
     fn root_instruction(&self) -> bool {
@@ -902,8 +933,27 @@ fn message_count(turns: &[Turn]) -> usize {
     turns.iter().filter(|turn| !turn.text.is_empty()).count()
 }
 
-pub(crate) fn candidates_with(db: &Connection, session_id: &str) -> Result<Value> {
-    let session = session(db, session_id)?;
+#[derive(Serialize, Deserialize)]
+struct HandoffSnapshot {
+    #[serde(flatten)]
+    selection: SessionSnapshotSelection,
+    title: String,
+}
+
+pub(crate) fn candidates_with(
+    db: &Connection,
+    session_id: &str,
+    selection: Option<&SessionSnapshotSelection>,
+) -> Result<Value> {
+    let session = session(db, session_id, selection)?;
+    let title = clamp_title(&SessionRedactor::text(&session_title(&session)));
+    let snapshot = HandoffSnapshot {
+        selection: SessionSnapshotSelection::hashed(
+            selection.and_then(|s| s.conflict_id.clone()),
+            commands::session_snapshot_hash(&session.resource),
+        ),
+        title: title.clone(),
+    };
     let project_id = session.project["id"].as_str().ok_or("Missing project")?;
     let delivered = match &session.native_id {
         Some(native) => native::handoff_session_memories(db, project_id, native)?,
@@ -918,14 +968,15 @@ pub(crate) fn candidates_with(db: &Connection, session_id: &str) -> Result<Value
             redactor.text(&memory.content);
             let preselected =
                 memory.root_instruction() || delivered.iter().any(|id| id == memory.id());
-            json!({"id":memory.id(),"slug":memory.slug(),"title":title,"scope":memory.scope,"preselected":preselected,"byteSize":memory.size,"redactionCount":redactor.count})
+            json!({"id":memory.id(),"version":memory.version(),"slug":memory.slug(),"title":title,"scope":memory.scope,"preselected":preselected,"byteSize":memory.size,"redactionCount":redactor.count})
         })
         .collect::<Vec<_>>();
     memories.sort_by_key(|memory| memory["preselected"] != true);
     Ok(json!({
+        "sessionSnapshot":snapshot,
         "session":{
             "id":session.resource["resourceId"],
-            "title":clamp_title(&SessionRedactor::text(&session_title(&session))),
+            "title":title,
             "source":session.source,
             "messageCount":message_count(&turns),
             "toolCallCount":tool_count(&turns),
@@ -956,6 +1007,8 @@ pub(crate) struct Prepared {
 
 struct Request {
     session: String,
+    snapshot: HandoffSnapshot,
+    memory_versions: std::collections::BTreeMap<String, String>,
     memories: Vec<String>,
     note: Option<String>,
     include_tools: bool,
@@ -972,6 +1025,9 @@ fn request(input: &Value) -> Result<Request> {
         let id = id.as_str().ok_or("Invalid memory selection")?;
         if !memories.iter().any(|known| known == id) {
             memories.push(id.to_owned());
+            if memories.len() > MAX_MEMORIES {
+                return Err(format!("Choose up to {MAX_MEMORIES} memories per handoff."));
+            }
         }
     }
     if !input["memoryIds"].is_null() && !input["memoryIds"].is_array() {
@@ -1002,7 +1058,18 @@ fn request(input: &Value) -> Result<Request> {
             .to_string(),
         _ => return Err("Invalid handoff request".into()),
     };
+    let snapshot =
+        serde_json::from_value(input["sessionSnapshot"].clone()).map_err(|_| REVIEW_CHANGED)?;
+    let memory_versions: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(input["memoryVersions"].clone()).map_err(|_| REVIEW_CHANGED)?;
+    if memory_versions.len() != memories.len()
+        || !memories.iter().all(|id| memory_versions.contains_key(id))
+    {
+        return Err(REVIEW_CHANGED.into());
+    }
     Ok(Request {
+        snapshot,
+        memory_versions,
         session,
         memories,
         note,
@@ -1012,8 +1079,20 @@ fn request(input: &Value) -> Result<Request> {
 }
 
 fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
-    let session = session(db, &request.session)?;
+    let session =
+        session(db, &request.session, Some(&request.snapshot.selection)).map_err(|error| {
+            match error.as_str() {
+                SESSION_UNAVAILABLE | "Resource unavailable" | "Project unavailable" => {
+                    REVIEW_CHANGED.to_owned()
+                }
+                _ => error,
+            }
+        })?;
     let mut redactor = Redactor::default();
+    let title = clamp_title(&redactor.text(&session_title(&session)));
+    if title != request.snapshot.title {
+        return Err(REVIEW_CHANGED.into());
+    }
     let mut turns = transcript(&session.records, request.include_tools)?;
     if message_count(&turns) == 0 {
         return Err("This session has no readable conversation to hand off.".into());
@@ -1043,7 +1122,10 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         let memory = available
             .iter()
             .find(|memory| memory.id() == id)
-            .ok_or(MEMORY_UNAVAILABLE)?;
+            .ok_or(REVIEW_CHANGED)?;
+        if request.memory_versions[id] != memory.version() {
+            return Err(REVIEW_CHANGED.into());
+        }
         memories.push(json!({
             "slug":memory.slug(),
             "title":redactor.text(&memory.title()),
@@ -1053,7 +1135,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
     }
     let mut body = json!({
         "requestId":request.id,
-        "title":clamp_title(&redactor.text(&session_title(&session))),
+        "title":title,
         "source":session.source,
         "includeToolCalls":request.include_tools,
         "memories":memories,
@@ -1159,13 +1241,15 @@ async fn create_in(
     }
     let selection = json!([
         request.session,
+        request.snapshot,
         request.memories,
+        request.memory_versions,
         request.note,
         request.include_tools
     ]);
     // An earlier attempt's bytes may already be on the service, so a later
     // failure to reach it cannot say that nothing was shared.
-    let cached = resend(key, &selection);
+    let cached = resend(key, &selection).map_err(|error| (error, false))?;
     let earlier = cached.is_some();
     let unsent = if earlier { UNCONFIRMED } else { NOT_SENT };
     let browser = match scope.browser_origin().await {
@@ -1367,12 +1451,13 @@ pub(crate) async fn revoke_with(
 
 pub(crate) fn candidates_command(
     session_id: &str,
+    snapshot: Option<&SessionSnapshotSelection>,
     account: Option<String>,
     origin: Option<String>,
 ) -> Result<Value> {
     let scope = Scope::current_or(account, origin)?;
     let db = db::open()?;
-    let result = candidates_with(&db, session_id)?;
+    let result = candidates_with(&db, session_id, snapshot)?;
     scope.check(&db)?;
     Ok(result)
 }
@@ -1390,10 +1475,19 @@ where
 #[tauri::command]
 pub async fn handoff_candidates(
     session_id: String,
+    session_snapshot: Option<SessionSnapshotSelection>,
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || candidates_command(&session_id, account_id, service_origin)).await
+    blocking(move || {
+        candidates_command(
+            &session_id,
+            session_snapshot.as_ref(),
+            account_id,
+            service_origin,
+        )
+    })
+    .await
 }
 
 #[tauri::command]

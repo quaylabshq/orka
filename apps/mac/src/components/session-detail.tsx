@@ -207,8 +207,9 @@ export function SessionDetail({
             actions={actions}
             sessionSelection={sessionSelection}
             onShareHandoff={
-              browserHandoff.available
-                ? (returnFocus) => browserHandoff.open(resource, returnFocus)
+              browserHandoff.available && sessionSelection !== null
+                ? (returnFocus) =>
+                    browserHandoff.open(resource, sessionSelection, returnFocus)
                 : undefined
             }
             onError={onError}
