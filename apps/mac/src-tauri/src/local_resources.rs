@@ -49,8 +49,6 @@ pub fn origin(
     )
 }
 
-/// Keep identity and ownership outside the prunable reading catalog so an
-/// archived native history retains its origin when it becomes available again.
 pub fn remember_origin(
     db: &Connection,
     project: &Value,
@@ -119,7 +117,6 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
     }
     let published = match shared(db, id)? {
         Some(resource) => Some(resource),
-        // A teammate's promotion never owns this Mac's independently learned memory.
         None if input["kind"] == "memory" && input["source"] != "shared" => shared(
             db,
             &context_sharing::publication_id(
@@ -132,7 +129,6 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         None => None,
     };
     let mut resource = if let Some(resource) = published.filter(|r| r["deleted"] != true) {
-        // A downloaded teammate copy remains the authorized shared version.
         if resource["owner"] != user || resource["files"] == input["files"] {
             return Ok(Some(resource));
         }
@@ -141,7 +137,6 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         resource["sharedRevision"] = resource["revision"].clone();
         resource
     } else {
-        // Never resurrect a revoked teammate resource as a new personal item.
         if entry["owner"].is_string() && entry["owner"] != user {
             return Ok(None);
         }
@@ -193,8 +188,6 @@ pub fn catalog(db: &Connection, project: &Value, kind: &str) -> Result<Value> {
     read_catalog(db, project, kind, errors, true)
 }
 
-/// A read-only view for exports, including private cached content when its
-/// original files are gone. Keep the same ownership and source checks as reads.
 pub(crate) fn cached_catalog(db: &Connection, project: &Value, kind: &str) -> Result<Value> {
     read_catalog(db, project, kind, Vec::new(), false)
 }
@@ -222,7 +215,6 @@ fn read_catalog(
                 let local_id = entry["resource"]["resourceId"]
                     .as_str()
                     .ok_or("Missing resource")?;
-                // Preserve provenance after access revocation removes shared state.
                 if !db::rows(
                     db,
                     "SELECT value FROM local_resources WHERE id=?",
@@ -313,8 +305,6 @@ pub async fn local_resource_catalog(
         let refresh = refresh.unwrap_or(true);
         let lock = if refresh { projects::try_lock()? } else { None };
         let db = db::open()?;
-        // A read transaction sees one committed catalog even while the daemon
-        // updates projects, ownership, and discoveries on another connection.
         let tx = db
             .unchecked_transaction()
             .map_err(|error| error.to_string())?;
@@ -328,7 +318,6 @@ pub async fn local_resource_catalog(
         }
         let project = governance::project(&tx, &project_id)?;
         if lock.is_some() {
-            // Discovery owns per-source transactions and provenance writes.
             tx.commit().map_err(|error| error.to_string())?;
             catalog(&db, &project, &kind)
         } else {
@@ -390,8 +379,6 @@ fn local_entry(db: &Connection, id: &str) -> Result<Option<(Value, Value)>> {
     Ok(None)
 }
 
-/// Local reading content is deliberately separate from governance::resource,
-/// which remains the source for every operation that mutates shared resources.
 pub fn resource(db: &Connection, id: &str) -> Result<Value> {
     if let Some((project, entry)) = local_entry(db, id)? {
         if let Some(mut resource) = normalize(db, &project, &entry)? {
@@ -437,8 +424,6 @@ struct LocalSession<'a> {
     require_catalog_match: bool,
 }
 
-/// Resolve catalog history using the same native identity and source routing
-/// as discovery. Codex may have moved the transcript to its archive.
 fn resolve_session<'a>(
     db: &Connection,
     project: &Value,
@@ -477,8 +462,6 @@ fn resolve_session<'a>(
             .ok_or("Native session unavailable")?,
     );
     let home = session_home(tool)?;
-    // Trust the configured Codex home, including its alias. Validate the
-    // transcript's path beneath the resolved home without following child links.
     let (home, path) = if tool == "codex" {
         codex_home_location(&home, path)?
     } else {
@@ -521,8 +504,6 @@ fn resolve_session<'a>(
     let checkout = resolved
         .for_session(tool, id, &cwd)?
         .ok_or("The session is no longer in this repository.")?;
-    // A readable identity and cwd must pass attribution before a malformed
-    // format can fall back to a stored snapshot.
     crate::session_translation::format(tool, &records).map_err(SessionReadError::Unavailable)?;
     Ok(LocalSession {
         tool,
@@ -552,8 +533,6 @@ pub(crate) fn live_session(
         session.scope.as_deref(),
         session.codex.as_ref(),
     )?;
-    // An unreadable tree could contain a newer generation. An exact
-    // reconstruction is safe to show as the last cataloged snapshot.
     if session.require_catalog_match
         && entry["resource"]["files"] != json!(snapshot.content.manifest())
     {
@@ -574,8 +553,6 @@ pub(crate) fn reading_session(
     live_session(db, &project, &entry)
 }
 
-/// Project export also accepts archived and recoverable deleted projects.
-/// Reuse its authorized project snapshot instead of opening an active project.
 pub(crate) fn export_session(
     db: &Connection,
     project: &Value,
@@ -604,8 +581,6 @@ pub(crate) fn export_session(
     }
 }
 
-/// A previously discovered file manifest can key the in-memory conversation
-/// cache only while the original and its ancestry are still the same.
 pub(crate) fn unchanged_session_manifest(db: &Connection, resource: &Value) -> Result<bool> {
     Ok(unchanged_session_file(db, resource)?.is_some())
 }
@@ -616,8 +591,6 @@ pub(crate) struct DiscoveredSessionFile {
     pub(crate) raw_hash: Option<String>,
 }
 
-/// Return the observed native file only after validating its original scan,
-/// repository attribution and complete ancestor set against the current scope.
 pub(crate) fn unchanged_session_file(
     db: &Connection,
     resource: &Value,
@@ -648,7 +621,6 @@ pub(crate) fn unchanged_session_file(
         return Ok(None);
     };
     let home = session_home(tool)?;
-    // Scan-cache keys and dependency paths use the original, configured spelling.
     if tool == "codex" {
         let (canonical_home, canonical_path) = codex_home_location(&home, path)?;
         crate::resource_commands::canonical_path(&canonical_home, &canonical_path)?;
@@ -680,7 +652,6 @@ pub(crate) fn unchanged_session_file(
         return Ok(None);
     }
     if tool == "codex" {
-        // Import recovery can change eligibility while the file is unchanged.
         if !crate::codex_import::attempts(db)?.is_empty() {
             return Ok(None);
         }

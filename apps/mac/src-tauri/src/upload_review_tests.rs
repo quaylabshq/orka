@@ -20,8 +20,6 @@ fn prepare() -> (Fixture, Value, Value, Value, PathBuf) {
         &json!({"apiUrl":"https://plan-review.example"}),
     )
     .unwrap();
-    // The normal configure path opens the selected service before caching blobs.
-    // Complete that initialization here too, before constructing file manifests.
     drop(db::open().unwrap());
     let resource_id = uuid::Uuid::new_v4().to_string();
     let upload_id = uuid::Uuid::new_v4().to_string();
@@ -306,7 +304,6 @@ fn snapshot_identifies_temporary_upload_errors_only_for_eligible_sharing() {
     project["sources"] =
         json!([{"id":"broken","path":f.root.join("missing")},{"id":"healthy","path":f.root}]);
     db::upsert(&f.db, "projects", id, "", &project).unwrap();
-    // An older row without a source could belong to the missing repository.
     assert_eq!(transient(), false);
     project["sources"][0]["removedAt"] = json!("2026-11-29T00:00:00Z");
     db::upsert(&f.db, "projects", id, "", &project).unwrap();

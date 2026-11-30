@@ -101,7 +101,6 @@ pub struct Pin {
 }
 
 pub fn canonical(value: &impl Serialize) -> Result<String> {
-    // Going through Value sorts object fields; serialized structs retain declaration order.
     serde_json::to_value(value)
         .map(|v| v.to_string())
         .map_err(|_| "Invalid ENV metadata".into())

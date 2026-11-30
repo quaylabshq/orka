@@ -59,7 +59,6 @@
   letter-spacing: var(--heading-lg-letter-spacing);
 }
 
-/* The recent-update palette matches the selected Figma screen. */
 .home-overview-kind--memory {
   --home-kind-color: var(--blue-text);
   --home-kind-surface: var(--blue-surface);

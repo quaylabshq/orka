@@ -7,7 +7,6 @@ import { SourceLabel } from "./source-label.js";
 const isShared = (resource: Resource) =>
   !resource.local && resource.revision > 0;
 
-/** The title card chip for anything that isn't fully shared. */
 export function sharingStatus(resource: Resource) {
   if (!resource.local && !resource.localChanges) return null;
   return (
@@ -19,7 +18,6 @@ export function sharingStatus(resource: Resource) {
   );
 }
 
-/** Info card facts shared by memories, plans, and sessions. */
 export function detailFacts(resource: Resource, author: string): DetailFact[] {
   return [
     { label: "Updated by", value: author },
@@ -41,7 +39,6 @@ export function detailFacts(resource: Resource, author: string): DetailFact[] {
   ];
 }
 
-/** The same facts on one line, for the compact reader. */
 export function detailMeta(resource: Resource, author: string) {
   return (
     <>

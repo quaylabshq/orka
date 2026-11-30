@@ -110,7 +110,6 @@ interface Row {
   onOpen: () => void;
 }
 
-/** A titled table whose whole row opens the review. */
 function ReviewSection({
   title,
   first,
@@ -178,8 +177,6 @@ function ReviewSection({
               aria-disabled={disabled || undefined}
               onClick={(event) => {
                 if (disabled) return;
-                // WebKit does not focus a clicked control, so name the row's
-                // button as the place focus returns to when the review closes.
                 event.currentTarget
                   .querySelector<HTMLElement>(".resource-table-open")
                   ?.focus();
@@ -237,7 +234,6 @@ const statusColumn: Column = {
 };
 const sentColumn: Column = { id: "date", label: "Sent", icon: ClockIcon };
 
-/** Fades the edge of a scrolling list where rows are hidden. */
 function useScrollFade(content: string) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -265,7 +261,6 @@ function useScrollFade(content: string) {
 
 export interface ReviewSelection {
   id: string;
-  /** The requests the stepper walks: the section the review was opened from. */
   queue: string[];
 }
 
@@ -283,7 +278,6 @@ export function ReviewsPage({
   project: Project;
   scope: string;
   state: Snapshot;
-  /** The request open on the review page; the list stays mounted behind it. */
   review: ReviewSelection | null;
   onReview: (review: ReviewSelection | null) => void;
   destination?: { view: ReviewsView; request: symbol };
@@ -295,7 +289,6 @@ export function ReviewsPage({
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // The view survives a trip through Settings, which unmounts this page.
   const [view, setView] = useState<ReviewsView>(
     () => rememberedViews.get(scope) ?? "open",
   );
@@ -337,8 +330,6 @@ export function ReviewsPage({
       throw error;
     }
   }, [call]);
-  // Snapshots are polled even when nothing changed. Revalidate only when
-  // a request changes, ignoring notification-read updates and list order.
   const requestState = JSON.stringify(
     (state.reviewRequests ?? [])
       .filter((item) => item.projectId === project.id)
@@ -390,7 +381,6 @@ export function ReviewsPage({
     }
   };
   const members = catalog?.members ?? [];
-  // The decision response is authoritative even if reading the catalog fails.
   const requests = (catalog?.requests ?? []).map((item) => {
     const outcome = decision(item.id).outcome;
     return outcome ? { ...item, ...outcome } : item;
@@ -413,7 +403,6 @@ export function ReviewsPage({
   );
   const titleOf = (item: ReviewRequest) =>
     requestTitle(item, resources.get(item.resourceId));
-  /** Sends one decision. The lists refresh behind it; a failed refresh is not a failed decision. */
   const decide = async (item: ReviewRequest, choice: Decision) => {
     const prior = decision(item.id);
     if (prior.sending || prior.outcome)
@@ -441,7 +430,6 @@ export function ReviewsPage({
       };
       record("review_decision_failed");
       reviewDecisions.fail(scope, item.id, failure);
-      // The message still matters if the reviewer left or lost access.
       if (
         !mounted.current ||
         viewing.current !== item.id ||
@@ -457,7 +445,6 @@ export function ReviewsPage({
       record(
         result.status === "approved" ? "review_approved" : "review_rejected",
       );
-    // The request stays locked until the lists show its new status.
     await load()
       .then(onRefresh)
       .catch(() => {})
@@ -473,7 +460,6 @@ export function ReviewsPage({
     setAccess(item.id);
     void call("read-notification", { id: item.id }).catch(() => {});
   };
-  // A decision can land after the reviewer has moved on. It must not pull them back.
   const viewing = useRef<string | undefined>(undefined);
   useEffect(() => {
     viewing.current = review?.id ?? access ?? undefined;
@@ -481,7 +467,6 @@ export function ReviewsPage({
       viewing.current = undefined;
     };
   });
-  // A page mounted after a decision was sent reloads once it settles.
   const seenSettled = useRef(settled);
   useEffect(() => {
     if (seenSettled.current === settled) return;
@@ -495,7 +480,6 @@ export function ReviewsPage({
     cells: (item: ReviewRequest) => React.ReactNode[],
   ): Row[] => {
     const sorted = [...items].sort(newest);
-    // Access requests open a dialog, so the stepper walks only the pages.
     const queue = sorted
       .filter((item) => item.type !== "access")
       .map((item) => item.id);
@@ -523,8 +507,6 @@ export function ReviewsPage({
     <Sent value={item.createdAt} />,
     <StatusPill status={requestStatus(item.status)} />,
   ]);
-  // An item can hold a shared update and local edits at once. Each keeps its
-  // own row, because each opens a different review.
   const onThisMac = (
     attention?.items.filter((item) => item.binding || item.draft) ?? []
   ).flatMap((item): Row[] => {
@@ -592,7 +574,6 @@ export function ReviewsPage({
   }, [lostAccess]);
   const lostReview = Boolean(review && catalog && !reviewed);
   useEffect(() => {
-    // The request left the project while its page was open.
     if (lostReview) onReview(null);
   }, [lostReview, onReview]);
 
@@ -600,10 +581,7 @@ export function ReviewsPage({
   const returnTo = useRef<string | null>(null);
   const advanced = useRef(false);
   useEffect(() => {
-    // Opening a review moves focus onto the page. Going back returns it to
-    // the row it came from, or to the page when that row is gone.
     if (openedId) {
-      // Also after a decision, when the button that had focus is gone.
       if (!returnTo.current || advanced.current) root.current?.focus();
       advanced.current = false;
       returnTo.current = openedId;
@@ -640,7 +618,6 @@ export function ReviewsPage({
           onDecide={async (item, decision) => {
             const result = await decide(item, decision);
             if (result.status !== "stale" && viewing.current === item.id) {
-              // The next request takes this one's place; after the last, the list.
               const index = review.queue.indexOf(item.id);
               const queue = review.queue.filter((id) => id !== item.id);
               const next = index >= 0 ? queue[index] : undefined;
@@ -828,8 +805,6 @@ export function ReviewsPage({
           }}
           onClose={() => setAccess(null)}
           onCloseAutoFocus={(event) => {
-            // A row opened by pointer leaves focus on the page body. Return it
-            // to that row, or to the page when the decision removed the row.
             event.preventDefault();
             (
               root.current?.querySelector<HTMLElement>(

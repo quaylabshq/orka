@@ -62,8 +62,6 @@ fn session_copy_freezes_complete_source_before_capability_negotiation() {
             assert!(queued["sourceSnapshot"].get(field).is_none(), "{field}");
         }
 
-        // Native continuation and a newer remote snapshot cannot change the
-        // already frozen source body or its inherited files.
         fs::write(&path, "New local continuation\n").unwrap();
         source["revision"] = json!(8);
         source["files"] = json!([]);
@@ -102,8 +100,6 @@ fn session_copy_legacy_wire_identity_survives_service_upgrade() {
         legacy
     );
 
-    // Only a known unavailable-revision response permits replacement with a
-    // different request ID. Keep the cached base even if the remote advanced.
     let bytes = fs::read(&path).unwrap();
     let mut latest = source.clone();
     latest["revision"] = json!(9);
@@ -528,7 +524,6 @@ fn session_copy_conflict_resolution_still_adopts_the_selected_copy() {
 
 const LEAKED: &str = "sk-abcdefghijklmnopqrstuvwx";
 
-/// A session queued before redaction existed: secret in both title and transcript.
 fn leaked_session(f: &Fixture, provider: &str) -> (Value, Value) {
     let (mut source, mut binding, _) = cached_session(f, provider);
     let bytes = db::blob_read(source["files"][0]["hash"].as_str().unwrap()).unwrap();
@@ -564,7 +559,6 @@ fn cancelled_outbox_replacement(f: &Fixture, id: &Value) -> bool {
     let mut row = db::rows(&f.db,
         "SELECT json_object('id',id,'project',project,'path',path,'value',json(value),'error',error) FROM outbox WHERE id=?",
         &[&id.as_str().unwrap()]).unwrap().remove(0);
-    // The HTTP path invokes this only after the server has cancelled the old ID.
     sync::replace_redacted_outbox(&f.db, &mut row).unwrap()
 }
 
@@ -595,8 +589,6 @@ fn outbox_rows_from_before_redaction_are_rebuilt_once_in_queue_order() {
 
         sync::rebuild_unredacted_outbox(&f.db).unwrap();
 
-        // A 422 does not prove an earlier attempt was never accepted. Preserve
-        // both original bodies and IDs until the server reconciles them.
         assert_eq!(f.outbox(), vec![copy.clone(), push.clone()]);
         assert_eq!(outbox_order(&f), order);
         let original_state = db::get(
@@ -641,7 +633,6 @@ fn outbox_rows_from_before_redaction_are_rebuilt_once_in_queue_order() {
         let errors = db::rows(&f.db, "SELECT json_quote(error) FROM outbox", &[]).unwrap();
         assert_eq!(errors, vec![Value::Null, Value::Null]);
 
-        // A row that still looks unredacted is left alone once the pass has run.
         let mut raw = copy.clone();
         raw["id"] = rows[0]["id"].clone();
         f.db.execute(
@@ -681,7 +672,6 @@ fn outbox_rows_without_a_readable_source_are_dropped_before_upload() {
         .unwrap(),
         Value::Null
     );
-    // The binding still needs a copy, so the next sync queues a fresh request.
     let binding = indexer::binding(&f.db, id).unwrap();
     assert_eq!(binding["needsCopy"], true);
     assert_eq!(binding["copyRequest"], Value::Null);
@@ -706,7 +696,6 @@ fn dropped_push_row_is_requeued_redacted_by_the_next_scan() {
     indexer::scan(&f.db, &f.project).unwrap();
     let queued = f.outbox().remove(0);
     let resource = queued["resource"]["resourceId"].as_str().unwrap();
-    // Recreate a pre-redaction row whose snapshot blob is no longer readable.
     let mut legacy = queued.clone();
     legacy["resource"]["title"] = json!(format!("Use {LEAKED}"));
     legacy["resource"]["files"][0]["hash"] = json!("0".repeat(64));
@@ -762,8 +751,6 @@ fn previously_rebuilt_request_is_reconciled_before_its_first_retry() {
     let f = Fixture::new();
     let (source, _, _) = cached_session(&f, "claude");
     let queued = sync::queue_session_snapshot(&f.db, &source, "device").unwrap();
-    // A previous candidate may have rewritten this safe body under an already
-    // accepted ID, without attempting it yet or recording the resulting 409.
     db::set(&f.db, "sessionOutboxRedacted", &json!(true)).unwrap();
     sync::rebuild_unredacted_outbox(&f.db).unwrap();
     assert_eq!(f.outbox(), vec![queued.clone()]);

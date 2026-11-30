@@ -125,8 +125,6 @@ pub fn materialize(
     if attempt.is_null() {
         let ids = vec![Uuid::new_v4().to_string()];
         attempt = json!({"ids":ids,"strategy":if source_paginated && receiver_paginated {"paginated"} else {"legacy"},"date":chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S").to_string()});
-        // Persist identities before touching native history. A restart can find a
-        // fork created just before an RPC timeout or process crash.
         db::set(db, &key, &attempt)?;
     }
     if let (Some(id), Some(path)) = (
@@ -176,8 +174,6 @@ pub fn materialize(
                     .ok_or("Missing import path")?,
             );
             History::local(path, Some(root))?;
-            // Adopt the recovered fork without rewriting its contents. Persist
-            // its guard with the identity so subsequent retries detect edits.
             attempt["guard"] = json!(db::digest(&fs::read(path).map_err(|e| e.to_string())?));
             db::set(db, &key, &attempt)?;
         }
@@ -216,9 +212,6 @@ pub fn materialize(
             source_path = path;
         }
         if paginated {
-            // Read/register the standalone copy without resuming a saved goal or
-            // starting a model turn. Native forks with no own user event are
-            // omitted by Codex's thread list, even when inherited items exist.
             rpc.call(
                 "thread/read",
                 json!({"threadId":source,"includeTurns":false}),
@@ -259,13 +252,10 @@ pub fn materialize(
             return Err("Partially imported session changed; local history preserved".into());
         }
         if attempt["completed"] == true && path.starts_with(home.join("archived_sessions")) {
-            // Reattach a verified completed import in place. An archive is a
-            // native user choice, not permission to create another conversation.
             History::local(&path, Some(root))?;
             return Ok((id, path));
         }
     }
-    // A legacy fork's staging file must not appear as another conversation.
     for staged in &ids {
         if staged == &id {
             continue;

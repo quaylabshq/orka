@@ -146,8 +146,6 @@ pub(crate) fn keep(
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
     db::upsert(&tx, "bindings", id, project_id, &binding)?;
-    // Preserve the prepared local candidate in history when the user chooses
-    // to keep the active files. Existing explicit proposals are independent.
     retire_candidates(&tx, project_id, id, None)?;
     clear_review_errors(&tx, project, shared)?;
     tx.commit().map_err(|error| error.to_string())
@@ -220,9 +218,6 @@ fn own_published_version(db: &Connection, project: &str, shared: &Value) -> Resu
     .map_err(|error| error.to_string())
 }
 
-/// The background scanner normally chooses a single edited mirror for publication.
-/// A new shared revision or two independently edited mirrors require reconciliation
-/// first, even on a project that normally publishes skills automatically.
 pub(crate) fn defer_scan(
     db: &Connection,
     project: &Value,
@@ -252,9 +247,6 @@ pub(crate) fn defer_scan(
                     && base["deleted"] == true
                     && shared["deleted"] == true));
         if !base_is_current {
-            // Keep a single real edit against an acknowledged deletion. The
-            // normal scan ignores unchanged installed bytes and keeps edits
-            // private because their installed revision is older.
             if shared["deleted"] == true
                 && installed.is_some_and(|base| {
                     copies
@@ -266,9 +258,6 @@ pub(crate) fn defer_scan(
             {
                 return Ok(false);
             }
-            // A publication can be acknowledged while just one mirror exists.
-            // Its recorded receipt proves the base for the ordinary outgoing
-            // edit without asserting that a second copy was ever installed.
             if binding["keptLocalSkill"].is_null()
                 && copies.len() == 1
                 && own_published_version(db, project_id, &shared)?
@@ -320,9 +309,6 @@ pub(crate) fn defer_scan(
     Ok(false)
 }
 
-/// Returns true only when the accepted version already contains every local change.
-/// Otherwise keep the active mirrors and stage a review, with a merged draft when
-/// all versions have a common base and combine cleanly.
 pub(crate) fn reconcile(
     db: &Connection,
     project: &Value,
@@ -373,8 +359,6 @@ pub(crate) fn reconcile(
         draft["files"] = files;
         let paths = copies.iter().map(|(path, _)| *path).collect::<Vec<_>>();
         let draft_id = governance::capture(&tx, project, &draft, &json!(paths))?;
-        // This is a local candidate. An explicit review freezes the version
-        // sent to the existing publication workflow.
         tx.execute(
             "UPDATE drafts SET value=json_set(value,'$.baseRevision',?1,'$.automaticSharing',json('false'),'$.conflictReview',json('true'),'$.skillReconciliation',json('true'),'$.skillReviewFingerprint',?5)
              WHERE id=?2 AND project=?3 AND json_extract(value,'$.status')='local'
@@ -480,9 +464,6 @@ fn merge_text(local: &str, base: &str, shared: &str) -> Option<Vec<u8>> {
         fs::write(&path, bytes).ok()?;
         paths.push(path);
     }
-    // The system diff3 versions disagree on whether identical edits overlap.
-    // Use the installed Apple Git directly when available, without invoking
-    // the /usr/bin/git shim that can prompt to install developer tools.
     let developer = Command::new("/usr/bin/xcode-select")
         .arg("-p")
         .env_clear()

@@ -11,8 +11,6 @@ const maxDepth = 32;
 const maxRows = 512;
 
 function propertyPath(parent: string, key: string): string {
-  // Quote ambiguous path segments, including whitespace that would disappear
-  // at a cell boundary. JSON escapes C0 controls but leaves DEL and C1 intact.
   if (!key || key !== key.trim() || /[.[\]\p{Cc}]/u.test(key)) {
     const quoted = JSON.stringify(key).replace(
       /\p{Cc}/gu,
@@ -51,11 +49,7 @@ export function readMarkdownProperties(
     const rows: Property[] = [];
 
     function collect(node: unknown, path: string, depth: number): boolean {
-      // Inspect the parsed nodes directly. Aliases, complex keys and explicit
-      // tags retain the ordinary Markdown preview; never resolve them to JS.
       if (depth > maxDepth || rows.length >= maxRows) return false;
-      // A key with no value in a flow mapping (e.g. {ready}) has no
-      // scalar node, even though it represents the same null as "ready:".
       if (node === null) {
         rows.push({ path, value: "null" });
         return true;

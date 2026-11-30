@@ -30,7 +30,6 @@ export interface SessionDetailProps {
   deviceId: string;
   busy: boolean;
   accessRequest?: React.ReactNode;
-  /** The project's unresolved conflicts; only this session's are shown. */
   conflicts: SessionConflict[];
   view: ResourceView;
   actions: ResourceActionHandlers;
@@ -38,7 +37,6 @@ export interface SessionDetailProps {
   onError: (message: string) => void;
 }
 
-/** The session reader on the shared detail shell. */
 export function SessionDetail({
   scope,
   resource,

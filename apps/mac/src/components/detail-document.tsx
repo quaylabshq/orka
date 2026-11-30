@@ -18,7 +18,6 @@ const sampleInspection: Inspection = {
   paths: [],
 };
 
-/** “Oct 4 at 3:30 PM”, for the info card. */
 export const factDate = (iso: string) => {
   const date = new Date(iso);
   return `${date.toLocaleDateString(undefined, {
@@ -29,7 +28,6 @@ export const factDate = (iso: string) => {
     minute: "2-digit",
   })}`;
 };
-/** “Oct 4, 3:30 PM”, for the compact meta line. */
 export const metaDate = (iso: string) =>
   new Date(iso).toLocaleString(undefined, {
     month: "short",
@@ -38,7 +36,6 @@ export const metaDate = (iso: string) =>
     minute: "2-digit",
   });
 
-/** What the reader knows about the selected file before its content loads. */
 export function fileState(
   resource: Resource,
   view: ResourceView,
@@ -62,12 +59,6 @@ interface FileDocumentProps {
   comparisonFallback?: React.ReactNode;
 }
 
-/**
- * One file's content, comparison, or reader state. It is a component rather
- * than an inline render so the loading region's skeleton pass, which clones
- * element children through React.Children.map, never reaches Markdown's
- * string child.
- */
 function FileDocument({
   inspection,
   file,
@@ -145,7 +136,6 @@ function FileDocument({
   return <FormattedFileMarkdown content={body} showProperties={!skillFile} />;
 }
 
-/** The selected file with its loading, missing, offline, and failed states. */
 export function DetailDocument({
   id,
   view,
@@ -159,10 +149,8 @@ export function DetailDocument({
   view: ResourceView;
   state: ReturnType<typeof fileState>;
   offline: boolean;
-  /** Shown when the file is missing but other files can still be opened. */
   othersMessage: string;
   skeleton?: React.ReactNode;
-  /** Retains a reader's text comparison on older supported WebViews. */
   comparisonFallback?: React.ReactNode;
 }) {
   const retry = (
@@ -214,7 +202,6 @@ export function DetailDocument({
   );
 }
 
-/** Formatted or Markdown, for Markdown files. */
 export function MarkdownModeControl({
   view,
   state,
@@ -222,7 +209,6 @@ export function MarkdownModeControl({
 }: {
   view: ResourceView;
   state: ReturnType<typeof fileState>;
-  /** Unreadable metadata locks the reader to the original file. */
   forced?: boolean;
 }) {
   return (
@@ -244,7 +230,6 @@ export function MarkdownModeControl({
   );
 }
 
-/** Open in editor, plus View changes for anything that has been shared. */
 export function EditorActions({
   resource,
   view,
@@ -260,7 +245,6 @@ export function EditorActions({
   state: ReturnType<typeof fileState>;
   busy: boolean;
   offline: boolean;
-  /** Whether the project folder is connected on this Mac. */
   connected: boolean;
   onOpen: (file: string) => void;
   editorRef?: React.Ref<HTMLButtonElement>;
@@ -305,7 +289,6 @@ export function EditorActions({
   );
 }
 
-/** The file switcher rows shared by the rail card and the compact popover. */
 export function FileRows({
   paths,
   view,

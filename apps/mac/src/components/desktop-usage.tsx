@@ -133,7 +133,6 @@ class DesktopUsage {
 
 let foregroundUsage: DesktopUsage | undefined;
 
-/** Capture scope at the user's action. A later account switch deactivates the old queue. */
 export function productAction() {
   const usage = isForeground() ? foregroundUsage : undefined;
   return (
@@ -179,7 +178,6 @@ export function DesktopUsageProvider({
   );
 }
 
-/** Mount alongside the visible screen so a pending Suspense branch does not count. */
 export function useProductView(screen?: ProductScreen, localKey = "") {
   const usage = useContext(UsageContext);
   useLayoutEffect(() => {
@@ -220,7 +218,6 @@ export function DesktopUsageScreen({
   return null;
 }
 
-/** Capture foreground intent before a feature can move focus to another app. */
 export function useDesktopFeature() {
   const usage = useContext(UsageContext);
   return useCallback(

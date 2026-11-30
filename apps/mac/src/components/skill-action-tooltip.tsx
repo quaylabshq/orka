@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-/** Labels are also on each button; this portal keeps the visual hint out of the rail's clipping area. */
 export function SkillActionTooltip({
   label,
   children,

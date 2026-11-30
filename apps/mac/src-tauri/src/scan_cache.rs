@@ -15,8 +15,6 @@ use walkdir::WalkDir;
 
 const CACHE_VERSION: &str = concat!("v3-", env!("CARGO_PKG_VERSION"));
 
-/// These entries are optimization hints. A scan can validate or rebuild them
-/// from the original files if a cached blob has been reclaimed.
 pub(crate) fn is_rebuildable_key(key: &str) -> bool {
     let mut parts = key.splitn(4, ':');
     parts.next() == Some("scanCache")
@@ -36,7 +34,6 @@ pub(crate) fn is_reconciling() -> bool {
     RECONCILING.get()
 }
 
-/// Run a synchronous scan without trusting cached reads, while still refreshing its caches.
 pub(crate) fn reconcile<T>(scan: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
@@ -395,7 +392,6 @@ pub(crate) struct CachedSession {
     pub(crate) cwd: PathBuf,
     pub(crate) title: String,
     pub(crate) files: Vec<Value>,
-    /// Digest of the exact pre-redaction leaf used to establish a single-file manifest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) raw_hash: Option<String>,
     pub(crate) logical: String,

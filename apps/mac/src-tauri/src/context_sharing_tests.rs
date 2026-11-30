@@ -230,7 +230,6 @@ fn enabled_context_shares_for_owners_publishers_and_suggesters_without_repeated_
             "{mode}"
         );
         let initial = f.outbox();
-        // Clearing the queue first means a rescan can only add a job if it saw a change.
         f.db.execute("DELETE FROM sync_queue", []).unwrap();
         indexer::scan(&f.db, &f.project).unwrap();
         assert_eq!(
@@ -262,7 +261,6 @@ fn memory_edits_reuse_the_shared_identity_and_keep_native_learning_unchanged() {
     accepted["revision"] = json!(1);
     accepted["owner"] = db::get(&f.db, "user").unwrap();
     accepted["updatedBy"] = accepted["owner"].clone();
-    // Consolidation can change the published bytes without changing the local source.
     accepted["files"][0]["hash"] = json!(db::blob(b"Consolidated learning\n").unwrap());
     accepted["files"][0]["size"] = json!(22);
     context_sharing::complete(

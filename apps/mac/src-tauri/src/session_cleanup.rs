@@ -1,4 +1,3 @@
-//! Offline reclamation of unreferenced transcript blobs in one Orka profile.
 use crate::{db, history, profiles, session_translation};
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
@@ -23,8 +22,6 @@ use uuid::Uuid;
 
 const RUNTIME_LOCK: &str = "session-storage.lock";
 const LEGACY_LOCKS: &[&str] = &["ui.lock", "daemon.lock", "workspace.lock"];
-// Historical account databases can predate drafts. Any existing drafts are
-// still scanned for references through VALUE_TABLES.
 const CORE_TABLES: &[&str] = &["meta", "resources", "bindings", "outbox", "conflicts"];
 const VALUE_TABLES: &[&str] = &[
     "projects",
@@ -41,7 +38,6 @@ const VALUE_TABLES: &[&str] = &[
     "worktree_artifacts",
 ];
 
-/// Hold for the lifetime of each invocation, including readers and CLI helpers.
 pub(crate) fn lock_runtime() -> db::Result<File> {
     let root = db::root()?;
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
@@ -187,9 +183,6 @@ fn inspect_profile(root: &Path, apply: bool, now: i64) -> Result<Vec<ScopeReport
         return Ok(Vec::new());
     }
 
-    // A guest can use different origins over time. The legacy origin may have
-    // accounts in both layouts, so protect references from every account and
-    // guest DB in the profile before considering a store.
     let mut references = BTreeSet::new();
     for database in inventory.databases {
         scan_references(&database, apply, now, &mut references)?;
@@ -240,9 +233,6 @@ fn inventory(root: &Path) -> Result<Inventory> {
             }
             let blobs = db::blob_dir_in_scope(root, Some(digest));
             if plain_directory(&blobs)? {
-                // Guest data can reference a service store even without a
-                // signed-in account there. An empty account directory would
-                // already have stopped the scan above.
                 if !has_accounts && !root.join("guest/sync.sqlite").is_file() {
                     return Err("missing_database");
                 }
@@ -344,8 +334,6 @@ fn scan_references(
 ) -> Result<()> {
     let sidecars_before = sidecars(path)?;
     if sidecars_before && !apply {
-        // SQLite may update its shared-memory index even on a read-only
-        // connection. A dry run leaves the profile tree completely untouched.
         return Err("database_has_journal");
     }
     let before = crate::scan_cache::FileStamp::of(path).ok_or("invalid_database")?;
@@ -386,8 +374,6 @@ fn scan_references(
     {
         return Err("unsupported_database_schema");
     }
-    // Some older profiles retain this auxiliary table. An empty table holds
-    // no references. Leave a profile with data in the table for investigation.
     if tables.contains("ai_usage_outbox")
         && db
             .query_row("SELECT EXISTS(SELECT 1 FROM ai_usage_outbox)", [], |row| {
@@ -412,8 +398,6 @@ fn scan_references(
         {
             continue;
         }
-        // These scanner hints are recomputed from the original if a file or
-        // blob is absent. Every durable consumer has a separate reference.
         if crate::scan_cache::is_rebuildable_key(&key) {
             continue;
         }
@@ -570,8 +554,6 @@ fn open_store(root: &Path, path: &Path) -> Option<File> {
 
 fn candidate(directory: &File, path: &Path, hash: &str, apply: bool) -> Result<u64> {
     let name = CString::new(hash).map_err(|_| "unexpected_blob_name")?;
-    // Resolve the leaf relative to the already-open store so a path replacement
-    // cannot redirect a deletion outside the inspected directory.
     let fd = unsafe {
         libc::openat(
             directory.as_raw_fd(),

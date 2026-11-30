@@ -18,7 +18,6 @@ import {
 import { StatusPill } from "./review-status.js";
 import type { Decision, DecisionFailure } from "./review-decisions.js";
 
-/** An access request has nothing to read, so it is decided in a small dialog. */
 export function AccessRequestDialog({
   request,
   catalog,
@@ -32,10 +31,8 @@ export function AccessRequestDialog({
 }: {
   request: ReviewRequest;
   catalog: GovernanceCatalog;
-  /** "Access to Sessions". */
   title: string;
   author: string;
-  /** A decision already on its way, started before the dialog was reopened. */
   sending?: Decision;
   failure?: DecisionFailure;
   onDecide: (request: ReviewRequest, decision: Decision) => Promise<void>;
@@ -51,7 +48,6 @@ export function AccessRequestDialog({
   const current = request.requestedClass
     ? memberRule(catalog, request.author, request.requestedClass)?.mode
     : undefined;
-  // A request the app cannot name still gets a sentence that reads.
   const named = title.startsWith("Access to ");
   const target = named ? title.slice("Access to ".length) : "this item";
   const heading = !canDecide
@@ -64,7 +60,6 @@ export function AccessRequestDialog({
     : canDecide
       ? null
       : requestStatus(request.status);
-  // A level this build does not know is left out, not shown as an empty pill.
   const requested = request.requestedMode
     ? accessNames[request.requestedMode]
     : undefined;

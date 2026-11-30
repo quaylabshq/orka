@@ -44,7 +44,6 @@ module.exports = {
       },
       fontFamily: {
         sans: ["Inter Variable", "sans-serif"],
-        // Tailwind preflight uses mono for code, pre, kbd, and samp.
         mono: ["Inter Variable", "sans-serif"],
       },
     },

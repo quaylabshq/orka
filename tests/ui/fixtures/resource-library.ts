@@ -26,7 +26,6 @@ export async function resourceLibraryFixture(
     emptyShared?: boolean;
     emptyLocal?: boolean;
     defer?: boolean;
-    /** The project lists you among its members, as a project you share does. */
     team?: boolean;
     restricted?: boolean;
     memoryAccess?: Pick<

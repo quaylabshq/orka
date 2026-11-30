@@ -213,8 +213,6 @@ pub fn deletion_complete(resource: &Value, binding: &Value) -> Result<bool> {
     if resource["deleted"] != true {
         return Ok(false);
     }
-    // A Pi session belongs to Pi. Orka only ever had a shared snapshot of it,
-    // so acknowledging the deletion is complete without touching native files.
     if resource["kind"] == "session" && resource["source"] == "pi" {
         return Ok(true);
     }

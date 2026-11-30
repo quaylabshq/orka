@@ -157,7 +157,6 @@ test("an existing member opens the project without joining again", async ({
   await expect(page.locator("[data-orka-toast]")).toContainText(
     "You’re already in this project",
   );
-  // A member join must not offer to connect folders again.
   expect(
     (await calls(page))
       .map((call) => call.command)

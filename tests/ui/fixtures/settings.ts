@@ -20,9 +20,7 @@ export async function settingsFixture(
     emailInvites?: boolean;
     pendingInvites?: { email: string; expiresAt: string }[];
     failEmailInvite?: boolean;
-    /** Rejection for email invites, as the Tauri command reports it ("429: ..."). */
     emailInviteError?: string;
-    /** Simulates a service without POST /v2/invites/revoke. */
     revokeMissing?: boolean;
     update?: UpdateStatus;
     updateError?: string;
@@ -907,7 +905,6 @@ export async function settingsFixture(
   if (options.openSettings === false) return settings;
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(settings).toBeVisible();
-  // Project settings specs use General as their starting point.
   if (!options.noProjects)
     await settings
       .getByRole("button", { name: "General", exact: true })

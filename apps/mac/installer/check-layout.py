@@ -9,11 +9,9 @@ from pathlib import Path
 from ds_store import DSStore
 from mac_alias import Alias, Bookmark, kBookmarkCNIDPath, kBookmarkPath, kBookmarkVolumeUUID
 
-
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
 
 def check_background(background, view, bookmark):
     require(view["backgroundType"] == 2, "expected an image background")
@@ -29,7 +27,6 @@ def check_background(background, view, bookmark):
             "Finder background bookmark must reference the artwork on this volume",
         )
 
-    # Force both TIFF representations to decode before checking their dimensions.
     with tempfile.TemporaryDirectory() as directory:
         decoded = str(Path(directory) / "background.tiff")
         subprocess.run(
@@ -45,7 +42,6 @@ def check_background(background, view, bookmark):
         images == [("640", "400"), ("1280", "800")],
         "expected 1× and 2× installer artwork",
     )
-
 
 def check_layout(mount):
     with DSStore.open(str(mount / ".DS_Store"), "r") as store:
@@ -69,7 +65,6 @@ def check_layout(mount):
         for item, position in (("Orka.app", (180, 190)), ("Applications", (460, 190))):
             require(store[item]["Iloc"] == position, f"expected {item} at {position}")
         check_background(mount / ".background.tiff", view, root["pBBk"])
-
 
 if __name__ == "__main__":
     try:

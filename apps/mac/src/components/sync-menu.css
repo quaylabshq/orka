@@ -1,5 +1,3 @@
-/* The header sync chip and its panel: a title bar, the Now block, a tab
-   switcher and one list. Spacing follows the Figma benchmark (3440:3894). */
 .sync-status {
   position: relative;
   display: flex;
@@ -46,7 +44,6 @@
   background: currentColor;
 }
 
-/* The badge counts what needs you; it stays inside the 32px chip. */
 .sync-status-count {
   display: inline-flex;
   min-width: 18px;
@@ -108,7 +105,6 @@
   background: var(--state-hover);
 }
 
-/* Alone in the panel, the block keeps the same 12px below as above. */
 .sync-now:last-child {
   margin-bottom: 4px;
 }
@@ -183,9 +179,6 @@
   color: var(--amber-text);
 }
 
-/* Secondary actions on this surface carry an 8% white fill, between the
-   hover and pressed overlays, so they read on the raised panel. The extra
-   class outranks the shared button fills, which load after this file. */
 .sync-menu .ui-button.sync-now-action,
 .sync-menu .ui-button.sync-row-action {
   background: color-mix(in srgb, var(--state-hover), var(--state-pressed));
@@ -218,7 +211,6 @@
   transition: width 160ms var(--motion-control-ease);
 }
 
-/* Unknown totals spin a ring of the same copper stops on the track color. */
 .sync-ring {
   display: block;
   width: 14px;
@@ -287,8 +279,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The list scrolls under a soft fade, 60% at the edge so a half-hidden
-   button never reads as disabled, while everything above it stays put. */
 .sync-list {
   min-height: 0;
   flex: 1 1 auto;
@@ -444,7 +434,6 @@
   color: var(--blue-text);
 }
 
-/* Cancel takes no room until its row is hovered or holds focus. */
 .sync-next-cancel.ui-button {
   --control-height: 24px;
   width: 0;

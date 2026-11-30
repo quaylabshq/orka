@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { renderMermaid } from "./mermaid-renderer.js";
 
-/** Fenced Mermaid blocks become diagrams only in the formatted reader. */
 export function MermaidDiagram({
   source,
   fallback,

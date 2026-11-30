@@ -12,8 +12,6 @@ import {
   type Scene,
 } from "./fixtures/reviews-scene.js";
 
-// The Reviews tab: its list, the review page and the access dialog. Each test
-// asserts behavior and saves a capture for design review. Synthetic data only.
 const items = [
   shared("res-m1", "memory", "Desktop interaction guidelines"),
   shared("res-p1", "plan", "Onboarding rollout plan", "backend"),
@@ -291,7 +289,6 @@ test("42 permissions off still reaches setup", async ({ page }) => {
   );
 });
 
-// ---------- The review page and the access dialog ----------
 const flag = (page: Page, flags: Record<string, boolean | number | string>) =>
   page.evaluate((flags) => Object.assign(window, flags), flags);
 const setReviewRequests = (
@@ -724,7 +721,6 @@ test("D04 access dialog at the smallest window", async ({ page }) => {
   await shot(page, "D04-access-900", "Same dialog, centered.");
 });
 
-// ---------- States nobody drew ----------
 const violations = async (page: Page, selector: string) =>
   (await new AxeBuilder({ page }).include(selector).analyze()).violations;
 
@@ -979,7 +975,6 @@ test("the list, the review page and the access dialog pass the accessibility che
     detail(page).getByRole("button", { name: "Approve" }),
   ).toBeEnabled();
   expect(await violations(page, ".reviews-page")).toEqual([]);
-  // The header sync status has a known naming issue of its own; check what this page adds.
   expect(await violations(page, ".review-stepper")).toEqual([]);
 });
 test("a long list fades only at the edge that hides rows", async ({ page }) => {
@@ -993,7 +988,6 @@ test("a long list fades only at the edge that hides rows", async ({ page }) => {
   });
   await expect(list).toHaveAttribute("data-fade-top", "");
   await expect(list).not.toHaveAttribute("data-fade-bottom", "");
-  // A list that fits has no fade at all.
   await reviews(page).getByRole("button", { name: "History" }).click();
   await expect(list).not.toHaveAttribute("data-fade-bottom", "");
   await expect(list).not.toHaveAttribute("data-fade-top", "");
@@ -1011,7 +1005,6 @@ test("the smallest window drops Repository, and History also drops From", async 
   await expect(header("Outcome")).toBeVisible();
   await expect(header("From")).toBeHidden();
   await expect(header("Repository")).toBeHidden();
-  // Nothing spills past the page.
   expect(
     await reviews(page)
       .locator(".reviews-scroll")
@@ -1252,7 +1245,6 @@ test("a decision cannot be sent twice by leaving the page and coming back", asyn
       () => (window as unknown as { decisions: number }).decisions,
     ),
   ).toBe(1);
-  // Reopened on the same request, so it moves on as any decision does.
   await expect(
     detail(page).getByRole("heading", { level: 2 }).first(),
   ).toHaveText("Desktop interaction guidelines");
@@ -1336,7 +1328,6 @@ test("a decision stays locked through Settings and another tab", async ({
     ).finishRequestDecision(),
   );
   await expect(page.getByText("Approved release-checklist")).toBeVisible();
-  // Nobody is pulled into the next review by a decision sent from an earlier page.
   await expect(
     detail(page).getByRole("heading", { level: 2 }).first(),
   ).toHaveText("release-checklist");
@@ -1350,7 +1341,6 @@ test("a decision that fails after leaving the page says so", async ({
   await openRow(page, /release-checklist/);
   await flag(page, { decideFail: true });
   await page.evaluate(() => {
-    // Hold the failing call until the reviewer has left the page.
     const w = window as unknown as {
       releaseDecision: () => void;
       __TAURI_INTERNALS__: {

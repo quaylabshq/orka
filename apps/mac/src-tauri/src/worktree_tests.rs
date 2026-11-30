@@ -56,7 +56,6 @@ fn set_project(f: &Fixture, project: &Value) {
 #[tokio::test]
 async fn watcher_installs_hooks_for_first_worktree_and_coalesces_a_burst() {
     use std::time::Duration;
-    // macOS excludes its per-user temporary directory from FSEvents.
     let f = Fixture::with_home(tempfile::tempdir_in(dirs::home_dir().unwrap()).unwrap());
     init(&f.root);
     let home = crate::worktrees::home().unwrap();
@@ -73,8 +72,6 @@ async fn watcher_installs_hooks_for_first_worktree_and_coalesces_a_burst() {
     for tree in &trees {
         worktree(&f.root, tree);
     }
-    // FSEvents latency on shared CI runners can exceed a second, so wait on
-    // events with a generous bound. Any pass before the 60s poll is event-driven.
     let count = tokio::time::timeout(Duration::from_secs(20), async {
         let mut count = 0;
         loop {
@@ -90,7 +87,6 @@ async fn watcher_installs_hooks_for_first_worktree_and_coalesces_a_burst() {
     })
     .await
     .expect("hooks should arrive through watcher events before the fallback poll");
-    // The four registrations coalesce into a handful of passes, not one per event.
     assert!(count <= 4, "expected coalesced passes, got {count}");
     for tree in trees {
         assert!(git(&tree, &["status", "--porcelain"]).is_empty());
@@ -293,7 +289,6 @@ fn worktree_routes_to_the_most_specific_equivalent_source() {
     worktree(&unrelated, &unrelated_tree);
     assert!(resolver.resolve(&unrelated_tree).is_none());
 
-    // A copied .git pointer does not turn a folder into a registered checkout.
     let copied = f.root.join(".claude/worktrees/copied");
     write(&copied.join(".git"), fs::read(nested.join(".git")).unwrap());
     assert!(resolver.resolve(&copied).is_none());
@@ -542,7 +537,7 @@ fn delivery_preserves_user_files_and_only_removes_owned_artifacts() {
             moved.to_str().unwrap(),
         ],
     );
-    fs::remove_dir_all(&first).unwrap(); // stale entry still on disk
+    fs::remove_dir_all(&first).unwrap();
     assert!(reconcile().is_err());
     assert!(!first.exists());
     git(&f.root, &["worktree", "prune", "--expire=now"]);

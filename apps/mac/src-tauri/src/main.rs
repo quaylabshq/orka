@@ -295,8 +295,6 @@ fn main() {
     let mut context = tauri::generate_context!();
     if profiles::current() != "default" {
         for window in &mut context.config_mut().app.windows {
-            // Credentials and settings are native; an ephemeral webview also
-            // isolates browser storage on the macOS 12 minimum target.
             window.incognito = true;
         }
     }

@@ -58,9 +58,6 @@ const tabNames: Record<SyncTab, string> = {
   upNext: "Up next",
 };
 
-/** Where focus goes, in order, when the control that held it leaves and
-    does not come back. Only a cancelled row hands focus to the next ×, so a
-    second press of Stop can never cancel another project. */
 const fallbackFocus = (from: string | undefined) => [
   ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
   ".sync-now-action:not(:disabled)",
@@ -113,7 +110,6 @@ export function SyncMenu({
   triggerRef?: React.Ref<HTMLButtonElement>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Runs one panel action; a returned promise keeps its button busy. */
   onAction: (action: SyncPanelAction) => unknown;
   onSettings: () => void;
 }) {
@@ -139,7 +135,6 @@ export function SyncMenu({
     reviewRequests,
     drafts,
   } = state;
-  // The 500 ms progress poll leaves these snapshot collections unchanged.
   const attention = useMemo(
     () =>
       workspaceAttention({
@@ -216,8 +211,6 @@ export function SyncMenu({
     setOpen(next);
   };
 
-  // An action that leaves the panel hands focus to the chip first, so a
-  // guard or dialog that opens next returns focus there when it closes.
   const trigger = useRef<HTMLButtonElement | null>(null);
   const leaving = useRef(false);
   const setTrigger = (element: HTMLButtonElement | null) => {
@@ -243,11 +236,6 @@ export function SyncMenu({
   };
   const working = (key: string) => busy && pressed === key;
 
-  // A busy action disables its button, which drops focus to the page. Once
-  // the workspace settles, focus returns to that control, or moves on when
-  // its row has gone or it stays disabled. The browser drops focus from a
-  // disabled control only at its next frame, so a fast action can settle
-  // while the disabled control still holds it.
   const content = useRef<HTMLDivElement>(null);
   const focusInside = useRef(false);
   const lastFocused = useRef<string | undefined>(undefined);
@@ -283,8 +271,6 @@ export function SyncMenu({
     );
   }, []);
   useLayoutEffect(updateFade);
-  // The popover caps the list's height after it first renders, and a window
-  // resize changes it without a render, so the list's size decides too.
   const observeList = useCallback(
     (element: HTMLDivElement | null) => {
       list.current = element;
@@ -354,7 +340,6 @@ export function SyncMenu({
           collisionPadding={12}
           aria-label="Sync status and notifications"
           onCloseAutoFocus={(event) => {
-            // A destination that took focus keeps it.
             if (leaving.current && document.activeElement !== document.body)
               event.preventDefault();
             leaving.current = false;

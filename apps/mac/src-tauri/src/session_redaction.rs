@@ -57,8 +57,6 @@ impl SessionRedactor {
     }
 
     pub(crate) fn text(text: &str) -> String {
-        // Walk JSON string tokens without collapsing duplicate fields or parsing
-        // numeric values. Only re-encode strings whose contents actually change.
         let text = JSON_STRING.replace_all(text, |c: &Captures<'_>| {
             let Ok(value) = serde_json::from_str::<String>(&c[3]) else {
                 return c[0].to_owned();

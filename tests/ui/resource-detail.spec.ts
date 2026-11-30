@@ -26,7 +26,6 @@ type Options = {
   slowMemberCatalog?: boolean;
 };
 
-/** Two projects, a conflicted session, another owner's session, and recorded invokes. */
 async function detailFixture(page: Page, options: Options = {}) {
   await page.addInitScript((options: Options) => {
     const user = options.memberCatalog
@@ -161,7 +160,6 @@ async function detailFixture(page: Page, options: Options = {}) {
     if ((options.forks ?? 0) > 1) addFork("fork-1");
     const calls: { name: string; args?: Record<string, unknown> }[] = [];
     let snapshots = 0;
-    // Deterministic clipboard: record the text instead of relying on permissions.
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
@@ -446,8 +444,6 @@ async function detailFixture(page: Page, options: Options = {}) {
 
 const heading = (page: Page) => page.locator(".workspace-header h1");
 
-// Copy activity left the sync panel with History; a conflict still opens
-// its session from a Needs you row.
 for (const [action, row, title] of [
   ["Resolve", "Imported session", "Polish navigation"],
 ])
@@ -518,7 +514,6 @@ test("resource skeletons keep the reader header and navigation usable", async ({
     exact: true,
   });
   await expect(title).toBeVisible();
-  // Keep the before and after measurements on the same loaded font.
   await page.evaluate(() => document.fonts.ready);
   const before = await title.boundingBox();
   await expect(view.locator(".loading-region")).toHaveAttribute(
@@ -528,8 +523,6 @@ test("resource skeletons keep the reader header and navigation usable", async ({
   await expect(
     view.getByRole("heading", { name: "Project notes", exact: true }),
   ).toHaveCount(0);
-  // Safari 15 discards @scope rules. The app's fallback must hide the sample
-  // while leaving its geometry and the measured skeleton bars intact.
   await page.evaluate(() => {
     for (const sheet of Array.from(document.styleSheets)) {
       for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
@@ -593,7 +586,6 @@ test("skeleton shapes never persist resource URLs or paths", async ({
       .getByRole("article", { name: "Rendered Markdown" })
       .getByRole("link", { name: "Internal document" }),
   ).toBeVisible();
-  // Include delayed saves from resizing/mutations as well as the initial save.
   await page.clock.runFor(1000);
   expect(
     await page.evaluate(() => localStorage.getItem("skullet:shapes")),
@@ -604,7 +596,6 @@ test("skeleton shapes never persist resource URLs or paths", async ({
 test("conversation skeletons give way to virtualized turns and paging preserves existing messages", async ({
   page,
 }) => {
-  // Exercise paging without a reveal animation changing the scroll range.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await detailFixture(page);
   await page.evaluate(() => {
@@ -721,8 +712,6 @@ for (const [width, height, memberCatalog] of [
         const row = page.getByRole("row").filter({
           has: page.getByRole("button", { name: title, exact: true }),
         });
-        // Every plan here is yours. The Owner column still shows once the
-        // project is known to have other members, so loading never moves it.
         if (collection === "Plans" && memberCatalog === "fetch")
           await expect(row.locator(".index-table-person")).toHaveCount(0);
         else
@@ -737,7 +726,6 @@ for (const [width, height, memberCatalog] of [
           exact: collection !== "Skills",
         })
         .click();
-      // Readers show the author in the rail facts, or in the compact meta line.
       if (width === 900)
         await expect(page.locator(".detail-meta")).toContainText(
           `Updated by ${author}`,
@@ -871,7 +859,6 @@ test("a conflict panel sits above the session content with its actions", async (
     .toContainEqual(
       expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
     );
-  // The author of the incoming version is not this user, so only the owner actions stay enabled.
   await expect(
     conflict.getByRole("button", { name: "Create copy", exact: true }),
   ).toBeDisabled();
@@ -1211,7 +1198,6 @@ for (const size of [
       .filter({ hasText: "Review checklist" })
       .click();
     if (size.width === 900) {
-      // Compact readers keep the file list in a popover beside the view tabs.
       const files = page.getByRole("button", { name: "Files, 2" });
       const filesMenu = page.getByRole("dialog", {
         name: "Files",
@@ -1235,7 +1221,6 @@ for (const size of [
       .toContainEqual(
         expect.objectContaining({ file: "references/tokens.md" }),
       );
-    // The More menu remains on memories; the skill reader exposes its actions directly.
     await page
       .getByRole("button", { name: "Back to Skills", exact: true })
       .click();
@@ -1251,7 +1236,6 @@ for (const size of [
     await expect(more(page)).toBeFocused();
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
-    // Escape remains instant even after a pointer opened the menu.
     const exits = await page.evaluate(() => (window as any).popoverExits);
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
@@ -1366,7 +1350,6 @@ test("Back returns focus to the opened row, or to the search field when filtered
   await back.focus();
   await page.keyboard.press("Enter");
   await expect(row).toBeFocused();
-  // A deep link can open a memory while the index filters hide it.
   const search = page.getByRole("searchbox", { name: "Search memories" });
   await search.fill("archi");
   await expect(row).toHaveCount(0);
@@ -1416,7 +1399,6 @@ test("the sidebar collapses and expands while a detail is open", async ({
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
-  // The toggle keeps its index position, ahead of Back, without needing hover.
   const back = page.getByRole("button", { name: "Back to Memories" });
   await expect(back).toBeVisible();
   await page.mouse.move(600, 400);
@@ -1548,7 +1530,6 @@ for (const dimension of ["profile", "user", "service"] as const) {
     await expect
       .poll(() => page.evaluate(() => (window as any).pendingSummaryReads))
       .toBe(1);
-    // Home and Skills reuse the same request even while the read is unresolved.
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: /^Skills/ }).click();
     expect(await page.evaluate(() => (window as any).pendingSummaryReads)).toBe(
@@ -1956,7 +1937,6 @@ test("session destinations render icons provided by the local app discovery", as
       .toBe(32);
   }
   await chooseTerminal(page, "Warp");
-  // An unreadable app icon must preserve the destination and its action.
   await page.evaluate(() => {
     const image = document.querySelector(
       '.session-launcher-popover button img[src*="warp"]',
@@ -2051,7 +2031,6 @@ test("missing default app leaves alternatives and download available", async ({
   await page
     .getByRole("button", { name: "Choose how to open session" })
     .click();
-  // The reason an option is unavailable is its hover title.
   const unavailable = page.getByRole("menuitem", {
     name: "Fork in Codex",
     exact: true,
@@ -2472,7 +2451,6 @@ for (const [tool, sourceTitle, label] of [
           exact: true,
         }),
       ).toHaveText(`Fork and open in ${label}`);
-      // The launcher sits in the rail or below the title, never beside it.
       const heading = page.locator(".detail-title-card");
       expect((await heading.boundingBox())!.width).toBeGreaterThanOrEqual(280);
       const trigger = page.getByRole("button", {
@@ -2556,7 +2534,6 @@ for (const width of [1160, 900])
       if (/node_modules.*mermaid|\/mermaid[^/]*\.js/.test(request.url()))
         diagramRequests.push(request.url());
     });
-    // Apply the native app's existing policy; no wider permissions are needed.
     await page.route("**/", async (route) => {
       if (route.request().resourceType() !== "document")
         return route.continue();
@@ -3008,7 +2985,6 @@ test("resource reads work offline and reuse the current revision on return", asy
   await page
     .getByRole("button", { name: "Back to Memories", exact: true })
     .click();
-  // The reader chunk is loaded; the next, uncached native read must work offline.
   await context.setOffline(true);
   await page
     .getByRole("button", { name: "Architecture notes", exact: true })
@@ -3056,8 +3032,6 @@ test("a new revision refreshes the open resource instead of serving the cached v
     };
   });
   await openMemory(page);
-  // A reveal can briefly contain both panes. Check the settled document list
-  // atomically so the assertion retries until one current document remains.
   await expect(
     page.getByRole("article", { name: "Rendered Markdown" }),
   ).toHaveText(["Version 1"]);

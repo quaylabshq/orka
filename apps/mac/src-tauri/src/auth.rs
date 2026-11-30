@@ -11,8 +11,6 @@ struct UnsavedSession {
     config: Value,
     expires_at: i64,
 }
-// An exchanged code cannot be exchanged twice. Hold a failed save only in this
-// process, never in a draft, log, or local file, while Keychain access is retried.
 static UNSAVED: LazyLock<Mutex<Option<UnsavedSession>>> = LazyLock::new(|| Mutex::new(None));
 fn keychain_error(error: keyring::Error) -> String {
     format!("Keychain unavailable: {error}")
@@ -60,7 +58,6 @@ fn save(value: &Value, config: &Value) -> Result<()> {
     if value["access_token"].as_str().is_none() || value["refresh_token"].as_str().is_none() {
         return Err("Missing sign-in session".into());
     }
-    // Provider tokens are not needed by Orka; never retain GitHub API credentials.
     if let Some(object) = value.as_object_mut() {
         object.remove("provider_token");
         object.remove("provider_refresh_token");
@@ -71,8 +68,6 @@ fn save(value: &Value, config: &Value) -> Result<()> {
     db::profile(value["user"]["id"].as_str().unwrap())?;
     let db = db::open()?;
     db::set(&db, "user", &value["user"]["id"])?;
-    // The session is saved; a status that stays stale only lasts until the
-    // next run, so it never fails the sign-in.
     let _ = crate::sync::settle_sign_in(&db);
     Ok(())
 }
@@ -164,7 +159,6 @@ pub async fn request(config: &Value, method: &str, path: &str, body: Value) -> R
     }
     Ok(value)
 }
-// The refresh grant identifies a lost session by its GoTrue or OAuth error code.
 fn refresh_rejection(status: u16, response: &Value, message: &str) -> String {
     let code = response["error_code"]
         .as_str()
@@ -178,7 +172,6 @@ fn refresh_rejection(status: u16, response: &Value, message: &str) -> String {
             | "session_not_found"
             | "session_expired",
         ) => true,
-        // Older GoTrue responses may have only the numeric HTTP code and a message.
         None | Some("validation_failed") => {
             message == "Refresh token is not valid" || message.starts_with("Invalid Refresh Token:")
         }
@@ -215,7 +208,6 @@ pub async fn capabilities(api_url: String) -> Result<Value> {
         .send()
         .await
         .map_err(|_| "Cannot reach this service. Check the URL and connection.")?;
-    // Existing deployments remain usable while their API is upgraded.
     if matches!(response.status().as_u16(), 401 | 404) {
         return Ok(json!({"version":0,"auth":{"password":true,"github":false,"magicLink":false}}));
     }
@@ -275,7 +267,6 @@ pub fn pending_email_sign_in() -> Result<Value> {
 }
 pub fn cancel() -> Result<()> {
     *UNSAVED.lock().map_err(|_| "Sign-in recovery unavailable")? = None;
-    // Invalidate the request locally even if a locked Keychain cannot delete it.
     db::set(
         &db::open()?,
         "authRequestId",
@@ -443,7 +434,6 @@ pub async fn complete(callback: Option<String>, code: Option<String>) -> Result<
 fn session_for_service(owner: &str, base: &str) -> Result<(Value, Value)> {
     let value = session()?;
     let config = db::service_config()?;
-    // Old sessions are bound to the legacy origin on first upgrade.
     let bound = value["apiUrl"]
         .as_str()
         .unwrap_or_else(|| config["apiUrl"].as_str().unwrap_or(""));
@@ -471,8 +461,6 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
     if let Some(token) = fresh_token_for_service(owner, base)? {
         return Ok(token);
     }
-    // The desktop and daemon share one rotating refresh token. The loser of
-    // the lock must reread the session instead of rotating the old token again.
     let _refresh = tokio::task::spawn_blocking(|| -> Result<std::fs::File> {
         let file = std::fs::OpenOptions::new()
             .create(true)

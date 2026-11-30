@@ -63,7 +63,6 @@ const reads = () =>
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
-  // The index table follows its list's size, which jsdom never lays out.
   vi.stubGlobal(
     "ResizeObserver",
     class {

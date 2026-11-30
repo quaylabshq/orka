@@ -482,7 +482,6 @@ fn attention_retry_is_scoped_to_the_selected_active_project() {
         .block_on(commands::retry_uploads(Some("missing".into())))
         .is_err());
     runtime.block_on(commands::retry_uploads(None)).unwrap();
-    // Retrying every project queues it at user priority instead of writing the flag.
     assert_eq!(
         db::get(&f.db, "syncRequest").unwrap(),
         "unrelated account request"

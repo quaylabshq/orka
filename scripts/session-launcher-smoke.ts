@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-// Uses synthetic resources and fake CLIs. --launch explicitly opens the chosen terminal.
 const destination = process.argv[2];
 const handoff = process.argv.includes("--handoff");
 assert(
@@ -185,7 +184,6 @@ for (const tool of ["codex", "claude"]) {
   const mode = launched.manualCommand ? "manual" : "automatic";
   if (mode === "manual") {
     assert.equal(destination, "warp");
-    // Test the fallback against the fake CLI without controlling Warp's UI.
     const child = spawn("/bin/sh", ["-c", launched.manualCommand], {
       stdio: "ignore",
     });

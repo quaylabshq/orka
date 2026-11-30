@@ -251,13 +251,10 @@ async fn submit_usage(
         return false;
     }
 
-    // One batch in flight also coalesces capability probes. Busy telemetry has
-    // no backlog and never holds a sync or project lock.
     let Ok(mut transport) = TRANSPORT.try_lock() else {
         return false;
     };
     let support = transport.support(&service_origin).await;
-    // An older server rejects a whole batch if it sees an unsupported signal.
     if connector && support != UsageSupport::Catalogue {
         return false;
     }
@@ -296,8 +293,6 @@ async fn submit_usage(
         return false;
     }
 
-    // Product requests own token refresh. Telemetry uses an already valid,
-    // service-bound token and drops work made stale by an account switch.
     let Ok(Some(token)) = auth::fresh_token_for_service(&account_id, &service_origin) else {
         return false;
     };
@@ -357,8 +352,6 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         }
     });
 }
-// A context command exits immediately after producing its result. Hold its one
-// fixed outcome until the command has released all project and database locks.
 static CLI_OUTCOME: std::sync::OnceLock<(String, String, &'static str)> =
     std::sync::OnceLock::new();
 
@@ -405,8 +398,6 @@ pub(crate) fn native_event(account: &str, origin: &str, name: &'static str) {
     });
 }
 
-/// Connector calls can repeat in agent loops. Coalesce the same tool/outcome
-/// for five minutes and dispatch without holding the project operation lock.
 pub(crate) fn connector_result(account: &str, origin: &str, tool: &str, success: bool) {
     use std::collections::HashMap;
     type Recent = HashMap<(String, String, String), Instant>;
@@ -450,8 +441,6 @@ pub(crate) async fn record_desktop_usage(
     account_id: String,
     service_origin: String,
 ) {
-    // The main renderer checks focus at the navigation/action. A successful
-    // launch may bring another app to the foreground before its batch flushes.
     if window.label() == "main" {
         submit_usage(events, account_id, service_origin, false).await;
     }
@@ -572,7 +561,6 @@ mod tests {
         let mut transport = UsageTransport::default();
         assert_eq!(transport.support(&managed).await, UsageSupport::Standard);
         first_request.await.unwrap();
-        // The one-shot service is gone. A fresh connection would now fail.
         assert_eq!(transport.support(&managed).await, UsageSupport::Standard);
 
         let (legacy, next_request) =

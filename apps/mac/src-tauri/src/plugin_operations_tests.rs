@@ -729,7 +729,6 @@ fn installation_recovery_keeps_removed_journals_and_files_while_repairing_active
     assert_eq!(fs::read(journals[0].2.join("SKILL.md")).unwrap(), desired);
     assert!(db::get(&f.db, &journals[1].0).unwrap().is_null());
     assert_eq!(fs::read(journals[1].2.join("SKILL.md")).unwrap(), original);
-    // Ordinary background recovery must apply the same current-source checks.
     fs::write(journals[1].2.join("SKILL.md"), desired).unwrap();
     db::set(&f.db, &journals[1].0, &journals[1].1).unwrap();
     packages::recover_installations(&f.db).unwrap();

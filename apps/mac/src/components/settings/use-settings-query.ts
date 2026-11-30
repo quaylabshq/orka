@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-/** Keep confirmed content during refresh and ignore requests from an old scope. */
 export function useSettingsQuery<T>(
   load: () => Promise<T>,
   initial: T | null = null,

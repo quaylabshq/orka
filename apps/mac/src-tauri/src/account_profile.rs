@@ -1,4 +1,3 @@
-//! Account details for onboarding. Photos are bounded PNG data, never file paths.
 use crate::{
     auth,
     db::{self, Result},

@@ -177,8 +177,6 @@ async fn send_registration(
     let Err(error) = post(&registration).await else {
         return Ok(());
     };
-    // During a rollout an older replica can reject the privateName field
-    // advertised by another replica. Retry the same ID with public metadata.
     if error != "400: Invalid request" {
         return Err(error);
     }
@@ -263,8 +261,6 @@ async fn fetched_blob<T>(
     consume(&bytes)
 }
 
-/// Remote review previews are online reads. Reuse an existing verified blob or
-/// consume verified response bytes without extending the disk lifetime of the candidate.
 pub(crate) async fn read_preview_blob<T>(
     owner: &str,
     origin: &str,
@@ -392,8 +388,6 @@ pub(crate) fn replaceable_automatic_session(
     Ok(replaceable_session_row(db, &rows, base_revision)?.map(|(id, _)| id))
 }
 
-/// Replace a never-uploaded automatic snapshot in place with a fresh request ID.
-/// Its queue position and base revision still describe the same local change.
 pub(crate) fn queue_automatic_session(
     db: &rusqlite::Connection,
     project: &str,
@@ -502,8 +496,6 @@ fn store_session_snapshot(
     let id = uuid::Uuid::new_v4().to_string();
     let request = json!({"version":2,"id":id,"projectId":project,"resourceId":resource,"deviceId":device,"expectedRevision":source["revision"],"sourceSnapshot":copy_source_snapshot(source)?});
     indexer::queue(db, project, "/v2/sessions/copy", &request)?;
-    // Keep the selected local snapshot even when an older service needs the
-    // legacy wire body. It remains the source for a later known-failed retry.
     db::set(
         db,
         &copy_state_key(&id),
@@ -566,8 +558,6 @@ fn selected_resolution_snapshot(db: &rusqlite::Connection, input: &Value) -> Res
     }))
 }
 
-/// A resolution's wire body names a version but carries no files. Freeze that
-/// selection locally so a later pull or project removal cannot replace it.
 pub(crate) fn queue_session_resolution(db: &rusqlite::Connection, input: &Value) -> Result<()> {
     let tx = db
         .unchecked_transaction()
@@ -588,8 +578,6 @@ pub(crate) fn queue_session_resolution(db: &rusqlite::Connection, input: &Value)
     tx.commit().map_err(|error| error.to_string())
 }
 
-/// Freeze the wire body before its first attempt. A service upgrade must not
-/// change the identity of an uncertain legacy request.
 pub(crate) fn prepare_session_copy(
     db: &rusqlite::Connection,
     input: &Value,
@@ -627,8 +615,6 @@ pub(crate) fn prepare_session_copy(
     Ok(request)
 }
 
-/// Return only the selected revision, never a newer cache entry. This also
-/// lets permission/source removal preserve an unsent explicit copy as a draft.
 pub(crate) fn queued_session_snapshot(
     db: &rusqlite::Connection,
     input: &Value,
@@ -648,8 +634,6 @@ pub(crate) fn queued_session_snapshot(
         {
             return Ok(Some(state["source"].clone()));
         }
-        // Old queued resolutions have no frozen local snapshot. A selected
-        // current version must still have precisely the observed revision.
         return selected_resolution_snapshot(db, input);
     }
     let mut wire = input["sourceSnapshot"].clone();
@@ -687,9 +671,6 @@ pub(crate) fn clear_session_copy(db: &rusqlite::Connection, id: &str) -> Result<
     Ok(())
 }
 
-/// A legacy copy can be replaced only after the service explicitly reports that
-/// no outcome exists for its unavailable revision. Its selected snapshot remains
-/// durable independently of native bindings and newer remote snapshots.
 pub(crate) fn replace_unavailable_session_copy(
     db: &rusqlite::Connection,
     input: &Value,
@@ -737,8 +718,6 @@ pub(crate) fn replace_unavailable_session_copy(
     Ok(true)
 }
 
-/// Stage old snapshots once. Their original request bodies remain frozen until
-/// the service acknowledges or cancels their potentially accepted operation.
 const OUTBOX_REDACTION_KEY: &str = "sessionOutboxRedactionPrepared";
 
 fn redact_session_snapshot(snapshot: &mut Value) -> Result<()> {
@@ -760,8 +739,6 @@ fn redact_session_snapshot(snapshot: &mut Value) -> Result<()> {
     Ok(())
 }
 
-/// Prepare redacted replacements without changing an uncertain request's identity.
-/// Even a local 422 can follow an earlier accepted request whose response was lost.
 pub(crate) fn rebuild_unredacted_outbox(db: &rusqlite::Connection) -> Result<()> {
     rebuild_unredacted_outbox_for(db, None)
 }
@@ -778,8 +755,6 @@ fn rebuild_unredacted_outbox_for(db: &rusqlite::Connection, project: Option<&str
     if db::get(db, &key)? == true {
         return Ok(());
     }
-    // The project or workspace lock keeps the scanned rows stable. Prepare
-    // replacement blobs before acquiring the SQLite writer for the migration.
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)
         .map_err(|error| error.to_string())?;
     let previously_rebuilt = db::get(&tx, "sessionOutboxRedacted")? == true;
@@ -791,8 +766,6 @@ fn rebuild_unredacted_outbox_for(db: &rusqlite::Connection, project: Option<&str
     let mut replacements = Vec::new();
     for row in rows {
         let project_id = row["project"].as_str().ok_or("Missing project")?;
-        // A project job may have completed this migration before the first
-        // workspace job. Its later requests already use the current format.
         if project.is_none() && db::get(&tx, &project_redaction_key(project_id))? == true {
             continue;
         }
@@ -835,8 +808,6 @@ fn rebuild_unredacted_outbox_for(db: &rusqlite::Connection, project: Option<&str
     Ok(())
 }
 
-/// Called only after the service has fenced the old ID against delayed uploads.
-/// UPDATE preserves rowid, so later edits cannot overtake this replacement.
 pub(crate) fn replace_redacted_outbox(
     db: &rusqlite::Connection,
     queued: &mut Value,
@@ -873,7 +844,6 @@ pub(crate) fn replace_redacted_outbox(
             };
             if rebind {
                 if push {
-                    // Keep a string so a teammate's session stays on the copy path.
                     binding["lastSeenHash"] = json!("");
                 } else {
                     binding["copyRequest"] = Value::Null;
@@ -900,7 +870,6 @@ pub(crate) fn replace_redacted_outbox(
     }
     if queued["path"] == "/v2/sessions/copy" {
         let mut state = replacement["state"].clone();
-        // The reconciliation capability requires exact cached-snapshot copying.
         state["negotiate"] = json!(false);
         db::set(&tx, &copy_state_key(&new_id), &state)?;
         let resource = value["resourceId"]
@@ -936,8 +905,6 @@ pub(crate) fn acknowledge_session(
             .ok_or("Missing resource")?;
         let mut binding = indexer::binding(db, id)?;
         if !binding["nativeId"].is_null() {
-            // An original ACK may precede the latest pull. Its uploaded bytes
-            // still describe this native binding; never substitute the latest.
             binding["previous"] = binding["base"].clone();
             binding["base"] = receipt["event"]["resource"].clone();
             db::upsert(db, "bindings", id, project, &binding)?;
@@ -1288,7 +1255,6 @@ fn materialize_install(
         && resource["kind"] == "memory"
         && !crate::governance::protected(resource)
     {
-        // Native learned memory belongs to this user. Shared imports have their own destinations.
         let destination = project_memory(project, resource)?.1;
         if b["paths"][0].as_str() != destination.to_str() {
             b["paths"] = Value::Null;
@@ -1349,7 +1315,6 @@ fn materialize_install(
         && matches!(resource["source"].as_str(), Some("codex" | "pi"))
         && resource["deleted"] != true
     {
-        // Sync keeps snapshots in Orka. Only an explicit launch creates native history.
         if b["nativeId"].is_string() {
             b["availableRevision"] = resource["revision"].clone();
         } else {
@@ -1611,8 +1576,6 @@ pub(crate) fn progress(
     )
 }
 
-/// Which way a transfer moves data. The app chooses its icon from this field
-/// rather than from the label.
 #[derive(Clone, Copy)]
 enum Direction {
     Upload,
@@ -1740,12 +1703,8 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
         )
         .await?;
         if response["reset"] == true {
-            // Drafts must commit before files are removed. Retain the cursor and
-            // epoch until events commit, so interruption retries the refresh.
             crate::governance::reset(db, project, &response["events"])?;
         }
-        // Persist the feed before fetching bytes. Each resource remains a durable
-        // download retry even after the feed cursor advances past a missing blob.
         downloaded += response["events"]
             .as_array()
             .ok_or("Invalid event feed")?
@@ -1779,7 +1738,6 @@ pub async fn once() -> Result<()> {
     cycle().await.map(|_| ())
 }
 pub(crate) async fn onboarding_once(scope: Option<(&str, &str)>) -> Result<()> {
-    // The current onboarding job already owns its retry lock.
     match workspace_cycle(Ok(()), scope, None, None).await? {
         WorkspaceSync::Complete(_) => Ok(()),
         WorkspaceSync::Yielded => Err("A sync or project operation is in progress".into()),
@@ -1791,10 +1749,8 @@ enum WorkspaceSync {
     Yielded,
 }
 
-// Item failures retain retry backoff without reporting a connectivity failure.
 async fn cycle() -> Result<bool> {
     let preparation = crate::onboarding::resume_pending_connections().await;
-    // Only a service-wide failure should prevent unrelated projects from syncing.
     workspace_cycle(
         preparation.or_else(|error| {
             if service_error(&error) {
@@ -1912,7 +1868,6 @@ pub(crate) async fn plugin_once_bound(
     }
 }
 
-/// A project retry can settle its old connection error without claiming an account-wide sync.
 pub(crate) fn settle_retry_error(
     db: &rusqlite::Connection,
     owner: &str,
@@ -1942,8 +1897,6 @@ pub(crate) fn settle_retry_error(
     .map_err(|error| error.to_string())
 }
 
-/// A saved session settles a failure that only signing in could fix, so the
-/// app stops asking for a sign-in it already has.
 pub(crate) fn settle_sign_in(db: &rusqlite::Connection) -> Result<()> {
     let previous = db::get(db, "sync")?;
     if previous["reason"] != "signedOut" {
@@ -2017,11 +1970,9 @@ fn scan_off_runtime<T: Send + 'static>(
         .and_then(|path| Path::new(path).parent())
         .filter(|root| !root.as_os_str().is_empty());
     let work = if let Some(root) = root {
-        // Use the job's database, not whichever account is current when the worker starts.
         let (root, project) = (root.to_path_buf(), project.clone());
         Ok(tokio::task::spawn_blocking(move || {
             let mut db = db::open_at(&root)?;
-            // Scans also read and write, so acquire the writer before taking a snapshot.
             db.set_transaction_behavior(TransactionBehavior::Immediate);
             scan(&db, &project)
         }))
@@ -2036,12 +1987,8 @@ fn scan_off_runtime<T: Send + 'static>(
     }
 }
 
-/// Each sync stage either carries on or breaks so the cycle yields the
-/// workspace lock to a waiting foreground operation.
 type Stage = Result<ControlFlow<()>>;
 
-/// A stage boundary. A cancelled project's job stops here, between requests and
-/// transactions, so nothing is cut in half and nothing already sent is undone.
 fn boundary(db: &rusqlite::Connection, project: &str) -> Stage {
     Ok(if SyncQueue::cancelled(db, project)? {
         Break(())
@@ -2050,8 +1997,6 @@ fn boundary(db: &rusqlite::Connection, project: &str) -> Stage {
     })
 }
 
-/// How much a project's sync does. A plugin retry only resends what is already
-/// queued: it validates sources without scanning and prepares no new sharing.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectMode {
     Full,
@@ -2295,9 +2240,6 @@ pub(crate) fn clear_reconciliation(db: &rusqlite::Connection, project: &str) -> 
     Ok(())
 }
 
-/// One sync cycle. `sync_workspace_global` holds the workspace-wide stages and
-/// `sync_project` one project's stages. A whole-workspace cycle interleaves the
-/// same stages stage by stage across projects, in `sync_workspace`.
 struct SyncPass<'a> {
     db: &'a mut rusqlite::Connection,
     owner: &'a str,
@@ -2363,7 +2305,6 @@ impl<'a> SyncPass<'a> {
         {
             return Ok(Break(()));
         }
-        // Include continuations discovered by this scan in the same project job.
         self.prepare_copies(Some(project))?;
         if boundary(self.db, project)?.is_break()
             || self.authorize(p).await?.is_break()
@@ -2388,10 +2329,6 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
-    /// A deleted project that can still be restored: repair and scan its local
-    /// files into the outbox, with no authorization, upload, pull or other
-    /// request. Governed edits become drafts whose automatic sharing waits for
-    /// a restore.
     async fn capture_project(&mut self, p: &Value) -> Stage {
         let project = p["id"].as_str().ok_or("Missing project")?;
         if boundary(self.db, project)?.is_break() || self.prepare_project(p)?.is_break() {
@@ -2413,7 +2350,6 @@ impl<'a> SyncPass<'a> {
         boundary(self.db, project)
     }
 
-    /// Repairs local state and queues pending session copies before any project syncs.
     async fn prepare(&mut self) -> Stage {
         let project_filter = self.project_filter;
         let db = &mut *self.db;
@@ -2453,7 +2389,6 @@ impl<'a> SyncPass<'a> {
         Ok(())
     }
 
-    /// Scans (or, for a retry, validates) one project's local files.
     async fn preflight(&mut self, p: &Value, waiting: Option<i64>) -> Stage {
         let db = &mut *self.db;
         let retry_only = self.mode == ProjectMode::RetryOnly;
@@ -2515,7 +2450,6 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
-    /// Registers this Mac and merges the account's project catalog.
     async fn connect(&mut self) -> Stage {
         let device = self.device()?;
         let db = &mut *self.db;
@@ -2531,7 +2465,6 @@ impl<'a> SyncPass<'a> {
         let capabilities = register_device(owner, &origin, &device).await?;
         let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
         crate::projects::merge_catalog(db, &projects)?;
-        // Reuse registration's capabilities instead of probing again for pins.
         let origin = origin.as_str();
         crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
             crate::sources::post_remote_pin(owner, origin, &body).await
@@ -2540,7 +2473,6 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
-    /// Refreshes a governed project's permissions; a failure blocks its uploads and pull.
     async fn authorize(&mut self, p: &Value) -> Stage {
         let db = &mut *self.db;
         let owner = self.owner;
@@ -2565,8 +2497,6 @@ impl<'a> SyncPass<'a> {
                     catalog_changed = true;
                 }
                 db::set(db, &format!("governance:{id}"), &catalog)?;
-                // A lifecycle refusal must leave queued work unchanged. Only
-                // prepare legacy knowledge after current access is confirmed.
                 if !retry_only {
                     crate::governance::localize_outbox(db, p)?;
                 } else {
@@ -2591,8 +2521,6 @@ impl<'a> SyncPass<'a> {
             return result.map(Continue);
         }
         let result = if result.as_ref().is_err_and(|error| SyncError(error).holds()) {
-            // The catalog may have changed since the workspace refresh. Preserve
-            // pending work and wait quietly for the project to become active.
             self.held.insert(project.to_string());
             Ok(())
         } else {
@@ -2605,7 +2533,6 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
-    /// Sends this project's queued changes from its own upload cursor.
     async fn drain_outbox(&mut self, p: &Value) -> Stage {
         let device = self.device()?;
         let db = &mut *self.db;
@@ -2659,8 +2586,6 @@ impl<'a> SyncPass<'a> {
                 let id = q["id"].as_str().ok_or("Missing request ID")?;
                 indexer::release_held_capture(db, id)?;
                 if q["path"] == "/v2/sync/push" && input["resource"]["kind"] == "session" {
-                    // Fence the body before the first possible request, including a
-                    // crash before any response or retry error has been recorded.
                     release_automatic_session(db, id)?;
                 }
                 if db::get(db, &outbox_redaction_key(id))?.is_object() {
@@ -2670,8 +2595,6 @@ impl<'a> SyncPass<'a> {
                         || (q["path"] == "/v2/sessions/copy"
                             && capabilities["sessionLatestOnly"] != 1)
                     {
-                        // A permission-feed reset would discard an initial upload
-                        // absent from the server snapshot before its ID is fenced.
                         blocked_projects
                             .insert(q["project"].as_str().ok_or("Missing project")?.to_string());
                         return Err(
@@ -2792,8 +2715,6 @@ impl<'a> SyncPass<'a> {
                         continue;
                     }
                     if record_upload_failure(db, &q, &error)? {
-                        // Archived or deleted: keep the row for a restore and let
-                        // the project's job back off without an error.
                         held.insert(project.to_string());
                         return Ok(Continue(()));
                     }
@@ -2819,7 +2740,6 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
-    /// Rescans one project, pulls its changes and applies them on this Mac.
     async fn pull_project(&mut self, p: &Value) -> Stage {
         if boundary(&*self.db, p["id"].as_str().unwrap_or(""))?.is_break() {
             return Ok(Break(()));
@@ -2867,8 +2787,6 @@ impl<'a> SyncPass<'a> {
         };
         let scanned = scan.is_ok();
         record_result(db, project, scan)?;
-        // A failed project preflight must not run permission-reset filesystem
-        // cleanup against an unavailable or replaced folder.
         if !scanned {
             return Ok(Continue(()));
         }
@@ -2883,7 +2801,6 @@ impl<'a> SyncPass<'a> {
         )
         .await;
         if result.as_ref().is_err_and(|error| SyncError(error).holds()) {
-            // Archived or deleted: hold the project's next attempt quietly.
             self.held.insert(project.to_string());
             return Ok(Continue(()));
         }
@@ -2898,8 +2815,6 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
-        // Prepare unsent context only after pending approvals and accepted
-        // revisions have arrived; exact-base resources must not freeze early.
         if !retry_only {
             record_result(
                 db,
@@ -3019,8 +2934,6 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
-    /// Checkpoint a completed reconciliation after the final sync stage.
-    /// Work that the upload stage intentionally excludes must not stall it.
     fn finish_reconciliation(&mut self) -> Result<()> {
         for (project, (view, next)) in std::mem::take(&mut self.reconciliation_progress) {
             if crate::projects::foreground_waiting()?
@@ -3034,8 +2947,6 @@ impl<'a> SyncPass<'a> {
             }
             let tx = rusqlite::Transaction::new_unchecked(self.db, TransactionBehavior::Immediate)
                 .map_err(|error| error.to_string())?;
-            // Serialize the checkpoint with cancellation. A cancel after this
-            // checkpoint does not undo a reconciliation that already finished.
             if boundary(&tx, &project)?.is_continue() {
                 db::set(&tx, &reconciliation_key(&project), &json!(next))?;
             }
@@ -3044,7 +2955,6 @@ impl<'a> SyncPass<'a> {
         Ok(())
     }
 
-    /// Retries pending Codex skill refreshes and records the account's devices.
     async fn finish(&mut self) -> Result<()> {
         let db = &mut *self.db;
         let owner = self.owner;
@@ -3071,9 +2981,6 @@ async fn sync_workspace(
         return Ok(WorkspaceSync::Yielded);
     }
     let selected = |project: &Value| project_filter.is_none_or(|id| project["id"] == id);
-    // Refresh the catalog before scanning, so a project that was archived or
-    // deleted meanwhile is not scanned one more time. A failed connection keeps
-    // its error for the end, because local work must not wait for the network.
     let connected = pass.connect().await;
     let local = db::rows(
         pass.db,
@@ -3135,15 +3042,12 @@ async fn sync_workspace(
     ))
 }
 
-/// Runs ready queue jobs one at a time, releasing the shared sync slot and
-/// each job's locks before moving on or yielding to foreground work.
 async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     let Ok(base) = db::base_root() else { return };
     loop {
         let next = db::open().and_then(|db| SyncQueue::next(&db, SyncQueue::now()));
         let Ok(Some(job)) = next else { return };
         if job.project == WORKSPACE {
-            // Onboarding takes the workspace lock itself, so it resumes outside a job.
             let _ = crate::onboarding::resume_pending_connections().await;
         }
         let Ok(_slot) = SyncSlot::acquire(&base).await else {
@@ -3155,8 +3059,6 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     }
 }
 
-/// A failed run's status. `reason` tells the app whether the service was out
-/// of reach or needs a new sign-in, so the app never matches the wording.
 fn failed_status(previous: &Value, error: &str) -> Value {
     let reason = if offline_error(error) {
         "offline"
@@ -3177,11 +3079,8 @@ fn failed_status(previous: &Value, error: &str) -> Value {
     json!({"online":false,"lastSync":previous["lastSync"],"error":error,"reason":reason,"updatedAt":db::now()})
 }
 
-/// One queue job, in full-scan mode: the workspace-wide steps or one project's.
 async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -> Result<Outcome> {
     let result = sync_job(db, job).await;
-    // A request already in flight may fail after Cancel was pressed. Its error
-    // must not turn the cancelled run into another retry or connectivity error.
     let result = if SyncQueue::cancelled(db, &job.project)? {
         Ok(Outcome::Cancelled)
     } else {
@@ -3201,8 +3100,6 @@ async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) ->
         Err(error) => failed_status(&previous, error),
     };
     db::set(db, "sync", &status)?;
-    // Stop showing progress before giving up the workspace lock. Settlement
-    // also invalidates claim-bound progress before the next job starts.
     let more = SyncQueue::next(db, SyncQueue::now())?.is_some();
     if !more || crate::projects::foreground_waiting()? {
         db::set(db, "syncProgress", &Value::Null)?;
@@ -3252,7 +3149,6 @@ async fn sync_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -
     let flow = match (project.first(), held.first()) {
         _ if job.project == WORKSPACE => pass.sync_workspace_global().await?,
         (Some(p), _) => pass.sync_project(p).await?,
-        // Deleted but restorable: capture locally and send nothing.
         (None, Some(p)) => {
             let flow = pass.capture_project(p).await?;
             return Ok(if SyncQueue::cancelled(pass.db, &job.project)? {
@@ -3263,7 +3159,6 @@ async fn sync_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -
                 Outcome::Captured
             });
         }
-        // Removed or archived since it was queued.
         (None, None) => return Ok(Outcome::Skipped),
     };
     Ok(if SyncQueue::cancelled(pass.db, &job.project)? {
@@ -3280,7 +3175,6 @@ async fn sync_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -
     })
 }
 
-/// A sooner sync can serve ready folders without consuming the delayed run.
 fn sync_ready_view(db: &rusqlite::Connection, project: &Value) -> Result<(Value, Option<i64>)> {
     let (view, waiting) = crate::sources::without_waiting(db, project)?;
     if let Some(at) = waiting {
@@ -3328,9 +3222,6 @@ fn plan_upload_needs_review(
     }))
 }
 
-/// A rejected exact-version upload is already satisfied when the fresh feed
-/// contains the identical live plan. Leave differing and unrecognized requests
-/// in the outbox so neither a local edit nor an explicit review is lost.
 fn reconcile_shared_plan_uploads(db: &mut rusqlite::Connection, project: &str) -> Result<()> {
     let tx = db.transaction().map_err(|error| error.to_string())?;
     let stale = db::rows(
@@ -3364,8 +3255,6 @@ fn reconcile_shared_plan_uploads(db: &mut rusqlite::Connection, project: &str) -
         {
             continue;
         }
-        // Compare every submitted protocol field and account for any optional
-        // fields present only in the accepted resource.
         if input
             .iter()
             .all(|(key, value)| current.get(key) == Some(value))
@@ -3431,7 +3320,6 @@ fn temporary_service_failure(error: &str) -> bool {
 }
 
 pub(crate) fn transient_upload_error(error: &str) -> bool {
-    // These 503s retain the item but require an operator change or a smaller memory.
     temporary_service_failure(error)
         && !matches!(
             error.strip_prefix(CONSOLIDATION_PENDING),
@@ -3457,7 +3345,6 @@ pub(crate) fn service_error(error: &str) -> bool {
         || error.starts_with("Service changed")
 }
 
-// Deferred rows stay queued without blocking the rest of the project's work.
 fn defer_upload(queued: &Value, error: &str) -> bool {
     consolidation_pending(queued, error)
         || error.starts_with("Local upload: ")
@@ -3466,8 +3353,6 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
             && error == crate::selective_sharing::PI_SERVICE_UPGRADE)
 }
 
-// Match only the packaged backend's resource-local MemoryUnavailable contract.
-// General 503s, blob failures, auth failures and transport errors remain fatal.
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
 
 fn consolidation_pending(queued: &Value, error: &str) -> bool {
@@ -3502,8 +3387,6 @@ fn consolidation_pending(queued: &Value, error: &str) -> bool {
         .is_some_and(|code| (100..=599).contains(&code))
 }
 
-/// One project's outbox and the position its next upload batch starts from.
-/// Each project keeps its own cursor, so projects can drain independently.
 struct ProjectOutbox<'p> {
     project: &'p str,
     cursor_key: String,
@@ -3511,7 +3394,6 @@ struct ProjectOutbox<'p> {
 }
 
 impl<'p> ProjectOutbox<'p> {
-    /// Before cursors were per project, one key held the whole outbox's position.
     const LEGACY_CURSOR: &'static str = "syncUploadCursor";
 
     fn open(db: &rusqlite::Connection, project: &'p str) -> Result<Self> {
@@ -3525,8 +3407,6 @@ impl<'p> ProjectOutbox<'p> {
         })
     }
 
-    /// Every project resumes from the old shared position once, so no project
-    /// restarts its rotation from the beginning.
     fn migrate(db: &rusqlite::Connection) -> Result<()> {
         let legacy = db::get(db, Self::LEGACY_CURSOR)?;
         if legacy.is_null() {
@@ -3543,7 +3423,6 @@ impl<'p> ProjectOutbox<'p> {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// Queued rows that may be sent now, oldest first.
     fn queued(&self, db: &rusqlite::Connection) -> Result<Vec<Value>> {
         let source = crate::sources::OUTBOX_SOURCE;
         db::rows(db, &format!("SELECT json_object('sequence',o.rowid,'id',o.id,'project',o.project,'path',o.path,'value',json(o.value),'error',o.error,'sourceId',{source}) FROM outbox o WHERE o.project=? AND (EXISTS(SELECT 1 FROM meta WHERE key='sessionOutboxRedaction:'||o.id) OR o.error IS NULL OR o.error NOT GLOB '4[0-9][0-9]:*' OR substr(o.error,1,3) IN ('401','408','429')) ORDER BY o.rowid"), &[&self.project])
@@ -3555,8 +3434,6 @@ impl<'p> ProjectOutbox<'p> {
             .queued(db)?
             .into_iter()
             .filter(|q| {
-                // Unattributed older rows may belong to the paused source.
-                // Keep the bytes and request ID untouched for a verified retry.
                 if crate::sources::upload_paused(&paused_sources, &q["sourceId"]) {
                     return false;
                 }
@@ -3583,8 +3460,6 @@ impl<'p> ProjectOutbox<'p> {
     }
 }
 
-/// Preserve rejected selected snapshots for recovery and invalidate their old
-/// review tokens so only a newly reviewed snapshot can be submitted again.
 pub(crate) fn record_upload_failure(
     db: &rusqlite::Connection,
     queued: &Value,
@@ -3611,8 +3486,6 @@ pub(crate) fn project_held_error(error: &str) -> bool {
 
 fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
     let mut resources = HashSet::new();
-    // A later operation must never overtake its resource's oldest eligible edit,
-    // even when rotating the batch. Independent resources can keep progressing.
     let mut uploads: Vec<_> = queued
         .iter()
         .filter(|q| {
@@ -3630,18 +3503,11 @@ fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
     uploads
 }
 
-/// A failed response as the outbox records it: `"<status>: <message>"`, with the
-/// server's access `code` between the two when the response carries one.
 pub(crate) struct SyncError<'a>(&'a str);
 
 impl<'a> SyncError<'a> {
-    /// The codes that close a project to this Mac. Other endpoints send codes
-    /// too, so only these keep the extra token in the recorded message.
     const ACCESS: [&'static str; 3] = ["project_archived", "project_deleted", "not_member"];
 
-    /// Formats a rejected response. An access code stays a leading token so a
-    /// project that is archived or deleted can be told apart from a caller's
-    /// error; every other code keeps the plain `"<status>: <message>"` shape.
     fn message(status: u16, body: &Value, fallback: &str) -> String {
         let message = body["error"].as_str().unwrap_or(fallback);
         match body["code"]
@@ -3659,16 +3525,12 @@ impl<'a> SyncError<'a> {
             .and_then(|(status, _)| status.parse().ok())
     }
 
-    /// The server's access code, when it reports one. Older servers send none,
-    /// so only the status and the message decide.
     fn access(&self) -> Option<&'a str> {
         let (_, rest) = self.0.split_once(": ")?;
         let (code, _) = rest.split_once(": ")?;
         Self::ACCESS.into_iter().find(|known| *known == code)
     }
 
-    /// Work for an archived or deleted project is held, not failed: a restore
-    /// within the window sends it again.
     fn holds(&self) -> bool {
         matches!(self.access(), Some("project_archived" | "project_deleted"))
     }
@@ -3682,11 +3544,9 @@ pub fn terminal_error(error: &str) -> bool {
     SyncError(error).terminal()
 }
 
-/// The presence heartbeat: one post per active project, each one independent.
 struct Presence;
 
 impl Presence {
-    /// Every active project's presence body, with the sessions open on this Mac.
     fn bodies(db: &rusqlite::Connection) -> Result<Vec<Value>> {
         let device = db::device(db)?;
         let mut bodies = Vec::new();
@@ -3708,8 +3568,6 @@ impl Presence {
         Ok(bodies)
     }
 
-    /// Posts each body in turn. One project's failure says nothing about the
-    /// others, so presence moves on instead of stopping the heartbeat.
     async fn send(bodies: Vec<Value>, post: impl AsyncFn(Value) -> Result<()>) -> Result<()> {
         for body in bodies {
             if crate::projects::foreground_waiting()? {
@@ -3739,7 +3597,6 @@ async fn heartbeat() -> Result<()> {
 }
 pub(crate) fn foreground_enabled(db: &rusqlite::Connection) -> Result<bool> {
     let enabled = db::get(db, "background")?.as_bool().unwrap_or_else(|| {
-        // First-run background registration is an explicit choice after sync.
         crate::onboarding::snapshot(db)
             .map(|v| v["active"] != true && crate::profiles::background_default())
             .unwrap_or(false)
@@ -3790,7 +3647,6 @@ async fn run_mode(foreground: bool) {
             continue;
         };
         if foreground && !foreground_enabled(&db).unwrap_or(false) {
-            // Release the shared daemon lock before the registered agent takes over.
             return;
         }
         let cfg = db::get(&db, "config").unwrap_or(json!({}));
@@ -3848,7 +3704,6 @@ async fn run_mode(foreground: bool) {
     }
 }
 
-/// Local repair every project pass does before it looks at files.
 fn prepare_local(db: &rusqlite::Connection, project: &Value) -> Result<()> {
     for source in crate::sources::views(project) {
         crate::repair::project_state(db, &source)?;
@@ -3857,7 +3712,6 @@ fn prepare_local(db: &rusqlite::Connection, project: &Value) -> Result<()> {
     rebuild_unredacted_outbox_for(db, Some(project["id"].as_str().ok_or("Missing project")?))
 }
 
-/// Scans a deleted project's files into the outbox as held captures.
 fn scan_held(db: &rusqlite::Connection, project: &Value) -> Result<bool> {
     indexer::clear_orphan_held_captures(db)?;
     let (mut capture, _) = crate::sources::without_waiting(db, project)?;
@@ -3866,9 +3720,6 @@ fn scan_held(db: &rusqlite::Connection, project: &Value) -> Result<bool> {
     indexer::scan_with_status(db, &capture, false)
 }
 
-/// Captures changes made while a project is deleted but still restorable, so an
-/// export taken before a restore contains them. A copy the catalog has detached
-/// is left alone and keeps exporting what it has.
 pub fn capture_held(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     let saved = db::rows(
         db,
@@ -3968,9 +3819,7 @@ mod queue_tests {
             assert!(!SyncError(error).holds(), "{error}");
             assert!(terminal_error(error), "{error}");
         }
-        // A service message that happens to look like a code is not one.
         assert!(!SyncError("403: Project: deleted").holds());
-        // The formatted message keeps the status parsers working.
         let reply = json!({"error":"Project is deleted","code":"project_deleted"});
         let error = SyncError::message(403, &reply, "Service unavailable");
         assert_eq!(error, "403: project_deleted: Project is deleted");
@@ -3979,8 +3828,6 @@ mod queue_tests {
         let older = SyncError::message(403, &json!({"error":"Forbidden"}), "Rejected");
         assert_eq!(older, "403: Forbidden");
         assert!(terminal_error(&older));
-        // Other endpoints send codes too; they keep the plain message shape that
-        // the UI already parses.
         let other = SyncError::message(
             409,
             &json!({"error":"Already invited","code":"already_member"}),
@@ -4015,8 +3862,6 @@ mod queue_tests {
             assert!(pass.held.contains("a"));
             assert!(!pass.blocked.contains("a"));
             let project = json!({"id":"a"});
-            // No service configuration is available: these stages must skip the
-            // held project before trying any upload or pull.
             assert!(pass.drain_outbox(&project).await.unwrap().is_continue());
             assert!(pass.pull_project(&project).await.unwrap().is_continue());
             assert_eq!(
@@ -4084,11 +3929,9 @@ mod queue_tests {
                 .unwrap();
             let error = format!("403: {code}: Project is unavailable");
             assert!(record_upload_failure(&db, &row, &error).unwrap(), "{error}");
-            // Held, not failed: the row stays queued for a restore.
             assert_eq!(saved(), None);
             assert_eq!(outbox.queued(&db).unwrap().len(), 1);
         }
-        // A member-only refusal keeps today's terminal behaviour.
         let error = "403: not_member: Not a member";
         assert!(!record_upload_failure(&db, &row, error).unwrap());
         assert_eq!(saved().as_deref(), Some(error));
@@ -4294,8 +4137,6 @@ mod queue_tests {
             let mut db = db::open().unwrap();
             let owner = uuid::Uuid::new_v4().to_string();
             db::set(&db, "user", &json!(owner)).unwrap();
-            // An older candidate may have changed bytes under a used request
-            // ID. Even safe rows from that candidate must be reconciled once.
             db::set(&db, "sessionOutboxRedacted", &json!(true)).unwrap();
             let secret = "sk-abcdefghijklmnopqrstuvwx";
             let bytes = native::encode(&[
@@ -4330,8 +4171,6 @@ mod queue_tests {
                 db::get(pass.db, &outbox_redaction_key("old-b")).unwrap(),
                 Value::Null
             );
-            // A terminal error cannot hide a row that still needs server-side
-            // reconciliation. Its original ID and bytes remain untouched.
             let a = ProjectOutbox::open(pass.db, "a").unwrap();
             assert_eq!(a.queued(pass.db).unwrap()[0]["value"], requests[0]);
             assert!(ProjectOutbox::open(pass.db, "b")
@@ -4418,8 +4257,6 @@ mod queue_tests {
             .await
             .unwrap();
         assert_eq!(db::get(&db, "sync").unwrap(), previous);
-        // The real command queues a User job, which bypasses the outage hold.
-        // With no service configured, only the skipped-project path can finish.
         assert_eq!(
             SyncQueue::next(&db, SyncQueue::now())
                 .unwrap()
@@ -4462,8 +4299,6 @@ mod queue_tests {
                     if requested_again {
                         SyncQueue::request(&app, &project, Priority::Local, "new change")?;
                     }
-                    // No signed-in user: sync_job returns an error before its
-                    // final cancellation check, just as a failed request can.
                     run_job(db, job).await
                 })
                 .await
@@ -4523,8 +4358,6 @@ mod queue_tests {
         let binding = json!({"nativeId":native_id,"paths":[path],"lastSeenHash":"before-the-local-edit","base":base});
         db::upsert(&db, "bindings", &resource, project_id, &binding).unwrap();
 
-        // An unrelated project has an unavailable copy source. It must neither
-        // block this project nor acquire a request as a side effect of its job.
         let other_project = uuid::Uuid::new_v4().to_string();
         let other_resource = uuid::Uuid::new_v4().to_string();
         db::upsert(
@@ -4539,8 +4372,6 @@ mod queue_tests {
         db::upsert(&db, "bindings", &other_resource, &other_project, &other).unwrap();
 
         let mut pass = SyncPass::new(&mut db, &owner, None);
-        // No service is configured: the first network attempt fails, after
-        // preparation has durably frozen this project's copy for retry.
         assert_eq!(
             pass.sync_project(&project).await.unwrap_err(),
             "Configure the service"
@@ -4660,8 +4491,6 @@ mod queue_tests {
         let cursor = first.last().unwrap()["sequence"].as_i64().unwrap();
         assert_eq!(cursor, 100);
         assert_eq!(select_uploads(&queue, cursor)[0]["sequence"], 101);
-        // The stored cursor still works after its successful row is deleted or
-        // after a process restart. New rows and wrapped older rows remain fair.
         queue.retain(|q| q["sequence"] != cursor);
         let next = select_uploads(&queue, cursor);
         assert_eq!(next.len(), 100);
@@ -4702,7 +4531,6 @@ mod queue_tests {
             ProjectOutbox::open(&db, "a").unwrap().queued(&db).unwrap()[0]["sequence"].clone();
         drop(db);
 
-        // The persisted marker is available after a restart, before any upload.
         let db = db::open_at(root.path()).unwrap();
         let latest = automatic_change("latest", "snapshot-2");
         assert_eq!(
@@ -4919,11 +4747,9 @@ mod queue_tests {
         db::set(&db, "syncUploadCursor:b", &json!(3)).unwrap();
         assert_eq!(ProjectOutbox::open(&db, "a").unwrap().cursor, 7);
         assert!(db::get(&db, "syncUploadCursor").unwrap().is_null());
-        // A cursor the project already owns is never replaced by the old one.
         assert_eq!(db::get(&db, "syncUploadCursor:b").unwrap(), 3);
         db::set(&db, "syncUploadCursor:a", &json!(9)).unwrap();
         assert_eq!(ProjectOutbox::open(&db, "a").unwrap().cursor, 9);
-        // A project added after the migration starts from the beginning.
         assert_eq!(ProjectOutbox::open(&db, "c").unwrap().cursor, 0);
     }
 
@@ -4959,8 +4785,6 @@ mod queue_tests {
         }
         assert_eq!(batch(&db, "a"), vec![fenced, other]);
         assert_eq!(batch(&db, "b"), vec![peer]);
-        // A rotated cursor still cannot let a later edit of the same session
-        // overtake the fenced request while its service outcome is unknown.
         let mut outbox = ProjectOutbox::open(&db, "a").unwrap();
         outbox.advance(&db, &json!(other)).unwrap();
         assert_eq!(batch(&db, "a"), vec![fenced, other]);
@@ -4979,8 +4803,6 @@ mod queue_tests {
         let b2 = enqueue(&db, "b", "other");
         assert_eq!(batch(&db, "a"), vec![a1, a2]);
         assert_eq!(batch(&db, "b"), vec![b1, b2]);
-        // A rotates past its first edit; its later edit of the same resource
-        // still waits behind it, and B's batch does not move.
         let mut a = ProjectOutbox::open(&db, "a").unwrap();
         a.advance(&db, &json!(a1)).unwrap();
         assert_eq!(batch(&db, "a"), vec![a2, a1]);
@@ -5024,7 +4846,6 @@ mod queue_tests {
         SyncQueue::mark_cancelled(&db, &project).unwrap();
         let outcome = sync_job(&mut db, &job).await;
         assert!(matches!(outcome, Ok(Outcome::Cancelled)), "{outcome:?}");
-        // Nothing already sent is rolled back and nothing unsent is dropped.
         assert_eq!(
             db::rows(&db, "SELECT value FROM outbox", &[])
                 .unwrap()

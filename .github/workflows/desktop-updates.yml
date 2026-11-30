@@ -146,8 +146,6 @@ jobs:
             jq -r .content "$work/previous.json" | base64 -D > "$work/policy.json"
             previous=(-f "sha=$(jq -er .sha "$work/previous.json")")
           else
-            # An interrupted first publish can leave an empty branch. Never reset
-            # sequence or withdrawals if the branch has ever carried a policy.
             if [[ "$branch_exists" == true ]]; then
               [[ "$ORKA_OPERATION" == stage || "$ORKA_OPERATION" == promote ]]
               published=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=$branch&path=macos.json&per_page=1" --jq length)

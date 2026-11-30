@@ -3,7 +3,6 @@ use super::*;
 const ROOT: &str = "/work/app";
 const ORKA: &str = "'/Applications/Orka.app/Contents/MacOS/portable-workspace-mac' --profile 'default' --orka-hook codex";
 
-/// A `hooks/list` hook entry shaped like Codex 0.171's response.
 fn hook(event: &str, trust: &str, command: &str, source_path: &str) -> Value {
     json!({
         "key": format!("{source_path}:{event}:0:0"),
@@ -55,7 +54,6 @@ fn trusted_only_when_every_orka_hook_is_approved() {
 
 #[test]
 fn a_folder_codex_skips_reports_why() {
-    // An untrusted project layer is absent from hooks/list entirely.
     let user = vec![hook(
         "sessionStart",
         "trusted",
@@ -65,10 +63,8 @@ fn a_folder_codex_skips_reports_why() {
     assert_eq!(check(user.clone(), json!({})), Trust::FolderNotTrusted);
     let untrusted = json!({"projects":{ROOT:{"trust_level":"untrusted"}}});
     assert_eq!(check(user.clone(), untrusted), Trust::FolderUntrusted);
-    // A parent entry (for example the repository root) covers subfolders.
     let parent = json!({"projects":{"/work":{"trust_level":"untrusted"}}});
     assert_eq!(check(user.clone(), parent), Trust::FolderUntrusted);
-    // The folder's own entry wins over its parent's.
     let own =
         json!({"projects":{"/work":{"trust_level":"untrusted"},ROOT:{"trust_level":"trusted"}}});
     assert!(matches!(check(user, own), Trust::Unknown(_)));
@@ -101,7 +97,6 @@ fn hooks_turned_off_in_codex_are_reported_as_disabled() {
 
 #[test]
 fn only_orka_hooks_from_this_folder_count() {
-    // A user's own project hook and another folder's Orka hooks don't count.
     let foreign = vec![
         hook(
             "sessionStart",
@@ -117,7 +112,6 @@ fn only_orka_hooks_from_this_folder_count() {
         ),
     ];
     assert_eq!(check(foreign, json!({})), Trust::FolderNotTrusted);
-    // Hooks from older Orka builds and other profiles are still Orka's.
     let legacy =
         "'/Applications/Orka.app/Contents/MacOS/portable-workspace-mac' --workspace-hook codex";
     let old = vec![hook(

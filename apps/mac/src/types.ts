@@ -56,11 +56,8 @@ export interface Project {
     path?: string | null;
     folderState?: "connected" | "reconnect" | "locate" | "repository-conflict";
     remoteKey?: string;
-    /** Unsent changes that block disconnecting this folder on this Mac. */
     queuedChanges?: number;
-    /** False when the connected folder is not inside a Git repository. */
     gitRepository?: boolean;
-    /** When a folder newly connected on this Mac starts its first sync. */
     syncStartsAt?: string | null;
     repository?: RepositoryBinding | null;
     repositoryRevision?: number;
@@ -75,16 +72,12 @@ export interface Project {
   archivedAt?: string | null;
   deletedAt?: string | null;
   purgeAfter?: string | null;
-  /** Outbox changes eligible for upload after restore. */
   heldChanges?: number;
-  /** Pending local changes that removal discards, including failed uploads. */
   pendingChanges?: number;
-  /** Pending encrypted publications included in the removal count and excluded from export. */
   pendingEnvPublications?: number;
   purged?: boolean | null;
   revoked?: boolean | null;
   detachedAt?: string | null;
-  /** This Mac's workspace attachment was removed. */
   hidden?: boolean | null;
 }
 export interface Binding {
@@ -100,19 +93,15 @@ export interface Binding {
 }
 export type ServiceMode = "cloud" | "self-hosted";
 export interface SyncProgress {
-  /** Present only for progress produced by this project's active queue claim. */
   projectId?: string;
   label: string;
   detail?: string | null;
   completed?: number;
   total?: number | null;
-  /** Set by transfers, so the icon never depends on the label's wording. */
   direction?: "upload" | "download";
 }
-/** One queued project from `sync_queue_state`; the workspace `*` row is not sent. */
 export interface SyncQueueEntry {
   projectId: string;
-  /** `scheduled`: a newly connected folder waits before its first sync. */
   state: "queued" | "running" | "waiting" | "scheduled";
   reason: string;
   attempts: number;
@@ -143,11 +132,9 @@ export interface Snapshot {
     selfHostedUrl?: string;
   } | null;
   projects: Project[];
-  /** Archived, deleted, or unreachable projects that stay visible as read-only. */
   inactive?: Project[];
   deletedProjects?: Project[];
   archivedProjects?: Project[];
-  /** Includes projects that have been removed from this Mac. */
   managedProjects?: Project[];
   resources: ProjectResource[];
   bindings: Binding[];
@@ -161,7 +148,6 @@ export interface Snapshot {
     title?: string | null;
     kind?: Resource["kind"] | null;
     reviewable?: boolean;
-    /** Native identified a temporary upload failure eligible for automatic retry. */
     transientFailure?: boolean;
   }[];
   errors: { source: string; error: string }[];
@@ -169,7 +155,6 @@ export interface Snapshot {
     online: boolean;
     lastSync?: string;
     error?: string;
-    /** Why the last run failed: no connection, a lost sign-in, or the service. */
     reason?: "offline" | "signedOut" | "service";
   } | null;
   syncProgress?: SyncProgress | null;
@@ -237,7 +222,6 @@ export type Inspection = {
 } & (
   | { tooLarge?: false }
   | {
-      /** An oversized transcript sends its size in bytes and a download selector. */
       tooLarge: true;
       content: null;
       size: number;

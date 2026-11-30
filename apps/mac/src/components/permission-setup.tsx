@@ -3,7 +3,6 @@ import { ENV_ENABLED } from "../lib/features.js";
 import { Button } from "./button.js";
 import type { GovernanceCatalog } from "./project-permissions.js";
 
-/** The owner's switch for access and change requests on a project without them. */
 export function PermissionSetup({
   heading: Heading = "h3",
   catalog,
@@ -11,7 +10,6 @@ export function PermissionSetup({
   busy,
   onEnable,
 }: {
-  /** The level that follows the page's own headings. */
   heading?: "h2" | "h3";
   catalog: GovernanceCatalog;
   queuedChanges: number;

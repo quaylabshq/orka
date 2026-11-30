@@ -8,7 +8,6 @@ import type {
   WorkspaceResource as Resource,
 } from "../types.js";
 
-/** Runs a native action with the shared busy and error handling, then refreshes. */
 export type ActionFeedback = {
   errorTitle?: string;
   successTitle?: string;
@@ -44,7 +43,6 @@ export const sessionTool = (
     : undefined;
 export type ResourceActionHandlers = ReturnType<typeof useResourceActions>;
 
-/** The native commands behind the reading view's buttons and menu. */
 export function useResourceActions({
   act,
   resource,

@@ -8,17 +8,11 @@ export interface DecisionFailure {
 }
 
 export interface DecisionState {
-  /** On its way to the service. */
   sending?: Decision;
   failure?: DecisionFailure;
   outcome?: Pick<ReviewRequest, "status" | "reviewer">;
 }
 
-/**
- * Decisions outlive the page that sent them: Settings, another tab or Back can
- * replace it before the service answers. Holding them here keeps a request
- * from being decided twice and keeps a failure from going unseen.
- */
 const decisions = new Map<string, DecisionState>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -52,7 +46,6 @@ export const reviewDecisions = {
   },
 };
 
-/** Re-renders when any decision starts, fails or settles. */
 export function useReviewDecisions() {
   return useSyncExternalStore(
     (listener) => {

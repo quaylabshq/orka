@@ -815,7 +815,6 @@ await test("workspace attention preserves per-project associations across native
   );
   assert.deepEqual(
     all[1].items.map((item) => item.key),
-    // Both candidates share the same scoped scan target. Keep that ambiguity.
     ["other-skill", "draft-skill", "issue:two:repo:scan:skills/writing"],
   );
   assert.equal(all[2].items.length, 0);

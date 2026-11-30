@@ -1,4 +1,3 @@
-//! Same-user Unix transport. Only the desktop owner executes tools and reads credentials.
 use crate::{
     db::{self, Result},
     plugin_connection, plugin_mcp,
@@ -28,8 +27,6 @@ const REQUEST_LIMIT: usize = 2_000_000;
 const RESPONSE_LIMIT: usize = 16_000_000;
 pub(crate) const UNAVAILABLE: &str = "Orka desktop is unavailable. Open Orka and try again.";
 
-// Valid native profile paths can exceed macOS's 104-byte Unix socket path limit.
-// The short directory is derived from the entire profile path and private to this UID.
 pub(crate) fn directory() -> Result<PathBuf> {
     let profile = db::root()?;
     Ok(PathBuf::from("/tmp").join(format!(

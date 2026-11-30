@@ -11,10 +11,8 @@ import { ActionPopover } from "./resource-actions.js";
 import { ResourceItemMenu } from "./resource-menu.js";
 import { useElementWidth } from "../hooks/use-element-width.js";
 
-/** Below this width the rail folds into the single-column layout. */
 export const COMPACT_WIDTH = 840;
 
-/** Measures the detail shell so a reader can adapt before the shell renders. */
 export function useDetailLayout() {
   const [ref, width] = useElementWidth<HTMLElement>();
   return { ref, width, compact: width > 0 && width < COMPACT_WIDTH };
@@ -28,55 +26,34 @@ export interface DetailFact {
 
 export interface DetailLayoutProps {
   layout: ReturnType<typeof useDetailLayout>;
-  /** Names the reader: “Skill details”, “Skill info”, “Skill information”. */
   label: "Memory" | "Plan" | "Session" | "Skill" | "Review";
-  /** The info card heading when it is not “{label} info”. */
   infoLabel?: string;
-  /** Kind-specific class names added to the shell. */
   className: string;
-  /** The item whose context menu the reader offers; a review has none. */
   resource?: Resource;
   file?: string;
-  /** The selected conflict version's download, or null when that side was removed. */
   sessionSelection?: SessionSnapshotSelection | null;
   menuActions?: ItemMenuAction[];
   title: string;
-  /** Status chips above the title. */
   status?: React.ReactNode;
-  /** A badge beside the title, such as Global. */
   titleBadge?: React.ReactNode;
-  /** Content under the title. Readers with one get the filled title card. */
   summary?: React.ReactNode;
-  /** The one-line facts shown under the title card when compact. */
   meta: React.ReactNode;
   facts: DetailFact[];
-  /** Shown beside the reading-mode control; may render nothing. */
   accessRequest?: React.ReactNode;
-  /** Notes under the facts, or under the meta line when compact. */
   note?: React.ReactNode;
-  /** Icon actions in the info heading. */
   infoActions?: React.ReactNode;
-  /** The main buttons at the bottom of the info card. */
   primaryActions: React.ReactNode;
-  /** Notices and panels between the title card and the content. */
   context?: React.ReactNode;
-  /** The reading-mode control above the content. */
   toolbar?: React.ReactNode;
   toolbarForced?: boolean;
   toolbarUnavailable?: boolean;
-  /** The file switcher: a rail card when wide, a popover when compact. */
   files?: { rows: React.ReactNode; count: number };
-  /** The scrolling reading column, for readers that window their content. */
   readerRef?: React.Ref<HTMLDivElement>;
   bodyClassName?: string;
   children: React.ReactNode;
   overlay?: React.ReactNode;
 }
 
-/**
- * The shared detail shell for memories, plans, sessions, and skills: a reading
- * column beside a 360px information rail, folding into one column when narrow.
- */
 export function DetailLayout({
   layout,
   label,
@@ -109,8 +86,6 @@ export function DetailLayout({
   const { compact } = layout;
   const infoHeadingId = useId();
   const filesHeadingId = useId();
-  // Beside the reading-mode control: the access request, and the file menu
-  // when compact. It collapses when both are absent.
   const toolbarEnd = (
     <div className="detail-toolbar-end">
       {accessRequest}

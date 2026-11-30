@@ -93,7 +93,6 @@ fn matching_paths(project: &Value, resource: &Value, binding: &Value) -> Result<
     )
 }
 
-/// Adopt existing identical instructions without rewriting the user's file.
 pub fn matching_instruction(
     db: &Connection,
     project: &Value,
@@ -133,15 +132,12 @@ pub fn matching_instruction(
     Ok(Some(next))
 }
 
-/// Settle proven local lifecycle state; snapshots and unresolved operations remain intact.
 pub fn reconcile_project(db: &Connection, project: &Value, apply: bool) -> Result<Value> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let mut instructions = 0;
     let mut archived = 0;
     let mut preserved = 0;
     let mut updates = Vec::new();
-    // The caller holds the project or workspace lock. Check the files on a
-    // read snapshot, then reserve the writer only to apply the staged changes.
     let tx = Transaction::new_unchecked(db, TransactionBehavior::Deferred)
         .map_err(|error| error.to_string())?;
     let has_local_drafts: bool = tx

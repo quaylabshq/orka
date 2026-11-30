@@ -44,12 +44,10 @@ export interface DiscoveredProject {
   readable?: boolean;
   alreadyConnected?: boolean;
   lastActiveAt?: number;
-  // Drafts saved before 0.3.16 have no relevance, so ranking falls back to recency.
   relevance?: number;
   worktrees?: number;
   worktreePaths?: string[];
   linkedWorktreePaths?: string[];
-  // Set on rows that came from a folder pick, so a rescan checks them again.
   folderPick?: boolean;
   pendingChanges?: number;
   projectId?: string;

@@ -318,8 +318,6 @@ async fn local_library_restores_every_persistent_collection_while_sync_is_busy()
         );
         catalogs.push((kind, catalog));
     }
-    // Reopen the on-disk index, then make a new scan impossible. Reading the
-    // saved catalog must work without tool histories or a connected folder.
     f.db = db::open().unwrap();
     fs::remove_dir_all(&f.root).unwrap();
     fs::remove_dir_all(native::codex_home().unwrap()).unwrap();
@@ -328,7 +326,6 @@ async fn local_library_restores_every_persistent_collection_while_sync_is_busy()
         fs::remove_dir_all(claude).unwrap();
     }
     let lock = crate::projects::lock().unwrap();
-    // WAL readers must also work while a discovery transaction is uncommitted.
     f.db.execute_batch("BEGIN IMMEDIATE").unwrap();
     db::set(&f.db, "uncommitted-discovery", &json!(true)).unwrap();
     for (kind, expected) in &catalogs {
@@ -374,8 +371,6 @@ async fn local_library_cached_reads_are_read_only_and_preserve_scope_and_ownersh
         &published,
     )
     .unwrap();
-    // A lock-free read may normalize a shared version but must not persist
-    // provenance or change any catalog metadata while another writer runs.
     let before: i64 =
         f.db.pragma_query_value(None, "data_version", |row| row.get(0))
             .unwrap();
@@ -395,8 +390,6 @@ async fn local_library_cached_reads_are_read_only_and_preserve_scope_and_ownersh
         f.db.pragma_query_value(None, "data_version", |row| row.get(0))
             .unwrap();
     assert_eq!(before, after, "cached reads must not write provenance");
-    // A normal refresh records ownership; removing shared access cannot turn
-    // that teammate's snapshot into a personal local resource on restart.
     read(true).await.unwrap();
     f.db.execute("DELETE FROM resources WHERE id=?", [id])
         .unwrap();
@@ -503,8 +496,6 @@ fn local_library_groups_native_forks_without_changing_session_identity() {
 
     let codex_fork_path = codex_file(&codex_child, Some(&codex_parent));
     claude_file(&claude_child, Some(&claude_parent));
-    // Non-interactive Claude forks keep the request's originating session on
-    // replayed assistant messages, followed by replies authored in the new ID.
     let assistant = |origin: Option<&str>| {
         let uuid = uuid::Uuid::new_v4().to_string();
         let mut record = json!({"type":"assistant","uuid":uuid,"sessionId":claude_resumed_fork,"cwd":f.root,"message":{"role":"assistant","content":"Example Claude reply"}});
@@ -520,7 +511,6 @@ fn local_library_groups_native_forks_without_changing_session_identity() {
         native::encode(&[inherited, assistant(Some(&claude_parent)), assistant(None)]),
     )
     .unwrap();
-    // A matching UUID from a different provider cannot become a parent.
     claude_file(&orphan, Some(&codex_parent));
     let after = local_resources::catalog(&f.db, &f.project, "session").unwrap();
     assert_eq!(after["errors"], json!([]));
@@ -858,7 +848,6 @@ fn local_library_preserves_published_owner_and_private_session_updates() {
     )
     .unwrap();
     let native = local_resources::resource(&f.db, &id).unwrap();
-    // A published snapshot remains frozen as this Mac's native conversation grows.
     let entry = db::rows(
         &f.db,
         "SELECT value FROM local_resources WHERE id=?",
@@ -983,7 +972,6 @@ fn local_library_keeps_imported_session_provenance_after_binding_removal() {
     assert_eq!(found["resources"][0]["resourceId"], imported_id);
     f.db.execute("DELETE FROM resources", []).unwrap();
     f.db.execute("DELETE FROM bindings", []).unwrap();
-    // The one-off sharing plugin also refreshes this same private cache.
     let selected = indexer::discover(&f.db, &f.project, "session").unwrap();
     assert_eq!(selected[0]["resource"]["resourceId"], imported_id);
     let found = local_resources::catalog(&f.db, &f.project, "session").unwrap();

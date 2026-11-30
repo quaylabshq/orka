@@ -18,7 +18,6 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
   second: "numeric",
 });
 
-/** "23h ago" style labels for recent activity, calendar dates beyond a week. */
 function relativeUpdated(date: Date, now: number, year: number) {
   if (Number.isNaN(date.getTime())) return date.toString();
   const seconds = Math.max(0, Math.round((now - date.getTime()) / 1000));
@@ -34,7 +33,6 @@ function relativeUpdated(date: Date, now: number, year: number) {
   );
 }
 
-/** When an item last changed, relative to now, with the full time on hover. */
 export function UpdatedTime({ value, now }: { value: string; now: Date }) {
   const updated = new Date(value);
   const tooltip = Number.isNaN(updated.getTime())

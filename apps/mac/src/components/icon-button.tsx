@@ -8,7 +8,6 @@ export interface IconButtonProps extends Omit<ButtonProps, "children"> {
   "aria-label": string;
 }
 
-/** A square control with the same height, states, and variants as Button. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
   function IconButton({ icon, size = "md", className = "", ...props }, ref) {
     return (

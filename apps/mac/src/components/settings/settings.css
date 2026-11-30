@@ -341,7 +341,6 @@
   .settings-update-notes-content p {
     white-space: pre-wrap;
   }
-  /* The standalone Modal already names this panel in its title row. */
   .settings-updates-dialog .settings-heading h2 {
     display: none;
   }
@@ -477,7 +476,6 @@
   .settings-project-row p {
     @apply mt-1 text-body-xs;
   }
-  /* Confirmations open over the Settings window. */
   .settings-confirm {
     @apply z-40;
   }
@@ -771,7 +769,6 @@
   .settings-panel .project-sharing-choice--switch .ui-switch-control {
     @apply order-1;
   }
-  /* The comparison scrolls in its own region; the title and actions stay. */
   .settings-migration--permissions .ui-modal-body {
     @apply overflow-hidden;
   }

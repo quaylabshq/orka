@@ -315,8 +315,6 @@ impl Rpc {
             };
             let expected = codex_home()?;
             let actual = initialized["codexHome"].as_str().map(PathBuf::from);
-            // Older direct servers omit codexHome. Only a child explicitly
-            // started in our configured home may omit this identity check.
             if actual.as_ref().map_or(proxy, |home| {
                 match (home.canonicalize(), expected.canonicalize()) {
                     (Ok(actual), Ok(expected)) => actual != expected,
@@ -357,8 +355,6 @@ impl Rpc {
         self.call_optional(method, params)?
             .ok_or_else(|| format!("Installed Codex does not support {method}"))
     }
-    /// Only an explicit unknown-method response permits a compatibility fallback.
-    /// Timeouts and ordinary RPC failures must remain retryable errors.
     pub fn call_optional(&mut self, method: &str, params: Value) -> Result<Option<Value>> {
         let response = self.request(method, params)?;
         if unsupported_method(&response["error"], method) {
@@ -383,8 +379,6 @@ impl Rpc {
         if unsupported_method(&response["error"], method) {
             return Ok(false);
         }
-        // A recognized method may reject the deliberately absent thread. Other
-        // failures do not establish that the receiving server can read it.
         if response["error"].is_null() {
             return Ok(true);
         }
@@ -431,8 +425,6 @@ impl Drop for Rpc {
         let _ = self.child.wait();
     }
 }
-/// Complete records and their exclusive byte offsets. Native writers can
-/// leave a partial final record while an active session is being captured.
 pub(crate) fn complete_record_iter(
     bytes: &[u8],
 ) -> impl Iterator<Item = (usize, Result<Value>)> + '_ {
@@ -582,7 +574,6 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
             Err(_) => true,
         };
     }
-    // A native process holding the transcript also protects sessions without hooks.
     let home = claude_home().ok();
     if let Some(home) = home {
         let root = home.join("projects");
@@ -634,7 +625,6 @@ pub fn fork_session(db: &rusqlite::Connection, project: &Value, resource: &Value
     let mut fork = resource.clone();
     fork["resourceId"] = json!(Uuid::new_v4().to_string());
     fork["owner"] = db::get(db, "user")?;
-    // A fresh import identity and no old binding keep every source file untouched.
     materialize(db, project, &fork, &Value::Null)
 }
 
@@ -720,12 +710,9 @@ impl Hooks {
         let literal = executable.strip_prefix("'/")?.strip_suffix('\'')?;
         (!literal.replace("'\\''", "").contains('\'')).then_some((executable, profile))
     }
-    /// The exact command this Orka build writes for `tool`.
     pub fn current_command(executable: &Path, tool: &str) -> String {
         Self::command(executable, tool)
     }
-    /// Whether a hook command string is one Orka wrote for `tool`, under any
-    /// profile or executable.
     pub fn owns(command: &Value, tool: &str) -> bool {
         Self::parts(&json!({"type":"command","command":command}), tool).is_some()
     }
@@ -839,7 +826,6 @@ impl Hooks {
                     if Self::state(&cfg, &executable, tool) == HookState::Configured {
                         return Ok((old, None));
                     }
-                    // The explicit source installer has always repaired malformed event values.
                     if let Some(events) = cfg.get_mut("hooks").and_then(Value::as_object_mut) {
                         for event in Self::EVENTS {
                             if events.get(event).is_some_and(|value| !value.is_array()) {
@@ -853,7 +839,6 @@ impl Hooks {
                     Ok((old, Some(bytes)))
                 })();
                 if let Some((checkout, excludes)) = &mut git {
-                    // Tracked and explicitly re-included files are user-owned even when malformed.
                     let relative = path
                         .strip_prefix(checkout.as_path())
                         .map_err(|e| e.to_string())?;
@@ -981,10 +966,6 @@ impl Hooks {
 #[cfg(test)]
 #[path = "hook_tests.rs"]
 mod hook_tests;
-/// The project folder that contains `cwd`. An active project wins; otherwise a
-/// deleted project that can still be restored is returned to track the
-/// session, flagged as capture-only. An active parent folder still wins over
-/// a deleted nested project.
 fn hook_project(
     db: &rusqlite::Connection,
     cwd: &str,
@@ -1007,7 +988,6 @@ fn hook_project(
             if worktree_only && (route.observed.is_none() || capture_only) {
                 return Ok(None);
             }
-            // A cwd change must not inject another source's context into a pinned session.
             if pinned
                 .as_ref()
                 .is_some_and(|pin| !pin.matches(route.source))
@@ -1015,8 +995,6 @@ fn hook_project(
                 return Ok(None);
             }
             if let Some(observed) = route.observed {
-                // The launch plugin pins this native session only. A later,
-                // unrelated session cannot inherit its path from this callback.
                 if !worktree_only {
                     observed.remember(db)?;
                 }
@@ -1028,8 +1006,6 @@ fn hook_project(
     Ok(None)
 }
 
-/// Where hook activity for one connected source folder is recorded. A
-/// single-folder project without source records is keyed by its project id.
 pub fn hook_seen_key(tool: &str, source: &Value) -> Option<String> {
     let id = source["sourceId"].as_str().or(source["id"].as_str())?;
     Some(format!("hookSeen:{tool}:{id}"))
@@ -1096,14 +1072,11 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     if matches!(tool, "claude" | "codex") {
         let now = json!(db::now());
-        // The tool-wide key stays for older Orka versions and setup status.
         db::set(db, &format!("hookSeen:{tool}"), &now)?;
         if let Some(key) = hook_seen_key(tool, project) {
             db::set(db, &key, &now)?;
         }
     }
-    // Launch hooks deliver context and record provenance. File hooks own
-    // live-session tracking, even when both hook sources are present.
     if !worktree_only {
         if event == "SessionEnd" {
             if !capture_only || id != "unknown" {
@@ -1119,7 +1092,6 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
             let known = session_sources(db, project_id, id)?;
             let value = json!({"contextSources":known,"nativeId":id,"project":project["id"],"source":tool,"pid":pid,"ended":false,"updatedAt":db::now(),"transcriptPath":input["transcript_path"]});
             db.execute("INSERT INTO active VALUES(?,?) ON CONFLICT(native_id) DO UPDATE SET value=excluded.value",params![id,value.to_string()]).map_err(|e|e.to_string())?;
-            // Promotion is local and durable; the daemon creates the server copy before uploads.
             for mut binding in db::rows(
                 db,
                 "SELECT value FROM bindings WHERE json_extract(value,'$.nativeId')=?",
@@ -1142,8 +1114,6 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
             }
         }
     }
-    // A deleted project that can still be restored tracks the session, but its
-    // shared context is frozen: inject nothing until it is restored.
     if capture_only
         || (project["governed"] != true && !crate::projects::sharing_allowed(project, "memory"))
     {
@@ -1197,9 +1167,6 @@ fn deliver_hook_context(
         let transaction = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        // Claude may call the file hook and the launch plugin concurrently.
-        // Compare after reading the context so only the short commit holds
-        // the writer lock. Replay with fresh fingerprints if another hook won.
         if id != "unknown" && db::get(&transaction, &delivery_key)? != delivered {
             continue;
         }

@@ -1,7 +1,3 @@
-//! The background sync queue: at most one pending job per project, plus a `*`
-//! job for the workspace-wide steps. One worker runs one job at a time and
-//! holds its project or workspace lock only for that job, so workspace-wide
-//! foreground work can proceed between jobs.
 use crate::{
     db::{self, Result},
     projects::CAPTURE_ONLY,
@@ -16,9 +12,6 @@ const OUTAGE: &str = "syncOutage";
 const PROGRESS_CLAIM: &str = "syncProgressClaim";
 static PROGRESS_OWNER: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
-/// A cancel is written to the shared database, so it reaches whichever process
-/// runs the job. Each claim has an identity independent of pending requests,
-/// so a merge cannot hide an active job or cancel a later run.
 fn cancel_key(project: &str) -> String {
     format!("syncCancel:{project}")
 }
@@ -31,13 +24,8 @@ fn cancelled_at_key(project: &str) -> String {
     format!("syncCancelledAt:{project}")
 }
 
-/// The `not_before` of a job while it runs, so it is not picked again. A request
-/// that arrives meanwhile merges in and lowers it, which tells the worker to
-/// keep the row when the job finishes.
 const RUNNING: i64 = i64::MAX;
 
-/// How many sync intervals a deleted, restorable project waits between its
-/// capture-only timer jobs. Local changes and user requests still run at once.
 const CAPTURE_INTERVAL_FACTOR: u32 = 4;
 
 #[derive(Clone, Copy)]
@@ -60,22 +48,13 @@ pub(crate) struct Job {
 #[derive(Debug)]
 pub(crate) enum Outcome {
     Synced,
-    /// No request was made because the project is no longer active.
     Skipped,
-    /// Finished with item errors or deferred uploads; retried with backoff.
     Deferred,
-    /// A deleted, restorable project scanned its local files into the outbox
-    /// without any request. Its timer restarts, but no cloud sync is recorded.
     Captured,
-    /// Stopped early for foreground work; queued again as it was.
     Yielded,
-    /// The user cancelled it at a stage boundary: no backoff for the rest of
-    /// the work. Its next automatic interval is separate from a successful sync.
     Cancelled,
 }
 
-/// The worker's schedule. The queue itself lives in SQLite; this keeps when
-/// each project last synced, which sets its next timer job.
 pub(crate) struct SyncQueue {
     device: String,
     started: i64,
@@ -86,8 +65,6 @@ fn millis(duration: Duration) -> i64 {
     duration.as_millis() as i64
 }
 
-/// A failure of the service rather than of one project: no connection, a
-/// timeout or a server error. Every other job would fail the same way.
 fn outage(error: &str) -> bool {
     let code = error
         .split_once(':')
@@ -117,10 +94,6 @@ impl SyncQueue {
         chrono::Utc::now().timestamp_millis()
     }
 
-    /// Adds a request, or merges it into the project's queued job. The higher
-    /// priority and the earlier eligible `not_before` win. Automatic requests
-    /// respect a service outage; capture-only jobs and explicit user requests
-    /// may run during one.
     pub(crate) fn enqueue(
         db: &Connection,
         project: &str,
@@ -143,8 +116,6 @@ impl SyncQueue {
 
     fn merge(db: &Connection, job: &Job) -> Result<()> {
         db.execute(
-            // Read the project state and service hold inside the UPSERT so a
-            // concurrent catalog update or outage cannot leave a stale deadline.
             &format!(
                 "WITH service_hold AS (
                     SELECT value FROM meta WHERE key=?7
@@ -174,8 +145,6 @@ impl SyncQueue {
         .map_err(|e| e.to_string())
     }
 
-    /// The workspace, every active project, and every deleted project that can
-    /// still be restored, whose job only captures local changes.
     fn targets(db: &Connection) -> Result<Vec<String>> {
         let sql = format!(
             "SELECT id FROM projects WHERE {}",
@@ -208,15 +177,12 @@ impl SyncQueue {
         .map_err(|error| error.to_string())
     }
 
-    /// Queues the workspace steps and every active project.
     pub(crate) fn enqueue_all(
         db: &Connection,
         priority: Priority,
         reason: &str,
         now: i64,
     ) -> Result<()> {
-        // Wait for the writer before reading the targets. A background commit
-        // can make a deferred read snapshot impossible to upgrade to a writer.
         let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         for project in Self::targets(&tx)? {
@@ -225,12 +191,10 @@ impl SyncQueue {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// Queues the workspace steps and every active project, now.
     pub(crate) fn request_all(db: &Connection, priority: Priority, reason: &str) -> Result<()> {
         Self::enqueue_all(db, priority, reason, Self::now())
     }
 
-    /// Queues one project, or `WORKSPACE`, for a change that just happened.
     pub(crate) fn request(
         db: &Connection,
         project: &str,
@@ -240,8 +204,6 @@ impl SyncQueue {
         Self::enqueue(db, project, priority, reason, Self::now())
     }
 
-    /// Queues one project to start no earlier than `at` (milliseconds). An
-    /// earlier request for the same project still runs first.
     pub(crate) fn request_at(
         db: &Connection,
         project: &str,
@@ -263,7 +225,6 @@ impl SyncQueue {
         )
     }
 
-    /// A changed `syncRequest` still means "sync everything for local changes".
     pub(crate) fn accept_request(db: &Connection, now: i64) -> Result<bool> {
         let request = db::get(db, "syncRequest")?;
         if !request.is_string() || request == db::get(db, "syncHandledRequest")? {
@@ -274,15 +235,11 @@ impl SyncQueue {
         Ok(true)
     }
 
-    /// A job still marked running was cut off by a crash; it runs again now.
-    /// Only the one worker claims jobs, and it calls this between jobs.
     pub(crate) fn recover(db: &Connection, now: i64) -> Result<()> {
         let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
         if !db::get(&tx, PROGRESS_CLAIM)?.is_null() {
             Self::clear_progress_scope(&tx)?;
         }
-        // A cancelled run must not restart after a crash. A newer request has
-        // lowered not_before and is retained independently of that old run.
         sql(tx.execute(
             "DELETE FROM sync_queue WHERE not_before=?1 AND EXISTS(
              SELECT 1 FROM meta claim JOIN meta cancel ON cancel.value=claim.value
@@ -300,8 +257,6 @@ impl SyncQueue {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// Queues, at timer priority, each project whose own interval has passed:
-    /// its last success plus the interval plus its stable per-project offset.
     pub(crate) fn enqueue_due(
         &mut self,
         db: &Connection,
@@ -315,7 +270,6 @@ impl SyncQueue {
         }
         let capture_only = Self::capture_only(db)?;
         for project in Self::targets(db)? {
-            // A deleted project only scans its own files, so it checks less often.
             let every = if capture_only.contains(&project) {
                 interval.duration() * CAPTURE_INTERVAL_FACTOR
             } else {
@@ -326,8 +280,6 @@ impl SyncQueue {
                 .get(&project)
                 .map_or(self.started, |at| at + millis(every));
             if let Some(at) = db::get(db, &cancelled_at_key(&project))?.as_i64() {
-                // Cancel skips this timer occurrence without recording a sync
-                // success. Fresh local changes and user requests still enqueue.
                 base = base.max(at + millis(every));
             }
             if now >= base + millis(jitter(&self.device, &project, every))
@@ -339,14 +291,11 @@ impl SyncQueue {
         Ok(())
     }
 
-    /// Whether the project's running job should stop at its next stage boundary.
-    /// Only a cancel naming this exact claim applies, even if the clock changes.
     pub(crate) fn cancelled(db: &Connection, project: &str) -> Result<bool> {
         let claimed = db::get(db, &claim_key(project))?;
         Ok(claimed.is_string() && claimed == db::get(db, &cancel_key(project))?)
     }
 
-    /// Drops the claim and any cancel that reached it: the job is over.
     fn clear(db: &Connection, project: &str) -> Result<()> {
         if db::get(db, PROGRESS_CLAIM)?["project"] == project {
             Self::clear_progress_scope(db)?;
@@ -357,9 +306,6 @@ impl SyncQueue {
         ))
     }
 
-    /// Progress belongs to an exact project job, not to whichever row the app
-    /// happens to render next. Foreground/legacy cycles explicitly clear this
-    /// context, and another process cannot use an abandoned worker's context.
     pub(crate) fn progress_project(db: &Connection) -> Result<Option<String>> {
         let context = db::get(db, PROGRESS_CLAIM)?;
         let Some(project) = context["project"].as_str().filter(|id| *id != WORKSPACE) else {
@@ -376,7 +322,6 @@ impl SyncQueue {
         sql(db.execute("DELETE FROM meta WHERE key=?", [PROGRESS_CLAIM]))
     }
 
-    /// Test hook: marks a project as cancelled when no job is running.
     #[cfg(test)]
     pub(crate) fn mark_cancelled(db: &Connection, project: &str) -> Result<()> {
         let claim = json!(uuid::Uuid::new_v4().to_string());
@@ -384,9 +329,6 @@ impl SyncQueue {
         db::set(db, &cancel_key(project), &claim)
     }
 
-    /// Removes the project's queued job, or signals its running job, in
-    /// whichever process runs it, to stop at the next stage boundary. The
-    /// account-wide `*` steps cannot be cancelled.
     pub(crate) fn cancel(db: &Connection, project: &str) -> Result<()> {
         if project == WORKSPACE {
             return Err("The workspace sync cannot be cancelled".into());
@@ -394,16 +336,12 @@ impl SyncQueue {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         let queued = Self::queued(&tx, project)?;
-        // Only a job running now is signalled, so a request after the cancel
-        // queues normally. The worker clears the marker when the job settles.
         if Self::running(&tx, project)? {
             db::set(
                 &tx,
                 &cancel_key(project),
                 &db::get(&tx, &claim_key(project))?,
             )?;
-            // Discard requests made before Cancel, but retain the active row
-            // until its boundary. A later request can lower it again.
             sql(tx.execute(
                 "UPDATE sync_queue SET not_before=?1 WHERE project=?2",
                 params![RUNNING, project],
@@ -418,15 +356,8 @@ impl SyncQueue {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// One entry per queued project for the app's queue panel, in the order the
-    /// worker picks jobs. The account-wide `*` row is internal, so it is left
-    /// out. `notBefore` is set while a failed job waits to retry or a newly
-    /// connected folder waits for its first sync; a queued job has no time the
-    /// user acts on.
     pub(crate) fn states(db: &Connection, now: i64) -> Result<Value> {
         let mut query = db
-            // A deleted project's capture job is local bookkeeping, not a sync
-            // the user can follow or cancel, so the panel leaves it out.
             .prepare(&format!(
                 "SELECT project,reason,attempts,not_before,EXISTS(
                  SELECT 1 FROM meta WHERE key='syncClaim:'||project AND json_type(value)='text'),EXISTS(
@@ -456,7 +387,6 @@ impl SyncQueue {
             .map(
                 |(project, reason, attempts, not_before, running, cancel_requested)| {
                     let waiting = !running && attempts > 0 && not_before > now;
-                    // A newly connected folder's first sync is held back on purpose.
                     let scheduled = !running && attempts == 0 && not_before > now;
                     let state = if running {
                         "running"
@@ -494,8 +424,6 @@ impl SyncQueue {
         .map_err(|e| e.to_string())
     }
 
-    /// The most urgent job that may run now. The workspace steps go first
-    /// among equal priorities, because they refresh the project catalog.
     pub(crate) fn next(db: &Connection, now: i64) -> Result<Option<Job>> {
         db.query_row(
             "SELECT project,priority,reason,requested_at,not_before,attempts FROM sync_queue
@@ -522,8 +450,6 @@ impl SyncQueue {
         Self::claim_next(db, now, None)
     }
 
-    /// Claims the highest-priority ready job if it still matches the lock held
-    /// by the caller. The row remains queued for crash recovery.
     fn claim_next(db: &Connection, now: i64, locked_project: Option<&str>) -> Result<Option<Job>> {
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -549,13 +475,6 @@ impl SyncQueue {
         Ok(Some(job))
     }
 
-    /// Success removes the job and restarts the project's timer, a cancel does
-    /// the same without the timer, and a skip only removes the claimed job.
-    /// A failure backs that project off with jitter, and a yielded job is ready
-    /// again as it was. A request that arrived while the job ran stays queued
-    /// with its own `not_before`. A service outage holds other network jobs
-    /// until the same retry time so it costs one request per step.
-    /// Returns whether the committed outcome was cancellation.
     fn settle(
         &mut self,
         db: &Connection,
@@ -567,15 +486,11 @@ impl SyncQueue {
         let project = &job.project;
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        // A cancel that lands after the job's last check still stops it, and it
-        // stays recorded until the row is settled in this same transaction.
         let result = if Self::cancelled(&tx, project)? {
             &Ok(Outcome::Cancelled)
         } else {
             result
         };
-        // The job is over, so its claim and any cancel for it must not reach a
-        // later request.
         Self::clear(&tx, project)?;
         match result {
             Ok(Outcome::Skipped) => sql(tx.execute(
@@ -591,7 +506,6 @@ impl SyncQueue {
                     "UPDATE sync_queue SET attempts=0 WHERE project=?",
                     [project],
                 ))?;
-                // Only the workspace job establishes service-wide recovery.
                 if project == WORKSPACE {
                     sql(tx.execute("DELETE FROM meta WHERE key=?", [OUTAGE]))?;
                 }
@@ -636,9 +550,6 @@ impl SyncQueue {
         Ok(matches!(result, Ok(Outcome::Cancelled)))
     }
 
-    /// Runs the most urgent ready job under its project or workspace lock.
-    /// Returns false if no job is ready, foreground work is waiting, or the
-    /// required lock is busy. A busy job stays queued without retry backoff.
     pub(crate) async fn run_next(
         &mut self,
         interval: &Interval,
@@ -655,12 +566,9 @@ impl SyncQueue {
             return Ok(false);
         };
         if job.project != WORKSPACE {
-            // Another project's deletion can commit to the same WAL database.
-            // Acquire the writer before reading so a write transaction can wait.
             db.set_transaction_behavior(TransactionBehavior::Immediate);
         }
         let result = run(&mut db, &job).await;
-        // One outcome per explicitly requested project attempt. Ignore workspace discovery and automatic retries.
         let manual = job.project != WORKSPACE
             && job.attempts == 0
             && matches!(job.reason.as_str(), "sync now" | "retry" | "folder");
@@ -684,8 +592,6 @@ impl SyncQueue {
         else {
             return Ok(None);
         };
-        // The first read only selects a lock. Check the account and service
-        // again under that lock before claiming a job or using the cache.
         if &db::CacheScope::current()? != scope {
             return Ok(None);
         }
@@ -750,12 +656,10 @@ mod tests {
         );
         assert!(SyncQueue::claim(&db, now + 3 * MINUTE).unwrap().is_some());
 
-        // A sooner request for the project still runs at its own time.
         let (_root, db) = queue_db(&["a"]);
         SyncQueue::request_at(&db, "a", Priority::User, "new folder", now + 3 * MINUTE).unwrap();
         SyncQueue::enqueue(&db, "a", Priority::Local, "local", now).unwrap();
         assert_eq!(rows(&db)[0].not_before, now);
-        // A time in the past never schedules into the past.
         let (_root, db) = queue_db(&["a"]);
         SyncQueue::request_at(&db, "a", Priority::User, "new folder", 0).unwrap();
         assert!(rows(&db)[0].not_before >= now);
@@ -814,15 +718,11 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Timer, "timer", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         assert!(SyncQueue::states(&app, 0).unwrap()[0]["cancelRequested"].is_null());
-        // A merged request does not hide the claim, including across processes'
-        // separate database connections while the current request finishes.
         SyncQueue::enqueue(&app, "a", Priority::Local, "indexer", 1).unwrap();
         SyncQueue::cancel(&app, "a").unwrap();
         let state = SyncQueue::states(&db, 2).unwrap();
         assert_eq!(state[0]["state"], "running");
         assert_eq!(state[0]["cancelRequested"], true);
-        // Fresh work is retained, but it does not erase the old run's stopping
-        // acknowledgement. It becomes queued only after that run settles.
         SyncQueue::enqueue(&app, "a", Priority::Local, "new change", 2).unwrap();
         assert_eq!(
             SyncQueue::states(&app, 2).unwrap()[0]["cancelRequested"],
@@ -878,7 +778,6 @@ mod tests {
         let mut context = db::get(&db, PROGRESS_CLAIM).unwrap();
         context["owner"] = json!(uuid::Uuid::new_v4().to_string());
         db::set(&db, PROGRESS_CLAIM, &context).unwrap();
-        // Another process's stale context can never tag foreground writes.
         assert_eq!(SyncQueue::progress_project(&db).unwrap(), None);
         SyncQueue::cancel(&db, "a").unwrap();
         SyncQueue::enqueue(&db, "a", Priority::Local, "new change", 1).unwrap();
@@ -904,8 +803,6 @@ mod tests {
         SyncQueue::claim(&db, 0).unwrap().unwrap();
         crate::sync::progress(&db, "Uploading changes", None, 0, None).unwrap();
         assert_eq!(db::get(&db, "syncProgress").unwrap()["projectId"], "a");
-        // Simulate entering the legacy path after that worker died. No sign-in
-        // is present: cleanup still happens before the legacy cycle validates it.
         assert_eq!(
             crate::sync::onboarding_once(None).await.unwrap_err(),
             "Sign in required"
@@ -928,8 +825,6 @@ mod tests {
             SyncQueue::progress_project(&db).unwrap().as_deref(),
             Some("a")
         );
-        // A prior worker left its SQLite markers behind. Legacy sync acquires
-        // the workspace lock before clearing context, even when login is absent.
         assert_eq!(
             crate::sync::onboarding_once(None).await.unwrap_err(),
             "Sign in required"
@@ -995,7 +890,6 @@ mod tests {
             let failed = rows(&db).into_iter().find(|j| j.project == "a").unwrap();
             assert_eq!(failed.attempts, attempt);
             waits.push(failed.not_before);
-            // The failing project waits; the other one still runs.
             let other = SyncQueue::claim(&db, failed.not_before - 1)
                 .unwrap()
                 .unwrap();
@@ -1010,7 +904,6 @@ mod tests {
         }
         assert!((30_000..=36_000).contains(&waits[0]), "{waits:?}");
         assert!((60_000..=72_000).contains(&waits[1]), "{waits:?}");
-        // A user request bypasses the backoff without resetting the attempts.
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
             .settle(&db, job, &Ok(Outcome::Deferred), 0, &interval)
@@ -1055,12 +948,10 @@ mod tests {
                 "{jobs:?}"
             );
             assert_eq!(SyncQueue::next(&db, held[0].not_before - 1).unwrap(), None);
-            // A job already due after the backoff keeps its own time.
             assert_eq!(jobs[3], later);
             now = held[0].not_before;
         }
         assert!((90_000..=108_000).contains(&now), "{now}");
-        // A project's own 4xx backs off only that project.
         let job = SyncQueue::claim(&db, now).unwrap().unwrap();
         let forbidden = Err("403: Forbidden".into());
         queue.settle(&db, job, &forbidden, now, &interval).unwrap();
@@ -1100,7 +991,6 @@ mod tests {
                 .all(|job| job.not_before == held_until && job.attempts == attempt));
             assert_eq!(SyncQueue::next(&db, held_until - 1).unwrap(), None);
             now = held_until;
-            // New automatic work should already be runnable during the outage.
             SyncQueue::enqueue(&db, "held", Priority::Timer, "timer", now - 1).unwrap();
         }
         let workspace = SyncQueue::claim(&db, now).unwrap().unwrap();
@@ -1164,8 +1054,6 @@ mod tests {
         SyncQueue::enqueue(&db, "active", Priority::Local, "indexer", 0).unwrap();
         let capture = SyncQueue::claim(&db, 0).unwrap().unwrap();
         assert_eq!(capture.project, "held");
-        // Even an error string matching the network classifier cannot affect
-        // the service schedule when the job performs only local work.
         queue
             .settle(
                 &db,
@@ -1207,8 +1095,6 @@ mod tests {
             .all(|job| job.not_before == held_until && job.attempts == 1));
         assert_eq!(SyncQueue::next(&db, held_until - 1).unwrap(), None);
 
-        // An explicit retry is immediate, but a failing probe advances the
-        // shared outage backoff instead of starting over for this new project.
         SyncQueue::enqueue(&other, "b", Priority::User, "sync now", 3).unwrap();
         let job = SyncQueue::claim(&db, 3).unwrap().unwrap();
         assert_eq!((job.project.as_str(), job.attempts), ("b", 1));
@@ -1340,7 +1226,6 @@ mod tests {
         let interval = interval();
         SyncQueue::enqueue(&db, "a", Priority::Timer, "timer", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
-        // The worker crashes mid-job: the row is still there, then runs again.
         assert_eq!(rows(&db).len(), 1);
         assert_eq!(SyncQueue::next(&db, i64::MAX - 1).unwrap(), None);
         SyncQueue::recover(&db, 5).unwrap();
@@ -1351,7 +1236,6 @@ mod tests {
             .unwrap();
         assert!(rows(&db).is_empty());
 
-        // A request that arrives while the job runs is kept, even if it fails.
         SyncQueue::merge(&db, &Job { attempts: 2, ..job }).unwrap();
         for result in [Ok(Outcome::Synced), Err("offline".into())] {
             let running = SyncQueue::claim(&db, 10).unwrap().unwrap();
@@ -1405,7 +1289,6 @@ mod tests {
         let slow = interval.duration() * CAPTURE_INTERVAL_FACTOR;
         let due = |id, every| millis(every) + millis(jitter(&device, id, every));
         let mut queue = SyncQueue::new(0);
-        // The first timer pass binds the device, which resets the schedule.
         queue.enqueue_due(&db, -1, &interval).unwrap();
         for project in ["a", "held"] {
             let job = Job {
@@ -1457,8 +1340,6 @@ mod tests {
         let worker = db::open_at(root.path()).unwrap();
         worker.execute_batch("BEGIN IMMEDIATE").unwrap();
         db::set(&worker, "daemon", &json!({"running":true})).unwrap();
-        // Commit the background write when the request first contends for
-        // SQLite's writer. No timer or thread scheduling is needed.
         db.busy_handler(Some(move |attempt| {
             attempt == 0 && worker.execute_batch("COMMIT").is_ok()
         }))
@@ -1505,7 +1386,6 @@ mod tests {
         let jobs = rows(&db);
         assert_eq!(jobs.len(), 1, "{jobs:?}");
         assert_eq!(jobs[0].project, "b");
-        // A queued cancel leaves no marker behind for the next job.
         assert!(db::get(&db, &cancel_key("a")).unwrap().is_null());
         assert!(!SyncQueue::cancelled(&db, "a").unwrap());
         SyncQueue::request(&db, "a", Priority::User, "sync now").unwrap();
@@ -1525,7 +1405,6 @@ mod tests {
         .unwrap();
         let mut queue = SyncQueue::new(0);
         let interval = interval();
-        // A previous failure left attempts and a backoff on the project.
         let failed = Job {
             project: "a".into(),
             priority: 0,
@@ -1539,18 +1418,14 @@ mod tests {
             .run_next(&interval, async |db, job| {
                 assert_eq!((job.project.as_str(), job.attempts), ("a", 2));
                 SyncQueue::cancel(db, "a").unwrap();
-                // The next stage boundary stops it; the job was not resynced.
                 assert!(SyncQueue::cancelled(db, "a").unwrap());
                 Ok(Outcome::Cancelled)
             })
             .await;
         assert!(ran.unwrap());
         assert!(rows(&db).is_empty());
-        // Settling drops the claim and the cancel for it.
         assert!(db::get(&db, &claim_key("a")).unwrap().is_null());
         assert!(!SyncQueue::cancelled(&db, "a").unwrap());
-        // No backoff is waiting and no success was recorded. The cancelled
-        // timer occurrence is skipped until the next automatic interval.
         assert_eq!(SyncQueue::next(&db, i64::MAX - 1).unwrap(), None);
         assert!(!queue.synced.contains_key("a"));
         let offset = millis(jitter(&db::device(&db).unwrap(), "a", interval.duration()));
@@ -1599,7 +1474,6 @@ mod tests {
             attempts: 2,
         };
         SyncQueue::merge(&db, &failed("waiting", 5_000, 2)).unwrap();
-        // Past its backoff, so it is queued again rather than waiting.
         SyncQueue::merge(&db, &failed("due", 500, 3)).unwrap();
         SyncQueue::enqueue(&db, WORKSPACE, Priority::User, "sync now", 4).unwrap();
         assert_eq!(
@@ -1663,8 +1537,6 @@ mod tests {
             params!["a", json!({"id":"a"}).to_string()],
         )
         .unwrap();
-        // The background agent holds this job; the app presses Cancel through
-        // its own connection to the same database.
         let other = db::open().unwrap();
         let mut queue = SyncQueue::new(0);
         let interval = interval();
@@ -1693,12 +1565,10 @@ mod tests {
     #[test]
     fn a_cancel_for_another_claim_does_not_stop_a_later_job() {
         let (_root, db) = queue_db(&["a"]);
-        // A marker left behind by an earlier job.
         db::set(&db, &cancel_key("a"), &json!("previous-claim")).unwrap();
         SyncQueue::enqueue(&db, "a", Priority::Timer, "timer", 0).unwrap();
         SyncQueue::claim(&db, 200).unwrap().unwrap();
         assert!(!SyncQueue::cancelled(&db, "a").unwrap());
-        // Matching the current claim stops it without comparing wall clocks.
         db::set(
             &db,
             &cancel_key("a"),
@@ -1859,8 +1729,6 @@ mod tests {
                 let _delete = projects::try_lock_scope(Some("b")).unwrap().unwrap();
                 deletion.execute_batch("BEGIN IMMEDIATE").unwrap();
                 deletion.mark_deleted("b", &json!({})).unwrap();
-                // Finish the deletion when sync requests the writer lock. A
-                // deferred read-to-write upgrade can instead fail immediately.
                 db.busy_handler(Some(move |attempt| {
                     attempt == 0 && deletion.execute_batch("COMMIT").is_ok()
                 }))
@@ -1890,8 +1758,6 @@ mod tests {
         let db = db::open().unwrap();
         let mut queue = SyncQueue::new(0);
         let interval = interval();
-        // The job found no cancel at its last check, so it returns its own
-        // result; Cancel lands before the worker settles it.
         for result in [
             Ok(Outcome::Deferred),
             Ok(Outcome::Yielded),
@@ -1945,7 +1811,6 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Timer, "timer", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         SyncQueue::cancel(&db, "a").unwrap();
-        // Removing the row fails, as if the process died before that write.
         db.execute_batch(
             "CREATE TEMP TRIGGER fail BEFORE DELETE ON sync_queue
              BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END",
@@ -1955,7 +1820,6 @@ mod tests {
             .settle(&db, job, &Ok(Outcome::Cancelled), 1, &interval())
             .is_err());
         db.execute_batch("DROP TRIGGER fail").unwrap();
-        // The next start still finds the cancel, so the job does not run again.
         SyncQueue::recover(&db, 2).unwrap();
         assert!(rows(&db).is_empty());
         assert_eq!(SyncQueue::next(&db, 2).unwrap(), None);
@@ -1996,7 +1860,6 @@ mod tests {
             })
             .await;
         assert!(ran.unwrap());
-        // The foreground operation gets the lock before job "b" starts.
         let waiting = queue.run_next(&interval, async |_, _| unreachable!()).await;
         assert!(!waiting.unwrap());
         assert_eq!(

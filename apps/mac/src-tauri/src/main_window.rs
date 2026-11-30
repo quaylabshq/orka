@@ -1,8 +1,5 @@
-/// Orka's URL scheme. Sign-in callbacks and join links share it.
 const SCHEME: &str = "orka";
 
-/// Routes sign-in callbacks independently of any webview. Returns whether to
-/// reveal the receiving profile and the first routing error in this batch.
 pub fn route_opened(urls: &[tauri::Url], current: &str) -> (bool, Option<String>) {
     let mut reveal = false;
     let mut routing_error = None;
@@ -38,7 +35,6 @@ mod tests {
         let join = "orka://join/token?server=https%3A%2F%2Forka.example";
         assert!(reveals(&[join], "default"));
         assert!(reveals(&[join], "alice"));
-        // A malformed callback surfaces its error here, so it reveals here.
         assert!(reveals(&["orka://auth/other?code=c"], "alice"));
         assert!(reveals(
             &["orka://auth/callback?profile=bob&profile=alice"],

@@ -286,7 +286,6 @@ function WorkspaceApp({
     resourceId: string;
     target: ResourceComparison;
   } | null>(null);
-  // The resource whose reading view Back just closed; its index row takes focus.
   const [returnFocus, setReturnFocus] = useState("");
   const clearReturnFocus = useCallback(() => setReturnFocus(""), []);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
@@ -332,7 +331,6 @@ function WorkspaceApp({
     const { action } = projectLifecycle;
     if (action === "delete") return;
     setProjectLifecycle(null);
-    // A settings save can advance the revision before the requested action.
     void act(() => changeProjectArchive(lifecycleTarget, action), {
       successTitle: "Project archived",
       errorTitle: "Couldn’t archive project",
@@ -467,7 +465,6 @@ function WorkspaceApp({
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncDetailsRequest, setSyncDetailsRequest] = useState(0);
   const showSyncDetails = useCallback(() => {
-    // An explicit destination opens on the current issue, even from another sync tab.
     setSyncDetailsRequest((request) => request + 1);
     setSyncOpen(true);
   }, []);
@@ -551,7 +548,6 @@ function WorkspaceApp({
   const inactiveProject = state.inactive?.find((item) => item.id === project);
   const selectedProject =
     state.projects.find((p) => p.id === project) ?? inactiveProject;
-  // A review belongs to the project and tab it was opened in.
   const review =
     !settings &&
     !inactiveProject &&
@@ -669,8 +665,6 @@ function WorkspaceApp({
           r.kind === "session",
       )
     : undefined;
-  // Item actions use the catalog identity. Conflict reads use the preserved
-  // versions, including a shared deletion with a still-pending candidate.
   const selected =
     catalogResources.find(
       (r) => r.resourceId === resource && r.projectId === project && !r.deleted,
@@ -723,7 +717,6 @@ function WorkspaceApp({
         setProject(id);
         if (resourceId) setResource(resourceId);
         else {
-          // A project-only link must not re-open a detail from the previous project.
           setResource("");
           view.setPreview("");
         }
@@ -770,7 +763,6 @@ function WorkspaceApp({
     const items = new Map(
       attention.items.map((item) => [item.resourceId ?? item.key, item]),
     );
-    // Waiting to sync reads every queued upload; attention drops error-free ones.
     const uploads = new Map<string, Snapshot["outbox"]>();
     for (const upload of state.outbox)
       if (upload.project === project && upload.resourceId)
@@ -1009,7 +1001,6 @@ function WorkspaceApp({
       case "dismissError":
         return setError("");
       case "refresh":
-        // A failed read already keeps its row in Needs you.
         return refresh().catch(() => {});
     }
   };
@@ -1358,7 +1349,6 @@ function WorkspaceApp({
               selectedProject &&
               !inactiveProject &&
               repositories.length > 1 &&
-              // Collections filter by repository in their own Filter menu.
               tab === "env" ? (
                 <RepositoryFilter
                   key={`${workspaceScope}:${project}`}
@@ -1460,7 +1450,6 @@ function WorkspaceApp({
             <>
               {!hasConnectedSource(selectedProject) &&
                 selected?.kind !== "skill" &&
-                // Lists say so in a pill beside their toolbar.
                 !(listPage && !selected) && (
                   <FolderConnectionPrompt
                     projectName={projectLabel(selectedProject)}

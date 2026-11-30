@@ -8,7 +8,6 @@ import type {
   SessionVersion,
 } from "./use-resource-actions.js";
 
-/** One unresolved session conflict with its preview and resolution actions. */
 export function ConflictPanel({
   conflict,
   deviceId,
@@ -22,10 +21,8 @@ export function ConflictPanel({
   conflict: SessionConflict;
   deviceId: string;
   user: string | null;
-  /** The session owner; only they can keep or override. */
   owner: string;
   busy: boolean;
-  /** The conflict being read, or empty for the shared version. */
   preview: string;
   onPreview: (conflictId: string) => void;
   onResolve: (

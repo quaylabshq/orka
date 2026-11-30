@@ -89,7 +89,6 @@ fn preserve_removed_draft(db: &Connection, project: &Value, draft: &mut Value) -
 pub fn publication_id(db: &Connection, project: &str, resource: &Value) -> Result<String> {
     let original = resource["resourceId"].as_str().ok_or("Missing resource")?;
     if resource["kind"] == "memory" && resource["source"] != "shared" {
-        // Reuse earlier promotions, including requests created before automatic sharing.
         let previous = db::rows(db, "SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? AND json_extract(value,'$.submission.resource.resourceId') IS NOT NULL ORDER BY rowid LIMIT 1", &[&project, &original])?;
         return Ok(previous
             .first()
@@ -418,8 +417,6 @@ pub async fn share(db: &Connection, owner: &str, queued: &Value) -> Result<Value
         match crate::sync::api_as(owner, "POST", "/v2/sync/push", Some(&change)).await {
             Ok(receipt) => return Ok(receipt),
             Err(error) if error.starts_with("403:") => {
-                // Persist the route before submitting, so a lost response retries
-                // the same approval request even if permissions later change.
                 let mut value = queued["value"].clone();
                 value["reviewRequired"] = json!(true);
                 db.execute(
