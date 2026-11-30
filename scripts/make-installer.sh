@@ -1,17 +1,17 @@
 #!/bin/bash
-# Build the Orka DMG with its Finder window layout, then check the result.
+# Build and check the candidate on the output volume before replacing an installer.
 set -euo pipefail
 
-app=${1:?Expected a bundled Orka.app}
+app=$(cd "${1:?Expected a bundled Orka.app}" && pwd)
 installer=${2:?Expected an output .dmg path}
-root=$(cd "$(dirname "$0")/.." && pwd)
-assets="$root/apps/mac/installer"
-tools=$(mktemp -d "${TMPDIR:-/tmp}/orka-installer.XXXXXXXX")
-trap 'rm -rf "$tools"' EXIT
+source "$(dirname "$0")/check-installer.sh"
+[[ ! -d "$installer" ]] || { echo "Expected an output file: $installer" >&2; exit 1; }
+output_dir=$(cd "$(dirname "$installer")" && pwd)
+stage=$(mktemp -d "$output_dir/.orka-installer.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
 
-# dmgbuild writes Finder's layout file directly, so no Finder session is needed on CI.
-python3 -m venv "$tools/venv"
-"$tools/venv/bin/pip" install --quiet --disable-pip-version-check --no-deps --require-hashes -r "$assets/requirements.txt"
-rm -f "$installer"
-"$tools/venv/bin/dmgbuild" -s "$assets/dmg-settings.py" -D app="$app" -D here="$assets" Orka "$installer"
-"$root/scripts/check-installer.sh" "$installer"
+prepare_installer_tools "$stage"
+"$stage/venv/bin/dmgbuild" -s "$installer_assets/dmg-settings.py" -D app="$app" -D here="$installer_assets" Orka "$stage/Orka.dmg"
+check_installer "$stage/Orka.dmg" "$stage"
+mv -f "$stage/Orka.dmg" "$installer"
+echo "Installer check passed: $installer"

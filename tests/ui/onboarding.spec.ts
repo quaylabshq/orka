@@ -1582,10 +1582,18 @@ test("an uninstalled app explains the manual move and checks again without copyi
     animations: "disabled",
     path: info.outputPath("location.png"),
   });
+  await page.setViewportSize({ width: 900, height: 640 });
+  const form = page.getByRole("form", { name: "Move Orka to Applications" });
+  const instructions = await form.ariaSnapshot();
+  expect(instructions).toContain("Quit Orka before replacing an existing copy");
+  expect(instructions).toContain("~/Applications");
+  await expect(form).toBeInViewport({ ratio: 1 });
   await page
     .getByRole("button", { name: "Check location", exact: true })
     .click();
-  await expect(page.getByRole("alert")).toContainText("Open the copy of Orka");
+  await expect(page.getByRole("alert")).toContainText(
+    "Open the copy of Orka you installed",
+  );
   expect(
     (await calls(page)).some((c) =>
       /move|relaunch|open-installed/.test(c.args.action ?? ""),
