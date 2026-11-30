@@ -106,7 +106,6 @@
   padding: 12px;
   border-radius: var(--radius-surface);
   background: var(--state-hover);
-  box-shadow: var(--shadow-tooltip);
 }
 
 /* Alone in the panel, the block keeps the same 12px below as above. */
