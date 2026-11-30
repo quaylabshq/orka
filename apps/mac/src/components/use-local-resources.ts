@@ -14,6 +14,8 @@ type Catalog = {
   resources: ProjectResource[];
   errors: string[];
   refreshPending?: boolean;
+  /** The refresh itself failed, rather than completing with item diagnostics. */
+  failed?: boolean;
 };
 type CatalogEntry = {
   catalog?: Catalog;
@@ -163,6 +165,7 @@ export function useLocalResources({
             entry.catalog = {
               resources: entry.catalog?.resources ?? [],
               errors: [String(error)],
+              failed: true,
             };
             entry.updatedAt = Date.now();
           })
