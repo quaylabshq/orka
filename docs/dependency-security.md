@@ -29,6 +29,8 @@ dependencies, reports zero vulnerabilities for both updated lockfiles on this da
 
 The snapshot updates Tokio to 1.53.3 and requires zip 9.0.5 or later in the 9.x series for [GHSA-m665-v7pm-7grj](https://github.com/advisories/GHSA-m665-v7pm-7grj). Run `cargo audit --file apps/mac/src-tauri/Cargo.lock` against the current advisory database. GitHub dependency alerts supplement RustSec because their advisory databases can differ. Maintenance and platform-specific warnings remain visible in the Security workflow. Orka currently supports macOS; Linux desktop support needs its own dependency and compatibility review.
 
+The Security workflow ignores two advisories, `RUSTSEC-2026-0387` and `RUSTSEC-2026-0620`. Any other vulnerability finding fails the audit.
+
 ### Upstream limitation: glib on Linux
 
 [GHSA-wrw7-89jp-8q8g / RUSTSEC-2024-0429](https://rustsec.org/advisories/RUSTSEC-2024-0429.html)
@@ -49,14 +51,14 @@ audit exception.
 
 The unfiltered audit reports [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) through `age 0.12.1 → p256/hpke → elliptic-curve → crypto-bigint 0.5.5`. The advisory lists a fix in crypto-bigint 0.7.6, outside this dependency chain's compatible version range. The unfiltered Rust audit is not clean.
 
-The Security workflow ignores only this advisory. In the reviewed desktop, `env/crypto.rs` generates and parses `age::x25519::Identity` and `age::x25519::Recipient` explicitly. It does not construct age's P256-based `tag` or `tagpq` recipients, which bring in the affected dependency. ENV functionality is also currently disabled by the shared desktop feature flag. This is a reviewed call-path exception, not a claim that crypto-bigint has been patched.
+In the reviewed desktop, `env/crypto.rs` generates and parses `age::x25519::Identity` and `age::x25519::Recipient` explicitly. It does not construct age's P256-based `tag` or `tagpq` recipients, which bring in the affected dependency. ENV functionality is also currently disabled by the shared desktop feature flag. This is a reviewed call-path exception, not a claim that crypto-bigint has been patched.
 
-Reassess the exception when updating age, changing recipient parsing or cryptography, enabling additional key types, or re-enabling ENV support. Remove it when a compatible upstream fix is available. Other vulnerability findings still fail CI; maintenance and platform-specific warnings remain visible. Native encryption, signatures, recipient isolation, tampering, and protocol-fixture tests remain required.
+Reassess the exception when updating age, changing recipient parsing or cryptography, enabling additional key types, or re-enabling ENV support. Remove it when a compatible upstream fix is available. Native encryption, signatures, recipient isolation, tampering, and protocol-fixture tests remain required.
 
 ### Scoped exception: RUSTSEC-2026-0620
 
 [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html), published 29 November 2026, reports an arithmetic bug in curve25519-dalek's AVX-512 backend. The lockfile has curve25519-dalek 4.1.3 through `age 0.12.1 → x25519-dalek 2` and the direct `ed25519-dalek 2` dependency. The patched range starts at 5.1.0. age 0.12.1 requires curve25519-dalek `^4` and x25519-dalek `^2`, so a compatible lockfile update cannot select it.
 
-For 4.0.0–4.1.3 the advisory applies only to builds compiled with nightly Rust on a CPU with `avx512ifma` and `avx512vl`. Orka's CI and release workflows build with stable Rust, so the affected backend is never compiled. The advisory also states that x-only multiplication, which x25519-dalek uses, is unaffected. The Security workflow ignores only this advisory.
+In versions 4.0.0–4.1.3, the affected backend requires a nightly Rust build targeting x86_64. The binary selects that backend at runtime only if the CPU supports both `avx512ifma` and `avx512vl`. Orka's CI and release workflows use stable Rust, which excludes the affected backend from their builds. The advisory also states that x-only multiplication, which x25519-dalek uses, is unaffected.
 
 Reassess the exception if a workflow moves to nightly Rust or sets `curve25519_dalek_backend`. Remove it when age supports curve25519-dalek 5.1 or later, and upgrade ed25519-dalek to 3.x at the same time.
