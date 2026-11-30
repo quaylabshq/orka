@@ -544,3 +544,55 @@ fn codex_v2_compressed_sibling_keeps_every_index_guard() {
         unchanged(&before);
     }
 }
+
+#[test]
+fn codex_v2_index_naming_an_existing_file_ignores_its_compressed_copy() {
+    let f = setup();
+    let (id, original, replacement) = replacement_pair(&f);
+    let bytes = fs::read(&replacement).unwrap();
+    let compressed = PathBuf::from(format!("{}.zst", replacement.display()));
+    fs::write(
+        &compressed,
+        zstd::stream::encode_all(bytes.as_slice(), 1).unwrap(),
+    )
+    .unwrap();
+    drop(state(5, &id, &replacement));
+    let before = snapshot(&[&original, &replacement, &compressed]);
+    assert_eq!(history::current_path(&original, &id).unwrap(), replacement);
+    unchanged(&before);
+}
+
+#[test]
+fn codex_v2_stale_index_naming_a_since_compressed_ancestor_never_hides_a_continuation() {
+    let f = setup();
+    let id = uuid::Uuid::new_v4().to_string();
+    let parent_records = records(&f, &id, true, 0, "V2 parent");
+    let parent = write_rollout(&id, "", &parent_records);
+    let mut child_records = records(&f, &id, true, 3, "Latest continuation");
+    child_records[0]["payload"]["history_base"] = json!({"thread_id":id,"end_ordinal_exclusive":3,"end_byte_offset":native::encode(&parent_records).len()});
+    let child = write_rollout(&id, &format!("_{}", uuid::Uuid::new_v4()), &child_records);
+    let obsolete = write_rollout(
+        &id,
+        &format!("_{}", uuid::Uuid::new_v4()),
+        &records(&f, &id, false, 0, "Obsolete generation"),
+    );
+    let db = state(5, &id, &parent);
+    let parent = compress(&parent);
+    let before = snapshot(&[&parent, &child, &obsolete]);
+    assert_eq!(history::current_path(&child, &id).unwrap_err(), AMBIGUOUS);
+    db.execute(
+        "UPDATE threads SET rollout_path=? WHERE id=?",
+        rusqlite::params![child.to_str().unwrap(), id],
+    )
+    .unwrap();
+    drop(db);
+    assert_eq!(history::current_path(&parent, &id).unwrap(), child);
+    assert_eq!(
+        History::local(&child, Some(&f.root))
+            .unwrap()
+            .records()
+            .len(),
+        6
+    );
+    unchanged(&before);
+}

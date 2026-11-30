@@ -686,6 +686,53 @@ for (const width of [1160, 900]) {
   });
 }
 
+test("the discovery warning follows the latest refresh, manual or automatic", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await resourceLibraryFixture(page);
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Private session notes", exact: true }),
+  ).toBeVisible();
+  const banner = page.locator(".resource-discovery-status");
+  const title = banner.locator(".resource-discovery-title");
+  const action = banner.getByRole("button");
+  const library = (update: Partial<LibraryWindow["library"]>) =>
+    page.evaluate(
+      (update) =>
+        Object.assign((window as unknown as LibraryWindow).library, update),
+      update,
+    );
+
+  await library({ failCatalog: true });
+  await page.clock.runFor(70_000);
+  await expect(title).toHaveText("Couldn’t refresh local sessions");
+  await expect(action).toHaveText("Try again");
+
+  await library({
+    failCatalog: false,
+    catalogErrors: [
+      "Sample project: Ambiguous native history segments; source preserved",
+    ],
+  });
+  await page.clock.runFor(70_000);
+  await expect(banner).toContainText("Ambiguous native history segments");
+  await expect(title).toHaveText("Some local sessions couldn’t be checked");
+  await expect(action).toHaveText("Check again");
+
+  await library({ failCatalog: true });
+  await page
+    .getByRole("button", { name: "Refresh local items", exact: true })
+    .click();
+  await expect(title).toHaveText("Couldn’t refresh local sessions");
+  await expect(action).toHaveText("Try again");
+  await library({ failCatalog: false });
+  await page.clock.runFor(70_000);
+  await expect(title).toHaveText("Some local sessions couldn’t be checked");
+  await expect(action).toHaveText("Check again");
+});
+
 test("empty discovery failures explain the error and offer a retry", async ({
   page,
 }) => {

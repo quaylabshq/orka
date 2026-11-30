@@ -82,10 +82,11 @@ continuation, still use exact inherited byte and ordinal boundaries. If the
 index is unavailable, unfamiliar, or cannot identify a safe replacement,
 conflicting histories remain preserved and discovery reports the problem.
 Repeated identical discovery warnings appear once; distinct failures remain
-visible, and a successful local refresh clears resolved warnings. A refresh that
-completes but cannot read some items keeps the partial warning with **Check
-again**; **Couldn’t refresh** and **Try again** appear only when the refresh
-itself fails.
+visible, and a successful local refresh clears resolved warnings. When earlier
+items are still listed, the warning above them says **Couldn’t refresh** with
+**Try again** only when the latest refresh failed. A refresh that completes but
+cannot read some items shows **Some local … couldn’t be checked** with **Check
+again**.
 
 ## Native import strategies
 

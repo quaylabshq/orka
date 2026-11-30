@@ -119,10 +119,12 @@ export function ResourceIndex({
   const { notify } = useToasts();
   const discoveryErrors = discoveryResult?.errors ?? [];
   const discoveryFailed = !resources.length && discoveryErrors.length > 0;
+  // A completed refresh can still report items it couldn't read; repeating it
+  // won't fix them. Only a refresh that didn't complete is a failed refresh.
+  const refreshFailed = Boolean(discoveryResult?.failed);
   const [refreshRequest, setRefreshRequest] = useState<{
     result: typeof discoveryResult;
   } | null>(null);
-  const [refreshFailed, setRefreshFailed] = useState(false);
   const refreshing = discovering || refreshRequest !== null;
   const refreshLocal = () => {
     if (!onRefreshLocal || refreshing) return;
@@ -138,9 +140,6 @@ export function ResourceIndex({
     )
       return;
     setRefreshRequest(null);
-    // A completed refresh can still report items it couldn't read. Only a
-    // refresh that didn't run says so; repeating it won't fix those items.
-    setRefreshFailed(Boolean(discoveryResult?.failed));
     if (!discoveryResult?.errors.length)
       notify({
         kind: "success",
@@ -473,7 +472,7 @@ export function ResourceIndex({
                 </span>
                 {refreshing
                   ? "Checking…"
-                  : discoveryResult?.failed
+                  : refreshFailed
                     ? "Try again"
                     : "Check again"}
               </Button>
