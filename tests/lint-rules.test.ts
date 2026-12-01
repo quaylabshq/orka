@@ -62,12 +62,15 @@ await test("links leave Orka through a native handoff", async () => {
     'export const A = () => <a href="http://x.test">x</a>;',
     'export const A = () => <a href={"https://x.test"}>x</a>;',
     'export const A = () => <a href="//x.test">x</a>;',
+    'const url = "https://x.test"; export const A = () => <a href={url}>x</a>;',
+    'export const A = () => <a href={"https://x.test/" + "docs"}>x</a>;',
     'export const a = () => window.open("https://x.test");',
   ])
     assert.deepEqual(await rules(code), ["orka/no-direct-web-link"], code);
   for (const code of [
     'export const A = () => <a href="#top">x</a>;',
     'export const A = () => <a href="#top" target="_self">x</a>;',
+    'const target = "_SELF"; export const A = () => <a href="#top" target={target}>x</a>;',
     "const Panel = ({ target }: { target: string }) => <div>{target}</div>;\n" +
       'export const A = () => <Panel target="_blank" />;',
   ])
@@ -116,6 +119,7 @@ await test("colors come from design-system tokens", async () => {
     'export const A = () => <div style={{ border: "1px solid #1a1a1a" }} />;',
     'export const a = { color: "var(--text-color, #123456)" };',
     'export const A = () => <div className="bg-[#123456]" />;',
+    'export const A = () => <path fill="url(#face) #123456" />;',
   ])
     assert.deepEqual(await rules(code), ["orka/no-color-literal"], code);
   for (const code of [
@@ -124,6 +128,8 @@ await test("colors come from design-system tokens", async () => {
     'export const a = "See issue #123456 for details";',
     'export const A = () => <a href="#feed">Feed</a>;',
     'export const A = () => <a href={"#feed"}>Feed</a>;',
+    'export const A = () => <path fill="url(#face)" />;',
+    'export const A = () => <div style={{ filter: "url(#fade)" }} />;',
   ])
     assert.deepEqual(await rules(code), [], code);
 });

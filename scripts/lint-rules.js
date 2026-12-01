@@ -52,21 +52,29 @@ function isRegexLiteral(node) {
   return node?.type === "Literal" && node.regex !== undefined;
 }
 
-function isRegex(node, sourceCode) {
-  if (isRegexLiteral(node)) return true;
-  if (node.type !== "Identifier") return false;
+function constInitializer(node, sourceCode) {
   for (let scope = sourceCode.getScope(node); scope; scope = scope.upper) {
     const variable = scope.set.get(node.name);
     if (!variable) continue;
     const [definition] = variable.defs;
-    return (
+    if (
       variable.defs.length === 1 &&
       definition.type === "Variable" &&
       definition.parent.kind === "const" &&
-      isRegexLiteral(definition.node.init)
-    );
+      definition.node.id.type === "Identifier"
+    )
+      return definition.node.init;
+    return undefined;
   }
-  return false;
+  return undefined;
+}
+
+function isRegex(node, sourceCode) {
+  return (
+    isRegexLiteral(node) ||
+    (node.type === "Identifier" &&
+      isRegexLiteral(constInitializer(node, sourceCode)))
+  );
 }
 
 const noErrorTextMatch = {
@@ -103,6 +111,24 @@ function jsxValue(attribute) {
   return value?.type === "JSXExpressionContainer" ? value.expression : value;
 }
 
+function constantString(node, sourceCode, active = new Set()) {
+  const literal = staticString(node);
+  if (literal !== undefined || !node) return literal;
+  if (node.type === "Identifier") {
+    const initializer = constInitializer(node, sourceCode);
+    if (!initializer || active.has(initializer)) return undefined;
+    active.add(initializer);
+    const result = constantString(initializer, sourceCode, active);
+    active.delete(initializer);
+    return result;
+  }
+  if (node.type !== "BinaryExpression" || node.operator !== "+")
+    return undefined;
+  const left = constantString(node.left, sourceCode, active);
+  const right = constantString(node.right, sourceCode, active);
+  return left !== undefined && right !== undefined ? left + right : undefined;
+}
+
 const noDirectWebLink = {
   meta: {
     type: "problem",
@@ -133,16 +159,22 @@ const noDirectWebLink = {
             (attribute) =>
               attribute.type === "JSXAttribute" && attribute.name.name === name,
           );
-        const href = find("href");
+        const href = find("href") ?? find("xlinkHref");
         const value = jsxValue(href);
         const prefix =
           value?.type === "TemplateLiteral"
             ? value.quasis[0].value.cooked
-            : staticString(value);
+            : constantString(value, context.sourceCode);
         const target = find("target");
         if (/^\s*(?:https?:)?\/\//i.test(prefix ?? ""))
           context.report({ node: href, messageId: "target" });
-        else if (target && staticString(jsxValue(target)) !== "_self")
+        else if (
+          target &&
+          constantString(
+            jsxValue(target),
+            context.sourceCode,
+          )?.toLowerCase() !== "_self"
+        )
           context.report({ node: target, messageId: "target" });
       },
     };
@@ -189,6 +221,7 @@ const standaloneHex = new RegExp("^" + hex + "$", "i");
 const embeddedHex = new RegExp("(?:^|[\\s,(])" + hex + "(?=$|[\\s,);])", "i");
 const utilityHex = new RegExp("\\[" + hex + "\\]", "i");
 const colorFunction = /\b(?:rgb|hsl)a?\(/i;
+const cssUrl = /\burl\(\s*(?:"[^"]*"|'[^']*'|[^)]*)\s*\)/gi;
 const styleProperty =
   /^(?:style|color|background\w*|border\w*|outline\w*|boxShadow|textShadow|filter|fill|stroke)$/;
 
@@ -220,11 +253,13 @@ const noColorLiteral = {
     const check = (node, text) => {
       const name = valueName(node);
       if (name === "href" || name === "xlinkHref") return;
+      const style = styleProperty.test(name);
+      const value = style ? text.replace(cssUrl, "") : text;
       if (
         standaloneHex.test(text) ||
-        colorFunction.test(text) ||
+        colorFunction.test(value) ||
         utilityHex.test(text) ||
-        (styleProperty.test(name) && embeddedHex.test(text))
+        (style && embeddedHex.test(value))
       )
         context.report({ node, messageId: "color" });
     };
