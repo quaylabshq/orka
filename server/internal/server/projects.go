@@ -12,7 +12,11 @@ func (s *Store) appendLog(q *Queries, project string, event Object, wide bool, k
 			ids = append(ids, id)
 		}
 	}
-	profiles := q.Rows("select user_id,label from orka.env_profiles where user_id=any($1::uuid[])", ids)
+	ids = unique(ids)
+	var profiles []Object
+	if len(ids) > 0 {
+		profiles = q.Rows("select user_id,label from orka.env_profiles where user_id=any($1::uuid[])", ids)
+	}
 	name := func(id string) string {
 		for _, p := range profiles {
 			if text(p["user_id"]) == id {
