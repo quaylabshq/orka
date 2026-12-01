@@ -53,6 +53,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "007_session_retention.sql",
       "008_project_soft_delete.sql",
       "009_project_tombstones.sql",
+      "010_unscored_memory_holds.sql",
     ],
   );
   await database(async (pool) => {
@@ -67,6 +68,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "007_session_retention.sql",
       "008_project_soft_delete.sql",
       "009_project_tombstones.sql",
+      "010_unscored_memory_holds.sql",
     ]);
     assert.equal(
       (
@@ -101,6 +103,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "007_session_retention.sql",
       "008_project_soft_delete.sql",
       "009_project_tombstones.sql",
+      "010_unscored_memory_holds.sql",
     ]);
   });
 });
@@ -184,6 +187,7 @@ await test("an existing baseline upgrades GitHub tables without replacing projec
       "007_session_retention.sql",
       "008_project_soft_delete.sql",
       "009_project_tombstones.sql",
+      "010_unscored_memory_holds.sql",
     ]);
     assert.equal(
       (
@@ -281,6 +285,7 @@ await test("baseline failure rolls back its DDL and ledger without touching pre-
       "007_session_retention.sql",
       "008_project_soft_delete.sql",
       "009_project_tombstones.sql",
+      "010_unscored_memory_holds.sql",
     ]);
   });
 });
@@ -312,6 +317,7 @@ await test("resetting a completed historical ledger is explicit and preserves ap
       "007_session_retention.sql",
       "008_project_soft_delete.sql",
       "009_project_tombstones.sql",
+      "010_unscored_memory_holds.sql",
     ]);
     assert.equal(
       (

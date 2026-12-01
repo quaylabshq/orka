@@ -40,7 +40,7 @@ func (s *Store) requestRows(q *Queries, user, project string) []any {
 	for _, row := range q.Rows("select payload,content from orka.review_requests where project_id=$1 and ($2 or payload->>'decisionKind'=$3) order by payload->>'createdAt' desc", project, policy["governed"], memoryConflict) {
 		request := object(row["payload"])
 		if passiveMemory(request) {
-			if user == request["author"] && s.requestReadable(q, user, project, request, object(field(row["content"], "resource"))) {
+			if user == request["author"] && s.requestReadable(q, user, project, request, object(row["content"])) {
 				result = append(result, heldSummary(request))
 			}
 			continue
@@ -336,7 +336,7 @@ func (s *Store) submitReview(q *Queries, user, project string, p, input Object) 
 			target = object(change["resource"])
 		}
 		s.requireAccess(q, user, project, target, "suggest", existing == nil)
-		q.Require(s.requestReadable(q, user, project, object(prior["payload"]), object(field(prior["content"], "resource"))), 403, "Request access denied")
+		q.Require(s.requestReadable(q, user, project, object(prior["payload"]), object(prior["content"])), 403, "Request access denied")
 		priorRequest := object(prior["payload"])
 		if passiveMemory(priorRequest) {
 			return heldSummary(priorRequest)
@@ -420,12 +420,12 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 		q.Exec("insert into orka.notification_reads values($1,$2,$3,$4) on conflict(project_id,user_id,request_id) do update set preview_hash=excluded.preview_hash", project, user, v["id"], text(request["previewHash"])+":"+status)
 		return Object{"ok": true}
 	}
-	if text(request["type"]) == "change" && !q.Require(s.requestReadable(q, user, project, request, object(content["resource"])), 403, "Request access denied") {
+	if text(request["type"]) == "change" && !q.Require(s.requestReadable(q, user, project, request, content), 403, "Request access denied") {
 		return nil
 	}
 	if action == "request" {
 		if passiveMemory(request) {
-			request, canReview = heldSummary(request), false
+			request, canReview = heldSummary(s.inspectMemoryHold(q, project, request, content)), false
 		}
 		audience := []any{}
 		result := Object{"request": merge(request, Object{"canReview": canReview}), "content": content, "audience": audience}
@@ -552,6 +552,7 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 }
 
 func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision int64, supported bool) Object {
+	s.scoreLegacyMemoryHolds(q, user, project)
 	q.Exec("select id from orka.projects where id=$1 for share", project)
 	q.pullPermissions = &pullPermissions{
 		user: user, project: project, resources: make(map[string]Object),

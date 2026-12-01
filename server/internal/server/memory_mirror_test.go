@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -53,8 +54,24 @@ func TestScopeVerifierRequiresBothPresentations(t *testing.T) {
 			body, _ := io.ReadAll(req.Body)
 			raw, _ := decode(body)
 			wire := object(object(raw)["state"])
+			questions := field(raw, "questions")
+			for i, order := range []string{"FIRST", "SECOND"} {
+				prompt := text(field(field(questions, []string{"conflict_0", "conflict_1"}[i]), "instructions"))
+				if prompt != strings.ToUpper(prompt) ||
+					!strings.HasPrefix(prompt, "CHECK ONLY THE "+order+" PRESENTATION. ALLOW ONLY IF THE NAMES") {
+					t.Error("unexpected scope verification instructions")
+				}
+			}
 			if field(wire["first"], "left") != c || field(wire["second"], "left") != n || field(wire["first"], "right") != n || field(wire["second"], "right") != c {
 				t.Error("verification lost presentation mapping")
+			}
+			first, second := field(wire["first"], "comparisonContext"), field(wire["second"], "comparisonContext")
+			if field(wire["editContext"], "branchRelationship") != "both edits descend from the supplied base" ||
+				field(field(first, "left"), "versionRole") != "shared_head" ||
+				field(field(first, "right"), "versionRole") != "submitted_edit" ||
+				field(field(second, "left"), "versionRole") != "submitted_edit" ||
+				field(field(second, "right"), "versionRole") != "shared_head" {
+				t.Error("scope fallback lost the relationship between the text and its original version")
 			}
 			if tc.fail {
 				w.WriteHeader(503)
