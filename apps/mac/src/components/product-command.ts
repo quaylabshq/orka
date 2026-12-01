@@ -4,10 +4,11 @@ import {
   type InvokeOptions,
 } from "@tauri-apps/api/core";
 import { productAction } from "./desktop-usage.js";
+import type { NativeCommand } from "./native-command.js";
 import type { ProductEvent } from "./product-event.js";
 
 type Outcomes = Readonly<Record<string, ProductEvent>>;
-const acknowledged: Readonly<Record<string, Outcomes>> = {
+const acknowledged: Readonly<Partial<Record<NativeCommand, Outcomes>>> = {
   project_command: {
     leave: "project_left",
     archive: "project_archived",
@@ -56,7 +57,7 @@ const acknowledged: Readonly<Record<string, Outcomes>> = {
     revoke: "connector_revoked",
   },
 };
-const simple: Outcomes = {
+const simple: Readonly<Partial<Record<NativeCommand, ProductEvent>>> = {
   open_editor: "resource_editor_opened",
   disconnect_project_source: "source_disconnected",
   export_bundle: "resource_bundle_exported",
@@ -69,7 +70,7 @@ const simple: Outcomes = {
 };
 
 export async function invoke<T>(
-  command: string,
+  command: NativeCommand,
   args?: InvokeArgs,
   options?: InvokeOptions,
 ): Promise<T> {
@@ -81,13 +82,13 @@ export async function invoke<T>(
         ? args.operation
         : "";
   const action = typeof fields === "string" ? fields : "";
-  const actions = Object.hasOwn(acknowledged, command)
+  const actions = Object.prototype.hasOwnProperty.call(acknowledged, command)
     ? acknowledged[command]
     : undefined;
   const success =
-    actions && Object.hasOwn(actions, action)
+    actions && Object.prototype.hasOwnProperty.call(actions, action)
       ? actions[action]
-      : Object.hasOwn(simple, command)
+      : Object.prototype.hasOwnProperty.call(simple, command)
         ? simple[command]
         : undefined;
   try {

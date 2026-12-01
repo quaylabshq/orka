@@ -182,7 +182,9 @@ export function DetailLayout({
               </dl>
               {note}
             </div>
-            <div className="detail-actions">{primaryActions}</div>
+            {primaryActions && (
+              <div className="detail-actions">{primaryActions}</div>
+            )}
           </section>
           {files && (
             <section

@@ -1,4 +1,6 @@
-use crate::commands::{inspection_source, session_snapshot_hash, SessionSnapshotSelection};
+use crate::commands::{
+    inspection_source, session_snapshot_hash, InspectionSource, SessionSnapshotSelection,
+};
 use crate::db::{CacheScope, Result};
 use crate::session_translation::{self, Message};
 use serde::Serialize;
@@ -15,6 +17,9 @@ use std::sync::{
 };
 use tokio::sync::Semaphore;
 
+mod original;
+use original::OriginalTranscript;
+
 const PAGE_LIMIT: usize = 32 * 1024;
 const TAPE_LIMIT: u64 = 512 * 1024 * 1024;
 const MAX_READERS: usize = 4;
@@ -25,6 +30,7 @@ struct Reader {
     scope: CacheScope,
     id: String,
     conflict_id: Option<String>,
+    local_original: bool,
     stored: bool,
     catalog_hash: Mutex<String>,
     snapshot_hash: String,
@@ -37,6 +43,7 @@ struct Reader {
 struct TranscriptData {
     tape: Option<Tape>,
     captured: Option<CapturedSession>,
+    original: Option<OriginalTranscript>,
 }
 
 type Readers = Vec<(String, Arc<Reader>)>;
@@ -48,6 +55,8 @@ static PREPARE: Semaphore = Semaphore::const_new(1);
 pub struct TranscriptOpen {
     reader_id: String,
     session_snapshot: Option<SessionSnapshotSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_content_revision: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     removed: bool,
 }
@@ -75,13 +84,29 @@ impl Reader {
             return Err(SNAPSHOT_INVALIDATED.into());
         }
         let db = self.scope.open()?;
-        let source = inspection_source(&db, &self.id, self.conflict_id.as_deref())
-            .map_err(|_| SNAPSHOT_INVALIDATED)?;
+        let source = transcript_source(
+            &db,
+            &self.id,
+            self.conflict_id.as_deref(),
+            self.local_original,
+        )
+        .map_err(|_| SNAPSHOT_INVALIDATED)?;
         if source.stored != self.stored {
             return Err(SNAPSHOT_INVALIDATED.into());
         }
         let candidate = source.resource;
-        if candidate["kind"] != "session" || candidate["deleted"] == true {
+        if candidate["kind"] != "session"
+            || candidate["deleted"] == true
+            || candidate["oversizedLocalSession"].is_object()
+                != self.resource["oversizedLocalSession"].is_object()
+        {
+            return Err(SNAPSHOT_INVALIDATED.into());
+        }
+        if self.resource["oversizedLocalSession"].is_object()
+            && (candidate["paths"] != self.resource["paths"]
+                || candidate["nativeId"] != self.resource["nativeId"]
+                || candidate["sourceId"] != self.resource["sourceId"])
+        {
             return Err(SNAPSHOT_INVALIDATED.into());
         }
         let current_hash = session_snapshot_hash(&candidate);
@@ -101,6 +126,9 @@ impl Reader {
             .lock()
             .map_err(|_| "Transcript data is unavailable")?;
         let data = state.as_mut().map_err(|error| error.clone())?;
+        if let Some(original) = &mut data.original {
+            return original.page(offset, max_bytes, before, || self.check_cancelled());
+        }
         let first = offset == Some(0) && !before;
         let within_prefix = !before
             && offset
@@ -142,14 +170,34 @@ pub(crate) fn close_all() {
     }
 }
 
+fn transcript_source(
+    db: &rusqlite::Connection,
+    id: &str,
+    conflict_id: Option<&str>,
+    local_original: bool,
+) -> Result<InspectionSource> {
+    if !local_original || conflict_id.is_some() {
+        return inspection_source(db, id, conflict_id);
+    }
+    let resource = crate::local_resources::resource(db, id)?;
+    if !resource["oversizedLocalSession"].is_object() {
+        return Err("The original transcript changed. Refresh Sessions and reopen it.".into());
+    }
+    Ok(InspectionSource {
+        resource,
+        stored: false,
+    })
+}
+
 fn open_in_scope(
     scope: CacheScope,
     id: String,
     conflict_id: Option<String>,
+    local_original: bool,
     open_live: impl FnOnce(&rusqlite::Connection, Value) -> Result<(Value, Result<TranscriptData>)>,
 ) -> Result<TranscriptOpen> {
     let db = scope.open()?;
-    let source = inspection_source(&db, &id, conflict_id.as_deref())?;
+    let source = transcript_source(&db, &id, conflict_id.as_deref(), local_original)?;
     let candidate = source.resource;
     if candidate["kind"] != "session" {
         return Err("Not a session".into());
@@ -158,6 +206,7 @@ fn open_in_scope(
         return Ok(TranscriptOpen {
             reader_id: String::new(),
             session_snapshot: None,
+            local_content_revision: None,
             removed: true,
         });
     }
@@ -168,10 +217,17 @@ fn open_in_scope(
         open_live(&db, candidate)?
     };
     let snapshot_hash = session_snapshot_hash(&resource);
+    let oversized = resource["oversizedLocalSession"].is_object();
+    let local_content_revision = data
+        .as_ref()
+        .ok()
+        .and_then(|data| data.original.as_ref())
+        .map(OriginalTranscript::revision);
     let reader = Arc::new(Reader {
         scope,
         id,
         conflict_id: conflict_id.clone(),
+        local_original,
         stored: source.stored,
         catalog_hash: Mutex::new(candidate_hash),
         snapshot_hash: snapshot_hash.clone(),
@@ -206,7 +262,9 @@ fn open_in_scope(
     readers.push((reader_id.clone(), reader));
     Ok(TranscriptOpen {
         reader_id,
-        session_snapshot: Some(SessionSnapshotSelection::hashed(conflict_id, snapshot_hash)),
+        session_snapshot: (!oversized)
+            .then(|| SessionSnapshotSelection::hashed(conflict_id, snapshot_hash)),
+        local_content_revision,
         removed: false,
     })
 }
@@ -223,6 +281,7 @@ fn live_data(
             Ok(tape) => Ok(TranscriptData {
                 tape: Some(tape),
                 captured: None,
+                original: None,
             }),
             Err(error) if error == PREVIEW_TOO_LARGE => Err(error),
             Err(error) => return Err(error),
@@ -232,17 +291,37 @@ fn live_data(
 }
 
 #[tauri::command]
-pub async fn open_transcript(id: String, conflict_id: Option<String>) -> Result<TranscriptOpen> {
+pub async fn open_transcript(
+    id: String,
+    conflict_id: Option<String>,
+    local_original: Option<bool>,
+) -> Result<TranscriptOpen> {
     let scope = CacheScope::current()?;
     let permit = PREPARE.acquire().await.map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        open_in_scope(scope, id, conflict_id, |db, candidate| {
-            if let Some(data) = TranscriptData::capture(db, &candidate) {
-                return Ok((candidate, Ok(data)));
-            }
-            live_data(db, &candidate, prepare_live)
-        })
+        open_in_scope(
+            scope,
+            id,
+            conflict_id,
+            local_original.unwrap_or_default(),
+            |db, candidate| {
+                if candidate["oversizedLocalSession"].is_object() {
+                    let source = crate::local_resources::open_oversized_transcript(db, &candidate)?;
+                    return Ok((
+                        candidate,
+                        Ok(TranscriptData {
+                            original: Some(OriginalTranscript::new(source)?),
+                            ..TranscriptData::default()
+                        }),
+                    ));
+                }
+                if let Some(data) = TranscriptData::capture(db, &candidate) {
+                    return Ok((candidate, Ok(data)));
+                }
+                live_data(db, &candidate, prepare_live)
+            },
+        )
     })
     .await
     .map_err(|error| error.to_string())?
@@ -258,7 +337,7 @@ pub(crate) fn has_captured_input(id: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) fn open_oversized_live_fixture(id: String) -> Result<TranscriptOpen> {
-    open_in_scope(CacheScope::current()?, id, None, |db, candidate| {
+    open_in_scope(CacheScope::current()?, id, None, false, |db, candidate| {
         live_data(db, &candidate, |snapshot| {
             assert!(snapshot.is_live());
             Err(PREVIEW_TOO_LARGE.into())
@@ -306,10 +385,69 @@ pub fn close_transcript(reader_id: String) -> Result<()> {
 }
 
 type DuplicateKey = (&'static str, [u8; 32]);
-struct Candidate {
-    range: Range<u64>,
+struct Candidate<T> {
+    location: T,
     key: Option<DuplicateKey>,
     tier: usize,
+}
+
+// Store only locations and duplicate keys until higher-tier entries can be resolved.
+struct PendingTurn<T> {
+    messages: Vec<Candidate<T>>,
+    occurrences: HashMap<DuplicateKey, ([usize; 3], [usize; 3])>,
+}
+
+impl<T> PendingTurn<T> {
+    fn new() -> Self {
+        Self {
+            messages: Vec::new(),
+            occurrences: HashMap::new(),
+        }
+    }
+
+    fn record(&mut self, location: T, message: &Message, tier: usize) -> Option<T> {
+        let key = (!message.text.is_empty())
+            .then(|| (message.role, Sha256::digest(message.text.as_bytes()).into()));
+        if let Some(key) = key {
+            self.occurrences.entry(key).or_default().0[tier] += 1;
+        }
+        self.record_location(location, key, tier)
+    }
+
+    fn record_location(
+        &mut self,
+        location: T,
+        key: Option<DuplicateKey>,
+        tier: usize,
+    ) -> Option<T> {
+        // Base records and entries without a key cannot be suppressed by a
+        // later record. Publish them immediately if no earlier entry is undecided.
+        if (tier == 0 || key.is_none()) && self.messages.is_empty() {
+            Some(location)
+        } else {
+            self.messages.push(Candidate {
+                location,
+                key,
+                tier,
+            });
+            None
+        }
+    }
+
+    fn flush(&mut self, mut append: impl FnMut(T)) {
+        for candidate in self.messages.drain(..) {
+            if let Some(key) = candidate.key {
+                let (count, seen) = self.occurrences.get_mut(&key).unwrap();
+                let tier = candidate.tier;
+                seen[tier] += 1;
+                if tier > 0 && count[..tier].iter().any(|n| *n >= seen[tier]) {
+                    continue;
+                }
+            }
+            append(candidate.location);
+        }
+        self.occurrences.clear();
+    }
 }
 
 struct TapeBuilder {
@@ -317,8 +455,7 @@ struct TapeBuilder {
     bytes: u64,
     prefix: Option<usize>,
     segment_bytes: u64,
-    turn: Vec<Candidate>,
-    occurrences: HashMap<DuplicateKey, ([usize; 3], [usize; 3])>,
+    turn: PendingTurn<Range<u64>>,
     segment: Vec<Range<u64>>,
     segments: Vec<Vec<Range<u64>>>,
 }
@@ -331,8 +468,7 @@ impl TapeBuilder {
             bytes: 0,
             prefix,
             segment_bytes: 0,
-            turn: Vec::new(),
-            occurrences: HashMap::new(),
+            turn: PendingTurn::new(),
             segment: Vec::new(),
             segments: Vec::new(),
         })
@@ -379,35 +515,19 @@ impl TapeBuilder {
         }
         if let Some((message, tier)) = session_translation::message(record) {
             let range = self.append(&message)?;
-            let key = (!message.text.is_empty())
-                .then(|| (message.role, Sha256::digest(message.text.as_bytes()).into()));
-            if let Some(key) = key {
-                self.occurrences.entry(key).or_default().0[tier] += 1;
-            }
-            if (tier == 0 || key.is_none()) && self.turn.is_empty() {
+            if let Some(range) = self.turn.record(range, &message, tier) {
                 self.segment_bytes += range.end - range.start;
                 push_range(&mut self.segment, range);
-            } else {
-                self.turn.push(Candidate { range, key, tier });
             }
         }
         Ok(())
     }
 
     fn flush_turn(&mut self) {
-        for candidate in self.turn.drain(..) {
-            if let Some(key) = candidate.key {
-                let (count, seen) = self.occurrences.get_mut(&key).unwrap();
-                let tier = candidate.tier;
-                seen[tier] += 1;
-                if tier > 0 && count[..tier].iter().any(|n| *n >= seen[tier]) {
-                    continue;
-                }
-            }
-            self.segment_bytes += candidate.range.end - candidate.range.start;
-            push_range(&mut self.segment, candidate.range);
-        }
-        self.occurrences.clear();
+        self.turn.flush(|range| {
+            self.segment_bytes += range.end - range.start;
+            push_range(&mut self.segment, range);
+        });
     }
 
     fn finish(self) -> Result<Tape> {
@@ -456,16 +576,8 @@ struct Tape {
 
 impl Tape {
     fn page(&mut self, offset: Option<u64>, budget: usize, before: bool) -> Result<TranscriptPage> {
-        let position = offset.unwrap_or(self.total);
-        if position > self.total {
-            return Err("Transcript offset exceeds the snapshot".into());
-        }
-        let backwards = before || offset.is_none();
-        let (start, end) = if backwards {
-            (position.saturating_sub(budget as u64), position)
-        } else {
-            (position, (position + budget as u64).min(self.total))
-        };
+        let (range, backwards) = page_bounds(self.total, offset, budget, before)?;
+        let (start, end) = (range.start, range.end);
         let mut bytes = Vec::with_capacity((end - start) as usize);
         let index = self
             .ranges
@@ -483,31 +595,58 @@ impl Tape {
                 .read_exact_at(&mut bytes[initial..], range.start + from)
                 .map_err(|error| error.to_string())?;
         }
-        let skip = if backwards {
-            bytes
-                .iter()
-                .take_while(|byte| *byte & 0b1100_0000 == 0b1000_0000)
-                .count()
-        } else {
-            0
-        };
-        let text = match std::str::from_utf8(&bytes[skip..]) {
-            Ok(text) => text,
-            Err(error) if !backwards && error.error_len().is_none() => {
-                std::str::from_utf8(&bytes[..error.valid_up_to()])
-                    .map_err(|error| error.to_string())?
-            }
-            Err(_) => return Err("Transcript offset is not at a UTF-8 boundary".into()),
-        };
-        let offset = start + skip as u64;
-        let next_offset = offset + text.len() as u64;
-        Ok(TranscriptPage {
-            offset,
-            text: text.into(),
-            next_offset,
-            eof: next_offset == self.total,
-        })
+        finish_page(&bytes, start, backwards, Some(self.total))
     }
+}
+
+fn page_bounds(
+    total: u64,
+    offset: Option<u64>,
+    budget: usize,
+    before: bool,
+) -> Result<(Range<u64>, bool)> {
+    let position = offset.unwrap_or(total);
+    if position > total {
+        return Err("Transcript offset exceeds the snapshot".into());
+    }
+    let backwards = before || offset.is_none();
+    let range = if backwards {
+        position.saturating_sub(budget as u64)..position
+    } else {
+        position..position.saturating_add(budget as u64).min(total)
+    };
+    Ok((range, backwards))
+}
+
+fn finish_page(
+    bytes: &[u8],
+    start: u64,
+    backwards: bool,
+    end_of_transcript: Option<u64>,
+) -> Result<TranscriptPage> {
+    let skip = if backwards {
+        bytes
+            .iter()
+            .take_while(|byte| *byte & 0b1100_0000 == 0b1000_0000)
+            .count()
+    } else {
+        0
+    };
+    let text = match std::str::from_utf8(&bytes[skip..]) {
+        Ok(text) => text,
+        Err(error) if !backwards && error.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..error.valid_up_to()]).map_err(|error| error.to_string())?
+        }
+        Err(_) => return Err("Transcript offset is not at a UTF-8 boundary".into()),
+    };
+    let offset = start + skip as u64;
+    let next_offset = offset + text.len() as u64;
+    Ok(TranscriptPage {
+        offset,
+        text: text.into(),
+        next_offset,
+        eof: Some(next_offset) == end_of_transcript,
+    })
 }
 
 fn visit_pi(reader: &Reader, builder: &mut TapeBuilder) -> Result<()> {
@@ -605,6 +744,7 @@ impl TranscriptData {
                 builder,
                 _budget: budget,
             }),
+            original: None,
         })
     }
 }

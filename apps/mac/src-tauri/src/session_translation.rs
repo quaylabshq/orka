@@ -167,29 +167,31 @@ fn full_content(content: &Value) -> String {
     }
 }
 
+fn message_fields<'a>(kind: &str, record: &'a Value) -> Option<(&'a Value, usize)> {
+    match kind {
+        "response_item" => Some((&record["payload"], 0)),
+        "event_msg" => {
+            let event = &record["payload"];
+            match event["type"].as_str()? {
+                "item_completed" => Some((&event["item"], 1)),
+                "user_message" | "agent_message" => Some((event, 2)),
+                _ => None,
+            }
+        }
+        "user" | "assistant" | "message" => Some((&record["message"], 0)),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_transcript_candidate(record: &Value) -> bool {
+    record["type"]
+        .as_str()
+        .is_some_and(|kind| message_fields(kind, record).is_some())
+}
+
 pub(crate) fn message(record: &Value) -> Option<(Message, usize)> {
     let kind = record["type"].as_str()?;
-    let mut tier = 0;
-    let value = if kind == "response_item" {
-        &record["payload"]
-    } else if kind == "event_msg" {
-        let event = &record["payload"];
-        match event["type"].as_str()? {
-            "item_completed" => {
-                tier = 1;
-                &event["item"]
-            }
-            "user_message" | "agent_message" => {
-                tier = 2;
-                event
-            }
-            _ => return None,
-        }
-    } else if matches!(kind, "user" | "assistant" | "message") {
-        &record["message"]
-    } else {
-        return None;
-    };
+    let (value, tier) = message_fields(kind, record)?;
     let role = match value["role"]
         .as_str()
         .or_else(|| matches!(kind, "user" | "assistant").then_some(kind))

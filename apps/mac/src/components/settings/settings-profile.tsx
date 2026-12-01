@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../product-command.js";
 import type { Snapshot } from "../../types.js";
 import type { AccountProfile } from "../onboarding/model.js";
 import { photoData } from "../onboarding/profile-step.js";

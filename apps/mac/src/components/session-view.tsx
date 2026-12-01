@@ -99,6 +99,7 @@ export interface SessionViewProps {
   source: ResourceSource;
   shell: Omit<DetailLayoutProps, "children" | "readerRef" | "bodyClassName">;
   mode: SessionViewMode;
+  transcriptOnly: boolean;
   onConversationSnapshot?: (snapshot: SessionSnapshotDownload | null) => void;
   /** Show turns as literal text instead of rendered Markdown. */
   raw: boolean;
@@ -116,6 +117,7 @@ export function SessionView({
   source,
   shell,
   mode,
+  transcriptOnly,
   onConversationSnapshot,
   raw,
   transcript,
@@ -129,6 +131,7 @@ export function SessionView({
     conflictId,
     contentKey,
     refreshOnMount,
+    !transcriptOnly,
   );
   const { messages, total, loading, error, removed, hasMore, loadMore, retry } =
     session;

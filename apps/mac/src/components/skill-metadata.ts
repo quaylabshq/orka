@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import { readSkillMarkdown, type SkillMarkdown } from "./skill-markdown.js";
 import type { Inspection, WorkspaceResource } from "../types.js";
 

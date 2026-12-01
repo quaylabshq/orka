@@ -1,7 +1,7 @@
 import { productAction } from "./desktop-usage.js";
 import { MailIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import { Button } from "./button.js";
 import { Modal } from "./modal.js";
 import { TextField } from "./text-field.js";

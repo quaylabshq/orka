@@ -24,7 +24,7 @@ import React, {
 import { createPortal } from "react-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { Project } from "../types.js";
 import { Button } from "./button.js";
 import { useDesktopFeature } from "./desktop-usage.js";

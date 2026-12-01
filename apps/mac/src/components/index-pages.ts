@@ -136,7 +136,9 @@ const locations = {
   shared: { value: "shared", label: "Shared with team", icon: UsersIcon },
 };
 export const locationOf = (resource: ProjectResource) =>
-  locations[isShared(resource) ? "shared" : "mac"];
+  locations[
+    isShared(resource) && !resource.oversizedLocalSession ? "shared" : "mac"
+  ];
 
 export const isFork = (resource: ProjectResource) =>
   Boolean(resource.fork || resource.nativeForkParentId);

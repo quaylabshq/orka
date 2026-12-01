@@ -85,7 +85,11 @@ export const memoryMetadata = z
   })
   .strict();
 export type MemoryMetadata = z.infer<typeof memoryMetadata>;
-export type ReviewRequest = {
+export type MemoryEvidence = {
+  evidenceScore?: 0 | 1 | 2;
+  evidenceReason?: string;
+};
+export type ReviewRequest = MemoryEvidence & {
   id: string;
   projectId: string;
   author: string;
