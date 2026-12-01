@@ -2762,6 +2762,153 @@ fn pi_recovery_export_redacts_new_and_legacy_snapshots() {
 }
 
 #[test]
+fn handoff_prompt_includes_project_decisions_and_creates_handoffs_gitignore() {
+    let mut f = Fixture::new();
+    let source_id = uuid::Uuid::new_v4().to_string();
+    f.project["governed"] = json!(true);
+    f.project["sources"] = json!([{"id":source_id,"path":f.root}]);
+    let project_id = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project_id, "", &f.project).unwrap();
+    let decision_id = uuid::Uuid::new_v4().to_string();
+    let decision_text = crate::memory_context::format_decision(
+        "Keep SQLite WAL mode",
+        "Prevents reader contention during sync",
+    );
+    let decision_resource = json!({
+        "resourceId": decision_id,
+        "projectId": project_id,
+        "sourceId": source_id,
+        "kind": "memory",
+        "source": "shared",
+        "logicalPath": format!("knowledge/{decision_id}.md"),
+        "title": "SQLite WAL",
+        "memory": {"topic": "SQLite WAL", "scope": "", "provider": "manual", "supersedes": []},
+        "files": [{"path": "content.md", "hash": db::blob(decision_text.as_bytes()).unwrap(), "size": decision_text.len(), "executable": false}],
+        "deleted": false,
+        "revision": 1,
+        "updatedAt": db::now(),
+    });
+    db::upsert(
+        &f.db,
+        "resources",
+        &decision_id,
+        project_id,
+        &decision_resource,
+    )
+    .unwrap();
+
+    let mut resource = session(&f, "claude", true);
+    resource["sourceId"] = json!(source_id);
+    let id = resource["resourceId"].as_str().unwrap().to_owned();
+    db::upsert(&f.db, "resources", &id, project_id, &resource).unwrap();
+    let prompt = session_launcher::handoff_prompt(&id).unwrap();
+    let text = prompt["text"].as_str().unwrap();
+    assert!(text.contains(&format!("Orka memory {decision_id} (revision 1)")));
+    assert!(text.contains("fetch_resource"));
+    assert!(!text.contains("Prevents reader contention during sync"));
+
+    let host = FakeHost::default();
+    let launched =
+        session_launcher::resume_with(&id, Tool::Codex, Destination::Terminal, &host).unwrap();
+    let handoff_path = PathBuf::from(launched["handoff"].as_str().unwrap());
+    let artifact = fs::read_to_string(&handoff_path).unwrap();
+    assert!(
+        artifact
+            .find("Prevents reader contention during sync")
+            .unwrap()
+            < artifact.find("Continue this task").unwrap()
+    );
+    let pending = db::get(&f.db, &format!("pendingHandoffSources:{project_id}")).unwrap();
+    assert_eq!(pending, json!([id, decision_id]));
+
+    let permission_refresh = crate::projects::try_lock_scope(Some(project_id))
+        .unwrap()
+        .unwrap();
+    let during_sync =
+        session_launcher::resume_with(&id, Tool::Codex, Destination::Terminal, &host).unwrap();
+    let transcript_only = fs::read_to_string(during_sync["handoff"].as_str().unwrap()).unwrap();
+    assert!(transcript_only.contains("Continue this task"));
+    assert!(!transcript_only.contains("Prevents reader contention during sync"));
+    drop(permission_refresh);
+
+    let handoffs_gitignore = handoff_path.parent().unwrap().join(".gitignore");
+    assert_eq!(fs::read_to_string(&handoffs_gitignore).unwrap(), "*\n");
+    assert!(!f.root.join(".gitignore").exists());
+
+    // Existing .orka/handoffs/.gitignore must never be overwritten.
+    fs::write(&handoffs_gitignore, "*.md\n").unwrap();
+    session_launcher::ensure_handoffs_gitignore(handoff_path.parent().unwrap()).unwrap();
+    assert_eq!(fs::read_to_string(&handoffs_gitignore).unwrap(), "*.md\n");
+}
+
+#[test]
+fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
+    let f = Fixture::new();
+    let folder = f.root.join("ingestion");
+    fs::create_dir(&folder).unwrap();
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join(format!("rollout-{native_id}.jsonl")),
+        native::encode(&[
+            json!({"type":"session_meta","payload":{"id":native_id,"cwd":folder,"source":"cli"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Continue ingestion work"}}),
+        ]),
+    )
+    .unwrap();
+    let project_id = f.project["id"].as_str().unwrap();
+    let decision_id = uuid::Uuid::new_v4().to_string();
+    let text = crate::memory_context::format_decision(
+        "Keep bounded concurrency",
+        "Excess workers exhausted the pool",
+    );
+    let decision = json!({
+        "resourceId":decision_id,"projectId":project_id,"kind":"memory","source":"shared",
+        "logicalPath":"knowledge/ingestion.md","memory":{"scope":"ingestion"},"revision":1,"deleted":false,
+        "files":[{"path":"content.md","hash":db::blob(text.as_bytes()).unwrap()}]
+    });
+    db::upsert(&f.db, "resources", &decision_id, project_id, &decision).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    let snapshot = crate::commands::inspection_source(&f.db, id, None)
+        .unwrap()
+        .read(&f.db)
+        .unwrap();
+    assert!(snapshot.is_live());
+    let hash = crate::commands::session_snapshot_hash(&snapshot.resource);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let copy = |conflict_id| {
+        let selected = crate::commands::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
+        runtime
+            .block_on(crate::commands::session_handoff_prompt(
+                id.into(),
+                Some(selected),
+            ))
+            .unwrap()
+    };
+    assert!(copy(None)["text"]
+        .as_str()
+        .unwrap()
+        .contains("Excess workers exhausted the pool"));
+
+    let conflict = uuid::Uuid::new_v4().to_string();
+    let stored = snapshot.persist().unwrap();
+    db::upsert(
+        &f.db,
+        "conflicts",
+        &conflict,
+        project_id,
+        &json!({"resourceId":id,"candidate":stored}),
+    )
+    .unwrap();
+    let stored_copy = copy(Some(conflict));
+    let stored_text = stored_copy["text"].as_str().unwrap();
+    assert!(stored_text.contains("Continue ingestion work"));
+    assert!(!stored_text.contains("Excess workers exhausted the pool"));
+}
+
+#[test]
 fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
     let mut f = Fixture::new();
     super::worktree_tests::init(&f.root);

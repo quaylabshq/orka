@@ -1392,8 +1392,13 @@ pub async fn session_handoff_prompt(
         let Some(selection) = session_snapshot else {
             return crate::session_launcher::handoff_prompt(&id);
         };
-        let snapshot = validated_session_snapshot(&db::open()?, &id, &selection)?;
-        crate::session_launcher::snapshot_handoff_prompt(&snapshot, &snapshot.resource["revision"])
+        let db = db::open()?;
+        let snapshot = validated_session_snapshot(&db, &id, &selection)?;
+        crate::session_launcher::snapshot_handoff_prompt(
+            &db,
+            &snapshot,
+            &snapshot.resource["revision"],
+        )
     })
     .await
     .map_err(|error| error.to_string())?

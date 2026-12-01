@@ -168,6 +168,33 @@
       inset 0 0 0 1px var(--border-default),
       inset 0 0 0 100vmax var(--state-pressed);
   }
+  .connector-plugin-update-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .settings-panel .connector-plugin-update-header h3 {
+    margin: 0;
+  }
+  .connector-plugin-update-status {
+    display: grid;
+    gap: 12px;
+    margin: 0;
+    font-size: var(--body-sm-font-size);
+    line-height: var(--body-sm-line-height);
+  }
+  .connector-plugin-update-status > div {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .connector-plugin-update-status dd {
+    margin: 0;
+    color: var(--text-secondary);
+    overflow-wrap: anywhere;
+  }
   .connector-setup {
     display: flex;
     flex-direction: column;

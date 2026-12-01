@@ -35,6 +35,7 @@ mod plugin_connection;
 mod plugin_mcp;
 mod plugin_operations;
 mod plugin_process;
+mod plugin_update;
 mod profiles;
 mod projects;
 mod repair;
@@ -369,6 +370,8 @@ fn main() {
                 plugin_connection::plugin_connection_status,
                 plugin_connection::plugin_connection_requests,
                 plugin_connection::plugin_connection_attention,
+                plugin_update::plugin_update_status,
+                plugin_update::update_orka_plugins,
                 commands::snapshot,
                 desktop_usage::record_desktop_usage,
                 local_resources::local_resource_catalog,
