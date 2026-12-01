@@ -1,8 +1,8 @@
 import { useCallback } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import type { Snapshot } from "../../types.js";
-import { Button } from "../button.js";
-import { LoadingRegion } from "../loading-region.js";
+import { Button } from "../ui/button.js";
+import { LoadingRegion } from "../ui/loading-region.js";
 import { SettingsHeading } from "./settings-shared.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 

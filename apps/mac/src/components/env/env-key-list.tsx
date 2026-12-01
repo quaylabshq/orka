@@ -1,6 +1,6 @@
 import { EyeIcon, EyeOffIcon } from "lucide-react";
-import { Button } from "../button.js";
-import { IconButton } from "../icon-button.js";
+import { Button } from "../ui/button.js";
+import { IconButton } from "../ui/icon-button.js";
 import type { EnvController } from "./use-environments.js";
 export function EnvKeyList({ c }: { c: EnvController }) {
   const { draft, checked, busy, revealed } = c;

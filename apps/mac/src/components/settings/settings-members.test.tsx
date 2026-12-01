@@ -3,8 +3,11 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { Project, ProjectMember, Snapshot } from "../../types.js";
-import { LoadingProvider } from "../loading-region.js";
-import { WorkspaceCache, WorkspaceCacheProvider } from "../workspace-cache.js";
+import { LoadingProvider } from "../ui/loading-region.js";
+import {
+  WorkspaceCache,
+  WorkspaceCacheProvider,
+} from "../platform/workspace-cache.js";
 import { SettingsMembers } from "./settings-members.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));

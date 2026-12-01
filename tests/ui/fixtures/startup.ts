@@ -53,7 +53,7 @@ export async function startupFixture(
           }
           if (command === "plugin:deep-link|get_current") return [];
           if (command === "auth_capabilities")
-            return { version: 1, auth: { password: true } };
+            return { version: 1, auth: { password: true, magicLink: true } };
           return null;
         },
       },

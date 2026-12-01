@@ -1,8 +1,11 @@
 import { CircleCheckIcon, DownloadIcon, RefreshCwIcon } from "lucide-react";
-import { Button } from "../button.js";
-import { ActivityIndicator } from "../activity-indicator.js";
-import { UpdateChangelog, UpdateInstallation } from "../desktop-updates.js";
-import type { DesktopUpdates } from "../use-desktop-updates.js";
+import { Button } from "../ui/button.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
+import {
+  UpdateChangelog,
+  UpdateInstallation,
+} from "../updates/desktop-updates.js";
+import type { DesktopUpdates } from "../updates/use-desktop-updates.js";
 import { SettingsHeading } from "./settings-shared.js";
 
 export function SettingsUpdates({ updates }: { updates: DesktopUpdates }) {
