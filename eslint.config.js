@@ -79,12 +79,13 @@ const overlayOwners = component(
   "sync/sync-menu.tsx",
 );
 
-const shared = ["app", "hooks", "lib", "platform", "ui"];
+const shared = ["root", "hooks", "lib", "platform", "ui"];
 const featureDependencies = {
-  lib: ["app"],
-  hooks: ["app", "lib"],
-  platform: ["app", "lib"],
-  ui: ["app", "hooks", "lib", "platform", "settings"],
+  root: [],
+  lib: ["root"],
+  hooks: ["root", "lib"],
+  platform: ["root", "lib"],
+  ui: ["root", "hooks", "lib", "platform"],
   connectors: shared,
   dev: shared,
   "menu-bar": shared,
@@ -147,6 +148,15 @@ const featureDependencies = {
   ],
   sync: [...shared, "access", "library", "projects", "workspace"],
   workspace: [...shared, "access", "library", "sessions", "skills", "sync"],
+};
+const appDependencies = Object.keys(featureDependencies);
+const featureImportExceptions = {
+  "components/ui/loading-region.tsx": [
+    "components/settings/settings-permission-model.js",
+  ],
+};
+const featureTypeImportExceptions = {
+  "types.ts": ["components/onboarding/model.js"],
 };
 
 export default defineConfig(
@@ -225,7 +235,12 @@ export default defineConfig(
       "orka/no-direct-web-link": "error",
       "orka/no-new-overlay-primitive": "error",
       "orka/no-color-literal": "error",
-      "orka/feature-boundaries": ["error", featureDependencies],
+      "orka/feature-boundaries": [
+        "error",
+        { ...featureDependencies, app: appDependencies },
+        featureImportExceptions,
+        featureTypeImportExceptions,
+      ],
       "orka/webkit-baseline": "error",
     },
   },

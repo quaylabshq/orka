@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 
 const eslint = new ESLint({
-  cwd: new URL("..", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL("..", import.meta.url)),
   overrideConfig: [
     {
       files: ["apps/mac/src/**/*.{ts,tsx}"],
@@ -17,9 +18,14 @@ const eslint = new ESLint({
 });
 
 async function rules(code: string, file = "ui/zz-lint-sample.tsx") {
+  return rendererRules(code, `components/${file}`);
+}
+
+async function rendererRules(code: string, file: string) {
   const [result] = await eslint.lintText(code, {
-    filePath: `apps/mac/src/components/${file}`,
+    filePath: `apps/mac/src/${file}`,
   });
+  assert.equal(result.fatalErrorCount, 0, JSON.stringify(result.messages));
   return result.messages
     .map((message) => message.ruleId)
     .filter((rule) => rule?.startsWith("orka/"));
@@ -139,6 +145,95 @@ await test("folders import only what their boundary allows", async () => {
     ['import { a } from "react";\nexport default a;', "ui/zz-lint-sample.tsx"],
   ])
     assert.deepEqual(await rules(code, file), [], code);
+});
+
+await test("only the loading region may import the Settings draft helper", async () => {
+  const draftHelper =
+    'export * from "../settings/settings-permission-model.js";';
+  assert.deepEqual(await rules(draftHelper, "ui/loading-region.tsx"), []);
+  assert.deepEqual(await rules(draftHelper, "ui/button.tsx"), [
+    "orka/feature-boundaries",
+  ]);
+  assert.deepEqual(
+    await rules(
+      'export * from "../settings/settings-modal.js";',
+      "ui/loading-region.tsx",
+    ),
+    ["orka/feature-boundaries"],
+  );
+});
+
+await test("component files must live in configured folders", async () => {
+  for (const file of [
+    "zz-lint-sample.tsx",
+    "notifications/zz-lint-sample.tsx",
+    "app/zz-lint-sample.tsx",
+  ]) {
+    assert.deepEqual(await rules("export {};", file), [
+      "orka/feature-boundaries",
+    ]);
+  }
+  assert.deepEqual(
+    await rendererRules(
+      'export * from "./components/notifications/zz-lint-sample.js";',
+      "app.tsx",
+    ),
+    ["orka/feature-boundaries"],
+  );
+});
+
+await test("entry points compose features without exposing an upward dependency", async () => {
+  const feature =
+    'export * from "./components/connectors/plugin-authorization.js";';
+  assert.deepEqual(await rendererRules(feature, "app.tsx"), []);
+  assert.deepEqual(await rendererRules(feature, "zz-lint-sample.ts"), [
+    "orka/feature-boundaries",
+  ]);
+  assert.deepEqual(
+    await rules(
+      'export { App } from "../../app.js";',
+      "connectors/zz-lint-sample.ts",
+    ),
+    ["orka/feature-boundaries"],
+  );
+});
+
+await test("static template and type-query imports obey the boundary", async () => {
+  assert.deepEqual(
+    await rules(
+      "export const load = () => import(`../skills/skill-state.js`);",
+    ),
+    ["orka/feature-boundaries"],
+  );
+  assert.deepEqual(
+    await rules(
+      'export type Skill = typeof import("../skills/skill-state.js");',
+    ),
+    ["orka/feature-boundaries"],
+  );
+  assert.deepEqual(
+    await rules(
+      "export const load = () => import(`../platform/product-command.js`);",
+    ),
+    [],
+  );
+});
+
+await test("snapshot types can reference the onboarding model without importing runtime code", async () => {
+  assert.deepEqual(
+    await rendererRules(
+      'export type Info = import("./components/onboarding/model.js").OnboardingInfo;',
+      "types.ts",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await rendererRules(
+      'export { rankedProjects } from "./components/onboarding/model.js";',
+      "types.ts",
+    ),
+    ["orka/feature-boundaries"],
+  );
 });
 
 await test("renderer code runs on the macOS 12.0 WebKit", async () => {

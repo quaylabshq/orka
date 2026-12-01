@@ -132,43 +132,85 @@ const noColorLiteral = {
   },
 };
 
-function area(file) {
-  const [, inside] = file.split("/apps/mac/src/");
-  if (inside === undefined) return undefined;
-  const parts = inside.split("/");
-  if (parts[0] === "components") return parts[1];
-  return parts.length > 1 ? parts[0] : "app";
+function rendererPath(file) {
+  const root = "/apps/mac/src/";
+  const filename = file.split(path.sep).join("/");
+  const start = filename.lastIndexOf(root);
+  return start === -1 ? undefined : filename.slice(start + root.length);
 }
+
+function area(file) {
+  const [folder, feature, ...rest] = file.split("/");
+  if (folder === "components") {
+    if (!feature || ["app", "root", "hooks", "lib"].includes(feature))
+      return undefined;
+    if (rest.length || !path.posix.extname(feature)) return feature;
+    return undefined;
+  }
+  if (feature)
+    return folder === "hooks" || folder === "lib" ? folder : undefined;
+  return /^(app|main|onboarding-preview)\.[jt]sx?$/.test(file) ? "app" : "root";
+}
+
+const allowlist = {
+  type: "object",
+  additionalProperties: { type: "array", items: { type: "string" } },
+};
 
 const featureBoundaries = {
   meta: {
     type: "problem",
-    schema: [
-      {
-        type: "object",
-        additionalProperties: { type: "array", items: { type: "string" } },
-      },
-    ],
+    schema: [allowlist, allowlist, allowlist],
     messages: {
       boundary:
         "{{from}} may not import from {{to}}. Move the shared piece down into ui, platform or lib, or add the dependency to featureDependencies in eslint.config.js with a reason.",
+      unconfigured:
+        "{{file}} must live in a renderer folder listed in featureDependencies in eslint.config.js.",
     },
   },
   create(context) {
-    const from = area(context.filename);
-    const allowed = context.options[0]?.[from ?? ""];
-    if (!from || !allowed) return {};
+    const file = rendererPath(context.filename);
+    if (!file) return {};
+    const [dependencies = {}, exceptions = {}, typeExceptions = {}] =
+      context.options;
+    const from = area(file);
+    if (!from || !Object.hasOwn(dependencies, from)) {
+      return {
+        Program(node) {
+          context.report({ node, messageId: "unconfigured", data: { file } });
+        },
+      };
+    }
+    const allowed = dependencies[from];
     const check = (node, source) => {
-      if (typeof source !== "string" || !source.startsWith(".")) return;
-      const to = area(path.resolve(path.dirname(context.filename), source));
-      if (to && to !== from && !allowed.includes(to))
-        context.report({ node, messageId: "boundary", data: { from, to } });
+      const specifier =
+        source?.type === "TemplateLiteral" && source.expressions.length === 0
+          ? source.quasis[0].value.cooked
+          : source?.value;
+      if (typeof specifier !== "string" || !specifier.startsWith(".")) return;
+      const target = rendererPath(
+        path.resolve(path.dirname(context.filename), specifier),
+      );
+      if (!target || exceptions[file]?.includes(target)) return;
+      const typeOnly =
+        node.type === "TSImportType" ||
+        node.importKind === "type" ||
+        node.exportKind === "type";
+      if (typeOnly && typeExceptions[file]?.includes(target)) return;
+      const to = area(target);
+      if (to === from || allowed.includes(to)) return;
+      context.report({
+        node,
+        messageId: "boundary",
+        data: { from, to: to ?? target },
+      });
     };
     return {
-      ImportDeclaration: (node) => check(node, node.source.value),
-      ExportNamedDeclaration: (node) => check(node, node.source?.value),
-      ExportAllDeclaration: (node) => check(node, node.source.value),
-      ImportExpression: (node) => check(node, node.source.value),
+      ImportDeclaration: (node) => check(node, node.source),
+      ExportNamedDeclaration: (node) => check(node, node.source),
+      ExportAllDeclaration: (node) => check(node, node.source),
+      ImportExpression: (node) => check(node, node.source),
+      TSImportType: (node) => check(node, node.source),
     };
   },
 };
