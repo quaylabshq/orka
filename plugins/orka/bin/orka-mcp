@@ -1,0 +1,116 @@
+#!/bin/sh
+# Finds the installed Orka desktop app and runs its plugin bridge with the
+# given arguments. Orka can live anywhere, so this checks, in order:
+# ORKA_PLUGIN_BIN, the path the desktop last wrote for this profile,
+# Launch Services, Spotlight, then /Applications and ~/Applications.
+
+BUNDLE_ID=com.relay.portable-workspace
+NEWLINE='
+'
+# Tests point this at a fake Applications folder.
+APPLICATIONS=${ORKA_PLUGIN_APPLICATIONS_DIR:-/Applications}
+
+tool() {
+  command -v "$1" 2>/dev/null || { [ -x "/usr/bin/$1" ] && printf '%s\n' "/usr/bin/$1"; }
+}
+
+bundle_id() {
+  if [ -x /usr/libexec/PlistBuddy ]; then
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1" 2>/dev/null
+  elif plutil=$(tool plutil); then
+    "$plutil" -extract CFBundleIdentifier raw -o - "$1" 2>/dev/null
+  fi
+}
+
+# Prints the physical path of an acceptable bridge binary, or fails.
+valid() {
+  case $1 in /*) ;; *) return 1 ;; esac
+  case $1 in *"$NEWLINE"*) return 1 ;; esac
+  name=${1##*/}
+  case $name in portable-workspace-mac | orka-desktop) ;; *) return 1 ;; esac
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+  dir=$(CDPATH='' cd -P -- "${1%/*}" 2>/dev/null && pwd -P) || return 1
+  case $dir/ in */com.orka.updates/* | */Previous/*) return 1 ;; esac
+  case $dir in
+    *.app/Contents/MacOS)
+      [ "$(bundle_id "${dir%/MacOS}/Info.plist")" = "$BUNDLE_ID" ] || return 1
+      ;;
+  esac
+  printf '%s\n' "$dir/$name"
+}
+
+try() {
+  candidate=$1
+  shift
+  if found=$(valid "$candidate"); then
+    exec "$found" "$@"
+  fi
+}
+
+try_app() {
+  app=${1%/}
+  shift
+  try "$app/Contents/MacOS/portable-workspace-mac" "$@"
+  try "$app/Contents/MacOS/orka-desktop" "$@"
+}
+
+# 1. Explicit override.
+if [ -n "${ORKA_PLUGIN_BIN+set}" ]; then
+  if found=$(valid "$ORKA_PLUGIN_BIN"); then
+    exec "$found" "$@"
+  fi
+  printf 'orka-mcp: ORKA_PLUGIN_BIN must be the absolute path to the Orka app executable\n' >&2
+  exit 1
+fi
+
+# 2. Path written by the desktop for this profile.
+profile=${ORKA_PROFILE:-default}
+previous=
+for arg in "$@"; do
+  [ "$previous" = --profile ] && profile=$arg
+  previous=$arg
+done
+state="$HOME/Library/Application Support/com.orka.v1"
+case $profile in
+  default) record="$state/plugin-bridge" ;;
+  [a-z]*)
+    case $profile in
+      *[!a-z0-9-]*) record= ;;
+      *) [ "${#profile}" -le 48 ] && record="$state/profiles/$profile/plugin-bridge" || record= ;;
+    esac
+    ;;
+  *) record= ;;
+esac
+if [ -n "$record" ] && [ -n "${HOME:-}" ] && [ -f "$record" ] && [ ! -L "$record" ] && [ -r "$record" ] &&
+  [ "$(wc -c <"$record")" -le 4096 ]; then
+  try "$(cat "$record")" "$@"
+fi
+
+# 3. Launch Services.
+if osascript=$(tool osascript); then
+  app=$("$osascript" -e "POSIX path of (path to application id \"$BUNDLE_ID\")" 2>/dev/null) &&
+    [ -n "$app" ] && try_app "$app" "$@"
+fi
+
+# 4. Spotlight, preferring /Applications, then ~/Applications.
+if mdfind=$(tool mdfind); then
+  hits=$("$mdfind" "kMDItemCFBundleIdentifier == \"$BUNDLE_ID\"" 2>/dev/null)
+  set -f
+  for prefix in "$APPLICATIONS/" "$HOME/Applications/" /; do
+    old_ifs=$IFS
+    IFS=$NEWLINE
+    for app in $hits; do
+      IFS=$old_ifs
+      case $app in "$prefix"*) try_app "$app" "$@" ;; esac
+    done
+    IFS=$old_ifs
+  done
+  set +f
+fi
+
+# 5. Usual install locations.
+try "$APPLICATIONS/Orka.app/Contents/MacOS/portable-workspace-mac" "$@"
+try "$HOME/Applications/Orka.app/Contents/MacOS/portable-workspace-mac" "$@"
+
+printf 'orka-mcp: could not find the Orka app. Install or open Orka, or set ORKA_PLUGIN_BIN to its executable (for example /Applications/Orka.app/Contents/MacOS/portable-workspace-mac).\n' >&2
+exit 1

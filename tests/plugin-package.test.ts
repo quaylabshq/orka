@@ -28,12 +28,28 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
     assert.deepEqual(await entry(".mcp.json"), {
       mcpServers: {
         orka: {
-          command:
-            "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
+          command: "${CLAUDE_PLUGIN_ROOT}/bin/orka-mcp",
           args: ["--orka-plugin"],
         },
       },
     });
+    assert.deepEqual(await entry(".codex-plugin/mcp.json"), {
+      mcpServers: {
+        orka: { command: "./bin/orka-mcp", args: ["--orka-plugin"], cwd: "." },
+      },
+    });
+    const resolver = (await run("unzip", ["-Z", output, "orka/bin/orka-mcp"]))
+      .stdout;
+    assert.match(resolver, /^-rwxr-xr-x /);
+    assert.equal(
+      (await run("unzip", ["-p", output, "orka/bin/orka-mcp"])).stdout,
+      await readFile("plugins/orka/bin/orka-mcp", "utf8"),
+    );
+    for (const path of [".mcp.json", ".codex-plugin/mcp.json"])
+      assert.doesNotMatch(
+        (await run("unzip", ["-p", output, `orka/${path}`])).stdout,
+        /Orka\.app/,
+      );
     const codex = await entry(".codex-plugin/plugin.json");
     const claude = await entry(".claude-plugin/plugin.json");
     for (const host of [codex, claude]) {
@@ -46,7 +62,7 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       private: true,
       pi: { skills: ["./skills"] },
     });
-    assert.equal(codex.mcpServers, "./.mcp.json");
+    assert.equal(codex.mcpServers, "./.codex-plugin/mcp.json");
     assert.equal(codex.skills, "./skills/");
     assert.deepEqual(
       codex.interface,
@@ -73,14 +89,15 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       "/tmp/Orka Development.app/Contents/MacOS/orka-desktop",
       "demo-profile",
     ]);
-    assert.deepEqual(
-      JSON.parse((await run("unzip", ["-p", custom, "orka/.mcp.json"])).stdout)
-        .mcpServers.orka,
-      {
-        command: "/tmp/Orka Development.app/Contents/MacOS/orka-desktop",
-        args: ["--orka-plugin", "--profile", "demo-profile"],
-      },
-    );
+    for (const path of [".mcp.json", ".codex-plugin/mcp.json"])
+      assert.deepEqual(
+        JSON.parse((await run("unzip", ["-p", custom, `orka/${path}`])).stdout)
+          .mcpServers.orka,
+        {
+          command: "/tmp/Orka Development.app/Contents/MacOS/orka-desktop",
+          args: ["--orka-plugin", "--profile", "demo-profile"],
+        },
+      );
     for (const args of [
       ["https://service.example/mcp", output],
       [output, "--remote-only"],

@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result},
-    native,
+    native, profiles,
     session_launcher::{self, Tool},
 };
 use fs2::FileExt;
@@ -28,7 +28,11 @@ const CATALOGS: [&str; 2] = [
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ];
-const BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
+// Packages up to 0.3.3 baked the app path in. Later ones run bin/orka-mcp,
+// which finds the app wherever it is installed.
+const LEGACY_BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
+const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/bin/orka-mcp";
+const CODEX_MCP: &str = "./.codex-plugin/mcp.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -285,15 +289,79 @@ fn local_source_version(root: &Path) -> Option<Version> {
     if !found_catalog {
         return None;
     }
-    let codex = plugin_version(&json_file(&source.join(CODEX_MANIFEST))?)?;
+    let codex_manifest = json_file(&source.join(CODEX_MANIFEST))?;
+    let codex = plugin_version(&codex_manifest)?;
     let claude = plugin_version(&json_file(&source.join(CLAUDE_MANIFEST))?)?;
-    let standard_bridge = json_file(&source.join(".mcp.json")).is_some_and(|manifest| {
-        manifest
-            == serde_json::json!({
-                "mcpServers": {"orka": {"command": BRIDGE, "args": ["--orka-plugin"]}}
-            })
-    });
-    (standard_bridge && codex == claude).then_some(codex)
+    (standard_bridge(&source, &codex_manifest) && codex == claude).then_some(codex)
+}
+
+fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
+    let server = |command: &str| serde_json::json!({"mcpServers": {"orka": {"command": command, "args": ["--orka-plugin"]}}});
+    let Some(claude) = json_file(&source.join(".mcp.json")) else {
+        return false;
+    };
+    if claude == server(LEGACY_BRIDGE) {
+        return true;
+    }
+    let mut codex = server("./bin/orka-mcp");
+    codex["mcpServers"]["orka"]["cwd"] = ".".into();
+    claude == server(CLAUDE_BRIDGE)
+        && codex_manifest["mcpServers"] == CODEX_MCP
+        && json_file(&source.join(CODEX_MCP)) == Some(codex)
+}
+
+fn bridge_record(home: &Path, profile: &str) -> PathBuf {
+    let state = home.join("Library/Application Support/com.orka.v1");
+    if profile == "default" {
+        state.join("plugin-bridge")
+    } else {
+        state.join("profiles").join(profile).join("plugin-bridge")
+    }
+}
+
+/// Writes the bridge executable path that `bin/orka-mcp` reads first, so the
+/// plugin finds this app wherever it is installed. Best effort.
+pub fn record_bridge() {
+    let executable = crate::updates::executable()
+        .ok()
+        .filter(|path| path.is_file())
+        .or_else(|| std::env::current_exe().ok());
+    if let (Ok(home), Some(executable)) = (db::home(), executable) {
+        let _ = write_bridge(&home, profiles::current(), &executable);
+    }
+}
+
+fn write_bridge(home: &Path, profile: &str, executable: &Path) -> std::io::Result<()> {
+    use std::{io::Write, os::unix::fs::DirBuilderExt};
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidInput);
+    let line = executable
+        .to_str()
+        .filter(|path| executable.is_absolute() && !path.contains(['\n', '\r', '\0']))
+        .ok_or_else(invalid)?;
+    let record = bridge_record(home, profile);
+    let parent = record.parent().ok_or_else(invalid)?;
+    // Create missing directories below home, refusing any symlink on the way.
+    let mut directory = home.to_path_buf();
+    for part in parent.strip_prefix(home).map_err(|_| invalid())? {
+        directory.push(part);
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(invalid()),
+            Err(_) => fs::DirBuilder::new().mode(0o700).create(&directory)?,
+        }
+    }
+    let contents = format!("{line}\n");
+    if fs::symlink_metadata(&record).is_ok_and(|metadata| metadata.is_file())
+        && fs::read(&record).is_ok_and(|current| current == contents.as_bytes())
+    {
+        return Ok(());
+    }
+    // NamedTempFile is created 0600 with O_EXCL; rename replaces a symlink
+    // at the target instead of following it.
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    file.write_all(contents.as_bytes())?;
+    file.persist(&record).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
