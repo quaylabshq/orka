@@ -2286,6 +2286,34 @@ fn manual_fallback_does_not_claim_a_session_opened_or_replace_its_binding() {
 }
 
 #[test]
+fn plugin_session_open_rejects_wrong_project_stale_revision_and_revoked_grant() {
+    let f = Fixture::new();
+    db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
+    let resource = session(&f, "claude", false);
+    let grant = crate::plugin_connection::Binding::current().unwrap();
+    let mut input = json!({
+        "projectId":uuid::Uuid::new_v4(),
+        "resourceId":resource["resourceId"],
+        "tool":"codex",
+    });
+    assert_eq!(
+        session_launcher::open_from_plugin(&input, &grant).unwrap_err(),
+        "Session unavailable in the selected project"
+    );
+    input["projectId"] = f.project["id"].clone();
+    input["expectedRevision"] = json!(99);
+    assert!(session_launcher::open_from_plugin(&input, &grant)
+        .unwrap_err()
+        .contains("older snapshot"));
+    crate::plugin_connection::invalidate("Test connector grant revoked").unwrap();
+    assert_eq!(
+        session_launcher::open_from_plugin(&input, &grant).unwrap_err(),
+        crate::plugin_connection::RECONNECT
+    );
+    assert!(!f.root.join(".orka/handoffs").exists());
+}
+
+#[test]
 fn unavailable_resources_and_projects_never_reach_a_launcher() {
     let f = Fixture::new();
     let original = session(&f, "codex", false);

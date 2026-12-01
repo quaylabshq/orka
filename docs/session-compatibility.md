@@ -120,17 +120,19 @@ the desktop and enable storage cleanup only after the compatible server/client
 paths have been validated. Existing native conversations, local drafts, resume,
 handoff, forks, and full-session ZIP exports remain available.
 
-Incoming Codex session snapshots are stored in Orka's cache without creating native
-rollouts, registering projects or threads, or starting Codex's app server. Synced
-sessions remain readable and exportable in Orka. An explicit Open or Fork and open
-action creates a local native copy from the cached history; later opens reuse that
-copy. Forks received from another Mac remain cached until opened locally.
+Incoming Codex and Claude session snapshots are stored in Orka's cache. Sync
+leaves native project and session history alone when receiving new or updated
+snapshots. Synced sessions remain readable and exportable in Orka. An explicit
+same-provider Open creates a local native copy from the cached history when
+needed. Later opens reuse that copy. Forks received from another Mac remain
+cached until opened locally.
 
 Existing native sessions are preserved. Incoming revisions remain available in
 Orka without replacing those sessions or creating additional native conversations.
-This change does not remove copies imported by earlier versions. Claude's native
-sync behavior is unchanged. No backend, protocol, or database migration is needed
-in either hosting mode.
+Copies imported by earlier versions remain in place. Desktop, the
+`--orka-open-session` CLI command, and the desktop connector's `open_session`
+tool use the same launch flow. No backend, protocol, or database migration is
+needed in either hosting mode.
 
 | Source          | Receiver                                      | Translation                                                                                                                                                  |
 | --------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |

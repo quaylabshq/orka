@@ -117,6 +117,16 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "--orka-open-session") {
+        match session_launcher::open_cli(&args[2..]) {
+            Ok(result) => println!("{result}"),
+            Err(error) => {
+                eprintln!("Orka open session: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args.get(1).is_some_and(|a| a == "--orka-sync") {
         if let Err(error) = tokio::runtime::Runtime::new()
             .expect("Sync runtime")

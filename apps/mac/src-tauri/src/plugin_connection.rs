@@ -259,7 +259,7 @@ fn public_session(value: &Value, generation: &Value) -> Value {
 fn preview(value: &Value) -> Value {
     json!({"requestId":value["requestId"],"account":value["account"],"serviceOrigin":value["binding"]["service_origin"],
         "client":value["client"],"verified":value["assistantApp"].is_string(),"scopes":value["requestedScopes"],"expiresAt":value["expiresAt"],
-        "permissionDescriptions":["Read local and shared project context.","Share selected content, install skills, update memories and plans, and retry or repair synchronization.","Manage project permissions and review requests within your existing authority."]})
+        "permissionDescriptions":["Read local and shared project context.","Open selected sessions, share selected content, install skills, update memories and plans, and retry or repair synchronization.","Manage project permissions and review requests within your existing authority."]})
 }
 
 pub(crate) fn initialize_session(

@@ -475,7 +475,7 @@ export async function settingsFixture(
                 scopes: ["orka.read", "orka.write", "orka.manage"],
                 permissionDescriptions: [
                   "Read local and shared project context.",
-                  "Share selected content, install skills, update memories and plans, and retry or repair synchronization.",
+                  "Open selected sessions, share selected content, install skills, update memories and plans, and retry or repair synchronization.",
                   "Manage project permissions and review requests within your existing authority.",
                 ],
                 expiresAt: new Date(Date.now() + 60000).toISOString(),

@@ -411,7 +411,9 @@ fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> 
             .as_str()
             .ok_or("Missing session")?,
     )?;
-    if session.resource["revision"] != original.resource["revision"]
+    if session.resource["projectId"] != original.resource["projectId"]
+        || session.resource["sourceId"] != original.resource["sourceId"]
+        || session.resource["revision"] != original.resource["revision"]
         || session.resource["files"] != original.resource["files"]
     {
         return Err("The session changed. Open it again before continuing.".into());
@@ -1179,6 +1181,51 @@ pub fn launch(id: &str, tool: Tool, destination: Destination, fork: bool) -> Res
     launch_with(id, tool, destination, fork, &MacHost)
 }
 
+fn requested_target(tool: &str, destination: Option<&str>) -> Result<(Tool, Destination)> {
+    let tool = Tool::parse(tool)?;
+    if tool == Tool::Pi {
+        return Err("Choose Codex or Claude".into());
+    }
+    let destination = serde_json::from_value(json!(destination.unwrap_or("desktop")))
+        .map_err(|_| "Choose desktop, terminal, warp, or iterm2")?;
+    Ok((tool, destination))
+}
+
+pub(crate) fn open_cli(args: &[String]) -> Result<Value> {
+    let (id, tool, destination) = match args {
+        [id, tool] => (id, tool, None),
+        [id, tool, destination] => (id, tool, Some(destination.as_str())),
+        _ => return Err(
+            "Usage: --orka-open-session <session-id> <codex|claude> [desktop|terminal|warp|iterm2]"
+                .into(),
+        ),
+    };
+    let (tool, destination) = requested_target(tool, destination)?;
+    resume(id, tool, destination)
+}
+
+pub(crate) fn open_from_plugin(
+    input: &Value,
+    binding: &crate::plugin_connection::Binding,
+) -> Result<Value> {
+    let id = input["resourceId"].as_str().ok_or("Choose a session")?;
+    let (tool, destination) = requested_target(
+        input["tool"].as_str().ok_or("Choose Codex or Claude")?,
+        input["destination"].as_str(),
+    )?;
+    binding.check_current()?;
+    launch_checked(id, tool, destination, false, &MacHost, |resource| {
+        if resource["projectId"] != input["projectId"] {
+            return Err("Session unavailable in the selected project".into());
+        }
+        if !input["expectedRevision"].is_null() && resource["revision"] != input["expectedRevision"]
+        {
+            return Err("The session changed or this Mac has an older snapshot. Refresh it in Orka and try again.".into());
+        }
+        binding.check_current()
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn resume_with(
     id: &str,
@@ -1196,9 +1243,25 @@ pub(crate) fn launch_with(
     force_fork: bool,
     host: &impl Host,
 ) -> Result<Value> {
+    launch_checked(id, tool, destination, force_fork, host, |_| Ok(()))
+}
+
+fn launch_checked(
+    id: &str,
+    tool: Tool,
+    destination: Destination,
+    force_fork: bool,
+    host: &impl Host,
+    authorize: impl Fn(&Value) -> Result<()>,
+) -> Result<Value> {
     let db = db::open()?;
     let scope = json!([db::get(&db, "user")?, db::get(&db, "config")?]);
     let session = session(&db, id)?;
+    authorize(&session.resource)?;
+    let revalidate_launch = || {
+        revalidate(&db, &scope, &session)?;
+        authorize(&session.resource)
+    };
     if (session.tool == Tool::Pi || tool == Tool::Pi)
         && (session.tool != tool || destination == Destination::Desktop)
     {
@@ -1216,13 +1279,12 @@ pub(crate) fn launch_with(
     } else {
         None
     };
-    revalidate(&db, &scope, &session)?;
+    revalidate_launch()?;
     let root = root(&session)?;
     let source_project = crate::sources::for_resource(&session.project, &session.resource)
         .ok_or("Connect this session's repository on this Mac")?;
     if tool != session.tool {
         let directory = root.join(".orka/handoffs");
-        packages::safe_directory(&root, &directory)?;
         let snapshot = session_forks::reading_resource(&db, &session.resource)?;
         let records = snapshot.records()?;
         let context = continuation_prompt(session.tool.name(), &records)?;
@@ -1237,6 +1299,8 @@ pub(crate) fn launch_with(
                 "cli"
             }
         ));
+        revalidate_launch()?;
+        packages::safe_directory(&root, &directory)?;
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
         if path.exists() {
@@ -1251,7 +1315,7 @@ pub(crate) fn launch_with(
         } else {
             private_file(&path, context.as_bytes(), 0o600)?;
         }
-        revalidate(&db, &scope, &session)?;
+        revalidate_launch()?;
         native::record_handoff(&db, &source_project, &session.resource, &path)?;
         session_forks::handoff(
             &db,
@@ -1311,7 +1375,7 @@ pub(crate) fn launch_with(
         let snapshot = session_forks::current_resource(&db, &session.resource)?;
         host.fork(&db, &source_project, &snapshot)?
     };
-    revalidate(&db, &scope, &session)?;
+    revalidate_launch()?;
     let native_id = binding["nativeId"]
         .as_str()
         .ok_or("The local session fork did not return an ID")?
@@ -1374,7 +1438,7 @@ pub(crate) fn launch_with(
     } else {
         launch_folder(&db, &target, &root)
     };
-    revalidate(&db, &scope, &session)?;
+    revalidate_launch()?;
     let target_session = Session {
         resource: target.clone(),
         project: session.project.clone(),

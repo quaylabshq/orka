@@ -616,7 +616,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         listed = bridge.rpc("tools/list")
         assert "error" not in listed, listed
         catalog = listed["result"]["tools"]
-        assert len(catalog) == 27 and len({t["name"] for t in catalog}) == 27
+        assert len(catalog) == 28 and len({t["name"] for t in catalog}) == 28
         assert all(
             "connectionProof" not in compact(t)
             and "accountId" not in t["inputSchema"]["properties"]
@@ -633,6 +633,12 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert readonly.tool("get_profile")["accountId"] == uid
         before = len(requests)
         readonly.tool("retry_sync", {"projectId": pid}, error="orka.write")
+        open_session = {
+            "projectId": pid,
+            "resourceId": str(uuid.uuid4()),
+            "tool": "codex",
+        }
+        readonly.tool("open_session", open_session, error="orka.write")
         readonly.tool(
             "update_permissions",
             {
@@ -645,6 +651,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         )
         assert len(requests) == before
         approve(bridge)
+        bridge.tool("open_session", open_session, error="Resource unavailable")
         assert bridge.tool("get_profile")["accountId"] == uid
         assert bridge.tool("list_projects")["items"][0]["id"] == pid
         bridge.tool("list_skills", {"projectId": pid})
@@ -887,7 +894,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         # Discovery succeeds with Orka closed and never launches it.
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
-        assert len(listed["result"]["tools"]) == 27, listed
+        assert len(listed["result"]["tools"]) == 28, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
@@ -903,7 +910,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         with (home / "orka/workspace.lock").open("rb") as workspace_lock:
             fcntl.flock(workspace_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             busy = Bridge("Busy desktop")
-            assert len(busy.rpc("tools/list")["result"]["tools"]) == 27
+            assert len(busy.rpc("tools/list")["result"]["tools"]) == 28
             assert busy.tool("get_connection_status")["state"] == "busy"
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:

@@ -112,11 +112,20 @@ with their contents retained; submitted requests are not changed.
 
 In a session, select **Transcript** to scroll through messages and tool records. More text loads as you scroll. If a read takes time, placeholder lines appear where the text will arrive. If a page fails to load, **Retry** keeps your place and reads that page again. If the session has changed, the reader opens the new version from the beginning. Use **Start** or **End** in the transcript header, or press Home or End while the transcript has focus. If the transcript exceeds the preview limit, use its download button to save the full ZIP. When previewing a conflict, **Download incoming version** saves the version on screen.
 
-Synced Codex sessions stay in Orka's cache and do not appear in Codex's history or sidebar until you explicitly open them. Incoming revisions do not replace existing native conversations. Copies imported by earlier Orka versions remain in place.
+Synced Codex and Claude Code sessions stay in Orka's library. Explicitly opening a cached session in its original provider adds a local native copy. Incoming revisions remain available in Orka and preserve existing native conversations. Copies imported by earlier Orka versions remain in place.
 
 When you open a Codex session, imports use the receiving app server's capabilities. Paginated receivers get an independent paginated copy with complete inherited history; older servers that explicitly lack pagination use a legacy copy. Optional project/naming methods do not block import when absent. Claude files are installed with durable retry identities in its project history, and Resume opens them with `claude --desktop --resume`. Unknown formats and unsafe lineage remain preserved and visibly blocked. Native Desktop sidebar behavior and physical two-Mac verification remain release checks.
 
 Use **Open in Codex** or **Open in Claude Desktop** in a session's reader to resume in its source desktop app. The arrow offers Terminal and installed supported alternatives, **Continue in** the other provider, and **Download session (.zip)**. App icons come from the applications installed on this Mac. Terminal choices keep the original provider and exact session. An alternative selection does not change the default. iTerm2 asks you to review the command; if Warp cannot confirm startup, Orka shows the exact command to copy and run there. Check that the session is not already open before running a fallback command. Download works from an accessible cached session even when its repository folder is disconnected.
+
+To open a session from a shell, copy its session link in Orka. Set `SESSION_ID` to the last UUID in the link.
+
+```sh
+/Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-open-session "$SESSION_ID" codex
+/Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-open-session "$SESSION_ID" claude terminal
+```
+
+Choose `codex` or `claude` and optionally `desktop`, `terminal`, `warp`, or `iterm2`. The default is `desktop`. A terminal handoff to a different provider can send the initial prompt immediately. The [Orka plugin](../plugins/orka/README.md#selected-sharing-and-handoffs) also exposes `open_session` for explicit requests.
 
 Same-tool resume uses native history. A cross-tool handoff exports a Markdown transcript and opens the target app's new-session composer with the prompt and project folder: `codex://threads/new` for Codex and the documented `claude://code/new` link for Claude. Confirm the folder and send the prefilled prompt to start the new conversation. Orka does not create or name an empty Codex rollout before the first message, or convert internal conversation state. A teammate's continuation is promoted durably to a new Orka identity with an owner activity notice. On latest-only services, promotion uses the exact cached source snapshot even if the teammate has since published an update. Hooks detect continuation immediately; scans also catch modified teammate snapshots.
 

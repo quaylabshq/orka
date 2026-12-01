@@ -1520,19 +1520,25 @@ fn materialize_install(
     if crate::repair::deletion_complete(resource, &b)? {
         return crate::repair::settle_deletion(db, project, resource, b);
     }
-    if kind == "session"
-        && matches!(resource["source"].as_str(), Some("codex" | "pi"))
-        && resource["deleted"] != true
-    {
+    if kind == "session" && resource["deleted"] != true {
         // Sync keeps snapshots in Orka. Only an explicit launch creates native history.
+        match resource["source"].as_str() {
+            Some("claude") => {
+                let records = crate::history::resource_records(resource)?;
+                native::validate_session_import("claude", &records)?;
+            }
+            Some("codex") if !b["nativeId"].is_string() => {
+                crate::history::History::resource(resource)?;
+            }
+            Some("pi") if !b["nativeId"].is_string() => {
+                crate::history::resource_records(resource)?;
+            }
+            Some("codex" | "pi") => (),
+            _ => return Err("Unknown session tool".into()),
+        }
         if b["nativeId"].is_string() {
             b["availableRevision"] = resource["revision"].clone();
         } else {
-            if resource["source"] == "pi" {
-                crate::history::resource_records(resource)?;
-            } else {
-                crate::history::History::resource(resource)?;
-            }
             b["previous"] = b["base"].clone();
             b["base"] = resource.clone();
             b["paths"] = json!([]);
@@ -1648,26 +1654,6 @@ fn materialize_install(
         }
         b["base"] = resource.clone();
         b["lastSeenHash"] = json!(indexer::manifest_hash(&json!([])));
-        b["writeGuard"] = b["lastSeenHash"].clone();
-    } else if kind == "session" {
-        b = native::materialize(db, project, resource, &b)?;
-        let live = live_hash(
-            &b,
-            kind,
-            Path::new(project["path"].as_str().ok_or("Connect a folder")?),
-        )?;
-        b["lastSeenHash"] = if resource["source"] == "codex" && crate::repair::archived(&b)? {
-            json!(indexer::manifest_hash(&json!(
-                crate::history::session_content(
-                    "codex",
-                    Path::new(b["paths"][0].as_str().ok_or("Missing import path")?),
-                    Some(&root)
-                )?
-                .manifest()
-            )))
-        } else {
-            json!(live.first())
-        };
         b["writeGuard"] = b["lastSeenHash"].clone();
     } else {
         let files = resource["files"].as_array().ok_or("Missing files")?;

@@ -62,7 +62,7 @@ test("desktop consent shows the native identity and submits only its request ID"
   ).toBeVisible();
   await expect(
     dialog.getByRole("list", { name: "Requested permissions" }),
-  ).toBeVisible();
+  ).toContainText("Open selected sessions");
   await page.screenshot({
     path: info.outputPath("desktop-consent.png"),
     animations: "disabled",
