@@ -516,6 +516,215 @@ fn skill_decision_recovers_definitive_stale_rejection_without_replacing_transpor
     assert_eq!(fs::read_to_string(agents).unwrap(), BASE);
 }
 
+fn ordinary_skill_upload(f: &Fixture) -> Value {
+    let mut scan = f.project.clone();
+    scan["deferAutomaticSharing"] = json!(true);
+    indexer::scan(&f.db, &scan).unwrap();
+    assert!(f.outbox().is_empty());
+    crate::context_sharing::queue_waiting(&f.db, &f.project).unwrap();
+    let mut rows = db::rows(
+        &f.db,
+        "SELECT json_object('id',id,'project',project,'path',path,'value',json(value)) FROM outbox",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = rows.remove(0);
+    assert!(!crate::context_sharing::automatic_skill_request(&f.db, &row).unwrap());
+    row
+}
+
+#[test]
+fn skill_decision_holds_a_stale_ordinary_publication() {
+    const BASE: &str = "## Name\nCreate the report.\n\n## Send\nAttach the report.\n";
+    const LOCAL: &str = "## Name\nCreate the report.\n\n## Send\nAttach legacy-report.md only.\n";
+    const REMOTE: &str = "## Name\nCreate results.md.\n\n## Send\nAttach the report.\n";
+    for recover_after_restart in [false, true] {
+        let (f, mut shared, agents, claude) = setup(BASE, BASE, LOCAL, "publish");
+        shared["revision"] = json!(1);
+        persist(&f, &shared);
+        let row = ordinary_skill_upload(&f);
+        assert_eq!(row["value"]["baseRevision"], 1);
+        for error in [
+            "request timed out",
+            "403: Publishing requires permission; save a draft or submit a suggestion",
+        ] {
+            assert!(!crate::skill_reconciliation::release_stale(&f.db, &row, error).unwrap());
+            assert_eq!(f.outbox(), vec![row["value"].clone()]);
+        }
+        let mut suggestion = row.clone();
+        suggestion["value"]["reviewRequired"] = json!(true);
+        f.db.execute(
+            "UPDATE outbox SET value=? WHERE id=?",
+            rusqlite::params![suggestion["value"].to_string(), row["id"].as_str()],
+        )
+        .unwrap();
+        assert!(!crate::skill_reconciliation::release_stale(
+            &f.db,
+            &suggestion,
+            crate::sync::EXACT_REVISION_CONFLICT,
+        )
+        .unwrap());
+        assert_eq!(f.outbox(), vec![suggestion["value"].clone()]);
+        f.db.execute(
+            "UPDATE outbox SET value=? WHERE id=?",
+            rusqlite::params![row["value"].to_string(), row["id"].as_str()],
+        )
+        .unwrap();
+        if recover_after_restart {
+            sync::record_upload_failure(&f.db, &row, crate::sync::EXACT_REVISION_CONFLICT).unwrap();
+            crate::context_sharing::reconcile_skill_requests(
+                &f.db,
+                f.project["id"].as_str().unwrap(),
+            )
+            .unwrap();
+        } else {
+            assert!(crate::skill_reconciliation::release_stale(
+                &f.db,
+                &row,
+                crate::sync::EXACT_REVISION_CONFLICT,
+            )
+            .unwrap());
+        }
+        assert!(f.outbox().is_empty());
+        let draft = db::rows(
+            &f.db,
+            "SELECT value FROM drafts WHERE id=?",
+            &[&row["value"]["skillImport"].as_str()],
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(
+            draft["lastRejectedSubmission"],
+            crate::context_sharing::wire_change(&row).unwrap()
+        );
+
+        shared["revision"] = json!(2);
+        shared["files"][0]["hash"] = json!(db::blob(REMOTE.as_bytes()).unwrap());
+        shared["files"][0]["size"] = json!(REMOTE.len());
+        persist(&f, &shared);
+        sync::materialize(&f.db, &f.project, &shared).unwrap();
+        crate::skill_reconciliation::queue_verified(&f.db, &f.project).unwrap();
+        assert!(f.outbox().is_empty());
+        let hold = db::rows(
+            &f.db,
+            "SELECT value FROM drafts WHERE json_extract(value,'$.status')='retained'",
+            &[],
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(hold["sharedFiles"], shared["files"]);
+        let archived = db::rows(
+            &f.db,
+            "SELECT value FROM drafts WHERE id=?",
+            &[&row["value"]["skillImport"].as_str()],
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(archived["status"], "dismissed");
+        assert_eq!(
+            archived["lastRejectedSubmission"],
+            draft["lastRejectedSubmission"]
+        );
+        assert!(hold["mirrors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|mirror| { mirror["files"] == row["value"]["resource"]["files"] }));
+        assert_eq!(fs::read_to_string(agents).unwrap(), BASE);
+        assert_eq!(fs::read_to_string(claude).unwrap(), LOCAL);
+    }
+}
+
+#[test]
+fn skill_decision_keeps_legacy_stale_bytes_with_the_pulled_shared_version() {
+    let (mut f, mut shared, _, claude) = setup("Base", "Base", "Local", "publish");
+    f.project["governed"] = json!(false);
+    shared["revision"] = json!(1);
+    persist(&f, &shared);
+    indexer::scan(&f.db, &f.project).unwrap();
+    let mut rows = db::rows(
+        &f.db,
+        "SELECT json_object('id',id,'project',project,'path',path,'value',json(value)) FROM outbox",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 1);
+    let row = rows.remove(0);
+    assert_eq!(row["path"], "/v2/sync/push");
+    assert_eq!(row["value"]["baseRevision"], 1);
+    assert!(!crate::skill_reconciliation::release_stale(
+        &f.db,
+        &row,
+        crate::sync::EXACT_REVISION_CONFLICT,
+    )
+    .unwrap());
+    sync::record_upload_failure(&f.db, &row, crate::sync::EXACT_REVISION_CONFLICT).unwrap();
+    shared["revision"] = json!(2);
+    shared["files"][0]["hash"] = json!(db::blob(b"Shared").unwrap());
+    shared["files"][0]["size"] = json!(6);
+    sync::apply_event(&f.db, &json!({"resource":shared,"conflicts":[]})).unwrap();
+    assert!(sync::materialize(&f.db, &f.project, &shared)
+        .unwrap_err()
+        .contains("Local changes are queued"));
+    assert_eq!(f.resources(), vec![shared]);
+    assert_eq!(f.outbox(), vec![row["value"].clone()]);
+    assert_eq!(fs::read_to_string(claude).unwrap(), "Local");
+}
+
+#[test]
+fn skill_decision_publishes_an_intentional_revert_as_a_new_change() {
+    let original = "Read the original runbook.\n";
+    let own_edit = "Generate a local JSON summary.\n";
+    let teammate_edit = "Generate an HTML preview.\n";
+    let (f, mut shared, agents, claude) = setup(original, original, own_edit, "publish");
+    shared["revision"] = json!(1);
+    persist(&f, &shared);
+    let first = ordinary_skill_upload(&f);
+    assert_eq!(first["value"]["baseRevision"], 1);
+    shared["files"] = first["value"]["resource"]["files"].clone();
+    shared["revision"] = json!(2);
+    shared["updatedBy"] = db::get(&f.db, "user").unwrap();
+    crate::context_sharing::complete(
+        &f.db,
+        &first,
+        &json!({"event":{"revision":2,"resource":shared,"conflicts":[]}}),
+    )
+    .unwrap();
+    f.db.execute("DELETE FROM outbox WHERE id=?", [first["id"].as_str()])
+        .unwrap();
+    sync::materialize(&f.db, &f.project, &shared).unwrap();
+    assert_eq!(fs::read_to_string(&claude).unwrap(), own_edit);
+    shared["revision"] = json!(3);
+    shared["updatedBy"] = json!("teammate");
+    shared["files"][0]["hash"] = json!(db::blob(teammate_edit.as_bytes()).unwrap());
+    shared["files"][0]["size"] = json!(teammate_edit.len());
+    persist(&f, &shared);
+    sync::materialize(&f.db, &f.project, &shared).unwrap();
+    assert_eq!(fs::read_to_string(&agents).unwrap(), teammate_edit);
+    fs::write(&claude, own_edit).unwrap();
+    let revert = ordinary_skill_upload(&f);
+    assert_ne!(revert["id"], first["id"]);
+    assert_ne!(
+        revert["value"]["skillImport"],
+        first["value"]["skillImport"]
+    );
+    assert_eq!(revert["value"]["baseRevision"], 3);
+    assert_eq!(
+        revert["value"]["resource"]["files"],
+        first["value"]["resource"]["files"]
+    );
+    let old = db::rows(
+        &f.db,
+        "SELECT value FROM drafts WHERE id=?",
+        &[&first["value"]["skillImport"].as_str()],
+    )
+    .unwrap()
+    .remove(0);
+    assert_eq!(old["status"], "published");
+    assert_eq!(old["requestId"], first["id"]);
+}
+
 #[test]
 fn skill_decision_holds_cross_file_edits_modes_blank_files_and_ambiguous_references() {
     let _f = Fixture::new();
