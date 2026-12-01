@@ -25,7 +25,7 @@ pub fn context_with_query(
     query: Option<&str>,
     delivered: Option<&Value>,
 ) -> Result<(String, Vec<Value>, Value)> {
-    let result = prepare_context(db, project, cwd, query, delivered)?;
+    let result = prepare_context(db, project, cwd, query, delivered, false)?;
     record_context_sources(db, project, &result.1)?;
     Ok(result)
 }
@@ -36,6 +36,7 @@ pub(crate) fn prepare_context(
     cwd: &Path,
     query: Option<&str>,
     delivered: Option<&Value>,
+    native_resume: bool,
 ) -> Result<(String, Vec<Value>, Value)> {
     crate::sources::validate(project)?;
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
@@ -46,7 +47,7 @@ pub(crate) fn prepare_context(
         .cloned()
         .filter(Value::is_object)
         .unwrap_or(json!({}));
-    for entry in memory_context::select(db, project, cwd, query)? {
+    for entry in memory_context::select(db, project, cwd, query, native_resume)? {
         let r = entry.resource;
         let resource_id = r["resourceId"].as_str().ok_or("Missing resource")?;
         sources.push(json!(resource_id));
@@ -997,7 +998,19 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
         }
         "save-candidate"=>{
             if !governed(&p) {return Err("Activate resource permissions first".into());}
-            let text=input["content"].as_str().ok_or("Enter a memory")?;
+            let has_decision = input.get("decision").is_some_and(|v| !v.is_null());
+            let has_reason = input.get("reason").is_some_and(|v| !v.is_null());
+            if has_decision != has_reason {
+                return Err("Provide both decision and reason".into());
+            }
+            let formatted_decision = if has_decision {
+                let decision = input["decision"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("Enter a decision")?;
+                let reason = input["reason"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("Enter a reason")?;
+                Some(memory_context::format_decision(decision, reason))
+            } else {
+                None
+            };
+            let text=formatted_decision.as_deref().or_else(||input["content"].as_str()).ok_or("Enter a memory")?;
             if text.len()>1_000_000 || text.contains('\0') {return Err("Memory must be UTF-8 text of at most 1 MB".into());}
             if !input["contextToken"].is_null() && input["contextToken"]!=db::get(&db,&crate::sources::meta_key(&p, "contextToken")?)? {return Err("Context changed; read the current authorized context before saving this candidate".into());}
             let id=Uuid::new_v4().to_string();

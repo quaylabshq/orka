@@ -188,7 +188,31 @@ fn claude_launch_hook_checks_scope_and_delivers_once_with_the_file_hook() {
             .unwrap()
             .ends_with(&format!(" --orka-claude-worktree-hook {scope}"))
     );
+    assert_eq!(manifest["hooks"]["SessionStart"][0]["matcher"], "resume");
     assert_eq!(fs::read_to_string(&settings).unwrap(), user_settings);
+
+    let decision_id = uuid::Uuid::new_v4().to_string();
+    let text =
+        crate::memory_context::format_decision("Keep the retry bound", "Avoid replay storms");
+    let memory = json!({
+        "resourceId":decision_id,"kind":"memory","source":"shared","deleted":false,"revision":1,
+        "logicalPath":"knowledge/decision.md","files":[{"hash":db::blob(text.as_bytes()).unwrap()}]
+    });
+    db::upsert(
+        &f.db,
+        "resources",
+        &decision_id,
+        f.project["id"].as_str().unwrap(),
+        &memory,
+    )
+    .unwrap();
+    let resumed = uuid::Uuid::new_v4().to_string();
+    let event =
+        json!({"cwd":tree,"session_id":resumed,"hook_event_name":"SessionStart","source":"resume"});
+    assert!(native::claude_worktree_hook(&scope, event)
+        .unwrap()
+        .to_string()
+        .contains("Avoid replay storms"));
 
     let id = uuid::Uuid::new_v4().to_string();
     let event = json!({"cwd":tree,"session_id":id,"hook_event_name":"UserPromptSubmit"});
