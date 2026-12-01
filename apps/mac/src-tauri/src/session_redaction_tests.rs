@@ -23,6 +23,47 @@ fn scanned_session_queues_a_redacted_title() {
 }
 
 #[test]
+fn titles_are_redacted_after_composer_escapes_are_decoded() {
+    let f = Fixture::new();
+    let token = format!("ghp_{}", "a".repeat(36));
+    // The Codex composer escapes `_`, which hides a token from redaction until decoded.
+    let escaped = token.replace('_', r"\_");
+    let project_key = format!("sk-proj-{}\\_{}", "A".repeat(24), "B".repeat(30));
+    let url = format!("https://example.com/?q={}&t={escaped}", "x".repeat(88));
+    for (prompt, expected) in [
+        (
+            format!("use {escaped} for the release"),
+            Some("use [REDACTED] for the release"),
+        ),
+        (format!("use {project_key} for the API"), None),
+        // The token crosses the clip; redacting after clipping would leave its start.
+        (url, None),
+        // An assignment is only recognized at the start of a line.
+        (
+            format!(
+                "[$deploy](/Users/test/.codex/skills/deploy/SKILL.md)&#x20;\n\nAPI_KEY={}",
+                ["synthetic", "plain", "value"].join("-")
+            ),
+            Some("$deploy API_KEY=[REDACTED]"),
+        ),
+    ] {
+        let records = [
+            json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4(),"cwd":f.root,"cli_version":"0.159.2"}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":prompt}]}}),
+        ];
+        let (_, _, title) = native::session_info("codex", &records).unwrap();
+        if let Some(expected) = expected {
+            assert_eq!(title, expected);
+        }
+        assert!(
+            !title.contains("ghp_") && !title.contains("BBBBBBBBBB"),
+            "{title}"
+        );
+        crate::session_redaction::SessionRedactor::check_upload(title.as_bytes()).unwrap();
+    }
+}
+
+#[test]
 fn previously_queued_raw_session_is_blocked_before_upload() {
     let f = Fixture::new();
     let project = f.project["id"].as_str().unwrap();

@@ -78,6 +78,37 @@ impl Tool {
             ),
         })
     }
+    /// The native home a launched CLI needs explicitly. Without one it uses its
+    /// own default, which matters for Claude Code: setting CLAUDE_CONFIG_DIR,
+    /// even to ~/.claude, moves its global settings, MCP servers and sign-in.
+    fn home_override(self) -> Result<(&'static str, Option<PathBuf>)> {
+        let (key, home) = self.home()?;
+        let default = dirs::home_dir().map(|user| {
+            user.join(match self {
+                Self::Codex => ".codex",
+                Self::Claude => ".claude",
+                Self::Pi => ".pi/agent",
+            })
+        });
+        let configured = std::env::var_os(key).is_some_and(|value| !value.is_empty());
+        Ok((key, explicit_home(configured, home, default.as_deref())))
+    }
+}
+
+pub(crate) fn explicit_home(
+    configured: bool,
+    home: PathBuf,
+    default: Option<&Path>,
+) -> Option<PathBuf> {
+    (configured || default != Some(home.as_path())).then_some(home)
+}
+
+/// Give a CLI the same native home Orka reads, without overriding its default.
+fn native_home(command: &mut Command, tool: Tool) -> Result<&mut Command> {
+    Ok(match tool.home_override()? {
+        (key, Some(home)) => command.env(key, home),
+        (key, None) => command.env_remove(key),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -352,6 +383,15 @@ fn root(session: &Session) -> Result<PathBuf> {
     ))
 }
 
+/// Start where the session last worked, such as its Git worktree. Use the
+/// connected folder when that folder cannot be confirmed.
+fn launch_folder(db: &Connection, resource: &Value, root: &Path) -> PathBuf {
+    crate::local_resources::launch_folder(db, resource)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| root.to_path_buf())
+}
+
 fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> {
     let current = db::open()?;
     if current.path() != db.path()
@@ -365,7 +405,9 @@ fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> 
             .as_str()
             .ok_or("Missing session")?,
     )?;
-    if session.resource["revision"] != original.resource["revision"]
+    if session.resource["projectId"] != original.resource["projectId"]
+        || session.resource["sourceId"] != original.resource["sourceId"]
+        || session.resource["revision"] != original.resource["revision"]
         || session.resource["files"] != original.resource["files"]
     {
         return Err("The session changed. Open it again before continuing.".into());
@@ -407,10 +449,11 @@ fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
 pub(crate) fn claude_desktop_capability(binary: &Path) -> Result<()> {
     let run = |args: &[&str]| {
         output(
-            Command::new(binary)
-                .env("PATH", native::cli_path(binary))
-                .env("CLAUDE_CONFIG_DIR", native::claude_home()?)
-                .args(args),
+            native_home(
+                Command::new(binary).env("PATH", native::cli_path(binary)),
+                Tool::Claude,
+            )?
+            .args(args),
             Duration::from_secs(10),
         )
     };
@@ -560,11 +603,13 @@ impl Host for MacHost {
 
 pub(crate) fn open_claude_desktop(binary: &Path, id: &str, root: &Path) -> Result<()> {
     let result = output(
-        Command::new(binary)
-            .current_dir(root)
-            .env("PATH", native::cli_path(binary))
-            .env("CLAUDE_CONFIG_DIR", native::claude_home()?)
-            .args(["--desktop", "--resume", id]),
+        native_home(
+            Command::new(binary)
+                .current_dir(root)
+                .env("PATH", native::cli_path(binary)),
+            Tool::Claude,
+        )?
+        .args(["--desktop", "--resume", id]),
         Duration::from_secs(15),
     )?;
     let confirmation = format!("Opening session {id} in Claude Desktop");
@@ -573,6 +618,31 @@ pub(crate) fn open_claude_desktop(binary: &Path, id: &str, root: &Path) -> Resul
         return Err("Claude Desktop did not confirm the requested session. Close any running CLI session and check Desktop sign-in and resume support before trying again.".into());
     }
     Ok(())
+}
+
+const TERMINALS: [Destination; 3] = [
+    Destination::Terminal,
+    Destination::Warp,
+    Destination::Iterm2,
+];
+const TERMINAL_PREFERENCE: &str = "sessionTerminal";
+
+/// Launch destinations in menu order, with the user's chosen terminal first.
+fn destinations(db: &Connection) -> Result<Vec<Destination>> {
+    let chosen = serde_json::from_value::<Destination>(db::get(db, TERMINAL_PREFERENCE)?).ok();
+    let mut terminals = TERMINALS.to_vec();
+    terminals.sort_by_key(|terminal| Some(*terminal) != chosen);
+    Ok(std::iter::once(Destination::Desktop)
+        .chain(terminals)
+        .collect())
+}
+
+/// Remember the terminal application used for CLI sessions on this Mac.
+pub fn set_terminal(destination: Destination) -> Result<()> {
+    if !TERMINALS.contains(&destination) {
+        return Err("Choose a terminal application".into());
+    }
+    db::set(&db::open()?, TERMINAL_PREFERENCE, &json!(destination))
 }
 
 pub fn options(id: &str) -> Result<Vec<LaunchOption>> {
@@ -619,6 +689,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
             }
         })
         .err();
+    let destinations = destinations(&db)?;
     let mut options = Vec::new();
     let surfaces = if desktop {
         [true, false]
@@ -640,12 +711,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
         } else {
             Ok(())
         };
-        for destination in [
-            Destination::Desktop,
-            Destination::Terminal,
-            Destination::Warp,
-            Destination::Iterm2,
-        ] {
+        for &destination in &destinations {
             if (destination == Destination::Desktop) != is_desktop {
                 continue;
             }
@@ -752,7 +818,7 @@ pub(crate) fn terminal_script(
     tool: Tool,
     intent: LaunchIntent<'_>,
     root: &Path,
-    native_home: &Path,
+    native_home: Option<&Path>,
     cleanup: &[&Path],
     started: Option<&Path>,
 ) -> String {
@@ -778,10 +844,14 @@ pub(crate) fn terminal_script(
         (format!("/bin/rm -f -- \"$0\"{cleanup}\n"), None)
     };
     let command = terminal_command(binary, tool, intent, claim.as_deref());
+    // The terminal's login shell may set its own value; use Orka's native home.
+    let home = native_home.map_or_else(
+        || format!("unset {home_key}"),
+        |home| format!("export {home_key}={}", shell_quote(&home.to_string_lossy())),
+    );
     format!(
-        "#!/bin/sh\nset -eu\n{before}cd -- {}\nexport {home_key}={}\nexport PATH={}\n{command}\n",
+        "#!/bin/sh\nset -eu\n{before}cd -- {}\n{home}\nexport PATH={}\n{command}\n",
         shell_quote(&root.to_string_lossy()),
-        shell_quote(&native_home.to_string_lossy()),
         shell_quote(&native::cli_path(binary).to_string_lossy()),
     )
 }
@@ -963,7 +1033,7 @@ fn launch_terminal(
         .map_err(|e| e.to_string())?;
     let nonce = Uuid::new_v4();
     let script = directory.join(format!("{nonce}.command"));
-    let (home_key, native_home) = tool.home()?;
+    let (home_key, native_home) = tool.home_override()?;
     let mut configs = None;
     let mut script_created = false;
     let started = directory.join(format!("{nonce}.started"));
@@ -984,7 +1054,7 @@ fn launch_terminal(
             tool,
             intent,
             root,
-            &native_home,
+            native_home.as_deref(),
             &cleanup,
             (destination != Destination::Iterm2).then_some(started.as_path()),
         );
@@ -1059,10 +1129,13 @@ fn launch_terminal(
                 intent.arguments(tool)
             )
         };
+        let home = native_home.map_or_else(
+            || format!("-u {home_key}"),
+            |home| format!("{home_key}={}", shell_quote(&home.to_string_lossy())),
+        );
         return Ok(Some(format!(
-            "cd -- {} && /usr/bin/env {home_key}={} PATH={} {command}",
+            "cd -- {} && /usr/bin/env {home} PATH={} {command}",
             shell_quote(&root.to_string_lossy()),
-            shell_quote(&native_home.to_string_lossy()),
             shell_quote(&native::cli_path(binary).to_string_lossy()),
         )));
     }
@@ -1089,6 +1162,51 @@ pub fn launch(id: &str, tool: Tool, destination: Destination, fork: bool) -> Res
     launch_with(id, tool, destination, fork, &MacHost)
 }
 
+fn requested_target(tool: &str, destination: Option<&str>) -> Result<(Tool, Destination)> {
+    let tool = Tool::parse(tool)?;
+    if tool == Tool::Pi {
+        return Err("Choose Codex or Claude".into());
+    }
+    let destination = serde_json::from_value(json!(destination.unwrap_or("desktop")))
+        .map_err(|_| "Choose desktop, terminal, warp, or iterm2")?;
+    Ok((tool, destination))
+}
+
+pub(crate) fn open_cli(args: &[String]) -> Result<Value> {
+    let (id, tool, destination) = match args {
+        [id, tool] => (id, tool, None),
+        [id, tool, destination] => (id, tool, Some(destination.as_str())),
+        _ => return Err(
+            "Usage: --orka-open-session <session-id> <codex|claude> [desktop|terminal|warp|iterm2]"
+                .into(),
+        ),
+    };
+    let (tool, destination) = requested_target(tool, destination)?;
+    resume(id, tool, destination)
+}
+
+pub(crate) fn open_from_plugin(
+    input: &Value,
+    binding: &crate::plugin_connection::Binding,
+) -> Result<Value> {
+    let id = input["resourceId"].as_str().ok_or("Choose a session")?;
+    let (tool, destination) = requested_target(
+        input["tool"].as_str().ok_or("Choose Codex or Claude")?,
+        input["destination"].as_str(),
+    )?;
+    binding.check_current()?;
+    launch_checked(id, tool, destination, false, &MacHost, |resource| {
+        if resource["projectId"] != input["projectId"] {
+            return Err("Session unavailable in the selected project".into());
+        }
+        if !input["expectedRevision"].is_null() && resource["revision"] != input["expectedRevision"]
+        {
+            return Err("The session changed or this Mac has an older snapshot. Refresh it in Orka and try again.".into());
+        }
+        binding.check_current()
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn resume_with(
     id: &str,
@@ -1106,9 +1224,25 @@ pub(crate) fn launch_with(
     force_fork: bool,
     host: &impl Host,
 ) -> Result<Value> {
+    launch_checked(id, tool, destination, force_fork, host, |_| Ok(()))
+}
+
+fn launch_checked(
+    id: &str,
+    tool: Tool,
+    destination: Destination,
+    force_fork: bool,
+    host: &impl Host,
+    authorize: impl Fn(&Value) -> Result<()>,
+) -> Result<Value> {
     let db = db::open()?;
     let scope = json!([db::get(&db, "user")?, db::get(&db, "config")?]);
     let session = session(&db, id)?;
+    authorize(&session.resource)?;
+    let revalidate_launch = || {
+        revalidate(&db, &scope, &session)?;
+        authorize(&session.resource)
+    };
     if (session.tool == Tool::Pi || tool == Tool::Pi)
         && (session.tool != tool || destination == Destination::Desktop)
     {
@@ -1126,13 +1260,12 @@ pub(crate) fn launch_with(
     } else {
         None
     };
-    revalidate(&db, &scope, &session)?;
+    revalidate_launch()?;
     let root = root(&session)?;
     let source_project = crate::sources::for_resource(&session.project, &session.resource)
         .ok_or("Connect this session's repository on this Mac")?;
     if tool != session.tool {
         let directory = root.join(".orka/handoffs");
-        packages::safe_directory(&root, &directory)?;
         let snapshot = session_forks::reading_resource(&db, &session.resource)?;
         let records = snapshot.records()?;
         let context = continuation_prompt(session.tool.name(), &records)?;
@@ -1147,6 +1280,8 @@ pub(crate) fn launch_with(
                 "cli"
             }
         ));
+        revalidate_launch()?;
+        packages::safe_directory(&root, &directory)?;
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
         if path.exists() {
@@ -1161,7 +1296,7 @@ pub(crate) fn launch_with(
         } else {
             private_file(&path, context.as_bytes(), 0o600)?;
         }
-        revalidate(&db, &scope, &session)?;
+        revalidate_launch()?;
         native::record_handoff(&db, &source_project, &session.resource, &path)?;
         session_forks::handoff(
             &db,
@@ -1221,7 +1356,7 @@ pub(crate) fn launch_with(
         let snapshot = session_forks::current_resource(&db, &session.resource)?;
         host.fork(&db, &source_project, &snapshot)?
     };
-    revalidate(&db, &scope, &session)?;
+    revalidate_launch()?;
     let native_id = binding["nativeId"]
         .as_str()
         .ok_or("The local session fork did not return an ID")?
@@ -1277,7 +1412,13 @@ pub(crate) fn launch_with(
     if tool == Tool::Codex {
         crate::codex_import::finish(&db, &native_id)?;
     }
-    revalidate(&db, &scope, &session)?;
+    // Codex Desktop opens the thread by ID and keeps its own folder.
+    let folder = if destination == Destination::Desktop && tool == Tool::Codex {
+        root.clone()
+    } else {
+        launch_folder(&db, &target, &root)
+    };
+    revalidate_launch()?;
     let target_session = Session {
         resource: target.clone(),
         project: session.project.clone(),
@@ -1294,7 +1435,7 @@ pub(crate) fn launch_with(
                 LaunchIntent::PiSession { path, lock }
             });
         let manual_command =
-            host.open_session(destination, tool, intent, &root, binary.as_deref())?;
+            host.open_session(destination, tool, intent, &folder, binary.as_deref())?;
         if let Some(command) = manual_command {
             return Ok(
                 json!({"opened":false,"manualCommand":command,"destinationLabel":destination.label(tool),"forked":forked,"nativeId":native_id,"resourceId":target["resourceId"]}),
@@ -1313,7 +1454,7 @@ pub(crate) fn launch_with(
         destination,
         tool,
         LaunchIntent::Resume(&native_id),
-        &root,
+        &folder,
         binary.as_deref(),
     )?;
     Ok(

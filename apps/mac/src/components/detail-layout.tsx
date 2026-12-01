@@ -32,6 +32,7 @@ export interface DetailLayoutProps {
   resource?: Resource;
   file?: string;
   sessionSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: SessionSnapshotSelection | null;
   menuActions?: ItemMenuAction[];
   title: string;
   status?: React.ReactNode;
@@ -62,6 +63,7 @@ export function DetailLayout({
   resource,
   file,
   sessionSelection,
+  handoffSelection,
   menuActions,
   title,
   status,
@@ -209,6 +211,7 @@ export function DetailLayout({
       resource={resource}
       file={file}
       sessionSelection={sessionSelection}
+      handoffSelection={handoffSelection}
       extraActions={menuActions ?? []}
     >
       {() => shell}

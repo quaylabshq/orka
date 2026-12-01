@@ -2,6 +2,8 @@ import { test, expect, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
+  browserHandoffs?: "conflict" | "live";
+  holdIncomingConversation?: boolean;
   forks?: number;
   appIcons?: Record<string, string | null>;
   launchOptions?: "missing-default" | "slow" | "error";
@@ -17,6 +19,8 @@ type Options = {
   sessionTitle?: string;
   sessionLineageFirst?: boolean;
   sessionLinkError?: boolean;
+  terminalSaveError?: boolean;
+  savedTerminal?: "warp" | "iterm2";
   sessionMessages?: [string, string];
   deepLink?: string;
   slowSnapshot?: boolean;
@@ -180,6 +184,37 @@ async function detailFixture(page: Page, options: Options = {}) {
         unregisterCallback: () => {},
         invoke: async (name: string, args?: Record<string, unknown>) => {
           calls.push({ name, args });
+          if (options.browserHandoffs && name === "auth_capabilities")
+            return {
+              browserHandoffs: 1,
+              auth: { browserOrigin: "https://dashboard.example" },
+            };
+          if (
+            name === "handoff_candidates" &&
+            options.browserHandoffs === "live" &&
+            args?.sessionSnapshot
+          )
+            throw new Error(
+              "The session or a selected memory changed. Reopen the handoff to review it again.",
+            );
+          if (name === "handoff_candidates")
+            return {
+              session: {
+                id: "session-c",
+                title: "Incoming session",
+                source: "codex",
+                messageCount: 1,
+                toolCallCount: 0,
+              },
+              sessionSnapshot: {
+                conflictId: "conflict-1",
+                snapshotHash: "incoming-content",
+                title: "Incoming session",
+              },
+              memories: [],
+            };
+          if (name === "create_handoff")
+            throw new Error("Test stopped after recording the request.");
           if (name === "snapshot") {
             if (options.slowSnapshot && snapshots++ === 0)
               await new Promise((resolve) => setTimeout(resolve, 300));
@@ -206,18 +241,21 @@ async function detailFixture(page: Page, options: Options = {}) {
               ],
               resources: resources.map((resource) => ({ ...resource })),
               bindings: [],
-              conflicts: [
-                {
-                  id: "conflict-1",
-                  resourceId: "session-c",
-                  author: teammate,
-                  deviceId: "other-device",
-                  candidate: resources.find(
-                    (r) => r.resourceId === "session-c",
-                  ),
-                  revision: 1,
-                },
-              ],
+              conflicts:
+                options.browserHandoffs === "live"
+                  ? []
+                  : [
+                      {
+                        id: "conflict-1",
+                        resourceId: "session-c",
+                        author: teammate,
+                        deviceId: "other-device",
+                        candidate: resources.find(
+                          (r) => r.resourceId === "session-c",
+                        ),
+                        revision: 1,
+                      },
+                    ],
               activity: options.memberCatalog
                 ? [
                     {
@@ -272,9 +310,15 @@ async function detailFixture(page: Page, options: Options = {}) {
             const selected = resources.find((r) => r.resourceId === args?.id);
             if (options.noApps) return [];
             const tools = [source, source === "codex" ? "claude" : "codex"];
+            // The native layer lists a saved terminal first.
+            const terminals = ["terminal", "warp", "iterm2"].sort(
+              (a, b) =>
+                Number(b === options.savedTerminal) -
+                Number(a === options.savedTerminal),
+            );
             const destinations = options.cliOrigin
-              ? ["terminal", "warp", "iterm2", "desktop"]
-              : ["desktop", "terminal", "warp", "iterm2"];
+              ? [...terminals, "desktop"]
+              : ["desktop", ...terminals];
             const result = tools.flatMap((tool) =>
               destinations.map((destination) => ({
                 tool,
@@ -373,13 +417,29 @@ async function detailFixture(page: Page, options: Options = {}) {
             throw new Error("Destination is not writable");
           if (name === "session_display_title")
             return titles[String(args?.id)] ?? null;
-          if (name === "session_messages")
+          if (name === "session_messages") {
+            if (options.holdIncomingConversation && args?.conflictId)
+              await new Promise<void>((resolve) => {
+                (
+                  window as unknown as { finishIncomingRead: () => void }
+                ).finishIncomingRead = resolve;
+              });
             return {
+              sessionSnapshot: args?.conflictId
+                ? {
+                    conflictId: args.conflictId,
+                    snapshotHash: "incoming-content",
+                  }
+                : { snapshotHash: "conversation-version" },
               messages: [
                 {
                   index: 0,
                   role: "user",
-                  text: options.sessionMessages?.[0] ?? "Session conversation",
+                  text:
+                    options.sessionMessages?.[0] ??
+                    (args?.conflictId
+                      ? "Incoming conversation"
+                      : "Session conversation"),
                 },
                 {
                   index: 1,
@@ -390,6 +450,7 @@ async function detailFixture(page: Page, options: Options = {}) {
               total: 2,
               offset: 0,
             };
+          }
           if (name === "open_transcript")
             return {
               readerId:
@@ -408,6 +469,8 @@ async function detailFixture(page: Page, options: Options = {}) {
           if (name === "close_transcript") return null;
           if (name === "open_web_link" && options.sessionLinkError)
             throw new Error("Cannot open your browser");
+          if (name === "set_session_terminal" && options.terminalSaveError)
+            throw new Error("Couldn’t save the terminal choice");
           if (
             name === "inspect_resource" &&
             args?.file === "SKILL.md" &&
@@ -1795,6 +1858,73 @@ test("opening retains the existing fork and only the explicit action creates ano
   );
 });
 
+test("a chosen terminal is saved as the default for every session", async ({
+  page,
+}) => {
+  await detailFixture(page, { cliOrigin: true });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await chooseTerminal(page, "iTerm2");
+  await expect
+    .poll(() => calls(page, "set_session_terminal"))
+    .toEqual([{ destination: "iterm2" }]);
+  await page
+    .getByRole("menuitem", { name: /^(Open|Fork) in Codex CLI/ })
+    .first()
+    .click();
+  expect((await calls(page, "resume_session")).at(-1)).toMatchObject({
+    tool: "codex",
+    destination: "iterm2",
+  });
+});
+
+test("a saved terminal is the default terminal for another session", async ({
+  page,
+}) => {
+  await detailFixture(page, { savedTerminal: "iterm2" });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("iTerm2");
+  await page
+    .getByRole("menuitem", { name: /^(Open|Fork) in Codex CLI/ })
+    .first()
+    .click();
+  expect((await calls(page, "resume_session")).at(-1)).toMatchObject({
+    tool: "codex",
+    destination: "iterm2",
+  });
+  expect(await calls(page, "set_session_terminal")).toEqual([]);
+});
+
+test("a terminal choice that cannot be saved reports the error", async ({
+  page,
+}) => {
+  await detailFixture(page, { cliOrigin: true, terminalSaveError: true });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await chooseTerminal(page, "Warp");
+  const toast = page.locator("[data-orka-toast]");
+  await expect(toast.getByRole("alert")).toHaveText(
+    "Couldn’t complete this action",
+  );
+  await toast.getByRole("button", { name: "View details" }).click();
+  await expect(
+    page.getByText("Couldn’t save the terminal choice"),
+  ).toBeVisible();
+  // The choice still applies to this menu.
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("Warp");
+});
+
 test("explicit forks can use the selected terminal without changing the opening default", async ({
   page,
 }) => {
@@ -2975,6 +3105,30 @@ test("synced Mermaid cannot enable HTML or interactive links through directives"
   ).toHaveCount(0);
 });
 
+test("Mermaid diagram nodes keep the invisible utility class", async ({
+  page,
+}) => {
+  await detailFixture(page);
+  await readerContent(
+    page,
+    [
+      "```mermaid",
+      "flowchart LR",
+      "  A[Spacer] --> B[Visible node]",
+      "  class A invisible",
+      "```",
+    ].join("\n"),
+  );
+  await openMemory(page);
+  const diagram = page.getByRole("img", { name: "Mermaid diagram" });
+  await expect(diagram.locator("svg")).toBeVisible();
+  await expect(diagram.locator("g.node.invisible")).toHaveCSS(
+    "visibility",
+    "hidden",
+  );
+  await expect(diagram.locator("g.node:not(.invisible)")).toBeVisible();
+});
+
 test("resource reads work offline and reuse the current revision on return", async ({
   page,
   context,
@@ -3360,4 +3514,115 @@ test("a late prompt cannot copy context after selecting another session", async 
     }),
   ).toBeEnabled();
   expect(await page.evaluate(() => (window as any).copiedText)).toBeUndefined();
+});
+
+test("hands off the reviewed incoming version from the detail menu and session launcher", async ({
+  page,
+}) => {
+  await detailFixture(page, {
+    browserHandoffs: "conflict",
+    holdIncomingConversation: true,
+  });
+  await openSession(page);
+  await page.getByRole("button", { name: "View incoming version" }).click();
+  await expect
+    .poll(() => calls(page, "session_messages"))
+    .toContainEqual(
+      expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
+    );
+  await page
+    .getByRole("button", { name: "Choose how to open session", exact: true })
+    .click();
+  await expect(
+    page.getByRole("menu", { name: "Open session", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Share handoff link…", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() =>
+    (
+      window as unknown as { finishIncomingRead: () => void }
+    ).finishIncomingRead(),
+  );
+  await expect(
+    page.getByText("Incoming conversation", { exact: true }),
+  ).toBeVisible();
+  for (const trigger of [
+    "More resource actions",
+    "Choose how to open session",
+  ]) {
+    await page.getByRole("button", { name: trigger, exact: true }).click();
+    if (trigger === "More resource actions")
+      await page
+        .getByRole("menuitem", { name: "More actions", exact: true })
+        .press("ArrowRight");
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Test stopped after recording the request.",
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+  const selection = expect.objectContaining({
+    sessionId: "session-c",
+    sessionSnapshot: {
+      conflictId: "conflict-1",
+      snapshotHash: "incoming-content",
+    },
+  });
+  expect(await calls(page, "handoff_candidates")).toEqual([
+    selection,
+    selection,
+  ]);
+  const create = {
+    input: expect.objectContaining({
+      sessionId: "session-c",
+      sessionSnapshot: {
+        conflictId: "conflict-1",
+        snapshotHash: "incoming-content",
+        title: "Incoming session",
+      },
+    }),
+  };
+  expect(await calls(page, "create_handoff")).toEqual([create, create]);
+});
+
+test("a changed live conversation or full transcript must be reviewed before sharing", async ({
+  page,
+}) => {
+  await detailFixture(page, { browserHandoffs: "live" });
+  await openSession(page);
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  for (const mode of ["Conversation", "Transcript"]) {
+    if (mode === "Transcript")
+      await page
+        .getByRole("button", { name: "Transcript", exact: true })
+        .click();
+    await page
+      .getByRole("button", { name: "Choose how to open session" })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Reopen the session to review it",
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toHaveCount(0);
+    await dialog
+      .getByRole("button", { name: "Close", exact: true })
+      .last()
+      .click();
+  }
+  expect(await calls(page, "handoff_candidates")).toEqual(
+    ["conversation-version", "shared-snapshot"].map((snapshotHash) =>
+      expect.objectContaining({ sessionSnapshot: { snapshotHash } }),
+    ),
+  );
+  expect(await calls(page, "create_handoff")).toEqual([]);
 });

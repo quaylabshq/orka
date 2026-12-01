@@ -40,8 +40,10 @@ export const isInstructionFile = (resource: ProjectResource) =>
   resource.kind === "memory" &&
   resource.logicalPath.startsWith("instructions/");
 
+/** Native verifies the frozen upload before offering local review. */
 const reviewable = (resource: ProjectResource, upload: Upload) =>
-  resource.kind === "plan" && upload.reviewable === true;
+  (resource.kind === "plan" || resource.kind === "memory") &&
+  upload.reviewable === true;
 
 const installation = ({ attention }: ListStatusInput) =>
   attention?.binding?.installationState ?? "";
@@ -113,7 +115,10 @@ const rules: {
       icon: EyeIcon,
     },
     holds: (input) =>
-      input.uploads.some((upload) => reviewable(input.resource, upload)) ||
+      input.uploads.some(
+        (upload) =>
+          upload.waitingForOwner || reviewable(input.resource, upload),
+      ) ||
       (input.governed &&
         isInstructionFile(input.resource) &&
         ["review_pending", "update_available"].includes(installation(input))),

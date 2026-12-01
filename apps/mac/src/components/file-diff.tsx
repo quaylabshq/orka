@@ -10,6 +10,8 @@ import {
 import { tokenizeMarkdown, type Token } from "./markdown-tokens.js";
 import { supportsPierreDiffs } from "./pierre-diffs-compat.js";
 
+// Import only after the capability check: Pierre itself contains regex syntax
+// unsupported by older WebViews, so a guard inside its module would be too late.
 const PierreDiff = lazy(() =>
   import("./pierre-diff.js").then((module) => ({ default: module.PierreDiff })),
 );

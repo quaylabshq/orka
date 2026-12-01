@@ -266,8 +266,22 @@ pub fn select(
     if query.is_some() && query_terms.is_empty() {
         return Ok(vec![]);
     }
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let held = db::get(db, &format!("held-memory-ids:{project_id}"))?;
+    let held: BTreeSet<&str> = held
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let mut ranked = Vec::new();
     for mut entry in catalog(db, project)? {
+        if entry.resource["resourceId"]
+            .as_str()
+            .is_some_and(|id| held.contains(id))
+        {
+            continue;
+        }
         if governance::protected(&entry.resource) {
             continue;
         }

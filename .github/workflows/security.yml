@@ -52,4 +52,6 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
       - run: cargo install cargo-audit --version 0.22.2 --locked
+      # age's P256/tagged-recipient path is unused, and curve25519-dalek's AVX-512
+      # backend needs nightly; see docs/dependency-security.md.
       - run: cargo audit --file apps/mac/src-tauri/Cargo.lock --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0620

@@ -37,7 +37,7 @@ import {
 import type { ItemMenuAction } from "./components/item-menu.js";
 import type { IconGlyph } from "./components/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
-import { ENV_ENABLED } from "./lib/features.js";
+import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "./components/product-command.js";
 import { listen } from "@tauri-apps/api/event";
@@ -665,10 +665,14 @@ function WorkspaceApp({
           r.kind === "session",
       )
     : undefined;
-  const selected =
-    catalogResources.find(
-      (r) => r.resourceId === resource && r.projectId === project && !r.deleted,
-    ) ?? sharedConflict;
+  // Item actions use the catalog identity. Conflict reads use the preserved
+  // versions, including a shared deletion with a still-pending candidate.
+  const selected = sharedConflict?.deleted
+    ? sharedConflict
+    : (catalogResources.find(
+        (r) =>
+          r.resourceId === resource && r.projectId === project && !r.deleted,
+      ) ?? sharedConflict);
   const view = useResourceView(
     resource,
     state.user ? (sharedConflict ?? selected) : undefined,
@@ -1097,6 +1101,7 @@ function WorkspaceApp({
         setProject(projectId);
         openManagement("requests", view, projectId);
       }}
+      onOpenHandoffs={() => openSettings("handoffs")}
       onRefresh={async () => {
         const next = await workspace.refreshSnapshot();
         localCatalog.refresh();
@@ -1135,7 +1140,12 @@ function WorkspaceApp({
             resources={catalogResources}
             pendingCounts={localCatalog.pendingCounts}
             reviewCount={
-              selectedProject?.governed && !inactiveProject
+              !inactiveProject &&
+              (selectedProject?.governed ||
+                state.reviewRequests?.some(
+                  (item) =>
+                    item.projectId === project && isMemoryConflict(item),
+                ))
                 ? attention.items.reduce(
                     (count, item) => count + item.requests.length,
                     0,
@@ -1363,7 +1373,7 @@ function WorkspaceApp({
             }
             status={
               <SyncMenu
-                key={syncDetailsRequest}
+                key={`${workspaceScope}:${syncDetailsRequest}`}
                 projectId={project}
                 triggerRef={syncStatusTrigger}
                 open={syncOpen}

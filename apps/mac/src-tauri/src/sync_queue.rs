@@ -183,6 +183,8 @@ impl SyncQueue {
         reason: &str,
         now: i64,
     ) -> Result<()> {
+        // Wait for the writer before reading the targets. A background commit
+        // can make a deferred read snapshot impossible to upgrade to a writer.
         let tx = rusqlite::Transaction::new_unchecked(db, TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         for project in Self::targets(&tx)? {
@@ -486,11 +488,15 @@ impl SyncQueue {
         let project = &job.project;
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // A cancel that lands after the job's last check still stops it, and it
+        // stays recorded until the row is settled in this same transaction.
         let result = if Self::cancelled(&tx, project)? {
             &Ok(Outcome::Cancelled)
         } else {
             result
         };
+        // The job is over, so its claim and any cancel for it must not reach a
+        // later request.
         Self::clear(&tx, project)?;
         match result {
             Ok(Outcome::Skipped) => sql(tx.execute(

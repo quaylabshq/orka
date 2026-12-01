@@ -140,6 +140,7 @@ pub fn initialize(args: &mut Vec<String>) -> Result<Option<LaunchGuard>> {
         [
             "--orka-agent",
             "--orka-plugin",
+            "--orka-open-session",
             "--orka-sync",
             "--orka-doctor",
             "--orka-hook",

@@ -1,3 +1,5 @@
+// Fluid Functionalism registry source, adapted only for Orka imports and CSS tokens.
+// https://www.fluidfunctionalism.com/docs/fluid-hover
 "use client";
 
 import {

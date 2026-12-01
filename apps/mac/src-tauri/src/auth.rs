@@ -461,6 +461,8 @@ pub async fn token_for_service(owner: &str, base: &str) -> Result<String> {
     if let Some(token) = fresh_token_for_service(owner, base)? {
         return Ok(token);
     }
+    // The desktop and daemon share one rotating refresh token. The loser of
+    // the lock must reread the session instead of rotating the old token again.
     let _refresh = tokio::task::spawn_blocking(|| -> Result<std::fs::File> {
         let file = std::fs::OpenOptions::new()
             .create(true)

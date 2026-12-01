@@ -110,6 +110,7 @@ export function fileSize(bytes: number) {
 
 const shareNotices = {
   published: { title: "Shared with team", kind: "success" },
+  held: { title: "Memory edit saved separately", kind: "info" },
   conflict: { title: "Someone changed it first", kind: "warning" },
   queued: { title: "Queued to share", kind: "queued" },
 } satisfies Record<string, ToastInput>;
@@ -118,7 +119,7 @@ type ShareReceipt = {
   requestId: string;
   reason?: string;
 } & (
-  | { status: keyof typeof shareNotices | "approval_required" }
+  | { status: keyof typeof shareNotices | "approval_required" | "rejected" }
   | {
       status: "review_closed";
       result: {
@@ -269,12 +270,15 @@ export function ShareDialog({
       await context.onRefresh().catch(() => {});
       if (
         result.status === "approval_required" ||
+        result.status === "rejected" ||
         result.status === "review_closed"
       ) {
         const review =
           result.status === "review_closed"
             ? result.result.request.status
-            : "pending";
+            : result.status === "rejected"
+              ? "rejected"
+              : "pending";
         if (open.current) setPhase({ step: "approval", review });
         else {
           const { title, kind } = shareReviewOutcomes[review];
@@ -297,8 +301,8 @@ export function ShareDialog({
         else notify(shareNotices[result.status]);
         return;
       }
-      if (result.status === "published") {
-        notify(shareNotices.published);
+      if (result.status === "published" || result.status === "held") {
+        notify(shareNotices[result.status]);
         onClose();
       } else if (result.status === "conflict")
         setPhase({ step: "conflict", requestId: result.requestId });

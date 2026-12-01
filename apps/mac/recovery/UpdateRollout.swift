@@ -1,5 +1,7 @@
 import Foundation
 
+// The account token is sent only to this fixed Orka Cloud endpoint. The signed
+// policy and archive downloads use separate requests without credentials.
 let rolloutEndpoint = URL(string: "https://api.tryorka.ai/v2/desktop-updates")!
 
 enum RolloutAudience: String, Codable {

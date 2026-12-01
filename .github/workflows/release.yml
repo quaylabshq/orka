@@ -126,6 +126,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: "-"
         run: |
+          # Release tags predating the installer builder use their original Tauri packaging.
           if [[ "$BUILD_SOURCE" != main && ! -e scripts/make-installer.sh ]]; then
             exec npm run mac -- --ci --target "$BUILD_TARGET"
           fi

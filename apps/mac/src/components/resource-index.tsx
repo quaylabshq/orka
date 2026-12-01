@@ -63,7 +63,7 @@ export interface ResourceIndexProps {
   noAccess?: boolean;
   loading?: boolean;
   discovering?: boolean;
-  discoveryResult?: { errors: string[] };
+  discoveryResult?: { errors: string[]; failed?: boolean };
   onRefreshLocal?: () => void;
   status?: React.ReactNode;
   accessRequest?: React.ReactElement<RequestAccessProps>;
@@ -106,10 +106,12 @@ export function ResourceIndex({
   const { notify } = useToasts();
   const discoveryErrors = discoveryResult?.errors ?? [];
   const discoveryFailed = !resources.length && discoveryErrors.length > 0;
+  // A completed refresh can still report items it couldn't read; repeating it
+  // won't fix them. Only a refresh that didn't complete is a failed refresh.
+  const refreshFailed = Boolean(discoveryResult?.failed);
   const [refreshRequest, setRefreshRequest] = useState<{
     result: typeof discoveryResult;
   } | null>(null);
-  const [refreshFailed, setRefreshFailed] = useState(false);
   const refreshing = discovering || refreshRequest !== null;
   const refreshLocal = () => {
     if (!onRefreshLocal || refreshing) return;
@@ -125,7 +127,6 @@ export function ResourceIndex({
     )
       return;
     setRefreshRequest(null);
-    setRefreshFailed(Boolean(discoveryResult?.errors.length));
     if (!discoveryResult?.errors.length)
       notify({
         kind: "success",
@@ -443,7 +444,11 @@ export function ResourceIndex({
                 <span className={refreshing ? "sync-activity-icon" : ""}>
                   <Icon icon={RefreshCwIcon} size="sm" />
                 </span>
-                {refreshing ? "Checking…" : "Try again"}
+                {refreshing
+                  ? "Checking…"
+                  : refreshFailed
+                    ? "Try again"
+                    : "Check again"}
               </Button>
             )}
           </div>

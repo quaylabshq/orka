@@ -148,6 +148,9 @@ export interface Snapshot {
     title?: string | null;
     kind?: Resource["kind"] | null;
     reviewable?: boolean;
+    waitingForOwner?: boolean;
+    sessionResolution?: { conflictId: string; revision: number } | null;
+    /** Native identified a temporary upload failure eligible for automatic retry. */
     transientFailure?: boolean;
   }[];
   errors: { source: string; error: string }[];
@@ -234,6 +237,7 @@ export interface SessionMessage {
   text: string;
 }
 export interface SessionPage {
+  sessionSnapshot?: SessionSnapshotDownload;
   messages: SessionMessage[];
   total: number;
   offset: number;

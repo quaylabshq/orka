@@ -17,6 +17,15 @@ const LEGACY_CHANGED: &str =
 pub(crate) const PI_SERVICE_UPGRADE: &str =
     "Update the Orka service to share Pi sessions. The selected snapshot is queued on this Mac.";
 
+pub(crate) const OWNER_DECISION_PENDING: &str =
+    "503: Memory consolidation pending: owner_decision_pending";
+
+fn awaiting_owner(receipt: &Value) -> bool {
+    receipt["status"] == "approval_required"
+        && receipt["requireApproval"] != true
+        && receipt["result"]["request"]["decisionKind"] == "memory_conflict"
+}
+
 pub(crate) fn context(db: &Connection, input: &Value) -> Result<Value> {
     let user = db::get(db, "user")?;
     let config = db::get(db, "config")?;
@@ -319,6 +328,22 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
         {
             return Err("Share request no longer matches the preview".into());
         }
+        if awaiting_owner(&prior) {
+            // A renewed preview may only resume the original authorized bytes.
+            tx.execute(
+                "INSERT OR IGNORE INTO outbox VALUES(?,?,?,?,?)",
+                params![
+                    id,
+                    project["id"].as_str(),
+                    QUEUE_PATH,
+                    change.to_string(),
+                    OWNER_DECISION_PENDING
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+            tx.commit().map_err(|error| error.to_string())?;
+            return Ok(prior);
+        }
         if !matches!(prior["status"].as_str(), Some("queued" | "superseded")) {
             return Ok(prior);
         }
@@ -402,7 +427,7 @@ fn authorization(db: &Connection, queued: &Value) -> Result<Option<(String, Valu
         return Ok(None);
     };
     let authorized = (receipt["legacyReview"].is_null() || require_approval)
-        && receipt["status"] == "queued"
+        && (receipt["status"] == "queued" || awaiting_owner(&receipt))
         && receipt["requestId"] == id
         && queued["value"]["id"] == id
         && receipt["accountId"] == db::get(db, "user")?
@@ -419,6 +444,25 @@ fn authorization(db: &Connection, queued: &Value) -> Result<Option<(String, Valu
                 receipt["legacyReview"].as_str(),
             );
     Ok(authorized.then(|| (origin.to_owned(), receipt)))
+}
+
+pub(crate) async fn replay_owner_decision(
+    db: &Connection,
+    owner: &str,
+    queued: &Value,
+    mode: crate::memory_upload_review::MemoryPush,
+) -> Result<Value> {
+    let (origin, _) = authorization(db, queued)?
+        .filter(|(_, receipt)| awaiting_owner(receipt))
+        .ok_or("Selected share authorization no longer matches this owner review")?;
+    sync::api_at(
+        owner,
+        &origin,
+        "POST",
+        mode.selected_path(),
+        Some(&queued["value"]),
+    )
+    .await
 }
 
 fn matching_review<'a>(
@@ -505,7 +549,7 @@ async fn recover_legacy_share(
     Ok(None)
 }
 
-async fn project_reviews(owner: &str, origin: &str, project: &Value) -> Result<Value> {
+pub(crate) async fn project_reviews(owner: &str, origin: &str, project: &Value) -> Result<Value> {
     sync::api_at(
         owner,
         origin,
@@ -630,12 +674,18 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
             owner,
             &origin,
             "POST",
-            "/v2/sharing/selected",
+            crate::memory_upload_review::MemoryPush::from_capabilities(&capabilities)
+                .selected_path(),
             Some(&queued["value"]),
         )
         .await?
     };
-    if result["status"] == "approval_required" {
+    if result["status"] == "approval_required"
+        && (receipt["requireApproval"] == true
+            || result["request"]["decisionKind"] != "memory_conflict")
+    {
+        // A replay returns the stored decision. Reviews also considers later policy
+        // and resource revisions, which can make a stored pending request stale.
         let requests = project_reviews(owner, &origin, &queued["project"]).await?;
         let request = matching_review(&requests, &queued["value"], owner)?
             .ok_or("Could not confirm the current review status")?;
@@ -645,7 +695,9 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
 }
 
 fn refused(error: &str) -> bool {
-    sync::terminal_error(error) && !sync::project_held_error(error)
+    error != crate::memory_upload_review::LOCAL_REVIEW
+        && sync::terminal_error(error)
+        && !sync::project_held_error(error)
 }
 
 fn supersede_refused(db: &Connection, receipt: &Value) -> Result<()> {
@@ -683,23 +735,38 @@ fn supersede_refused(db: &Connection, receipt: &Value) -> Result<()> {
     Ok(())
 }
 
-pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<()> {
+/// Persist the receipt with its outbox update. An owner decision keeps the
+/// original request retryable even after the sender closes the app.
+pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool> {
     let id = queued["id"].as_str().ok_or("Missing share request")?;
     let mut receipt = db::get(db, &format!("selected-share:{id}"))?;
-    match result["status"].as_str() {
-        Some("published" | "conflict") => {
+    let outcome = crate::context_sharing::memory_outcome(queued, &result["receipt"])?;
+    let status = result["status"]
+        .as_str()
+        .ok_or("Missing selected share status")?;
+    let status = match (status, outcome) {
+        ("published", Some(status)) => status,
+        ("rejected", Some("rejected")) => "rejected",
+        ("held", Some("held")) => "held",
+        ("rejected" | "held", _) | (_, Some(_)) => {
+            return Err("Invalid selected memory decision".into())
+        }
+        (status, None) => status,
+    };
+    match status {
+        "published" | "conflict" | "rejected" | "held" => {
             let actual = &result["receipt"]["event"]["resource"];
             let selected = &queued["value"]["resource"];
             if actual["resourceId"] != selected["resourceId"]
                 || actual["projectId"] != queued["project"]
                 || actual["kind"] != selected["kind"]
-                || (result["status"] == "published"
+                || (status == "published"
                     && selected["kind"] == "session"
                     && actual["files"] != selected["files"])
             {
                 return Err("Share receipt differs from the selected resource".into());
             }
-            if result["status"] == "conflict"
+            if status == "conflict"
                 && !result["receipt"]["event"]["conflicts"]
                     .as_array()
                     .is_some_and(|items| {
@@ -711,8 +778,8 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<()> {
             {
                 return Err("Conflict receipt did not retain the selected snapshot".into());
             }
-            sync::apply_event(db, &result["receipt"]["event"])?;
-            if result["status"] == "published"
+            crate::memory_upload_review::apply_memory_event(db, &result["receipt"], outcome)?;
+            if status == "published"
                 && actual["source"] != "pi"
                 && actual["resourceId"] == receipt["localResourceId"]
                 && actual["files"] == selected["files"]
@@ -753,22 +820,40 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<()> {
                 }
             }
         }
-        Some("approval_required" | "review_closed") => {
+        "approval_required" | "review_closed" => {
             if result["request"]["id"] != queued["id"]
                 || result["request"]["resourceId"] != queued["value"]["resource"]["resourceId"]
                 || result["request"]["projectId"] != queued["project"]
+                || (result["request"]["decisionKind"] == "memory_conflict"
+                    && (queued["value"]["resource"]["kind"] != "memory"
+                        || (status == "approval_required"
+                            && result["request"]["status"] != "pending")))
             {
                 return Err("Approval request differs from the selected resource".into());
             }
         }
         _ => return Err("Invalid selected share receipt".into()),
     }
-    if result["status"] != "review_closed" || result["request"]["status"] == "approved" {
+    if !matches!(status, "held" | "rejected")
+        && (status != "review_closed" || result["request"]["status"] == "approved")
+    {
         supersede_refused(db, &receipt)?;
     }
-    receipt["status"] = result["status"].clone();
+    receipt["status"] = json!(status);
     receipt["result"] = result.clone();
-    db::set(db, &format!("selected-share:{id}"), &receipt)
+    receipt["result"]["status"] = json!(status);
+    db::set(db, &format!("selected-share:{id}"), &receipt)?;
+    let waiting = awaiting_owner(&receipt);
+    if waiting {
+        db.execute(
+            "UPDATE outbox SET error=? WHERE id=?",
+            params![OWNER_DECISION_PENDING, id],
+        )
+    } else {
+        db.execute("DELETE FROM outbox WHERE id=?", [id])
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(waiting)
 }
 
 pub async fn command(action: &str, input: &Value) -> Result<Value> {
@@ -799,7 +884,7 @@ async fn command_bound(
         "preview_share" => preview(&db, &project, input),
         "share_selected" => {
             let receipt = queue(&db, &project, input)?;
-            if receipt["status"] == "approval_required"
+            if (receipt["status"] == "approval_required" && !awaiting_owner(&receipt))
                 || (receipt["status"] == "review_closed"
                     && receipt["result"]["request"]["status"] == "stale")
             {
@@ -816,15 +901,18 @@ async fn command_bound(
             let id = receipt["requestId"]
                 .as_str()
                 .ok_or("Missing share request")?;
-            let queued = db::rows(&db,"SELECT json_object('id',id,'project',project,'path',path,'value',json(value)) FROM outbox WHERE id=?",&[&id])?.into_iter().next().ok_or("Queued share unavailable")?;
+            let queued = db::rows(&db,"SELECT json_object('id',id,'project',project,'path',path,'value',json(value),'error',error) FROM outbox WHERE id=?",&[&id])?.into_iter().next().ok_or("Queued share unavailable")?;
             let owner = input["accountId"].as_str().ok_or("Sign in required")?;
+            if crate::memory_upload_review::held(&queued) {
+                return Ok(
+                    json!({"requestId":id,"status":"queued","error":queued["error"],"automaticSharingChanged":false}),
+                );
+            }
             let attempt = send(&db, owner, &queued).await;
             match attempt {
                 Ok(result) => {
                     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
                     complete(&tx, &queued, &result)?;
-                    tx.execute("DELETE FROM outbox WHERE id=?", [id])
-                        .map_err(|e| e.to_string())?;
                     tx.commit().map_err(|e| e.to_string())?;
                     Ok(public_receipt(&db::get(
                         &db,
@@ -832,6 +920,15 @@ async fn command_bound(
                     )?))
                 }
                 Err(error) => {
+                    let error = if error == crate::memory_upload_review::CONTEXT_LIMIT
+                        && crate::memory_upload_review::learned(
+                            QUEUE_PATH,
+                            &queued["value"]["resource"],
+                        ) {
+                        crate::memory_upload_review::LOCAL_REVIEW.to_owned()
+                    } else {
+                        error
+                    };
                     sync::record_upload_failure(&db, &queued, &error)?;
                     Ok(queued_receipt(id, &error))
                 }

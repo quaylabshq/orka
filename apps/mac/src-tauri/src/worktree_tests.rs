@@ -1,7 +1,7 @@
 use super::*;
 use crate::{worktree_integration, worktrees::Resolver};
 
-fn git(root: &Path, args: &[&str]) -> String {
+pub(super) fn git(root: &Path, args: &[&str]) -> String {
     let result = std::process::Command::new("/usr/bin/git")
         .current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -23,7 +23,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(result.stdout).unwrap()
 }
 
-fn init(root: &Path) {
+pub(super) fn init(root: &Path) {
     git(root, &["init", "-q"]);
     for name in ["app", "docs"] {
         fs::create_dir(root.join(name)).unwrap();
@@ -33,7 +33,7 @@ fn init(root: &Path) {
     git(root, &["commit", "-qm", "fixture"]);
 }
 
-fn worktree(root: &Path, path: &Path) {
+pub(super) fn worktree(root: &Path, path: &Path) {
     git(root, &["worktree", "add", "-qd", path.to_str().unwrap()]);
 }
 

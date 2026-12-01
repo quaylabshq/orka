@@ -60,6 +60,8 @@ export function useSessionTitles(
                   resource.files.length
                     ? resource.files.map((file) => file.hash)
                     : resource.revision,
+                  // A Codex rename retitles an unpublished session without changing files.
+                  resource.title,
                 ]),
               }))
           : [],

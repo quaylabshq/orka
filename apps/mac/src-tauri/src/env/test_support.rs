@@ -203,6 +203,28 @@ pub fn run() {
                     super::field(&input, "operation")?.into(),
                     input["input"].clone(),
                 )),
+                "handoff-candidates" => crate::handoffs::candidates_command(
+                    super::field(&input, "sessionId")?,
+                    serde_json::from_value::<Option<crate::commands::SessionSnapshotSelection>>(
+                        input["sessionSnapshot"].clone(),
+                    )
+                    .map_err(|e| e.to_string())?
+                    .as_ref(),
+                    input["accountId"].as_str().map(str::to_owned),
+                    input["serviceOrigin"].as_str().map(str::to_owned),
+                ),
+                "create-handoff" => {
+                    runtime.block_on(crate::handoffs::create(input["input"].clone()))
+                }
+                "list-handoffs" => runtime.block_on(crate::handoffs::list_with(
+                    input["accountId"].as_str().map(str::to_owned),
+                    input["serviceOrigin"].as_str().map(str::to_owned),
+                )),
+                "revoke-handoff" => runtime.block_on(crate::handoffs::revoke_with(
+                    super::field(&input, "id")?.into(),
+                    input["accountId"].as_str().map(str::to_owned),
+                    input["serviceOrigin"].as_str().map(str::to_owned),
+                )),
                 "snapshot" => crate::commands::snapshot(),
                 "connect-sources" => runtime
                     .block_on(crate::sources::connect_project_sources(

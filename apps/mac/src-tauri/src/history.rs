@@ -583,6 +583,31 @@ fn segments(home: &Path, id: &str) -> Result<Vec<Segment>> {
     Ok(candidates)
 }
 
+// Codex compresses a rollout in place after recording its path, so the index can
+// name a `.jsonl` file that now exists only as its `.jsonl.zst` sibling. Accept
+// that sibling only when the recorded file is gone; the caller still verifies it.
+fn indexed_rollout_file(indexed: &Path) -> Option<PathBuf> {
+    match fs::symlink_metadata(indexed) {
+        Ok(metadata) => metadata.is_file().then(|| indexed.to_path_buf()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let name = indexed.file_name()?.to_str()?;
+            if !name.ends_with(".jsonl") {
+                return None;
+            }
+            let compressed = indexed.with_file_name(format!("{name}.zst"));
+            fs::symlink_metadata(&compressed)
+                .ok()?
+                .is_file()
+                .then_some(compressed)
+        }
+        Err(_) => None,
+    }
+}
+
+// Codex can replace a rollout when entering multi-agent v2, keeping the thread
+// ID but restarting ordinals. Its state index identifies the current generation.
+// This optional lookup never starts an app server, repairs its index, or creates
+// a database. Unavailable or unfamiliar state leaves ambiguity checks in charge.
 fn indexed_v2_segment<'a>(home: &Path, id: &str, candidates: &'a [Segment]) -> Option<&'a Segment> {
     let mut databases = fs::read_dir(home)
         .ok()?
@@ -625,11 +650,10 @@ fn indexed_v2_segment<'a>(home: &Path, id: &str, candidates: &'a [Segment]) -> O
         || indexed
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
-        || !fs::symlink_metadata(indexed).ok()?.is_file()
     {
         return None;
     }
-    let indexed = indexed.canonicalize().ok()?;
+    let indexed = indexed_rollout_file(indexed)?.canonicalize().ok()?;
     let selected = candidates
         .iter()
         .find(|candidate| candidate.path.canonicalize().ok().as_ref() == Some(&indexed))?;

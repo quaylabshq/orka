@@ -13,7 +13,7 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const CACHE_VERSION: &str = concat!("v3-", env!("CARGO_PKG_VERSION"));
+const CACHE_VERSION: &str = concat!("v4-", env!("CARGO_PKG_VERSION"));
 
 pub(crate) fn is_rebuildable_key(key: &str) -> bool {
     let mut parts = key.splitn(4, ':');

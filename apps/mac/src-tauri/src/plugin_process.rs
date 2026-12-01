@@ -1,3 +1,4 @@
+//! Kernel identity binds each helper to its parent. macOS verifies supported assistant signatures.
 use crate::db::Result;
 use serde::{Deserialize, Serialize};
 use std::{os::fd::AsRawFd, os::unix::net::UnixStream};
@@ -108,6 +109,7 @@ impl AssistantApp {
 
     #[cfg(target_os = "macos")]
     fn verify(process: &ProcessIdentity) -> Option<Self> {
+        // Check running code from the kernel, not a path or a client-supplied name.
         let code = running_code(process.pid)?;
         let app = [
             (Self::Codex, r#"(identifier "codex" or identifier "com.openai.codex")"#, "2DC432GLL2"),
@@ -142,6 +144,7 @@ fn own_code_requirement() -> Option<SecRequirement> {
 
     #[link(name = "Security", kind = "framework")]
     extern "C" {
+        // Security also accepts a dynamic SecCodeRef here to obtain its requirement.
         fn SecCodeCopyDesignatedRequirement(
             code: <SecCode as TCFType>::Ref,
             flags: u32,
@@ -158,6 +161,8 @@ fn own_code_requirement() -> Option<SecRequirement> {
         return None;
     }
     let requirement = unsafe { SecRequirement::wrap_under_create_rule(requirement) };
+    // The designated requirement works across slices of a signed universal app.
+    // Verify it against the running broker before trusting a helper that matches it.
     own_code.check_validity(Flags::empty(), &requirement).ok()?;
     Some(requirement)
 }
@@ -173,6 +178,8 @@ impl Peer {
         #[cfg(target_os = "macos")]
         {
             if self.helper != self.assistant {
+                // Assistants can launch arbitrary MCP servers. Remember access only
+                // for Orka's own running connector binary, even under a trusted host.
                 running_code(self.helper.pid)?
                     .check_validity(Flags::empty(), &own_code_requirement()?)
                     .ok()?;
@@ -227,6 +234,7 @@ impl Peer {
             credentials.pid as u32
         };
         let (helper, parent) = ProcessIdentity::read(pid)?;
+        // An orphan has no assistant authority to share. It remains its own connection.
         let assistant = ProcessIdentity::read(parent)
             .map(|(identity, _)| identity)
             .unwrap_or_else(|_| helper.clone());

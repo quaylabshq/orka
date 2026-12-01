@@ -5,6 +5,20 @@ static CONTEXT_BLOCKS: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"(?s)<(?:environment_context|INSTRUCTIONS|user_instructions|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|in-app-browser-context|external_codex_apps_open_page)(?:\s[^>]*)?>.*?</(?:environment_context|INSTRUCTIONS|user_instructions|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout|local-command-stderr|in-app-browser-context|external_codex_apps_open_page)>").unwrap()
 });
 
+/// Markdown inline text, read left to right so an escape protects what follows it:
+/// backslash escapes of ASCII punctuation, links (which keep their visible text, so
+/// a Codex skill mention's file path does not use up the title), and character
+/// references, which the Codex composer uses for trailing spaces (`&#x20;`) and for
+/// characters beside emphasis delimiters.
+static INLINE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"\\([!-/:-@\[-`{-~])",
+        r"|!?\[((?:\\.|[^\]\\\n])*)\]\((?:[^()\n]|\([^()\n]*\))*\)",
+        r"|&(?:#[xX]([0-9a-fA-F]{1,6})|#([0-9]{1,7})|(amp|lt|gt|quot|apos|nbsp));",
+    ))
+    .unwrap()
+});
+
 fn clean_request(text: &str) -> Option<String> {
     let text = text
         .split_once("## My request:")
@@ -23,21 +37,65 @@ fn clean_request(text: &str) -> Option<String> {
         || clean.starts_with("<external_codex_apps")
         || clean.starts_with("This session is being continued from a previous conversation")
         || clean.starts_with("You are continuing a task from a previous context window")
+        // Codex opens a side conversation with this notice before the user's first message.
+        || clean.starts_with("Side conversation boundary.")
     {
         return None;
     }
     Some(clean.to_owned())
 }
 
-pub fn request_text(text: &str) -> Option<String> {
-    let clean = clean_request(text)?;
-    let first_line = clean.lines().find(|line| !line.trim().is_empty())?.trim();
-    let title = first_line
-        .trim_start_matches('#')
+fn inline_text(text: &str) -> String {
+    INLINE
+        .replace_all(text, |inline: &regex::Captures| {
+            if let Some(escaped) = inline.get(1) {
+                return escaped.as_str().to_owned();
+            }
+            if let Some(link) = inline.get(2) {
+                return inline_text(link.as_str());
+            }
+            let decoded = if let Some(hex) = inline.get(3) {
+                u32::from_str_radix(hex.as_str(), 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            } else if let Some(decimal) = inline.get(4) {
+                decimal.as_str().parse().ok().and_then(char::from_u32)
+            } else {
+                Some(match &inline[5] {
+                    "amp" => '&',
+                    "lt" => '<',
+                    "gt" => '>',
+                    "quot" => '"',
+                    "apos" => '\'',
+                    _ => ' ',
+                })
+            };
+            match decoded {
+                Some(character) if character.is_control() => " ".to_owned(),
+                Some(character) => character.to_string(),
+                None => inline[0].to_owned(),
+            }
+        })
+        .into_owned()
+}
+
+/// One Markdown source line as the plain text a reader sees.
+fn plain_line(line: &str) -> String {
+    let line = line.trim().trim_start_matches('#').trim_start();
+    let line = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|bullet| line.strip_prefix(bullet))
+        .unwrap_or(line);
+    inline_text(&line.replace("**", ""))
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ");
-    if title.is_empty() || title.starts_with('<') || title.starts_with("```") {
+        .join(" ")
+}
+
+/// A single display line, clipped at a word boundary.
+pub fn title_line(text: &str) -> Option<String> {
+    let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
         return None;
     }
     if title.chars().count() <= 120 {
@@ -52,7 +110,86 @@ pub fn request_text(text: &str) -> Option<String> {
     ))
 }
 
+pub fn request_text(text: &str) -> Option<String> {
+    title_line(&request_line(text)?)
+}
+
+/// The first request as plain text, before clipping. A skill mention keeps the
+/// request after it on its own line, so line-based redaction still applies.
+pub fn request_line(text: &str) -> Option<String> {
+    let clean = clean_request(text)?;
+    let mut lines = clean
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take_while(|line| {
+            !line.trim_start_matches('#').trim_start().starts_with('<') && !line.starts_with("```")
+        })
+        .map(plain_line);
+    let mut title = lines.next()?;
+    // A leading skill mention names the workflow; the request follows it.
+    while title.split_whitespace().all(|word| word.starts_with('$')) {
+        let Some(next) = lines.next() else { break };
+        title = format!("{title}\n{next}");
+    }
+    Some(title)
+}
+
+/// The name the native tool shows for this session: a Claude rename or generated
+/// title recorded in the transcript, otherwise the Codex thread name.
+pub fn native_name(records: &[Value]) -> Option<String> {
+    let (mut renamed, mut generated) = (None, None);
+    for record in records {
+        match record["type"].as_str() {
+            Some("custom-title") => renamed = record["customTitle"].as_str(),
+            Some("ai-title") => generated = record["aiTitle"].as_str(),
+            _ => (),
+        }
+    }
+    let named = |name: Option<&str>| {
+        name.map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+    };
+    named(renamed).or_else(|| named(generated)).or_else(|| {
+        records
+            .first()
+            .filter(|record| record["type"] == "session_meta")
+            .and_then(|record| record["payload"]["id"].as_str())
+            .and_then(crate::native::codex_thread_name)
+    })
+}
+
+/// Orka's title for a session without a readable request.
+pub const UNTITLED: &str = "Imported session";
+
+pub fn name_title(name: &str) -> Option<String> {
+    title_line(&name_line(name)?)
+}
+
+/// Native names are plain text, but an imported Codex thread carries the title Orka
+/// wrote when importing it, which can predate this cleanup: setup text, escaped
+/// Markdown, a lone skill mention or the untitled placeholder, with " (copy)" on a
+/// forked import. Returns the name as one line, before clipping.
+pub fn name_line(name: &str) -> Option<String> {
+    let name = clean_request(name)?;
+    let line = name.lines().map(str::trim).find(|line| !line.is_empty())?;
+    if line.starts_with('<') {
+        return None;
+    }
+    let line = inline_text(line)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let named = line.trim_end_matches(" (copy)") != UNTITLED
+        && !line.split_whitespace().all(|word| word.starts_with('$'));
+    named.then_some(line)
+}
+
 pub fn title(records: &[Value]) -> Option<String> {
+    if let Some(name) = native_name(records).and_then(|name| name_title(&name)) {
+        return Some(name);
+    }
     if records
         .first()
         .is_some_and(|record| record["type"] == "session")
@@ -84,27 +221,35 @@ pub fn conversation_messages(records: &[Value]) -> Vec<Message> {
 pub(crate) fn readable_turns(messages: Vec<crate::session_translation::Message>) -> Vec<Message> {
     let mut out = Vec::new();
     for message in messages {
-        let role = message.role;
-        if !matches!(role, "user" | "assistant") || message.hidden {
-            continue;
-        }
-        let text = message.text;
-        let text = if role == "user" {
-            clean_request(&text)
-        } else {
-            Some(text)
-        };
-        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+        if let Some((role, text)) = readable(message) {
             out.push(Message {
                 index: out.len(),
-                role: if role == "user" { "user" } else { "assistant" },
-                text: text.trim().to_owned(),
+                role,
+                text,
             });
         }
     }
     out
 }
 
+/// One readable user or assistant turn, with setup context removed.
+pub(crate) fn readable(
+    message: crate::session_translation::Message,
+) -> Option<(&'static str, String)> {
+    let role = message.role;
+    if !matches!(role, "user" | "assistant") || message.hidden {
+        return None;
+    }
+    let text = if role == "user" {
+        clean_request(&message.text)
+    } else {
+        Some(message.text)
+    };
+    text.filter(|text| !text.trim().is_empty())
+        .map(|text| (role, text.trim().to_owned()))
+}
+
+/// A readable conversation view; the original transcript remains available separately.
 pub fn conversation(records: &[Value]) -> String {
     let messages = conversation_messages(records);
     if messages.is_empty() {
@@ -203,5 +348,83 @@ mod tests {
         );
         assert!(request_text(&"word ".repeat(60)).unwrap().chars().count() <= 121);
         assert_eq!(title(&[json!({"type": "session_meta"})]), None);
+    }
+    #[test]
+    fn codex_composer_markdown_reads_as_plain_text() {
+        assert_eq!(
+            request_text(
+                "create a local copy of the projects here:&#x20;\n\n- **Repository rules**"
+            ),
+            Some("create a local copy of the projects here:".into())
+        );
+        assert_eq!(
+            request_text("[$orka-pr-review-test](/Users/me/.codex/skills/orka-pr-review-test/SKILL.md)&#x20;\n\n- orka-api \\#54 server tests for held uploads"),
+            Some("$orka-pr-review-test orka-api #54 server tests for held uploads".into())
+        );
+        assert_eq!(
+            request_text("**Goal:&#x20;**&#x4C;et sessions sync&#xA0;live &amp; fast"),
+            Some("Goal: Let sessions sync live & fast".into())
+        );
+        assert_eq!(
+            request_text(r"install it in \~/Documents and keep C:\Users\me and &#xD800;"),
+            Some(r"install it in ~/Documents and keep C:\Users\me and &#xD800;".into())
+        );
+        let skill = format!(
+            "[$review]({}/SKILL.md) check the held uploads",
+            "/deep".repeat(40)
+        );
+        assert_eq!(
+            request_text(&skill),
+            Some("$review check the held uploads".into())
+        );
+        // An escape protects the character after it from link and reference reading.
+        assert_eq!(
+            request_text(r"keep \[x\](y) and \&lt;div&gt; literal"),
+            Some("keep [x](y) and &lt;div> literal".into())
+        );
+        assert_eq!(
+            request_text("read [the spec](https://example.com/a_(b)) first"),
+            Some("read the spec first".into())
+        );
+    }
+    #[test]
+    fn titles_skip_side_conversation_notice_and_prefer_native_names() {
+        let mut records = vec![
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Side conversation boundary.\n\nEverything before this boundary is inherited history."}]}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"did you find the review skill?"}]}}),
+        ];
+        assert_eq!(
+            title(&records).as_deref(),
+            Some("did you find the review skill?")
+        );
+        records = vec![
+            json!({"type":"user","message":{"role":"user","content":"<command-message>investigate</command-message>\n<command-name>/investigate</command-name>\n<command-args>check titles</command-args>"}}),
+            json!({"type":"user","isMeta":true,"message":{"role":"user","content":"Skill instructions"}}),
+            json!({"type":"ai-title","aiTitle":"Broken session titles"}),
+        ];
+        assert_eq!(title(&records).as_deref(), Some("Broken session titles"));
+        records.push(json!({"type":"custom-title","customTitle":"First rename"}));
+        records.push(json!({"type":"ai-title","aiTitle":"Later generated title"}));
+        records.push(json!({"type":"custom-title","customTitle":"Session title fix"}));
+        assert_eq!(title(&records).as_deref(), Some("Session title fix"));
+    }
+    #[test]
+    fn native_names_stay_plain_and_imported_names_are_cleaned() {
+        for name in ["#246 titles", "Fix the `**` parser", "Release notes (copy)"] {
+            assert_eq!(name_title(name).as_deref(), Some(name));
+        }
+        assert_eq!(
+            name_title("So how are we gonna fix it&#x20;").as_deref(),
+            Some("So how are we gonna fix it")
+        );
+        assert_eq!(
+            name_title("# AGENTS.md instructions\n\n<INSTRUCTIONS>Team</INSTRUCTIONS>"),
+            None
+        );
+        assert_eq!(name_title("Imported session (copy)"), None);
+        assert_eq!(
+            name_title("[$review](/Users/test/.codex/skills/review/SKILL.md)&#x20;"),
+            None
+        );
     }
 }

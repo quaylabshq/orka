@@ -1,6 +1,7 @@
 import type { Project, Snapshot, SyncQueueEntry } from "../types.js";
 import { projectLabel } from "./project-navigation.js";
 import { homeRelativePath } from "./project-sources.js";
+import { recoveryEpisodes, type RecoveryEpisode } from "./session-recovery.js";
 import {
   isSkillConflictMessage,
   scanTarget,
@@ -421,6 +422,16 @@ export interface NeedsYouRow {
   action: SyncPanelAction | null;
 }
 
+export interface SessionRecoveryRow {
+  key: string;
+  kind: "sessionRecovery";
+  projectId: string;
+  episode: RecoveryEpisode;
+}
+
+const rowPriority = (kind: RowKind | "sessionRecovery") =>
+  kindOrder.indexOf(kind === "sessionRecovery" ? "conflict" : kind);
+
 function row<K extends RowKind>(
   key: string,
   kind: K,
@@ -441,7 +452,7 @@ function row<K extends RowKind>(
 export interface NeedsYouGroup {
   projectId: string | null;
   label: string | null;
-  rows: NeedsYouRow[];
+  rows: (NeedsYouRow | SessionRecoveryRow)[];
 }
 
 export interface UpNextRow {
@@ -508,7 +519,8 @@ function itemRow(
   )
     return row(key, "skillCopies", subject);
   const held = item.uploads.find(
-    (upload) => upload.kind === "plan" && upload.reviewable,
+    (upload) =>
+      (upload.kind === "plan" || upload.kind === "memory") && upload.reviewable,
   );
   if (held)
     return row(
@@ -811,9 +823,91 @@ function resolveChip(now: NowState, needsYou: number): ChipState {
   };
 }
 
+function projectRecovery(
+  state: Pick<Snapshot, "user" | "resources" | "outbox">,
+  projectId: string,
+  items: AttentionItem[],
+) {
+  if (!items.some((item) => item.kind === "session" && item.conflicts.length))
+    return { items, episodes: [] };
+
+  const queued = new Map(
+    state.outbox.flatMap((upload) =>
+      !upload.error && upload.resourceId && upload.sessionResolution
+        ? [[upload.resourceId, upload.sessionResolution] as const]
+        : [],
+    ),
+  );
+  let remaining = items;
+  if (queued.size) {
+    const deleted = new Map(
+      state.resources
+        .filter((r) => r.kind === "session" && r.deleted)
+        .map((r) => [r.resourceId, r.revision]),
+    );
+    remaining = items.filter((item) => {
+      const id = item.resourceId;
+      const pending = id && queued.get(id);
+      // A queued choice covers only the exact deleted revision and its own
+      // conflict diagnostics. New requests, edits and errors stay actionable.
+      return !(
+        id &&
+        pending &&
+        deleted.get(id) === pending.revision &&
+        item.conflicts.length === 1 &&
+        item.conflicts[0].id === pending.conflictId &&
+        item.conflicts[0].revision === pending.revision &&
+        !item.binding &&
+        !item.draft &&
+        !item.requests.length &&
+        !item.uploads.length &&
+        item.errors.every(
+          ({ source, error }) =>
+            source === id &&
+            (error ===
+              "Session conflict: choose Keep, Override, or Create copy" ||
+              error === "Local changes are queued; incoming version staged"),
+        )
+      );
+    });
+  }
+  const episodes =
+    remaining.filter((item) => item.kind === "session" && item.conflicts.length)
+      .length >= 2
+      ? recoveryEpisodes(state, remaining, projectId)
+      : [];
+  if (!episodes.length) return { items: remaining, episodes };
+  const grouped = new Set(
+    episodes.flatMap(({ sessions }) => sessions.map(({ id }) => id)),
+  );
+  return {
+    items: remaining.filter(
+      (item) => !item.resourceId || !grouped.has(item.resourceId),
+    ),
+    episodes,
+  };
+}
+
+/** Keep catalog and recovery indexing outside the frequent progress updates. */
+export function indexSyncPanelAttention(
+  state: Parameters<typeof workspaceAttention>[0] & Pick<Snapshot, "user">,
+) {
+  return workspaceAttention(state).map(
+    ({ project, items, resources, outbox, waitingRequests }) => ({
+      project,
+      waitingRequests,
+      ...projectRecovery(
+        { user: state.user, resources, outbox },
+        project.id,
+        items,
+      ),
+    }),
+  );
+}
+
 export function resolveSyncPanel(
   input: SyncPanelInput,
-  indexedAttention?: ReturnType<typeof workspaceAttention>,
+  indexedAttention?: ReturnType<typeof indexSyncPanelAttention>,
 ): SyncPanel {
   const { state, queue, now } = input;
   const projects = new Map(state.projects.map((p) => [p.id, p]));
@@ -826,7 +920,7 @@ export function resolveSyncPanel(
   const hideQueue = signedOut || nowState.kind === "syncOff";
   const attention = signedOut
     ? []
-    : (indexedAttention ?? workspaceAttention(state));
+    : (indexedAttention ?? indexSyncPanelAttention(state));
   const retrying = new Set(
     queue
       .filter(
@@ -835,16 +929,22 @@ export function resolveSyncPanel(
       )
       .map((entry) => entry.projectId),
   );
-  const projectGroups = attention.flatMap(({ project, items }) => {
+  const projectGroups = attention.flatMap(({ project, items, episodes }) => {
     const folders = folderRows(project);
     const rows = [
       ...folders,
+      ...episodes.map((episode): SessionRecoveryRow => ({
+        kind: "sessionRecovery",
+        key: `${project.id}:session-recovery:${episode.sessions[0].id}`,
+        projectId: project.id,
+        episode,
+      })),
       ...items.flatMap(
         (item) =>
           itemRow(project, item, input, retrying.has(project.id), folders) ??
           [],
       ),
-    ].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
+    ].sort((a, b) => rowPriority(a.kind) - rowPriority(b.kind));
     return rows.length
       ? [{ projectId: project.id, label: projectLabel(project), rows }]
       : [];

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,6 +18,26 @@ import { createApi } from "./bridge/main.js";
 import { Blobs, bytesHash } from "./fixtures/blobs.js";
 import { acceptingMemoryResolver } from "./fixtures/memory-fixtures.js";
 import { identity, version } from "./fixtures/env-fixtures.js";
+
+await test("governed pulls reuse permission reads in the locked transaction", () => {
+  execFileSync(
+    "go",
+    [
+      "test",
+      "-count=1",
+      "-run",
+      "^TestPullPermissionReads$",
+      "./internal/server",
+    ],
+    {
+      env: {
+        ...process.env,
+        ORKA_PULL_TEST_DATABASE_URL: process.env.DATABASE_URL,
+      },
+      stdio: "inherit",
+    },
+  );
+});
 
 // Review workflows remain supported when an owner selects restrictive rules.
 const reviewRule = {

@@ -11,10 +11,18 @@ use uuid::Uuid;
 const CHANGED: &str = "The shared plan or queued upload changed. Review the latest versions again.";
 
 pub(crate) fn reviewable(path: &str, error: Option<&str>, resource: &Value) -> bool {
-    path == "/v2/sync/push"
-        && error.is_some_and(|error| error.starts_with("409:"))
-        && resource["kind"] == "plan"
-        && resource["deleted"] != true
+    (crate::memory_upload_review::learned(path, resource)
+        && matches!(
+            error,
+            Some(
+                crate::memory_upload_review::CONTEXT_LIMIT
+                    | crate::memory_upload_review::LOCAL_REVIEW
+            )
+        ))
+        || path == "/v2/sync/push"
+            && error.is_some_and(|error| error.starts_with("409:"))
+            && resource["kind"] == "plan"
+            && resource["deleted"] != true
 }
 
 fn active_context(db: &Connection, input: &Value) -> Result<Value> {
@@ -25,8 +33,8 @@ fn active_context(db: &Connection, input: &Value) -> Result<Value> {
 fn queued(db: &Connection, input: &Value) -> Result<Value> {
     let id = input["uploadId"].as_str().ok_or("Choose a queued upload")?;
     Uuid::parse_str(id).map_err(|_| "Invalid queued upload")?;
-    Uuid::parse_str(input["resourceId"].as_str().ok_or("Choose a plan")?)
-        .map_err(|_| "Invalid plan")?;
+    Uuid::parse_str(input["resourceId"].as_str().ok_or("Choose an upload")?)
+        .map_err(|_| "Invalid resource")?;
     let row = db::rows(
         db,
         "SELECT json_object('id',id,'project',project,'path',path,'raw',value,'value',json(value),'error',error) FROM outbox WHERE id=?",
@@ -45,9 +53,7 @@ fn queued(db: &Connection, input: &Value) -> Result<Value> {
             &row["value"]["resource"],
         )
     {
-        return Err(
-            "Only a rejected plan upload can be reviewed here. Local work was kept.".into(),
-        );
+        return Err("This upload is unavailable for review. Local work was kept.".into());
     }
     Ok(row)
 }
@@ -290,6 +296,9 @@ pub(crate) fn retry_with_current(db: &Connection, input: &Value, current: &Value
 pub(crate) async fn preview(db: &Connection, input: &Value) -> Result<Value> {
     let project = active_context(db, input)?;
     let row = queued(db, input)?;
+    if row["value"]["resource"]["kind"] == "memory" {
+        return memory_preview(db, input, &row);
+    }
     source_identity(&project, &row["value"]["resource"])?;
     let latest = current(input).await?;
     validate_current(&project, input, &row, &latest)?;
@@ -303,9 +312,114 @@ pub(crate) async fn preview(db: &Connection, input: &Value) -> Result<Value> {
 
 pub(crate) async fn retry(db: &Connection, input: &Value) -> Result<Value> {
     let preview = saved_preview(db, input)?;
+    if preview["kind"] == "memory" {
+        if preview["result"].is_object() {
+            return finish_memory_review(db, input, false);
+        }
+        if crate::memory_upload_review::supported(
+            input["accountId"].as_str().ok_or("Sign in required")?,
+            input["serviceOrigin"].as_str().ok_or("Choose a service")?,
+        )
+        .await?
+            == crate::memory_upload_review::MemoryPush::Legacy
+        {
+            return Err("Update the Orka service to support owner review, or keep the snapshot as a private draft.".into());
+        }
+        return finish_memory_review(db, input, false);
+    }
     if preview["result"].is_object() {
         return Ok(preview["result"].clone());
     }
     let latest = current(input).await?;
     retry_with_current(db, input, &latest)
+}
+
+/// A deterministic size refusal did not commit a server write. Show the actual frozen bytes,
+/// even when there is no accepted copy on this Mac or the service is offline.
+fn memory_preview(db: &Connection, input: &Value, row: &Value) -> Result<Value> {
+    let resource = &row["value"]["resource"];
+    let (files, manifest) = governance::preview_files(&resource["files"])?;
+    let token = Uuid::new_v4().to_string();
+    let expires = chrono::Utc::now().timestamp() + 600;
+    let mut preview = input.clone();
+    preview["kind"] = json!("memory");
+    // Keeping a private copy is also possible while the source is disconnected.
+    preview["source"] =
+        source_identity(&active_context(db, input)?, resource).unwrap_or(Value::Null);
+    preview["queue"] = row.clone();
+    preview["expires"] = json!(expires);
+    db::set(db, &format!("upload-preview:{token}"), &preview)?;
+    Ok(
+        json!({"kind":"memory","previewToken":token,"title":resource["title"],"files":files,"afterManifest":manifest,
+        "note":"This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review."}),
+    )
+}
+
+/// Both actions consume the same frozen preview. A retry retains the original request ID,
+/// base, route and (for selected sharing) one-off authorization.
+pub(crate) fn finish_memory_review(db: &Connection, input: &Value, keep: bool) -> Result<Value> {
+    let mut preview = saved_preview(db, input)?;
+    if preview["kind"] != "memory" {
+        return Err("Review the queued memory first.".into());
+    }
+    let outcome = if keep { "kept_local" } else { "queued" };
+    if preview["result"].is_object() {
+        return if preview["result"]["status"] == outcome {
+            Ok(preview["result"].clone())
+        } else {
+            Err(CHANGED.into())
+        };
+    }
+    if preview["expires"].as_i64().unwrap_or(0) < chrono::Utc::now().timestamp() {
+        return Err("Upload preview expired. Review the queued memory again.".into());
+    }
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    let row = queued(&tx, input)?;
+    if row != preview["queue"] {
+        return Err(CHANGED.into());
+    }
+    let project = input["projectId"].as_str().ok_or("Missing project")?;
+    let id = input["uploadId"].as_str().ok_or("Missing upload")?;
+    let resource = &row["value"]["resource"];
+    governance::preview_files(&resource["files"])?;
+    let result = if keep {
+        let draft = crate::memory_upload_review::keep_private(&tx, &row)?;
+        tx.execute(
+            "DELETE FROM outbox WHERE project=? AND id=?",
+            params![project, id],
+        )
+        .map_err(|e| e.to_string())?;
+        json!({"status":outcome,"requestId":id,"draftId":draft})
+    } else {
+        if row["path"] == crate::selective_sharing::QUEUE_PATH {
+            if crate::selective_sharing::authorized_origin(&tx, &row)?.is_none() {
+                return Err("Selected share authorization no longer matches this snapshot.".into());
+            }
+        } else {
+            crate::projects::require_sharing(&tx, project, "memory")?;
+        }
+        let p = active_context(&tx, input)?;
+        if source_identity(&p, resource)? != preview["source"] {
+            return Err(CHANGED.into());
+        }
+        crate::memory_upload_review::preserve_direct(&tx, &row)?;
+        tx.execute(
+            "UPDATE outbox SET error=NULL WHERE project=? AND id=?",
+            params![project, id],
+        )
+        .map_err(|e| e.to_string())?;
+        SyncQueue::request(&tx, project, Priority::User, "reviewed-upload")?;
+        json!({"status":outcome,"requestId":id})
+    };
+    preview["result"] = result.clone();
+    db::set(
+        &tx,
+        &format!(
+            "upload-preview:{}",
+            input["previewToken"].as_str().ok_or("Missing preview")?
+        ),
+        &preview,
+    )?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
 }

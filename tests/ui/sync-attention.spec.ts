@@ -44,6 +44,43 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
+test("a privately retained skill leaves sync and Reviews quiet", async ({
+  page,
+}) => {
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
+  await page.evaluate(() => {
+    const f = window.attentionFixture;
+    const skill = f.state.resources.find((r) => r.kind === "skill")!;
+    f.state = {
+      ...f.state,
+      bindings: [
+        {
+          projectId: skill.projectId,
+          resourceId: skill.resourceId,
+          installationState: "retained",
+          skillReviewFingerprint: "retained-revision",
+        },
+      ],
+      drafts: [
+        {
+          id: "retained-skill",
+          projectId: skill.projectId,
+          resource: skill,
+          status: "retained",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      outbox: [],
+      errors: [],
+      conflicts: [],
+      reviewRequests: [],
+    };
+  });
+  await expect(chip(page)).not.toHaveAccessibleName(/Needs you/);
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await expect(reviews(page).getByText("Nothing to review")).toBeVisible();
+});
+
 test("Needs you covers every project with one row per resource and one action each", async ({
   page,
 }) => {

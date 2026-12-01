@@ -38,8 +38,11 @@ const env = {
 };
 await mkdir(env.CODEX_HOME, { recursive: true });
 await mkdir(env.CLAUDE_CONFIG_DIR, { recursive: true });
-async function command(input: Record<string, unknown>) {
-  const child = spawn(nativeBinary, ["--orka-test"], {
+async function command(
+  input?: Record<string, unknown>,
+  args = ["--orka-test"],
+) {
+  const child = spawn(nativeBinary, args, {
     env,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -51,7 +54,7 @@ async function command(input: Record<string, unknown>) {
   child.stderr.on("data", (data) => {
     stderr += data;
   });
-  child.stdin.end(JSON.stringify(input));
+  child.stdin.end(input && JSON.stringify(input));
   const status = await new Promise<number | null>((resolve, reject) => {
     child.on("error", reject);
     child.on("exit", resolve);
@@ -175,12 +178,12 @@ for (const tool of ["codex", "claude"]) {
     option?.available,
     `${destination} unavailable for ${tool}: ${JSON.stringify(options.map(({ tool, destination, available, reason }: Record<string, unknown>) => ({ tool, destination, available, reason })))}`,
   );
-  const launched = await command({
-    action: "resume-session",
+  const launched = await command(undefined, [
+    "--orka-open-session",
     id,
     tool,
     destination,
-  });
+  ]);
   const mode = launched.manualCommand ? "manual" : "automatic";
   if (mode === "manual") {
     assert.equal(destination, "warp");

@@ -128,10 +128,15 @@ export function workspaceAttention(
     const id = owners?.get(error.source) ?? error.source.split(":", 1)[0];
     byProject.get(id)?.errors.push(error);
   }
-  return state.projects.map((project) => ({
-    project,
-    ...projectAttention(byProject.get(project.id)!, project.id),
-  }));
+  return state.projects.map((project) => {
+    const records = byProject.get(project.id)!;
+    return {
+      project,
+      resources: records.resources,
+      outbox: records.outbox,
+      ...projectAttention(records, project.id),
+    };
+  });
 }
 
 function indexBindingPaths(
