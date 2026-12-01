@@ -113,15 +113,35 @@ func projectRestoreWindowDays(q *Queries) int64 {
 	return days
 }
 
+const projectBlobCleanupBatch = 64
+
 func (s *Store) cleanupBlobs(ctx context.Context) {
-	q := &Queries{ctx: ctx, db: s.Pool}
-	for _, row := range q.Rows("select project_id from orka.project_blob_cleanup") {
-		project := text(row["project_id"])
-		if err := s.Blobs.RemoveProject(project); err != nil {
+	after := ""
+	for {
+		var count int
+		var last string
+		_, err := s.transaction(ctx, func(q *Queries) any {
+			rows := q.Rows("select project_id from orka.project_blob_cleanup where project_id::text>$1 order by project_id limit $2 for update skip locked", after, projectBlobCleanupBatch)
+			count = len(rows)
+			for _, row := range rows {
+				project := text(row["project_id"])
+				last = project
+				if err := s.Blobs.RemoveProject(project); err != nil {
+					log.Print("project_blob_cleanup_pending")
+					continue
+				}
+				q.Exec("delete from orka.project_blob_cleanup where project_id=$1", project)
+			}
+			return nil
+		})
+		if err != nil {
 			log.Print("project_blob_cleanup_pending")
-			continue
+			return
 		}
-		q.Exec("delete from orka.project_blob_cleanup where project_id=$1", project)
+		if count < projectBlobCleanupBatch {
+			return
+		}
+		after = last
 	}
 }
 func (s *Store) mutateProject(q *Queries, user string, input Object) any {
