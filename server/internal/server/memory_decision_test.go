@@ -529,8 +529,10 @@ func TestOwnerVerifiesOnlyMarginalChoicesInSwappedOrder(t *testing.T) {
 					t.Fatal("wrong hunk text or presentation order")
 				}
 			}
-			if !strings.Contains(text(field(field(field(body, "questions"), "conflict_0"), "instructions")), "Compare each version with the common base") {
-				t.Fatal("missing learned-memory decision instructions")
+			prompt := text(field(field(field(body, "questions"), "conflict_0"), "instructions"))
+			if prompt != strings.ToUpper(prompt) || !strings.Contains(prompt, "KEEP ONE COPY OF EQUIVALENT FACTS") ||
+				!strings.HasPrefix(prompt, "DECIDE ONLY THE SPAN AT INDEX 0. COMPARE EACH EDIT WITH THE BASE.") {
+				t.Fatal("unexpected learned-memory instructions")
 			}
 			response := Object{"model": jevModel, "usage": Object{"input_tokens": 1, "output_tokens": 1}, "answers": answers}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(jsonBytes(response))))}, nil

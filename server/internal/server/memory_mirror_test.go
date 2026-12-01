@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -53,6 +54,14 @@ func TestScopeVerifierRequiresBothPresentations(t *testing.T) {
 			body, _ := io.ReadAll(req.Body)
 			raw, _ := decode(body)
 			wire := object(object(raw)["state"])
+			questions := field(raw, "questions")
+			for i, order := range []string{"FIRST", "SECOND"} {
+				prompt := text(field(field(questions, []string{"conflict_0", "conflict_1"}[i]), "instructions"))
+				if prompt != strings.ToUpper(prompt) ||
+					!strings.HasPrefix(prompt, "CHECK ONLY THE "+order+" PRESENTATION. ALLOW ONLY IF THE NAMES") {
+					t.Error("unexpected scope verification instructions")
+				}
+			}
 			if field(wire["first"], "left") != c || field(wire["second"], "left") != n || field(wire["first"], "right") != n || field(wire["second"], "right") != c {
 				t.Error("verification lost presentation mapping")
 			}
