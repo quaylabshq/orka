@@ -36,10 +36,11 @@ func (s *Store) beginChange(q *Queries, user string, input Object) (int64, Objec
 		receipt["event"] = event
 		if decision := object(prior["decision"]); heldMemoryReceipt(receipt) && passiveMemory(decision) {
 			content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", project, input["id"])["content"])
-			if !q.Require(s.requestReadable(q, user, project, decision, content), 403, "Receipt access denied") {
-				return 0, nil, nil
+			// This receipt contains only the visible accepted version. Losing
+			// access to a frozen alternative limits inspection, not replay.
+			if s.requestReadable(q, user, project, decision, content) {
+				s.inspectMemoryHold(q, project, decision, content)
 			}
-			s.inspectMemoryHold(q, project, decision, content)
 		}
 		return number(locked["revision"]), receipt, nil
 	}

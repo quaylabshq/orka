@@ -218,6 +218,23 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 			if field(field(call(writer, push, incoming, 200), "memoryDecision"), "status") != "rejected" {
 				t.Fatal("old client cannot retire hold")
 			}
+			if tc.governed {
+				// A proposal-only citation becoming private must not strand an
+				// uploader that missed its original acknowledgment.
+				run(func(q *Queries) any {
+					q.Exec("insert into orka.resource_access values($1,$2,$3,$4)", project, refID, writer, Object{"mode": "hidden"})
+					return nil
+				})
+				action(writer, "request", Object{"id": incoming["id"]}, 403)
+				if Canonical(call(writer, push+"?memoryDecision=2", incoming, 200)) != Canonical(receipt) ||
+					Canonical(call(writer, target, incoming, 200)) != Canonical(ack) || calls != 2 {
+					t.Fatal("citation restriction changed the original acknowledgment")
+				}
+				run(func(q *Queries) any {
+					q.Exec("delete from orka.resource_access where project_id=$1 and resource_id=$2 and user_id=$3", project, refID, writer)
+					return nil
+				})
+			}
 			call(writer, target, merge(incoming, Object{"baseRevision": 0}), 409)
 			if len(array(action(owner, "requests", Object{}, 200))) != 0 || len(array(action(other, "requests", Object{}, 200))) != 0 {
 				t.Fatal("hold surfaced in the review inbox")
