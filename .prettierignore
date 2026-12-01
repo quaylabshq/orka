@@ -1,2 +1,3 @@
 # Protocol fixtures may be consumed as exact bytes by interoperability tests.
 tests/fixtures/
+tests/ui/design-audit.baseline.json

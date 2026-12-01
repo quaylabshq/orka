@@ -5,10 +5,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "6px",
-      "8px"
-    ],
+    "radius": ["6px", "8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -21,10 +18,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "6px",
-      "8px"
-    ],
+    "radius": ["6px", "8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -37,9 +31,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "8px"
-    ],
+    "radius": ["8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -68,9 +60,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "8px"
-    ],
+    "radius": ["8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -99,9 +89,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "8px"
-    ],
+    "radius": ["8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -145,9 +133,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "8px"
-    ],
+    "radius": ["8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -191,10 +177,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "10px",
-      "8px"
-    ],
+    "radius": ["10px", "8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -207,10 +190,7 @@
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "10px",
-      "8px"
-    ],
+    "radius": ["10px", "8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -219,16 +199,11 @@
   },
   "sync-menu@regular": {
     "color": [],
-    "background": [
-      "color(srgb 1 1 1 / 0.08)"
-    ],
+    "background": ["color(srgb 1 1 1 / 0.08)"],
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "6px",
-      "8px"
-    ],
+    "radius": ["6px", "8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
@@ -237,16 +212,11 @@
   },
   "sync-menu@compact": {
     "color": [],
-    "background": [
-      "color(srgb 1 1 1 / 0.08)"
-    ],
+    "background": ["color(srgb 1 1 1 / 0.08)"],
     "border": [],
     "fontSize": [],
     "fontFamily": [],
-    "radius": [
-      "6px",
-      "8px"
-    ],
+    "radius": ["6px", "8px"],
     "gradient": [],
     "glass": [],
     "shadow": [],
