@@ -4,6 +4,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Project, ProjectSharing } from "../../types.js";
+import { createRequestId } from "../../lib/request-id.js";
 import type { ProjectSetupMode } from "./project-setup.js";
 import { defaultSharing } from "./project-sharing.js";
 import { hasConnectedSource } from "./project-sources.js";
@@ -176,7 +177,7 @@ export function useProjectSetup(
     let result: { id: string; repositorySetup?: boolean };
     const name = input.trim();
     if (creating && createRequest.current?.name !== name) {
-      createRequest.current = { name, id: crypto.randomUUID() };
+      createRequest.current = { name, id: createRequestId() };
     }
     const onProgress = new Channel<{ waiting: boolean }>((value) =>
       setPending(value.waiting ? "waiting" : null),

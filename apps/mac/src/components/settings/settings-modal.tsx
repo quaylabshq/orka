@@ -11,6 +11,7 @@ import { invoke } from "../platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
 import { forgetShapes } from "skullet";
 import type { Snapshot } from "../../types.js";
+import { createRequestId } from "../../lib/request-id.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { Switch } from "../ui/switch.js";
@@ -713,7 +714,7 @@ export const SettingsModal = forwardRef<
                         setNameDraft({
                           ...nameDraft,
                           value,
-                          requestId: crypto.randomUUID(),
+                          requestId: createRequestId(),
                           revision:
                             nameDraft?.revision ??
                             project.lifecycleRevision ??
@@ -751,7 +752,7 @@ export const SettingsModal = forwardRef<
                                   setNameDraft({
                                     value: nameDraft.value,
                                     revision: nameDraft.review!.revision,
-                                    requestId: crypto.randomUUID(),
+                                    requestId: createRequestId(),
                                   });
                                   setError("");
                                 }}

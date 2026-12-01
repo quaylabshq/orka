@@ -22,6 +22,7 @@ import {
   type ProjectRules,
 } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
+import { createRequestId } from "../../lib/request-id.js";
 import {
   governanceCall,
   memberLabel,
@@ -429,7 +430,7 @@ export const SettingsPermissions = forwardRef<
     setVerifiedMissing(false);
     setError("");
     const submission = record.submission ?? {
-      operationId: crypto.randomUUID(),
+      operationId: createRequestId(),
       expectedPolicyRevision: record.revision,
       policies: copyPolicies(record.draft),
       ...(migration ? { migrationHash: migration.migrationHash } : {}),

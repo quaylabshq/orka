@@ -1,4 +1,5 @@
 import { useProductView } from "../platform/desktop-usage.js";
+import { createRequestId } from "../../lib/request-id.js";
 import {
   ClockIcon,
   GitCommitHorizontalIcon,
@@ -141,7 +142,7 @@ export function EnvDetail({
                             async () => {
                               await governanceCall("request-access", {
                                 projectId: c.project.id,
-                                id: crypto.randomUUID(),
+                                id: createRequestId(),
                                 class: "env",
                                 mode: "publish",
                               });

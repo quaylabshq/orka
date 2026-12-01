@@ -57,7 +57,8 @@ jobs:
       - run: npm run check:repository
       - run: npm run lint && npm run format:check
       - run: npm run typecheck && npm test && npm run build
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
       - run: npm run test:ui
   mac-recovery:
     name: macOS recovery (${{ matrix.runner }})

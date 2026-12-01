@@ -10,6 +10,7 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import type { Project, Snapshot } from "../../types.js";
+import { createRequestId } from "../../lib/request-id.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
@@ -88,7 +89,7 @@ export function changeProjectArchive(
     action,
     input: {
       projectId: target.id,
-      requestId: crypto.randomUUID(),
+      requestId: createRequestId(),
       expectedRevision: target.lifecycleRevision ?? 0,
     },
   });
@@ -295,7 +296,7 @@ export function SettingsDanger({
               }
             : {
                 projectId: target.project.id,
-                requestId: crypto.randomUUID(),
+                requestId: createRequestId(),
                 expectedRevision: target.project.lifecycleRevision ?? 0,
                 confirmation: typed.trim(),
               },
