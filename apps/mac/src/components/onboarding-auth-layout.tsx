@@ -1,5 +1,6 @@
 import React from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import "./sign-in-entry.css";
 
 export const onboardingAsset = (name: string) =>

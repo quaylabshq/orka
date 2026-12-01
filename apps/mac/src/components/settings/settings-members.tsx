@@ -10,7 +10,7 @@ import {
   UserRoundIcon,
 } from "lucide-react";
 import { RepositoryRequests } from "../repository-connections.js";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../product-command.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Project, ProjectMember, Snapshot } from "../../types.js";

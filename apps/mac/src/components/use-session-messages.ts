@@ -6,7 +6,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { ProjectResource, SessionPage } from "../types.js";
 import { useWorkspaceScope } from "./workspace-cache.js";
 

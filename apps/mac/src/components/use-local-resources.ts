@@ -5,7 +5,7 @@ import {
   useMemo,
   useState,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { Project, ProjectPage, ProjectResource } from "../types.js";
 
 const kinds = ["memory", "session", "plan"] as const;

@@ -1,6 +1,6 @@
 import { FolderIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button } from "./button.js";
 

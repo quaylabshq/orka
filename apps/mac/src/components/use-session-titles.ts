@@ -1,5 +1,5 @@
 import { startTransition, useEffect, useMemo, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { ProjectResource as Resource } from "../types.js";
 
 type Preview = { title: string | null; unavailable?: boolean };

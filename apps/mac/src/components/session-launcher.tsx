@@ -13,7 +13,7 @@ import {
   Share2Icon,
   SquareTerminalIcon,
 } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type {
   Project,
   ProjectResource,

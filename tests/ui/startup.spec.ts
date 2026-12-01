@@ -58,3 +58,16 @@ for (const viewport of [
     ).toBeVisible();
   });
 }
+
+test("startup reaches the welcome screen without Object.hasOwn", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Object, "hasOwn");
+  });
+  await startupFixture(page);
+  expect(await page.evaluate(() => typeof Object.hasOwn)).toBe("undefined");
+  await expect(
+    page.getByRole("heading", { name: "Get started with Orka" }),
+  ).toBeVisible();
+});

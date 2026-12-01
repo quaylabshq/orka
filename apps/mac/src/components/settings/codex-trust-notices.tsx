@@ -1,6 +1,6 @@
 import { productAction } from "../desktop-usage.js";
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../product-command.js";
 import type { Project } from "../../types.js";
 import { Button } from "../button.js";
 import { useToastNotice } from "../toasts.js";
