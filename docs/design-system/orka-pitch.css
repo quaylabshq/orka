@@ -1,20 +1,20 @@
 /* Orka / Pitch / proposed dark foundation */
 :root {
-  --surface-primary: #0a0a0a;
-  --surface-secondary: #121212;
-  --surface-tertiary: #1c1c1c;
+  --surface-primary:#0A0A0A;
+  --surface-secondary:#121212;
+  --surface-tertiary:#1C1C1C;
   --surface-stroke: #252525;
-  --interaction-hover: #2e2e2e;
-  --interaction-selected: #303030;
-  --motion-control-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --motion-control-duration: 160ms;
-  --motion-control-press-duration: 100ms;
-  --button-scale-pressed: 0.97;
+  --interaction-hover:#2E2E2E;
+  --interaction-selected:#303030;
+  --motion-control-ease:cubic-bezier(0.23,1,0.32,1);
+  --motion-control-duration:160ms;
+  --motion-control-press-duration:100ms;
+  --button-scale-pressed:0.97;
 
   color-scheme: dark;
   --border-subtle: var(--surface-stroke);
-  --text-primary: #f2f2f2;
-  --text-secondary: #b5b5b5;
+  --text-primary: #F2F2F2;
+  --text-secondary: #B5B5B5;
   --text-tertiary: #999999;
   --text-disabled: #626262;
   --text-inverse: #141414;
@@ -53,26 +53,12 @@
   --button-sm-icon-container: 18px;
   --button-sm-icon-size: 14px;
   --button-sm-gap: 6px;
-  --button-primary-bg: linear-gradient(
-    180deg,
-    #ffffff 0%,
-    #f4f4f4 46%,
-    #dcdcdc 100%
-  );
-  --button-primary-bg-hover: linear-gradient(
-    180deg,
-    #ffffff 0%,
-    #fafafa 46%,
-    #e8e8e8 100%
-  );
-  --button-primary-bg-pressed: linear-gradient(
-    180deg,
-    #d6d6d6 0%,
-    #e8e8e8 100%
-  );
+  --button-primary-bg: linear-gradient(180deg, #FFFFFF 0%, #F4F4F4 46%, #DCDCDC 100%);
+  --button-primary-bg-hover: linear-gradient(180deg, #FFFFFF 0%, #FAFAFA 46%, #E8E8E8 100%);
+  --button-primary-bg-pressed: linear-gradient(180deg, #D6D6D6 0%, #E8E8E8 100%);
   --button-primary-text: var(--text-inverse);
-  --button-secondary-bg: linear-gradient(180deg, #2e2e2e, #252525);
-  --button-secondary-bg-hover: linear-gradient(180deg, #363636, #2e2e2e);
+  --button-secondary-bg: linear-gradient(180deg, #2E2E2E, #252525);
+  --button-secondary-bg-hover: linear-gradient(180deg, #363636, #2E2E2E);
   --button-secondary-bg-pressed: #252525;
   --button-secondary-text: var(--text-primary);
   --button-tertiary-bg: transparent;
@@ -83,187 +69,29 @@
   --button-disabled-text: var(--text-disabled);
 }
 
-.action {
-  --button-font-size: var(--button-md-font-size);
-  --button-line-height: var(--button-md-line-height);
-  --button-letter-spacing: var(--button-md-letter-spacing);
-  --button-padding-y: var(--button-md-padding-y);
-  --button-padding-x: var(--button-md-padding-x);
-  --button-height: var(--button-md-height);
-  --button-icon-container: var(--button-md-icon-container);
-  --button-icon-size: var(--button-md-icon-size);
-  --button-gap: var(--button-md-gap);
-  box-sizing: border-box;
-  position: relative;
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  gap: var(--button-gap);
-  min-height: var(--button-height);
-  padding: var(--button-padding-y) var(--button-padding-x);
-  border-radius: 9px;
-  border: 0;
-  font-family: "Inter Variable", Inter, sans-serif;
-  font-size: var(--button-font-size);
-  font-weight: var(--button-font-weight);
-  line-height: var(--button-line-height);
-  letter-spacing: var(--button-letter-spacing);
-  white-space: nowrap;
-  transition:
-    background 120ms,
-    box-shadow 120ms,
-    transform 120ms;
-  color: var(--text-primary);
-}
-.action.primary {
-  color: var(--button-primary-text);
-  background: var(--button-primary-bg);
-  box-shadow:
-    inset 0 2px 0 #ffffff,
-    inset 0 -2px 1px #00000014,
-    0 1px 2px #00000066,
-    0 5px 12px #00000040;
-}
-.action.secondary {
-  color: var(--button-secondary-text);
-  background: var(--button-secondary-bg);
-  box-shadow: none;
-}
-.action.primary:hover:not(:disabled),
-.action.primary[data-state="hover"] {
-  background: var(--button-primary-bg-hover);
-  box-shadow:
-    inset 0 2px 0 #ffffff,
-    inset 0 -2px 1px #0000000d,
-    0 1px 2px #00000066,
-    0 6px 16px #0000004d;
-}
-.action.secondary:hover:not(:disabled),
-.action.secondary[data-state="hover"] {
-  background: var(--button-secondary-bg-hover);
-}
-.action.primary:active:not(:disabled),
-.action.primary[data-state="pressed"] {
-  background: var(--button-primary-bg-pressed);
-  box-shadow: inset 0 2px 3px #0000001a;
-  transform: scale(var(--button-scale-pressed));
-}
-.action.secondary:active:not(:disabled),
-.action.secondary[data-state="pressed"] {
-  background: var(--button-secondary-bg-pressed);
-  box-shadow: none;
-  transform: scale(var(--button-scale-pressed));
-}
-.action:disabled {
-  background: var(--button-disabled-bg);
-  color: var(--button-disabled-text);
-  box-shadow: none;
-  transform: none;
-}
-.action[data-state="focus"] {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.action.tertiary {
-  background: var(--button-tertiary-bg);
-  color: var(--button-tertiary-text);
-  box-shadow: none;
-}
-.action.tertiary:hover:not(:disabled),
-.action.tertiary[data-state="hover"] {
-  background: var(--button-tertiary-bg-hover);
-}
-.action.tertiary:active:not(:disabled),
-.action.tertiary[data-state="pressed"] {
-  background: var(--button-tertiary-bg-pressed);
-  transform: none;
-}
-.action.tertiary:disabled {
-  background: var(--button-tertiary-bg);
-  color: var(--button-disabled-text);
-  box-shadow: none;
-}
-.action.size-lg,
-.action.large {
-  --button-font-size: var(--button-lg-font-size);
-  --button-line-height: var(--button-lg-line-height);
-  --button-letter-spacing: var(--button-lg-letter-spacing);
-  --button-padding-y: var(--button-lg-padding-y);
-  --button-padding-x: var(--button-lg-padding-x);
-  --button-height: var(--button-lg-height);
-  --button-icon-container: var(--button-lg-icon-container);
-  --button-icon-size: var(--button-lg-icon-size);
-  --button-gap: var(--button-lg-gap);
-}
-.action.size-sm {
-  --button-font-size: var(--button-sm-font-size);
-  --button-line-height: var(--button-sm-line-height);
-  --button-letter-spacing: var(--button-sm-letter-spacing);
-  --button-padding-y: var(--button-sm-padding-y);
-  --button-padding-x: var(--button-sm-padding-x);
-  --button-height: var(--button-sm-height);
-  --button-icon-container: var(--button-sm-icon-container);
-  --button-icon-size: var(--button-sm-icon-size);
-  --button-gap: var(--button-sm-gap);
-}
-.action .button-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--button-icon-container);
-  height: var(--button-icon-container);
-  flex: 0 0 var(--button-icon-container);
-  line-height: 0;
-}
-.action .button-icon svg {
-  display: block;
-  width: var(--button-icon-size);
-  height: var(--button-icon-size);
-  fill: currentColor;
-  stroke: none;
-}
-.action.icon-only {
-  width: var(--button-height);
-  height: var(--button-height);
-  padding: 0;
-  gap: 0;
-  flex: 0 0 var(--button-height);
-}
+.action{--button-font-size:var(--button-md-font-size);--button-line-height:var(--button-md-line-height);--button-letter-spacing:var(--button-md-letter-spacing);--button-padding-y:var(--button-md-padding-y);--button-padding-x:var(--button-md-padding-x);--button-height:var(--button-md-height);--button-icon-container:var(--button-md-icon-container);--button-icon-size:var(--button-md-icon-size);--button-gap:var(--button-md-gap);box-sizing:border-box;position:relative;display:inline-flex;flex-shrink:0;align-items:center;justify-content:center;gap:var(--button-gap);min-height:var(--button-height);padding:var(--button-padding-y) var(--button-padding-x);border-radius:9px;border:0;font-family:"Inter Variable",Inter,sans-serif;font-size:var(--button-font-size);font-weight:var(--button-font-weight);line-height:var(--button-line-height);letter-spacing:var(--button-letter-spacing);white-space:nowrap;transition:background 120ms,box-shadow 120ms,transform 120ms;color:var(--text-primary)}
+.action.primary{color:var(--button-primary-text);background:var(--button-primary-bg);box-shadow:inset 0 2px 0 #FFFFFF,inset 0 -2px 1px #00000014,0 1px 2px #00000066,0 5px 12px #00000040}
+.action.secondary{color:var(--button-secondary-text);background:var(--button-secondary-bg);box-shadow:none}
+.action.primary:hover:not(:disabled),.action.primary[data-state=hover]{background:var(--button-primary-bg-hover);box-shadow:inset 0 2px 0 #FFFFFF,inset 0 -2px 1px #0000000D,0 1px 2px #00000066,0 6px 16px #0000004D}
+.action.secondary:hover:not(:disabled),.action.secondary[data-state=hover]{background:var(--button-secondary-bg-hover)}
+.action.primary:active:not(:disabled),.action.primary[data-state=pressed]{background:var(--button-primary-bg-pressed);box-shadow:inset 0 2px 3px #0000001A;transform:scale(var(--button-scale-pressed))}
+.action.secondary:active:not(:disabled),.action.secondary[data-state=pressed]{background:var(--button-secondary-bg-pressed);box-shadow:none;transform:scale(var(--button-scale-pressed))}
+.action:disabled{background:var(--button-disabled-bg);color:var(--button-disabled-text);box-shadow:none;transform:none}.action[data-state=focus]{outline:1px solid var(--focus-ring);outline-offset:2px}
+.action.tertiary{background:var(--button-tertiary-bg);color:var(--button-tertiary-text);box-shadow:none}
+.action.tertiary:hover:not(:disabled),.action.tertiary[data-state=hover]{background:var(--button-tertiary-bg-hover)}
+.action.tertiary:active:not(:disabled),.action.tertiary[data-state=pressed]{background:var(--button-tertiary-bg-pressed);transform:none}
+.action.tertiary:disabled{background:var(--button-tertiary-bg);color:var(--button-disabled-text);box-shadow:none}
+.action.size-lg, .action.large{--button-font-size:var(--button-lg-font-size);--button-line-height:var(--button-lg-line-height);--button-letter-spacing:var(--button-lg-letter-spacing);--button-padding-y:var(--button-lg-padding-y);--button-padding-x:var(--button-lg-padding-x);--button-height:var(--button-lg-height);--button-icon-container:var(--button-lg-icon-container);--button-icon-size:var(--button-lg-icon-size);--button-gap:var(--button-lg-gap);}
+.action.size-sm{--button-font-size:var(--button-sm-font-size);--button-line-height:var(--button-sm-line-height);--button-letter-spacing:var(--button-sm-letter-spacing);--button-padding-y:var(--button-sm-padding-y);--button-padding-x:var(--button-sm-padding-x);--button-height:var(--button-sm-height);--button-icon-container:var(--button-sm-icon-container);--button-icon-size:var(--button-sm-icon-size);--button-gap:var(--button-sm-gap);}
+.action .button-icon{display:inline-flex;align-items:center;justify-content:center;width:var(--button-icon-container);height:var(--button-icon-container);flex:0 0 var(--button-icon-container);line-height:0}
+.action .button-icon svg{display:block;width:var(--button-icon-size);height:var(--button-icon-size);fill:currentColor;stroke:none}
+.action.icon-only{width:var(--button-height);height:var(--button-height);padding:0;gap:0;flex:0 0 var(--button-height)}
 
-button:focus-visible {
-  outline: 1px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .action {
-    transition: none;
-  }
-}
+button:focus-visible { outline: 1px solid var(--focus-ring); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .action { transition: none; } }
 
-.action {
-  transform-origin: center;
-  transition:
-    background 120ms ease,
-    box-shadow 120ms ease,
-    color 120ms ease,
-    transform var(--motion-control-duration) var(--motion-control-ease);
-}
+.action{transform-origin:center;transition:background 120ms ease,box-shadow 120ms ease,color 120ms ease,transform var(--motion-control-duration) var(--motion-control-ease)}
 
-.action:active:not(:disabled):not(:focus-visible),
-.action[data-state="pressed"] {
-  transform: scale(var(--button-scale-pressed));
-  transition-duration: var(--motion-control-press-duration);
-}
-.action:focus-visible {
-  transform: none;
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .action:hover:not(:disabled):not(:focus-visible),
-  .action:active:not(:disabled):not(:focus-visible),
-  .action[data-state="pressed"] {
-    transform: none;
-    transition: none;
-  }
-}
+.action:active:not(:disabled):not(:focus-visible),.action[data-state=pressed]{transform:scale(var(--button-scale-pressed));transition-duration:var(--motion-control-press-duration)}
+.action:focus-visible{transform:none;transition:none}
+@media(prefers-reduced-motion:reduce){.action:hover:not(:disabled):not(:focus-visible),.action:active:not(:disabled):not(:focus-visible),.action[data-state=pressed]{transform:none;transition:none}}

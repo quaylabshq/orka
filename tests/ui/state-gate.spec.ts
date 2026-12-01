@@ -14,6 +14,8 @@ type State = {
   kind: Kind;
   open: (page: Page) => Promise<Locator>;
   opener?: (page: Page) => Locator;
+  trapFocus?: boolean;
+  errorHeading?: RegExp;
 };
 
 const baselinePath = new URL("state-gate.baseline.json", import.meta.url);
@@ -49,6 +51,7 @@ const states: Record<string, State> = {
   },
   "memories: discovery failed": {
     kind: "error",
+    errorHeading: /couldn.t load memories/i,
     open: (page) =>
       collection(page, "Memories", { empty: true, discovery: "failed" }),
   },
@@ -77,6 +80,7 @@ const states: Record<string, State> = {
   },
   "share with team: preview": {
     kind: "dialog",
+    trapFocus: true,
     opener: (page) => actions(page, "Searchable notes folder overflow"),
     open: async (page) => {
       await listsIndexFixture(page);
@@ -97,6 +101,7 @@ const states: Record<string, State> = {
   },
   "add global skills: scan failed": {
     kind: "dialog",
+    errorHeading: /couldn.t read your global skills/i,
     opener: addSkills,
     open: async (page) => {
       await skills(page, { scan: "error" });
@@ -106,6 +111,7 @@ const states: Record<string, State> = {
   },
   "delete shared skill: confirm": {
     kind: "dialog",
+    trapFocus: true,
     opener: (page) => actions(page, "code-review"),
     open: async (page) => {
       await skills(page);
@@ -144,24 +150,39 @@ const sizes = {
 async function behavior(page: Page, state: State, surface: Locator) {
   const found: string[] = [];
   const viewport = page.viewportSize() ?? sizes.regular;
+  if (state.errorHeading) {
+    await expect(
+      surface.getByRole("heading", { name: state.errorHeading }),
+    ).toBeVisible();
+    await surface
+      .getByRole("button", { name: "Try again", exact: true })
+      .click({ trial: true });
+  }
   if (state.kind === "dialog") {
-    const name =
-      (await surface.getAttribute("aria-label")) ??
-      (await surface.getAttribute("aria-labelledby"));
-    if (!name) found.push("dialog has no accessible name");
+    await expect(surface).toHaveAccessibleName(/\S/);
     const box = await surface.boundingBox();
     if (
-      box &&
-      (box.x < 0 ||
-        box.y < 0 ||
-        box.x + box.width > viewport.width + 1 ||
-        box.y + box.height > viewport.height + 1)
+      !box ||
+      box.x < 0 ||
+      box.y < 0 ||
+      box.x + box.width > viewport.width + 1 ||
+      box.y + box.height > viewport.height + 1
     )
       found.push("dialog does not fit inside the window");
-    if (
-      !(await surface.evaluate((node) => node.contains(document.activeElement)))
-    )
-      found.push("focus is not inside the dialog");
+    const hasFocus = () =>
+      surface.evaluate((node) => node.contains(document.activeElement));
+    if (!(await hasFocus())) found.push("focus is not inside the dialog");
+    if (state.trapFocus) {
+      const tabs = surface.locator(
+        ':is(button, a[href], input, select, textarea, [tabindex]):not(:disabled, [tabindex="-1"]):visible',
+      );
+      await tabs.first().focus();
+      await page.keyboard.press("Shift+Tab");
+      if (!(await hasFocus())) found.push("Shift+Tab leaves the modal dialog");
+      await tabs.last().focus();
+      await page.keyboard.press("Tab");
+      if (!(await hasFocus())) found.push("Tab leaves the modal dialog");
+    }
     await page.keyboard.press("Escape");
     const closed = await surface
       .waitFor({ state: "hidden", timeout: 2000 })
@@ -188,16 +209,18 @@ async function behavior(page: Page, state: State, surface: Locator) {
   if (state.kind === "empty" || state.kind === "error") {
     if (!(await surface.innerText()).trim()) found.push("state says nothing");
   }
-  if (state.kind === "error") {
-    if ((await surface.getByRole("button").count()) === 0)
-      found.push("error offers no way out");
-  }
   if (state.kind === "loading") {
-    const home = page
+    await expect(surface.locator(".collection-skeleton")).toBeVisible();
+    await expect(surface.locator(".loading-region")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    await page
       .getByRole("button", { name: "Home", exact: true })
-      .first();
-    if (!(await home.isEnabled({ timeout: 2000 }).catch(() => false)))
-      found.push("navigation is not usable while loading");
+      .first()
+      .click({
+        trial: true,
+      });
   }
   return found;
 }

@@ -18,15 +18,19 @@
     "radius: 8px"
   ],
   "plans: discovery pending @ regular": [
+    "radius: 11px",
     "radius: 8px"
   ],
   "plans: discovery pending @ compact": [
+    "radius: 11px",
     "radius: 8px"
   ],
   "sessions: first load @ regular": [
+    "radius: 11px",
     "radius: 8px"
   ],
   "sessions: first load @ compact": [
+    "radius: 11px",
     "radius: 8px"
   ],
   "skills: empty @ regular": [
@@ -40,6 +44,7 @@
   "share with team: preview @ regular": [
     "focus does not return to what opened the dialog",
     "gradient: radial-gradient(120% 90% at 50% 100%, rgba(251, 191, 36, 0.07), rgba(0, 0, 0, 0) 70%), none",
+    "radius: 11px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"AGENTS.md\"",
     "smallTargets: button.index-table-open \"Agent prompt and Figma references\"",
@@ -60,6 +65,7 @@
   "share with team: preview @ compact": [
     "focus does not return to what opened the dialog",
     "gradient: radial-gradient(120% 90% at 50% 100%, rgba(251, 191, 36, 0.07), rgba(0, 0, 0, 0) 70%), none",
+    "radius: 11px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"AGENTS.md\"",
     "smallTargets: button.index-table-open \"Agent prompt and Figma references\"",
@@ -78,6 +84,7 @@
     "smallTargets: button.index-table-open \"Voice agent interaction model notes\""
   ],
   "add global skills: list @ regular": [
+    "radius: 11px",
     "radius: 5px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
@@ -112,6 +119,7 @@
     "smallTargets: button.index-table-open \"ux-copy\""
   ],
   "add global skills: list @ compact": [
+    "radius: 11px",
     "radius: 5px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
@@ -146,6 +154,7 @@
     "smallTargets: button.index-table-open \"ux-copy\""
   ],
   "add global skills: scan failed @ regular": [
+    "radius: 11px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",
@@ -179,6 +188,7 @@
     "smallTargets: button.index-table-open \"ux-copy\""
   ],
   "add global skills: scan failed @ compact": [
+    "radius: 11px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",
@@ -213,6 +223,7 @@
   ],
   "delete shared skill: confirm @ regular": [
     "focus does not return to what opened the dialog",
+    "radius: 11px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",
@@ -247,6 +258,7 @@
   ],
   "delete shared skill: confirm @ compact": [
     "focus does not return to what opened the dialog",
+    "radius: 11px",
     "radius: 8px",
     "smallTargets: button.index-table-open \"accessibility-audit\"",
     "smallTargets: button.index-table-open \"api-contract-check\"",

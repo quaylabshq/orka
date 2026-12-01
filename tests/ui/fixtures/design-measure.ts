@@ -1,46 +1,42 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import type { Page } from "@playwright/test";
+import postcss from "postcss";
+
+const tokens: [string, string][] = [];
+const designSystem = new URL(
+  "../../../apps/mac/src/design-system.css",
+  import.meta.url,
+);
+postcss.parse(readFileSync(designSystem, "utf8")).walkRules(":root", (rule) => {
+  rule.walkDecls(/^--/, ({ prop, value }) => {
+    tokens.push([prop, value]);
+  });
+});
+const require = createRequire(import.meta.url);
+const [appFont] = require("../../../apps/mac/tailwind.config.cjs").theme.extend
+  .fontFamily.sans as string[];
 
 export type Audit = Record<string, string[]>;
 
-export function measure(): Audit {
-  const tokens = new Set<string>();
-  const families = new Set<string>();
+export function measure({
+  tokens,
+  appFont,
+}: {
+  tokens: [string, string][];
+  appFont: string;
+}): Audit {
   const family = (value: string) =>
     value
       .split(",")[0]
       .trim()
       .replace(/^["']|["']$/g, "")
       .toLowerCase();
-  const walk = (rules: CSSRuleList) => {
-    for (const rule of Array.from(rules)) {
-      if ("cssRules" in rule) walk(rule.cssRules as CSSRuleList);
-      if (!("style" in rule)) continue;
-      const style = rule.style as CSSStyleDeclaration;
-      for (const name of Array.from(style)) {
-        if (!name.startsWith("--")) continue;
-        tokens.add(name);
-        const raw = style.getPropertyValue(name).trim();
-        if (
-          /font/.test(name) &&
-          !/weight|size|height|spacing|feature/.test(name) &&
-          raw &&
-          !raw.startsWith("var(")
-        )
-          families.add(family(raw));
-      }
-    }
-  };
-  for (const sheet of Array.from(document.styleSheets)) {
-    try {
-      walk(sheet.cssRules);
-    } catch {
-      continue;
-    }
-  }
   const host = document.createElement("div");
   const probe = document.createElement("div");
   host.style.cssText =
     "position:absolute;visibility:hidden;width:0;height:0;overflow:hidden";
+  for (const [name, value] of tokens) host.style.setProperty(name, value);
   host.append(probe);
   document.body.append(host);
   const resolve = (
@@ -63,14 +59,19 @@ export function measure(): Audit {
     radius: new Set(["0px"]),
     shadow: new Set(["none"]),
   };
-  for (const name of tokens) {
+  const families = new Set([family(appFont)]);
+  for (const [name] of tokens) {
     const color = resolve("color", name, "rgb(1, 2, 3)", "rgb(3, 2, 1)");
     if (color) allowed.color.add(color);
-    if (/size/.test(name) && !/icon|height|width/.test(name)) {
+    if (name.endsWith("-font-size")) {
       const size = resolve("font-size", name, "11px", "13px");
       if (size) allowed.fontSize.add(size);
     }
-    if (/radius/.test(name)) {
+    if (name.startsWith("--font-") && !name.startsWith("--font-weight-")) {
+      const font = resolve("font-family", name, "serif", "monospace");
+      if (font) families.add(family(font));
+    }
+    if (name.includes("radius")) {
       probe.style.setProperty("border-top-left-radius", `var(${name})`);
       allowed.radius.add(getComputedStyle(probe).borderTopLeftRadius);
       probe.style.removeProperty("border-top-left-radius");
@@ -82,7 +83,6 @@ export function measure(): Audit {
     }
   }
   host.remove();
-  families.add(family(getComputedStyle(document.body).fontFamily));
 
   const found: Record<string, Set<string>> = {
     color: new Set(),
@@ -143,17 +143,19 @@ export function measure(): Audit {
       !allowed.color.has(style.backgroundColor)
     )
       found.background.add(style.backgroundColor);
-    if (
-      parseFloat(style.borderTopWidth) > 0 &&
-      style.borderTopStyle !== "none" &&
-      !clear(style.borderTopColor) &&
-      !allowed.color.has(style.borderTopColor)
-    )
-      found.border.add(style.borderTopColor);
+    for (const side of ["top", "right", "bottom", "left"]) {
+      const color = style.getPropertyValue(`border-${side}-color`);
+      if (
+        parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 &&
+        !clear(color) &&
+        !allowed.color.has(color)
+      )
+        found.border.add(color);
+    }
     if (style.backgroundImage.includes("gradient(")) {
       const stops =
         style.backgroundImage.match(
-          /rgba?\([^)]*\)|color\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)|color-mix\([^)]*\)/g,
+          /\b(?:rgba?|hsla?|hwb|(?:ok)?(?:lab|lch)|color)\([^()]*\)/g,
         ) ?? [];
       if (stops.some((stop) => !clear(stop) && !allowed.color.has(stop)))
         found.gradient.add(
@@ -167,14 +169,15 @@ export function measure(): Audit {
       style.boxShadow.replace(/rgba\(0, 0, 0, 0\)[^,]*,?\s*/g, "").trim()
     )
       found.shadow.add(style.boxShadow.replace(/\s+/g, " ").slice(0, 120));
-    const radius = style.borderTopLeftRadius;
-    if (
-      radius !== "0px" &&
-      !allowed.radius.has(radius) &&
-      !radius.endsWith("%") &&
-      parseFloat(radius) < 500
-    )
-      found.radius.add(radius);
+    for (const corner of [
+      "top-left",
+      "top-right",
+      "bottom-right",
+      "bottom-left",
+    ]) {
+      const radius = style.getPropertyValue(`border-${corner}-radius`);
+      if (!allowed.radius.has(radius)) found.radius.add(radius);
+    }
     if (
       element.matches(
         "button, a[href], input, select, textarea, [role=button], [role=tab], [role=menuitem], [role=switch], [role=checkbox], [role=option]",
@@ -189,7 +192,11 @@ export function measure(): Audit {
     }
   }
   if (document.documentElement.scrollWidth > innerWidth + 1)
-    found.overflow.add("horizontal");
+    found.overflow.add("document");
+  const main = document.querySelector("main");
+  if (main && main.scrollWidth > main.clientWidth + 1)
+    found.overflow.add("workspace");
+
   return Object.fromEntries(
     Object.entries(found).map(([key, values]) => [key, [...values].sort()]),
   );
@@ -212,5 +219,5 @@ export async function settled(page: Page) {
     ]),
   );
   await page.waitForTimeout(150);
-  return page.evaluate(measure);
+  return page.evaluate(measure, { tokens, appFont });
 }

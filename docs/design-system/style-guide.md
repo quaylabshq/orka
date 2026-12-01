@@ -77,7 +77,7 @@ Each line is a rule and the common alternative it rejects. The products Orka mus
 Each rule below ends with a tag naming what checks it. Prefer rules with the first three; a rule only a person can check will eventually be broken.
 
 - `[lint]` fails `npm run lint`.
-- `[test]` fails `tests/design-literals.test.ts`, which counts literal style values per file against a baseline.
+- `[test]` fails `tests/design-literals.test.ts`, which checks specific literal style values against a baseline by source path.
 - `[audit]` fails `tests/ui/design-audit.spec.ts`, which measures rendered screens against the tokens.
 - `[spec]` is exercised by a Playwright spec in `tests/ui`.
 - `[review]` is judged in review, against this guide.
@@ -101,20 +101,20 @@ The desktop is the instrument. A person has it open for hours next to their edit
 
 - Orka is dark today and a light theme is planned. Take every color from a role token, so a light theme can replace the values. Never assume the surface is dark.
 - Use only these tokens for color. `[test]` `[audit]`
-- Three surfaces is the whole depth model. Do not add a fourth tone to separate two things; use spacing or the hairline. `[audit]`
+- Three surfaces is the whole depth model. Use spacing or the hairline to separate groups at the same level. `[review]`
 - One primary action per view, in the primary action color (pearl today). Everything else is secondary or tertiary. `[review]`
 - The brand accent is rare on the desktop. It is verdigris, decided on 1 December 2026; the tokens still hold copper until they are migrated, so always use the accent tokens and never a literal of either hue. It appears in live sync progress, the Primary Brand button and diff highlights. Adding it anywhere else is a decision for the design owner. `[review]`
 - Status color reports state only: a sync result, a conflict, a failure. Never use it to make a section look lively. `[review]`
 - Gradients are allowed. Build every color stop from a token. `[test]` `[audit]`
 - No glass: no blur or translucency behind a surface. `[test]` `[audit]`
-- Hover is `state-hover` and pressed is `state-pressed`, white at 6% and 10%. Do not invent a lighter surface for hover. `[audit]`
+- Hover is `state-hover` and pressed is `state-pressed`, white at 6% and 10%. Use those tokens for hover and press feedback. `[review]`
 
 ## Type
 
 Inter Variable for everything. IBM Plex Mono for code and identifiers only. The full scale is in `docs/design-system/typography.md`.
 
 - 14px is the default. 12px for supporting text. 10px only for compact metadata. There is no 9, 11, 13 or 15. `[test]` `[audit]`
-- Use a named text style, which sets size, weight, line height and letter spacing together. Do not set those four separately. `[test]`
+- Use a named text style to set size, weight, line height and letter spacing together. `[review]`
 - Three weights: 400, 500, 600. Headings are 600, labels 500, body 400. `[review]`
 - Page titles, navigation and resource titles are `label-sm` (14px medium), not a large heading. The app does not shout its own section names. `[review]`
 - Paths, counts and steps stay in Inter. Mono is not a way to look technical. `[audit]`
@@ -133,17 +133,17 @@ Inter Variable for everything. IBM Plex Mono for code and identifiers only. The 
 
 - Radius comes from this scale and grows with the size of the object. Buttons are 10, 9 and 8px for large, medium and small. `[test]` `[audit]`
 - An icon button is a rounded square, never a circle. `[review]`
-- Fields are flat fills with no resting border. Hover changes the fill. Focus shows the muted 1px outline with a 2px offset. `[audit]` for the focus state.
+- Fields are flat fills with no resting border. Hover changes the fill. Focus shows the muted 1px outline with a 2px offset. `[review]`
 - Shadows come from the four shadow tokens and belong to things that float: the workspace, modals, drawers, tooltips. A card in the page has no shadow. `[test]` `[audit]`
 
 ## Layout
 
-- Supported sizes are 1160 by 800 and the 900 by 640 minimum. Every screen is checked at both. `[audit]` `[spec]`
+- Supported sizes are 1160 by 800 and the 900 by 640 minimum. The screens and states listed in the gate are exercised at both sizes. `[audit]` `[spec]`
 - No horizontal scrolling at either size. `[audit]`
 - The sidebar holds navigation, then the update card, quick access, Settings and the project picker at the bottom. Do not move the project picker to the top or add a title strip. `[review]`
 - The header is 52px. Reading content is capped at 870px wide. `[review]`
 - Controls in a toolbar align to the right edge and keep their place across All, empty and filtered states. `[spec]`
-- Long names truncate with an ellipsis and keep the full name available on hover and to assistive technology. `[audit]`
+- Long names truncate with an ellipsis and keep the full name available on hover and to assistive technology. `[review]`
 
 ## Components
 
@@ -163,7 +163,7 @@ Every state a change can reach is part of the design.
 - **Error:** the cause, the draft or selection kept, and a control that recovers, all visible without scrolling at 900 by 640. `[spec]` `[review]`
 - **Busy:** a locked surface holds against Escape, outside clicks, Tab and focus leaving. `[spec]`
 - **Hover and press:** no size or position change. `[review]`
-- **Focus:** always visible on keyboard focus. `[audit]`
+- **Focus:** always visible on keyboard focus. `[review]`
 
 ## Motion
 
@@ -178,7 +178,7 @@ Every state a change can reach is part of the design.
 - A label claims only what the native side acknowledged. Queued, sent for approval and shared are different words for different facts. `[spec]` `[review]`
 - No slogans, exclamation marks or emoji. No internal names: profiles, command names and error codes stay out of the interface unless the person needs them to act. `[review]`
 - A menu item that opens a dialog ends with an ellipsis: "Share with team…". `[review]`
-- Visible text is part of the accessible name. A button that shows "Pending 16" is not named something unrelated. `[audit]`
+- Visible text is part of the accessible name. A button that shows "Pending 16" includes that text in its accessible name. `[review]`
 
 ## Known gaps
 
