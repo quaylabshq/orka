@@ -134,8 +134,7 @@
           "type": "string",
           "enum": [
             "codex",
-            "claude",
-            "pi"
+            "claude"
           ]
         },
         "query": {
