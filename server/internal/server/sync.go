@@ -9,6 +9,7 @@ import (
 
 type ChangeOptions struct {
 	Preview, Review, Exact, LegacyReview bool
+	memoryEdit                           memoryEditTime
 	// A reviewed decision commits the selected bytes against the immutable original upload.
 	Original Object
 }
@@ -112,7 +113,7 @@ func (s *Store) saveChange(q *Queries, user string, input Object, revision int64
 	q.Exec("insert into orka.resources values($1,$2,$3,$4) on conflict(project_id,id) do update set revision=excluded.revision,payload=excluded.payload", project, resource["resourceId"], resource["revision"], resource)
 	s.saveSnapshot(q, project, resource)
 	event := Object{"revision": revision, "resource": resource, "conflicts": conflicts, "activity": activity}
-	if proof := object(resource["memorySource"]); proof["resourceId"] != nil && number(proof["revision"]) > 0 {
+	if proof := object(resource["memorySource"]); !flag(resource[memoryTimeDerived]) && proof["resourceId"] != nil && number(proof["revision"]) > 0 {
 		event["evidenceScore"], event["evidenceReason"] = 2, "verified_source_revision"
 	}
 	if len(resolutions) > 0 {
@@ -195,6 +196,8 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	project := text(input["projectId"])
 	incoming := clone(object(input["resource"]))
 	delete(incoming, "memorySource") // Proof is computed at admission from the locked project.
+	delete(incoming, memoryEditedAtField)
+	delete(incoming, memoryTimeDerived)
 	id := text(incoming["resourceId"])
 	if !s.requireActiveSource(q, project, incoming["sourceId"]) {
 		return nil
@@ -228,10 +231,12 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	}
 	s.verifyFiles(q, project, user, array(incoming["files"]))
 	s.sourcePermissions(q, user, project, incoming, existing, options.Preview)
+	var timeDerivedSource bool
 	if !flag(incoming["deleted"]) && text(field(incoming["memory"], "mirrorOf")) != "" {
 		source := s.memoryMirrorSource(q, user, project, existing, incoming)
 		if source != nil && memoryFileHash(source) == memoryFileHash(incoming) {
 			incoming["memorySource"] = Object{"resourceId": source["resourceId"], "revision": source["revision"]}
+			timeDerivedSource = flag(source[memoryTimeDerived])
 		} else if options.Exact {
 			q.Require(false, 409, "The source of record changed; refresh the memory")
 			return nil
@@ -285,7 +290,8 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	if current != nil {
 		owner = text(current["owner"])
 	}
-	resource := merge(incoming, Object{"hash": Hash(Object{"files": incoming["files"], "deleted": incoming["deleted"]}), "projectId": project, "revision": revision, "owner": owner, "updatedBy": user, "updatedAt": stamp()})
+	revisionFields := Object{"projectId": project, "revision": revision, "owner": owner, "updatedBy": user, "updatedAt": stamp()}
+	resource := merge(incoming, merge(revisionFields, Object{"hash": Hash(Object{"files": incoming["files"], "deleted": incoming["deleted"]})}))
 	if text(current["kind"]) == "session" && user != text(current["owner"]) {
 		if !q.Require(p["rolePolicies"] != nil && flag(incoming["deleted"]) && (len(array(incoming["files"])) == 0 || Hash(incoming["files"]) == Hash(current["files"])), 403, "Copy a teammate session before editing it") {
 			return nil
@@ -297,6 +303,7 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	}
 	differs := current != nil && (Hash(current["files"]) != Hash(resource["files"]) || current["deleted"] != resource["deleted"])
 	resolutions := []any{}
+	var winnerTime int64
 	if text(resource["kind"]) == "memory" && !flag(resource["deleted"]) && !options.Exact && !(flag(access["governed"]) && policyClass(resource) == "instructions") {
 		read := func(r Object) string {
 			if r == nil || flag(r["deleted"]) || len(array(r["files"])) == 0 {
@@ -332,13 +339,22 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 			resolver = jev.OwnerDecisions()
 		}
 		merged, answers, err := planner(q.ctx, original, accepted, proposed, details, resolver)
+		var keepCurrent bool
 		if choice, ok := err.(*MemoryOwnerDecision); ok && policyClass(resource) == "memory" {
-			return s.queueMemoryDecision(q, user, identity, p, base, current, resource, choice, options.Preview)
+			if !options.Preview && !options.Review && !options.LegacyReview {
+				merged, winnerTime, keepCurrent = options.memoryEdit.resolve(base, current, incoming, choice)
+			}
+			if winnerTime == 0 {
+				return s.queueMemoryDecision(q, user, identity, p, base, current, resource, choice, options.Preview)
+			}
+			err = nil
 		}
 		if !q.Check(err) {
 			return nil
 		}
-		if _, mirror := details["verifiedMirror"].(verifiedMemoryMirror); !mirror {
+		if _, mirror := details["verifiedMirror"].(verifiedMemoryMirror); keepCurrent {
+			resource = merge(s.keepMemoryVersion(q, project, base, current, resource, merged), revisionFields)
+		} else if !mirror {
 			resource = s.memoryVersion(q, project, base, current, resource, merged)
 		}
 		resolutions = answers
@@ -363,6 +379,8 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	if options.Preview {
 		return Object{"event": Object{"revision": revision, "resource": resource, "conflicts": conflicts, "activity": nil, "memoryResolutions": resolutions}, "conflict": len(conflicts) > 0}
 	}
+	options.memoryEdit.record(resource, current, incoming, winnerTime)
+	recordMemoryTimeProvenance(resource, current, identity, winnerTime != 0 || timeDerivedSource)
 	return s.saveChange(q, user, identity, revision, resource, conflicts, nil, resolutions)
 }
 func (s *Store) resolve(q *Queries, user string, input Object) Object {

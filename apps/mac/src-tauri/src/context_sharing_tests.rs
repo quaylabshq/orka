@@ -29,6 +29,148 @@ fn queued(f: &Fixture) -> Value {
     db::rows(&f.db, "SELECT json_object('id',id,'project',project,'path',path,'value',json(value)) FROM outbox ORDER BY rowid", &[]).unwrap().remove(0)
 }
 
+#[test]
+fn learned_memory_push_freezes_local_edit_time_and_retries_with_current_preference() {
+    use crate::memory_upload_review::{request_edit_time, MemoryPush};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    for governed in [false, true] {
+        let mut f = fixture("owner");
+        f.project["governed"] = json!(governed);
+        db::upsert(
+            &f.db,
+            "projects",
+            f.project["id"].as_str().unwrap(),
+            "",
+            &f.project,
+        )
+        .unwrap();
+        let path = native_memory(&f, "Run integration checks before deployment.\n");
+        fs::File::open(&path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(UNIX_EPOCH + Duration::from_millis(1_790_000_000_321)),
+            )
+            .unwrap();
+        indexer::scan(&f.db, &f.project).unwrap();
+        let snapshot = queued(&f);
+        let body = context_sharing::wire_change(&snapshot).unwrap();
+        assert_eq!(body["memoryEditedAtMs"], Value::Null);
+        assert_eq!(body["resource"]["memoryEditedAtMs"], Value::Null);
+        assert_eq!(
+            request_edit_time(&f.db, snapshot["id"].as_str().unwrap()).unwrap(),
+            Some(1_790_000_000_321)
+        );
+        let path_for_retry = || MemoryPush::QuietHold.push_path(&f.db, &body).unwrap();
+        assert_eq!(
+            path_for_retry(),
+            "/v2/sync/push?memoryDecision=2&memoryConflict=newest&memoryEditedAtMs=1790000000321"
+        );
+        fs::write(
+            path,
+            "A newer edit remains local while this request is retried.\n",
+        )
+        .unwrap();
+        db::set(&f.db, "memoryNewestEditWins", &json!(false)).unwrap();
+        assert_eq!(
+            path_for_retry(),
+            "/v2/sync/push?memoryDecision=2&memoryEditedAtMs=1790000000321"
+        );
+        assert_eq!(
+            MemoryPush::Legacy.push_path(&f.db, &body).unwrap(),
+            "/v2/sync/push"
+        );
+        assert_eq!(
+            MemoryPush::OwnerReview.push_path(&f.db, &body).unwrap(),
+            "/v2/sync/push?memoryDecision=1"
+        );
+        assert_eq!(queued(&f)["value"], snapshot["value"]);
+        let request_id = snapshot["id"].as_str().unwrap();
+        f.db.execute("DELETE FROM outbox WHERE id=?", [request_id])
+            .unwrap();
+        assert_eq!(request_edit_time(&f.db, request_id).unwrap(), None);
+        assert_eq!(path_for_retry(), "/v2/sync/push?memoryDecision=2");
+        if governed {
+            let draft = snapshot["value"]["contextDraft"].as_str().unwrap();
+            context_sharing::queue(&f.db, &f.project, draft).unwrap();
+            assert_eq!(queued(&f)["value"], snapshot["value"]);
+            assert_eq!(
+                path_for_retry(),
+                "/v2/sync/push?memoryDecision=2&memoryEditedAtMs=1790000000321"
+            );
+        }
+    }
+}
+
+#[test]
+fn memory_draft_keeps_the_first_verified_edit_time_until_reactivated() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let f = fixture("owner");
+    let project_id = f.project["id"].as_str().unwrap();
+    let source_id = uuid::Uuid::new_v4().to_string();
+    let first = source_memory(&source_id);
+    let path = native_memory(&f, "Saved learning\n");
+    let paths = json!([path]);
+    let touch = |edit_ms| {
+        fs::File::open(&path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_millis(edit_ms)),
+            )
+            .unwrap();
+    };
+    let capture = |resource: &Value, files: &Value| {
+        governance::capture(&f.db, &f.project, resource, files).unwrap()
+    };
+    let no_paths = json!([]);
+    let read = |id: &str| {
+        db::rows(
+            &f.db,
+            "SELECT value FROM drafts WHERE id=? AND project=?",
+            &[&id, &project_id],
+        )
+        .unwrap()
+        .remove(0)
+    };
+
+    touch(1_790_000_000_321);
+    let id = capture(&first, &paths);
+    touch(1_790_000_300_123);
+    assert_eq!(capture(&first, &paths), id);
+    assert_eq!(read(&id)["memoryEditedAtMs"], 1_790_000_000_321_i64);
+
+    let mut second = first.clone();
+    second["files"] = json!([{"path":"content.md","hash":db::blob(b"Other learning\n").unwrap(),"size":15,"executable":false}]);
+    assert_ne!(capture(&second, &no_paths), id);
+    assert_eq!(read(&id)["dismissalReason"], "source_replaced");
+
+    assert_eq!(capture(&first, &no_paths), id);
+    assert_eq!(read(&id)["status"], "local");
+    assert_eq!(read(&id)["memoryEditedAtMs"], Value::Null);
+    assert_eq!(capture(&first, &paths), id);
+    assert_eq!(read(&id)["memoryEditedAtMs"], 1_790_000_300_123_i64);
+}
+
+#[test]
+fn memory_edit_time_ignores_transformed_and_mismatched_snapshots() {
+    let f = fixture("owner");
+    let original = "Run integration checks before deployment.\n";
+    let file = native_memory(&f, original);
+    let exact = json!({"kind":"memory","source":"codex","logicalPath":"codex/summaries/case.md","files":[{"path":"content.md","hash":db::digest(original.as_bytes()),"size":original.len()}]});
+    let verified = crate::memory_upload_review::verified_edit_time;
+    assert!(verified(&exact, &file).is_some());
+    let mut derived = exact.clone();
+    derived["logicalPath"] = json!("codex/entries/case.md");
+    assert_eq!(verified(&derived, &file), None);
+    let mut instruction = exact.clone();
+    instruction["logicalPath"] = json!("instructions/AGENTS.md");
+    assert_eq!(verified(&instruction, &file), None);
+    fs::write(&file, "The snapshot no longer matches the file.\n").unwrap();
+    assert_eq!(verified(&exact, &file), None);
+}
+
 fn source_project(f: &Fixture) -> (Value, String, String) {
     let removed = uuid::Uuid::new_v4().to_string();
     let active = uuid::Uuid::new_v4().to_string();

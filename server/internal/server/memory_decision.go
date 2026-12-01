@@ -67,6 +67,18 @@ func (s *Store) memoryVersion(q *Queries, project string, base, current, resourc
 	return merge(resource, Object{"files": []any{merge(first, Object{"hash": hash, "size": len(data), "executable": executable})}})
 }
 
+func (s *Store) keepMemoryVersion(q *Queries, project string, base, current, proposed Object, body string) Object {
+	template := current
+	if flag(current["deleted"]) {
+		template = proposed
+	}
+	keep := resourceInputOnly(s.memoryVersion(q, project, base, current, template, body))
+	if Hash(keep["files"]) != Hash(current["files"]) && proposed["contextSources"] != nil {
+		keep["contextSources"] = proposed["contextSources"]
+	}
+	return keep
+}
+
 func (s *Store) queueMemoryDecision(q *Queries, user string, input, policy, base, current, proposed Object, choice *MemoryOwnerDecision, suggest bool) Object {
 	project := text(input["projectId"])
 	keep, take := resourceInputOnly(current), resourceInputOnly(proposed)
@@ -76,14 +88,7 @@ func (s *Store) queueMemoryDecision(q *Queries, user string, input, policy, base
 		sourceRevision = s.resource(q, project, mirror)["revision"]
 	} else {
 		if !flag(current["deleted"]) || choice.CurrentText != "" {
-			template := current
-			if flag(current["deleted"]) {
-				template = proposed
-			}
-			keep = resourceInputOnly(s.memoryVersion(q, project, base, current, template, choice.CurrentText))
-			if Hash(keep["files"]) != Hash(current["files"]) && proposed["contextSources"] != nil {
-				keep["contextSources"] = proposed["contextSources"]
-			}
+			keep = s.keepMemoryVersion(q, project, base, current, proposed, choice.CurrentText)
 		}
 		take = resourceInputOnly(s.memoryVersion(q, project, base, current, proposed, choice.ProposedText))
 	}

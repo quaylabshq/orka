@@ -70,6 +70,11 @@ records both local manifests, the accepted and base manifests, and any clean
 candidate. The current files stay in place. Sync revisits the decision when
 the inputs change, without adding a review request.
 
+Settings → Sync & startup lets a Mac prefer the newer local edit for an
+otherwise held learned-memory conflict. It is enabled by default on that Mac.
+The upload keeps the edit time captured with its frozen bytes across retries.
+When a participating clock is missing or the times tie, the conflict stays held.
+
 ## Project lifecycle
 
 Project lifecycle, account membership and attachment to this Mac are separate
