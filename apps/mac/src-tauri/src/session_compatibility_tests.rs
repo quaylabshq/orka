@@ -206,6 +206,7 @@ fn synced_claude_sessions_stay_cached_until_an_explicit_open() {
     sync::materialize(&f.db, &f.project, &later).unwrap();
     let mut expected = binding;
     expected["availableRevision"] = json!(3);
+    expected["availableManifest"] = json!(indexer::manifest_hash(&later["files"]));
     assert_eq!(indexer::binding(&f.db, &id).unwrap(), expected);
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
@@ -244,6 +245,7 @@ fn incoming_codex_updates_preserve_existing_native_history_and_binding() {
     sync::materialize(&f.db, &f.project, &incoming).unwrap();
     let mut expected = binding.clone();
     expected["availableRevision"] = json!(2);
+    expected["availableManifest"] = json!(indexer::manifest_hash(&incoming["files"]));
     assert_eq!(indexer::binding(&f.db, id).unwrap(), expected);
     for (path, bytes) in paths.iter().zip(originals) {
         assert_eq!(fs::read(path).unwrap(), bytes);

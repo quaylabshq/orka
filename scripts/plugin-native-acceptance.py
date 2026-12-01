@@ -35,7 +35,7 @@ if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
 active_user = uid
-scopes = ["orka.read", "orka.write", "orka.manage"]
+scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session"]
 
 
 def compact(value):
@@ -638,7 +638,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             "resourceId": str(uuid.uuid4()),
             "tool": "codex",
         }
-        readonly.tool("open_session", open_session, error="orka.write")
+        readonly.tool("open_session", open_session, error="orka.open_session")
         readonly.tool(
             "update_permissions",
             {
@@ -650,6 +650,10 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             error="orka.manage",
         )
         assert len(requests) == before
+        writer_without_launch = Bridge("Write access only")
+        approve(writer_without_launch, ["orka.read", "orka.write"])
+        writer_without_launch.tool("open_session", open_session, error="orka.open_session")
+        writer_without_launch.close()
         approve(bridge)
         bridge.tool("open_session", open_session, error="Resource unavailable")
         assert bridge.tool("get_profile")["accountId"] == uid

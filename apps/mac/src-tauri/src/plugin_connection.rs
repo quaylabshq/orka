@@ -13,7 +13,8 @@ use uuid::Uuid;
 pub const RECONNECT: &str =
     "Reconnect the Orka connector in your assistant, then approve the new session in Orka.";
 const STATE_FILE: &str = "plugin-connection.json";
-const SCOPES: [&str; 3] = ["orka.read", "orka.write", "orka.manage"];
+pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
+const SCOPES: [&str; 4] = ["orka.read", "orka.write", "orka.manage", OPEN_SESSION_SCOPE];
 
 fn state_lock() -> Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -257,9 +258,23 @@ fn public_session(value: &Value, generation: &Value) -> Value {
     result
 }
 fn preview(value: &Value) -> Value {
+    let descriptions: Vec<_> = value["requestedScopes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|scope| match scope.as_str()? {
+            "orka.read" => Some("Read local and shared project context."),
+            "orka.write" => Some(
+                "Share content, install skills, edit memories and plans, and retry or repair sync.",
+            ),
+            "orka.manage" => Some("Manage project permissions and review requests."),
+            OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
+            _ => None,
+        })
+        .collect();
     json!({"requestId":value["requestId"],"account":value["account"],"serviceOrigin":value["binding"]["service_origin"],
         "client":value["client"],"verified":value["assistantApp"].is_string(),"scopes":value["requestedScopes"],"expiresAt":value["expiresAt"],
-        "permissionDescriptions":["Read local and shared project context.","Open selected sessions, share selected content, install skills, update memories and plans, and retry or repair synchronization.","Manage project permissions and review requests within your existing authority."]})
+        "permissionDescriptions":descriptions})
 }
 
 pub(crate) fn initialize_session(
@@ -685,9 +700,14 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
         .cloned()
         .unwrap_or_else(|| value["requestedScopes"].clone());
     let list = scopes.as_array().ok_or("Choose connector access")?;
+    let requested = value["requestedScopes"]
+        .as_array()
+        .ok_or("Choose connector access")?;
     if !list.contains(&json!("orka.read"))
-        || list.iter().any(|s| !SCOPES.iter().any(|a| s == a))
-        || list.len() > 3
+        || list
+            .iter()
+            .any(|s| !requested.contains(s) || !SCOPES.iter().any(|a| s == a))
+        || list.len() > SCOPES.len()
     {
         return Err("Choose read access and only the requested connector scopes".into());
     }

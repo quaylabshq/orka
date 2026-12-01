@@ -232,6 +232,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
                               "orka.read": "Read",
                               "orka.write": "Write",
                               "orka.manage": "Manage",
+                              "orka.open_session": "Open sessions",
                             })[value] ?? value,
                         )
                         .join(" · ")

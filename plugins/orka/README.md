@@ -45,7 +45,7 @@ Pi can fetch existing shared memories, skills, and sessions. It can load install
 
 ## Access and tools
 
-The single server exposes 28 unique tools. Reads require `orka.read`. Mutations require `orka.write`; permission changes and request decisions require `orka.manage`, in addition to read access and existing project permissions. Approval cannot bypass service permissions, owner review, source restrictions or revision checks. ENV content is excluded.
+The single server exposes 28 unique tools. Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
 
 | Area | Tools |
 | --- | --- |
@@ -74,7 +74,7 @@ Only an explicit request authorizes publishing one selected frozen snapshot. Use
 
 `prepare_claude_handoff` returns selected shared excerpts, source revisions and URLs plus supplied current-chat context as Markdown and a starter prompt. It does not transfer unseen history, credentials, local changes or executable agent state, and does not publish a resource.
 
-Use `open_session` only when the user explicitly asks to open a specific session in Codex or Claude. Pass the exact `projectId` and session `resourceId` from `list_sessions` or `list_local_resources`, the target `tool`, and the listed `expectedRevision` for a shared session. The session must be available in this Mac's Orka library and its repository must be connected. Opening in the original provider resumes existing history or creates one local copy on first open. Opening in the other provider starts a separate handoff. The default desktop destination opens a prefilled composer for review. A terminal destination can send the initial prompt immediately. Check the destination before repeating an unconfirmed launch.
+Use `open_session` only when the user explicitly asks to open a specific session in Codex or Claude. Pass the exact `projectId` and session `resourceId` from `list_sessions` or `list_local_resources`, the target `tool`, and the listed `expectedRevision` for a shared session. The session must be available in this Mac's Orka library and its repository must be connected. Shared snapshots reflect the Mac's latest authorized sync. Opening in the original provider resumes existing history or creates one local copy on first open. Opening in the other provider starts a separate handoff. The default desktop destination opens a prefilled composer for review. A terminal destination can send the initial prompt immediately. Check the destination before repeating an unconfirmed launch.
 
 ## Package locally
 

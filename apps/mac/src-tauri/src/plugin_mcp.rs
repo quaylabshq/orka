@@ -134,16 +134,11 @@ pub(crate) async fn call_session(
         .iter()
         .find(|t| t["name"] == name)
         .and_then(|t| t["scope"].as_str())
-        .unwrap_or(
-            if matches!(
-                name,
-                "share_selected" | "install_skill" | "open_session" | "retry_sync" | "repair_sync"
-            ) {
-                "orka.write"
-            } else {
-                "orka.read"
-            },
-        );
+        .unwrap_or(match name {
+            "open_session" => plugin_connection::OPEN_SESSION_SCOPE,
+            "share_selected" | "install_skill" | "retry_sync" | "repair_sync" => "orka.write",
+            _ => "orka.read",
+        });
     let binding = plugin_connection::authorize(id, secret, scope)?;
     let outcome = async {
         if shared.iter().any(|t| t["name"] == name) {

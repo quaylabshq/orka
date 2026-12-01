@@ -1538,6 +1538,7 @@ fn materialize_install(
         }
         if b["nativeId"].is_string() {
             b["availableRevision"] = resource["revision"].clone();
+            b["availableManifest"] = json!(indexer::manifest_hash(&resource["files"]));
         } else {
             b["previous"] = b["base"].clone();
             b["base"] = resource.clone();
@@ -2369,9 +2370,15 @@ impl PullApplyState {
         let Some(b) = self.bindings.get(id) else {
             return false;
         };
-        if b["base"]["revision"] != resource["revision"]
-            || b["base"]["deleted"] != resource["deleted"]
-            || b["base"]["files"] != resource["files"]
+        let cached_session_is_current = kind == "session"
+            && resource["deleted"] != true
+            && b["nativeId"].is_string()
+            && b["availableRevision"] == resource["revision"]
+            && b["availableManifest"] == indexer::manifest_hash(&resource["files"]);
+        if !cached_session_is_current
+            && (b["base"]["revision"] != resource["revision"]
+                || b["base"]["deleted"] != resource["deleted"]
+                || b["base"]["files"] != resource["files"])
         {
             return false;
         }

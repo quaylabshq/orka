@@ -472,11 +472,17 @@ export async function settingsFixture(
                   id: "fixture-assistant",
                   name: options.pluginClientName ?? "Fixture Assistant",
                 },
-                scopes: ["orka.read", "orka.write", "orka.manage"],
+                scopes: [
+                  "orka.read",
+                  "orka.write",
+                  "orka.manage",
+                  "orka.open_session",
+                ],
                 permissionDescriptions: [
                   "Read local and shared project context.",
-                  "Open selected sessions, share selected content, install skills, update memories and plans, and retry or repair synchronization.",
-                  "Manage project permissions and review requests within your existing authority.",
+                  "Share content, install skills, edit memories and plans, and retry or repair sync.",
+                  "Manage project permissions and review requests.",
+                  "Open selected sessions in Codex or Claude.",
                 ],
                 expiresAt: new Date(Date.now() + 60000).toISOString(),
                 verified: options.pluginRemembered,
@@ -527,7 +533,12 @@ export async function settingsFixture(
                           id: "fixture-assistant",
                           name: options.pluginClientName ?? "Fixture Assistant",
                         },
-                        scopes: ["orka.read", "orka.write", "orka.manage"],
+                        scopes: [
+                          "orka.read",
+                          "orka.write",
+                          "orka.manage",
+                          "orka.open_session",
+                        ],
                         state:
                           controls.pluginState === "linked"
                             ? "approved"
