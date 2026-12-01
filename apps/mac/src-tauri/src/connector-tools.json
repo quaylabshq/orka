@@ -529,7 +529,7 @@
   },
   {
     "name": "create_memory",
-    "description": "Save new project or repository knowledge. Preserves project permissions and returns published or approval_required. A stable requestId prevents duplicate retries.",
+    "description": "Save new project or repository knowledge. Optional mirrorOf binds the new memory to the matching accepted bytes of a readable learned-memory source in the same repository and scope. Preserves project permissions and returns published or approval_required. A stable requestId prevents duplicate retries.",
     "scope": "orka.write",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -575,6 +575,11 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           }
+        },
+        "mirrorOf": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
         }
       },
       "required": [
