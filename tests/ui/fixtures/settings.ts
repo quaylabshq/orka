@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project } from "../../../apps/mac/src/types.js";
 
 interface UpdateStatus {
@@ -35,6 +36,12 @@ export async function settingsFixture(
     pluginRemembered?: boolean;
     pluginStatusDelay?: number;
     pluginSessionCount?: number;
+    pluginUpdates?: {
+      status: PluginUpdateStatus;
+      results?: PluginUpdateStatus[];
+      updateDelay?: number;
+      checkError?: boolean;
+    };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
     pendingRequests?: boolean;
@@ -336,6 +343,15 @@ export async function settingsFixture(
       pluginStatusDelay: options.pluginStatusDelay ?? 0,
       pluginSessionCount: options.pluginSessionCount ?? 1,
       pluginStatusError: "",
+      pluginUpdateStatus: options.pluginUpdates?.status ?? {
+        bundledVersion: "0.3.3",
+        hosts: [
+          { host: "codex", status: "not_installed", installedVersion: null },
+          { host: "claude", status: "not_installed", installedVersion: null },
+        ],
+      },
+      pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
+      pluginUpdateResults: options.pluginUpdates?.results ?? [],
       handoffs: Array.isArray(options.handoffs)
         ? structuredClone(options.handoffs)
         : options.handoffs === "empty"
@@ -562,6 +578,20 @@ export async function settingsFixture(
             if (controls.pluginStatusError)
               throw new Error(controls.pluginStatusError);
             return result;
+          }
+          if (command === "plugin_update_status") {
+            if (controls.pluginUpdateCheckError) {
+              controls.pluginUpdateCheckError = false;
+              throw "Plugin status unavailable";
+            }
+            return structuredClone(controls.pluginUpdateStatus);
+          }
+          if (command === "update_orka_plugins") {
+            await wait(options.pluginUpdates?.updateDelay ?? 0);
+            controls.pluginUpdateStatus =
+              controls.pluginUpdateResults.shift() ??
+              controls.pluginUpdateStatus;
+            return structuredClone(controls.pluginUpdateStatus);
           }
           if (command === "update_status") {
             const update = structuredClone(controls.update);

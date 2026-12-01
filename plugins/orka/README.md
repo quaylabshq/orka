@@ -1,4 +1,4 @@
-# Orka plugin 0.3.2
+# Orka plugin 0.3.3
 
 The plugin uses **one login: the account signed in to Orka desktop**. It has one stdio server and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and resource operations.
 
@@ -23,7 +23,13 @@ Orka remembers the selected access for Codex, Claude Code, and Claude when macOS
 
 `get_connection_status` works before approval and reports if Orka is closed, without exposing project content. The connector retries registration when Orka opens.
 
-When upgrading from plugin 0.2.0, update the installed plugin as well as Orka desktop. A local plugin marketplace must also contain the new 0.3.2 package; publishing a desktop release does not refresh a local marketplace. The new package has one stdio `orka` connector. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
+### Update from Orka desktop
+
+Open **Settings → Connectors** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. This works with the default macOS app location and requires the assistant’s plugin-management CLI to be available.
+
+After the update, reopen the assistants shown as updated to load the new skills. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
+
+When upgrading from plugin 0.2.0, update the installed plugin as well as Orka desktop. The new package has one stdio `orka` connector. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
 
 Closing the main window keeps Orka available through its menu bar. Explicit Quit stops the broker. Open Orka to use the connector after Quit.
 
@@ -79,7 +85,7 @@ Use `open_session` only when the user explicitly asks to open a specific session
 ## Package locally
 
 ```sh
-node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.2.zip
+node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.3.zip
 ```
 
 This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, the shared desktop bridge configuration, skills, and assets. Packaging works offline and contains no account credentials. The default executable is `/Applications/Orka.app/Contents/MacOS/portable-workspace-mac`. For an isolated development app/profile:
@@ -93,7 +99,7 @@ A profile only selects the desktop instance; it never supplies account authority
 For Claude Code:
 
 ```sh
-unzip artifacts/orka-plugin-0.3.2.zip -d artifacts/orka-plugin
+unzip artifacts/orka-plugin-0.3.3.zip -d artifacts/orka-plugin
 claude plugin validate artifacts/orka-plugin/orka --strict
 claude --plugin-dir artifacts/orka-plugin/orka
 ```

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
+import type { PluginUpdateStatus } from "../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 import { join } from "node:path";
 
@@ -413,6 +414,159 @@ test("connections show reconnect instructions and refresh recorded approval", as
         .analyze()
     ).violations,
   ).toEqual([]);
+});
+
+const pluginReport = (
+  ...hosts: PluginUpdateStatus["hosts"]
+): PluginUpdateStatus => ({ bundledVersion: "0.3.3", hosts });
+const outdatedPlugins = pluginReport(
+  { host: "codex", status: "update_available", installedVersion: "0.3.0" },
+  { host: "claude", status: "update_available", installedVersion: "0.3.2" },
+);
+
+test("updates both installed Orka plugins with one action", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: outdatedPlugins,
+      updateDelay: 600,
+      results: [
+        pluginReport(
+          { host: "codex", status: "updated", installedVersion: "0.3.3" },
+          { host: "claude", status: "updated", installedVersion: "0.3.3" },
+        ),
+      ],
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connectors", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  const update = plugins.getByRole("button", { name: "Update Orka Plugin" });
+  await expect(page.getByText("Not connected", { exact: true })).toBeVisible();
+  await expect(update).toBeEnabled();
+  await expect(plugins).toContainText("Version 0.3.3 included with Orka");
+  await expect(plugins).toContainText("0.3.0 · Update available");
+  await expect(plugins).toContainText("0.3.2 · Update available");
+  await capture(page, "plugin-update-available");
+  await update.press("Enter");
+  await expect(
+    plugins.getByRole("button", { name: "Updating…" }),
+  ).toBeDisabled();
+  await expect(plugins).toContainText(
+    "Reopen Codex and Claude Code to use the update.",
+  );
+  await expect(
+    plugins.getByText("0.3.3 · Updated", { exact: true }),
+  ).toHaveCount(2);
+  await expect(update).toBeDisabled();
+  await capture(page, "plugin-update-complete");
+  expect(
+    (await settingsCalls(page)).filter(({ command }) =>
+      ["update_orka_plugins", "plugin_authorization"].includes(command),
+    ),
+  ).toEqual([{ command: "update_orka_plugins", args: {} }]);
+});
+
+test("can retry a partial Orka plugin update in a compact window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: outdatedPlugins,
+      results: [
+        pluginReport(
+          { host: "codex", status: "updated", installedVersion: "0.3.3" },
+          { host: "claude", status: "error", installedVersion: "0.3.2" },
+        ),
+        pluginReport(
+          { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+          { host: "claude", status: "updated", installedVersion: "0.3.3" },
+        ),
+      ],
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connectors", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await plugins.getByRole("button", { name: "Update Orka Plugin" }).click();
+  await expect(plugins).toContainText("0.3.2 · Couldn’t update");
+  await expect(plugins).toContainText("Reopen Codex to use the update.");
+  const retry = plugins.getByRole("button", { name: "Retry plugin update" });
+  await expect(retry).toBeInViewport();
+  expect(
+    await plugins.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true);
+  await plugins.scrollIntoViewIfNeeded();
+  await capture(page, "plugin-update-retry");
+  expect(
+    (
+      await new AxeBuilder({ page })
+        .include(".connector-plugin-update-header")
+        .analyze()
+    ).violations,
+  ).toEqual([]);
+  await retry.click();
+  await expect(plugins).toContainText(
+    "Reopen Codex and Claude Code to use the update.",
+  );
+  await expect(
+    plugins.getByRole("button", { name: "Update Orka Plugin" }),
+  ).toBeDisabled();
+});
+
+test("rechecks plugin status without changing disabled or missing installs", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    pluginUpdates: {
+      checkError: true,
+      status: pluginReport(
+        { host: "codex", status: "disabled", installedVersion: "0.3.0" },
+        { host: "claude", status: "not_installed", installedVersion: null },
+      ),
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connectors", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await expect(plugins.getByRole("alert")).toHaveText(
+    "Couldn’t check installed plugins.",
+  );
+  await plugins.getByRole("button", { name: "Retry check" }).click();
+  await expect(plugins).toContainText(
+    "Enable the plugin in Codex to update it here",
+  );
+  await expect(plugins).toContainText("No installation managed by Orka");
+  await expect(
+    plugins.getByRole("button", { name: "Update Orka Plugin" }),
+  ).toBeDisabled();
+  const calls = await settingsCalls(page);
+  expect(
+    calls.filter(({ command }) => command === "plugin_update_status"),
+  ).toHaveLength(2);
+  expect(
+    calls.filter(({ command }) => command === "update_orka_plugins"),
+  ).toHaveLength(0);
 });
 
 test("connector installation instructions open the maintained guide and recover from browser failure", async ({

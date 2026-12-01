@@ -18,6 +18,8 @@ export type NativeCommand =
   | "plugin_connection_status"
   | "plugin_connection_requests"
   | "plugin_connection_attention"
+  | "plugin_update_status"
+  | "update_orka_plugins"
   | "snapshot"
   | "record_desktop_usage"
   | "local_resource_catalog"

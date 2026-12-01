@@ -104,7 +104,7 @@ pub(crate) fn explicit_home(
 }
 
 /// Give a CLI the same native home Orka reads, without overriding its default.
-fn native_home(command: &mut Command, tool: Tool) -> Result<&mut Command> {
+pub(crate) fn native_home(command: &mut Command, tool: Tool) -> Result<&mut Command> {
     Ok(match tool.home_override()? {
         (key, Some(home)) => command.env(key, home),
         (key, None) => command.env_remove(key),
