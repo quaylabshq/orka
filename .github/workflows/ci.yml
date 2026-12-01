@@ -58,15 +58,13 @@ jobs:
       - run: npm run check:repository
       - run: npm run lint && npm run format:check
       - run: npm run typecheck && npm test && npm run build
-  frontend-ui:
-    name: Frontend Chromium (${{ matrix.shard }}/6)
+  frontend-ui-1:
+    name: Frontend Chromium (1/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6]
-    steps:
+    env:
+      SHARD: "1/6"
+    steps: &chromium-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -76,20 +74,61 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:ui -- --shard=${{ matrix.shard }}/6
+      - run: npm run test:ui -- --shard="$SHARD"
+  frontend-ui-2:
+    name: Frontend Chromium (2/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: "2/6"
+    steps: *chromium-steps
+  frontend-ui-3:
+    name: Frontend Chromium (3/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: "3/6"
+    steps: *chromium-steps
+  frontend-ui-4:
+    name: Frontend Chromium (4/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: "4/6"
+    steps: *chromium-steps
+  frontend-ui-5:
+    name: Frontend Chromium (5/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: "5/6"
+    steps: *chromium-steps
+  frontend-ui-6:
+    name: Frontend Chromium (6/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SHARD: "6/6"
+    steps: *chromium-steps
   frontend:
-    needs: [frontend-quality, frontend-ui]
+    # Require each shard directly because a matrix result can hide a runner cancellation.
+    needs:
+      - frontend-quality
+      - frontend-ui-1
+      - frontend-ui-2
+      - frontend-ui-3
+      - frontend-ui-4
+      - frontend-ui-5
+      - frontend-ui-6
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require frontend validation and every browser shard
         env:
-          VALIDATION_RESULT: ${{ needs.frontend-quality.result }}
-          BROWSER_RESULT: ${{ needs.frontend-ui.result }}
+          RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          test "$VALIDATION_RESULT" = success
-          test "$BROWSER_RESULT" = success
+          jq -e 'length == 7 and all(.[]; . == "success")' <<< "$RESULTS"
   mac-recovery:
     name: macOS recovery (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
