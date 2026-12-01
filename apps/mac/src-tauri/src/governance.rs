@@ -262,6 +262,25 @@ pub(crate) fn capture_as(
     } else {
         current["revision"].as_i64().unwrap_or(0)
     };
+    // Reusing historical skill bytes against a new shared base is a new edit.
+    // Keep the old draft and its publication receipt intact.
+    let id = if resource["kind"] == "skill"
+        && base > 0
+        && current["revision"].as_i64() == Some(base)
+        && current["files"] != resource["files"]
+        && db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM drafts WHERE id=?1 AND project=?2
+             AND json_extract(value,'$.status') IN ('published','approved')
+             AND coalesce(json_extract(value,'$.submission.baseRevision'),json_extract(value,'$.baseRevision'))<?3)",
+            params![id, project_id, base],
+            |row| row.get::<_, bool>(0),
+        ).map_err(|error| error.to_string())?
+    {
+        Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("skill-republication:{id}:{base}").as_bytes())
+            .to_string()
+    } else {
+        id
+    };
     let preceding = latest
         .as_ref()
         .map(|latest| {

@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "89bd4259c00ebca2b41841aea07a71214f76d186",
+  "commit": "222699765ad655b1b9f9665a4ce6b04328bbdf1f",
   "candidate": false,
-  "sourceTreeSha256": "44526e233884d6da740020bdea600f66f29976d09cae7befa2278f20dd9c121a",
+  "sourceTreeSha256": "c5df77e71f763a6a56c8f7aa1ef51e3c9ffe9ad37a74cd356e85b821b0405c65",
   "files": [
     {
       "path": ".dockerignore",
@@ -151,7 +151,7 @@
     },
     {
       "path": "docs/compatibility.md",
-      "sha256": "12e9e3207ecdda826c397d5e4e8175d3d0c2a5ca908cb48d9e91f56a3eef0288",
+      "sha256": "27fd72818c647d62e105069188daa31a51365437ececf50420796982bc30405f",
       "mode": 420
     },
     {
@@ -241,17 +241,17 @@
     },
     {
       "path": "GO_THIRD_PARTY_NOTICES.md",
-      "sha256": "e1b7265424e0be97ff4cef4cbaf4a31223724e52a1fe22d9d8994a9587b373a5",
+      "sha256": "bb83c081ddc718a14d0874956ea4f4f8f478c1277f99013c474cbf479e87171d",
       "mode": 420
     },
     {
       "path": "go.mod",
-      "sha256": "db50c10cf30be71f2dae8f6d4c598758763a40ee6f6eb86f408e1221165b1b7a",
+      "sha256": "24984e927f36ddcfc9d24f61d8e743f03574f5cc3f47811bc93e811ea15fb421",
       "mode": 420
     },
     {
       "path": "go.sum",
-      "sha256": "08cd170b48adee980633fcd7a4aca0341d60eb575d8449e1d67fd752f9d89568",
+      "sha256": "df52859e5e7f897b4d35298589b931925ce87efe84167245339701b0da775144",
       "mode": 420
     },
     {
@@ -520,13 +520,23 @@
       "mode": 420
     },
     {
+      "path": "internal/server/skill_links_test.go",
+      "sha256": "87ab40e8f14ff7364e372fe205650551c6d7c709d26d580feca3e4b8ad124f20",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/skill_links.go",
+      "sha256": "3f2ad5f5e9cd1e7804f6a7df097263657b85f5e96410ac12079993888f6442f8",
+      "mode": 420
+    },
+    {
       "path": "internal/server/source_migration.go",
       "sha256": "3547c873932f0c1585768b0f47443d96e4396332eef604b5a57a94a6ddee1095",
       "mode": 420
     },
     {
       "path": "internal/server/sync.go",
-      "sha256": "1dc0eb95b5c23631d1451d2dc81efba285f2c08bce2e4887fa9ef65efde570d3",
+      "sha256": "aafc9e88eb6db913a9bc707c9b588348b912231cf6dc303e69643305bc5c407d",
       "mode": 420
     },
     {
@@ -881,7 +891,7 @@
     },
     {
       "path": "tests/cloud.integration.ts",
-      "sha256": "a8b3e7bd85f8f689c7ed977e3782862e2bc6978d799eebfdadd76fac1cc715f5",
+      "sha256": "e0b27279bccb6c1b50c6b5e6715b6cf8ead4c7eb47d9ac60f18bb9cf33340525",
       "mode": 420
     },
     {
