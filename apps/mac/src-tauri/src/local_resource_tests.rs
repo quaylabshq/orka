@@ -40,17 +40,43 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
         .await
         .unwrap();
     assert_eq!(first["messages"][0]["text"], "Private conversation");
+    let first_snapshot = &first["sessionSnapshot"];
+    assert_eq!(
+        first_snapshot["snapshotHash"],
+        commands::session_snapshot_hash(&stored)
+    );
+    let cached_page = commands::session_messages(id.into(), None, Some(1), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(cached_page["sessionSnapshot"], *first_snapshot);
     let archive = native::codex_home().unwrap().join("archived_sessions");
     fs::create_dir_all(&archive).unwrap();
     let archived = archive.join(original.file_name().unwrap());
     let mut data = fs::read(&original).unwrap();
     data.extend(native::encode(&[json!({"type":"event_msg","payload":{"type":"user_message","message":"A later private turn"}})]));
     fs::write(&original, &data).unwrap();
+    // The reader follows the live bytes even before the catalog is refreshed.
+    let live = commands::session_messages(id.into(), None, Some(0), Some(200))
+        .await
+        .unwrap();
+    assert_ne!(live["sessionSnapshot"], *first_snapshot);
+    let previous = serde_json::from_value(first_snapshot.clone()).unwrap();
+    assert_eq!(
+        crate::handoffs::candidates_with(&f.db, id, Some(&previous)).unwrap_err(),
+        crate::handoffs::REVIEW_CHANGED
+    );
+    let shown = serde_json::from_value(live["sessionSnapshot"].clone()).unwrap();
+    let candidate = crate::handoffs::candidates_with(&f.db, id, Some(&shown)).unwrap();
+    assert_eq!(
+        candidate["sessionSnapshot"]["snapshotHash"],
+        live["sessionSnapshot"]["snapshotHash"]
+    );
     let refreshed = local_resources::catalog(&f.db, &f.project, "session").unwrap();
     fs::rename(&original, &archived).unwrap();
     let updated = commands::session_messages(id.into(), None, Some(0), Some(200))
         .await
         .unwrap();
+    assert_eq!(updated["sessionSnapshot"], live["sessionSnapshot"]);
     assert!(updated["messages"]
         .as_array()
         .unwrap()
@@ -76,6 +102,54 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
     assert!(f.outbox().is_empty());
     assert!(f.resources().is_empty());
     assert_eq!(fs::read(&archived).unwrap(), data);
+}
+
+#[tokio::test]
+async fn local_session_titles_follow_codex_thread_names_without_publishing() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let title = |f: &Fixture| {
+        local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"][0]["title"]
+            .clone()
+    };
+    assert_eq!(title(&f), "Private conversation");
+    let entry = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    let id = entry["resource"]["resourceId"].as_str().unwrap();
+    let thread = entry["nativeId"].as_str().unwrap();
+    let rollout = fs::read(entry["paths"][0].as_str().unwrap()).unwrap();
+    let index = native::codex_home().unwrap().join("session_index.jsonl");
+    // An earlier import can leave Orka's untitled placeholder as the Codex name.
+    let mut names = format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Imported session (copy)"})
+    );
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Private conversation");
+    names.push_str(&format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Review held uploads"})
+    ));
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Review held uploads");
+    // A rename only appends to the Codex index; the unchanged rollout stays cached.
+    names.push_str(&format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Restore held uploads"})
+    ));
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Restore held uploads");
+    assert_eq!(
+        commands::session_display_title(id.into()).await.unwrap(),
+        Some("Restore held uploads".into())
+    );
+    assert_eq!(
+        fs::read(entry["paths"][0].as_str().unwrap()).unwrap(),
+        rollout
+    );
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
 }
 
 #[tokio::test]
@@ -318,8 +392,6 @@ async fn local_library_restores_every_persistent_collection_while_sync_is_busy()
         );
         catalogs.push((kind, catalog));
     }
-    // Reopen the on-disk index, then make a new scan impossible. Reading the
-    // saved catalog must work without tool histories or a connected folder.
     f.db = db::open().unwrap();
     fs::remove_dir_all(&f.root).unwrap();
     fs::remove_dir_all(native::codex_home().unwrap()).unwrap();
@@ -328,7 +400,6 @@ async fn local_library_restores_every_persistent_collection_while_sync_is_busy()
         fs::remove_dir_all(claude).unwrap();
     }
     let lock = crate::projects::lock().unwrap();
-    // WAL readers must also work while a discovery transaction is uncommitted.
     f.db.execute_batch("BEGIN IMMEDIATE").unwrap();
     db::set(&f.db, "uncommitted-discovery", &json!(true)).unwrap();
     for (kind, expected) in &catalogs {
@@ -374,8 +445,6 @@ async fn local_library_cached_reads_are_read_only_and_preserve_scope_and_ownersh
         &published,
     )
     .unwrap();
-    // A lock-free read may normalize a shared version but must not persist
-    // provenance or change any catalog metadata while another writer runs.
     let before: i64 =
         f.db.pragma_query_value(None, "data_version", |row| row.get(0))
             .unwrap();
@@ -395,8 +464,6 @@ async fn local_library_cached_reads_are_read_only_and_preserve_scope_and_ownersh
         f.db.pragma_query_value(None, "data_version", |row| row.get(0))
             .unwrap();
     assert_eq!(before, after, "cached reads must not write provenance");
-    // A normal refresh records ownership; removing shared access cannot turn
-    // that teammate's snapshot into a personal local resource on restart.
     read(true).await.unwrap();
     f.db.execute("DELETE FROM resources WHERE id=?", [id])
         .unwrap();
@@ -503,8 +570,6 @@ fn local_library_groups_native_forks_without_changing_session_identity() {
 
     let codex_fork_path = codex_file(&codex_child, Some(&codex_parent));
     claude_file(&claude_child, Some(&claude_parent));
-    // Non-interactive Claude forks keep the request's originating session on
-    // replayed assistant messages, followed by replies authored in the new ID.
     let assistant = |origin: Option<&str>| {
         let uuid = uuid::Uuid::new_v4().to_string();
         let mut record = json!({"type":"assistant","uuid":uuid,"sessionId":claude_resumed_fork,"cwd":f.root,"message":{"role":"assistant","content":"Example Claude reply"}});
@@ -520,7 +585,6 @@ fn local_library_groups_native_forks_without_changing_session_identity() {
         native::encode(&[inherited, assistant(Some(&claude_parent)), assistant(None)]),
     )
     .unwrap();
-    // A matching UUID from a different provider cannot become a parent.
     claude_file(&orphan, Some(&codex_parent));
     let after = local_resources::catalog(&f.db, &f.project, "session").unwrap();
     assert_eq!(after["errors"], json!([]));
@@ -858,7 +922,6 @@ fn local_library_preserves_published_owner_and_private_session_updates() {
     )
     .unwrap();
     let native = local_resources::resource(&f.db, &id).unwrap();
-    // A published snapshot remains frozen as this Mac's native conversation grows.
     let entry = db::rows(
         &f.db,
         "SELECT value FROM local_resources WHERE id=?",
@@ -983,7 +1046,6 @@ fn local_library_keeps_imported_session_provenance_after_binding_removal() {
     assert_eq!(found["resources"][0]["resourceId"], imported_id);
     f.db.execute("DELETE FROM resources", []).unwrap();
     f.db.execute("DELETE FROM bindings", []).unwrap();
-    // The one-off sharing plugin also refreshes this same private cache.
     let selected = indexer::discover(&f.db, &f.project, "session").unwrap();
     assert_eq!(selected[0]["resource"]["resourceId"], imported_id);
     let found = local_resources::catalog(&f.db, &f.project, "session").unwrap();

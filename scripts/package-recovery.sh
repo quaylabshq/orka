@@ -19,7 +19,6 @@ if [[ "$identity" != - ]]; then
 fi
 version=$(plutil -extract CFBundleShortVersionString raw "$plist")
 [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-# An incompatible local-data or backend migration requires a higher epoch.
 data_epoch=$(cat "$root/apps/mac/recovery/data-epoch")
 [[ "$data_epoch" =~ ^[1-9][0-9]*$ ]]
 mkdir -p "$output"
@@ -34,7 +33,6 @@ done
 lipo -create "${binaries[@]}" -output "$stage/launcher"
 mv "$launcher" "$payload"
 cp "$stage/launcher" "$launcher"
-# LaunchServices must start the native desktop without replacing its process image.
 plutil -replace CFBundleExecutable -string orka-desktop "$plist"
 
 updater="$app/Contents/Helpers/Orka Updater.app"
@@ -66,7 +64,6 @@ fi
 if [[ -n ${ORKA_SIGNING_KEYCHAIN:-} ]]; then
   signing+=(--keychain "$ORKA_SIGNING_KEYCHAIN")
 fi
-# Sign nested code before the native executable, which is the bundle entry point.
 codesign "${signing[@]}" "$updater"
 codesign "${signing[@]}" --identifier com.relay.portable-workspace.launcher "$launcher"
 codesign "${signing[@]}" --identifier com.relay.portable-workspace "$payload"

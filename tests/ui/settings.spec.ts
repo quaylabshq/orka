@@ -45,7 +45,7 @@ test("opening Settings starts on Profile each time", async ({ page }) => {
   );
 });
 
-test("all nine destinations and no-project account and Mac settings stay usable", async ({
+test("all ten destinations and no-project account and Mac settings stay usable", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { noProjects: true });
@@ -53,7 +53,7 @@ test("all nine destinations and no-project account and Mac settings stay usable"
     settings
       .getByRole("navigation", { name: "Settings sections" })
       .getByRole("button"),
-  ).toHaveCount(9);
+  ).toHaveCount(10);
   await expect(button(settings, "General")).toBeDisabled();
   await expect(button(settings, "Projects")).toBeEnabled();
   await button(settings, "Projects").click();
@@ -906,7 +906,6 @@ test("a late permission refresh cannot replace a confirmed save or its revision"
   await expect(settings.getByText("Permissions saved.")).toBeVisible();
   await page.evaluate(async () => {
     (window as any).releasePermissionRefresh();
-    // Let the released response and the resulting React render finish.
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
   });
@@ -1496,7 +1495,6 @@ for (const viewport of [
         exact: true,
       });
       const bounds = await review.boundingBox();
-      // The wide Modal frame: 640px, never taller than the window allows.
       expect(bounds!.width).toBeCloseTo(640, 0);
       expect(bounds!.height).toBeLessThanOrEqual(viewport.height - 48 + 1);
       await expect(action).toBeInViewport({ ratio: 1 });

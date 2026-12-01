@@ -14,13 +14,11 @@ export interface ReaderStateProps {
   title: string;
   message?: string;
   action?: React.ReactNode;
-  /** Reader states sit in the document column; overlay states fill the drawer. */
   size?: "reader" | "overlay";
   tone?: "status" | "alert";
   className?: string;
 }
 
-/** An illustrated empty or error state for the skill reader and review drawer. */
 export function ReaderState({
   illustration,
   title,

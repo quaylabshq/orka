@@ -1,6 +1,5 @@
 import type { KeyboardEvent } from "react";
 
-/** Radix's light-DOM focus loop cannot see Pierre's shadow-root controls. */
 export function handleReviewTab(event: KeyboardEvent<HTMLDivElement>) {
   if (
     event.key !== "Tab" ||
@@ -42,7 +41,6 @@ export function handleReviewTab(event: KeyboardEvent<HTMLDivElement>) {
   };
   for (const child of Array.from(event.currentTarget.children)) visit(child);
 
-  // Stop Radix's shallow bubble handler after resolving the actual focused node.
   event.preventDefault();
   event.stopPropagation();
   if (candidates.length === 0) {

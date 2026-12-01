@@ -19,7 +19,6 @@ const theme = {
   speed: "slow" as const,
 };
 
-/** Share Orka's tokens and clear shapes persisted by earlier app versions. */
 export function LoadingProvider({
   scope,
   children,
@@ -41,7 +40,6 @@ export function LoadingProvider({
   );
 }
 
-/** Measure presentation children only; background fetches should keep their data. */
 export function LoadingRegion<T>(
   props: SkeletonProps<T> & { label: string; id: string },
 ) {
@@ -59,8 +57,6 @@ export function LoadingRegion<T>(
       <Skeleton
         {...props}
         key={`${scope}:${props.id}`}
-        // In pinned Skullet 0.0.3, an empty ID disables shape storage; omitting
-        // it instead derives a storage key from the DOM, including raw URLs.
         id=""
         label={undefined}
         className={`loading-region ${props.className ?? ""}`}

@@ -14,7 +14,6 @@ export interface TranscriptBlock {
   characters: number;
 }
 
-/** Split on UTF-8 and prefer a nearby line boundary. Every byte remains available. */
 export function transcriptBlocks(range: SessionTranscriptRange) {
   const bytes = encoder.encode(range.text);
   const blocks: Array<{ block: TranscriptBlock; text: string }> = [];
@@ -48,7 +47,6 @@ export function transcriptBlocks(range: SessionTranscriptRange) {
   return blocks;
 }
 
-/** Refill evicted text with its original block boundaries and keys. */
 export function restoreTranscriptBlocks(
   range: SessionTranscriptRange,
   blocks: TranscriptBlock[],

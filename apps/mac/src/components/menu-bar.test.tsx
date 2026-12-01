@@ -3,7 +3,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MenuBar } from "./menu-bar.js";
 
 vi.mock("@tauri-apps/api/core", () => ({
-  // The panel polls the native snapshot; leave it pending for this test.
   invoke: vi.fn(() => new Promise(() => {})),
 }));
 

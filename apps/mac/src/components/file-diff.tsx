@@ -20,7 +20,6 @@ export type SourceLanguage = "markdown" | "plain";
 
 export interface FileKind {
   icon: IconGlyph;
-  /** The icon used in file lists, where the design keeps Markdown generic. */
   listIcon: IconGlyph;
   label: string;
   language: SourceLanguage;
@@ -51,7 +50,6 @@ const codeLabels: Record<string, string> = {
   sql: "SQL",
 };
 
-/** How a skill file reads: its icon, type label, and source treatment. */
 export function fileKind(path: string): FileKind {
   const extension = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
   if (["md", "markdown", "mdown"].includes(extension))
@@ -125,7 +123,6 @@ export interface FileDiffCardProps {
   fallback?: React.ReactNode;
 }
 
-/** One unified, read-only comparison with collapsible unchanged regions. */
 export function FileDiffCard({
   path,
   before,
@@ -227,20 +224,16 @@ export function FileDiffCard({
 
 export interface SourceCardProps {
   path: string;
-  /** Null for binary files, which only offer the editor. */
   content: string | null;
-  /** Malformed metadata stays readable as unprocessed, unhighlighted source. */
   variant?: "file" | "plain";
 }
 
-/** The read-only source of a non-Markdown file, or the raw Markdown with line numbers. */
 export function SourceCard({
   path,
   content,
   variant = "file",
 }: SourceCardProps) {
   const kind = fileKind(path);
-  // A PDF can happen to decode as UTF-8 while still requiring a document viewer.
   const previewContent = kind.label === "PDF" ? null : content;
   const lines = useMemo(
     () =>

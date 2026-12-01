@@ -20,7 +20,7 @@ export class WorkspaceCache {
     return new QueryClient({
       defaultOptions: {
         queries: {
-          networkMode: "always", // Local IPC reads must also work offline.
+          networkMode: "always",
           retry: false,
           refetchOnWindowFocus: false,
           refetchOnReconnect: false,
@@ -32,7 +32,6 @@ export class WorkspaceCache {
   }
 }
 
-/** The provider's scope; query keys hold it second so a scope change evicts them. */
 export function useWorkspaceScope() {
   return useContext(WorkspaceScope);
 }
@@ -47,8 +46,6 @@ export function WorkspaceCacheProvider({
   const [client] = useState(WorkspaceCache.createClient);
   const scope = WorkspaceCache.scope(state);
   useLayoutEffect(() => {
-    // Removing queries also cancels their in-flight reads. Keep the new scope's
-    // queries, which consumers may already have created during this render.
     client.removeQueries({ predicate: (query) => query.queryKey[1] !== scope });
   }, [client, scope]);
   useEffect(() => () => client.clear(), [client]);

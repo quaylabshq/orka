@@ -1,6 +1,5 @@
 import type { ToastInput } from "./toasts.js";
 
-/** Convert legacy success notices to the approved title-only feedback. */
 export function noticeToast(message: string): ToastInput {
   const known: [RegExp, string, ToastInput["kind"]?][] = [
     [/continuation.*(?:copy|separate)/i, "Changes will save as a copy", "info"],

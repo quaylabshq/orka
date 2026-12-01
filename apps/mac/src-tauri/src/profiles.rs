@@ -169,9 +169,6 @@ pub fn open_profile(name: String) -> Result<()> {
     }
 }
 
-// macOS routes valid sign-in callbacks from the native Opened event. The
-// plugin also forwards them to the webview, which only handles malformed
-// callbacks there. Other platforms still use the webview to route valid links.
 #[tauri::command]
 pub fn route_auth_callback(callback: String) -> Result<()> {
     let name = crate::auth::callback_profile(&callback)?;
@@ -249,16 +246,10 @@ pub fn take_callback() -> Result<Option<String>> {
         .map(str::to_string))
 }
 
-/// Consumes a request from another process to bring this profile forward.
 fn take_focus_request(root: &std::path::Path) -> bool {
     fs::remove_file(root.join("focus")).is_ok()
 }
 
-/// Brings this profile forward when another process asks, without the webview.
-///
-/// WebKit suspends the page of a minimized window, so `profile_events` stops
-/// polling and a callback routed here would wait unseen. Revealing the window
-/// natively wakes the page, which then takes the callback.
 pub fn watch_focus_requests(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(500));

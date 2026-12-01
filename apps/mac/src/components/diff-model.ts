@@ -3,11 +3,9 @@ import { diffLines } from "diff";
 export interface DiffSummary {
   additions: number;
   deletions: number;
-  /** "Lines 18, 47–48" style summary in new-file numbering; empty when equal. */
   ranges: string;
 }
 
-/** Lines without a phantom entry after a trailing newline; empty text has none. */
 export function splitLines(text: string): string[] {
   if (text === "") return [];
   return text.replace(/\r?\n$/, "").split(/\r\n|\n/);
@@ -33,7 +31,6 @@ export function formatRanges(numbers: number[]): string {
   return `${single ? "Line" : "Lines"} ${parts.join(", ")}`;
 }
 
-/** Header metadata only. Pierre owns diff rows, word emphasis, and expansion. */
 export function summarizeDiff(oldText: string, newText: string): DiffSummary {
   const parts = diffLines(oldText, newText);
   const changed: number[] = [];
@@ -45,8 +42,6 @@ export function summarizeDiff(oldText: string, newText: string): DiffSummary {
     const count = part.count ?? 0;
     if (part.removed) {
       deletions += count;
-      // A replacement is located by its added lines. A deletion alone points
-      // to the next surviving line, or the last line when it removes the tail.
       if (!parts[index + 1]?.added) changed.push(Math.min(line, lastLine));
     } else {
       if (part.added) {
@@ -67,9 +62,7 @@ export interface FileChange {
   status: FileChangeStatus;
   before: string;
   after: string;
-  /** Binary changes use manifest hashes when the native preview provides them. */
   binary?: boolean;
-  /** Older native previews do not include enough data to compare binary bytes. */
   comparisonUnavailable?: boolean;
   executableChange?: "added" | "removed";
 }
@@ -78,7 +71,6 @@ export interface FileManifestEntry {
   path: string;
   hash: string;
   executable?: boolean;
-  /** Explicit encoding information avoids treating literal text as a sentinel. */
   binary?: boolean;
 }
 
@@ -90,7 +82,6 @@ export interface FileComparisonMetadata {
 const pathOrder = (a: string, b: string) =>
   Number(b === "SKILL.md") - Number(a === "SKILL.md");
 
-/** Changed files in manifest/input order, SKILL.md first; unchanged files are omitted. */
 export function changedFiles(
   before: Record<string, string>,
   after: Record<string, string>,

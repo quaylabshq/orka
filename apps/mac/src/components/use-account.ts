@@ -111,7 +111,6 @@ export function useAccount(
   const connection = () => ({
     apiUrl: url.trim(),
     mode,
-    // Unfinished input for the other service must not block this sign-in.
     cloudUrl:
       mode === "cloud"
         ? cloudUrl.trim()
@@ -133,7 +132,6 @@ export function useAccount(
         "Enter a valid server address, such as https://orka.your-team.com.",
       );
     }
-    // A failed capability check must not replace the saved working connection.
     const result = await invoke<AuthCapabilities>("auth_capabilities", {
       apiUrl: url.trim(),
     });

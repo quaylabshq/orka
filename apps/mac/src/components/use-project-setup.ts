@@ -75,8 +75,6 @@ export function useProjectSetup(
   const [input, setInput] = useState("");
   const selection = useSourceFolders();
   const [sharing, setSharing] = useState<ProjectSharing>(defaultSharing);
-  // "waiting": the native side is holding the request until sync releases the
-  // workspace. "cancelling": the user asked to stop and the request is settling.
   const [pending, setPending] = useState<"waiting" | "cancelling" | null>(null);
   const createRequest = useRef<{ name: string; id: string } | null>(null);
   const [folderConnection, setFolderConnection] = useState<{
@@ -198,15 +196,10 @@ export function useProjectSetup(
         complete();
         return;
       }
-      // Keep setup feedback with the dialog even if a deep link selected
-      // another project while the native request was waiting.
       if (!creating) record("invite_redemption_failed");
       onError(creating ? message : joinErrorMessage(error));
       return;
     }
-    // The service keeps the invite when the account already belongs to the
-    // project, so a known project id means this join changed nothing. Open it
-    // instead of asking for folders this Mac already has.
     const known = creating
       ? undefined
       : existingProjects.find((item) => item.id === result.id);
@@ -214,7 +207,6 @@ export function useProjectSetup(
       await attachFolders(result.id);
       return;
     }
-    // A Cancel that arrives after the workspace was free cannot stop the request.
     complete(result.id);
     if (known) {
       setNotice("You’re already in this project");

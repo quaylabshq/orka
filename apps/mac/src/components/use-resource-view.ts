@@ -13,27 +13,21 @@ import type { SessionConflict } from "@portable/protocol";
 import type { WorkspaceResource as Resource } from "../types.js";
 import type { Inspection, SessionSnapshotSelection } from "../types.js";
 
-/** The comparison to select when opening a resource reader. */
 export type ResourceComparison = "changes" | { conflictId: string };
 
 export interface ResourceView {
-  /** The inspected file: SKILL.md for skills, session.jsonl for sessions, otherwise the first file. */
   file: string;
   setFile: Dispatch<SetStateAction<string>>;
   inspection: Inspection | null;
   inspectionError: string;
   retryInspection: () => void;
-  /** The conflict version being read; empty for the shared version. */
   preview: string;
   setPreview: Dispatch<SetStateAction<string>>;
-  /** The preserved side displayed during a session conflict. */
   sessionVersion?: Resource;
   sessionContentKey: string;
-  /** Undefined for a live reader, null for a deleted comparison side. */
   sessionSelection?: SessionSnapshotSelection | null;
   fullTranscript: boolean;
   setFullTranscript: Dispatch<SetStateAction<boolean>>;
-  /** Literal line diff against the previous revision. */
   changes: boolean;
   setChanges: Dispatch<SetStateAction<boolean>>;
   rawMarkdown: boolean;
@@ -42,10 +36,6 @@ export interface ResourceView {
   onTranscriptReady: () => void;
 }
 
-/**
- * Reading state for the selected resource and the native inspection that
- * matches it. Sessions only inspect the raw transcript in transcript mode.
- */
 export function useResourceView(
   resourceId: string,
   resource: Resource | undefined,
@@ -69,7 +59,14 @@ export function useResourceView(
   ]);
   const [file, setFile] = useState(defaultFile);
   const [selection, setSelection] = useState(selectionKey);
-  const [preview, setPreview] = useState("");
+  const [chosenPreview, setPreview] = useState("");
+  const preview =
+    chosenPreview ||
+    (resource?.kind === "session" && resource.deleted
+      ? (conflicts.find(
+          (c) => c.resourceId === resource.resourceId && !c.candidate.deleted,
+        )?.id ?? "")
+      : "");
   const [fullTranscript, setFullTranscript] = useState(false);
   const [changes, setChanges] = useState(false);
   const [rawMarkdown, setRawMarkdown] = useState(false);
@@ -78,8 +75,6 @@ export function useResourceView(
   useEffect(() => {
     setRawMarkdown(false);
   }, [resourceId, file, preview]);
-  // Reset on selection, and again when the resource arrives after its id did
-  // (a deep link handled before the first snapshot).
   useEffect(() => {
     setFile(defaultFile);
     setSelection(selectionKey);
@@ -149,8 +144,6 @@ export function useResourceView(
         conflictId: preview || null,
         maxBytes: null,
       });
-      // Native IPC itself cannot be aborted. Consuming the signal lets Query
-      // discard a response after selection or scope changes.
       if (signal.aborted) throw new Error("Resource inspection canceled");
       return result;
     },

@@ -1,5 +1,4 @@
 #!/bin/sh
-# Package macOS-padded icon layers while preserving the original PNG exports.
 set -eu
 
 orka_workspace=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -9,14 +8,10 @@ trap 'rm -rf "$orka_stage"' EXIT HUP INT TERM
 orka_iconset="$orka_stage/Orka.iconset"
 mkdir -p "$orka_iconset"
 
-# Add 10% transparent margins per edge only to the macOS container layers.
-# Always render from originals, so rerunning never adds another round of padding.
 /usr/bin/swift "$orka_workspace/scripts/render-app-icon.swift" "$orka_icons" "$orka_iconset"
 cp "$orka_iconset/icon_32x32.png" "$orka_iconset/icon_16x16@2x.png"
 cp "$orka_iconset/icon_256x256.png" "$orka_iconset/icon_128x128@2x.png"
 cp "$orka_iconset/icon_512x512.png" "$orka_iconset/icon_256x256@2x.png"
-# Store PNG payloads directly. iconutil can convert the small 1x layers to
-# legacy ARGB and alter translucent edge colors in the supplied artwork.
 python3 - "$orka_iconset" "$orka_icons/icon.icns" <<'PY'
 from pathlib import Path
 import struct

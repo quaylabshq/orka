@@ -62,7 +62,7 @@ test("desktop consent shows the native identity and submits only its request ID"
   ).toBeVisible();
   await expect(
     dialog.getByRole("list", { name: "Requested permissions" }),
-  ).toBeVisible();
+  ).toContainText("Open selected sessions");
   await page.screenshot({
     path: info.outputPath("desktop-consent.png"),
     animations: "disabled",
@@ -81,7 +81,7 @@ test("desktop consent shows the native identity and submits only its request ID"
     operation: "approve",
     input: {
       requestId: "fixture-request",
-      scopes: ["orka.read", "orka.write", "orka.manage"],
+      scopes: ["orka.read", "orka.write", "orka.manage", "orka.open_session"],
     },
   });
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
@@ -115,7 +115,6 @@ test("consent remains fixed while loading and fits a compact window", async ({
   const close = await dialog
     .getByRole("button", { name: "Close connection" })
     .boundingBox();
-  // The shared Modal title row: 48px with its rule, close button centered.
   expect(close!.y - heading!.y).toBeCloseTo(7.5, 0);
   expect(
     await dialog
@@ -359,7 +358,6 @@ test("a changed workspace cannot approve the identity shown before the change", 
     (window as any).settingsState.user = "different-account";
     (window as any).settingsEmit("workspace-changed", null);
   });
-  // The normal workspace refresh observes the switched identity.
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
   expect(
     (await settingsCalls(page)).filter(
@@ -485,7 +483,6 @@ test("Connectors keeps account details visible during recheck and reports retrya
     exact: true,
   });
   const resting = await check.boundingBox();
-  // Hover lays the shared state overlay over the resting fill.
   const overlay = await check.evaluate(
     (element) => getComputedStyle(element).boxShadow,
   );
@@ -677,6 +674,10 @@ test("one assistant connection shows its active sessions and revokes them togeth
     connections.getByText("5 active sessions", { exact: true }),
   ).toBeVisible();
   await expect(
+    connections.getByText("Read · Write · Manage · Open sessions"),
+  ).toBeVisible();
+  await capture(page, "live-scopes");
+  await expect(
     connections.getByRole("button", { name: "Revoke access" }),
   ).toHaveCount(1);
   await connections.getByRole("button", { name: "Revoke access" }).click();
@@ -771,7 +772,7 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   await settingsFixture(page);
   const dialog = await openConnection(page);
   const checks = dialog.getByRole("checkbox");
-  await expect(checks).toHaveCount(3);
+  await expect(checks).toHaveCount(4);
   await expect(checks.nth(0)).toBeDisabled();
   const permission = dialog.locator(".connector-permission").first();
   const box = await permission.locator("input").boundingBox();
@@ -780,6 +781,11 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   expect(Math.abs(label!.y - box!.y)).toBeLessThan(4);
   await checks.nth(1).uncheck();
   await checks.nth(2).uncheck();
+  await dialog
+    .getByRole("checkbox", {
+      name: "Open selected sessions in Codex or Claude.",
+    })
+    .uncheck();
   await dialog
     .getByRole("button", { name: "Allow connection", exact: true })
     .click();

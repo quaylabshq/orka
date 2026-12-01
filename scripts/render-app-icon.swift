@@ -1,4 +1,3 @@
-// Inset the original artwork for macOS without modifying the source PNGs.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -28,8 +27,6 @@ for (size, sourceName, outputName) in layers {
         fatalError("Could not render \(sourceName)")
     }
 
-    // Match the approximately 80% artwork footprint of neighboring Dock icons.
-    // Round the inset to whole pixels so every output is centered and symmetric.
     let inset = CGFloat((Double(size) * 0.1).rounded())
     let extent = CGFloat(size)
     context.clear(CGRect(x: 0, y: 0, width: extent, height: extent))

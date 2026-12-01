@@ -14,7 +14,11 @@ import { Icon } from "./icon.js";
 import { SourceLabel, sourceName } from "./source-label.js";
 import { markdownComponents } from "./resource-content.js";
 import { useSessionMessages } from "./use-session-messages.js";
-import type { ResourceSource, SessionMessage } from "../types.js";
+import type {
+  ResourceSource,
+  SessionMessage,
+  SessionSnapshotDownload,
+} from "../types.js";
 import { DetailLayout, type DetailLayoutProps } from "./detail-layout.js";
 import { LoadingRegion } from "./loading-region.js";
 import { ReaderState } from "./skill-state.js";
@@ -39,7 +43,6 @@ const sampleMessages: SessionMessage[] = [
 
 export type SessionViewMode = "conversation" | "transcript";
 
-/** One turn with its speaker column. Memoized so paging never re-parses earlier turns. */
 const SessionTurn = memo(function SessionTurn({
   message,
   raw,
@@ -91,24 +94,20 @@ const SessionTurn = memo(function SessionTurn({
 export interface SessionViewProps {
   id: string;
   contentKey: string;
-  /** Native sessions may grow before discovery updates their catalog hashes. */
   refreshOnMount?: boolean;
-  /** Conflict preview to read instead of the shared version. */
   conflictId: string;
   source: ResourceSource;
-  /** The shared detail shell around the turns. */
   shell: Omit<DetailLayoutProps, "children" | "readerRef" | "bodyClassName">;
   mode: SessionViewMode;
+  onConversationSnapshot?: (snapshot: SessionSnapshotDownload | null) => void;
   /** Show turns as literal text instead of rendered Markdown. */
   raw: boolean;
-  /** The Transcript uses the shared reading column as its scroll element. */
   transcript: (
     readerRef: React.RefObject<HTMLDivElement | null>,
   ) => React.ReactNode;
   offline: boolean;
 }
 
-/** The reading view for one session with paged, windowed turns. */
 export function SessionView({
   id,
   contentKey,
@@ -117,6 +116,7 @@ export function SessionView({
   source,
   shell,
   mode,
+  onConversationSnapshot,
   raw,
   transcript,
   offline,
@@ -132,6 +132,10 @@ export function SessionView({
   );
   const { messages, total, loading, error, removed, hasMore, loadMore, retry } =
     session;
+  useLayoutEffect(() => {
+    onConversationSnapshot?.(session.sessionSnapshot);
+    return () => onConversationSnapshot?.(null);
+  }, [onConversationSnapshot, session.sessionSnapshot]);
   const initialLoading = session.pending && !error;
   const conversation = mode === "conversation";
   const conversationPosition = useRef(0);
@@ -148,8 +152,6 @@ export function SessionView({
     scroller.addEventListener("scroll", save, { passive: true });
     return () => scroller.removeEventListener("scroll", save);
   }, [conversation, id, conflictId]);
-  // The title card scrolls with the turns, so the virtualizer needs the list's
-  // offset inside the reading column, refreshed whenever anything above resizes.
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     const list = listRef.current;

@@ -18,7 +18,6 @@ async function openPanel(page: Page) {
   return panel(page);
 }
 
-/** A pending request from a teammate on a resource with no other issue. */
 async function addTeamRequest(page: Page) {
   await page.evaluate(() => {
     const fixture = window.attentionFixture;
@@ -43,6 +42,43 @@ async function addTeamRequest(page: Page) {
 test.beforeEach(async ({ page }) => {
   await syncAttentionFixture(page);
   await page.goto("/");
+});
+
+test("a privately retained skill leaves sync and Reviews quiet", async ({
+  page,
+}) => {
+  await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
+  await page.evaluate(() => {
+    const f = window.attentionFixture;
+    const skill = f.state.resources.find((r) => r.kind === "skill")!;
+    f.state = {
+      ...f.state,
+      bindings: [
+        {
+          projectId: skill.projectId,
+          resourceId: skill.resourceId,
+          installationState: "retained",
+          skillReviewFingerprint: "retained-revision",
+        },
+      ],
+      drafts: [
+        {
+          id: "retained-skill",
+          projectId: skill.projectId,
+          resource: skill,
+          status: "retained",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      outbox: [],
+      errors: [],
+      conflicts: [],
+      reviewRequests: [],
+    };
+  });
+  await expect(chip(page)).not.toHaveAccessibleName(/Needs you/);
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await expect(reviews(page).getByText("Nothing to review")).toBeVisible();
 });
 
 test("Needs you covers every project with one row per resource and one action each", async ({
@@ -141,7 +177,6 @@ test("each sync tab remembers its own scroll position while the panel is open", 
   await expect(upNext).toBeFocused();
   await expect.poll(scrollTop).toBe(0);
   await expect(list.getByRole("listitem").first()).toBeInViewport({ ratio: 1 });
-  // A quick tab switch can happen before the browser delivers its scroll event.
   await upNext.evaluate((button) => {
     document.getElementById("sync-tab-panel")!.scrollTo(0, 160);
     button.dispatchEvent(

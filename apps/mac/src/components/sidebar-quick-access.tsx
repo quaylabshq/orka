@@ -47,7 +47,6 @@ function QuickAction({
   );
 }
 
-/** The Figma bottom navigation keeps all three existing destinations. */
 export function SidebarQuickAccess({
   collapsed,
   settingsActive = false,

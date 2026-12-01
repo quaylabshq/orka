@@ -270,7 +270,6 @@ export function ProjectPicker({
                   action();
                   return;
                 }
-                // Exit can finish after navigation has already moved focus.
                 const focused = document.activeElement;
                 if (
                   focused &&
@@ -397,7 +396,6 @@ export function ProjectNavigation({
   activeKind: ProjectPage | null;
   resources: Resource[];
   pendingCounts: readonly LocalKind[];
-  /** Requests waiting on this person; omit to hide the Reviews tab. */
   reviewCount?: number;
   onNavigate: (kind: ProjectPage) => void;
   collapsed: boolean;

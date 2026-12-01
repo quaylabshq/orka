@@ -37,7 +37,7 @@ import {
 import type { ItemMenuAction } from "./components/item-menu.js";
 import type { IconGlyph } from "./components/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
-import { ENV_ENABLED } from "./lib/features.js";
+import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "./components/product-command.js";
 import { listen } from "@tauri-apps/api/event";
@@ -286,7 +286,6 @@ function WorkspaceApp({
     resourceId: string;
     target: ResourceComparison;
   } | null>(null);
-  // The resource whose reading view Back just closed; its index row takes focus.
   const [returnFocus, setReturnFocus] = useState("");
   const clearReturnFocus = useCallback(() => setReturnFocus(""), []);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
@@ -332,7 +331,6 @@ function WorkspaceApp({
     const { action } = projectLifecycle;
     if (action === "delete") return;
     setProjectLifecycle(null);
-    // A settings save can advance the revision before the requested action.
     void act(() => changeProjectArchive(lifecycleTarget, action), {
       successTitle: "Project archived",
       errorTitle: "Couldn’t archive project",
@@ -467,7 +465,6 @@ function WorkspaceApp({
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncDetailsRequest, setSyncDetailsRequest] = useState(0);
   const showSyncDetails = useCallback(() => {
-    // An explicit destination opens on the current issue, even from another sync tab.
     setSyncDetailsRequest((request) => request + 1);
     setSyncOpen(true);
   }, []);
@@ -551,7 +548,6 @@ function WorkspaceApp({
   const inactiveProject = state.inactive?.find((item) => item.id === project);
   const selectedProject =
     state.projects.find((p) => p.id === project) ?? inactiveProject;
-  // A review belongs to the project and tab it was opened in.
   const review =
     !settings &&
     !inactiveProject &&
@@ -671,10 +667,12 @@ function WorkspaceApp({
     : undefined;
   // Item actions use the catalog identity. Conflict reads use the preserved
   // versions, including a shared deletion with a still-pending candidate.
-  const selected =
-    catalogResources.find(
-      (r) => r.resourceId === resource && r.projectId === project && !r.deleted,
-    ) ?? sharedConflict;
+  const selected = sharedConflict?.deleted
+    ? sharedConflict
+    : (catalogResources.find(
+        (r) =>
+          r.resourceId === resource && r.projectId === project && !r.deleted,
+      ) ?? sharedConflict);
   const view = useResourceView(
     resource,
     state.user ? (sharedConflict ?? selected) : undefined,
@@ -723,7 +721,6 @@ function WorkspaceApp({
         setProject(id);
         if (resourceId) setResource(resourceId);
         else {
-          // A project-only link must not re-open a detail from the previous project.
           setResource("");
           view.setPreview("");
         }
@@ -770,7 +767,6 @@ function WorkspaceApp({
     const items = new Map(
       attention.items.map((item) => [item.resourceId ?? item.key, item]),
     );
-    // Waiting to sync reads every queued upload; attention drops error-free ones.
     const uploads = new Map<string, Snapshot["outbox"]>();
     for (const upload of state.outbox)
       if (upload.project === project && upload.resourceId)
@@ -1009,7 +1005,6 @@ function WorkspaceApp({
       case "dismissError":
         return setError("");
       case "refresh":
-        // A failed read already keeps its row in Needs you.
         return refresh().catch(() => {});
     }
   };
@@ -1106,6 +1101,7 @@ function WorkspaceApp({
         setProject(projectId);
         openManagement("requests", view, projectId);
       }}
+      onOpenHandoffs={() => openSettings("handoffs")}
       onRefresh={async () => {
         const next = await workspace.refreshSnapshot();
         localCatalog.refresh();
@@ -1144,7 +1140,12 @@ function WorkspaceApp({
             resources={catalogResources}
             pendingCounts={localCatalog.pendingCounts}
             reviewCount={
-              selectedProject?.governed && !inactiveProject
+              !inactiveProject &&
+              (selectedProject?.governed ||
+                state.reviewRequests?.some(
+                  (item) =>
+                    item.projectId === project && isMemoryConflict(item),
+                ))
                 ? attention.items.reduce(
                     (count, item) => count + item.requests.length,
                     0,
@@ -1358,7 +1359,6 @@ function WorkspaceApp({
               selectedProject &&
               !inactiveProject &&
               repositories.length > 1 &&
-              // Collections filter by repository in their own Filter menu.
               tab === "env" ? (
                 <RepositoryFilter
                   key={`${workspaceScope}:${project}`}
@@ -1373,7 +1373,7 @@ function WorkspaceApp({
             }
             status={
               <SyncMenu
-                key={syncDetailsRequest}
+                key={`${workspaceScope}:${syncDetailsRequest}`}
                 projectId={project}
                 triggerRef={syncStatusTrigger}
                 open={syncOpen}
@@ -1460,7 +1460,6 @@ function WorkspaceApp({
             <>
               {!hasConnectedSource(selectedProject) &&
                 selected?.kind !== "skill" &&
-                // Lists say so in a pill beside their toolbar.
                 !(listPage && !selected) && (
                   <FolderConnectionPrompt
                     projectName={projectLabel(selectedProject)}

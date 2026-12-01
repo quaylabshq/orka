@@ -150,7 +150,6 @@ fn env_file_error() -> String {
     .into()
 }
 pub fn directory(path: &Path) -> Result<Vec<Value>> {
-    // Inspect the complete package before any file reaches the general blob cache.
     check_skill_directory(path)?;
     if fs::symlink_metadata(path)
         .map_err(|e| e.to_string())?
@@ -238,7 +237,6 @@ pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
             let from =
                 CString::new(staged.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
             let to = CString::new(destination.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-            // APFS swaps the directories atomically; a crash cannot leave the skill absent.
             if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
                 return Err(std::io::Error::last_os_error().to_string());
             }
@@ -265,7 +263,6 @@ pub fn install_mirrors(
 ) -> Result<()> {
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
     let mut originals = Vec::new();
-    // Validate both destinations before the first swap, and retain recovery data durably.
     for path in paths {
         safe_directory(root, path.parent().ok_or("Missing parent")?)?;
         let previous = if path.exists() {
@@ -288,7 +285,6 @@ pub fn install_mirrors(
     crate::codex_skills::queue(db, project, true)
 }
 fn installed_files(path: &Path) -> Result<Vec<Value>> {
-    // An empty directory is the atomic staging state for a reviewed removal.
     if fs::read_dir(path)
         .map_err(|e| e.to_string())?
         .next()

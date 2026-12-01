@@ -48,7 +48,6 @@ type NativeFixture = {
 
 async function backgroundChannels(line: Locator) {
   return line.evaluate((element) => {
-    // Normalize rgb(), color-mix() and color(srgb) consistently across engines.
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const context = canvas.getContext("2d")!;
@@ -96,7 +95,6 @@ test("the wide reader shows frontmatter, facts, files, and header navigation", a
     await expect(page.locator(".skill-action-tooltip")).toHaveCount(0);
   }
   await page.evaluate(() => document.fonts.ready);
-  // The rail must not inherit padding or hover fill from collection cards.
   const card = info.locator(".detail-info");
   await expect(card).toHaveCSS("padding", "0px");
   await card.hover();
@@ -199,7 +197,6 @@ test("file selection reads each type and scopes the editor action", async ({
   await expect(lines.locator(".code-heading").first()).toHaveText(
     "Issue follow-up",
   );
-  // Each file was read once; cached reads do not repeat while switching.
   const reads = (await calls(page, "inspect_resource")) as { file: string }[];
   expect(
     reads.filter((read) => read.file === "scripts/candidates.sh"),
@@ -229,7 +226,6 @@ test("a late read for an earlier file cannot replace the selected file", async (
     view.locator(".source-plain", { hasText: "gh pr list" }),
   ).toBeVisible();
   await expect(view.getByText("platform,check,required")).toHaveCount(0);
-  // Switching away cancelled the held read, so the next selection reads again.
   await page.evaluate(() => {
     (window as any).slowInspect = null;
   });
@@ -387,7 +383,6 @@ test("unsupported diff features keep the file and editor reachable", async ({
     "Diff preview unavailable in this macOS webview. Use Open in editor to inspect the files.",
   );
   await expect(card.locator("diffs-container")).toHaveCount(0);
-  // Unsupported WebViews must never parse the modern renderer's JS module.
   expect(adapterRequests).toEqual([]);
   await rail(page)
     .getByRole("button", { name: "Open in editor", exact: true })
@@ -413,8 +408,6 @@ for (const [access, label, action, productionControls] of [
       draft: "local",
     });
     if (productionControls) {
-      // Native production has no Agentation toolbar. This leaves Close as the
-      // sole light-DOM button and reproduces Radix's shallow-traversal edge case.
       await page.addStyleTag({
         content: "[data-agentation-portal] { display: none !important; }",
       });
@@ -440,15 +433,12 @@ for (const [access, label, action, productionControls] of [
     await expect(controls.first()).toBeVisible();
     const count = await controls.count();
     expect(count).toBeGreaterThan(0);
-    // Development builds place the feedback toolbar inside the active modal.
-    // Include that real control when present; native production omits it.
     const feedback = dialog.getByRole("button", {
       name: "Start feedback mode",
       exact: true,
     });
     const hasFeedback = await feedback.isVisible();
     await expect(close).toBeFocused();
-    // Use actual Tab events from the opening focus, never programmatic focus.
     for (let index = 0; index < count; index++) {
       await page.keyboard.press("Tab");
       await expect(controls.nth(index)).toBeFocused();
@@ -567,7 +557,6 @@ test("offline reads of uncached files explain the cache", async ({ page }) => {
   await expect(
     rail(page).getByRole("button", { name: "View changes", exact: true }),
   ).toBeDisabled();
-  // Other cached files still read.
   await rail(page)
     .locator(".detail-file")
     .filter({ hasText: "assets/platform-checks.csv" })
@@ -996,7 +985,6 @@ test("a failed submission keeps the draft and diff and offers Try again", async 
     "Couldn’t send suggestion",
   );
   await expect(dialog.locator(".diff-card")).toHaveCount(2);
-  // The narrow control sits under the development annotation button; activate it by keyboard.
   await dialog.getByRole("button", { name: "Try again", exact: true }).focus();
   await page.keyboard.press("Enter");
   expect(await governanceCalls(page, "submit-draft")).toHaveLength(2);
@@ -1329,8 +1317,6 @@ test("review latest accepts a fresh binding snapshot at the same revision", asyn
       };
     };
   });
-  // The workspace's normal poll supplies the updated binding without changing
-  // the shared resource revision or reopening the existing review.
   await expect(
     dialog.getByRole("button", { name: "Review latest", exact: true }),
   ).toBeVisible({ timeout: 5000 });
