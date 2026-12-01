@@ -1,4 +1,3 @@
-/** Why an error keeps an item on this Mac instead of syncing it. */
 export function localOnlyReason(
   error: string,
 ): "linkedFile" | "tooLarge" | "unsupported" | undefined {
@@ -17,7 +16,6 @@ export function syncIssueRecovery(error: string): string | undefined {
   }
 }
 
-/** A scan stopped because a connected folder moved, changed or unmounted. */
 export function isFolderError(error: string): boolean {
   return /folder (changed|unavailable)|mount is missing/i.test(error);
 }

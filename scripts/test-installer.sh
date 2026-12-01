@@ -1,5 +1,4 @@
 #!/bin/bash
-# Check that an existing layout file and app directory cannot mask a broken installer.
 set -euo pipefail
 input=${1:?Expected a checked Orka DMG}
 checker="$(dirname "$0")/check-installer.sh"

@@ -137,7 +137,6 @@ fn install_preview_identifies_binary_only_updates_without_confusing_literal_text
     persist(&f, &r);
 
     let preview = command(&f, "preview-install", json!({"resourceId":r["resourceId"]})).unwrap();
-    // Text-only consumers previously saw an empty diff for these different bytes.
     assert_eq!(preview["before"], preview["after"]);
     let entry = |manifest: &Value, path: &str| {
         manifest
@@ -187,7 +186,6 @@ fn install_preview_uses_the_first_existing_copy_and_empty_manifest_for_removal()
     assert_eq!(preview["before"]["SKILL.md"], "Installed instructions\n");
     assert_eq!(preview["beforeManifest"], preview["copies"][1]["manifest"]);
 
-    // A tombstone can retain its old files; removal still has no proposed content.
     r["deleted"] = json!(true);
     r["revision"] = json!(2);
     persist(&f, &r);
@@ -382,7 +380,6 @@ fn governed_skill_auto_install_respects_sharing_access_and_folder_identity() {
         .contains("folder changed"));
     assert!(!path.exists());
     f.project["folderIdentity"] = json!(indexer::folder_identity(&f.root).unwrap());
-    // Upgrade an old pending installation without another user action.
     db::upsert(
         &f.db,
         "bindings",
@@ -601,7 +598,6 @@ fn known_base_skill_edits_merge_into_one_private_draft_without_changing_active_f
         b"First line\n\nMiddle line\n\nConflicting last line\n",
     )
     .unwrap();
-    // A preview opened before the scanner sees a second edit is stale too.
     assert!(command(
         &f,
         "submit-draft",
@@ -618,8 +614,6 @@ fn known_base_skill_edits_merge_into_one_private_draft_without_changing_active_f
     assert_eq!(retired[0]["dismissalReason"], "superseded");
     assert_eq!(retired[0]["resource"]["files"], draft["resource"]["files"]);
 
-    // When the original clean combination becomes valid again, its private
-    // draft returns without losing its saved bytes or duplicating the row.
     fs::write(&claude, local).unwrap();
     assert!(sync::materialize(&f.db, &f.project, &r).is_err());
     let active = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();

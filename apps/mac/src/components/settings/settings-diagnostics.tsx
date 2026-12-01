@@ -3,7 +3,6 @@ import type { Snapshot } from "../../types.js";
 import { Button } from "../button.js";
 import { accountIssues } from "../sync-attention.js";
 
-/** Session history that could not be attributed during the last sync. */
 export function SettingsDiagnostics({ state }: { state: Snapshot }) {
   const issues = accountIssues(state);
   const [open, setOpen] = useState(false);

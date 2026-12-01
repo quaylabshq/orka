@@ -1,6 +1,3 @@
-// Pins a project source to the Git repository first connected to it, across
-// Macs, against a service with the orka-api set-source-remote contract: the
-// first pin wins and the service returns the current key.
 import { spawn, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -200,7 +197,6 @@ const check = (label: string, ok: boolean, detail: unknown) => {
   results.push([label, ok, JSON.stringify(detail)]);
 };
 
-// Mac A, first to connect: pins the source to team/api.
 const a = mac("a");
 await a.setup({ id: api, name: "api", path: null });
 const aApi = await repo(
@@ -216,7 +212,6 @@ check(
   (await a.source()).remoteKey,
 );
 
-// Mac B knows the pin from the catalog.
 const b = mac("b");
 await b.setup({ id: api, name: "api", path: null, remoteKey: key });
 const bWrong = await repo(
@@ -256,14 +251,12 @@ check(
   pinCalls.length - before,
 );
 
-// Mac C has an old catalog without the pin, while the server already has one.
 const c = mac("c");
 await c.setup({ id: api, name: "api", path: null });
 const cWrong = await repo(
   join(c.home, "code", "api"),
   "git@github.com:someone/other.git",
 );
-// The first response can itself be stale if a teammate pinned during it.
 omitNextPin = true;
 r = await c.connect(cWrong);
 check(
@@ -316,7 +309,6 @@ check(
   r,
 );
 
-// Mac A later repoints its folder at another repository.
 execFileSync("/usr/bin/git", [
   "-C",
   aApi,
@@ -337,8 +329,6 @@ check(
   (await a.source()).folderState,
 );
 
-// An established connection with no saved pin backfills on sync, including a
-// failure on the first pass. The source is already saved before either attempt.
 const saved = mac("saved");
 const savedId = randomUUID();
 const monorepo = await repo(
@@ -461,7 +451,6 @@ check(
   r,
 );
 
-// An older server: no pin calls, connecting works as before.
 supported = false;
 const d = mac("d");
 const other = randomUUID();

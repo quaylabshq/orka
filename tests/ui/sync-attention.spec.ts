@@ -18,7 +18,6 @@ async function openPanel(page: Page) {
   return panel(page);
 }
 
-/** A pending request from a teammate on a resource with no other issue. */
 async function addTeamRequest(page: Page) {
   await page.evaluate(() => {
     const fixture = window.attentionFixture;
@@ -178,7 +177,6 @@ test("each sync tab remembers its own scroll position while the panel is open", 
   await expect(upNext).toBeFocused();
   await expect.poll(scrollTop).toBe(0);
   await expect(list.getByRole("listitem").first()).toBeInViewport({ ratio: 1 });
-  // A quick tab switch can happen before the browser delivers its scroll event.
   await upNext.evaluate((button) => {
     document.getElementById("sync-tab-panel")!.scrollTo(0, 160);
     button.dispatchEvent(

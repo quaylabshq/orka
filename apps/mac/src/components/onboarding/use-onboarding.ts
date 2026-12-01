@@ -36,7 +36,6 @@ interface DiscoveryResult {
 function pickedRows(draft: OnboardingDraft) {
   const { folder } = draft;
   const prefix = folder.endsWith("/") ? folder : `${folder}/`;
-  // Legacy drafts saved only the first picker path. Other picks have no history sources.
   return draft.projects.filter(
     (row) =>
       row.folderPick ??
@@ -61,7 +60,6 @@ function restoredDiscoveryStep(
   const step = discoveryStep(projects);
   if (before.step !== "select" || step !== "partial-access") return step;
 
-  // The user can acknowledge blocked folders and continue to the selection step.
   const knownBlocked = new Set(
     before.projects
       .filter((row) => row.readable === false)
@@ -82,7 +80,6 @@ function foldedProject(history: DiscoveryResult, path: string) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** Retains saved choices, including rows that are temporarily unavailable. */
 function reconcile(
   before: OnboardingDraft,
   projects: DiscoveredProject[],
@@ -171,7 +168,6 @@ export function useOnboarding(
     (next: OnboardingDraft, reportError: boolean) => {
       applyDraft(next);
       draftDirty.current = true;
-      // Rescans and user edits write complete drafts through the same queue.
       draftWrites.current = draftWrites.current.then(async () => {
         if (!active.current) return;
         try {
@@ -207,7 +203,6 @@ export function useOnboarding(
     try {
       await draftWrites.current;
       if (!active.current) return;
-      // Flush a failed write before any action can use stale progress.
       if (draftDirty.current) {
         await checkpoint({});
         draftDirty.current = false;
@@ -316,7 +311,6 @@ export function useOnboarding(
         for (const row of recheck) {
           const status = statuses?.[row.path];
           if (status === null) continue;
-          // Only a live Git link to a readable repository can replace this checkout.
           if (status === true && !row.folderPick) {
             const folded = foldedProject(history, row.path);
             if (
@@ -346,7 +340,6 @@ export function useOnboarding(
       before.step !== start.step
     )
       return;
-    // The scan did not recheck rows the user chose after it started.
     const listed = new Set(projects.map((row) => row.path));
     const previous = new Set(start.selected);
     if (
@@ -376,7 +369,6 @@ export function useOnboarding(
     const before = current.current;
     applyDraft({ ...before, step: "scanning" });
     try {
-      // A picked folder is honored as chosen, so its rows keep that marker.
       const results = paths
         ? await Promise.all(
             paths.map((path) =>
@@ -515,7 +507,6 @@ export function useOnboarding(
       : startFeature("feature:source_connected");
     void run(async () => {
       if (!retry) {
-        // From here the native batch reads selected as the approved set to connect.
         const selected = readableSelection(current.current).map(
           (project) => project.path,
         );
@@ -570,8 +561,6 @@ export function useOnboarding(
         await invoke("background_agent", { enabled });
       } catch (e) {
         if (!enabled) throw e;
-        // Only a macOS registration denial belongs in Login Items recovery.
-        // A test-build restriction or other failure must keep its real error.
         if (String(e).includes("Enable Orka in macOS Login Items")) {
           await checkpoint({ step: "background-off" });
           return;

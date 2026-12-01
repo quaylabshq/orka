@@ -8,7 +8,6 @@ export interface StartupControls {
 }
 export type StartupWindow = Window & { startup: StartupControls };
 
-/** Hold or fail the initial native snapshot before the real App mounts. */
 export async function startupFixture(
   page: Page,
   options: { pending?: boolean; error?: string } = {},

@@ -1,5 +1,3 @@
-//! Format adapters for native sessions. Versions are provenance, not file formats.
-//! Original JSON records remain the lossless storage and native import boundary.
 use crate::db::Result;
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path};
@@ -327,8 +325,6 @@ pub(crate) fn indexed_messages(records: &[Value]) -> Vec<(usize, Message)> {
         .collect()
 }
 
-/// Rewrite only native execution coordinates, never paths embedded in messages
-/// or tool arguments/results. Those are historical evidence.
 pub fn relocate_codex(record: &mut Value, ids: &[&str], id: &str, root: &Path) {
     let kind = record["type"].as_str().unwrap_or_default().to_owned();
     let payload = &mut record["payload"];
@@ -497,7 +493,6 @@ mod tests {
                 json!({"type":"event_msg","payload":{"type":"agent_message","message":"Done"}}),
             ]);
         }
-        // A later event-only turn must survive even when its text repeats.
         records.extend([
             json!({"type":"event_msg","payload":{"type":"task_started"}}),
             json!({"type":"event_msg","payload":{"type":"user_message","message":"Again"}}),

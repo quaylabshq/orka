@@ -26,7 +26,6 @@ pub(crate) fn reviewable(path: &str, error: Option<&str>, resource: &Value) -> b
 }
 
 fn active_context(db: &Connection, input: &Value) -> Result<Value> {
-    // An existing connection still points at its old account cache after sign-out.
     resource_commands::context(&db::open()?, input)?;
     resource_commands::context(db, input)
 }
@@ -237,7 +236,6 @@ pub(crate) fn retry_with_current(db: &Connection, input: &Value, current: &Value
         {
             return Err(CHANGED.into());
         }
-        // Keep the reviewed bytes frozen; do not rescan or write the user's files.
         governance::preview_files(&row["value"]["resource"]["files"])?;
         Ok(row)
     })();

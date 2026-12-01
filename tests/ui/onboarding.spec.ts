@@ -25,7 +25,6 @@ test.describe("Retina artwork", () => {
       path: info.outputPath("retina-folder.png"),
     });
     for (const tool of ["Claude Code", "Codex"]) {
-      // Single-tool rows leave the complete badge visible for the reference crop.
       const image = page
         .getByRole("img", { name: tool, exact: true })
         .nth(tool === "Codex" ? 2 : 1);
@@ -951,8 +950,6 @@ test("profile matches Figma and saves a job role and a bounded uploaded photo", 
     path: info.outputPath("profile-1440.png"),
   });
   const audit = (await new AxeBuilder({ page }).analyze()).violations;
-  // Match the requested Figma palette. Track this known placeholder contrast gap
-  // explicitly so unrelated accessibility regressions still fail the check.
   expect(audit.map((violation) => violation.id)).toEqual(["color-contrast"]);
   expect(audit[0].nodes).toHaveLength(1);
   expect(audit[0].nodes[0].html).toContain("Select your role");
@@ -1304,7 +1301,6 @@ for (const width of [1440, 900])
       const shortListContainer = shortList.locator(
         ".onboarding-flow__project-list",
       );
-      // Rows retain their natural height, with just the container's two borders.
       expect((await shortListContainer.boundingBox())?.height).toBe(
         66 * projectNames.length + 1,
       );
@@ -2038,7 +2034,6 @@ for (const multiFolder of [false, true]) {
       unselected: [0],
       folder,
       legacyPicks: multiFolder ? [child, second] : [child],
-      // A legacy Add more could leave earlier history rows in the same draft.
       staleRows: multiFolder ? [stale] : [second, stale],
     });
     await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
@@ -2882,8 +2877,6 @@ test("the sync overlay exposes completion count and continues into the workspace
   );
   await dialog.getByRole("button", { name: "Open Orka" }).click();
   await expect(dialog).toHaveCount(0);
-  // A setup that is still syncing needs nothing from you, so the sync panel
-  // reports sync once and lists no setup row.
   await page.locator(".workspace-header .sync-status").click();
   const panel = page.getByRole("dialog", {
     name: "Sync status and notifications",

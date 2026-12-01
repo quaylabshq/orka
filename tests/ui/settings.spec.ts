@@ -906,7 +906,6 @@ test("a late permission refresh cannot replace a confirmed save or its revision"
   await expect(settings.getByText("Permissions saved.")).toBeVisible();
   await page.evaluate(async () => {
     (window as any).releasePermissionRefresh();
-    // Let the released response and the resulting React render finish.
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
   });
@@ -1496,7 +1495,6 @@ for (const viewport of [
         exact: true,
       });
       const bounds = await review.boundingBox();
-      // The wide Modal frame: 640px, never taller than the window allows.
       expect(bounds!.width).toBeCloseTo(640, 0);
       expect(bounds!.height).toBeLessThanOrEqual(viewport.height - 48 + 1);
       await expect(action).toBeInViewport({ ratio: 1 });

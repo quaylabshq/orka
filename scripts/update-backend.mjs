@@ -62,7 +62,6 @@ try {
     );
     assert.match(manifest.sourceTreeSha256, /^[a-f0-9]{64}$/);
   }
-  // Keep the desktop dependency graph limited to the client contract; server source is imported separately.
   manifest.packages = manifest.packages.filter(
     (pkg) => pkg.name === "@portable/protocol",
   );
@@ -97,7 +96,6 @@ try {
     JSON.stringify(manifest, null, 2) + "\n",
   );
   writeFileSync("package.json", JSON.stringify(config, null, 2) + "\n");
-  // Explicit file arguments also refresh npm's integrity when validating a local pre-release build.
   execFileSync(
     "npm",
     [

@@ -1,4 +1,3 @@
-/* One fixed frame for every share state; only text inside it changes. */
 .modal.toast-host-modal.ui-modal.share-dialog {
   height: min(438px, calc(100vh - 48px));
 }
@@ -194,7 +193,6 @@
   color: var(--red-text);
 }
 
-/* Text shimmer while files send; still text when motion is reduced. */
 @media (prefers-reduced-motion: no-preference) {
   .share-dialog-pill[data-shimmer] > span:not(.sr-only) {
     background: linear-gradient(

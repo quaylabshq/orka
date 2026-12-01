@@ -64,7 +64,6 @@ function MemberIdentity({
   user: string | null;
   userEmail?: string;
 }) {
-  // Older services omit email; null from a current service means none is known.
   const email =
     member.email === undefined && member.id === user
       ? userEmail?.trim()
@@ -224,7 +223,6 @@ export function SettingsMembers({
   );
   const scope = useWorkspaceScope();
   const client = useQueryClient();
-  // The last catalog the service returned, stored natively for this profile.
   const stored = state.governance?.find(
     (entry) => entry.projectId === projectId,
   )?.catalog as Partial<GovernanceCatalog> | undefined;
@@ -236,12 +234,9 @@ export function SettingsMembers({
         throw new Error("The service returned an invalid member list.");
       return { ...catalog, requests: catalog.requests ?? [] };
     },
-    // Show the cached list at once and still ask the service on every visit.
     refetchOnMount: "always",
   });
   const { refetch } = catalog;
-  // Cancel even an initial read before refetching: otherwise Query deduplicates
-  // it and a response from the old policy can consume the invalidation.
   const revision = useRef([scope, projectId, project.policyRevision]);
   useEffect(() => {
     const [previousScope, id, value] = revision.current;
@@ -273,7 +268,6 @@ export function SettingsMembers({
       setExtended(false);
     };
   }, [catalog.isFetching]);
-  // Roles come only from a service answer; the stored list just fills rows.
   const query = {
     data: catalog.data ?? null,
     loading: catalog.isFetching,
@@ -299,8 +293,6 @@ export function SettingsMembers({
     } | null>(null),
     [revoking, setRevoking] = useState(""),
     [revokeUnsupported, setRevokeUnsupported] = useState(false);
-  // A 503 can mean the provider accepted the email without confirming it.
-  // This uncertainty is local to this view; reopening Members shows Pending.
   const [unconfirmedDelivery, setUnconfirmedDelivery] = useState<
     ReadonlySet<string>
   >(new Set());
@@ -350,7 +342,6 @@ export function SettingsMembers({
       }
     } catch (error) {
       if (active.current) {
-        // Rate limit and delivery messages from the service are shown as written.
         setError(
           String(error)
             .replace(/^Error:\s*/, "")

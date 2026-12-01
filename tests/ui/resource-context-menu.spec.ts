@@ -384,7 +384,6 @@ test("Home keeps resource context menus without separate action buttons in a com
   await page.keyboard.press("Escape");
   await collection(page, "Memories");
   await resourceMenu(page, "My shared memory");
-  // The list's row menu is one flat list, as on Skills.
   expect(
     await page.getByRole("menu").getByRole("menuitem").allTextContents(),
   ).toEqual([
@@ -1013,7 +1012,6 @@ test("sharing a snapshot shows what goes where and submits the exact frozen toke
   await dialog
     .getByRole("button", { name: "Share with team", exact: true })
     .click();
-  // The fixture is offline, so its service queues the share.
   const queued = shareDialog(page, "Queued to share");
   await expect(statusPill(queued)).toHaveText("Sends when online");
   expect((await resourceCalls(page, "share"))[0]?.args.input).toEqual({
@@ -1184,7 +1182,6 @@ for (const viewport of [
       );
       await stationary();
       await capture("share-failed");
-      // Trying again prepares a fresh review instead of resending the old token.
       await action.click();
       await expect(statusPill(dialog)).toHaveText("Preparing preview");
       await page.evaluate(() =>
@@ -1354,7 +1351,6 @@ for (const close of [false, true]) {
     await page.clock.install();
     const dialog = await prepareSessionShareConflict(page, false, true);
     const review = dialog.getByRole("button", { name: "Review changes" });
-    // Hold precisely the read started by this click, even if a poll is due.
     await review.evaluate((button) =>
       button.addEventListener(
         "click",
@@ -1859,7 +1855,6 @@ test("read-only shared skills retain copy and export but omit sharing and deleti
   await expect(
     menu.getByRole("menuitem", { name: /Delete shared skill|Share with team/ }),
   ).toHaveCount(0);
-  // The Skills index shows every action in one list, with no submenu.
   await expect(
     menu.getByRole("menuitem", { name: "More actions", exact: true }),
   ).toHaveCount(0);

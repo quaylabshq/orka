@@ -53,7 +53,6 @@ import { SegmentedControl } from "./segmented-control.js";
 import { readSkillMarkdown } from "./skill-markdown.js";
 import { ReaderState } from "./skill-state.js";
 
-/** Full file has something to show: text that still exists after the change. */
 const readable = (change: FileChange) =>
   change.status !== "removed" && !change.binary;
 
@@ -71,11 +70,6 @@ export interface RequestDetail {
   beforeManifest?: FileManifestEntry[];
 }
 
-/**
- * One request on the shared detail layout: the change beside who asked, what
- * it affects, and the decision. A decided or waiting request reads the same
- * without the buttons.
- */
 export function RequestReview({
   request: listed,
   state,
@@ -88,7 +82,6 @@ export function RequestReview({
   failure,
   onDecide,
 }: {
-  /** The request as the list knows it; the page fills in the rest. */
   request: ReviewRequest;
   state: Snapshot;
   catalog: GovernanceCatalog;
@@ -96,7 +89,6 @@ export function RequestReview({
   listedSourceId?: string | null;
   title: string;
   call: ProjectCall;
-  /** A decision already on its way, started before this page was reopened. */
   sending?: Decision;
   failure?: DecisionFailure;
   onDecide: (detail: ReviewRequest, decision: Decision) => Promise<void>;
@@ -179,7 +171,6 @@ export function RequestReview({
   const version = baseVersion(request);
   const seenBy = audienceLabel(detail?.audience, catalog.members, name);
   const audienceNames = detail?.audience?.map(name).join(", ");
-  /** Values end in an ellipsis in the panel; the full text stays one hover away. */
   const text = (value: string) => <span title={value}>{value}</span>;
   const sent = relativeSent(request.createdAt);
   const memory = resource?.memory;

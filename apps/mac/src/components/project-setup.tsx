@@ -51,7 +51,6 @@ export function ProjectSetupDialog({
   mode: ProjectSetupMode;
   value: string;
   busy: boolean;
-  /** The request is held until background sync frees the workspace. */
   waiting?: boolean;
   cancelling?: boolean;
   onCancelWait?: () => void;
@@ -95,7 +94,6 @@ export function ProjectSetupDialog({
     else if (busy) fields.current?.focus({ preventScroll: true });
     else if (folderError) submit.current?.focus({ preventScroll: true });
   }, [busy, cancelling, folderError, waiting]);
-  // While waiting, closing the dialog cancels the pending request instead.
   const dismiss = waiting ? onCancelWait : busy ? undefined : onClose;
   return (
     <Modal

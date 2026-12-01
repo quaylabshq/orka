@@ -7,14 +7,12 @@ import type { IconGlyph } from "./icons.js";
 import { hasNativeTextMenu } from "../hooks/use-web-view-menu-policy.js";
 import "./item-menu.css";
 
-/** The most top-level entries one item menu should show. */
 export const ITEM_MENU_CAP = 8;
 
 export interface ItemMenuAction {
   id: string;
   label: string;
   icon: IconGlyph;
-  /** Actions in one group sit together; a separator divides two groups. */
   group?: string;
   onSelect: () => void;
   disabled?: boolean;
@@ -25,7 +23,6 @@ export interface ItemMenuAction {
   restoreFocus?: boolean;
 }
 
-/** Whether a separator goes above each action. */
 function separators(actions: ItemMenuAction[]) {
   let group: string | undefined;
   return actions.map((action, index) => {
@@ -105,11 +102,6 @@ function MenuItems({
   ));
 }
 
-/**
- * Native macOS menus swallow the click that dismisses them. Radix's modal mode
- * would too, but it also hides the rest of the window from assistive
- * technology, so the menus stay non-modal and drop that one click instead.
- */
 function swallowDismissingClick() {
   let timer = 0;
   const stop = (event: Event) => {
@@ -117,9 +109,6 @@ function swallowDismissingClick() {
     event.stopPropagation();
     disarm();
   };
-  // WebKit sends a press's click in the same task as its pointerup, so a timer
-  // started there runs after that click. A right-click has no click, and the
-  // timer still clears the guard before anything else can be activated.
   const settle = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(disarm);
@@ -128,8 +117,6 @@ function swallowDismissingClick() {
     click: stop,
     pointerup: settle,
     pointercancel: settle,
-    // A press whose pointerup never arrives, for example one released
-    // outside the window, ends at the next press or key.
     pointerdown: disarm,
     keydown: disarm,
   };
@@ -172,11 +159,8 @@ export function ItemContextMenu({
         asChild
         ref={trigger}
         disabled={disabled}
-        // Not data-state: a trigger such as the project picker carries its own.
         data-item-menu-open={open ? "" : undefined}
         onClickCapture={(event) => {
-          // Control-click is a secondary click on macOS, but WebKit still
-          // follows it with a click. Keep that click from opening the item.
           if (event.ctrlKey) {
             event.preventDefault();
             event.stopPropagation();

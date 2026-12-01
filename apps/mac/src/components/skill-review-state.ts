@@ -8,18 +8,13 @@ import type {
 } from "../types.js";
 import { bindingResourceId } from "./sync-attention.js";
 
-/** Draft statuses that can still be sent or refreshed from this Mac. */
 export const actionableDraftStatuses = ["local", "stale", "rejected"];
 
 export interface SkillReviewState {
   binding?: Binding;
-  /** Review local edits: a draft or local modification waits on this Mac. */
   outgoing: boolean;
-  /** A suggestion for this skill is awaiting a publisher's decision. */
   pending: boolean;
-  /** Review local update: an approved version or removal needs manual review. */
   incoming: boolean;
-  /** Local edits block the approved incoming install (blue dot). */
   incomingBlocked: boolean;
 }
 
@@ -58,10 +53,6 @@ export function skillDraft(
     : undefined;
 }
 
-/**
- * Which review entries the Skill info card shows. Both can coexist: outgoing
- * comes from local drafts, incoming from the installation binding alone.
- */
 export function skillReviewState(
   resource: ProjectResource,
   state: ReviewSnapshot,
@@ -114,7 +105,6 @@ export function skillReviewState(
   };
 }
 
-/** Effective skill access, preferring the per-resource grant the service sent. */
 export function skillAccessMode(
   resource: Pick<ProjectResource, "access" | "projectId">,
   state: Pick<Snapshot, "governance">,
@@ -133,7 +123,6 @@ export interface ReviewStatus {
   tone: "info" | "warning";
 }
 
-/** The title-card status for shared skills with review work outstanding. */
 export function reviewStatus(review: SkillReviewState): ReviewStatus | null {
   if (review.pending) return { label: "Awaiting approval", tone: "warning" };
   if (review.incoming) return { label: "Review needed", tone: "info" };

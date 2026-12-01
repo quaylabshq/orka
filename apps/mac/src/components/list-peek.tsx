@@ -6,14 +6,11 @@ import { isFork } from "./index-pages.js";
 import { UpdatedTime } from "./updated-time.js";
 import { homeRelativePath } from "./project-sources.js";
 
-/** A session's place among its forks, read from the whole collection. */
 interface SessionFamily {
-  /** The display title of the session this one forked from. */
   parent?: string;
   forks: number;
 }
 
-/** A plan extracted from a session transcript. */
 const inSession = (plan: ProjectResource) =>
   /^[^/]+\/sessions\//.test(plan.logicalPath);
 
@@ -25,7 +22,6 @@ function Updated({ value }: { value: string }) {
   );
 }
 
-/** What a memory, session, or plan is, then where it lives on this Mac. */
 export function ListPeek({
   resource,
   family,
@@ -37,7 +33,6 @@ export function ListPeek({
 }) {
   const session = resource.kind === "session";
   const fromSession = resource.kind === "plan" && inSession(resource);
-  // A session points at its repository folder; files would be transcripts.
   const location = useLocalLocation(resource, !session);
   const path =
     (session ? location.folder : location.files?.[0]) ??

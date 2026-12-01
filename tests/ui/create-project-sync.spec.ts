@@ -9,8 +9,6 @@ type Fixture = {
   openInvite: (link: string) => void;
 };
 
-// `cloud_action` behaves like a create that reaches a busy workspace: it
-// reports that it is waiting and holds until the test releases it.
 async function fixture(
   page: Page,
   options: { join?: boolean; failConnection?: boolean } = {},

@@ -1,7 +1,6 @@
 import { useMemo } from "react";
 import { useReducedMotion, type Transition } from "motion/react";
 
-/** Read the existing CSS timing tokens rather than introducing another motion scale. */
 export function useUiMotion(durationToken = "--motion-control-duration") {
   const reduced = useReducedMotion();
   const transition = useMemo<Transition>(() => {

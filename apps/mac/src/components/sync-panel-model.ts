@@ -21,7 +21,6 @@ import {
   queueScheduleTitle,
 } from "./sync-queue.js";
 
-/** What sync is doing right now. The first matching state in `resolveNow` wins. */
 export type NowState =
   | { kind: "signedOut" }
   | { kind: "syncOff" }
@@ -78,7 +77,6 @@ const navigations = new Set<SyncPanelAction["kind"]>([
   "reviewUpload",
   "requests",
 ]);
-/** Actions that open another screen close the panel; the rest confirm in place. */
 export const leavesPanel = (action: SyncPanelAction) =>
   navigations.has(action.kind);
 
@@ -99,7 +97,6 @@ export interface NowView {
   tone?: "amber";
   heading: string;
   detail: string;
-  /** A disabled button keeps its place when it has no action to run. */
   action: {
     label: string;
     accessibleLabel?: string;
@@ -231,7 +228,6 @@ export const presentNow = (state: NowState, now: number): NowView =>
     now,
   );
 
-/** The data each Needs you row kind is built from. */
 interface Subjects {
   conflict: { projectId: string; item: AttentionItem };
   skillCopies: { projectId: string; item: AttentionItem };
@@ -283,8 +279,6 @@ const review = ({
   item: AttentionItem;
 }) => ({ kind: "review", projectId, item }) as const;
 
-/** Each row kind's copy and its one action. Order sets the order within a
-    group: decisions first, in the design's order, then fixes. */
 const rowKinds: {
   [K in RowKind]: {
     label: string;
@@ -457,7 +451,6 @@ function row<K extends RowKind>(
 
 export interface NeedsYouGroup {
   projectId: string | null;
-  /** Omitted for a lone group belonging to the selected project. */
   label: string | null;
   rows: (NeedsYouRow | SessionRecoveryRow)[];
 }
@@ -468,7 +461,6 @@ export interface UpNextRow {
   pill: string;
   tone: "amber" | "blue" | "neutral";
   title?: string;
-  /** The project a × cancels; absent for rows that cannot be cancelled. */
   cancel?: string;
 }
 
@@ -478,7 +470,6 @@ export type ChipIndicator =
 
 export interface ChipState {
   label: string;
-  /** The accessible name, which also counts what needs you. */
   name: string;
   indicator: ChipIndicator;
   count: number;
@@ -501,9 +492,7 @@ export interface SyncPanelInput {
   state: Snapshot;
   queue: SyncQueueEntry[];
   now: number;
-  /** The last workspace action's failure, until it is dismissed. */
   actionError?: { title: string; error: string } | null;
-  /** The latest snapshot read failed, so the panel may be stale. */
   refreshError?: string;
   memberName: (id: string, projectId: string) => string;
 }
@@ -511,7 +500,6 @@ export interface SyncPanelInput {
 const stale =
   "409: Resource changed; refresh and review the exact version again";
 
-/** One row per attention item; the first kind that matches decides it. */
 function itemRow(
   project: Project,
   item: AttentionItem,
@@ -561,8 +549,6 @@ function itemRow(
               ? "Shared update ready"
               : "Local changes ready to share",
     });
-  // Older snapshots report only the HTTP status or workspace connectivity
-  // failure. Keep unknown or local failures visible until a person acts.
   const scheduledRetry = (upload: Snapshot["outbox"][number]) =>
     retrying &&
     upload.error &&
@@ -583,8 +569,6 @@ function itemRow(
     };
   }
 
-  // Fold only the covered diagnostic into its folder or queue row. Decisions
-  // above and independent errors on the same resource still need attention.
   const issues = item.errors.filter((issue) => {
     if (
       retrying &&
@@ -607,7 +591,6 @@ function itemRow(
     if (!reason) continue;
     if (item.resourceId) return row(key, reason, subject);
     const target = scanTarget(projectId, issue.source)?.target;
-    // Plan discovery can report the absolute transcript path after "plans:".
     const path = target?.startsWith("plans:/")
       ? target.slice("plans:".length)
       : target;
@@ -639,7 +622,6 @@ function itemRow(
   });
 }
 
-/** Folders that had a path on this Mac and can no longer be read. */
 function folderRows(project: Project): NeedsYouRow[] {
   const sources = (project.sources ?? []).filter((s) => !s.removedAt);
   const missing = project.sources
@@ -969,8 +951,6 @@ export function resolveSyncPanel(
   });
   const workspace: NeedsYouRow[] = [];
   const actionError = input.actionError;
-  // View details opens at the start of the list. A matching resource error
-  // can be below the fold and does not identify the command that just failed.
   if (
     state.user &&
     actionError &&

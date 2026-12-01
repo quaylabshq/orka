@@ -9,14 +9,12 @@ declare global {
       failUploadPreview?: boolean;
       uploadReviewFailure?: string;
       uploadPreviewCount: number;
-      /** Commands that reject with this message. */
       fail?: Record<string, string>;
       failRecoveryId?: string;
     };
   }
 }
 
-/** Matched synthetic notification state for regression and before/after captures. */
 export async function syncAttentionFixture(
   page: Page,
   options: {

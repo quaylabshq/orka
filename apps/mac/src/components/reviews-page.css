@@ -111,7 +111,6 @@
 .review-column > svg {
   flex: none;
 }
-/* Widths go by position so columns line up from one section to the next. */
 .review-table col:nth-child(2) {
   width: 148px;
 }
@@ -244,13 +243,11 @@
   .review-table col:nth-child(4) {
     width: 172px;
   }
-  /* History keeps the outcome and date; who asked is in the review itself. */
   .review-table--history .review-col-person,
   .review-table--history .review-cell-person {
     display: none;
   }
 }
-/* History has one more column, so Repository gives way before the title does. */
 @media (max-width: 1279px) {
   .review-table--history .review-col-repository,
   .review-table--history .review-cell-repository {
@@ -258,8 +255,6 @@
   }
 }
 
-/* The review page: the shared detail layout, with the list kept mounted behind
-   it so Back to Reviews returns to the same view and scroll position. */
 .reviews-scroll[hidden] {
   display: none;
 }

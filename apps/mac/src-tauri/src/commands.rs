@@ -62,8 +62,6 @@ pub fn snapshot() -> Result<Value> {
         ),
         &[],
     )?;
-    // Settings can show the reason and offer access to the local copy of an
-    // archived, deleted, or unreachable project.
     let mut inactive = db::rows(
         &db,
         &format!(
@@ -71,12 +69,9 @@ pub fn snapshot() -> Result<Value> {
              FROM projects WHERE coalesce(json_extract(value,'$.hidden'),0)=0 AND NOT ({}) ORDER BY json_extract(value,'$.name')",
             projects::ACTIVE
         ),
-        // Removing an inactive copy discards pending publications even if ENV is disabled.
         &[&true],
     )?;
-    // Only the changes eligible for upload are advertised in the banner.
     for project in &mut inactive {
-        // ENV publications stay outside the ZIP but are discarded by removal.
         project["pendingChanges"] = json!(
             project["pendingChanges"].as_i64().unwrap_or(0)
                 + project["pendingEnvPublications"].as_i64().unwrap_or(0)
@@ -91,12 +86,10 @@ pub fn snapshot() -> Result<Value> {
         if let Some(sources) = project["sources"].as_array_mut() {
             for source in sources {
                 source["folderState"] = json!(crate::sources::source_folder_state(source));
-                // Disconnecting a folder only waits for its own unsent changes.
                 if let Some(id) = source["id"].as_str().map(str::to_owned) {
                     source["queuedChanges"] =
                         json!(crate::sources::queued_for_source(&db, &project_id, &id)?);
                     if let Some(path) = source["path"].as_str() {
-                        // Shown as a hint; a folder outside Git can still sync.
                         source["gitRepository"] = json!(crate::indexer::has_git_repository(
                             std::path::Path::new(path)
                         ));
@@ -226,9 +219,6 @@ fn snapshot_uploads(
     Ok(rows)
 }
 
-// A selected share can retry even when automatic sharing is off. Check its
-// frozen manifest only while the project is backing off; the file contents
-// are stored separately and aren't needed for the authorization check.
 fn selected_share_retry(db: &rusqlite::Connection, row: &Value, error: &str) -> bool {
     let selected = db::rows(db,
         "SELECT json_object('id',o.id,'project',o.project,'path',o.path,'value',json(o.value))
@@ -339,8 +329,6 @@ pub fn switch_service(config: Value) -> Result<()> {
     db::set(&db, "config", &next)?;
     SyncQueue::request(&db, WORKSPACE, Priority::User, "service")
 }
-// Keep the destinations fixed; callers cannot launch arbitrary URLs or local
-// files through this sign-in action.
 fn legal_link_url(document: &str) -> Option<&'static str> {
     match document {
         "terms" => Some("https://tryorka.ai/docs/terms"),
@@ -455,8 +443,6 @@ pub fn rescan_project(project_id: String) -> Result<()> {
     if db::get(&db, "backgroundHandoff")? == true {
         return Err("Scan retry queued. It will run when the sync service starts.".into());
     }
-    // Wake only the registered agent. Reinstalling it here could override a
-    // concurrent change to the user's Login Items preference.
     let started = start_registered_agent();
     if started || db::daemon_running()? {
         return Ok(());
@@ -487,11 +473,7 @@ pub fn cancel_sync(project_id: String) -> Result<()> {
 pub fn sync_queue_state() -> Result<Value> {
     SyncQueue::states(&db::open()?, SyncQueue::now())
 }
-/// Bumped by `cancel_project_setup`; a create or join that is still waiting
-/// for the workspace lock gives up once this changes.
 static PROJECT_SETUP_CANCEL: AtomicU64 = AtomicU64::new(0);
-/// Long enough for a busy sync to reach its next checkpoint; the dialog can be
-/// cancelled sooner.
 const PROJECT_SETUP_WAIT: Duration = Duration::from_secs(10 * 60);
 
 #[tauri::command]
@@ -519,9 +501,6 @@ pub(crate) async fn run_cloud_action(
 pub fn cancel_project_setup() {
     PROJECT_SETUP_CANCEL.fetch_add(1, Ordering::SeqCst);
 }
-/// Takes the workspace lock for a project create or join. With a progress
-/// channel, the caller can show that it is waiting for sync and cancel; without
-/// one, a busy workspace fails at once as before.
 async fn project_setup_lock(progress: Option<&Channel<Value>>) -> Result<fs::File> {
     let Some(progress) = progress else {
         return projects::lock();
@@ -539,8 +518,6 @@ async fn project_setup_lock(progress: Option<&Channel<Value>>) -> Result<fs::Fil
     })
     .await
     .map_err(|error| error.to_string())??;
-    // Sign-out or a service switch can win the lock first; the request was
-    // meant for the account the dialog was opened in.
     if setup_account()? != account {
         return Err(
             "Your account or service changed while waiting for sync. Nothing was changed.".into(),
@@ -573,7 +550,6 @@ pub(crate) async fn cloud_action_scoped(
     } else {
         None
     };
-    // Save consent before the daemon can discover or scan this project.
     let _lock = if adding {
         Some(project_setup_lock(progress).await?)
     } else {
@@ -626,8 +602,6 @@ pub(crate) async fn cloud_action_scoped(
         }
         db::upsert(&db, "projects", id, id, &project)?;
         SyncQueue::request(&db, id, Priority::User, "project")?;
-        // Creation has succeeded. A catalog outage must not lose consent or ask
-        // the user to create the same project again; sync will refresh it later.
         if let Ok(list) = sync::api("GET", crate::projects::CATALOG_PATH, None).await {
             projects::merge_catalog(&db, &list)?;
         }
@@ -910,8 +884,6 @@ pub async fn session_display_title(id: String) -> Result<Option<String>> {
 
 const CONFLICT_PREVIEW_MISSING: &str = "Conflict changed; refresh before inspecting";
 
-/// A conflict compares two preserved versions. A normal session reader can
-/// instead follow the live conversation on this Mac.
 pub(crate) struct InspectionSource {
     pub(crate) resource: Value,
     pub(crate) stored: bool,
@@ -988,8 +960,6 @@ fn inspected_resource(
     inspection_source(db, id, conflict_id)?.read(db)
 }
 
-/// Conversation and transcript share one translation of the same verified stored
-/// records. Keep only the first transcript page alongside each cached conversation.
 struct Conversation {
     turns: Vec<session_presentation::Message>,
     transcript_prefix: Option<Arc<[u8]>>,
@@ -1073,8 +1043,6 @@ fn conversation_turns(
     Ok(value)
 }
 
-/// One page of readable conversation turns, oldest first. Reads happen off the
-/// UI thread and only the requested window crosses the bridge.
 #[tauri::command]
 pub async fn session_messages(
     id: String,
@@ -1117,10 +1085,6 @@ pub async fn session_messages(
     .await
     .map_err(|error| error.to_string())?
 }
-/// Reads a resource file for display or copying. `max_bytes` is the reader's
-/// render budget for a session transcript: above it, no text crosses the bridge
-/// and the reader offers a download instead. Callers that need the whole text,
-/// such as Copy content, omit it.
 #[tauri::command]
 pub fn inspect_resource(
     id: String,
@@ -1137,8 +1101,6 @@ pub fn inspect_resource(
         );
     }
     if let Some(limit) = max_bytes.filter(|_| r["kind"] == "session" && file == "session.jsonl") {
-        // The reader only uses the transcript. Avoid reading the previous
-        // revision or building secondary representations for this request.
         let records = snapshot.records()?;
         let transcript = native::transcript(&records);
         if transcript.len() > limit {
@@ -1487,9 +1449,6 @@ enum SessionSnapshotVersion {
 
 pub(crate) const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
 
-/// A fork can materialize new history without changing its catalog revision.
-/// Compare the actual session files and provider; title or timestamp edits do
-/// not change the transcript or its ancestry.
 pub(crate) fn session_snapshot_hash(session: &Value) -> String {
     let mut files = session["files"]
         .as_array()
@@ -1552,8 +1511,6 @@ pub fn export_bundle(
     let resource = validated_session_snapshot(&db, &id, &snapshot)?;
     bundles::export_snapshot(&db, &resource, &path)
 }
-/// Exports the authorized snapshot, returning true when fresh capture was
-/// unavailable for a restorable deleted project.
 pub(crate) fn export_project_with_capture(
     cache: &db::CacheScope,
     project_id: &str,
@@ -1573,8 +1530,6 @@ pub(crate) fn export_project_with_capture(
     let mut cached_only = false;
     if capture_only {
         if let Some(_workspace) = projects::try_lock()? {
-            // Capture writes blobs in the current service. Verify that it is
-            // still the invocation's service under the same lock as a switch.
             if db::CacheScope::current()? != *cache {
                 return Err("The Orka account or service changed during export. Export again from the project.".into());
             }
@@ -1590,12 +1545,10 @@ pub(crate) fn export_project_with_capture(
             cached_only = true;
         }
     }
-    // Compress a scoped, read-only snapshot after releasing the capture lock.
     bundles::export_project(cache, project_id, destination)?;
     Ok(cached_only)
 }
 
-/// Keeps a copy of an inactive project's work before it leaves this Mac.
 #[tauri::command]
 pub async fn export_project(project_id: String, destination: String) -> Result<bool> {
     let cache = db::CacheScope::current()?;
@@ -1701,7 +1654,6 @@ pub fn background_agent(enabled: bool) -> Result<()> {
         .map_err(|e| e.to_string())?;
     let domain = format!("gui/{}", String::from_utf8_lossy(&uid.stdout).trim());
     let db = db::open()?;
-    // The app-open worker yields its lock at the next safe cycle boundary.
     db::set(&db, "backgroundHandoff", &json!(enabled))?;
     let _ = Command::new("/bin/launchctl")
         .args(["bootout", &domain, &path.to_string_lossy()])
@@ -1736,7 +1688,6 @@ pub fn background_agent(enabled: bool) -> Result<()> {
 }
 pub fn ensure_agent() -> Result<()> {
     let db = db::open()?;
-    // A process interrupted during registration must not suppress app-open sync.
     db::set(&db, "backgroundHandoff", &json!(false))?;
     if db::get(&db, "background")?.is_null() && crate::onboarding::snapshot(&db)?["active"] == true
     {

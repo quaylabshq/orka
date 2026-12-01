@@ -12,14 +12,9 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Writes the accepted, private and pending snapshots separately. A queued edit
-/// can be newer than both reading catalogs, and every version remains recoverable
-/// without changing a retry identity or touching the user's files.
 pub fn export_project(cache: &db::CacheScope, project: &str, path: &Path) -> Result<()> {
     let db = cache.open_read_only()?;
     let cached_blob = cache.blob_reader();
-    // The WAL snapshot covers both the queue and the manifests it references.
-    // Release it before compression, which only reads content-addressed files.
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
     let saved = exportable_project(&tx, project)?;
     let policy_key = format!("policyRevision:{project}");
@@ -32,9 +27,6 @@ pub fn export_project(cache: &db::CacheScope, project: &str, path: &Path) -> Res
     )?
     .into_iter()
     .map(|resource| {
-        // Export a private Pi copy with the turns added since it was made. Keep
-        // its bytes in memory: export reads the pinned cache and never writes
-        // into the current service's blob store.
         let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
         let binding = indexer::binding(&tx, id)?;
         if !crate::pi_sessions::is_private_copy(&binding) {
@@ -210,8 +202,6 @@ pub fn export_project(cache: &db::CacheScope, project: &str, path: &Path) -> Res
                 .into(),
         );
     }
-    // The export represents the authorized snapshot taken above. Discard it
-    // if a subsequent access or lifecycle change is visible before publication.
     let current = exportable_project(&db, project)?;
     if [
         "revoked",
@@ -239,7 +229,6 @@ fn exportable_project(db: &rusqlite::Connection, project: &str) -> Result<Value>
         .next()
         .filter(|saved| saved["hidden"] != true)
         .ok_or("Project not found")?;
-    // The catalog records lost access before detaching cached teammate data.
     if (saved["revoked"] == true || saved["purged"] == true) && !saved["detachedAt"].is_string() {
         return Err(
             "Orka is still updating access to this project. Try exporting again shortly.".into(),
@@ -257,8 +246,6 @@ fn write_project_resource<W: Write + Seek>(
 ) -> Result<()> {
     write_json(zip, &format!("{folder}resource.json"), resource, options)?;
     write_blobs(zip, options, resource, folder, read_blob)?;
-    // Original native histories may be unavailable; the cached manifest and
-    // bytes are still exported even if a readable transcript cannot be built.
     let _ = write_transcript(zip, options, resource, folder, read_blob);
     Ok(())
 }

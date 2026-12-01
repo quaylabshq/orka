@@ -1,5 +1,4 @@
 #!/bin/bash
-# Build and check the candidate on the output volume before replacing an installer.
 set -euo pipefail
 
 app=$(cd "${1:?Expected a bundled Orka.app}" && pwd)

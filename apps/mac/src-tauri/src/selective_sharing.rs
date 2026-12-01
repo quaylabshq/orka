@@ -93,7 +93,7 @@ pub(crate) fn preview_from_local(
 
 fn pi_preview_scope(records: &[Value]) -> Result<Value> {
     let branch = crate::pi_sessions::branch(records)?;
-    let entries = records.len() - 1; // The session header is not a tree entry.
+    let entries = records.len() - 1;
     Ok(json!({"entries":entries,"offBranchEntries":entries - branch.len()}))
 }
 
@@ -195,8 +195,6 @@ pub(crate) fn preview_from_local_with_progress(
 }
 
 fn payload_hash(change: &Value, require_approval: bool, legacy_review: Option<&str>) -> String {
-    // Bind the review-only destination as well as the frozen bytes. An older
-    // daemon that only knows direct submission cannot authorize this request.
     if let Some(confirmation) = legacy_review {
         db::digest(
             json!(["reconcile-before-review", confirmation, change])
@@ -214,16 +212,10 @@ fn payload_hash(change: &Value, require_approval: bool, legacy_review: Option<&s
     }
 }
 
-/// Older desktops saved the frozen change but did not record whether the sender
-/// expected a review. Preserve the more restrictive destination for governed
-/// projects. Rebinding the digest also prevents an older daemon from publishing
-/// the migrated change through the direct endpoint.
 pub(crate) fn migrate_share_destinations(db: &Connection) -> Result<()> {
     const LEGACY: &str = "key GLOB 'selected-share:*'
         AND json_extract(value,'$.status')='queued'
         AND json_type(value,'$.requireApproval') IS NULL";
-    // An empty partial index makes this inexpensive on ordinary opens. Recheck
-    // after downgrades, which can add more receipts in the old format.
     db.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS selected_share_missing_destination ON meta(key) WHERE {LEGACY}"
     ))
@@ -320,7 +312,6 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     let key = format!("selected-share:{id}");
     let prior = db::get(&tx, &key)?;
     let was_approval_only = prior["requireApproval"] == true;
-    // Outbox cleanup may have removed a legacy row before startup could migrate it.
     let legacy_review = matches!(prior["status"].as_str(), Some("queued" | "superseded"))
         && prior.get("requireApproval").is_none()
         && project["governed"] != false;
@@ -372,7 +363,6 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
                 }
                 return Ok(prior);
             }
-            // A changed base requires a new request ID derived from the refreshed base.
             if legacy_consent.is_some() && error.as_deref() == Some(LEGACY_CHANGED) {
                 return Err(LEGACY_CHANGED.into());
             }
@@ -386,11 +376,8 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
             } else if legacy_consent.is_some()
                 && (preview["requireApproval"] == true || input["requireApproval"] == true)
             {
-                // The new confirmation explicitly chooses review, including across retries.
                 legacy_consent = Some("confirmed");
             }
-            // A fresh review of the same refused bytes keeps its request ID
-            // and moves to the end of the queue, after prior reviewed attempts.
             tx.execute("DELETE FROM outbox WHERE id=?", [id])
                 .map_err(|e| e.to_string())?;
         }
@@ -416,8 +403,6 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     Ok(receipt)
 }
 
-/// A published receipt replays the API result as metadata. Its event's
-/// blobs are covered by the authoritative resource and binding while needed.
 pub(crate) fn published_receipt_key(key: &str, receipt: &Value) -> bool {
     key.starts_with("selected-share:")
         && receipt["status"] == "published"
@@ -497,9 +482,6 @@ fn matching_review<'a>(
         }))
 }
 
-/// The legacy service has no general lookup by mutation ID. A current project
-/// snapshot can prove a specific review still exists. A changed
-/// base alone is ambiguous, including when a publication acknowledgement was lost.
 fn legacy_base_changed(snapshot: &Value, change: &Value, owner: &str) -> Result<bool> {
     if snapshot["governed"] == false {
         return Err(LEGACY_UNGOVERNED.into());
@@ -508,7 +490,6 @@ fn legacy_base_changed(snapshot: &Value, change: &Value, owner: &str) -> Result<
         return Err("Could not refresh the shared version before retrying this share".into());
     }
     if matching_review(&snapshot["requests"], change, owner)?.is_some() {
-        // The governance endpoint checks the frozen change hash before replay.
         return Ok(false);
     }
     let events = snapshot["events"]
@@ -541,8 +522,6 @@ async fn recover_legacy_share(
     .await?;
     if legacy_base_changed(&snapshot, change, owner)? {
         if change["resource"]["kind"] == "session" && can_recover_session {
-            // The shared version has advanced. A missing receipt is fenced by
-            // the service; a fresh review will use the new base and request ID.
             let outcome = sync::api_at(
                 owner,
                 origin,
@@ -591,8 +570,6 @@ fn apply_review_outcome(result: &mut Value, request: &Value) -> Result<()> {
     Ok(())
 }
 
-/// A completed submission has no outbox row. Reopening the same snapshot can
-/// still find that receipt after another member has decided its review.
 async fn replay_review(db: &Connection, input: &Value, mut receipt: Value) -> Result<Value> {
     for key in ["accountId", "serviceOrigin", "projectId"] {
         if receipt[key] != input[key] {
@@ -639,8 +616,6 @@ async fn replay_review(db: &Connection, input: &Value, mut receipt: Value) -> Re
                 Err(error) if sync::terminal_error(&error) || error.starts_with("401:") => {
                     return Err(error)
                 }
-                // A pending review can appear stale until a reviewer decides it.
-                // Offline, preserve the latest known state without resubmitting.
                 Err(_) => match known.filter(|r| r["status"] == "stale") {
                     Some(stale) => stale,
                     None => return Ok(public_receipt(&receipt)),
@@ -688,8 +663,6 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         &queued["value"]["resource"],
     )
     .await?;
-    // The member may have gained publishing rights since clicking Send for approval.
-    // Submit the frozen change for review even when it leaves the outbox later.
     let mut result = if receipt["requireApproval"] == true {
         let request = sync::api_at(
             owner, &origin, "POST", "/v2/governance/action",
@@ -727,8 +700,6 @@ fn refused(error: &str) -> bool {
         && !sync::project_held_error(error)
 }
 
-/// The outbox order reflects explicit reviews, including renewed reviews of the
-/// same bytes. A delayed success cannot settle an attempt reviewed after it.
 fn supersede_refused(db: &Connection, receipt: &Value) -> Result<()> {
     let rows = db::rows(
         db,
@@ -967,8 +938,6 @@ async fn command_bound(
     }
 }
 
-/// Report why a retained snapshot is waiting when sending it again would
-/// require a service update, a project restore, or a fresh user review.
 pub(crate) fn queued_receipt(id: &str, error: &str) -> Value {
     let mut receipt =
         json!({"requestId":id,"status":"queued","error":error,"automaticSharingChanged":false});

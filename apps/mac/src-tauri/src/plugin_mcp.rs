@@ -33,8 +33,6 @@ pub fn tools() -> Value {
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .expect("Bundled connector catalog");
     for mut tool in shared {
-        // The next protocol bundle includes Pi. Keep the pinned catalog intact
-        // and require the connected service's Pi capability before forwarding.
         if tool["name"] == "list_sessions" {
             let providers = tool["inputSchema"]["properties"]["provider"]["enum"]
                 .as_array_mut()
@@ -262,7 +260,6 @@ fn envelope(value: Value) -> Value {
 pub fn run() -> Result<()> {
     let (requests, incoming) = sync_channel(1);
     std::thread::spawn(move || {
-        // Bound the input before allocating, including clients that omit a newline.
         let mut input = io::stdin().lock();
         loop {
             let mut bytes = Vec::new();
@@ -442,8 +439,6 @@ fn finish_registration(job: std::thread::JoinHandle<Registration>) -> Registrati
         .unwrap_or_else(|_| Registration::Failed("Couldn’t register the Orka connector".into()))
 }
 
-// Retry only if the broker was unreachable or explicitly returned before creating a session.
-// An ambiguous response must never create a fresh grant.
 fn register(message: &Value) -> Registration {
     match plugin_broker::exchange(message) {
         Ok(response) if response["state"] == "busy" => Registration::Busy,

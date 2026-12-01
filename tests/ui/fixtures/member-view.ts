@@ -12,13 +12,11 @@ declare global {
   }
 }
 
-/** One active project beside every inactive state the sidebar explains. */
 export async function memberViewFixture(
   page: Page,
   options: {
     removeError?: string;
     holdRemoval?: boolean;
-    /** Changes held for the deleted project; 3 by default. */
     heldChanges?: number;
     pendingChanges?: number;
     pendingEnvPublications?: number;

@@ -1,4 +1,3 @@
-//! Bounded discovery reads tool history, never project content.
 use crate::{
     db::{self, Result},
     native,
@@ -77,7 +76,6 @@ impl Kind {
         }
     }
 }
-/// Conversation folders hold one chat each, so they are not offers of a project.
 fn chat(path: &Path, home: &Path) -> bool {
     ["Documents/Codex", ".t3/scratch"].iter().any(|root| {
         let root = home.join(root);
@@ -89,9 +87,7 @@ fn chat(path: &Path, home: &Path) -> bool {
 fn relevance(candidate: &Candidate, kind: Kind, now: u64) -> f64 {
     let age = now.saturating_sub(candidate.last) as f64 / DAY as f64;
     let recency = (-age / 14.0).exp();
-    // 50 sessions and 30 active days saturate their terms.
     let sessions = (1.0 + candidate.sessions as f64).ln() / 51.0_f64.ln();
-    // Today and the 89 days before it.
     let active = candidate
         .days
         .iter()
@@ -223,9 +219,7 @@ impl Budget {
         listed
     }
 }
-/// A missing optional history directory is normal unless its path crosses an unavailable mount.
 fn history_dir_absent(path: &Path) -> bool {
-    // Inspect each missing ancestor as a link before accepting that the directory is absent.
     for ancestor in path
         .ancestors()
         .take_while(|path| !path.as_os_str().is_empty())
@@ -302,7 +296,6 @@ fn git_metadata(path: &Path) -> Option<String> {
     (text.len() as u64 <= LIMIT).then_some(text)
 }
 
-/// Resolves a Git directory and the common directory shared by its worktrees.
 fn git_dirs(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let git = path.join(".git");
     if git.is_dir() {
@@ -329,7 +322,6 @@ fn linked_common_dir(path: &Path) -> Option<PathBuf> {
     (directory != common).then_some(common)
 }
 
-/// Walk only to the closest Git boundary, never inspect $HOME itself.
 pub(crate) fn enclosing_checkout(path: &Path, home: &Path) -> Option<PathBuf> {
     for parent in path
         .ancestors()
@@ -351,8 +343,6 @@ fn checkout_pointer(directory: &Path) -> Option<PathBuf> {
     (path.file_name()? == ".git").then_some(path)
 }
 
-/// Both sides of the registration must agree. A copied or stale .git file is
-/// not enough to inherit a connected folder's hooks or memory.
 pub(crate) fn registered_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let (directory, common) = git_dirs(path)?;
     if directory == common || directory.parent()? != common.join("worktrees") {
@@ -483,8 +473,6 @@ impl MainCheckouts {
     }
 
     fn main_for(&self, common: &Path) -> Option<&PathBuf> {
-        // A Git directory named .git can live outside its checkout. Its parent
-        // is not enough to identify the primary without a known project path.
         let mut matches = self.0.get(common)?.iter();
         match (matches.next(), matches.next()) {
             (Some(only), None) => Some(only),
@@ -492,7 +480,6 @@ impl MainCheckouts {
         }
     }
 }
-/// Worktrees connect to their main checkout, so they are one project, not two.
 fn fold_worktrees(
     found: &mut BTreeMap<PathBuf, Candidate>,
     home: &Path,
@@ -520,7 +507,6 @@ fn fold_worktrees(
 fn project_root(path: &Path, home: &Path) -> Option<PathBuf> {
     let path = match fs::canonicalize(path) {
         Ok(path) => path,
-        // Keep known history entries visible so the native picker can grant access.
         Err(e)
             if e.kind() == std::io::ErrorKind::PermissionDenied
                 && path.is_absolute()
@@ -660,7 +646,6 @@ fn claude(
         }
         let mut files = budget.entries(&folder.path(), false, |file| {
             let path = file.path();
-            // Sync imports use their own native IDs and carry historical timestamps.
             if !path.extension().is_some_and(|e| e == "jsonl")
                 || path
                     .file_stem()
@@ -817,7 +802,6 @@ fn history(
                 continue;
             }
             let payload = &record["payload"];
-            // Subagent and review rollouts continue another thread, not a new session.
             let derived = payload["parent_thread_id"]
                 .as_str()
                 .is_some_and(|parent| Some(parent) != payload["id"].as_str())
@@ -837,7 +821,6 @@ fn history(
     }
     Ok(records)
 }
-/// One history entry before it is attributed to a project.
 struct Record {
     cwd: PathBuf,
     tool: Option<&'static str>,
@@ -846,7 +829,6 @@ struct Record {
     days: BTreeSet<u64>,
     remote: Option<String>,
 }
-/// Attributes history to projects, including history from folders that were deleted.
 fn resolve(
     records: Vec<Record>,
     home: &Path,
@@ -878,7 +860,6 @@ fn resolve(
     if missing.is_empty() {
         return;
     }
-    // Gather checkout evidence before matching any deleted record's remote.
     let known_paths = || {
         found.keys().chain(connected.keys()).chain(
             missing
@@ -903,7 +884,6 @@ fn resolve(
         }
     }
 }
-/// Remote identities of discovered projects, read once per scan.
 #[derive(Default)]
 struct Remotes {
     keys: BTreeMap<PathBuf, Option<String>>,
@@ -922,7 +902,6 @@ impl Remotes {
         key
     }
 }
-/// Extracts the checkout root from a known worktree layout even if the CWD is gone.
 fn worktree_below(path: &Path, root: &Path, depth: usize) -> Option<PathBuf> {
     let mut components = path.strip_prefix(root).ok()?.components();
     let mut worktree = root.to_path_buf();
@@ -936,7 +915,6 @@ fn worktree_below(path: &Path, root: &Path, depth: usize) -> Option<PathBuf> {
 }
 
 fn claude_checkout(path: &Path, home: &Path) -> Option<(PathBuf, PathBuf)> {
-    // Claude Code keeps its worktrees inside the repository they belong to.
     path.ancestors().find_map(|checkout| {
         let worktrees = checkout.parent()?;
         let config = worktrees.parent()?;
@@ -951,7 +929,6 @@ fn claude_checkout(path: &Path, home: &Path) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
-/// Returns the repository to credit and an old checkout path when its identity is known.
 fn credited_root(
     record: &Record,
     home: &Path,
@@ -989,7 +966,6 @@ fn credited_root(
             .flatten()
             .filter_map(|entry| linked_common_dir(&entry.path()))
         {
-            // An unverified sibling may belong to a different checkout.
             siblings.insert(mains.main_for(&common)?);
         }
     }
@@ -997,8 +973,6 @@ fn credited_root(
     let mut named = roots
         .iter()
         .filter(|root| root.file_name() == basename && root.join(".git").exists());
-    // A T3 workspace name can be reused. Without a remote, these clues may
-    // credit activity only when they agree and never migrate a saved selection.
     match siblings.len() {
         1 => {
             let main = siblings.into_iter().next()?;
@@ -1087,7 +1061,6 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
         .unwrap_or(0);
     let projects: Vec<Value> = ranked(found, &home, now)
         .into_iter()
-        // Chats stay available as folder picks, but never fill the history scan.
         .filter(|row| {
             path.is_some()
                 || !row
@@ -1190,8 +1163,6 @@ pub fn remote_key(path: &str) -> Result<Option<String>> {
         .and_then(|url| key_for_remote(url)))
 }
 
-/// Origin first, then other remotes in config order. Never use remote names as
-/// evidence of identity: a GitHub link or shared pin can match any of them.
 pub(crate) fn remote_keys(path: &Path) -> Result<Vec<String>> {
     let home = dirs::home_dir().map(|home| resolved(&home));
     source_remote_keys(path, home.as_deref())
@@ -1316,7 +1287,6 @@ fn included_remote_urls(root: &Path, deadline: Instant) -> Option<(Vec<String>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Creates a T3 linked worktree whose Git directory lives in `main`.
     fn linked_worktree(home: &Path, main: &Path, name: &str) -> PathBuf {
         let git = main.join(".git/worktrees").join(name);
         fs::create_dir_all(&git).unwrap();
@@ -1856,8 +1826,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let last = temp.path().join("rollout-last.jsonl");
         fs::write(&last, "{}\n").unwrap();
-        // The remaining folder sorts after the final rollout. Its contents
-        // aren't inspected, so the caller must treat the scan as truncated.
         fs::create_dir(temp.path().join("2025")).unwrap();
         let mut files = vec![PathBuf::new(); 999];
         let mut budget = Budget::new();
@@ -2022,7 +1990,6 @@ mod tests {
         let codex = home.join(".codex");
         let deleted = codex.join("worktrees/old/orka");
         let mut found = BTreeMap::new();
-        // The remote record may be processed before the Claude record.
         let records = vec![
             Record {
                 tool: Some("codex"),

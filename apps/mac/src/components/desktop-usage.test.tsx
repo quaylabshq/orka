@@ -328,7 +328,6 @@ test.each([
   async (reply, destination, fork, reported) => {
     native.invoke.mockImplementation(async (command) => {
       if (command === "resume_session") {
-        // A real app launch can transfer focus before native confirms it.
         focused = false;
         return reply;
       }

@@ -169,8 +169,6 @@ pub(crate) fn keep(
         .unchecked_transaction()
         .map_err(|error| error.to_string())?;
     db::upsert(&tx, "bindings", id, project_id, &binding)?;
-    // Preserve the prepared local candidate in history when the user chooses
-    // to keep the active files. Existing explicit proposals are independent.
     retire_candidates(&tx, project_id, id, None)?;
     clear_review_errors(&tx, project, shared)?;
     tx.commit().map_err(|error| error.to_string())
@@ -295,9 +293,6 @@ pub(crate) fn defer_scan(
                     && base["deleted"] == true
                     && shared["deleted"] == true));
         if !base_is_current {
-            // Keep a single real edit against an acknowledged deletion. The
-            // normal scan ignores unchanged installed bytes and keeps edits
-            // private because their installed revision is older.
             if shared["deleted"] == true
                 && installed.is_some_and(|base| {
                     copies
@@ -309,9 +304,6 @@ pub(crate) fn defer_scan(
             {
                 return Ok(false);
             }
-            // A publication can be acknowledged while just one mirror exists.
-            // Its recorded receipt proves the base for the ordinary outgoing
-            // edit without asserting that a second copy was ever installed.
             if binding["keptLocalSkill"].is_null()
                 && copies.len() == 1
                 && own_published_version(db, project_id, &shared)?
@@ -766,9 +758,6 @@ fn merge_text(local: &str, base: &str, shared: &str) -> Option<Vec<u8>> {
         fs::write(&path, bytes).ok()?;
         paths.push(path);
     }
-    // The system diff3 versions disagree on whether identical edits overlap.
-    // Use the installed Apple Git directly when available, without invoking
-    // the /usr/bin/git shim that can prompt to install developer tools.
     let developer = Command::new("/usr/bin/xcode-select")
         .arg("-p")
         .env_clear()

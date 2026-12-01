@@ -195,8 +195,6 @@ fn project_export_reads_native_sessions_from_paused_project_sources() {
         assert_eq!(db::digest(&bytes), hash);
         assert!(String::from_utf8_lossy(&bytes).contains("Private conversation"));
         assert!(!stored.exists());
-        // A backed-up frozen share can still be exported when its source
-        // checkout is offline. The unavailable checkout is never reread.
         assert_eq!(db::blob(&bytes).unwrap(), hash);
         fs::rename(&f.root, f._home.path().join("unplugged")).unwrap();
         bundles::export_project(&cache, &project_id, &archive).unwrap();

@@ -67,7 +67,6 @@
   height: min(560px, calc(100vh - 48px));
 }
 
-/* The review details scroll; the item above them stays put. */
 .resource-command-dialog .ui-modal-body {
   gap: 0;
   overflow: hidden;
@@ -483,7 +482,6 @@
   visibility: hidden;
 }
 
-/* Ring the item a context menu belongs to, as Finder does. */
 [data-item-menu-open]:not(.resource-detail, tr) {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;

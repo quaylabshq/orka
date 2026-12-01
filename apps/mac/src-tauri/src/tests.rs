@@ -63,7 +63,6 @@ mod doctor_tests {
         fn check(f: &Fixture, session: db::Result<Value>) -> Doctor {
             Self::check_codex(f, session, |_| Trust::Trusted)
         }
-        /// Runs doctor against a fake Codex that reports `trust` per folder.
         fn check_codex(
             f: &Fixture,
             session: db::Result<Value>,
@@ -305,7 +304,6 @@ mod doctor_tests {
             );
             assert!(report.output.contains(expected), "{}", report.output);
             assert!(report.output.contains("PASS claude hooks"));
-            // An old tool-wide record never stands in for this folder.
             let codex = report
                 .output
                 .lines()
@@ -358,7 +356,6 @@ mod doctor_tests {
         assert!(report
             .output
             .contains("FAIL codex hooks: malformed configuration"));
-        // Activity is per folder: neither source has recorded any yet.
         assert_eq!(
             report
                 .output
@@ -580,7 +577,6 @@ fn project_setup_wait_signals_sync_and_stops_when_cancelled() {
         waiter.join().unwrap().unwrap_err(),
         crate::projects::LOCK_WAIT_CANCELLED
     );
-    // A cancelled wait never took the lock and no longer holds sync back.
     assert!(crate::projects::try_lock().unwrap().is_none());
     assert!(!crate::projects::foreground_waiting().unwrap());
     drop(held);
@@ -638,7 +634,6 @@ fn removed_projects_stay_removed_and_keep_source_files() {
     assert!(snap["projects"].as_array().unwrap().is_empty());
     assert!(snap["resources"].as_array().unwrap().is_empty());
     assert_eq!(snap["managedProjects"][0]["id"], id);
-    // Reconnecting requires restoring the project first.
     assert!(crate::commands::connect_project(id.into(), f.root.to_string_lossy().into()).is_err());
     crate::projects::merge_catalog(&f.db, &json!([])).unwrap();
     assert_eq!(
@@ -736,19 +731,16 @@ fn deleted_projects_leave_the_active_list_but_keep_their_row() {
         &json!([{"id":id,"name":"test","role":"member","lifecycleRevision":3}]),
     )
     .unwrap();
-    // A member sees a deleted project as {id, name, deletedAt, purgeAfter}.
     crate::projects::merge_catalog(&f.db,&json!([{"id":id,"name":"test","deletedAt":"2026-01-01T00:00:00Z","purgeAfter":"2026-01-31T00:00:00Z"}])).unwrap();
     let saved = db::rows(&f.db, "SELECT value FROM projects WHERE id=?", &[&id])
         .unwrap()
         .remove(0);
     assert_eq!(saved["deletedAt"], "2026-01-01T00:00:00Z");
     assert_eq!(saved["purgeAfter"], "2026-01-31T00:00:00Z");
-    // Its row, folders and lifecycle stay for a restore; it is not revoked.
     assert!(saved["revoked"].is_null());
     assert_eq!(saved["path"], f.project["path"]);
     assert_eq!(saved["lifecycleRevision"], 3);
     assert!(crate::projects::active(&f.db, id).is_err());
-    // A purged project keeps only its identity and deletion.
     crate::projects::merge_catalog(
         &f.db,
         &json!([{"id":id,"deletedAt":"2026-01-01T00:00:00Z","purged":true}]),
@@ -760,7 +752,6 @@ fn deleted_projects_leave_the_active_list_but_keep_their_row() {
     assert_eq!(saved["purged"], true);
     assert_eq!(saved["name"], "test");
     assert!(crate::projects::active(&f.db, id).is_err());
-    // Purging is terminal: a stale pre-purge catalog cannot restore the row.
     crate::projects::merge_catalog(
         &f.db,
         &json!([{"id":id,"name":"test","role":"member","lifecycleRevision":4}]),
@@ -829,7 +820,6 @@ fn deleted_owner_catalog_refreshes_recovery_metadata_on_existing_and_fresh_macs(
     assert_eq!(saved["sources"][0]["path"], json!(f.root));
     assert!(crate::projects::active(&f.db, &id).is_err());
 
-    // A response fetched before deletion must not overwrite its newer revision.
     crate::projects::merge_catalog(
         &f.db,
         &json!([{"id":id,"name":"test","role":"owner","lifecycleRevision":1}]),
@@ -925,7 +915,6 @@ fn snapshot_lists_deleted_owned_projects_until_they_are_purged() {
         snapshot["deletedProjects"][0]["purgeAfter"],
         "2026-01-31T00:00:00Z"
     );
-    // Purging detaches the project, so it leaves the recent list too.
     crate::projects::merge_catalog(
         &f.db,
         &json!([{"id":id,"name":"test","deletedAt":"2026-01-01T00:00:00Z","purged":true}]),
@@ -975,10 +964,8 @@ fn a_restored_project_clears_the_errors_its_403_left() {
     );
     restore(1);
     crate::projects::active(&f.db, id).unwrap();
-    // The 403 row sends again; other errors keep their own meaning.
     assert_eq!(queued("refused"), None);
     assert_eq!(queued("offline"), Some("503: Service unavailable".into()));
-    // A project that comes back archived can still not send, so its 403 stays.
     f.db.execute(
         "UPDATE outbox SET error='403: project_deleted: Project is deleted' WHERE id='refused'",
         [],
@@ -991,7 +978,6 @@ fn a_restored_project_clears_the_errors_its_403_left() {
         queued("refused"),
         Some("403: project_deleted: Project is deleted".into())
     );
-    // Leaving the archive clears it then.
     crate::projects::merge_catalog(
         &f.db,
         &json!([{"id":id,"name":"test","role":"member","archivedAt":null,"lifecycleRevision":3}]),
@@ -1016,12 +1002,10 @@ fn snapshot_keeps_archived_deleted_and_removed_projects_visible_until_hidden() {
     let state = snapshot();
     assert!(state["projects"].as_array().unwrap().is_empty());
     assert_eq!(state["inactive"][0]["purgeAfter"], "2026-01-31T00:00:00Z");
-    // Leaving the catalog detaches the project instead of hiding it.
     crate::projects::merge_catalog(&f.db, &json!([])).unwrap();
     let state = snapshot();
     assert_eq!(state["inactive"][0]["revoked"], true);
     assert!(state["inactive"][0]["detachedAt"].is_string());
-    // Removing it from this Mac hides it for good.
     crate::projects::remove_local(&f.db, id).unwrap();
     assert!(snapshot()["inactive"].as_array().unwrap().is_empty());
 }
@@ -1069,7 +1053,6 @@ fn exporting_a_project_writes_cached_resources_and_drafts() {
         .read_to_end(&mut blob)
         .unwrap();
     assert_eq!(blob, draft);
-    // Local folders and cached work are untouched by the export.
     assert_eq!(f.resources().len(), 1);
     assert_eq!(
         db::rows(&f.db, "SELECT value FROM drafts", &[])
@@ -1186,7 +1169,6 @@ async fn deleting_a_project_during_another_projects_sync() {
                     "old"
                 );
                 refresh_started.take().unwrap().send(()).unwrap();
-                // Keep the refresh in flight while Delete requests its own token.
                 assert!(
                     tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept())
                         .await
@@ -1403,11 +1385,9 @@ fn project_names_stay_local_across_catalog_updates_and_restart() {
             json!({"projectId":id,"name":name}),
         ))
     };
-    // Local naming needs neither network access nor the daemon's workspace lock.
     let lock = crate::projects::lock().unwrap();
     rename(json!("  My workspace  ")).unwrap();
     drop(lock);
-    // A folder operation may have read the project before the personal rename.
     db::upsert(&f.db, "projects", id, id, &f.project).unwrap();
     assert!(db::get(&f.db, "syncRequest").unwrap().is_null());
     assert!(f.outbox().is_empty());
@@ -1430,7 +1410,6 @@ fn project_names_stay_local_across_catalog_updates_and_restart() {
         db::rows(&reopened, "SELECT value FROM projects", &[]).unwrap()[0]["localName"],
         "My workspace"
     );
-    // An explicit personal name stays pinned even if it currently equals the shared name.
     rename(json!("Owner's next name")).unwrap();
     crate::projects::merge_catalog(&f.db, &json!([{"id":id,"name":"Latest shared name"}])).unwrap();
     assert_eq!(
@@ -1478,13 +1457,11 @@ fn native_opened_routes_to_the_destination_without_the_receiving_webview() {
     assert_eq!(profiles::take_callback().unwrap(), Some(callback.clone()));
     assert_eq!(profiles::take_callback().unwrap(), None);
 
-    // An explicit reopen can retry an exchange that failed after delivery.
     fs::remove_file(&focus).unwrap();
     assert_eq!(main_window::route_opened(&urls, "alice"), (false, None));
     assert!(focus.exists());
     assert_eq!(profiles::take_callback().unwrap(), Some(callback));
 
-    // A local link earlier in the batch must not short-circuit routing.
     let new_callback = format!("orka://auth/callback?code=next&profile={destination}");
     let mixed = [
         "orka://join/token".parse().unwrap(),
@@ -1948,7 +1925,6 @@ fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
             &accepted,
         )
         .unwrap();
-        // Sync scans again after the receipt, before applying the cloud version.
         indexer::scan(&f.db, &f.project).unwrap();
         assert!(f.outbox().is_empty());
         sync::materialize(&f.db, &f.project, &accepted).unwrap();
@@ -2185,8 +2161,6 @@ fn session_conflict_inspection_shows_both_preserved_versions() {
         &json!({"previous":{"files":[{"path":"session.jsonl","hash":db::blob(&previous).unwrap()}]}}),
     )
     .unwrap();
-    // This Mac kept editing after its candidate was sent. Neither side of
-    // the conflict should be read from the current local catalog entry.
     let private = native::encode(&[
         json!({"type":"user","message":{"role":"user","content":"later private turn"}}),
     ]);
@@ -2630,7 +2604,6 @@ fn check_paginated_native_import(segmented: bool) {
     } else {
         paginated_chain(&f)
     };
-    // Remove the entire original native home: import must use bundled history.
     fs::remove_dir_all(native::codex_home().unwrap()).unwrap();
     let target_home = f._home.path().join("receiving-codex");
     std::env::set_var("CODEX_HOME", &target_home);
@@ -2683,7 +2656,7 @@ fn check_paginated_native_import(segmented: bool) {
             .count(),
         3
     );
-    let mut rpc = native::Rpc::connect().unwrap(); // fresh app-server process
+    let mut rpc = native::Rpc::connect().unwrap();
     let listed = rpc
         .call(
             "thread/list",
@@ -3021,7 +2994,7 @@ fn segmented_paginated_history_rejects_conflicting_ancestors_and_honors_archived
         uuid::Uuid::new_v4()
     ));
     fs::write(&duplicate, &original).unwrap();
-    assert!(History::local(&paths[2], Some(&f.root)).is_ok()); // identical prefixes are harmless
+    assert!(History::local(&paths[2], Some(&f.root)).is_ok());
     let text = String::from_utf8(original)
         .unwrap()
         .replace("Ancestor", "Altered!");
@@ -3046,7 +3019,7 @@ fn segmented_paginated_history_rejects_conflicting_ancestors_and_honors_archived
     );
     let queued = f.outbox();
     indexer::scan(&f.db, &f.project).unwrap();
-    assert_eq!(f.outbox(), queued); // no older-segment upload after archive
+    assert_eq!(f.outbox(), queued);
     assert_eq!(
         indexer::binding(&f.db, resource["resourceId"].as_str().unwrap()).unwrap()["paths"],
         binding["paths"]
@@ -3175,7 +3148,6 @@ fn env_file_merge_preserves_unrelated_values_and_checks_git_and_concurrent_write
     assert!(files::preview(&f.root, ".env.tracked", &entries)
         .unwrap_err()
         .contains("tracked"));
-    // Inherited Git settings must not make a tracked file look untracked.
     let previous_index = std::env::var_os("GIT_INDEX_FILE");
     std::env::set_var("GIT_INDEX_FILE", f.root.join("missing-index"));
     let result = files::preview(&f.root, ".env.tracked", &entries);
@@ -3262,7 +3234,6 @@ fn recovered_legacy_import_can_finish_after_lost_fork_response() {
         native::encode(&rollout.records),
     )
     .unwrap();
-    // This is the durable state if thread/fork succeeds but its response is lost.
     rollout.records[0]["payload"]["id"] = json!(child_id);
     rollout.records[0]["payload"]["forked_from_id"] = json!(staged_id);
     fs::write(
@@ -3283,7 +3254,6 @@ fn recovered_legacy_import_can_finish_after_lost_fork_response() {
         &json!({"ids":[staged_id],"strategy":"legacy","date":"2026-10-02T00-00-00"}),
     )
     .unwrap();
-    // Mock only the handshake and idle-session check; production recovery reads real files.
     let bin = f._home.path().join(".local/bin");
     fs::create_dir_all(&bin).unwrap();
     let cli = bin.join("codex");
@@ -3306,7 +3276,6 @@ for line in sys.stdin:
     assert_eq!(original, native::encode(&rollout.records));
     let mut saved = db::get(&f.db, &key).unwrap();
     assert_eq!(saved["guard"], db::digest(&original));
-    // Repair a child persisted without a guard by the previous recovery path.
     saved.as_object_mut().unwrap().remove("guard");
     db::set(&f.db, &key, &saved).unwrap();
     crate::codex_import::materialize(&f.db, &f.project, &resource, &json!({})).unwrap();
@@ -3517,7 +3486,6 @@ fn dismissed_missing_folder_does_not_block_an_existing_projects_first_scan() {
     )
     .unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    // A lost Keychain session fails the remote phase after the local scan.
     crate::env::test_support::install_memory_keychain();
     let error = runtime.block_on(sync::once()).unwrap_err();
     assert_eq!(error, "Sync authentication: Sign in required");
@@ -3877,7 +3845,6 @@ fn deleted_skill_capture_coalesces_each_mirror_independently() {
         .any(|(text, id)| text == "Updated Codex variant"
             && !before.iter().any(|(_, old)| id == old)));
 
-    // Align with the other path, then make a shared edit to both paths.
     fs::write(&second_file, "Updated Codex variant").unwrap();
     indexer::scan(&f.db, &deleted).unwrap();
     let aligned = pending();
@@ -3896,7 +3863,6 @@ fn deleted_skill_capture_coalesces_each_mirror_independently() {
     assert_eq!(agreed.len(), 1);
     assert_eq!(agreed[0].0, "Agreed new variant");
 
-    // The shared snapshot can be replaced by the next edit from either path.
     for (changed, other) in [(&first_file, &second_file), (&second_file, &first_file)] {
         let edit = format!("Edited at {}", changed.display());
         fs::write(changed, &edit).unwrap();

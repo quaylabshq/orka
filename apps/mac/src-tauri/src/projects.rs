@@ -15,16 +15,7 @@ use std::{
 };
 
 pub const ACTIVE: &str = "coalesce(json_extract(value,'$.revoked'),0)=0 AND coalesce(json_extract(value,'$.hidden'),0)=0 AND json_extract(value,'$.archivedAt') IS NULL AND json_extract(value,'$.deletedAt') IS NULL";
-/// A deleted project that can still be restored. Only a soft-delete service
-/// (0.7.4 and later) publishes `purgeAfter`, so an older server never enables
-/// capture. An archive alone, an access removal, a hidden or detached copy and
-/// a purge all stop capture. The deadline is not compared with this Mac's
-/// clock: the window ends when the catalog delivers a purge tombstone or no
-/// longer lists the project, which detaches it.
 pub const CAPTURE_ONLY: &str = "coalesce(json_extract(value,'$.revoked'),0)=0 AND coalesce(json_extract(value,'$.hidden'),0)=0 AND json_extract(value,'$.detachedAt') IS NULL AND coalesce(json_extract(value,'$.purged'),0)=0 AND json_extract(value,'$.deletedAt') IS NOT NULL AND julianday(json_extract(value,'$.purgeAfter')) IS NOT NULL";
-/// Projects whose local edits are captured into the outbox: every `ACTIVE`
-/// project, plus a deleted one in its restore window, which captures without
-/// sending until it is restored.
 pub static CAPTURABLE: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| format!("(({ACTIVE}) OR ({CAPTURE_ONLY}))"));
 pub const CATALOG_PATH: &str = "/v2/projects?includeArchived=true&projectLifecycle=1";
@@ -53,7 +44,6 @@ fn set_local_name(db: &Connection, id: &str, name: &Value) -> Result<()> {
         }
         json!(name)
     };
-    // One SQLite update keeps this local preference safe during catalog sync.
     let changed = db.execute(
         &format!("UPDATE projects SET value=json_set(value,'$.localName',json(?)) WHERE id=? AND {ACTIVE}"),
         rusqlite::params![name.to_string(), id],
@@ -93,7 +83,6 @@ pub fn sharing_allowed(project: &Value, kind: &str) -> bool {
     if !matches!(kind, "memory" | "skill" | "session" | "plan" | "env") {
         return false;
     }
-    // Projects saved before opt-in sharing retain their existing behavior.
     project["sharing"].is_null() || project["sharing"][kind] == true
 }
 
@@ -111,8 +100,6 @@ pub fn require_sharing(db: &Connection, id: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
-/// The capture-only counterpart of `require_sharing`: the project must be
-/// deleted but restorable, and the kind shared on this Mac.
 pub fn require_capture(db: &Connection, id: &str, kind: &str) -> Result<()> {
     let project = db::rows(
         db,
@@ -130,18 +117,10 @@ pub fn require_capture(db: &Connection, id: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
-/// Local project lifecycle work shared by the command and its tests.
 pub(crate) trait ProjectLifecycle {
-    /// Work that must be sent before deleting, leaving or removing a source.
-    /// Purge can preserve never-sent captures from the current deletion as drafts.
     fn queued_changes(&self, project: &str, purging: bool) -> Result<bool>;
-    /// Records a server soft delete without touching the local copy, so a
-    /// restore keeps its folders and queue.
     fn mark_deleted(&self, project: &str, receipt: &Value) -> Result<()>;
-    /// Detaches the project, retaining an exportable entry for local drafts
-    /// from a recoverable deletion.
     fn purge_local(&self, project: &str) -> Result<()>;
-    /// Ends this Mac's access but keeps the local copy as an inactive project.
     fn leave(&self, project: &str) -> Result<()>;
 }
 
@@ -176,8 +155,6 @@ impl ProjectLifecycle for Connection {
         else {
             return Ok(());
         };
-        // The successful, capability-checked action is enough to stop local
-        // work even with a soft-delete service that predates dated receipts.
         saved["deletedAt"] = receipt["deletedAt"]
             .as_str()
             .map_or_else(|| json!(db::now()), |at| json!(at));
@@ -204,7 +181,6 @@ impl ProjectLifecycle for Connection {
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
-        // Private Pi copies are local work, like drafts.
         if has_local_work {
             self.execute(
                 "UPDATE projects SET value=json_set(value,'$.purged',json('true'),'$.purgeAfter',NULL) WHERE id=?",
@@ -232,8 +208,6 @@ pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a s
     }
 }
 
-// Serialize local project changes with the daemon across processes. A removal
-// cannot race an already selected upload or a write into the connected folder.
 fn lock_file(name: &str) -> Result<File> {
     OpenOptions::new()
         .read(true)
@@ -260,14 +234,11 @@ pub(crate) struct OperationLock {
     _workspace: File,
 }
 
-/// Workspace operations exclude all projects. Project operations share the
-/// workspace gate but exclude competing operations on the same project.
 pub(crate) fn try_lock_scope(project: Option<&str>) -> Result<Option<OperationLock>> {
     let Some(workspace) = try_lock_file("workspace.lock", project.is_some())? else {
         return Ok(None);
     };
     let project = if let Some(id) = project {
-        // Queue keys aren't necessarily UUIDs and must not be used as paths.
         let key = uuid::Uuid::parse_str(id).map_or_else(
             |_| db::digest(id.as_bytes()),
             |id| db::digest(id.as_bytes()),
@@ -312,11 +283,8 @@ pub fn wait_for_lock(timeout: Duration) -> Result<File> {
     wait_for_lock_unless(timeout, || false)
 }
 
-/// How long a foreground action waits for a running sync to pause.
 pub const FOREGROUND_LOCK_WAIT: Duration = Duration::from_secs(30);
 
-/// Waits like [`wait_for_lock`] without blocking the async runtime. Foreground
-/// actions use it so a running sync yields to them instead of failing them.
 pub async fn wait_for_lock_async(timeout: Duration) -> Result<File> {
     tauri::async_runtime::spawn_blocking(move || wait_for_lock(timeout))
         .await
@@ -325,8 +293,6 @@ pub async fn wait_for_lock_async(timeout: Duration) -> Result<File> {
 
 pub const LOCK_WAIT_CANCELLED: &str = "Cancelled while waiting for sync to finish.";
 
-/// Waits like [`wait_for_lock`] but gives up as soon as `cancelled` returns
-/// true, without taking the lock.
 pub fn wait_for_lock_unless(timeout: Duration, cancelled: impl Fn() -> bool) -> Result<File> {
     let waiting = lock_file("workspace-waiters.lock")?;
     FileExt::lock_shared(&waiting).map_err(|e| e.to_string())?;
@@ -382,15 +348,11 @@ fn lifecycle_paused(project: &Value) -> bool {
     !project["deletedAt"].is_null() || !project["archivedAt"].is_null()
 }
 
-/// Retry paused uploads for a restored, active project. Call within the
-/// transaction that saves its restored state so the wake survives a restart.
 fn wake_restored_project(db: &Connection, id: &str, priority: Priority) -> Result<()> {
     if !is_active(db, id)? {
         return Ok(());
     }
     db.execute(
-        // A project restore can release a lifecycle hold, but a refused one-off
-        // share still needs a fresh review before its frozen payload can go out.
         "UPDATE outbox SET error=NULL WHERE project=? AND error LIKE '403:%' AND (path!=? OR error GLOB '403: project_archived:*' OR error GLOB '403: project_deleted:*')",
         [id, crate::selective_sharing::QUEUE_PATH],
     )
@@ -410,7 +372,6 @@ pub(crate) fn apply_restore_receipt(db: &Connection, id: &str, receipt: &Value) 
         if project["purged"] == true || restored.is_some_and(|revision| revision < current) {
             return Ok(());
         }
-        // A newer receipt covers restores of deletions this Mac never observed.
         let resumed =
             lifecycle_paused(&project) || restored.is_some_and(|revision| revision > current);
         project["archivedAt"] = receipt["archivedAt"].clone();
@@ -430,19 +391,9 @@ pub(crate) fn apply_restore_receipt(db: &Connection, id: &str, receipt: &Value) 
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// The exact text of an uncoded 403. Today's client still writes it for any
-/// uncoded refusal, for example from a pre-0.7.4 server or a response without
-/// a code, so it is not unique to 0.3.13. The sweep is a one-time retry of
-/// such rows on active projects; a genuinely denied row fails again.
 const LEGACY_DENIED: &str = "403: Project access denied";
-/// `meta` marks the one-time retry as done. It is plain local sync state:
-/// older versions ignore a key they do not know and nothing sweeps unknown
-/// keys, so a downgrade neither replays the retry nor breaks on it.
 const LEGACY_DENIED_CLEANUP: &str = "legacyDeniedRetry";
 
-/// Retries uncoded 403 rows on active projects, once. The marker and wake are
-/// written with the reset. A genuinely denied row fails again and records
-/// the current message.
 fn retry_legacy_denials(db: &Connection) -> Result<()> {
     if !db::get(db, LEGACY_DENIED_CLEANUP)?.is_null() {
         return Ok(());
@@ -477,8 +428,6 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
             .into_iter()
             .next()
             .unwrap_or(json!({}));
-        // Purging is terminal. A catalog fetched before the purge must not
-        // reattach a project after its tombstone has already been applied.
         if old["purged"] == true && item["purged"] != true {
             continue;
         }
@@ -490,9 +439,6 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
             continue;
         }
         if !item["deletedAt"].is_null() && item["role"] != "owner" {
-            // Members receive a reduced row; owners receive their complete
-            // catalog entry and use the normal merge below. Keep local source
-            // bindings while recording authoritative lifecycle/membership data.
             let mut project = old.clone();
             project["id"] = item["id"].clone();
             for key in [
@@ -508,8 +454,6 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                 }
             }
             if item["purged"] != true {
-                // A listed, unpurged row establishes current membership even
-                // if this Mac previously observed an access removal.
                 project["revoked"] = Value::Null;
                 project["detachedAt"] = Value::Null;
                 if project["role"].is_null() || project["role"] == "owner" {
@@ -582,8 +526,6 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     if revoked {
         env::clear();
     }
-    // Detaching after the commit keeps the catalog write atomic. Retrying also
-    // recovers a crash between the commit and the local draft capture.
     for id in detached {
         db.detach_project(&id)?;
     }
@@ -628,7 +570,6 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     }
     tx.execute("DELETE FROM errors WHERE source=?", [id])
         .map_err(|e| e.to_string())?;
-    // Keep signed trust pins, but discard encrypted pending publications for this project.
     tx.execute("DELETE FROM meta WHERE key LIKE 'env:%' AND (json_extract(value,'$.header.manifest.projectId')=? OR json_extract(value,'$.projectId')=?)",[id,id]).map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM meta WHERE key GLOB 'heldCapture:*' AND json_extract(value,'$.projectId')=?",
@@ -672,7 +613,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
         return Ok(json!({"ok":true}));
     }
     let _lock = try_lock_scope((action == "delete").then_some(id))?.ok_or(LOCK_BUSY)?;
-    // Resolve the account after taking the lock that prevents a service switch.
     let db = db::open()?;
     let owner = db::get(&db, "user")?
         .as_str()
@@ -845,8 +785,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                 return Ok(json!({"ok":true}));
             }
             if action == "delete" {
-                // The service keeps the project recoverable; the local copy
-                // stays too, and the next catalog merge leaves it inactive.
                 db.mark_deleted(id, &receipt)?;
             } else if action == "purge" {
                 db.purge_local(id)?;

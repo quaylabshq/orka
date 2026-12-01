@@ -8,9 +8,6 @@ import {
   type DetailGalleryOptions,
 } from "./fixtures/detail-gallery.js";
 
-// States page: one screenshot per state of the shared detail layout for
-// memories, plans, and sessions. Assertions keep each capture honest about
-// what is on screen. Skills are captured by skill-detail-gallery.spec.ts.
 async function open(
   page: Page,
   viewport: { width: number; height: number },
@@ -356,7 +353,6 @@ test("session: transcript", async ({ page }) => {
   await expect(
     view.getByRole("button", { name: "Transcript", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
-  // Let the toggle finish its transition before the capture.
   await page.mouse.move(0, 0);
   await page.waitForTimeout(300);
   await capture(
@@ -422,7 +418,6 @@ test("session: another person's session", async ({ page }) => {
 
 test("session: forked", async ({ page }) => {
   const view = await open(page, wide, { kind: "session", fork: true });
-  // The chip is short; its meaning is spelled out for assistive technology.
   await expect(view.locator(".detail-status")).toHaveText(
     "Forked. Opening continues this session; choose Fork and open to create another.",
   );
@@ -442,7 +437,6 @@ test("session: launcher menu and launch error", async ({ page }) => {
     .getByRole("button", { name: "Choose how to open session" })
     .click();
   await expect(page.getByRole("menu", { name: "Open session" })).toBeVisible();
-  // Let the menu finish opening before the capture.
   await page.waitForTimeout(400);
   await capture(
     page,
@@ -517,7 +511,6 @@ test("session: compact", async ({ page }) => {
     .getByRole("button", { name: "Choose how to open session" })
     .click();
   await expect(page.getByRole("menu", { name: "Open session" })).toBeVisible();
-  // Let the menu finish opening before the capture.
   await page.waitForTimeout(400);
   await capture(
     page,
@@ -540,8 +533,6 @@ test("session: extra wide", async ({ page }) => {
   );
 });
 
-// Implicit states: what appears on hover, focus, right-click, or mid-action,
-// plus variants no explicit state above covers.
 const settle = (page: Page) => page.waitForTimeout(400);
 async function tabTo(page: Page, name: string | RegExp) {
   const target = page.getByRole("button", { name });

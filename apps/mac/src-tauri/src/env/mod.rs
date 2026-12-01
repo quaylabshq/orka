@@ -332,7 +332,6 @@ async fn api(ctx: &Context, keys: &Keys, operation: &str, input: Value) -> Resul
     }
     ctx.ensure()?;
     if !status.is_success() {
-        // Do not relay arbitrary server text into an error: it could contain a secret.
         return Err(match status.as_u16() {
             409 => ENV_CONFLICT,
             401 => "Sign in again to use ENVs",
@@ -468,7 +467,6 @@ async fn publish(
     response_nonce: Option<&str>,
 ) -> Result<Value> {
     crate::projects::require_sharing(&ctx.connection()?, &manifest.project_id, "env")?;
-    // Persist only the encrypted, signed retry payload; plaintext drafts remain in memory.
     let plaintext = Zeroizing::new(serde_json::to_vec(content).map_err(|_| "Invalid ENV content")?);
     let ciphertext = if manifest.deleted {
         String::new()
@@ -965,7 +963,6 @@ pub async fn env_command(action: String, input: Value) -> Result<Value> {
                     Ok((
                         d.project.clone(),
                         d.set.clone(),
-                        // Compare the complete publication the user selected, including omissions.
                         if selected_keys.is_empty() {
                             Vec::new()
                         } else {

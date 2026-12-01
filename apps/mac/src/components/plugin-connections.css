@@ -1,5 +1,4 @@
 @layer components {
-  /* Consent keeps one height while the request loads and resolves. */
   .modal.toast-host-modal.ui-modal.plugin-authorization {
     height: min(560px, calc(100dvh - 48px));
   }

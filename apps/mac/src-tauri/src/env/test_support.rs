@@ -1,4 +1,3 @@
-//! Isolated, debug-only native integration harness. Never touches the user's Keychain.
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi, CredentialPersistence};
 use serde_json::{json, Value};
 use std::{

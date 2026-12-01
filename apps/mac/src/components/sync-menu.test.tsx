@@ -260,7 +260,6 @@ test("a busy action hands focus back to its control once the workspace settles",
   const cancel = screen.getByRole("button", { name: "Cancel sync for Site" });
   cancel.focus();
   view.rerender(menu(state, queue, vi.fn(), true));
-  // A disabled control loses focus to the page in a real browser.
   cancel.blur();
   view.rerender(menu(state, queue, vi.fn(), false));
   expect(document.activeElement).toBe(cancel);
@@ -283,8 +282,6 @@ test("Stop that stays disabled moves focus to Close, never to another project's 
     projectId: "one",
   });
   view.rerender(menu(uploading, queue, onAction, true));
-  // A fast action settles before the browser drops focus from the
-  // disabled control, so Stop still holds it here.
   const stopping = [{ ...queue[0], cancelRequested: true }, queue[1]];
   view.rerender(menu(uploading, stopping, onAction, false));
   expect(nowBlock().textContent).toContain("Stopping…");

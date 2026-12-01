@@ -3,7 +3,6 @@ import React from "react";
 import { IconButton } from "./icon-button.js";
 import type { ReviewSelection } from "./reviews-page.js";
 
-/** "2 of 4" with previous and next, over the section the review came from. */
 export function ReviewStepper({
   selection,
   onChange,

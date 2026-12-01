@@ -408,7 +408,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert!(lock.parent().unwrap().is_dir());
     assert!(host.forks.borrow().is_empty());
 
-    // Continue in Pi, then fork: the copy carries every raw turn.
     let mut continued = bytes.clone();
     continued.extend(native::encode(&[json!({"type":"message","id":"later","parentId":"start","message":{"role":"assistant","content":"Later turn"}})]));
     fs::write(&original, &continued).unwrap();
@@ -423,8 +422,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert_eq!(&copied[1..], &raw[1..]);
     assert_eq!(fs::read(&original).unwrap(), continued);
     let fork_id = fork["resourceId"].as_str().unwrap();
-    // The new Pi file keeps the raw turns; Orka's stored snapshot is redacted
-    // and no raw session bytes reach its blob store.
     assert!(fs::read_to_string(&copy).unwrap().contains(secret));
     let stored = crate::local_resources::resource(&f.db, fork_id).unwrap();
     let snapshot = json!(crate::history::resource_records(&stored).unwrap()).to_string();
@@ -438,8 +435,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
         [copy.canonicalize().unwrap()]
     );
 
-    // A copy that no longer matches the checkout cannot reopen, but forking it
-    // still keeps the turns added in Pi.
     let mut moved = copied.clone();
     moved[0]["cwd"] = json!("/moved/checkout");
     moved.push(json!({"type":"message","id":"copy-turn","parentId":"later","message":{"role":"user","content":"Turn in the copy"}}));
@@ -456,8 +451,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert_eq!(reforked[0]["cwd"], json!(f.root));
     assert_eq!(&reforked[1..], &moved[1..]);
 
-    // A copy with an invalid Pi tree or exceeding the size cap falls back to
-    // the stored snapshot on explicit fork instead of copying invalid data.
     fs::write(
         &copy,
         native::encode(&[
@@ -496,7 +489,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
             .unwrap();
     assert_ne!(recovered_oversized["nativeId"], fork["nativeId"]);
 
-    // A corrupt copy is preserved and an explicit fork recovers from the snapshot.
     fs::write(&copy, "invalid JSON\n").unwrap();
     let recovered =
         session_launcher::launch_with(fork_id, Tool::Pi, Destination::Terminal, true, &host)
@@ -504,9 +496,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert_ne!(recovered["nativeId"], fork["nativeId"]);
     assert_eq!(fs::read_to_string(&copy).unwrap(), "invalid JSON\n");
 
-    // Catalog-only discovery never saved a fallback for the original. An
-    // oversized or corrupt original cannot resume or fork. The copies made
-    // explicitly above retain their frozen snapshots independently.
     fs::File::create(&original)
         .unwrap()
         .set_len(crate::history::MAX_FILE + 1)
@@ -529,7 +518,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     );
     assert_eq!(fs::read_to_string(&original).unwrap(), "invalid JSON\n");
 
-    // MacHost's overlap check and the launch script share one Orka-owned lock.
     let held = fs::File::create(crate::pi_sessions::prepare_lock(&copy).unwrap()).unwrap();
     use std::os::fd::AsRawFd;
     assert_eq!(
@@ -603,14 +591,11 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
     crate::governance::reset(&f.db, project, &json!([{"resource":source}])).unwrap();
     assert!(crate::local_resources::resource(&f.db, copy_id).is_ok());
 
-    // Reconnecting the same folder reopens the same copy.
     db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
     let reopened =
         session_launcher::resume_with(copy_id, Tool::Pi, Destination::Terminal, &host).unwrap();
     assert_eq!(reopened["nativeId"], first["nativeId"]);
 
-    // Reading a copy uses its file even after the checkout moved, and falls
-    // back to the stored snapshot only when the file is unreadable.
     let stored = crate::local_resources::resource(&f.db, copy_id).unwrap();
     let mut records = native::complete_records(&fs::read(&copy).unwrap()).unwrap();
     records[0]["cwd"] = json!("/moved/checkout");
@@ -656,12 +641,10 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
     assert!(!changed_zip.exists());
     fs::write(&copy, &live).unwrap();
 
-    // A purge with a grace period keeps the project while a copy remains.
     let mut doomed = f.project.clone();
     doomed["purgeAfter"] = json!(db::now());
     db::upsert(&f.db, "projects", project, project, &doomed).unwrap();
     f.db.purge_local(project).unwrap();
-    // Like local drafts, the copy's records and file are kept for recovery.
     assert!(crate::pi_sessions::is_private_copy(
         &indexer::binding(&f.db, copy_id).unwrap()
     ));
@@ -672,8 +655,6 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
         1
     );
     assert!(copy.is_file());
-    // The recovery export carries the copy's later turns, read straight from
-    // the file rather than from a blob an earlier read stored.
     let mut records = native::complete_records(&fs::read(&copy).unwrap()).unwrap();
     records.push(json!({"type":"message","id":"export-turn","parentId":"copy-turn","message":{"role":"user","content":"Turn only on disk"}}));
     fs::write(&copy, native::encode(&records)).unwrap();
@@ -698,7 +679,6 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
         .collect();
     assert_eq!(exported.len(), 1, "{exported:?}");
     assert!(!db::blob_path(&exported[0]).unwrap().exists());
-    // An oversized copy falls back to its stored snapshot instead of aborting export.
     fs::File::create(&copy)
         .unwrap()
         .set_len(crate::history::MAX_FILE + 1)
@@ -1025,7 +1005,6 @@ fn fork_lineage_survives_sync_without_local_metadata_and_respects_local_native_i
     )
     .unwrap();
     let id = first["resourceId"].as_str().unwrap();
-    // Simulate receiving the shared resource on another Mac with its own import ID.
     f.db.execute(
         "DELETE FROM meta WHERE key=?",
         [format!("sessionFork:{id}")],
@@ -2141,7 +2120,6 @@ fn warp_falls_back_after_rejected_or_silent_dispatch_and_stops_after_start() {
                 let config =
                     fs::read_to_string(home.join(".warp/launch_configurations/orka_fixture.yaml"))
                         .unwrap();
-                // Warp matches the URI stem against the YAML name field.
                 let config: Value = serde_json::from_str(&config).unwrap();
                 assert_eq!(config["name"], "orka_fixture");
                 if legacy_rejected {
@@ -2191,8 +2169,6 @@ fn warp_starts_at_most_once_even_with_preopened_scripts() {
         )
         .unwrap();
 
-        // Both shells already have the script open when startup or
-        // cancellation is decided. Deleting the source alone cannot stop them.
         let preopened = [
             fs::File::open(&script).unwrap(),
             fs::File::open(&script).unwrap(),
@@ -2753,7 +2729,6 @@ fn pi_recovery_export_redacts_new_and_legacy_snapshots() {
     assert!(!String::from_utf8_lossy(&snapshot).contains(TOKEN));
     assert!(String::from_utf8_lossy(&snapshot).contains("[REDACTED]"));
 
-    // Simulate a private copy created by the earlier build with a raw cache.
     let legacy = crate::pi_sessions::with_session_file(&stored, &raw, &db::blob(&raw).unwrap());
     db::upsert(&f.db, "resources", fork_id, project, &legacy).unwrap();
     fs::remove_file(fork_path).unwrap();

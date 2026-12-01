@@ -16,8 +16,6 @@ pub(crate) fn native_parent<'a>(tool: &str, id: &str, records: &'a [Value]) -> O
 
 fn claude_parent<'a>(id: &str, records: &'a [Value]) -> Option<&'a str> {
     let own_records = records.iter().filter(|record| record["sessionId"] == id);
-    // Nested --fork-session copies can retain older /branch markers. Use the
-    // last replayed reply before this session starts producing its own replies.
     let inherited_parent = own_records
         .clone()
         .filter(|record| record["type"] == "assistant")
@@ -80,8 +78,6 @@ pub fn annotate(db: &Connection, resources: &mut [Value]) -> Result<()> {
     Ok(())
 }
 
-/// Earlier launchers kept import receipts but no parent link. Recover only an
-/// exact, unique snapshot match; repeated titles are never evidence of lineage.
 fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
     let receipts = db::rows(db, "SELECT json_object('key',key,'receipt',json(value)) FROM meta WHERE key LIKE 'codexImport:%' OR key LIKE 'claudeImport:%'", &[])?;
     if receipts.is_empty() {
@@ -161,8 +157,6 @@ fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
     Ok(())
 }
 
-/// Keep the native copy browsable before sync runs, using the same provisional
-/// resource and binding identity that the indexer will later publish.
 pub fn record(
     db: &Connection,
     source: &Value,
@@ -235,7 +229,6 @@ pub fn record(
         }
         saved_binding["piCopyOrigin"] = origin;
     } else {
-        // The first scan still needs to publish the native copy at base revision 0.
         saved_binding["base"]["files"] = json!([]);
     }
     let fork = json!({"parentId":source["resourceId"],"nativeId":native_id,"projectId":project,"destination":destination,"createdAt":resource["updatedAt"]});
@@ -250,7 +243,6 @@ pub fn resumable(db: &Connection, resource: &Value) -> Result<Option<Value>> {
     if resource["nativeId"].is_string() {
         match crate::local_resources::native_binding(db, resource) {
             Ok(Some(_)) => return Ok(Some(resource.clone())),
-            // Report an unusable own Pi file as the resume error and keep Fork available.
             Err(_) if resource["source"] == "pi" => return Ok(Some(resource.clone())),
             Err(error) => return Err(error),
             Ok(None) => (),
@@ -262,7 +254,6 @@ pub fn resumable(db: &Connection, resource: &Value) -> Result<Option<Value>> {
         && resource["owner"] == db::get(db, "user")?
         && (!db::get(db, &format!("sessionFork:{id}"))?.is_null() || binding(db, resource).is_ok())
     {
-        // Never silently replace a fork whose local native session disappeared.
         return Ok(Some(resource.clone()));
     }
     let children = db::rows(db,

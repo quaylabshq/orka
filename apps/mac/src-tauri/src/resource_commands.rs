@@ -479,8 +479,6 @@ async fn artifact_link(action: &str, input: &Value) -> Result<Value> {
     }
     let owner = input["accountId"].as_str().ok_or("Sign in required")?;
     let origin = input["serviceOrigin"].as_str().ok_or("Choose a service")?;
-    // Release the local database before waiting on the service. The scoped API
-    // client binds the credential to the account and service validated above.
     drop(db);
     let result = if action == "public-link-status" {
         let path = format!(

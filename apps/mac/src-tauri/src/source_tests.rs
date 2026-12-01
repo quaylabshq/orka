@@ -605,11 +605,9 @@ fn only_a_folders_own_or_unattributed_uploads_block_disconnecting_it() {
         .unwrap();
     };
     assert_eq!(sources::queued_for_source(&f.db, id, desktop).unwrap(), 0);
-    // A change to the other folder never blocks this one.
     queue(json!({"resource":{"sourceId":backend}}));
     assert_eq!(sources::queued_for_source(&f.db, id, desktop).unwrap(), 0);
     assert_eq!(sources::queued_for_source(&f.db, id, backend).unwrap(), 1);
-    // Ownership through the indexed resource counts.
     let resource = Uuid::new_v4().to_string();
     f.db.execute(
         "INSERT INTO resources VALUES(?,?,?)",
@@ -618,7 +616,6 @@ fn only_a_folders_own_or_unattributed_uploads_block_disconnecting_it() {
     .unwrap();
     queue(json!({"resourceId":resource}));
     assert_eq!(sources::queued_for_source(&f.db, id, desktop).unwrap(), 1);
-    // A change whose folder is unknown blocks every folder rather than being stranded.
     queue(json!({"kind":"memory"}));
     assert_eq!(sources::queued_for_source(&f.db, id, desktop).unwrap(), 2);
     assert_eq!(sources::queued_for_source(&f.db, id, backend).unwrap(), 2);
@@ -651,7 +648,6 @@ fn a_newly_connected_folder_waits_before_sync_scans_or_writes_into_it() {
     )
     .unwrap();
 
-    // Sync sees only the folder that is not waiting.
     let (view, earliest) = sources::without_waiting(&f.db, &project).unwrap();
     assert_eq!(earliest, Some(at));
     assert!(view["sources"][0]["path"].is_null());
@@ -666,18 +662,15 @@ fn a_newly_connected_folder_waits_before_sync_scans_or_writes_into_it() {
         1
     );
     assert_eq!(sources::sync_after(&f.db, id, backend).unwrap(), None);
-    // Permission refresh reloads its own project and must also honor the delay.
     crate::governance::reset(&f.db, id, &json!([])).unwrap();
     assert!(waiting_index.exists());
     assert!(!ready_index.exists());
 
-    // The queue shows the held-back job as scheduled, not as a retry.
     SyncQueue::request_at(&f.db, id, Priority::User, "new folder", at).unwrap();
     let states = SyncQueue::states(&f.db, now).unwrap();
     assert_eq!(states[0]["state"], "scheduled");
     assert!(states[0]["notBefore"].is_string());
 
-    // An in-flight pass still holds writes and uploads after Sync now.
     sources::clear_sync_after(&f.db, id, desktop).unwrap();
     assert!(sources::paused_upload_sources(&view).contains(desktop));
     let (view, earliest) = sources::without_waiting(&f.db, &project).unwrap();
@@ -686,7 +679,6 @@ fn a_newly_connected_folder_waits_before_sync_scans_or_writes_into_it() {
     crate::governance::reset(&f.db, id, &json!([])).unwrap();
     assert!(!waiting_index.exists());
 
-    // An elapsed wait no longer holds the folder back.
     db::set(
         &f.db,
         &format!("source-sync-after:{id}:{desktop}"),
@@ -728,14 +720,12 @@ fn a_pinned_source_accepts_any_checkout_of_its_repository_and_nothing_else() {
     git(&main, &["commit", "-q", "--allow-empty", "-m", "fixture"]);
     use crate::onboarding::discovery::remote_keys;
     let pin = remote_keys(&main).unwrap().remove(0);
-    // A linked worktree shares the repository's remote.
     let worktree = temp.path().join("api-feature");
     git(
         &main,
         &["worktree", "add", "-q", worktree.to_str().unwrap()],
     );
     assert_eq!(remote_keys(&worktree).unwrap(), vec![pin.clone()]);
-    // HTTPS and a different case name the same GitHub repository.
     let https = temp.path().join("https");
     fs::create_dir(&https).unwrap();
     git(&https, &["init", "-q"]);
@@ -744,7 +734,6 @@ fn a_pinned_source_accepts_any_checkout_of_its_repository_and_nothing_else() {
         &["remote", "add", "origin", "https://github.com/Team/API.git"],
     );
     assert_eq!(remote_keys(&https).unwrap(), vec![pin.clone()]);
-    // Another repository, a repository without a remote and a plain folder differ.
     let other = temp.path().join("other");
     fs::create_dir(&other).unwrap();
     git(&other, &["init", "-q"]);
@@ -761,17 +750,14 @@ fn a_pinned_source_accepts_any_checkout_of_its_repository_and_nothing_else() {
     fs::create_dir(&plain).unwrap();
     assert!(remote_keys(&plain).unwrap().is_empty());
 
-    // A connected folder whose remote now names another repository pauses.
     let view = |root: &std::path::Path| json!({"path":root,"folderIdentity":indexer::folder_identity(root).unwrap(),"sourceRemoteKey":pin});
     assert!(sources::validate(&view(&main)).is_ok());
     assert!(sources::validate(&view(&worktree)).is_ok());
     assert!(sources::validate(&view(&other)).is_err());
-    // A checkout that proved its identity can temporarily lose its remote.
     assert!(sources::validate(&view(&bare)).is_err());
     let mut verified = view(&bare);
     verified["verifiedRemoteKey"] = json!(pin);
     assert!(sources::validate(&verified).is_ok());
-    // A legacy project's remote hint is not a source pin.
     let mut legacy = view(&other);
     legacy["sourceRemoteKey"] = Value::Null;
     legacy["remoteKey"] = json!(pin);
@@ -784,7 +770,6 @@ fn a_pinned_source_accepts_any_checkout_of_its_repository_and_nothing_else() {
         &other,
         &["remote", "add", "upstream", "git@github.com:team/api.git"],
     );
-    // An extra matching remote passes the mistake guard even on the wrong checkout.
     assert!(sources::validate(&linked).is_ok());
     let subfolder = other.join("packages/frontend");
     fs::create_dir_all(&subfolder).unwrap();

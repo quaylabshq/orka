@@ -54,7 +54,6 @@ function MarkdownWebLink({
   );
 }
 
-/** Shared Markdown element overrides for synced content and session turns. */
 export const markdownComponents: Components = {
   aside: MarkdownCallout,
   pre: MarkdownPre,
@@ -67,16 +66,12 @@ export const markdownComponents: Components = {
       )}
     </li>
   ),
-  // Source files can contain arbitrary URLs. Only web links leave the reader;
-  // relative file references remain text until native file navigation exists.
   a: ({ href, children }) =>
     href && /^https?:\/\//i.test(href) ? (
       <MarkdownWebLink href={href}>{children}</MarkdownWebLink>
     ) : (
       <span title={href}>{children}</span>
     ),
-  // Native CSP only permits local images. Keep remote/file images readable
-  // without broken-image UI or network requests from synced Markdown.
   img: ({ alt }) => (
     <span className="markdown-image-note">
       Image: {alt || "Untitled image"}
@@ -100,9 +95,7 @@ type ResourceContentProps = {
   markdown: boolean;
   error?: string;
   onRetry?: () => void;
-  /** Replaces the plain error message, for readers with illustrated states. */
   errorState?: React.ReactNode;
-  /** Shown instead of content the reader declined to render. */
   tooLarge?: (
     inspection: Extract<Inspection, { tooLarge: true }>,
   ) => React.ReactNode;
@@ -192,7 +185,6 @@ function LoadedResourceContent({
   return <FormattedFileMarkdown content={content} />;
 }
 
-/** File frontmatter is independent of the Markdown in individual chat turns. */
 export function FormattedFileMarkdown({
   content,
   showProperties = true,

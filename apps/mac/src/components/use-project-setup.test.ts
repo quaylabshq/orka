@@ -73,7 +73,6 @@ test("a service-bound invite keeps its own preview service when the configured s
 
 type Progress = { onmessage: (value: { waiting: boolean }) => void };
 
-/** Holds `cloud_action` like a busy workspace until the test releases it. */
 function busyWorkspace() {
   let release: (outcome: { id: string } | Error) => void = () => {};
   let progress: Progress | undefined;

@@ -3,11 +3,9 @@ import { Button } from "./button.js";
 
 export interface SegmentedOption<T extends string> {
   value: T;
-  /** Text, or text with a mark; the accessible name is the rendered content. */
   label: React.ReactNode;
 }
 
-/** Two or more exclusive views in one pill; the selected option is pressed. */
 export function SegmentedControl<T extends string>({
   label,
   value,

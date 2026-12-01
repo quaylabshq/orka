@@ -352,8 +352,6 @@ async fn attach(context: &Context, job: &Value) -> Result<bool> {
         if !temporary {
             return Err(error);
         }
-        // A catalog outage may leave a valid link cached. Live source access
-        // still has to confirm that exact binding before attaching the checkout.
         eprintln!("clone catalog refresh unavailable: {error}");
     }
     let cached = source(context, project, source_id)?;
@@ -682,7 +680,6 @@ async fn run_repository_command(
 
 async fn change_link(context: &Context, action: &str, input: Value) -> Result<Value> {
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
-    // Wait before committing the link so a sync cannot block the local handoff afterwards.
     let _lock = projects::wait_for_lock_async(projects::FOREGROUND_LOCK_WAIT).await?;
     context.check()?;
     if action == "bind" {
@@ -704,8 +701,6 @@ async fn change_link(context: &Context, action: &str, input: Value) -> Result<Va
         .database()
         .and_then(|db| cache_link(&db, action, project_id, &input, &receipt));
     if let Err(error) = saved {
-        // Some services may omit receipt details. Refresh their catalog while
-        // the lock still protects against applying a snapshot out of order.
         eprintln!("repository link receipt could not be cached: {error}");
         if let Err(error) = refresh_catalog(context).await {
             eprintln!("repository catalog refresh deferred to sync: {error}");

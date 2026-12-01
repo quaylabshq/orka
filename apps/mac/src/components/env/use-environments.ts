@@ -155,8 +155,6 @@ export function useEnvironments(
     },
     message = "ENV set published",
   ) => {
-    // A confirmed publication must not become an unpublished draft again if
-    // the follow-up refresh fails.
     setDraft(null);
     setChecked([]);
     clearRevealed();

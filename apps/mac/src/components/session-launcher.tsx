@@ -193,8 +193,6 @@ export function SessionLauncher({
     };
   }, [key, resource.resourceId, refresh]);
 
-  // One line per option. What would be a second line is the hover title and
-  // the option's accessible description, so it is still announced.
   const hintId = (name: string) => `${hints}-${name}`;
   const renderOption = (option: SessionLaunchOption) => {
     const handoff = option.tool !== tool;

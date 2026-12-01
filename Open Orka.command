@@ -1,5 +1,4 @@
 #!/bin/zsh
-# Double-click to run this worktree with its own profile and frontend port.
 set -eu
 orka_root="${0:A:h}"
 export PATH="$HOME/.cargo/bin:$PATH"

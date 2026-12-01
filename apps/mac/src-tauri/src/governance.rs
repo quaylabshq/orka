@@ -104,8 +104,6 @@ pub(crate) fn prepare_context(
             sources.push(r["resourceId"].clone());
         }
     }
-    // Until the transcript identifies the new native session, retain its pending
-    // handoff sources conservatively rather than publishing a broader derivative.
     for source in db::get(db, &format!("pendingHandoffSources:{id}"))?
         .as_array()
         .cloned()
@@ -381,10 +379,6 @@ pub fn detach_legacy_memory(db: &Connection, project: &Value) -> Result<()> {
     }
     Ok(())
 }
-/// The one-time teardown for a project this Mac can no longer reach. Every
-/// queued upload that could still become a private draft is preserved by
-/// `reset`, then the remaining queue and per-project sync state are cleared.
-/// `detachedAt` makes repeated catalog merges a no-op.
 pub(crate) trait DetachProject {
     fn detach_project(&self, project_id: &str) -> Result<()>;
 }
@@ -403,8 +397,6 @@ impl DetachProject for Connection {
             return Ok(());
         }
         reset(self, project_id, &json!([]))?;
-        // `reset` captures queue entries that still have a local resource row.
-        // Preserve anything else before clearing the project's queue outright.
         for queued in db::rows(self,"SELECT json_object('id',id,'path',path,'value',json(value)) FROM outbox WHERE project=?", &[&project_id])? {
             let resource_id = queued["value"]["resource"]["resourceId"]
                 .as_str()
@@ -568,8 +560,6 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
         let b = indexer::binding(db, id)?;
         let private_pi = crate::pi_sessions::is_private_copy(&b);
         if private_pi {
-            // A private copy is this user's local work: keep it, local-only once
-            // its shared origin is gone.
             let origin = &b["piCopyOrigin"];
             if let Some(origin) = origin.as_str().filter(|origin| {
                 !visible.iter().any(|event| {
@@ -586,7 +576,6 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
             preserve_queued(db, p, &queued, &b["paths"])?;
             db.execute("DELETE FROM outbox WHERE id=?",[queued["id"].as_str()]).map_err(|e|e.to_string())?;
         }
-        // Capture dirty local files before removing Orka-managed copies from agent discovery.
         if let Some(paths) = b["paths"].as_array().filter(|_| available) {
             for raw in paths {
                 let path = Path::new(raw.as_str().ok_or("Invalid binding")?);
@@ -628,9 +617,6 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
             "SELECT value FROM conflicts WHERE project=? AND json_extract(value,'$.resourceId')=?",
             &[&project_id, &id],
         )? {
-            // A rejected upload has left the outbox already. Keep this user's
-            // candidate before access teardown drops the conflict cache, but
-            // never turn another member's candidate into private local work.
             if user.is_string() && conflict["author"] == user {
                 capture(db, p, &conflict["candidate"], &b["paths"])?;
             }
@@ -744,8 +730,6 @@ pub fn reconcile_request_page(
 fn texts(files: &Value) -> Result<Value> {
     Ok(preview_files(files)?.0)
 }
-// Preserve the text-only response for existing consumers while exposing the
-// hashes and decode result needed to distinguish binary-only changes.
 pub(crate) fn preview_files(files: &Value) -> Result<(Value, Value)> {
     let mut result = serde_json::Map::new();
     let mut manifest = Vec::new();
@@ -1128,7 +1112,6 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
             if r["kind"]=="memory" && r["source"]!="shared" && !managed {
                 r=crate::context_sharing::publication_resource(&db,project_id,&r)?;
             }
-            // Drafts store source metadata locally; only protocol fields cross the service boundary.
             let mut clean=json!({});
             for key in ["resourceId","sourceId","kind","source","logicalPath","title","files","deleted","memory","contextSources"] {if !r[key].is_null(){clean[key]=r[key].clone();}}
             let base=db::rows(&db,"SELECT value FROM resources WHERE id=? AND project=?",&[&clean["resourceId"].as_str().ok_or("Missing resource")?,&project_id])?.first().map(|v|v["revision"].clone()).unwrap_or(json!(0));

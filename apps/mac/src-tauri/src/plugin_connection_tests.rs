@@ -385,7 +385,6 @@ fn verified_first_connector_request_is_offered_once_and_retries_notify_once() {
     assert!(attention(true).is_null());
     plugin_connection::close_session(&replacement, secret).unwrap();
 
-    // Leave an older helper running that started while its Keychain session was unavailable.
     crate::env::test_support::install_memory_keychain();
     let (_, state) = init(Some(AssistantApp::Codex));
     assert_eq!(state["state"], "signed_out");
@@ -606,7 +605,6 @@ async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_
         crate::history::resource_records(&change["resource"]).unwrap()[2]["id"],
         "b"
     );
-    // Delivery of an existing queue entry retains its authorization after preview cleanup.
     f.db.execute("DELETE FROM meta WHERE key GLOB 'share-preview:*'", [])
         .unwrap();
     let queued = json!({"id":change["id"],"project":project,"path":crate::selective_sharing::QUEUE_PATH,"value":change});

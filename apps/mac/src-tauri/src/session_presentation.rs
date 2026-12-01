@@ -1,4 +1,3 @@
-//! Read-only display titles. Native transcripts and synced resource titles stay unchanged.
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -208,8 +207,6 @@ pub fn title(records: &[Value]) -> Option<String> {
         .find_map(|text| request_text(&text))
 }
 
-/// One readable conversation turn. `index` is stable within a transcript revision,
-/// so the frontend can page through turns without re-reading the file.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Message {
     pub index: usize,
@@ -217,7 +214,6 @@ pub struct Message {
     pub text: String,
 }
 
-/// Readable conversation turns with setup context and tool records omitted.
 pub fn conversation_messages(records: &[Value]) -> Vec<Message> {
     readable_turns(crate::session_translation::messages(records))
 }

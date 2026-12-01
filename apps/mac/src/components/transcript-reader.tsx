@@ -35,7 +35,6 @@ const preparingJump = {
   end: "Preparing the end of the transcript…",
 };
 
-// After a seek, pages can produce blocks with the same start and different ends.
 function blockKey(block: TranscriptBlock) {
   return `${block.offset}-${block.end}`;
 }
@@ -97,7 +96,6 @@ export function TranscriptReader(props: TranscriptReaderProps) {
         } else {
           setOpened((previous) => {
             const snapshot = result.sessionSnapshot;
-            // A new native handle can address the same immutable transcript.
             const sameSnapshot =
               snapshot?.snapshotHash &&
               snapshot.snapshotHash ===
@@ -120,7 +118,6 @@ export function TranscriptReader(props: TranscriptReaderProps) {
       },
       (reason: unknown) => {
         if (!disposed) {
-          // A failed open cannot confirm continued access to the retained text.
           setOpened(null);
           setError(String(reason));
         }
@@ -368,8 +365,6 @@ function TranscriptText({
       );
     },
     scrollMargin: geometry.margin,
-    // Preserve the reading position when a prepend or trim moves the first block.
-    // Anchoring to the end on append would follow a newly measured last block.
     anchorTo: readingText && firstBlockChanged ? "end" : "start",
     followOnAppend: false,
     overscan: 2,
@@ -446,8 +441,6 @@ function TranscriptText({
         eof: backwards ? current.eof : range.eof,
       };
 
-      // Keep the scroll extent within a browser-safe height on dense logs.
-      // The discarded edge can be read again when the user reverses direction.
       const view = virtualizer.range;
       if (combined.length > MAX_WINDOW_BLOCKS && view) {
         const excess = combined.length - MAX_WINDOW_BLOCKS + TRIM_WINDOW_BLOCKS;
@@ -477,7 +470,6 @@ function TranscriptText({
       if (current?.blocks[0] === next.blocks[0])
         appendedAt.current = readerRef.current?.scrollTop ?? null;
       if (range.eof && nextBlocks.length === 1) {
-        // A one-line ending replaces the loading row without shrinking the viewport.
         finalEdgeBlock.current = nextBlocks[0];
       }
     }
@@ -537,8 +529,6 @@ function TranscriptText({
       })
       .catch((reason: unknown) => {
         if (ticket !== generation.current) return;
-        // A native read error closes this handle. A queued jump or an effect
-        // from an earlier render must not reuse it before Retry reopens it.
         readerClosed.current = true;
         queuedJump.current = null;
         if (reason === PREVIEW_TOO_LARGE) {
@@ -583,7 +573,6 @@ function TranscriptText({
     }
   });
 
-  // Closing the native reader cancels preparation. Disregard any late IPC reply.
   useEffect(
     () => () => {
       generation.current++;
@@ -616,8 +605,6 @@ function TranscriptText({
       );
       const previous = previousListMargin.current;
       if (previous !== null && margin !== previous) {
-        // The virtualizer anchors the added records, but the final prepend
-        // also removes the reserved loading space above the list.
         scroller.scrollTop += margin - previous;
         previousListMargin.current = null;
       }
@@ -657,8 +644,6 @@ function TranscriptText({
       });
       setAnnouncement(end ? "End of transcript" : "Start of transcript");
     } else if (appendedAt.current !== null) {
-      // Measuring an append can release an old scroll adjustment clamped at the
-      // previous bottom. Preserve the position the reader actually reached.
       const top = appendedAt.current;
       appendedAt.current = null;
       if (readerRef.current && readerRef.current.scrollTop !== top)
@@ -753,7 +738,6 @@ function TranscriptText({
         return;
       }
 
-      // DOM Range concatenates text nodes without adding block separators.
       event.clipboardData?.setData("text/plain", range.toString());
       setAnnouncement("");
     };
@@ -771,7 +755,6 @@ function TranscriptText({
       ...blocks.slice(first, last + 1).map(({ offset }) => offset),
       ...selected,
     ]);
-    // Revisit stale positions without evicting the text currently being read.
     for (const offset of keep) {
       const entry = cache.current.get(offset);
       if (!entry) continue;
@@ -793,7 +776,6 @@ function TranscriptText({
       read({ kind: "initial", offset: 0 });
       return;
     }
-    // Load visible gaps first, then reuse the same batch path for overscan.
     let missing = -1;
     for (let i = first; i <= last; i++) {
       if (cache.current.has(blocks[i].offset)) continue;
@@ -828,8 +810,6 @@ function TranscriptText({
       virtualizer.scrollDirection === "backward" &&
       (readingText || !fetchedAtHeader.current)
     ) {
-      // A fast drag to the header exposes one earlier page without draining the
-      // entire history while the controls above the transcript remain visible.
       fetchedAtHeader.current = !readingText;
       read({ kind: "before", offset: index.start });
     } else if (
@@ -896,7 +876,6 @@ function TranscriptText({
   const showAnnouncement =
     announcement.startsWith("Preparing") || announcement.startsWith("Select");
 
-  // Retry obtains a fresh native handle before resuming this snapshot.
   return (
     <section
       ref={region}

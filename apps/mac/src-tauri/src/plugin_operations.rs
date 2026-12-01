@@ -243,7 +243,6 @@ pub(crate) fn install(
             }
         }
     }
-    // Project mirrors use the existing durable journal and rollback path.
     if target == "project" {
         let id = indexer::scoped_resource_id(
             db,

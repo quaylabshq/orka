@@ -87,7 +87,6 @@ for (const width of [1160, 900]) {
     await expect(
       page.getByRole("button", { name: "Add skills", exact: true }),
     ).toBeEnabled();
-    // Rows carry no description; it is read into the peek.
     await row("skill-1").hover();
     const peek = table.getByRole("tooltip");
     await expectFadingPlaceholder(peek.locator(".loading-fade"));
@@ -118,7 +117,6 @@ for (const width of [1160, 900]) {
       (await new AxeBuilder({ page }).include(".resource-index").analyze())
         .violations,
     ).toEqual([]);
-    // A description that could not be read says so quietly.
     await row("skill-2").hover();
     await expect(peek).toHaveText("No description");
     await expect(table.locator(".loading-fade")).toHaveCount(0);
@@ -170,7 +168,6 @@ test("Home and Skills placeholders stop breathing when reduced motion changes", 
   for (const pageName of ["Home", "Skills"]) {
     if (pageName === "Skills") {
       await page.getByRole("button", { name: /^Skills/ }).click();
-      // On Skills the only placeholder is inside a row's description peek.
       await page.locator(".index-table tbody tr").first().hover();
     }
     const placeholder = page.locator(".loading-fade").first();

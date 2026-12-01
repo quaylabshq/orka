@@ -50,36 +50,24 @@ import { useWorkspaceScope } from "./workspace-cache.js";
 export interface ResourceIndexProps {
   skillSummaries: SkillSummaries;
   kind: Resource["kind"];
-  /** The loaded, non-deleted collection before any filter. */
   resources: Resource[];
   filters: IndexFilters;
   onFilters: (filters: IndexFilters) => void;
   user: string | null;
   displayTitle: (resource: Resource) => string;
-  /** The one status each row shows. */
   statusOf?: (resource: Resource) => IndexStatus | null;
-  /** Active sources whose filter options survive an empty collection. */
   repositories: IndexRepository[];
-  /** Lists credit each row's person whenever the project has several members. */
   multiMember?: boolean;
-  /** Whether this Mac has a connected folder; it changes the empty copy. */
   connected: boolean;
-  /** How lists connect this Mac while it has no connected folder. */
   connect?: { repositories: boolean; busy: boolean; onConnect: () => void };
   noAccess?: boolean;
-  /** Session titles still loading. */
   loading?: boolean;
   discovering?: boolean;
   discoveryResult?: { errors: string[]; failed?: boolean };
   onRefreshLocal?: () => void;
-  /** A notice above the toolbar, such as unavailable session titles. */
   status?: React.ReactNode;
   accessRequest?: React.ReactElement<RequestAccessProps>;
   floatingAction?: React.ReactNode;
-  /**
-   * The resource whose reading view was just closed. Its row or card takes
-   * focus, or the search field when the current filters hide it.
-   */
   focusResource?: string;
   onFocusHandled?: () => void;
   onOpen: (id: string) => void;
@@ -87,7 +75,6 @@ export interface ResourceIndexProps {
 
 const noStatus = () => null;
 
-/** Search, Filter, and Sort over one collection's table. */
 export function ResourceIndex({
   skillSummaries,
   kind,
@@ -172,13 +159,10 @@ export function ResourceIndex({
     memberName,
     repositories,
   );
-  // Filter by the picks that still have an option behind them.
   const applied = useMemo(
     () => effectiveFilters(filters, categories),
     [filters, categories],
   );
-  // A pick whose option went away is dropped for good, so it cannot come
-  // back on its own when that person or repository returns.
   const stalePicks = Object.entries(filters.picks ?? {}).some(
     ([id, picks]) =>
       (picks?.length ?? 0) >
@@ -222,8 +206,6 @@ export function ResourceIndex({
     }, 750);
     return () => window.clearTimeout(timer);
   }, [filters.query, visible.length]);
-  // Forks and their parents come from the whole collection, so a filter
-  // never hides who a session forked from.
   const family = useMemo(() => {
     if (kind !== "session") return undefined;
     const tree = sessionTree(resources);
@@ -256,15 +238,11 @@ export function ResourceIndex({
   const filtered = Boolean(searched) || picked;
   const noun = collectionNoun(kind);
   const list = kind !== "skill";
-  // A project with nobody else in it has no one to credit. A list of a shared
-  // project credits people from the start, so its columns hold while it loads.
   const showPerson =
     (list && multiMember) ||
     resources.some((resource) => creditedMember(page, resource, user) !== user);
-  // Loading rows draw under the toolbar; Empty, No access, and Could not load hide it.
   const toolbarShown = resources.length > 0 || filtered || discovering;
   const restrictedEmpty = Boolean(noAccess) && !resources.length;
-  // Empty keeps Refresh so a new local item shows before the next scan.
   const emptyRefresh =
     list &&
     connected &&
@@ -272,7 +250,6 @@ export function ResourceIndex({
     !toolbarShown &&
     !discoveryFailed &&
     !restrictedEmpty;
-  /** Skills carry their primary action in the toolbar once there is one. */
   const toolbarAction = kind === "skill" && toolbarShown;
   const inlineAction = Boolean(
     floatingAction &&
@@ -335,7 +312,6 @@ export function ResourceIndex({
       )}
     </IndexAccessDialog>
   );
-  // Lists explain a page-wide limit beside the toolbar; Skills keep theirs above it.
   const access =
     !connected && connect ? (
       accessRequest ? (
@@ -378,7 +354,6 @@ export function ResourceIndex({
       refreshButton
     ) : undefined;
   const headShown = toolbarShown || emptyRefresh;
-  // Keep the popover mounted when the first import moves its trigger into the toolbar.
   const toolbar = (
     <IndexToolbar
       key="index-toolbar"
@@ -433,7 +408,6 @@ export function ResourceIndex({
           </span>
         )}
         {list && filtered && visible.length > 0 && (
-          // Lists show no count; a search or filter says what is left.
           <span className="sr-only" role="status">
             {visible.length}{" "}
             {visible.length === 1 ? page.title.toLocaleLowerCase() : noun}
@@ -508,7 +482,6 @@ export function ResourceIndex({
             description={`Orka couldn’t check this Mac for ${noun}.`}
             announce
             details={
-              // The cause, as local discovery reported it.
               <details className="resource-load-details">
                 <summary>
                   <ChevronRightIcon
@@ -548,8 +521,6 @@ export function ResourceIndex({
                   : `No ${noun} match`
               }
               description={
-                // With a search and filters both on, the title and the two
-                // buttons already say everything.
                 searched && picked
                   ? undefined
                   : "Try a different search or clear your filters."
@@ -661,7 +632,6 @@ const emptyDescriptions: Record<Resource["kind"], string> = {
   skill: "Add a skill from Codex or Claude.",
 };
 
-/** What connecting this Mac adds for each list. */
 const connectPurposes: Partial<Record<Resource["kind"], string>> = {
   session: "continue shared sessions and share your own",
   memory: "open shared memories in your editor",

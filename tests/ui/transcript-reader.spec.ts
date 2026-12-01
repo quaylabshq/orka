@@ -491,7 +491,6 @@ async function openAtForwardEdge(page: Page) {
   await expect
     .poll(() => page.evaluate(() => typeof (window as any).finishEdge))
     .toBe("function");
-  // The boundary can be prefetched before it is visible. Move to the unread edge.
   await scroller.evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });

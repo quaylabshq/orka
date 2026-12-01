@@ -115,7 +115,6 @@ test("consent remains fixed while loading and fits a compact window", async ({
   const close = await dialog
     .getByRole("button", { name: "Close connection" })
     .boundingBox();
-  // The shared Modal title row: 48px with its rule, close button centered.
   expect(close!.y - heading!.y).toBeCloseTo(7.5, 0);
   expect(
     await dialog
@@ -359,7 +358,6 @@ test("a changed workspace cannot approve the identity shown before the change", 
     (window as any).settingsState.user = "different-account";
     (window as any).settingsEmit("workspace-changed", null);
   });
-  // The normal workspace refresh observes the switched identity.
   await expect(dialog).toHaveCount(0, { timeout: 15000 });
   expect(
     (await settingsCalls(page)).filter(
@@ -485,7 +483,6 @@ test("Connectors keeps account details visible during recheck and reports retrya
     exact: true,
   });
   const resting = await check.boundingBox();
-  // Hover lays the shared state overlay over the resting fill.
   const overlay = await check.evaluate(
     (element) => getComputedStyle(element).boxShadow,
   );

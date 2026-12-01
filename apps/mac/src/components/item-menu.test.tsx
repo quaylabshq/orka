@@ -62,7 +62,6 @@ afterEach(() => {
   vi.mocked(invoke).mockReset();
 });
 
-/** Renders a menu, opens it from the element named `target`, and returns it. */
 async function open(element: React.ReactElement, target = "Item") {
   render(element);
   // Let any mounted capability probe settle before opening the menu.
@@ -74,7 +73,6 @@ async function open(element: React.ReactElement, target = "Item") {
   else fireEvent.contextMenu(trigger);
   await act(() => new Promise((done) => setTimeout(done)));
   const menu = screen.getByRole("menu");
-  // Each entry's icon slot and label, with "|" for a separator.
   const entries = Array.from(menu.children, (child) =>
     child.getAttribute("role") === "separator"
       ? "|"
@@ -101,7 +99,6 @@ test.each(Object.entries(menus))(
       menu([
         action("Open", { group: "open" }),
         action("Copy link", { group: "copy", icon: CopyIcon }),
-        // An action without a group stays with the group before it.
         action("Show Markdown", { icon: MarkdownMarkIcon }),
         action("Delete", { group: "remove", icon: TrashIcon }),
       ]),
@@ -132,8 +129,6 @@ const resource = {
   revision: 3,
 } as unknown as ProjectResource;
 
-// A shared, connected skill in a governed project, owned by this user, with
-// both reviews pending, opened from the reading view.
 const state = {
   user: "me",
   projects: [

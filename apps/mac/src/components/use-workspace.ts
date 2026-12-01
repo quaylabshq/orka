@@ -21,7 +21,6 @@ const empty: Snapshot = {
   background: null,
 };
 
-/** Reads native state and serializes user actions independently of navigation. */
 export function useWorkspace() {
   const [state, setState] = useState(empty);
   const [queue, setQueue] = useState<{
@@ -126,8 +125,6 @@ export function useWorkspace() {
           });
       } catch (error) {
         if (propagateError) {
-          // Settings may save one preference before another fails. Refresh the
-          // acknowledged state, then let the dialog retain its remaining draft.
           await refresh().catch(() => {});
           throw error;
         }
@@ -146,7 +143,6 @@ export function useWorkspace() {
     [refresh],
   );
 
-  // Existing workspace actions keep their original busy/error behavior.
   const act = useCallback(
     (action: () => Promise<unknown>, feedback?: ActionFeedback) =>
       run(action, false, feedback),
@@ -159,13 +155,10 @@ export function useWorkspace() {
     let timer: number | undefined;
     const poll = async () => {
       try {
-        // A poll can wait for the next tick. An explicit post-action read
-        // must still start immediately and supersede an older snapshot.
         if (!locked.current && !pendingSnapshot.current) await refresh();
       } catch (error) {
         if (!stopped) setRefreshError(String(error));
       } finally {
-        // Schedule after completion so a slow native read cannot pile up polls.
         if (!stopped) timer = window.setTimeout(() => void poll(), 3000);
       }
     };
@@ -235,9 +228,7 @@ export function useWorkspace() {
       } catch {
         // The full snapshot poll still refreshes state and reports read errors.
       }
-      // The queue rides the same poll and pauses with the window.
       if (!document.hidden && !stopped) await refreshQueue();
-      // Schedule after completion so a slow native read cannot pile up polls.
       if (!stopped) timer = window.setTimeout(() => void poll(), 500);
     };
     void poll();

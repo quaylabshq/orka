@@ -75,7 +75,6 @@ struct Launcher {
         if isHeadless(arguments: arguments) {
             try replaceProcess(with: installation.desktopExecutable, arguments: arguments)
         }
-        // LaunchServices must start the desktop executable without a subsequent exec.
         try installation.openDesktop(arguments: arguments)
     }
 }
@@ -109,7 +108,6 @@ func prepareLaunch(_ installation: Installation, request: LaunchPreflight) throw
         do {
             try installation.updaterProcess("--orka-update-watch", arguments: arguments).run()
         } catch {
-            // A failed helper setup must still allow the desktop to open.
             let watcher = Process()
             watcher.executableURL = installation.app.appendingPathComponent("Contents/MacOS/\(launcherName)")
             watcher.arguments = ["--orka-update-watch"] + arguments

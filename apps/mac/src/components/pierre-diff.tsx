@@ -6,8 +6,6 @@ import {
 } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 
-// Pierre renders inside a shadow root. Its supported CSS-variable theme keeps
-// syntax colors connected to Orka's tokens instead of copying a second palette.
 registerCustomTheme("orka-dark", async () => ({
   name: "orka-dark",
   type: "dark",
@@ -64,7 +62,6 @@ const options: FileDiffOptions<undefined, undefined> = {
   lineDiffType: "word-alt",
   hunkSeparators: "line-info-basic",
   overflow: "scroll",
-  // Static, trusted styling only. Skill file contents are passed as text below.
   unsafeCSS: `
     :host {
       --diffs-font-family: var(--font-mono);
@@ -95,8 +92,6 @@ const options: FileDiffOptions<undefined, undefined> = {
   `,
   onPostRender(node, _instance, phase) {
     if (phase === "unmount") return;
-    // Pierre's expand controls have role=button but no keyboard handling yet.
-    // Add keyboard semantics to the real controls; Pierre still owns expansion.
     node.shadowRoot
       ?.querySelectorAll<HTMLElement>("[data-gutter] [data-expand-button]")
       .forEach((button) => {
@@ -120,7 +115,6 @@ const wrappedOptions: FileDiffOptions<undefined, undefined> = {
   overflow: "wrap",
 };
 
-/** The actual Pierre read-only renderer, shared by both comparison flows. */
 export function PierreDiff({
   path,
   before,

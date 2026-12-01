@@ -79,8 +79,6 @@ test("each inactive state uses its current lifecycle status", () => {
   expect(inactiveMessage({ ...deleted, heldChanges: 0 })).not.toContain(
     "queued to sync",
   );
-  // A server before 0.7.4 sends no purgeAfter, so capture is off and the old
-  // sentence stays.
   expect(inactiveMessage(project({ deletedAt: "2026-01-01T00:00:00Z" }))).toBe(
     "This project is deleted by its owner.",
   );
@@ -111,7 +109,6 @@ test("export writes the project to the path the user picks", async () => {
       destination: "/tmp/orka.zip",
     }),
   );
-  // A dismissed save dialog keeps the project where it is.
   mocks.save.mockResolvedValue(null);
   fireEvent.click(screen.getByRole("button", { name: "Export" }));
   await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));

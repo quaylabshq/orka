@@ -1,26 +1,19 @@
 import type { Page } from "@playwright/test";
 
-// Synthetic project for the Skills index: shared and local skills in every
-// status, several repository layouts, roles, and a set of global skills.
 export type SkillsScene = {
-  /** How many shared skills the project holds. */
   count?: number;
   role?: "owner" | "admin" | "member";
   sync?: "progress" | "pending" | "failed" | "uptodate";
-  /** Every write or desktop command fails. */
   failActions?: boolean;
   governed?: boolean;
   access?: "publish" | "suggest" | "read" | "hidden";
   disconnected?: boolean;
   offline?: boolean;
-  /** true is two connected repositories; the rest vary names and folders. */
   repositories?:
     boolean | "duplicate" | "many" | "partial" | "none" | "removed";
   accessRequest?: "pending" | "roleBased";
-  /** Local skills, one per sharing status. */
   locals?: boolean;
   conflict?: boolean;
-  /** Bindings and drafts that put shared skills into review states. */
   review?: boolean;
   usage?: "ok" | "hold" | "error" | "partial";
   summaries?: "ok" | "hold";
@@ -30,12 +23,10 @@ export type SkillsScene = {
   scan?: "ok" | "hold" | "error" | "partial" | "empty";
   globalUsage?: "ok" | "hold" | "error";
   add?: "ok" | "hold" | "error" | "partial";
-  /** One shared plan in each of the first two repositories. */
   plans?: boolean;
 };
 
 export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
-  // The dev-only annotation toolbar is not part of the product.
   await page.route(/annotation-tools/, (route) =>
     route.fulfill({
       contentType: "text/javascript",
@@ -276,7 +267,6 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
         title,
         description,
         logicalPath: `skills/${title}`,
-        // In the removed scene every sixth skill has no repository at all.
         sourceId: !scene.repositories
           ? undefined
           : scene.repositories === "removed" && index % 6 === 5

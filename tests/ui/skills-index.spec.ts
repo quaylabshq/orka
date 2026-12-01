@@ -36,7 +36,6 @@ for (const viewport of [regular, compact]) {
     await page.setViewportSize(viewport);
     await skillsIndexFixture(page, busy);
     await expect(rows(page).first()).toBeVisible();
-    // Sorting by name can move the long skill; find it by its title.
     const long = names(page).filter({ hasText: "issue-investigate-followup" });
     await expect(long).toHaveAttribute(
       "title",
@@ -101,7 +100,6 @@ for (const viewport of [regular, compact]) {
     expect(layout.rowIssues).toEqual([]);
     expect(layout.overlaps).toBe(false);
     expect(layout.longTruncated).toBe(true);
-    // A long repository name is cut inside its cell and kept whole in its title.
     const repository = page
       .locator(".index-table-repository-label")
       .filter({ hasText: "infrastructure-and-deployment" })
@@ -118,7 +116,6 @@ for (const viewport of [regular, compact]) {
       ).toBe(true);
     expect(layout.tableRight).toBeLessThanOrEqual(viewport.width);
     expect(layout.toolbarRight).toBeLessThanOrEqual(viewport.width);
-    // The full name and description stay reachable in the peek.
     await long.hover();
     const peek = page.locator(".index-table").getByRole("tooltip");
     await expect(peek).toContainText("Act on an issue-investigate report");
@@ -134,7 +131,6 @@ test("a skill with an empty or unreadable description says so in the peek", asyn
   page,
 }) => {
   await skillsIndexFixture(page, { extremes: true });
-  // With extremes, the second and third skills have no description.
   for (const title of ["pr-polish", "issue-investigate"]) {
     const row = rows(page).filter({
       has: page.getByRole("button", { name: title, exact: true }),
@@ -174,7 +170,6 @@ test("filters narrow the list, show as chips, and clear one at a time or all at 
   await expect(filter(page)).toContainText("1");
   const chips = page.getByRole("group", { name: "Active filters" });
   await expect(chips).toContainText("Sharing blocked");
-  // One chip has nothing else to clear.
   await expect(chips.getByRole("button", { name: "Clear all" })).toHaveCount(0);
   await pick(page, "Status", "Conflict");
   await expect(pills(page)).toHaveText(["Conflict", "Sharing blocked"]);
@@ -183,7 +178,6 @@ test("filters narrow the list, show as chips, and clear one at a time or all at 
   await expect(filter(page)).toContainText("3");
   await chips.getByRole("button", { name: "Remove Location filter" }).click();
   await expect(rows(page)).toHaveCount(2);
-  // The removed chip's button is gone, so focus moves to Filter.
   await expect(filter(page)).toBeFocused();
   await pick(page, "Location", "On this Mac");
   await chips.getByRole("button", { name: "Clear all" }).click();
@@ -214,7 +208,6 @@ test("a search with filters and no results offers both ways out", async ({
       name: "No skills match “no such skill” with these filters",
     }),
   ).toBeVisible();
-  // The toolbar and chips stay, so the filters can still be changed.
   await expect(filter(page)).toBeVisible();
   await page
     .getByRole("button", { name: "Clear filters", exact: true })
@@ -245,7 +238,6 @@ test("sorting by status puts the most urgent first and the direction reverses it
     page.getByRole("columnheader", { name: "Status" }),
   ).toHaveAttribute("aria-sort", "ascending");
   await expect(pills(page).first()).toHaveText("Conflict");
-  // Skills with no status sink to the bottom.
   await expect(rows(page).last().locator(".index-status-pill")).toHaveCount(0);
   await sort(page).click();
   await page
@@ -253,13 +245,11 @@ test("sorting by status puts the most urgent first and the direction reverses it
     .click();
   await expect(rows(page).first().locator(".index-status-pill")).toHaveCount(0);
   await expect(pills(page).last()).toHaveText("Conflict");
-  // Picking the current sort again keeps its direction.
   await sort(page).click();
   await page
     .getByRole("menuitemradio", { name: "Status", exact: true })
     .click();
   await expect(pills(page).last()).toHaveText("Conflict");
-  // A new sort starts in its natural direction again.
   await sort(page).click();
   await page.getByRole("menuitemradio", { name: "Name", exact: true }).click();
   const titles = await names(page).allTextContents();
@@ -310,7 +300,6 @@ test("the filter menu works from the keyboard and returns focus to its button", 
     page.getByRole("menuitemcheckbox", { name: "Conflict", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Space");
-  // The submenu stays open so more options can be ticked.
   await expect(
     page.getByRole("menuitemcheckbox", { name: "Conflict", exact: true }),
   ).toBeChecked();
@@ -336,14 +325,12 @@ test("a row menu is one flat list, and after dismissing it Enter still opens the
   await expect(
     menu.getByRole("menuitem", { name: "Copy link", exact: true }),
   ).toBeVisible();
-  // The right-click did not open the skill.
   await expect(rows(page).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   const actions = row.getByRole("button", { name: `Actions for ${title}` });
   await actions.click();
   await expect(page.getByRole("menu")).toBeVisible();
-  // An open menu keeps the description out of its way.
   await expect(page.locator(".index-table").getByRole("tooltip")).toHaveCount(
     0,
   );
@@ -393,7 +380,6 @@ test("two hundred skills scroll under a fixed toolbar, and the last row's menu s
   });
   expect(await add.boundingBox()).toEqual(before);
   await expect(filter(page)).toBeVisible();
-  // Rows pass under the toolbar, not over it.
   const covered = await page.evaluate(() => {
     const button = document.querySelector(
       ".index-toolbar .index-menu-trigger",
@@ -485,7 +471,6 @@ test("the Add skills popover and its details fit the minimum window", async ({
   const box = (await popover.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(compact.height);
   expect(box.x + box.width).toBeLessThanOrEqual(compact.width);
-  // The Add button is on screen without scrolling the popover.
   const submit = popover.getByRole("button", {
     name: "Add skills",
     exact: true,
@@ -500,7 +485,6 @@ test("the Add skills popover and its details fit the minimum window", async ({
   expect(peekBox.y).toBeGreaterThanOrEqual(0);
   expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(compact.height);
   expect(peekBox.x + peekBox.width).toBeLessThanOrEqual(box.x);
-  // A long repository name is cut inside its control, not across the row.
   const control = popover.getByRole("button", { name: "Add to repository" });
   const controlBox = (await control.boundingBox())!;
   expect(controlBox.x + controlBox.width).toBeLessThanOrEqual(
@@ -516,7 +500,6 @@ test("columns follow the whole collection, so filtering never adds or removes on
   const headers = page.getByRole("columnheader");
   const before = await headers.allTextContents();
   expect(before).toContain("Shared by");
-  // Every skill on this Mac is yours, but the Shared by column stays.
   await pick(page, "Location", "On this Mac");
   await expect(rows(page).first()).toBeVisible();
   expect(await headers.allTextContents()).toEqual(before);
@@ -532,7 +515,6 @@ test("at the minimum window the Shared by column keeps its name for assistive te
   ).toBeVisible();
   const person = rows(page).first().locator(".index-table-person");
   await expect(person.locator(".index-table-person-name")).not.toBeEmpty();
-  // The name is visually hidden, not removed.
   expect(
     await person
       .locator(".index-table-person-name")
@@ -547,7 +529,6 @@ test("a description near the bottom of the window opens upward and names its row
   await page.setViewportSize(compact);
   await skillsIndexFixture(page, { count: 60 });
   const view = (await page.locator(".resource-index-body").boundingBox())!;
-  // The last row fully on screen, wherever the list is scrolled.
   const index = await rows(page).evaluateAll((elements, bottom) => {
     let last = 0;
     elements.forEach((element, position) => {

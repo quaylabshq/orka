@@ -61,7 +61,6 @@ const skillConflictMessages = new Set([
 export const isSkillConflictMessage = (message: string) =>
   skillConflictMessages.has(message);
 
-/** Local history the service could not attribute to a project. */
 export const accountIssues = (state: Snapshot) =>
   state.errors.filter((error) =>
     error.source.startsWith("history:unattributed:"),
@@ -78,7 +77,6 @@ type AttentionRecords = Pick<
   | "drafts"
 >;
 
-/** Native scanners prefix targets with the project and, on multi-source projects, the source ID. */
 export function scanTarget(projectId: string, source: string) {
   const prefix = `${projectId}:`;
   if (!source.startsWith(prefix)) return;
@@ -88,7 +86,6 @@ export function scanTarget(projectId: string, source: string) {
   if (scan) return { sourceId: scan[1], target: scan[2] };
 }
 
-/** Split the native snapshot once so the header does not reindex the full catalog for every project. */
 export function workspaceAttention(
   state: AttentionRecords & Pick<Snapshot, "projects">,
 ) {
@@ -163,7 +160,6 @@ function indexBindingPaths(
   return paths;
 }
 
-/** One attention item per resource, regardless of how many local records describe it. */
 export function projectAttention(
   state: AttentionRecords,
   projectId: string,

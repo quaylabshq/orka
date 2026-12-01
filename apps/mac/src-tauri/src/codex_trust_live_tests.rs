@@ -1,6 +1,3 @@
-//! Checks trust classification against a real Codex app server in an isolated
-//! CODEX_HOME. Run with `cargo test -- --ignored codex_trust_live`, optionally
-//! choosing the binary with ORKA_TEST_CODEX_BINARY.
 use super::*;
 use crate::codex_trust::{self, Report, Trust};
 
@@ -94,7 +91,6 @@ done
             }
         );
         let token = status["folders"][0]["folderToken"].as_str();
-        // Obtain a real folder token if this server could never report one.
         let token = token.map(str::to_owned).unwrap_or_else(|| {
             let identity = crate::indexer::folder_identity(&f.root).unwrap();
             db::digest(json!([f.root, identity]).to_string().as_bytes())
@@ -146,7 +142,6 @@ fn codex_status_times_out_and_reaps_its_one_child() {
     );
 }
 
-/// Approves every Orka hook Codex lists for the folder, as `/hooks` would.
 fn approve(f: &Fixture, config: &Path) {
     let mut rpc = native::Rpc::connect().unwrap();
     let listed = rpc.call("hooks/list", json!({"cwds":[f.root]})).unwrap();
@@ -179,7 +174,6 @@ fn codex_trust_live_matches_what_codex_will_run() {
     assert_eq!(inspect(&f), Trust::HooksNotApproved);
     approve(&f, &config);
     assert_eq!(inspect(&f), Trust::Trusted);
-    // A changed hook command (for example a moved Orka.app) needs re-approval.
     let hooks = f.root.join(".codex/hooks.json");
     let text = fs::read_to_string(&hooks).unwrap();
     fs::write(&hooks, text.replace("--profile", "--profile  ")).unwrap();
@@ -198,7 +192,6 @@ fn codex_trust_live_approval_requires_user_trust_and_only_approves_orka_hooks() 
     let f = Fixture::new();
     f.select_codex_binary();
     native::Hooks::install(&f.root).unwrap();
-    // A user's own hook in the same file must stay unapproved.
     let hooks = f.root.join(".codex/hooks.json");
     let mut file: Value = serde_json::from_slice(&fs::read(&hooks).unwrap()).unwrap();
     file["hooks"]["Stop"]
@@ -229,7 +222,6 @@ fn codex_trust_live_approval_requires_user_trust_and_only_approves_orka_hooks() 
     assert_eq!(result["state"], "folder-not-trusted", "{result}");
     assert_eq!(fs::read_to_string(&config).unwrap(), before);
 
-    // The user trusts the folder in Codex before approving Orka's hooks.
     let root_entry = format!("\n[projects.{:?}]\ntrust_level = \"trusted\"\n", f.root);
     let manually_trusted = format!("{before}{root_entry}");
     fs::write(&config, &manually_trusted).unwrap();
@@ -239,7 +231,6 @@ fn codex_trust_live_approval_requires_user_trust_and_only_approves_orka_hooks() 
         .as_str()
         .unwrap();
 
-    // A click from the stale approval notice cannot restore revoked folder trust.
     fs::write(&config, before).unwrap();
     let result = codex_trust::approve_hooks(&f.db, project, project, token).unwrap();
     assert_eq!(result["state"], "folder-not-trusted", "{result}");
@@ -264,13 +255,11 @@ fn codex_trust_live_approval_requires_user_trust_and_only_approves_orka_hooks() 
         .collect();
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0]["trustStatus"], "untrusted");
-    // Running it again is a no-op.
     assert_eq!(
         codex_trust::approve_hooks(&f.db, project, project, token).unwrap()["state"],
         "trusted"
     );
     assert_eq!(fs::read_to_string(&config).unwrap(), after);
-    // An explicitly untrusted folder is refused and left alone.
     let untrusted = after.replace(
         &format!(
             "{:?}]\ntrust_level = \"trusted\"",
@@ -286,7 +275,6 @@ fn codex_trust_live_approval_requires_user_trust_and_only_approves_orka_hooks() 
     let error = codex_trust::approve_hooks(&f.db, project, project, token).unwrap_err();
     assert!(error.contains("marked untrusted"), "{error}");
     assert_eq!(fs::read_to_string(&config).unwrap(), untrusted);
-    // Unknown folders are refused before Codex is touched.
     assert!(codex_trust::approve_hooks(&f.db, project, "other", token).is_err());
     let parent = f.root.canonicalize().unwrap();
     let conflicting = format!(
@@ -304,7 +292,6 @@ fn codex_trust_live_approval_requires_user_trust_and_only_approves_orka_hooks() 
 fn codex_trust_live_reapproves_moved_app_without_adding_a_nested_trust_entry() {
     let f = Fixture::new();
     f.select_codex_binary();
-    // The saved source is a subfolder of a repository already trusted in Codex.
     let repo = f.root.parent().unwrap();
     assert!(std::process::Command::new("git")
         .arg("init")
@@ -318,7 +305,6 @@ fn codex_trust_live_reapproves_moved_app_without_adding_a_nested_trust_entry() {
     let installed = fs::read_to_string(&hooks).unwrap();
     let executable = crate::updates::executable().unwrap();
     let old = executable.with_file_name("Orka-before-moving");
-    // Simulate hooks created by a legacy Orka build at the previous location.
     let legacy = installed
         .replace(executable.to_str().unwrap(), old.to_str().unwrap())
         .replace("--orka-hook", "--workspace-hook");
@@ -344,7 +330,6 @@ fn codex_trust_live_reapproves_moved_app_without_adding_a_nested_trust_entry() {
         ),
     )
     .unwrap();
-    // Reconnect replaces obsolete commands; approval is still tied to the old hashes.
     fs::write(&hooks, installed).unwrap();
     let project = f.project["id"].as_str().unwrap();
     let status = codex_trust::project_status(&f.db, project).unwrap();

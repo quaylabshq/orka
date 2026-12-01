@@ -18,7 +18,6 @@ import type {
 import "./index-table.css";
 import "./collection-skeleton.css";
 
-/** Mirrors collection rows without exposing sample content or focusable actions. */
 export function CollectionSkeleton() {
   return (
     <div className="collection-skeleton" aria-hidden="true">
@@ -39,7 +38,6 @@ export function CollectionSkeleton() {
   );
 }
 
-/** Each column's heading, as the index table names it. */
 const headings: Record<
   IndexColumn,
   {
@@ -74,7 +72,6 @@ const headings: Record<
   status: { sort: "status", label: () => "Status", icon: CircleCheckIcon },
 };
 
-/** Bar widths in pixels; a status shows on only some rows, as in a real list. */
 const rows: (Record<"title" | Exclude<IndexColumn, "status">, number> & {
   status?: number;
 })[] = [
@@ -112,7 +109,6 @@ const rows: (Record<"title" | Exclude<IndexColumn, "status">, number> & {
 const Bar = ({ width }: { width?: number }) =>
   width ? <span className="collection-skeleton-bar" style={{ width }} /> : null;
 
-/** The index table's own header over placeholder rows, while a list loads. */
 export function IndexTableSkeleton({
   page,
   showRepository,

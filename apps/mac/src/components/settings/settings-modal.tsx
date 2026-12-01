@@ -210,7 +210,6 @@ export const SettingsModal = forwardRef<
     const timer = window.setTimeout(() => setSyncExtended(true), 8000);
     return () => window.clearTimeout(timer);
   }, [section, hasConfig, background]);
-  // Refresh local confirmed values only when the corresponding field has no draft.
   useEffect(() => {
     if (!sharingDirty && project?.sharing) {
       setSharing(project.sharing);

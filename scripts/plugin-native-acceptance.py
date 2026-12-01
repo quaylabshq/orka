@@ -42,16 +42,13 @@ if service_fixture:
 active_user = uid
 scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session"]
 
-
 def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
 
 def blob(data, path, executable=False):
     digest = hashlib.sha256(data).hexdigest()
     blobs[digest] = data
     return {"path": path, "hash": digest, "size": len(data), "executable": executable}
-
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -239,7 +236,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.respond({"error": "Unexpected fixture route: " + self.path}, 500)
 
     do_GET = do_POST = do_PUT = handle_call
-
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -573,7 +569,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert "list_projects" in compact(servers), servers
             print("Pi installed the Orka package and discovered the native bridge tools")
 
-        # Framing and local credentials cannot invoke native approval or access content.
         def ipc(value=None, raw=None):
             with socket.socket(socket.AF_UNIX) as channel:
                 channel.settimeout(5)
@@ -602,8 +597,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
                 "operation": "approve",
             }
         )
-        # One host starts several helpers during discovery, chats and parallel work.
-        # Consent belongs to that kernel-verified assistant, not each child or its label.
         worker = Bridge("Concurrent assistant")
         sibling = Bridge("Concurrent assistant")
         connection = worker.tool("get_connection_status")["connection"]["id"]
@@ -621,7 +614,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         worker.close()
         assert sibling.tool("get_profile")["accountId"] == uid
 
-        # A matching client name or spoofed transport metadata is not an identity.
         independent = Bridge("Concurrent assistant", separate_parent=True)
         assert independent.tool("get_connection_status")["connection"]["id"] != connection
         independent.tool("get_profile", error="Approve")
@@ -665,7 +657,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert native({"action": "plugin-requests"})["value"] == []
         native({"action": "plugin-authorization", "operation": "revoke", "input": {"connectionId": connection}})
 
-        # Killing the assistant invalidates its approval even if its child survives.
         parent = Bridge("Exited assistant parent", separate_parent=True)
         approve(parent)
         helper_pid = int(subprocess.check_output(["pgrep", "-P", str(parent.proc.pid)], text=True).strip())
@@ -833,7 +824,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
                 "action": "policy",
             },
         )
-        # Broker restart retains this exact session for the same unchanged account.
         native({"action": "plugin-stop"})
         bridge.tool("get_profile", error="unavailable")
         assert not (pathlib.Path(location) / "broker.sock").exists()
@@ -903,7 +893,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             ).fetchone()
             is None
         )
-        # The accepted package is intentionally absent from the local resource cache.
         files = [
             blob(
                 b"---\nname: installed-example\ndescription: Native fixture\n---\nComplete skill.\n",
@@ -979,7 +968,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             == 3
         )
 
-        # An account switch cannot redirect an old approved session or a displayed pending preview.
         pending_bridge = Bridge("Pending before account switch")
         assert pending_bridge.tool("get_connection_status")["state"] == "pending"
         pending = native({"action": "plugin-requests"})["value"][0]
@@ -1037,19 +1025,16 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert old_service.tool("get_profile")["accountId"] == uid
         state = (home / "orka/plugin-connection.json").read_text()
         assert "native-fixture-token" not in state and "access_token" not in state
-        # Explicit Quit / unavailable app never triggers an idle bridge relaunch.
         native({"action": "plugin-stop"})
         revoked.tool("get_profile", error="unavailable")
         time.sleep(0.3)
         assert not (pathlib.Path(location) / "broker.sock").exists()
-        # Discovery succeeds with Orka closed and never launches it.
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
         assert len(listed["result"]["tools"]) == 28, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
-        # The idle helper retries when Orka returns, without needing a tool call.
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:
             assert time.monotonic() < deadline, "startup registration did not recover"

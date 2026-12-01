@@ -1,10 +1,3 @@
-//! Whether Codex actually runs the hooks Orka writes into a source folder.
-//!
-//! Codex only loads a project's `.codex/hooks.json` when the folder is trusted,
-//! and it only runs each project hook after that hook's current hash has been
-//! approved (`hooks.state.<key>.trusted_hash` in the user's `config.toml`). A
-//! correct hook file is therefore not proof that Codex receives Orka memory.
-//! Status reads Codex configuration. Only the explicit trust action writes it.
 use crate::{
     db::{self, Result},
     native, projects, sources,
@@ -14,19 +7,12 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trust {
-    /// Codex loads and runs every Orka hook it lists for this folder.
     Trusted,
-    /// The folder has no trust entry, so Codex skips its `.codex/` files.
     FolderNotTrusted,
-    /// The user explicitly marked this folder (or a parent) untrusted.
     FolderUntrusted,
-    /// The folder is trusted but Orka's hooks were never approved.
     HooksNotApproved,
-    /// Orka's hook commands changed since the user approved them.
     HooksChanged,
-    /// `features.hooks = false`, or the hooks are disabled in Codex.
     HooksDisabled,
-    /// Codex answered, but the result does not establish either way.
     Unknown(String),
 }
 
@@ -50,18 +36,13 @@ impl Trust {
     }
 }
 
-/// The result of one inspection across several source folders.
 #[derive(Debug)]
 pub enum Report {
-    /// One entry per requested folder, in request order.
     Folders(Vec<(PathBuf, Trust)>),
-    /// The installed Codex predates `hooks/list`, so trust can't be read.
     Unsupported,
-    /// Codex is missing or its app server could not be reached.
     Unavailable(String),
 }
 
-/// Asks the installed Codex about each folder. Read-only.
 pub fn inspect(roots: &[PathBuf]) -> Report {
     inspect_with(roots, classify)
 }
@@ -97,7 +78,6 @@ fn inspect_with(roots: &[PathBuf], classify: impl Fn(&Path, &Value, &Value) -> T
     )
 }
 
-/// Classifies one folder from Codex's `hooks/list` and `config/read` results.
 pub fn classify(root: &Path, listed: &Value, config: &Value) -> Trust {
     if !config.is_object() {
         return Trust::Unknown("Codex did not return its configuration".into());
@@ -169,8 +149,6 @@ pub fn classify(root: &Path, listed: &Value, config: &Value) -> Trust {
     }
 }
 
-/// The trust level Codex applies to `root`: its own entry, or the nearest
-/// parent's (a repository root entry also covers its subfolders).
 fn folder_trust<'a>(root: &Path, config: &'a Value) -> Option<&'a str> {
     let projects = config["projects"].as_object()?;
     let canonical = root.canonicalize().ok();
@@ -209,9 +187,6 @@ fn same_path(reported: Option<&str>, expected: &Path) -> bool {
 #[path = "codex_trust_tests.rs"]
 mod codex_trust_tests;
 
-/// Codex trust for each connected source folder of an active project whose
-/// Codex hook file Orka configured. Folders with hook-file problems are left
-/// to the existing reconnect and doctor paths.
 pub fn project_status(db: &rusqlite::Connection, project_id: &str) -> Result<Value> {
     let folders = connected_sources(db, project_id)?;
     let roots: Vec<PathBuf> = folders.iter().map(|(_, root)| root.clone()).collect();
@@ -315,8 +290,6 @@ fn source_folder(
     Ok((original, root))
 }
 
-/// Open the same Codex CLI and configuration Orka inspects so the user can
-/// review the folder's trust in Codex.
 pub fn open_in_codex(
     db: &rusqlite::Connection,
     project_id: &str,
@@ -327,7 +300,6 @@ pub fn open_in_codex(
     crate::session_launcher::open_codex_in_terminal(&root)
 }
 
-/// Approve only Orka's current hook commands after Codex has loaded the folder.
 pub fn approve_hooks(
     db: &rusqlite::Connection,
     project_id: &str,
@@ -345,7 +317,6 @@ pub fn approve_hooks(
     };
     let executable = crate::updates::executable().map_err(|e| e.to_string())?;
     let mut rpc = native::Rpc::connect_for_trust()?;
-    // A concurrent edit makes Codex reject the write; read again and retry once.
     for attempt in 0..2 {
         match approve(&mut rpc, &root, &original, &executable, &verify_folder) {
             Err(Write::Conflict) if attempt == 0 => continue,
@@ -457,7 +428,6 @@ fn refuse_untrusted(
     Ok(())
 }
 
-/// Bind the hook listing to the user-layer revision on both sides of the read.
 fn read(
     rpc: &mut native::Rpc,
     root: &Path,

@@ -176,7 +176,6 @@ fn pi_and_codex_sessions_with_the_same_native_id_keep_separate_identity() {
         .find(|r| r["resource"]["source"] == "codex")
         .unwrap();
     let id = codex["nativeId"].as_str().unwrap().to_owned();
-    // A binding written by an ordinary scan must not let Pi adopt its identity.
     db::upsert(
         &f.db,
         "bindings",
@@ -213,7 +212,6 @@ fn pi_and_codex_sessions_with_the_same_native_id_keep_separate_identity() {
         pi["resource"]["resourceId"],
         found["resource"]["resourceId"]
     );
-    // A pre-provider binding must keep serving older tools but never Pi.
     let legacy = json!({"base":{"resourceId":codex["resource"]["resourceId"],"owner":f.project["id"],"projectId":f.project["id"]},"nativeId":id,"paths":[f.root.join("codex.jsonl")]});
     db::upsert(
         &f.db,
@@ -633,7 +631,6 @@ fn upgrade_routes_only_intact_legacy_shares_and_keeps_the_frozen_change() {
         None
     );
 
-    // Recover an outbox row missing at upgrade using a fresh confirmation.
     db::set(&f.db, &key, &legacy).unwrap();
     f.db.execute("DELETE FROM outbox", []).unwrap();
     assert_eq!(db::get(&db::open().unwrap(), &key).unwrap(), legacy);
@@ -644,7 +641,6 @@ fn upgrade_routes_only_intact_legacy_shares_and_keeps_the_frozen_change() {
     assert_eq!(restored["requestId"], legacy["requestId"]);
     assert_eq!(f.outbox(), vec![queued["value"].clone()]);
 
-    // A verified ungoverned service needs a new explicit confirmation.
     sync::record_upload_failure(&f.db, &queued, selective_sharing::LEGACY_UNGOVERNED).unwrap();
     f.project["governed"] = json!(false);
     assert!(selective_sharing::queue(&f.db, &f.project, &request).is_err());
@@ -654,7 +650,6 @@ fn upgrade_routes_only_intact_legacy_shares_and_keeps_the_frozen_change() {
     assert_eq!(confirmed["requireApproval"], false);
     assert_eq!(confirmed["payloadHash"], direct["payloadHash"]);
 
-    // An access refusal cannot prove whether the older service committed the share.
     db::set(&f.db, &key, &restored).unwrap();
     sync::record_upload_failure(&f.db, &queued, "403: Temporarily denied").unwrap();
     request["previewToken"] =
@@ -787,7 +782,6 @@ fn selected_publication_continues_from_its_revision_when_automation_is_later_ena
     request["previewToken"] =
         selective_sharing::preview(&f.db, &f.project, &request).unwrap()["previewToken"].clone();
     let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
-    // An explicit retry restores the identical frozen request after outbox cleanup.
     f.db.execute("DELETE FROM outbox", []).unwrap();
     assert_eq!(
         selective_sharing::queue(&f.db, &f.project, &request).unwrap(),
@@ -1047,7 +1041,6 @@ async fn sharing_unchanged_bytes_after_a_synced_rejection_returns_the_closed_rev
     .unwrap();
     f.db.execute("DELETE FROM outbox WHERE id=?", [queued["id"].as_str()])
         .unwrap();
-    // Open Share again through the desktop catalog, keeping the file untouched.
     crate::local_resources::catalog(&f.db, &f.project, "memory").unwrap();
     let mut second = input;
     second["resourceId"] = first["resourceId"].clone();
@@ -1108,8 +1101,6 @@ fn corrected_share_retires_the_refusal_and_prevents_replay_of_an_obsolete_review
         sync::record_upload_failure(&f.db, &rejected, "409: Stale revision").unwrap();
         let obsolete = preview_memory(&f, "Original instructions", input(&f));
 
-        // The same local memory can acquire a different publication ID through
-        // an earlier promotion. Its local selection remains the same.
         db::upsert(&f.db, "drafts", "promotion", f.project["id"].as_str().unwrap(),
             &json!({"resource":{"resourceId":initial["resourceId"]},"submission":{"resource":{"resourceId":uuid::Uuid::new_v4()}}})).unwrap();
         let mut revised = preview_memory(&f, "Corrected instructions", input(&f));
@@ -1150,7 +1141,6 @@ fn corrected_share_retires_the_refusal_and_prevents_replay_of_an_obsolete_review
         assert!(selective_sharing::queue(&f.db, &f.project, &obsolete)
             .unwrap_err()
             .contains("fresh share preview"));
-        // Deliberately restoring the former content and mapping is a new user action.
         f.db.execute("DELETE FROM drafts WHERE id='promotion'", [])
             .unwrap();
         let restored = preview_memory(&f, "Original instructions", input(&f));

@@ -17,20 +17,16 @@ import type { ResourceView } from "./use-resource-view.js";
 export interface ResourceDetailProps {
   scope: string;
   resource: Resource;
-  /** The cleaned index title; SKILL.md frontmatter overrides it for skills. */
   displayTitle: string;
-  /** Metadata already read for this exact revision in the Skills collection. */
   skillSummary?: SkillSummary | null;
   project: Project;
   user: string | null;
   deviceId: string;
   busy: boolean;
   accessRequest?: React.ReactNode;
-  /** The project's unresolved conflicts; the panel shows this resource's. */
   conflicts: SessionConflict[];
   view: ResourceView;
   act: Run;
-  /** The workspace snapshot; skills read bindings, drafts, and access from it. */
   state: Snapshot;
   offline?: boolean;
   onRefresh: () => Promise<void>;
@@ -39,7 +35,6 @@ export interface ResourceDetailProps {
   onError: (message: string) => void;
 }
 
-/** Routes each resource kind to its reader. */
 export function ResourceDetail(props: ResourceDetailProps) {
   const {
     resource,

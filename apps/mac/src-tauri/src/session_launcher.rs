@@ -140,7 +140,6 @@ impl LaunchIntent<'_> {
     }
 }
 
-/// Inspect the shared snapshot, never the receiving copy's rewritten metadata.
 pub(crate) fn original_desktop(tool: Tool, records: &[Value]) -> bool {
     if tool == Tool::Pi {
         return false;
@@ -227,7 +226,6 @@ pub(crate) fn output(command: &mut Command, timeout: Duration) -> Result<Output>
         let mut stdout = child.stdout.take().ok_or("Missing command output")?;
         let mut stderr = child.stderr.take().ok_or("Missing command errors")?;
         for fd in [stdout.as_raw_fd(), stderr.as_raw_fd()] {
-            // These descriptors belong to live pipes owned by this function.
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
             if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
             {
@@ -236,7 +234,6 @@ pub(crate) fn output(command: &mut Command, timeout: Duration) -> Result<Output>
         }
         let drain = |pipe: &mut dyn Read, bytes: &mut Vec<u8>| -> Result<bool> {
             let mut buffer = [0; 8192];
-            // Bound each pass so continuous output cannot starve the other pipe or timeout.
             for _ in 0..16 {
                 match pipe.read(&mut buffer) {
                     Ok(0) => return Ok(true),
@@ -327,13 +324,10 @@ pub(crate) fn app_icon(destination: Destination, tool: Tool) -> Option<String> {
             ))?;
             let path = app.path()?;
             let image = workspace.iconForFile(&path);
-            // Request a Retina-sized menu icon instead of transferring the full app artwork.
             let mut rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(32.0, 32.0));
-            // The rectangle is valid for this call and no untyped drawing hints are supplied.
             let cg_image =
                 unsafe { image.CGImageForProposedRect_context_hints(&mut rect, None, None) }?;
             let bitmap = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &cg_image);
-            // An empty properties dictionary uses the PNG encoder's defaults.
             let png = unsafe {
                 bitmap.representationUsingType_properties(
                     NSBitmapImageFileType::PNG,
@@ -921,8 +915,6 @@ pub(crate) fn terminal_script(
         .map(|path| format!(" {}", shell_quote(&path.to_string_lossy())))
         .collect();
     let (before, claim) = if let Some(started) = started {
-        // The script is the startup token. Both Warp routes can read it before
-        // either shell runs, but only one can rename it in the launcher folder.
         let mut claim = format!(
             "/bin/mv -f -- \"$0\" {} 2>/dev/null || exit 0\n",
             shell_quote(&started.to_string_lossy())
@@ -961,8 +953,6 @@ fn terminal_command(
     );
     match intent {
         LaunchIntent::PiSession { lock, .. } => {
-            // The startup claim must happen after obtaining the session lock.
-            // Preserve the command file's name as $0 in the shell doing the claim.
             let script_arg = if claim.is_some() { " \"$0\"" } else { "" };
             format!(
                 "exec /usr/bin/lockf -k -t 0 {} /bin/sh -eu -c {}{script_arg}",
@@ -990,8 +980,6 @@ fn private_file(path: &Path, content: &[u8], mode: u32) -> Result<()> {
     Ok(())
 }
 
-/// A Warp Tab Config, the preferred format in current Warp. JSON strings are
-/// valid TOML basic strings, so paths need no further escaping.
 pub(crate) fn warp_tab_config(script: &Path, root: &Path) -> String {
     let quoted = |value: String| Value::String(value).to_string();
     format!(
@@ -1001,13 +989,11 @@ pub(crate) fn warp_tab_config(script: &Path, root: &Path) -> String {
     )
 }
 
-// JSON is valid YAML. Warp versions before Tab Configs read only this format.
 pub(crate) fn warp_config(name: &str, script: &Path, root: &Path) -> String {
     json!({"name":name,"windows":[{"tabs":[{"title":"Orka session","layout":{"cwd":root,"commands":[{"exec":format!("/bin/sh {}",shell_quote(&script.to_string_lossy()))}]}}]}]}).to_string()
 }
 
 fn warp_url(name: &str) -> Result<String> {
-    // Legacy Warp looks up the YAML name and rejects absolute paths.
     let mut url = reqwest::Url::parse("warp://launch/").map_err(|e| e.to_string())?;
     url.path_segments_mut()
         .map_err(|_| "Invalid Warp launch URL")?
@@ -1086,8 +1072,6 @@ pub(crate) fn open_warp(
         if started.is_file() {
             return Ok(());
         }
-        // Older Warp versions can reject the Tab Config URL or accept it
-        // without starting anything. In either case, try the legacy URL.
         match config
             .as_ref()
             .map_err(Clone::clone)
@@ -1107,8 +1091,6 @@ pub(crate) fn open_warp(
 }
 
 pub(crate) fn finish_terminal_launch(script: &Path, started: &Path) -> Result<bool> {
-    // Disarm the source before checking the marker. A delayed shell either
-    // already claimed the token or cannot start after we offer manual launch.
     let cancelled = fs::remove_file(script);
     if started.is_file() {
         let _ = fs::remove_file(started);
@@ -1141,7 +1123,6 @@ fn launch_terminal(
     let timeout = Duration::from_secs(10);
     let result = (|| -> Result<()> {
         if destination == Destination::Warp {
-            // Warp is a separate GUI app and reads the OS user's configuration home.
             let app_home = dirs::home_dir().ok_or("Home directory unavailable")?;
             let name = format!("orka_session_{}", nonce.simple());
             configs = Some(prepare_warp_configs(&app_home, &name, &script, root)?);
@@ -1508,7 +1489,6 @@ fn launch_checked(
     };
     let pi_path = (tool == Tool::Pi)
         .then(|| -> Result<_> {
-            // The saved binding records whether this is a private copy.
             let saved = session_forks::binding(&db, &target)?;
             let path = crate::pi_sessions::launch_path(&saved, &root)?;
             let lock = crate::pi_sessions::prepare_lock(&path)?;

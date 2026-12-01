@@ -100,7 +100,6 @@ for (const path of ["LICENSE", "licenses/Orka-MIT.txt"]) {
     `The public server snapshot must preserve ${path}. Apply the licensing commit before exporting the backend.`,
   );
 }
-// Include the new source snapshot in boundary checks before it has been staged.
 const files = [
   ...new Set([
     ...tracked,
