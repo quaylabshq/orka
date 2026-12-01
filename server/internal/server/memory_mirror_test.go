@@ -56,6 +56,14 @@ func TestScopeVerifierRequiresBothPresentations(t *testing.T) {
 			if field(wire["first"], "left") != c || field(wire["second"], "left") != n || field(wire["first"], "right") != n || field(wire["second"], "right") != c {
 				t.Error("verification lost presentation mapping")
 			}
+			first, second := field(wire["first"], "comparisonContext"), field(wire["second"], "comparisonContext")
+			if field(wire["editContext"], "branchRelationship") != "both edits descend from the supplied base" ||
+				field(field(first, "left"), "versionRole") != "shared_head" ||
+				field(field(first, "right"), "versionRole") != "submitted_edit" ||
+				field(field(second, "left"), "versionRole") != "submitted_edit" ||
+				field(field(second, "right"), "versionRole") != "shared_head" {
+				t.Error("scope fallback lost the relationship between the text and its original version")
+			}
 			if tc.fail {
 				w.WriteHeader(503)
 				return

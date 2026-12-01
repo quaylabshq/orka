@@ -308,6 +308,7 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		planner := ConsolidateMemory
 		if policyClass(resource) == "memory" {
 			planner = ConsolidateLearnedMemory
+			details["sharedBaseKnown"] = base != nil
 			if text(field(resource["memory"], "mirrorOf")) != "" {
 				details["verifiedMirror"] = verifiedMemoryMirror{sourceID: text(field(resource["memorySource"], "resourceId")), revision: number(field(resource["memorySource"], "revision"))}
 			}

@@ -501,13 +501,41 @@ func TestOwnerVerifiesOnlyMarginalChoicesInSwappedOrder(t *testing.T) {
 			}
 			data, _ := io.ReadAll(req.Body)
 			body, _ := decode(data)
-			if calls > 2 || Canonical(field(field(body, "state"), "conflicts")) != Canonical(expected) {
-				t.Fatal("wrong hunks or presentation order")
+			state := object(field(body, "state"))
+			presented := array(state["conflicts"])
+			if calls > 2 || len(presented) != len(expected) {
+				t.Fatal("wrong number of hunks or calls")
+			}
+			branch, editBase := "both edits descend from the supplied base", "the supplied common base"
+			if outage {
+				branch, editBase = "the common base revision is unknown", "unknown"
+			}
+			if field(state["editContext"], "branchRelationship") != branch || strings.Contains(string(data), "internal title") {
+				t.Fatal("unexpected base context or leaked metadata")
+			}
+			currentRole, incomingRole := "shared_head", "submitted_edit"
+			if calls == 2 {
+				currentRole, incomingRole = incomingRole, currentRole
+			}
+			for i, hunk := range presented {
+				h := clone(object(hunk))
+				roles := object(h["comparisonContext"])
+				if field(roles["current"], "versionRole") != currentRole || field(roles["incoming"], "versionRole") != incomingRole ||
+					field(roles["current"], "editBase") != editBase || field(roles["incoming"], "editBase") != editBase {
+					t.Fatalf("roles or base detached from their text on call %d", calls)
+				}
+				delete(h, "comparisonContext")
+				if Canonical(h) != Canonical(expected[i]) {
+					t.Fatal("wrong hunk text or presentation order")
+				}
+			}
+			if !strings.Contains(text(field(field(field(body, "questions"), "conflict_0"), "instructions")), "Compare each version with the common base") {
+				t.Fatal("missing learned-memory decision instructions")
 			}
 			response := Object{"model": jevModel, "usage": Object{"input_tokens": 1, "output_tokens": 1}, "answers": answers}
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(jsonBytes(response))))}, nil
 		})}}
-		answers, err := r.OwnerDecisions().Resolve(t.Context(), Object{"conflicts": hunks})
+		answers, err := r.OwnerDecisions().Resolve(t.Context(), Object{"conflicts": hunks, "context": Object{"sharedBaseKnown": !outage, "title": "internal title"}})
 		if calls != 2 || (err != nil) != outage || (outage && (answers != nil || !strings.Contains(err.Error(), "jev_network"))) {
 			t.Fatalf("unexpected verification result: calls=%d answers=%v err=%v", calls, answers, err)
 		}
