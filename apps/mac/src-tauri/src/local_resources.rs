@@ -582,16 +582,21 @@ pub(crate) struct OversizedTranscriptSource {
     pub(crate) native_id: String,
 }
 
+fn claude_dialogue_metadata(record: &Value) -> bool {
+    matches!(record["type"].as_str(), Some("user" | "assistant"))
+        && record["cwd"].is_string()
+        && record["sessionId"].is_string()
+}
+
 /// Claude can put its first attributable message after a large tool record.
-/// Search a fixed decoded prefix while retaining at most one record at a time.
-fn late_claude_metadata(file: &mut File) -> Result<Option<Value>> {
+/// Search a fixed prefix while retaining at most one record at a time.
+fn late_claude_dialogue(file: &mut File) -> Result<Option<Value>> {
     const SCAN_LIMIT: u64 = 32 * 1024 * 1024;
     // Match the original transcript reader's per-record visibility limit.
     const RECORD_LIMIT: u64 = 16 * 1024 * 1024;
     file.rewind().map_err(history::native_read_error)?;
     let mut input = BufReader::new(file.take(SCAN_LIMIT));
     let mut line = Vec::new();
-    let mut fallback = None;
     loop {
         line.clear();
         let bytes = (&mut input)
@@ -605,22 +610,15 @@ fn late_claude_metadata(file: &mut File) -> Result<Option<Value>> {
                     .map_err(history::native_read_error)?;
                 continue;
             }
-            return Ok(fallback);
+            return Ok(None);
         }
         if line == b"\n" {
             continue;
         }
         let record: Value = serde_json::from_slice(&line)
             .map_err(|_| "Unknown or corrupt native transcript; source preserved")?;
-        if crate::session_translation::metadata("claude", std::slice::from_ref(&record)).is_ok() {
-            if matches!(record["type"].as_str(), Some("user" | "assistant")) {
-                return Ok(Some(record));
-            }
-            if fallback.is_none() {
-                fallback = Some(
-                    json!({"type":record["type"],"cwd":record["cwd"],"sessionId":record["sessionId"]}),
-                );
-            }
+        if claude_dialogue_metadata(&record) {
+            return Ok(Some(record));
         }
     }
 }
@@ -651,10 +649,10 @@ pub(crate) fn oversized_transcript_prefix(
             .map_err(history::native_read_error)?;
         native::complete_records(&prefix)?
     };
-    if tool == "claude" && crate::session_translation::metadata(tool, &records).is_err() {
-        if let Some(metadata) = late_claude_metadata(&mut file)? {
-            records.push(metadata);
-        }
+    if tool == "claude" && !records.iter().any(claude_dialogue_metadata) {
+        let dialogue = late_claude_dialogue(&mut file)?
+            .ok_or("Missing attributable Claude dialogue in the transcript prefix")?;
+        records.push(dialogue);
     }
     if descriptor_stamp(&file).as_ref() != Some(stamp)
         || FileStamp::of(path).as_ref() != Some(stamp)

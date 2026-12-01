@@ -190,7 +190,7 @@ impl OriginalTranscript {
             return Ok(());
         };
         if omitted {
-            if !self.saw_header {
+            if !self.saw_header && self.provider == Provider::Codex {
                 return Err(
                     "The original transcript’s session metadata is too large to read.".into(),
                 );
@@ -544,14 +544,15 @@ mod tests {
         let head = json!({"type":"user","sessionId":"fixture","message":{"role":"user","content":"start"}});
         let tail = json!({"type":"assistant","message":{"role":"assistant","content":"end"}});
         let mut writer = BufWriter::new(File::create(&path).unwrap());
-        writer.write_all(&crate::native::encode(&[head])).unwrap();
         writer.write_all(br#"{"type":"ignored","data":""#).unwrap();
         let fill = vec![b'x'; 64 * 1024];
         for _ in 0..MAX_RECORD_BYTES / fill.len() {
             writer.write_all(&fill).unwrap();
         }
         writer.write_all(b"\"}\n").unwrap();
-        writer.write_all(&crate::native::encode(&[tail])).unwrap();
+        writer
+            .write_all(&crate::native::encode(&[head, tail]))
+            .unwrap();
         writer.flush().unwrap();
         drop(writer);
 
@@ -560,7 +561,7 @@ mod tests {
         assert!(page.eof);
         assert_eq!(
             page.text,
-            format!("## user\n\nstart\n\n{OMITTED_RECORD}## assistant\n\nend\n\n")
+            format!("{OMITTED_RECORD}## user\n\nstart\n\n## assistant\n\nend\n\n")
         );
         let moved = path.with_extension("old");
         fs::rename(&path, &moved).unwrap();

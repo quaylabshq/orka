@@ -1592,7 +1592,9 @@ fn collect_oversized_session(
         return Ok(false);
     };
     let Some(checkout) = scope.for_session(tool, &id, &cwd)? else {
-        return Ok(false);
+        // Attribution succeeded for a different source. Do not fall back to
+        // a shorter prefix that may contain an unrelated tool record's cwd.
+        return Ok(true);
     };
     if tool == "codex"
         && (codex.current_path(path, &id)? != path

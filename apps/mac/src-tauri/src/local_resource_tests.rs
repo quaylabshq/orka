@@ -972,6 +972,57 @@ fn local_library_streams_oversized_claude_with_metadata_beyond_the_fast_prefix()
 }
 
 #[test]
+fn local_library_routes_oversized_claude_to_dialogue_instead_of_progress() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let other = f._home.path().join("unrelated-project");
+    fs::create_dir(&other).unwrap();
+    let other = other.canonicalize().unwrap();
+    let mut wrong_project = f.project.clone();
+    wrong_project["id"] = json!(uuid::Uuid::new_v4().to_string());
+    wrong_project["path"] = json!(other);
+    db::upsert(
+        &f.db,
+        "projects",
+        wrong_project["id"].as_str().unwrap(),
+        "",
+        &wrong_project,
+    )
+    .unwrap();
+
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{native_id}.jsonl"));
+    let progress = json!({"type":"progress","cwd":other,"sessionId":native_id});
+    let title = "Dialogue belongs to the connected repository";
+    let padding = "a".repeat(history::MAX_ATTRIBUTION_PREFIX as usize);
+    let dialogue = json!({"type":"user","cwd":f.root,"sessionId":native_id,"message":{"role":"user","content":title},"padding":padding});
+    fs::write(&path, native::encode(&[progress, dialogue])).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(history::MAX_FILE + 1)
+        .unwrap();
+
+    let wrong = local_resources::catalog(&f.db, &wrong_project, "session").unwrap();
+    assert_eq!(wrong["resources"], json!([]));
+    assert_eq!(wrong["errors"], json!([]));
+    let right = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let row = right["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == "claude")
+        .unwrap();
+    assert_eq!(right["errors"], json!([]));
+    assert_eq!(row["title"], title);
+    assert_eq!(row["projectId"], f.project["id"]);
+    assert!(local_resources::open_oversized_transcript(&f.db, row).is_ok());
+}
+
+#[test]
 fn local_library_keeps_oversized_codex_identity_and_last_published_version() {
     let mut f = Fixture::new();
     prepare(&mut f);
