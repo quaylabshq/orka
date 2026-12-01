@@ -17,6 +17,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { ProjectResource as Resource } from "../types.js";
 import {
   agentOf,
@@ -209,6 +210,10 @@ export function IndexTable({
     end: Math.min(count, Math.ceil(window.innerHeight / ROW_HEIGHT) + OVERSCAN),
     height: ROW_HEIGHT,
   }));
+  const committedSpan = useRef(span);
+  useLayoutEffect(() => {
+    committedSpan.current = span;
+  }, [span]);
   const [held, setHeld] = useState<string>();
   useEffect(() => {
     const release = ({ target }: FocusEvent) => {
@@ -263,29 +268,38 @@ export function IndexTable({
       },
     };
   }, []);
-  const update = useCallback(() => {
-    const rows = body.current;
-    const view = rows?.closest(".resource-index-body");
-    if (!rows || !view) return;
-    const height =
-      rows.querySelector(":scope > tr[aria-rowindex]")?.getBoundingClientRect()
-        .height || ROW_HEIGHT;
-    const top =
-      rows.getBoundingClientRect().top - view.getBoundingClientRect().top;
-    const start = Math.min(
-      count,
-      Math.max(0, Math.floor(-top / height) - OVERSCAN),
-    );
-    const end = Math.min(
-      count,
-      Math.max(0, Math.ceil((view.clientHeight - top) / height) + OVERSCAN),
-    );
-    setSpan((span) =>
-      span.start === start && span.end === end && span.height === height
-        ? span
-        : { start, end, height },
-    );
-  }, [count]);
+  const update = useCallback(
+    (fromScroll = false) => {
+      const rows = body.current;
+      const view = rows?.closest(".resource-index-body");
+      if (!rows || !view) return;
+      const height =
+        rows
+          .querySelector(":scope > tr[aria-rowindex]")
+          ?.getBoundingClientRect().height || ROW_HEIGHT;
+      const top =
+        rows.getBoundingClientRect().top - view.getBoundingClientRect().top;
+      const first = Math.max(0, Math.floor(-top / height));
+      const last = Math.min(
+        count,
+        Math.ceil((view.clientHeight - top) / height),
+      );
+      const start = Math.min(count, Math.max(0, first - OVERSCAN));
+      const end = Math.max(0, Math.min(count, last + OVERSCAN));
+      const setVisibleSpan = () =>
+        setSpan((span) =>
+          span.start === start && span.end === end && span.height === height
+            ? span
+            : { start, end, height },
+        );
+      const committed = committedSpan.current;
+      // A jump can overtake the mounted rows before React's next commit.
+      if (fromScroll && (first < committed.start || last > committed.end))
+        flushSync(setVisibleSpan);
+      else setVisibleSpan();
+    },
+    [count],
+  );
   const rowFor = (id: string | undefined) =>
     id === undefined
       ? undefined
@@ -315,7 +329,7 @@ export function IndexTable({
   useLayoutEffect(() => {
     rowFor(focusResource)?.scrollIntoView({ block: "nearest" });
   }, [focusResource]);
-  useLayoutEffect(update, [update, resources]);
+  useLayoutEffect(() => update(), [update, resources]);
   useLayoutEffect(() => {
     const table = body.current?.closest("table");
     const view = table?.closest(".resource-index-body");
@@ -340,11 +354,12 @@ export function IndexTable({
   useEffect(() => {
     const view = body.current?.closest(".resource-index-body");
     if (!view) return;
-    view.addEventListener("scroll", update, { passive: true });
-    const resize = new ResizeObserver(update);
+    const onScroll = () => update(true);
+    view.addEventListener("scroll", onScroll, { passive: true });
+    const resize = new ResizeObserver(() => update());
     resize.observe(view);
     return () => {
-      view.removeEventListener("scroll", update);
+      view.removeEventListener("scroll", onScroll);
       resize.disconnect();
     };
   }, [update]);
