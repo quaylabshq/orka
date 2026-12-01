@@ -357,7 +357,7 @@ fn recordable_bridge(executable: &Path) -> bool {
         && !path.contains("/AppTranslocation/")
         && !executable
             .iter()
-            .any(|part| part == "com.orka.updates" || part == "Previous" || part == "..")
+            .any(|part| part == "com.orka.updates" || part == "..")
 }
 
 fn write_bridge(home: &Path, profile: &str, executable: &Path) -> std::io::Result<()> {

@@ -335,6 +335,7 @@ fn records_only_packaged_app_bridges() {
     for path in [
         "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
         "/Users/me/Tools/Orka Beta.app/Contents/MacOS/orka-desktop",
+        "/Users/me/Previous/Orka.app/Contents/MacOS/portable-workspace-mac",
     ] {
         assert!(recordable_bridge(Path::new(path)), "{path}");
     }
@@ -346,7 +347,7 @@ fn records_only_packaged_app_bridges() {
         "/Volumes/Orka/Orka.app/Contents/MacOS/portable-workspace-mac",
         "/private/var/folders/x/T/AppTranslocation/ABC/d/Orka.app/Contents/MacOS/portable-workspace-mac",
         "/Users/me/Library/Application Support/com.orka.updates/x/Orka.app/Contents/MacOS/portable-workspace-mac",
-        "/Users/me/Previous/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Users/me/Library/Application Support/com.orka.updates/x/Previous/Orka.app/Contents/MacOS/portable-workspace-mac",
         "/Applications/../tmp/Orka.app/Contents/MacOS/portable-workspace-mac",
         "/Applications/.app/Contents/MacOS/portable-workspace-mac",
     ] {

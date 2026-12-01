@@ -13,10 +13,10 @@ The plugin starts the bridge through its bundled `libexec/orka-mcp` script, whic
 
 1. `ORKA_PLUGIN_BIN`, if set. It must be an absolute path to the Orka executable, otherwise the script stops with an error.
 2. The path Orka desktop records for the current profile when it opens or starts the bridge. Orka only records a packaged app, not a copy running from a disk image, App Translocation or a development build. Desktops before this plugin release do not record it.
-3. Spotlight results for the Orka bundle ID, preferring `/Applications`, then `~/Applications`, then anywhere else.
-4. `/Applications/Orka.app`, then `~/Applications/Orka.app`.
+3. `/Applications/Orka.app`, then `~/Applications/Orka.app`.
+4. Spotlight results for the Orka bundle ID inside `/Applications`, then `~/Applications`. Results anywhere else are ignored.
 
-Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable. Inside an app bundle, the bundle ID must be Orka's. Update backups are skipped. If nothing matches, the script prints an error and exits.
+Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable. Inside an app bundle, the bundle ID must be Orka's, and anything under Orka's update folder (`com.orka.updates`) is skipped. Apps found in steps 3 and 4 must also be signed by Orka's team ID, checked with `codesign`; unsigned or ad-hoc copies are skipped there. The first two steps don't check the signature, so an explicit override or a recorded development app still works. If nothing matches, the script prints an error and exits.
 
 The bridge forwards requests over a private, profile-local Unix socket. It does not open account databases, read credentials or execute tools independently. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials never reach the assistant. There is no remote MCP server or browser plugin login. Ordinary Dashboard login remains available for the web product.
 

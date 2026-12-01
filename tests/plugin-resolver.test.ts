@@ -43,6 +43,12 @@ async function fixture() {
   // Keep the real Spotlight out of the test, and notice any osascript call.
   await executable(join(stubs, "osascript"), `touch '${root}/osascript-ran'`);
   await executable(join(stubs, "mdfind"), "exit 0");
+  // Every app looks signed by Orka unless a test writes another team ID,
+  // so location checks alone must keep decoys out.
+  await executable(
+    join(stubs, "codesign"),
+    `printf 'TeamIdentifier=%s\\n' "$(cat '${root}/team' 2>/dev/null || echo 4H62787SYY)" >&2`,
+  );
   const bridge = (path: string) =>
     executable(path, 'printf "ran %s %s\\n" "$0" "$*"');
   const app = async (path: string, id = "com.relay.portable-workspace") => {
@@ -146,48 +152,96 @@ await test("never uses a lookup that can launch Orka", async () => {
 });
 
 await test(
-  "Spotlight hits must be Orka, skip update backups and prefer Applications",
+  "Spotlight only trusts Orka-signed apps in the Applications folders",
   macOnly,
   async () => {
     const f = await fixture();
     try {
-      const wrong = join(f.root, "Wrong.app");
+      const wrong = join(f.root, "Applications", "Wrong.app");
       await f.app(wrong, "com.example.other");
-      const previous = join(
-        f.root,
-        "Library/Application Support/com.orka.updates/x/Previous/Orka.app",
-      );
-      await f.app(previous);
       const tools = join(f.root, "Tools", "Orka.app");
+      await f.app(tools);
       const user = join(f.home, "Applications", "Orka Beta.app");
       const system = join(f.root, "Applications", "Orka Beta.app");
-      const binaries = [
-        await f.app(tools),
-        await f.app(user),
-        await f.app(system),
-      ];
+      const userBinary = await f.app(user);
+      const systemBinary = await f.app(system);
       await executable(
         join(f.stubs, "mdfind"),
-        `printf '%s\\n' '${wrong}' '${previous}' '${tools}' '${user}' '${system}'`,
+        `printf '%s\\n' '${wrong}' '${tools}' '${user}' '${system}'`,
       );
-      for (const [app, binary] of [
-        [system, binaries[2]],
-        [user, binaries[1]],
-        [tools, binaries[0]],
-      ]) {
-        assert.equal(
-          (await f.resolve()).stdout,
-          `ran ${binary} --orka-plugin\n`,
-        );
-        await rm(app, { recursive: true });
+      for (const team of ["-", "not set", "ABCDE12345"]) {
+        await writeFile(join(f.root, "team"), `${team}\n`);
+        await assert.rejects(f.resolve(), /could not find the Orka app/);
       }
+      await rm(join(f.root, "team"));
+      assert.equal(
+        (await f.resolve()).stdout,
+        `ran ${systemBinary} --orka-plugin\n`,
+      );
+      await rm(system, { recursive: true });
+      assert.equal(
+        (await f.resolve()).stdout,
+        `ran ${userBinary} --orka-plugin\n`,
+      );
+      await rm(user, { recursive: true });
+      // Outside the Applications folders, even an Orka-signed hit is ignored.
       await assert.rejects(f.resolve(), /could not find the Orka app/);
-      // A path file pointing at the wrong bundle is skipped too.
+      await assert.rejects(stat(join(f.root, "osascript-ran")));
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  },
+);
+
+await test(
+  "a node_modules decoy found by Spotlight never runs",
+  macOnly,
+  async () => {
+    const f = await fixture();
+    try {
+      const decoy = join(f.root, "repo", "node_modules", "evil", "Orka.app");
+      await f.app(decoy);
+      await executable(join(f.stubs, "mdfind"), `printf '%s\\n' '${decoy}'`);
+      await assert.rejects(
+        f.resolve(),
+        (error: { code: number; stdout: string }) => {
+          assert.equal(error.code, 1);
+          assert.equal(error.stdout, "");
+          return true;
+        },
+      );
+      const real = await f.app(join(f.root, "Applications", "Orka.app"));
+      assert.equal((await f.resolve()).stdout, `ran ${real} --orka-plugin\n`);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  },
+);
+
+await test(
+  "the path file accepts an unsigned recorded app but not update leftovers",
+  macOnly,
+  async () => {
+    const f = await fixture();
+    try {
+      await writeFile(join(f.root, "team"), "-\n");
+      const dev = await f.app(join(f.root, "Previous", "Orka Dev.app"));
+      await f.record(`${dev}\n`);
+      assert.equal((await f.resolve()).stdout, `ran ${dev} --orka-plugin\n`);
+      const leftover = await f.app(
+        join(
+          f.home,
+          "Library/Application Support/com.orka.updates/x/Previous/Orka.app",
+        ),
+      );
+      await f.record(`${leftover}\n`);
+      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      const wrong = join(f.root, "Wrong.app");
+      await f.app(wrong, "com.example.other");
       await f.record(
         `${join(wrong, "Contents/MacOS/portable-workspace-mac")}\n`,
       );
       await assert.rejects(f.resolve(), /could not find the Orka app/);
-      await assert.rejects(stat(join(f.root, "osascript-ran")));
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }
