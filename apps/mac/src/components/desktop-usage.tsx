@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { NativeCommand } from "./native-command.js";
 import type { ProductEvent } from "./product-event.js";
 import type { Snapshot } from "../types.js";
 
@@ -121,7 +122,10 @@ class DesktopUsage {
       const events = this.pending;
       this.pending = [];
       this.inFlight = true;
-      void invoke("record_desktop_usage", { ...this.scope, events })
+      void invoke("record_desktop_usage" satisfies NativeCommand, {
+        ...this.scope,
+        events,
+      })
         .catch(() => {})
         .finally(() => {
           this.inFlight = false;

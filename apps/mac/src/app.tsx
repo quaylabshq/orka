@@ -673,12 +673,16 @@ function WorkspaceApp({
         (r) =>
           r.resourceId === resource && r.projectId === project && !r.deleted,
       ) ?? sharedConflict);
+  const readingResource = selected?.oversizedLocalSession
+    ? selected
+    : (sharedConflict ?? selected);
   const view = useResourceView(
     resource,
-    state.user ? (sharedConflict ?? selected) : undefined,
+    state.user ? readingResource : undefined,
     state.conflicts,
     workspaceScope,
     state.deviceId,
+    selected?.oversizedLocalSession ? sharedConflict : undefined,
   );
   useEffect(() => {
     if (comparison && selected?.resourceId === comparison.resourceId) {
@@ -780,12 +784,12 @@ function WorkspaceApp({
       if (id && bindingProjectId(binding) === project)
         files.set(id, binding.paths ?? []);
     }
-    const cache = new Map<string, IndexStatus | null>();
+    const cache = new WeakMap<ProjectResource, IndexStatus | null>();
     return (resource: ProjectResource) => {
       const id = resource.resourceId;
-      if (!cache.has(id))
+      if (!cache.has(resource))
         cache.set(
-          id,
+          resource,
           resource.kind === "skill"
             ? skillStatus({
                 resource,
@@ -804,7 +808,7 @@ function WorkspaceApp({
                 files: files.get(id) ?? [],
               }),
         );
-      return cache.get(id) ?? null;
+      return cache.get(resource) ?? null;
     };
   }, [attention, conflicted, state, project, selectedProject?.governed]);
   const updatesDialog =

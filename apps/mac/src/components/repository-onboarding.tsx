@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { activeSources } from "./project-sources.js";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { Snapshot } from "../types.js";
 import { Button } from "./button.js";
 import { TextField } from "./text-field.js";

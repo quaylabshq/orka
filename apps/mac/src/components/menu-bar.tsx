@@ -1,5 +1,6 @@
 import { ArrowUpRightIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { NativeCommand } from "./native-command.js";
 import { invoke } from "./product-command.js";
 import { motion, useReducedMotion } from "motion/react";
 import type { Snapshot, SyncProgress } from "../types.js";
@@ -106,7 +107,7 @@ export function MenuBar() {
     };
   }, []);
 
-  async function act(command: string, args?: Record<string, unknown>) {
+  async function act(command: NativeCommand, args?: Record<string, unknown>) {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);

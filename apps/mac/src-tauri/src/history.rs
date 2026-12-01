@@ -24,7 +24,7 @@ pub(crate) const SESSION_SIZE_ERROR: &str = "Session exceeds 128 MB; source pres
 pub(crate) const UNATTRIBUTED_SESSION_PREFIX: &str = "history:unattributed:";
 pub(crate) const UNATTRIBUTED_SESSION_ERROR: &str =
     "Session exceeds 128 MB; Orka could not identify its project. Source preserved.";
-const MAX_ATTRIBUTION_PREFIX: u64 = 1024 * 1024;
+pub(crate) const MAX_ATTRIBUTION_PREFIX: u64 = 1024 * 1024;
 const MAX_TOTAL: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -245,7 +245,10 @@ pub(crate) fn session_file(path: &Path) -> Result<fs::File> {
 }
 
 pub(crate) fn reader(path: &Path) -> Result<Box<dyn Read>> {
-    let file = session_file(path)?;
+    decoded_reader(path, session_file(path)?)
+}
+
+pub(crate) fn decoded_reader<'a>(path: &Path, file: impl Read + 'a) -> Result<Box<dyn Read + 'a>> {
     if path.to_string_lossy().ends_with(".jsonl.zst") {
         let mut decoder = zstd::stream::read::Decoder::new(file).map_err(native_read_error)?;
         decoder.window_log_max(27).map_err(|e| e.to_string())?;
@@ -784,7 +787,7 @@ fn parent_prefix(home: &Path, id: &str, end: u64, offset: u64) -> Result<Vec<u8>
     parent_prefix_in(segments(home, id)?, end, offset).map(|(bytes, _, _)| bytes)
 }
 
-fn codex_record_shape(record: &Value) -> bool {
+pub(crate) fn codex_record_shape(record: &Value) -> bool {
     record["type"].is_string()
         && record["payload"].is_object()
         && (record["payload"]["type"] != "thread_settings_applied"

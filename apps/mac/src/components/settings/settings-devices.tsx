@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../product-command.js";
 import type { Snapshot } from "../../types.js";
 import { Button } from "../button.js";
 import { LoadingRegion } from "../loading-region.js";

@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { diffArrays } from "diff";
 import { isEnvPath } from "./env.js";
-import { memoryMetadata, type ReviewRequest } from "./governance.js";
+import {
+  memoryMetadata,
+  type MemoryEvidence,
+  type ReviewRequest,
+} from "./governance.js";
 export * from "./env.js";
 export * from "./governance.js";
 export * from "./sources.js";
@@ -195,7 +199,7 @@ export type Activity = {
   author: string;
   notifyOwner: string;
 };
-export type Event = {
+export type Event = MemoryEvidence & {
   revision: number;
   resource: Resource;
   conflicts: SessionConflict[];
@@ -218,7 +222,7 @@ export type MemoryResolution = {
 export type Receipt = {
   event: Event;
   conflict: boolean;
-  memoryDecision?: {
+  memoryDecision?: MemoryEvidence & {
     requestId: string;
     status: "approved" | "rejected" | "held";
     withholdContext?: boolean;

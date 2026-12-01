@@ -73,6 +73,9 @@ interface Part {
 }
 const produces: Record<ListStatusKey, (kind: ListKind) => Part> = {
   conflict: () => ({ conflicted: true }),
+  "oversized-session": () => ({
+    resource: { oversizedLocalSession: { sizeBytes: 134217729 } },
+  }),
   "upload-failed": () => ({ uploads: [upload("503: Service unavailable")] }),
   "could-not-read": () => ({ errors: [readFailure], files: [readFailureFile] }),
   "upload-refused": () => ({ uploads: [upload("403: Sharing is disabled")] }),
@@ -104,7 +107,7 @@ const keyOf = (kind: ListKind, ...parts: Part[]) =>
 const kinds: ListKind[] = ["session", "plan", "memory"];
 
 describe("listStatuses", () => {
-  it("offers six statuses on Sessions and seven on Plans and Memories, failures first", () => {
+  it("offers seven statuses on each collection, with the size limit only on Sessions", () => {
     const seven = [
       ["Conflict", "red"],
       ["Upload failed", "red"],
@@ -118,9 +121,11 @@ describe("listStatuses", () => {
       listStatuses[kind].map(({ label, tone }) => [label, tone]);
     expect(shown("plan")).toEqual(seven);
     expect(shown("memory")).toEqual(seven);
-    expect(shown("session")).toEqual(
-      seven.filter(([label]) => label !== "Needs review"),
-    );
+    expect(shown("session")).toEqual([
+      seven[0],
+      ["Over 128 MB", "amber"],
+      ...seven.slice(1).filter(([label]) => label !== "Needs review"),
+    ]);
   });
 });
 

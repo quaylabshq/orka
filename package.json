@@ -58,7 +58,7 @@
   },
   "license": "GPL-3.0-only",
   "dependencies": {
-    "@portable/protocol": "file:vendor/portable-protocol-0.7.17-quiet-holds.ca764bc.tgz"
+    "@portable/protocol": "file:vendor/portable-protocol-0.7.18-evidence-score.21b4091.tgz"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {

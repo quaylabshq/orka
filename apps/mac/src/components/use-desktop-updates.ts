@@ -1,6 +1,7 @@
 import { productAction } from "./desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import { listen } from "@tauri-apps/api/event";
 
 export interface DesktopRelease {

@@ -1,5 +1,6 @@
 import React from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import Markdown, { type Components } from "react-markdown";
 import { diffLines } from "diff";
 import type { Inspection } from "../types.js";
