@@ -52,21 +52,32 @@ export function SettingsPluginUpdates() {
       const result = await invoke<PluginUpdateStatus>(
         action === "check" ? "plugin_update_status" : "update_orka_plugins",
       );
-      setReport((previous) => ({
-        ...result,
-        // A retry can report a successfully updated assistant as already current.
-        hosts: result.hosts.map((host) =>
-          host.status === "up_to_date" &&
-          previous?.hosts.some(
-            (old) =>
-              old.host === host.host &&
-              old.status === "updated" &&
-              old.installedVersion === host.installedVersion,
-          )
-            ? { ...host, status: "updated" }
-            : host,
-        ),
-      }));
+      setReport((previous) => {
+        if (action === "check" || !previous) return result;
+        return {
+          ...result,
+          hosts: result.hosts.map<PluginHostUpdate>((host) => {
+            const old = previous.hosts.find(
+              (entry) => entry.host === host.host,
+            );
+            if (
+              host.status === "unavailable" &&
+              (old?.status === "update_available" || old?.status === "error")
+            ) {
+              return { ...host, status: "error" };
+            }
+            // An assistant updated on the first attempt can report as current on retry.
+            if (
+              host.status === "up_to_date" &&
+              old?.status === "updated" &&
+              old.installedVersion === host.installedVersion
+            ) {
+              return { ...host, status: "updated" };
+            }
+            return host;
+          }),
+        };
+      });
     } catch {
       setFailed(action);
     } finally {

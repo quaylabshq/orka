@@ -486,7 +486,7 @@ test("can retry a partial Orka plugin update in a compact window", async ({
       results: [
         pluginReport(
           { host: "codex", status: "updated", installedVersion: "0.3.3" },
-          { host: "claude", status: "error", installedVersion: "0.3.2" },
+          { host: "claude", status: "unavailable", installedVersion: null },
         ),
         pluginReport(
           { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
@@ -503,7 +503,7 @@ test("can retry a partial Orka plugin update in a compact window", async ({
     exact: true,
   });
   await plugins.getByRole("button", { name: "Update Orka Plugin" }).click();
-  await expect(plugins).toContainText("0.3.2 · Couldn’t update");
+  await expect(plugins).toContainText("Couldn’t update");
   await expect(plugins).toContainText("Reopen Codex to use the update.");
   const retry = plugins.getByRole("button", { name: "Retry plugin update" });
   await expect(retry).toBeInViewport();
@@ -530,7 +530,7 @@ test("can retry a partial Orka plugin update in a compact window", async ({
   ).toBeDisabled();
 });
 
-test("rechecks plugin status without changing disabled or missing installs", async ({
+test("rechecks plugin status without changing disabled or unavailable installs", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
@@ -538,7 +538,7 @@ test("rechecks plugin status without changing disabled or missing installs", asy
       checkError: true,
       status: pluginReport(
         { host: "codex", status: "disabled", installedVersion: "0.3.0" },
-        { host: "claude", status: "not_installed", installedVersion: null },
+        { host: "claude", status: "unavailable", installedVersion: null },
       ),
     },
   });
@@ -556,7 +556,7 @@ test("rechecks plugin status without changing disabled or missing installs", asy
   await expect(plugins).toContainText(
     "Enable the plugin in Codex to update it here",
   );
-  await expect(plugins).toContainText("No installation managed by Orka");
+  await expect(plugins).toContainText("Plugin controls unavailable");
   await expect(
     plugins.getByRole("button", { name: "Update Orka Plugin" }),
   ).toBeDisabled();

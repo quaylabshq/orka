@@ -29,7 +29,7 @@ Open **Settings → Connectors** and select **Update Orka Plugin** when an updat
 
 After the update, reopen the assistants shown as updated to load the new skills. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 
-When upgrading from plugin 0.2.0, update the installed plugin as well as Orka desktop. The new package has one stdio `orka` connector. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
+If you still have plugin 0.2.0, replace it through your assistant using the current desktop-only package. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
 
 Closing the main window keeps Orka available through its menu bar. Explicit Quit stops the broker. Open Orka to use the connector after Quit.
 

@@ -80,7 +80,7 @@ impl Assistant {
         serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
     }
 
-    fn inspect(&self, root: &Path, bundled: &Version, local_source: bool) -> HostStatus {
+    fn inspect(&self, root: &Path, bundled: &Version, source: Option<&Version>) -> HostStatus {
         let mut result = HostStatus {
             host: self.tool,
             status: Status::Unavailable,
@@ -127,18 +127,19 @@ impl Assistant {
             return result;
         };
         result.installed_version = Some(version.to_string());
-        let owns_install = if local_source {
-            let Ok(owns_install) = self.uses_marketplace(entry, root) else {
-                return result;
-            };
-            owns_install
-        } else {
-            false
+        let Some(source) = source else {
+            result.status = Status::ManagedElsewhere;
+            return result;
+        };
+        let Ok(owns_install) = self.uses_marketplace(entry, root) else {
+            return result;
         };
         if !owns_install {
             result.status = Status::ManagedElsewhere;
         } else if version.cmp_precedence(bundled).is_ge() {
             result.status = Status::UpToDate;
+        } else if source.cmp_precedence(bundled).is_gt() {
+            result.status = Status::ManagedElsewhere;
         } else if self.tool == Tool::Codex && entry["enabled"].as_bool() != Some(true) {
             // Codex's supported install command always enables the plugin.
             result.status = Status::Disabled;
@@ -180,7 +181,7 @@ impl Assistant {
             Tool::Pi => unreachable!(),
         };
         let _result = self.command(args);
-        let mut status = self.inspect(root, version, true);
+        let mut status = self.inspect(root, version, local_source_version(root).as_ref());
         status.status = if status.status == Status::UpToDate {
             Status::Updated
         } else {
@@ -261,13 +262,14 @@ fn supported_catalog(catalog: &Value) -> bool {
         && entry.get("source").and_then(Value::as_str) == Some("./plugins/orka")
 }
 
-fn local_source_is_supported(root: &Path, bundled: &Version) -> bool {
+fn local_source_version(root: &Path) -> Option<Version> {
+    let plugins = root.join("plugins");
     let source = root.join(PLUGIN_PATH);
-    if [root, root.join("plugins").as_path(), source.as_path()]
+    if [root, &plugins, &source]
         .iter()
         .any(|path| !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir()))
     {
-        return false;
+        return None;
     }
     let mut found_catalog = false;
     for catalog in CATALOGS {
@@ -277,34 +279,29 @@ fn local_source_is_supported(root: &Path, bundled: &Version) -> bool {
             Ok(_) if json_file(&path).as_ref().is_some_and(supported_catalog) => {
                 found_catalog = true;
             }
-            _ => return false,
+            _ => return None,
         }
     }
     if !found_catalog {
-        return false;
+        return None;
     }
-    if [CODEX_MANIFEST, CLAUDE_MANIFEST].iter().any(|manifest| {
-        json_file(&source.join(manifest))
-            .as_ref()
-            .and_then(plugin_version)
-            .is_none_or(|version| version.cmp_precedence(bundled).is_gt())
-    }) {
-        return false;
-    }
-    json_file(&source.join(".mcp.json")).is_some_and(|manifest| {
+    let codex = plugin_version(&json_file(&source.join(CODEX_MANIFEST))?)?;
+    let claude = plugin_version(&json_file(&source.join(CLAUDE_MANIFEST))?)?;
+    let standard_bridge = json_file(&source.join(".mcp.json")).is_some_and(|manifest| {
         manifest
             == serde_json::json!({
                 "mcpServers": {"orka": {"command": BRIDGE, "args": ["--orka-plugin"]}}
             })
-    })
+    });
+    (standard_bridge && codex == claude).then_some(codex)
 }
 
 #[cfg(target_os = "macos")]
 fn swap_directories(left: &Path, right: &Path) -> std::io::Result<()> {
     let left = CString::new(left.as_os_str().as_bytes())?;
     let right = CString::new(right.as_os_str().as_bytes())?;
-    // Both directories are on the same filesystem; a crash leaves one complete
-    // package at the path configured in both assistants.
+    // Swap the directories on the same filesystem to keep a complete package
+    // at the path used by both assistants if Orka stops during the update.
     if unsafe { libc::renamex_np(left.as_ptr(), right.as_ptr(), libc::RENAME_SWAP) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -319,7 +316,7 @@ fn stage_package(
     const ERROR: &str = "Couldn’t prepare the Orka plugin. Check that the local marketplace is writable and try again.";
     let staged = tempfile::tempdir_in(root).map_err(|_| ERROR)?;
     archive.extract(staged.path()).map_err(|_| ERROR)?;
-    if !local_source_is_supported(root, version) {
+    if !local_source_version(root).is_some_and(|source| source.cmp_precedence(version).is_le()) {
         return Err("The local Orka marketplace changed. Reopen Connectors and try again.".into());
     }
     swap_directories(&staged.path().join("orka"), &root.join(PLUGIN_PATH)).map_err(|_| ERROR)?;
@@ -332,8 +329,12 @@ fn check_or_update(
     update: bool,
 ) -> Result<PluginUpdates> {
     let (mut archive, version) = bundle()?;
-    let mut supported = local_source_is_supported(root, &version);
-    let _lock = if update && supported {
+    let mut source = local_source_version(root);
+    let _lock = if update
+        && source
+            .as_ref()
+            .is_some_and(|source| source.cmp_precedence(&version).is_le())
+    {
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -344,14 +345,14 @@ fn check_or_update(
             .map_err(|_| "Couldn’t open the Orka plugin updater. Check that the local marketplace is writable and try again.")?;
         FileExt::try_lock_exclusive(&lock)
             .map_err(|_| "An Orka plugin update is already running. Try again in a moment.")?;
-        supported = local_source_is_supported(root, &version);
+        source = local_source_version(root);
         Some(lock)
     } else {
         None
     };
     let mut hosts = assistants
         .each_ref()
-        .map(|assistant| assistant.inspect(root, &version, supported));
+        .map(|assistant| assistant.inspect(root, &version, source.as_ref()));
     if update
         && hosts
             .iter()
@@ -361,7 +362,7 @@ fn check_or_update(
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
             if host.status == Status::UpdateAvailable {
                 let current =
-                    assistant.inspect(root, &version, local_source_is_supported(root, &version));
+                    assistant.inspect(root, &version, local_source_version(root).as_ref());
                 *host = match current.status {
                     Status::UpdateAvailable => assistant.update(root, &version),
                     Status::UpToDate => HostStatus {

@@ -184,15 +184,29 @@ fn refuses_newer_symlinked_or_overridden_plugin_sources() {
     let root = temp.path().join("marketplace");
     let (_, version) = bundle().unwrap();
     fixture(&root, "42.0.0");
-    assert!(!local_source_is_supported(&root, &version));
+    let codex = temp.path().join("codex");
+    let claude = temp.path().join("claude");
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, true, &version),
+        cli(&claude, &root, Tool::Claude, true, &version),
+    ];
+    fs::copy(codex.join("new"), codex.join("installed")).unwrap();
+    let result = check_or_update(&root, &assistants, true).unwrap();
+    assert_eq!(
+        result.hosts.each_ref().map(|host| host.status),
+        [Status::UpToDate, Status::ManagedElsewhere]
+    );
+    assert!(!codex.join("calls").exists());
+    assert!(!claude.join("calls").exists());
+    assert_eq!(local_source_version(&root), Some(Version::new(42, 0, 0)));
 
     fixture(&root, "0.3.0");
-    assert!(local_source_is_supported(&root, &version));
+    assert_eq!(local_source_version(&root), Some(Version::new(0, 3, 0)));
     let source = root.join(PLUGIN_PATH);
     let external = temp.path().join("elsewhere");
     fs::rename(&source, &external).unwrap();
     symlink(&external, &source).unwrap();
-    assert!(!local_source_is_supported(&root, &version));
+    assert!(local_source_version(&root).is_none());
     fs::remove_file(&source).unwrap();
     fs::rename(&external, source).unwrap();
 
@@ -203,5 +217,5 @@ fn refuses_newer_symlinked_or_overridden_plugin_sources() {
             "plugins": [{"name": "orka", "source": "./plugins/orka", "mcpServers": {}}]
         }),
     );
-    assert!(!local_source_is_supported(&root, &version));
+    assert!(local_source_version(&root).is_none());
 }
