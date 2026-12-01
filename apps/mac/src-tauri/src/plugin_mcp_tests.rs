@@ -52,12 +52,7 @@ fn plugin_tools_publish_titles_and_exact_annotations() {
         let title = tool["title"].as_str().unwrap();
         assert!(!title.is_empty(), "{name}");
         assert_eq!(tool["annotations"]["title"], title, "{name}");
-        for hint in [
-            "readOnlyHint",
-            "destructiveHint",
-            "idempotentHint",
-            "openWorldHint",
-        ] {
+        for hint in HINTS {
             assert!(tool["annotations"][hint].is_boolean(), "{name} {hint}");
         }
         assert!(
