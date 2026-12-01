@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,9 @@ func readJSON(w http.ResponseWriter, r *http.Request) (any, error) {
 	return decode(data)
 }
 func writeError(w http.ResponseWriter, err error) {
+	writeRequestError(w, nil, err)
+}
+func writeRequestError(w http.ResponseWriter, r *http.Request, err error) {
 	status, message, code := 500, "Service unavailable", ""
 	var failure *HTTPError
 	if errors.As(err, &failure) {
@@ -59,7 +63,11 @@ func writeError(w http.ResponseWriter, err error) {
 	}
 	_, _ = w.Write(jsonBytes(body))
 	if status == 500 {
-		log.Print("request_failed")
+		if r != nil {
+			log.Printf("request_failed method=%s path=%s err=%v", r.Method, r.URL.Path, err)
+		} else {
+			log.Printf("request_failed err=%v", err)
+		}
 	}
 }
 func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,21 +77,22 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 	defer func() {
-		if recover() != nil {
-			writeError(w, errors.New("unexpected request failure"))
+		if p := recover(); p != nil {
+			log.Printf("request_panic method=%s path=%s panic=%v\n%s", r.Method, r.URL.Path, p, debug.Stack())
+			writeRequestError(w, r, errors.New("unexpected request failure"))
 		}
 	}()
 	if path, ok := strings.CutPrefix(r.URL.Path, dashboardBridgePrefix); ok && (path == "" || strings.HasPrefix(path, "/")) {
 		bridge := a.Settings.dashboardRequest(r, path)
 		if bridge == nil {
-			writeError(w, &HTTPError{Status: 404, Message: "Not found"})
+			writeRequestError(w, r, &HTTPError{Status: 404, Message: "Not found"})
 			return
 		}
 		r = bridge
 	}
 	result, handled, err := a.handle(w, r)
 	if err != nil {
-		writeError(w, err)
+		writeRequestError(w, r, err)
 		return
 	}
 	if !handled {
