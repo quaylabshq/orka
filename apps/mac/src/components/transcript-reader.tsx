@@ -116,21 +116,25 @@ export function TranscriptReader(props: TranscriptReaderProps) {
         } else {
           setOpened((previous) => {
             const snapshot = result.sessionSnapshot;
-            const sameSnapshot =
-              snapshot?.snapshotHash &&
-              snapshot.snapshotHash ===
-                previous?.sessionSnapshot?.snapshotHash &&
-              (snapshot.conflictId ?? null) ===
-                (previous.sessionSnapshot.conflictId ?? null);
+            const previousSnapshot = previous?.sessionSnapshot;
+            const localRevision = result.localContentRevision;
+            const previousLocalRevision = previous?.localContentRevision;
+            const sameVersion =
+              previous &&
+              ((localRevision && localRevision === previousLocalRevision) ||
+                (snapshot?.snapshotHash &&
+                  snapshot.snapshotHash === previousSnapshot?.snapshotHash &&
+                  (snapshot.conflictId ?? null) ===
+                    (previousSnapshot.conflictId ?? null)));
             return {
               ...result,
               attempt,
-              viewKey: sameSnapshot ? previous.viewKey : attempt,
-              changedOnRetry: sameSnapshot
+              viewKey: sameVersion ? previous.viewKey : attempt,
+              changedOnRetry: sameVersion
                 ? previous.changedOnRetry
                 : Boolean(
-                    previous?.sessionSnapshot?.snapshotHash &&
-                    snapshot?.snapshotHash,
+                    (previousLocalRevision && localRevision) ||
+                    (previousSnapshot?.snapshotHash && snapshot?.snapshotHash),
                   ),
             };
           });

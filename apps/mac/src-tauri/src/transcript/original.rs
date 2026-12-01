@@ -75,6 +75,11 @@ impl OriginalTranscript {
         })
     }
 
+    pub(super) fn revision(&self) -> String {
+        let identity = serde_json::json!([self.native_id, self.stamp]);
+        crate::db::digest(identity.to_string().as_bytes())
+    }
+
     fn validate(&self) -> Result<()> {
         let observed = self
             .input
@@ -484,6 +489,8 @@ mod tests {
         let expected = crate::native::transcript(&originals);
         let expected = expected.as_str();
         let mut reader = open(&path, "codex");
+        let revision = reader.revision();
+        assert_eq!(open(&path, "codex").revision(), revision);
         let first = reader.page(Some(0), 16_384, false, || Ok(())).unwrap();
         assert_eq!(first.text, expected[..first.next_offset as usize]);
         assert!(!first.eof);
@@ -522,6 +529,7 @@ mod tests {
             SNAPSHOT_INVALIDATED
         );
         let mut reopened = open(&path, "codex");
+        assert_ne!(reopened.revision(), revision);
         assert!(reopened
             .page(None, 256, false, || Ok(()))
             .unwrap()
@@ -584,7 +592,7 @@ mod tests {
             writeln!(writer, "{}", json!({"type":"custom","id":format!("unused-{id}"),"parentId":"private","data":padding})).unwrap();
         }
         writer
-            .write_all(&crate::native::encode(&[selected.clone()]))
+            .write_all(&crate::native::encode(std::slice::from_ref(&selected)))
             .unwrap();
         writer.flush().unwrap();
         assert!(writer.get_ref().metadata().unwrap().len() > history::MAX_FILE);

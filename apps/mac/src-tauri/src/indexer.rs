@@ -1584,7 +1584,8 @@ fn collect_oversized_session(
     stamp: &scan_cache::FileStamp,
     seen: &mut BTreeSet<String>,
 ) -> Result<bool> {
-    let Ok((_, records)) = crate::local_resources::oversized_transcript_prefix(path, stamp) else {
+    let Ok((_, records)) = crate::local_resources::oversized_transcript_prefix(path, stamp, tool)
+    else {
         return Ok(false);
     };
     let Ok((id, cwd, native_title)) = native::session_info(tool, &records) else {
@@ -1612,10 +1613,12 @@ fn collect_oversized_session(
         ),
         None => format!("{tool}/{id}"),
     };
-    let title = (tool == "codex")
-        .then(|| native::codex_thread_title(&id))
-        .flatten()
-        .unwrap_or(native_title);
+    let title = match tool {
+        "codex" => native::codex_thread_title(&id).unwrap_or(native_title),
+        // Later records can select a different branch from this prefix.
+        "pi" => format!("Pi session {}", id.get(..8).unwrap_or(&id)),
+        _ => native_title,
+    };
     collect_with_session(
         db,
         project,

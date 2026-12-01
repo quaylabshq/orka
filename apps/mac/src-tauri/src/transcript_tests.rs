@@ -842,6 +842,7 @@ fn explicitly_selected_oversized_original_keeps_conflict_versions_pinned() {
             tauri::async_runtime::block_on(open_transcript(id.into(), preview, original)).unwrap();
         let opened = serde_json::to_value(opened).unwrap();
         assert_eq!(opened["sessionSnapshot"].is_object(), snapshot);
+        assert_eq!(opened["localContentRevision"].is_string(), !snapshot);
         let reader = opened["readerId"].as_str().unwrap();
         assert!(page(reader, Some(0), 32, false)["text"]
             .as_str()

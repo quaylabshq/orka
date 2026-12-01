@@ -42,10 +42,10 @@ export function detailFacts(resource: Resource, author: string): DetailFact[] {
     ...(isShared(resource)
       ? [
           {
-            label: resource.oversizedLocalSession
-              ? "Shared version"
-              : "Version",
-            value: resource.revision,
+            label: "Version",
+            value: resource.oversizedLocalSession
+              ? `${resource.revision} (shared)`
+              : resource.revision,
           },
         ]
       : []),

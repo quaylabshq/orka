@@ -55,6 +55,8 @@ static PREPARE: Semaphore = Semaphore::const_new(1);
 pub struct TranscriptOpen {
     reader_id: String,
     session_snapshot: Option<SessionSnapshotSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_content_revision: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     removed: bool,
 }
@@ -204,6 +206,7 @@ fn open_in_scope(
         return Ok(TranscriptOpen {
             reader_id: String::new(),
             session_snapshot: None,
+            local_content_revision: None,
             removed: true,
         });
     }
@@ -215,6 +218,11 @@ fn open_in_scope(
     };
     let snapshot_hash = session_snapshot_hash(&resource);
     let oversized = resource["oversizedLocalSession"].is_object();
+    let local_content_revision = data
+        .as_ref()
+        .ok()
+        .and_then(|data| data.original.as_ref())
+        .map(OriginalTranscript::revision);
     let reader = Arc::new(Reader {
         scope,
         id,
@@ -256,6 +264,7 @@ fn open_in_scope(
         reader_id,
         session_snapshot: (!oversized)
             .then(|| SessionSnapshotSelection::hashed(conflict_id, snapshot_hash)),
+        local_content_revision,
         removed: false,
     })
 }

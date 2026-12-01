@@ -682,6 +682,7 @@ function WorkspaceApp({
     state.conflicts,
     workspaceScope,
     state.deviceId,
+    selected?.oversizedLocalSession ? sharedConflict : undefined,
   );
   useEffect(() => {
     if (comparison && selected?.resourceId === comparison.resourceId) {

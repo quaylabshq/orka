@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{Read, Seek},
+    io::{BufRead, BufReader, Read, Seek},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -582,11 +582,55 @@ pub(crate) struct OversizedTranscriptSource {
     pub(crate) native_id: String,
 }
 
+/// Claude can put its first attributable message after a large tool record.
+/// Search a fixed decoded prefix while retaining at most one record at a time.
+fn late_claude_metadata(file: &mut File) -> Result<Option<Value>> {
+    const SCAN_LIMIT: u64 = 32 * 1024 * 1024;
+    // Match the original transcript reader's per-record visibility limit.
+    const RECORD_LIMIT: u64 = 16 * 1024 * 1024;
+    file.rewind().map_err(history::native_read_error)?;
+    let mut input = BufReader::new(file.take(SCAN_LIMIT));
+    let mut line = Vec::new();
+    let mut fallback = None;
+    loop {
+        line.clear();
+        let bytes = (&mut input)
+            .take(RECORD_LIMIT)
+            .read_until(b'\n', &mut line)
+            .map_err(history::native_read_error)?;
+        if !line.ends_with(b"\n") {
+            if bytes as u64 == RECORD_LIMIT {
+                input
+                    .skip_until(b'\n')
+                    .map_err(history::native_read_error)?;
+                continue;
+            }
+            return Ok(fallback);
+        }
+        if line == b"\n" {
+            continue;
+        }
+        let record: Value = serde_json::from_slice(&line)
+            .map_err(|_| "Unknown or corrupt native transcript; source preserved")?;
+        if crate::session_translation::metadata("claude", std::slice::from_ref(&record)).is_ok() {
+            if matches!(record["type"].as_str(), Some("user" | "assistant")) {
+                return Ok(Some(record));
+            }
+            if fallback.is_none() {
+                fallback = Some(
+                    json!({"type":record["type"],"cwd":record["cwd"],"sessionId":record["sessionId"]}),
+                );
+            }
+        }
+    }
+}
+
 /// Read only complete records in the discovery budget, using the descriptor
 /// the reader will keep open. Refuse a file changed while checking its header.
 pub(crate) fn oversized_transcript_prefix(
     path: &Path,
     stamp: &crate::scan_cache::FileStamp,
+    tool: &str,
 ) -> Result<(File, Vec<Value>)> {
     use crate::scan_cache::FileStamp;
     let mut file = history::session_file(path)?;
@@ -599,18 +643,26 @@ pub(crate) fn oversized_transcript_prefix(
     if descriptor_stamp(&file).as_ref() != Some(stamp) {
         return Err(changed.into());
     }
-    let mut prefix = Vec::new();
-    history::decoded_reader(path, &mut file)?
-        .take(history::MAX_ATTRIBUTION_PREFIX)
-        .read_to_end(&mut prefix)
-        .map_err(history::native_read_error)?;
+    let mut records = {
+        let mut prefix = Vec::new();
+        history::decoded_reader(path, &mut file)?
+            .take(history::MAX_ATTRIBUTION_PREFIX)
+            .read_to_end(&mut prefix)
+            .map_err(history::native_read_error)?;
+        native::complete_records(&prefix)?
+    };
+    if tool == "claude" && crate::session_translation::metadata(tool, &records).is_err() {
+        if let Some(metadata) = late_claude_metadata(&mut file)? {
+            records.push(metadata);
+        }
+    }
     if descriptor_stamp(&file).as_ref() != Some(stamp)
         || FileStamp::of(path).as_ref() != Some(stamp)
     {
         return Err(changed.into());
     }
     file.rewind().map_err(history::native_read_error)?;
-    Ok((file, native::complete_records(&prefix)?))
+    Ok((file, records))
 }
 
 pub(crate) fn open_oversized_transcript(
@@ -659,7 +711,7 @@ pub(crate) fn open_oversized_transcript(
     {
         return Err("The original transcript changed. Refresh Sessions and reopen it.".into());
     }
-    let (file, records) = oversized_transcript_prefix(&path, &stamp)?;
+    let (file, records) = oversized_transcript_prefix(&path, &stamp, tool)?;
     if history::session_identity(tool, &records)? != id
         || tool == "codex" && !history::eligible_codex_session(db, id, &records)?
     {
@@ -751,8 +803,8 @@ pub(crate) fn has_oversized_native_session(db: &Connection, resource: &Value) ->
     } else if stamp.length <= history::MAX_FILE {
         return Ok(false);
     }
-    let (_, records) = oversized_transcript_prefix(path, &stamp)?;
     let tool = location.tool;
+    let (_, records) = oversized_transcript_prefix(path, &stamp, tool)?;
     let native_id = location.id;
     if history::session_identity(tool, &records)? != native_id
         || tool == "codex" && !history::eligible_codex_session(db, native_id, &records)?

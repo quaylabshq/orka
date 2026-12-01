@@ -542,6 +542,15 @@ async function detailFixture(page: Page, options: Options = {}) {
               eof: nextOffset === text.length,
             };
           }
+          if (
+            name === "read_transcript" &&
+            options.oversizedSessions &&
+            args?.readerId === "fixture-transcript-current"
+          ) {
+            const text =
+              "## User\n\nLast published version of this conversation.\n";
+            return { offset: 0, text, nextOffset: text.length, eof: true };
+          }
           if (name === "read_transcript") {
             const text = "# Preview\nSome content";
             return { offset: 0, text, nextOffset: text.length, eof: true };
@@ -1899,27 +1908,53 @@ for (const [width, height] of [
   });
 }
 
-test("an oversized local transcript leaves incoming conflict previews pinned", async ({
+test("an oversized session can switch between the original, shared, and incoming transcripts", async ({
   page,
 }) => {
   await detailFixture(page, { oversizedSessions: true });
   await openSession(page, "Long maintenance session");
   const view = page.getByRole("region", { name: "Session details" });
   const reader = view.getByRole("region", { name: "Transcript text" });
+  const local = view.getByRole("button", {
+    name: "View local transcript",
+    exact: true,
+  });
+  const shared = view.getByRole("button", {
+    name: "View shared version",
+    exact: true,
+  });
+  const incoming = view.getByRole("button", {
+    name: "View incoming version",
+    exact: true,
+  });
   await expect(reader).toContainText(
     "First turn from the original file on this Mac.",
   );
-  await view
-    .getByRole("button", { name: "View incoming version", exact: true })
-    .click();
-  await expect(
-    view.getByText("Incoming conversation", { exact: true }),
-  ).toBeVisible();
-  await view.getByRole("button", { name: "Transcript", exact: true }).click();
+  await expect(local).toHaveAttribute("aria-pressed", "true");
+  await expect(shared).toHaveAttribute("aria-pressed", "false");
+  await expect(incoming).toHaveAttribute("aria-pressed", "false");
+  await shared.click();
+  await expect(reader).toContainText(
+    "Last published version of this conversation.",
+  );
+  await expect(local).toHaveAttribute("aria-pressed", "false");
+  await expect(shared).toHaveAttribute("aria-pressed", "true");
+  await expect(incoming).toHaveAttribute("aria-pressed", "false");
+  await incoming.click();
   await expect(reader).toContainText("Some content");
+  await expect(local).toHaveAttribute("aria-pressed", "false");
+  await expect(shared).toHaveAttribute("aria-pressed", "false");
+  await expect(incoming).toHaveAttribute("aria-pressed", "true");
+  await local.click();
+  await expect(reader).toContainText(
+    "First turn from the original file on this Mac.",
+  );
+  await expect(local).toHaveAttribute("aria-pressed", "true");
   expect(await calls(page, "open_transcript")).toEqual([
     { id: "session-c", conflictId: null, localOriginal: true },
+    { id: "session-c", conflictId: null },
     { id: "session-c", conflictId: "conflict-1" },
+    { id: "session-c", conflictId: null, localOriginal: true },
   ]);
 });
 

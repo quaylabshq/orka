@@ -68,7 +68,7 @@ export function SessionDetail({
   const menuActions = resourceViewMenuActions(view, true);
   const { sessionSelection, transcriptOnly } = view;
   const oversized = Boolean(resource.oversizedLocalSession);
-  const status = sharingStatus(resource);
+  const status = oversized && !transcriptOnly ? null : sharingStatus(resource);
   const linkLabel = oversized
     ? "Copy shared snapshot link"
     : "Copy session link";
@@ -87,9 +87,11 @@ export function SessionDetail({
       : null;
   const version = view.sessionVersion ?? resource;
   const notes = [
-    oversized &&
+    transcriptOnly &&
       "Sync, sharing, and new handoffs are unavailable for this transcript.",
-    oversized && shared && "Teammates can still open the last shared snapshot.",
+    transcriptOnly &&
+      shared &&
+      "Teammates can still open the last shared snapshot.",
     !oversized &&
       resource.local &&
       "This session is on this Mac and hasn’t been shared.",
@@ -272,8 +274,19 @@ export function SessionDetail({
             }
             canPublish={!resource.access || resource.access.mode === "publish"}
             busy={busy}
+            localTranscript={
+              oversized && !resource.deleted
+                ? {
+                    selected: transcriptOnly,
+                    onSelect: () => view.setPreview(""),
+                  }
+                : undefined
+            }
             preview={view.preview}
-            onPreview={view.setPreview}
+            onPreview={(conflictId) => {
+              if (oversized && !conflictId) view.viewSharedSession();
+              else view.setPreview(conflictId);
+            }}
             onResolve={(action, conflictId, selected) =>
               void actions.sessionAction(
                 action,

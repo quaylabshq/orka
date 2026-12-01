@@ -209,6 +209,7 @@ export type SessionSnapshotSelection =
 export interface SessionTranscriptOpen {
   readerId: string;
   sessionSnapshot: SessionSnapshotDownload | null;
+  localContentRevision?: string;
   removed?: boolean;
 }
 

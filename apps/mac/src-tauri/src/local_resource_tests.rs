@@ -902,6 +902,76 @@ fn local_library_discovers_oversized_claude_without_creating_a_snapshot() {
 }
 
 #[test]
+fn local_library_streams_oversized_claude_with_metadata_beyond_the_fast_prefix() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let size = history::MAX_FILE + 1;
+    let large = "a".repeat(history::MAX_ATTRIBUTION_PREFIX as usize + 1);
+    let headings = [
+        "Claude with a large first message",
+        "Claude after tool output",
+    ];
+    for (preceded, heading) in headings.into_iter().enumerate() {
+        let native_id = uuid::Uuid::new_v4().to_string();
+        let path = directory.join(format!("{native_id}.jsonl"));
+        let mut message = json!({
+            "type":"user", "cwd":f.root, "sessionId":native_id,
+            "message":{"role":"user", "content":format!("{heading}\n{}", "more ".repeat(32))}
+        });
+        let records = if preceded == 0 {
+            message["padding"] = json!(large);
+            vec![message]
+        } else {
+            vec![
+                json!({"type":"progress","data":"Starting"}),
+                json!({"type":"progress","data":large}),
+                message,
+            ]
+        };
+        fs::write(&path, native::encode(&records)).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+
+    let catalog = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(catalog["errors"], json!([]));
+    let rows = catalog["resources"].as_array().unwrap();
+    for heading in headings {
+        let resource = rows.iter().find(|row| row["title"] == heading).unwrap();
+        assert_eq!(resource["oversizedLocalSession"], json!({"sizeBytes":size}));
+        assert_eq!(resource["files"], json!([]));
+        let id = resource["resourceId"].as_str().unwrap();
+        let opened = tauri::async_runtime::block_on(crate::transcript::open_transcript(
+            id.into(),
+            None,
+            Some(true),
+        ))
+        .unwrap();
+        let opened = serde_json::to_value(opened).unwrap();
+        assert!(opened["sessionSnapshot"].is_null());
+        let reader = opened["readerId"].as_str().unwrap();
+        let page = tauri::async_runtime::block_on(crate::transcript::read_transcript(
+            reader.into(),
+            Some(0),
+            96,
+            None,
+        ))
+        .unwrap();
+        let page = serde_json::to_value(page).unwrap();
+        assert!(page["text"].as_str().unwrap().contains(heading), "{page}");
+        crate::transcript::close_transcript(reader.into()).unwrap();
+    }
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
+}
+
+#[test]
 fn local_library_keeps_oversized_codex_identity_and_last_published_version() {
     let mut f = Fixture::new();
     prepare(&mut f);
@@ -1002,11 +1072,15 @@ fn local_library_lists_oversized_pi_and_compressed_codex() {
     let pi_dir = crate::pi_sessions::directory().unwrap();
     fs::create_dir_all(&pi_dir).unwrap();
     let pi = pi_dir.join(format!("{pi_id}.jsonl"));
-    fs::write(
-        &pi,
-        native::encode(&[json!({"type":"session","version":3,"id":pi_id,"cwd":f.root})]),
-    )
-    .unwrap();
+    let pi_records = [
+        json!({"type":"session","version":3,"id":pi_id,"cwd":f.root}),
+        json!({"type":"message","id":"start","parentId":null,"message":{"role":"user","content":"Prompt from the prefix branch"}}),
+    ];
+    assert_eq!(
+        native::session_info("pi", &pi_records).unwrap().2,
+        "Prompt from the prefix branch"
+    );
+    fs::write(&pi, native::encode(&pi_records)).unwrap();
     fs::OpenOptions::new()
         .write(true)
         .open(&pi)
@@ -1034,6 +1108,7 @@ fn local_library_lists_oversized_pi_and_compressed_codex() {
         Some("oversized_transcript_compressed")
     );
     let pi = resources.iter().find(|row| row["source"] == "pi").unwrap();
+    assert_eq!(pi["title"], format!("Pi session {}", &pi_id[..8]));
     assert_eq!(
         pi["oversizedLocalSession"],
         json!({"sizeBytes":history::MAX_FILE + 1})
