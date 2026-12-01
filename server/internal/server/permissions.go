@@ -111,7 +111,11 @@ func (s *Store) projectAccess(q *Queries, project, user string) Object {
 	if cache != nil && cache.policy != nil && q.err == nil {
 		return cache.policy
 	}
-	row := q.One("select p.governed,p.policy,p.policy_revision,p.role_policies,m.role,p.archived_at,p.deleted_at from orka.projects p join orka.members m on m.project_id=p.id where p.id=$1 and m.user_id=$2", project, user)
+	lock := ""
+	if cache != nil {
+		lock = " for share of p"
+	}
+	row := q.One("select p.governed,p.policy,p.policy_revision,p.role_policies,p.revision,m.role,p.archived_at,p.deleted_at from orka.projects p join orka.members m on m.project_id=p.id where p.id=$1 and m.user_id=$2"+lock, project, user)
 	if d := denialOf(row); d != "" {
 		d.refuse(q)
 		return Object{}
@@ -120,7 +124,7 @@ func (s *Store) projectAccess(q *Queries, project, user string) Object {
 	if policy == nil {
 		policy = defaultProjectRules()
 	}
-	access := Object{"governed": flag(row["governed"]), "policyRevision": number(row["policy_revision"]), "policy": policy, "owner": text(row["role"]) == "owner", "role": row["role"], "rolePolicies": row["role_policies"]}
+	access := Object{"governed": flag(row["governed"]), "policyRevision": number(row["policy_revision"]), "policy": policy, "revision": number(row["revision"]), "owner": text(row["role"]) == "owner", "role": row["role"], "rolePolicies": row["role_policies"]}
 	if cache != nil {
 		cache.policy = access
 	}

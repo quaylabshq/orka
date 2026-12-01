@@ -553,7 +553,6 @@ func (s *Store) reviewAction(q *Queries, user, project string, p Object, action 
 
 func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision int64, supported bool) Object {
 	s.scoreLegacyMemoryHolds(q, user, project)
-	q.Exec("select id from orka.projects where id=$1 for share", project)
 	q.pullPermissions = &pullPermissions{
 		user: user, project: project, resources: make(map[string]Object),
 		resourceRules: make(map[string]Object), memberRules: make(map[string]Object),
@@ -564,7 +563,7 @@ func (s *Store) pull(q *Queries, user, project string, cursor, policyRevision in
 	if !q.Require(!flag(p["governed"]) || supported, 409, "Update Orka to use this project's resource permissions") {
 		return nil
 	}
-	maximum := number(q.One("select revision from orka.projects where id=$1", project)["revision"])
+	maximum := number(p["revision"])
 	if !q.Require(cursor <= maximum, 400, "Cursor is ahead of project") {
 		return nil
 	}
