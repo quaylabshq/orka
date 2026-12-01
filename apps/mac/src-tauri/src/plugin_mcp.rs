@@ -10,8 +10,9 @@ static CAPABILITIES: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
 
 pub fn tools() -> Value {
+    let status = tool_annotations("get_connection_status");
     let mut result = vec![
-        json!({"name":"get_connection_status","description":"Check the nonsecret local Orka account and plugin link state, with reconnect instructions. This reads no project content and requires no approval.","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}),
+        json!({"name":"get_connection_status","title":status["title"],"annotations":status,"description":"Check the nonsecret local Orka account and plugin link state, with reconnect instructions. This reads no project content and requires no approval.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
     ];
     for (name, description, extra, required) in [
         ("list_local_resources", "Find local memories, skills, plans, or sessions, including categories with automatic sharing off. Returns metadata only; do not infer the current session from recency.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"sourceId":{"type":"string","format":"uuid"},"nativeId":{"type":"string"},"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0}}), vec!["kind"]),
@@ -28,7 +29,8 @@ pub fn tools() -> Value {
         properties.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         let mut required_fields = vec!["projectId"];
         required_fields.extend(required);
-        result.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false},"annotations":{"readOnlyHint":matches!(name,"list_local_resources"|"preview_share"|"list_local_skills"|"get_sync_status"),"destructiveHint":false,"idempotentHint":name!="open_session","openWorldHint":matches!(name,"share_selected"|"install_skill"|"open_session"|"retry_sync"|"repair_sync")}}));
+        let annotations = tool_annotations(name);
+        result.push(json!({"name":name,"title":annotations["title"],"annotations":annotations,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false}}));
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .expect("Bundled connector catalog");
@@ -44,12 +46,48 @@ pub fn tools() -> Value {
         if tool["name"] == "prepare_claude_handoff" {
             decision_context::describe(&mut tool);
         }
-        let read = tool["scope"] == "orka.read";
-        tool["annotations"] = json!({"readOnlyHint":read,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true});
+        let annotations = tool_annotations(tool["name"].as_str().expect("Bundled tool name"));
+        tool["title"] = annotations["title"].clone();
+        tool["annotations"] = annotations;
         tool.as_object_mut().unwrap().remove("scope");
         result.push(tool);
     }
     json!(result)
+}
+
+pub(crate) fn tool_annotations(name: &str) -> Value {
+    let (title, read_only, destructive, idempotent, open_world) = match name {
+        "get_connection_status" => ("Check connection status", true, false, true, false),
+        "list_local_resources" => ("List local resources", true, false, true, false),
+        "preview_share" => ("Preview a share", true, false, true, false),
+        "share_selected" => ("Share selected snapshot", false, true, true, false),
+        "list_local_skills" => ("List local skills", true, false, true, false),
+        "install_skill" => ("Install skill", false, false, true, true),
+        "open_session" => ("Open session", false, false, false, true),
+        "get_sync_status" => ("Get sync status", true, false, true, false),
+        "retry_sync" => ("Retry sync", false, false, true, false),
+        "repair_sync" => ("Repair sync", false, false, true, false),
+        "get_profile" => ("Get profile", true, false, true, false),
+        "list_projects" => ("List projects", true, false, true, false),
+        "get_project_context" => ("Get project context", true, false, true, false),
+        "list_team_members" => ("List team members", true, false, true, false),
+        "list_sessions" => ("List sessions", true, false, true, false),
+        "fetch_resource" => ("Fetch resource", true, false, true, false),
+        "prepare_claude_handoff" => ("Prepare Claude handoff", true, false, true, false),
+        "search_resources" => ("Search resources", true, false, true, false),
+        "get_resource_history" => ("Get resource history", true, false, true, false),
+        "compare_revisions" => ("Compare revisions", true, false, true, false),
+        "list_skills" => ("List shared skills", true, false, true, false),
+        "create_memory" => ("Create memory", false, false, true, false),
+        "update_plan" => ("Update plan", false, true, true, false),
+        "get_permissions" => ("Get permissions", true, false, true, false),
+        "update_permissions" => ("Update permissions", false, true, true, false),
+        "list_requests" => ("List requests", true, false, true, false),
+        "review_request" => ("Review request", false, true, true, false),
+        "resolve_conflict" => ("Resolve conflict", false, true, true, false),
+        _ => panic!("missing MCP annotations for {name}"),
+    };
+    json!({"title":title,"readOnlyHint":read_only,"destructiveHint":destructive,"idempotentHint":idempotent,"openWorldHint":open_world})
 }
 
 fn validate(schema: &Value, input: &Value) -> Result<()> {
