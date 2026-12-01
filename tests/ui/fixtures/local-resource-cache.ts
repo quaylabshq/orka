@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import ReactDOM from "react-dom/client";
-import { useLocalResources } from "../../../apps/mac/src/components/use-local-resources.js";
+import { useLocalResources } from "../../../apps/mac/src/components/library/use-local-resources.js";
 import type { ProjectPage } from "../../../apps/mac/src/types.js";
 
 export interface CatalogCall {

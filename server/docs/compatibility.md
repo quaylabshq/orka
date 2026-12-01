@@ -222,6 +222,17 @@ implementation. Selected publication requires no new protocol or migration; the
 shared operation receipts continue to use migration `004_mcp_operations.sql`.
 
 
+## Exact skill updates
+
+Skill updates use the accepted resource's current `baseRevision`. Authorized
+uploads publish the exact submitted package after existing manifest and blob
+checks. The service also checks Markdown links and images in `SKILL.md` when
+a previously packaged file is removed. Remove or update references to that
+file in the same upload. A stale skill upload returns the exact-revision
+409, leaving the accepted package and history available. The desktop can
+retain the local edit or queue a verified candidate against the latest base.
+A previous skill revision can be republished against the current base.
+
 ## Reviewed resource deletion
 
 `resourceDeletion: 1` in `/v2/projects/capabilities` advertises exact-revision

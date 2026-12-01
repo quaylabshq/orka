@@ -9,28 +9,28 @@ import {
   UserPlusIcon,
   UserRoundIcon,
 } from "lucide-react";
-import { RepositoryRequests } from "../repository-connections.js";
-import { invoke } from "../product-command.js";
+import { RepositoryRequests } from "../projects/repository-connections.js";
+import { invoke } from "../platform/product-command.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Project, ProjectMember, Snapshot } from "../../types.js";
 import {
   governanceCall,
   type GovernanceCatalog,
-} from "../project-permissions.js";
-import { Button } from "../button.js";
-import { PermissionSelect } from "../permission-select.js";
-import { ProjectInviteDialog } from "../project-invite-dialog.js";
+} from "../access/project-permissions.js";
+import { Button } from "../ui/button.js";
+import { PermissionSelect } from "../access/permission-select.js";
+import { ProjectInviteDialog } from "../projects/project-invite-dialog.js";
 import {
   ItemContextMenu,
   ItemMenuButton,
   type ItemMenuAction,
-} from "../item-menu.js";
-import { Modal } from "../modal.js";
-import { LoadingRegion } from "../loading-region.js";
-import { ActivityIndicator } from "../activity-indicator.js";
+} from "../ui/item-menu.js";
+import { Modal } from "../ui/modal.js";
+import { LoadingRegion } from "../ui/loading-region.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { SettingsHeading } from "./settings-shared.js";
-import { useWorkspaceScope } from "../workspace-cache.js";
+import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
 const samples: ProjectMember[] = [

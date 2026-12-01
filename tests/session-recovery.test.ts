@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Resource, SessionConflict } from "@portable/protocol";
 import type { Snapshot } from "../apps/mac/src/types.js";
-import { projectAttention } from "../apps/mac/src/components/sync-attention.js";
-import { recoveryEpisodes } from "../apps/mac/src/components/session-recovery.js";
+import { projectAttention } from "../apps/mac/src/components/sync/sync-attention.js";
+import { recoveryEpisodes } from "../apps/mac/src/components/sync/session-recovery.js";
 
 function fixture(minutes = [0, 5, 9]) {
   const resources: Resource[] = minutes.map((_, i) => ({

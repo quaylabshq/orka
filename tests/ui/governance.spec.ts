@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import type { FileManifestEntry } from "../../apps/mac/src/components/diff-model.js";
+import type { FileManifestEntry } from "../../apps/mac/src/components/reader/diff-model.js";
 import {
   defaultProjectRules,
   defaultRolePolicies,
@@ -768,7 +768,7 @@ test("local review keeps a readable diff when modern renderer features are unava
 }) => {
   const adapterRequests: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("/src/components/pierre-diff.tsx"))
+    if (request.url().includes("/src/components/reader/pierre-diff.tsx"))
       adapterRequests.push(request.url());
   });
   await page.addInitScript(() => {

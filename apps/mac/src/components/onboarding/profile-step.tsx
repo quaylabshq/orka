@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button } from "../button.js";
-import { TextField } from "../text-field.js";
-import { PermissionSelect } from "../permission-select.js";
+import { Button } from "../ui/button.js";
+import { TextField } from "../ui/text-field.js";
+import { PermissionSelect } from "../access/permission-select.js";
 import {
   OnboardingAuthLayout,
   OnboardingError,
   onboardingAsset,
-} from "../onboarding-auth-layout.js";
+} from "../account/onboarding-auth-layout.js";
 import type { AccountProfile } from "./model.js";
 const jobRoles = [
   { value: "engineering", label: "Developer" },

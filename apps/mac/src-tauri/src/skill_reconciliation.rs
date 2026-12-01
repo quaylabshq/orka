@@ -73,7 +73,8 @@ fn retire_candidates(
 
 // Background capture can predate the shared revision that creates the hold.
 // Its exact local files are already in the private snapshot. Keep independently
-// submitted proposals and other local versions in their original state.
+// submitted proposals and other local versions in their original state. A
+// stale upload is archived only when the retained snapshot has its exact files.
 fn archive_retained_captures(
     db: &Connection,
     project: &str,
@@ -86,7 +87,9 @@ fn archive_retained_captures(
          WHERE project=?2 AND json_extract(value,'$.resource.resourceId')=?3
            AND json_extract(value,'$.status')='local' AND json_type(value,'$.paths')='array'
            AND json_extract(value,'$.submission') IS NULL AND json_extract(value,'$.requestId') IS NULL
-           AND json_extract(value,'$.lastRejectedSubmission') IS NULL
+           AND (json_extract(value,'$.lastRejectedSubmission') IS NULL OR
+                (json_extract(value,'$.lastRejectedSubmission.resource.resourceId')=?3
+                 AND json_extract(value,'$.lastRejectedSubmission.resource.files')=json_extract(value,'$.resource.files')))
            AND json_extract(value,'$.resource.files') IN (SELECT value FROM json_each(?4))",
         params![db::now(), project, resource, json!(manifests).to_string()],
     ).map(|_| ()).map_err(|e| e.to_string())
@@ -632,18 +635,22 @@ pub(crate) fn queue_verified(db: &Connection, project: &Value) -> Result<()> {
 /// request in the draft and let the next pull evaluate the new shared head.
 pub(crate) fn release_stale(db: &Connection, queued: &Value, error: &str) -> Result<bool> {
     if error != crate::sync::EXACT_REVISION_CONFLICT
-        || !crate::context_sharing::automatic_skill_request(db, queued)?
+        || queued["path"] != crate::global_skills::IMPORT_PATH
+        || queued["value"]["resource"]["kind"] != "skill"
+        || (queued["value"]["reviewRequired"] == true
+            && !crate::context_sharing::automatic_skill_request(db, queued)?)
     {
         return Ok(false);
     }
     let project = queued["project"].as_str().ok_or("Missing project")?;
     let id = queued["id"].as_str().ok_or("Missing request")?;
-    let draft = queued["value"]["skillImport"]
-        .as_str()
-        .ok_or("Missing draft")?;
+    let Some(draft) = queued["value"]["skillImport"].as_str() else {
+        return Ok(false);
+    };
     let resource = queued["value"]["resource"]["resourceId"]
         .as_str()
         .ok_or("Missing skill")?;
+    let submission = crate::context_sharing::wire_change(queued)?;
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(|error| error.to_string())?;
     let updated = tx
@@ -653,13 +660,13 @@ pub(crate) fn release_stale(db: &Connection, queued: &Value, error: &str) -> Res
              '$.automaticMergeCandidate',json('false'),'$.automaticSharing',json('false'),
              '$.conflictReview',json('true')), '$.requestId','$.submission','$.automaticMergeRequestId')
          WHERE id=?1 AND project=?2 AND json_extract(value,'$.requestId')=?3
-           AND json_extract(value,'$.submission.resource')=json(?4)
+           AND json_extract(value,'$.submission')=json(?4)
            AND EXISTS(SELECT 1 FROM outbox WHERE id=?3 AND project=?2 AND value=?5)",
             params![
                 draft,
                 project,
                 id,
-                queued["value"]["resource"].to_string(),
+                submission.to_string(),
                 queued["value"].to_string()
             ],
         )

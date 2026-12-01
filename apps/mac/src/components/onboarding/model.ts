@@ -1,6 +1,6 @@
 import type { ProjectSharing } from "../../types.js";
-import { defaultSharing } from "../project-sharing.js";
-export { defaultSharing } from "../project-sharing.js";
+import { defaultSharing } from "../projects/project-sharing.js";
+export { defaultSharing } from "../projects/project-sharing.js";
 export type OnboardingStep =
   | "location"
   | "profile"

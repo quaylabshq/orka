@@ -217,6 +217,13 @@ pub fn open_at(root: &Path) -> Result<Connection> {
         "CREATE TRIGGER IF NOT EXISTS clear_reviewed_memory_push AFTER DELETE ON outbox BEGIN
            DELETE FROM meta WHERE key='reviewed-memory-push:'||OLD.id;
          END;
+         CREATE TRIGGER IF NOT EXISTS clear_memory_edit_time AFTER DELETE ON outbox BEGIN
+           DELETE FROM meta WHERE key='memory-edit-time:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clear_replaced_memory_edit_time AFTER UPDATE OF id ON outbox
+         WHEN OLD.id<>NEW.id BEGIN
+           DELETE FROM meta WHERE key='memory-edit-time:'||OLD.id;
+         END;
          CREATE TRIGGER IF NOT EXISTS prune_hook_activity AFTER UPDATE OF value ON projects BEGIN
             DELETE FROM meta WHERE key IN (
                 SELECT tool.prefix || source.id FROM
@@ -261,7 +268,7 @@ pub(crate) fn matches_cloud_account(account: &str, origin: &str) -> Result<bool>
 }
 
 pub fn get(db: &Connection, key: &str) -> Result<Value> {
-    if key == "config" || key == "background" {
+    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
         return global_setting(key);
     }
     let raw = db.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
@@ -274,7 +281,7 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
     }
 }
 pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
-    if key == "config" || key == "background" {
+    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];

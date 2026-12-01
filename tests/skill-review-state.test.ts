@@ -4,7 +4,7 @@ import type { LocalDraft, ProjectResource } from "../apps/mac/src/types.js";
 import {
   skillDraft,
   skillReviewState,
-} from "../apps/mac/src/components/skill-review-state.js";
+} from "../apps/mac/src/components/skills/skill-review-state.js";
 
 const resource = {
   resourceId: "skill",

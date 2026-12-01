@@ -952,6 +952,53 @@ for (const { kind, label } of kinds)
     await expect(table).toHaveAttribute("aria-rowcount", "53");
   });
 
+for (const { label, total } of [
+  { label: "Sessions", total: 89 },
+  { label: "Memories", total: 148 },
+  { label: "Sessions", total: 2000 },
+]) {
+  test(`${label} show rows on the first frame after a jump across ${total} items`, async ({
+    page,
+  }) => {
+    await resourceLibraryFixture(page, {
+      extraRows: total - 2,
+      emptyLocal: true,
+    });
+    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    const table = page.getByRole("table");
+    await expect(table).toHaveAttribute("aria-rowcount", String(total + 1));
+
+    const frames = await page
+      .locator(".resource-index-body")
+      .evaluate(async (view) => {
+        const nextFrame = () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        const counts = [];
+        for (const position of [1, 0.2, 0.85, 0]) {
+          await nextFrame();
+          view.scrollTop = (view.scrollHeight - view.clientHeight) * position;
+          await nextFrame();
+          const header = view
+            .querySelector("thead th")!
+            .getBoundingClientRect();
+          const bottom = view.getBoundingClientRect().bottom;
+          const rows = Array.from(
+            view.querySelectorAll("tbody tr[aria-rowindex]"),
+          ).filter((row) => {
+            const bounds = row.getBoundingClientRect();
+            return bounds.bottom > header.bottom && bounds.top < bottom;
+          });
+          counts.push(rows.length);
+        }
+        return counts;
+      });
+
+    for (const count of frames) expect(count).toBeGreaterThan(0);
+  });
+}
+
 test("a session fork lists flat with a marker after its title", async ({
   page,
 }) => {

@@ -186,11 +186,13 @@ pub(crate) fn preview_from_local_with_progress(
     let token = Uuid::new_v4().to_string();
     let change_id = Uuid::new_v5(&Uuid::NAMESPACE_URL, json!({"account":input["accountId"],"service":input["serviceOrigin"],"project":project["id"],"resource":resource,"base":base}).to_string().as_bytes()).to_string();
     let change = json!({"version":2,"id":change_id,"projectId":project["id"],"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
+    let edited_at =
+        crate::memory_upload_review::edit_time_from_paths(&local["resource"], &local["paths"]);
     let expires = chrono::Utc::now().timestamp() + 600;
     db::set(
         db,
         &format!("share-preview:{token}"),
-        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"change":change}),
+        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
     )?;
     let bytes: u64 = resource["files"]
         .as_array()
@@ -410,6 +412,14 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     }
     let hash = payload_hash(change, require_approval, legacy_consent);
     let mut receipt = json!({"requestId":id,"projectId":project["id"],"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"payloadHash":hash,"requireApproval":require_approval,"status":"queued","automaticSharingChanged":false,"paths":preview["paths"],"nativeId":preview["nativeId"],"localResourceId":preview["localResourceId"],"path":preview["path"],"folderIdentity":preview["folderIdentity"]});
+    let edited_at = if prior.is_null() {
+        &preview["memoryEditedAtMs"]
+    } else {
+        &prior["memoryEditedAtMs"]
+    };
+    if edited_at.is_number() {
+        receipt["memoryEditedAtMs"] = edited_at.clone();
+    }
     if let Some(consent) = legacy_consent {
         receipt["legacyReview"] = json!(consent);
     }
@@ -478,17 +488,12 @@ pub(crate) async fn replay_owner_decision(
     queued: &Value,
     mode: crate::memory_upload_review::MemoryPush,
 ) -> Result<Value> {
-    let (origin, _) = authorization(db, queued)?
+    let (origin, receipt) = authorization(db, queued)?
         .filter(|(_, receipt)| awaiting_owner(receipt))
         .ok_or("Selected share authorization no longer matches this owner review")?;
-    sync::api_at(
-        owner,
-        &origin,
-        "POST",
-        mode.selected_path(),
-        Some(&queued["value"]),
-    )
-    .await
+    let change = &queued["value"];
+    let path = mode.selected_path(db, change, receipt["memoryEditedAtMs"].as_i64())?;
+    sync::api_at(owner, &origin, "POST", &path, Some(change)).await
 }
 
 fn matching_review<'a>(
@@ -696,15 +701,10 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         ).await?;
         json!({"status":"approval_required","request":request})
     } else {
-        sync::api_at(
-            owner,
-            &origin,
-            "POST",
-            crate::memory_upload_review::MemoryPush::from_capabilities(&capabilities)
-                .selected_path(),
-            Some(&queued["value"]),
-        )
-        .await?
+        let change = &queued["value"];
+        let path = crate::memory_upload_review::MemoryPush::from_capabilities(&capabilities)
+            .selected_path(db, change, receipt["memoryEditedAtMs"].as_i64())?;
+        sync::api_at(owner, &origin, "POST", &path, Some(change)).await?
     };
     if result["status"] == "approval_required"
         && (receipt["requireApproval"] == true

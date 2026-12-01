@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { Snapshot } from "../../types.js";
-import { Button } from "../button.js";
-import { accountIssues } from "../sync-attention.js";
+import { Button } from "../ui/button.js";
+import { accountIssues } from "../sync/sync-attention.js";
 
 export function SettingsDiagnostics({ state }: { state: Snapshot }) {
   const issues = accountIssues(state);
