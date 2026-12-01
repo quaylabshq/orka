@@ -41,9 +41,16 @@ pub fn snapshot() -> Result<Value> {
         } else {
             "value"
         };
+        // Private skill alternatives can contain several complete manifests.
+        // Fetch these by draft ID when inspected, outside the UI polling path.
+        let visible_rows = if table == "drafts" {
+            " AND json_extract(value,'$.status') IS NOT 'retained'"
+        } else {
+            ""
+        };
         db::rows(
             &db,
-            &format!("SELECT {value} FROM {table} WHERE project IN ({visible}) ORDER BY {order}"),
+            &format!("SELECT {value} FROM {table} WHERE project IN ({visible}){visible_rows} ORDER BY {order}"),
             &[],
         )
     };
@@ -168,7 +175,10 @@ fn snapshot_uploads(
              'resourceId',coalesce(json_extract(o.value,'$.resource.resourceId'),json_extract(o.value,'$.resourceId')),
              'title',coalesce(json_extract(o.value,'$.resource.title'),json_extract(r.value,'$.title')),
              'kind',coalesce(json_extract(o.value,'$.resource.kind'),json_extract(r.value,'$.kind')),
+             'sessionResolution',CASE WHEN o.path='/v2/sessions/resolve' AND o.error IS NULL
+                THEN json_object('conflictId',json_extract(o.value,'$.conflictId'),'revision',json_extract(o.value,'$.expectedRevision')) END,
              'reviewPath',o.path,'reviewResource',json_object('kind',json_extract(o.value,'$.resource.kind'),
+                 'logicalPath',json_extract(o.value,'$.resource.logicalPath'),
                  'deleted',json(CASE WHEN json_type(o.value,'$.resource.deleted')='true' THEN 'true' ELSE 'false' END)),
              'queueSource',CASE WHEN o.error IS NOT NULL THEN {source} END)
              FROM outbox o LEFT JOIN resources r ON r.project=o.project
@@ -182,7 +192,15 @@ fn snapshot_uploads(
         let error = row["error"].as_str();
         let resource = &row["reviewResource"];
         let reviewable = crate::upload_review::reviewable(path, error, resource);
-        if let Some(error) = error {
+        let awaiting_owner = error == Some(crate::selective_sharing::OWNER_DECISION_PENDING)
+            && crate::memory_upload_review::learned(path, resource);
+        if awaiting_owner {
+            row["waitingForOwner"] = json!(true);
+            row["error"] = Value::Null;
+        } else if reviewable && error == Some(crate::memory_upload_review::CONTEXT_LIMIT) {
+            row["error"] = json!(crate::memory_upload_review::LOCAL_REVIEW);
+            row["transientFailure"] = json!(false);
+        } else if let Some(error) = error {
             let project = projects.get(row["project"].as_str().unwrap_or(""));
             let transient = sync::transient_upload_error(error)
                 && project.is_some_and(|project| {
@@ -900,7 +918,7 @@ pub(crate) struct InspectionSource {
 }
 
 impl InspectionSource {
-    fn read(self, db: &rusqlite::Connection) -> Result<crate::history::SessionRead> {
+    pub(crate) fn read(self, db: &rusqlite::Connection) -> Result<crate::history::SessionRead> {
         if self.stored {
             Ok(crate::history::SessionRead::stored(self.resource))
         } else {
@@ -975,6 +993,7 @@ fn inspected_resource(
 struct Conversation {
     turns: Vec<session_presentation::Message>,
     transcript_prefix: Option<Arc<[u8]>>,
+    session_snapshot: SessionSnapshotSelection,
 }
 
 type Conversations = Vec<(db::CacheScope, String, Option<String>, Arc<Conversation>)>;
@@ -1039,6 +1058,10 @@ fn conversation_turns(
     let value = Arc::new(Conversation {
         turns: session_presentation::readable_turns(messages),
         transcript_prefix: prefix,
+        session_snapshot: SessionSnapshotSelection::hashed(
+            conflict.clone(),
+            session_snapshot_hash(&snapshot.resource),
+        ),
     });
     let mut cache = CONVERSATIONS
         .lock()
@@ -1077,19 +1100,19 @@ pub async fn session_messages(
         } else {
             None
         };
-        let turns = match cached {
+        let conversation = match cached {
             Some(turns) => turns,
             None => {
                 let snapshot = source.read(&db)?;
                 conversation_turns(&snapshot, scope, conflict_id)?
             }
         };
-        let turns = &turns.turns;
+        let turns = &conversation.turns;
         let total = turns.len();
         let offset = offset.unwrap_or(0).min(total);
         let limit = limit.unwrap_or(40).clamp(1, 200);
         let end = (offset + limit).min(total);
-        Ok(json!({"messages":&turns[offset..end],"total":total,"offset":offset}))
+        Ok(json!({"messages":&turns[offset..end],"total":total,"offset":offset,"sessionSnapshot":conversation.session_snapshot}))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -1259,11 +1282,142 @@ pub fn session_action(
     }
     SyncQueue::request(&db, project, Priority::User, "session")
 }
+/// Pin the owner's explicit choice to the deleted revision and incoming version
+/// that were actually reviewed. The server checks the same revision on delivery.
+#[tauri::command]
+pub fn resolve_session_recovery(
+    project_id: String,
+    id: String,
+    expected_revision: i64,
+    conflict_id: String,
+    choice: String,
+    single_candidate: bool,
+) -> Result<()> {
+    let mut db = db::open()?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    projects::active(&tx, &project_id)?;
+    let changed = "The session changed. Review it again before choosing.";
+    let current = db::rows(
+        &tx,
+        "SELECT value FROM resources WHERE project=? AND id=?",
+        &[&project_id, &id],
+    )?
+    .into_iter()
+    .next()
+    .ok_or(changed)?;
+    let conflicts = db::rows(
+        &tx,
+        "SELECT value FROM conflicts WHERE project=? AND json_extract(value,'$.resourceId')=?",
+        &[&project_id, &id],
+    )?;
+    let conflict = conflicts
+        .iter()
+        .find(|c| c["id"] == conflict_id)
+        .ok_or(changed)?;
+    let incoming = &conflict["candidate"];
+    if expected_revision <= 0
+        || current["revision"] != expected_revision
+        || current["kind"] != "session"
+        || current["deleted"] != true
+        || incoming["deleted"] != false
+        || incoming["kind"] != "session"
+        || incoming["resourceId"] != id
+        || incoming["projectId"] != project_id
+        || incoming["files"].as_array().is_none_or(Vec::is_empty)
+        || (single_candidate && conflicts.len() != 1)
+    {
+        return Err(changed.into());
+    }
+    let user = db::get(&tx, "user")?;
+    let (action, selected) = match choice.as_str() {
+        "keep" => ("keep", "current"),
+        "restore" => ("override", "candidate"),
+        "copy" if !single_candidate => ("copy", "candidate"),
+        _ => return Err("Invalid recovery choice".into()),
+    };
+    if user.as_str().is_none_or(str::is_empty)
+        || (action == "copy"
+            && (incoming["owner"] != user
+                || conflict["author"] != user
+                || (current["access"].is_object()
+                    && (current["access"]["mode"] == "hidden"
+                        || current["access"]["create"]
+                            .as_str()
+                            .is_some_and(|mode| mode != "publish")))))
+        || (action != "copy"
+            && (current["owner"] != user
+                || (current["access"].is_object() && current["access"]["mode"] != "publish")))
+    {
+        return Err("You do not have permission to queue this choice.".into());
+    }
+    if single_candidate
+        && (conflict["author"] != user
+            || incoming["owner"] != user
+            || incoming["updatedBy"] != user
+            || incoming["source"] != current["source"]
+            || incoming["sourceId"] != current["sourceId"]
+            || incoming["logicalPath"] != current["logicalPath"]
+            || conflict["revision"] != expected_revision
+            || incoming["revision"] != expected_revision
+            || conflict["deviceId"].as_str().is_none_or(str::is_empty)
+            || incoming["updatedAt"]
+                .as_str()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_none())
+    {
+        return Err(changed.into());
+    }
+    if single_candidate {
+        let binding = indexer::binding(&tx, &id)?;
+        let has_other_error: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM errors WHERE source=? AND error<>?)",
+                rusqlite::params![
+                    id,
+                    "Session conflict: choose Keep, Override, or Create copy"
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if binding["needsCopy"] == true
+            || matches!(
+                binding["installationState"].as_str(),
+                Some("update_available" | "review_pending" | "locally_modified")
+            )
+            || has_other_error
+        {
+            return Err("Local changes need individual review.".into());
+        }
+    } else {
+        sync::retire_rejected_session_choices(&tx, &project_id, Some(&id))?;
+    }
+    let pending: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM outbox WHERE project=? AND coalesce(json_extract(value,'$.resourceId'),json_extract(value,'$.resource.resourceId'))=?)",
+        rusqlite::params![project_id, id], |row| row.get(0)
+    ).map_err(|e| e.to_string())?;
+    if pending {
+        return Err(
+            "A change for this session is already queued. Check Sync before choosing again.".into(),
+        );
+    }
+    let input = json!({"version":2,"id":Uuid::new_v4().to_string(),"projectId":project_id,"deviceId":db::device(&tx)?,"resourceId":id,"expectedRevision":expected_revision,"conflictId":conflict_id,"action":action,"selected":selected});
+    sync::store_recovery_resolution(&tx, &input)?;
+    SyncQueue::request(&tx, &project_id, Priority::User, "session")?;
+    tx.commit().map_err(|e| e.to_string())
+}
 #[tauri::command]
 pub async fn session_launch_options(
     id: String,
 ) -> Result<Vec<crate::session_launcher::LaunchOption>> {
     tauri::async_runtime::spawn_blocking(move || crate::session_launcher::options(&id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+#[tauri::command]
+pub async fn set_session_terminal(destination: crate::session_launcher::Destination) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || crate::session_launcher::set_terminal(destination))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -1276,7 +1430,7 @@ pub async fn session_handoff_prompt(
         let Some(selection) = session_snapshot else {
             return crate::session_launcher::handoff_prompt(&id);
         };
-        let snapshot = validated_session_snapshot(&db::open()?, &id, selection)?;
+        let snapshot = validated_session_snapshot(&db::open()?, &id, &selection)?;
         crate::session_launcher::snapshot_handoff_prompt(&snapshot, &snapshot.resource["revision"])
     })
     .await
@@ -1305,7 +1459,7 @@ pub async fn resume_session(
 #[serde(rename_all = "camelCase")]
 pub struct SessionSnapshotSelection {
     #[serde(skip_serializing_if = "Option::is_none")]
-    conflict_id: Option<String>,
+    pub(crate) conflict_id: Option<String>,
     #[serde(flatten)]
     version: SessionSnapshotVersion,
 }
@@ -1326,7 +1480,7 @@ enum SessionSnapshotVersion {
     Reviewed { reviewed: Value },
 }
 
-const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
+pub(crate) const SESSION_SNAPSHOT_CHANGED: &str = "session_snapshot_changed";
 
 /// A fork can materialize new history without changing its catalog revision.
 /// Compare the actual session files and provider; title or timestamp edits do
@@ -1348,10 +1502,10 @@ pub(crate) fn session_snapshot_hash(session: &Value) -> String {
     db::digest(snapshot.to_string().as_bytes())
 }
 
-fn validated_session_snapshot(
+pub(crate) fn validated_session_snapshot(
     db: &rusqlite::Connection,
     id: &str,
-    snapshot: SessionSnapshotSelection,
+    snapshot: &SessionSnapshotSelection,
 ) -> Result<crate::history::SessionRead> {
     let source = inspection_source(db, id, snapshot.conflict_id.as_deref()).map_err(|error| {
         if error == CONFLICT_PREVIEW_MISSING {
@@ -1360,13 +1514,13 @@ fn validated_session_snapshot(
             error
         }
     })?;
-    let expected = match snapshot.version {
-        SessionSnapshotVersion::Hash { snapshot_hash } => snapshot_hash,
+    let expected = match &snapshot.version {
+        SessionSnapshotVersion::Hash { snapshot_hash } => snapshot_hash.clone(),
         SessionSnapshotVersion::Reviewed { reviewed } => {
             if !source.stored || source.resource["deleted"] == true {
                 return Err(SESSION_SNAPSHOT_CHANGED.into());
             }
-            session_snapshot_hash(&reviewed)
+            session_snapshot_hash(reviewed)
         }
     };
     let resource = source.read(db)?;
@@ -1390,7 +1544,7 @@ pub fn export_bundle(
     let Some(snapshot) = session_snapshot else {
         return bundles::export(&db, &id, &path);
     };
-    let resource = validated_session_snapshot(&db, &id, snapshot)?;
+    let resource = validated_session_snapshot(&db, &id, &snapshot)?;
     bundles::export_snapshot(&db, &resource, &path)
 }
 /// Exports the authorized snapshot, returning true when fresh capture was
@@ -1485,15 +1639,17 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
         } else {
             None
         };
-        if project_id.is_none() {
-            db.execute(
-                "DELETE FROM outbox WHERE path='/v2/sessions/resolve' AND error LIKE '409:%'",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
-        }
-        db.execute("UPDATE outbox SET error=NULL WHERE (?1 IS NULL OR project=?1) AND ((?1 IS NULL AND path!=?2) OR error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429'))", rusqlite::params![project_id, crate::selective_sharing::QUEUE_PATH])
-            .map_err(|e| e.to_string())?;
+        // Retire definitive session refusals only after checking the accepted
+        // resource. Retrying an uncertain request must keep its frozen ID.
+        db.execute(
+            "UPDATE outbox SET error=NULL WHERE
+                (?1 IS NULL OR project=?1) AND ((?1 IS NULL AND path<>?4) OR error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429'))
+                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3))
+                AND (error IS NULL OR error NOT IN (?5,?6,?7) OR path NOT IN ('/v2/sync/push','/local/context-share',?4)
+                  OR json_extract(value,'$.resource.kind') IS NOT 'memory' OR json_extract(value,'$.resource.deleted') IS 1
+                  OR json_extract(value,'$.resource.logicalPath') GLOB 'instructions/*')",
+            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING],
+        ).map_err(|e| e.to_string())?;
         scope
     };
     if let Some((owner, origin, project, previous_sync, retried_errors)) = scope {

@@ -39,6 +39,7 @@ export interface DetailLayoutProps {
   file?: string;
   /** The selected conflict version's download, or null when that side was removed. */
   sessionSelection?: SessionSnapshotSelection | null;
+  handoffSelection?: SessionSnapshotSelection | null;
   menuActions?: ItemMenuAction[];
   title: string;
   /** Status chips above the title. */
@@ -85,6 +86,7 @@ export function DetailLayout({
   resource,
   file,
   sessionSelection,
+  handoffSelection,
   menuActions,
   title,
   status,
@@ -234,6 +236,7 @@ export function DetailLayout({
       resource={resource}
       file={file}
       sessionSelection={sessionSelection}
+      handoffSelection={handoffSelection}
       extraActions={menuActions ?? []}
     >
       {() => shell}

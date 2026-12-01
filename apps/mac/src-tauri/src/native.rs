@@ -5,6 +5,7 @@ use crate::{
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -132,6 +133,75 @@ pub fn session_sources(db: &rusqlite::Connection, project: &str, session: &str) 
     }
     Ok(json!(sources))
 }
+/// Local-only record of memories delivered to a non-governed session. It only
+/// preselects Browser Handoff memories; sync, sharing and governance never read it.
+const HANDOFF_MEMORIES_INDEX: &str = "handoffSessionMemoriesIndex";
+pub(crate) const HANDOFF_MEMORIES_LIMIT: usize = 500;
+
+pub(crate) fn handoff_memories_key(project: &str, session: &str) -> String {
+    format!("handoffSessionMemories:{project}:{session}")
+}
+
+fn record_handoff_memories(
+    db: &rusqlite::Connection,
+    project: &str,
+    session: &str,
+    delivered: &[Value],
+) -> Result<()> {
+    let key = handoff_memories_key(project, session);
+    let mut known = db::get(db, &key)?.as_array().cloned().unwrap_or_default();
+    let before = known.len();
+    for source in delivered.iter().filter(|source| source.is_string()) {
+        if !known.contains(source) {
+            known.push(source.clone());
+        }
+    }
+    let mut index = db::get(db, HANDOFF_MEMORIES_INDEX)?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let indexed = json!(key);
+    if known.len() == before && index.last() == Some(&indexed) {
+        return Ok(());
+    }
+    db::set(db, &key, &json!(known))?;
+    index.retain(|entry| entry != &indexed);
+    index.push(indexed);
+    // Keep the most recently updated sessions; this state is a convenience only.
+    let excess = index.len().saturating_sub(HANDOFF_MEMORIES_LIMIT);
+    for stale in index.drain(..excess) {
+        if let Some(stale) = stale.as_str() {
+            db.execute("DELETE FROM meta WHERE key=?", [stale])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    db::set(db, HANDOFF_MEMORIES_INDEX, &json!(index))
+}
+
+/// Memories a session received: governed provenance plus the local-only
+/// non-governed record, deduplicated in delivery order.
+pub(crate) fn handoff_session_memories(
+    db: &rusqlite::Connection,
+    project: &str,
+    session: &str,
+) -> Result<Vec<String>> {
+    let governed = session_sources(db, project, session)?;
+    let local = db::get(db, &handoff_memories_key(project, session))?;
+    let mut memories = Vec::new();
+    for id in governed
+        .as_array()
+        .into_iter()
+        .chain(local.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !memories.iter().any(|known| known == id) {
+            memories.push(id.to_owned());
+        }
+    }
+    Ok(memories)
+}
+
 pub fn record_handoff(
     db: &rusqlite::Connection,
     project: &Value,
@@ -226,6 +296,55 @@ pub fn codex_home() -> Result<PathBuf> {
     Ok(std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or(db::home()?.join(".codex")))
+}
+
+/// Codex keeps thread names in its append-only session index, not the rollout,
+/// so the last entry for a thread is its current name.
+pub fn codex_thread_name(id: &str) -> Option<String> {
+    type Index = (PathBuf, std::time::SystemTime, u64, HashMap<String, String>);
+    static INDEX: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+    let path = codex_home().ok()?.join("session_index.jsonl");
+    let meta = fs::metadata(&path).ok()?;
+    let (modified, len) = (meta.modified().ok()?, meta.len());
+    let mut index = INDEX.lock().unwrap_or_else(|error| error.into_inner());
+    if !index
+        .as_ref()
+        .is_some_and(|(cached, at, size, _)| *cached == path && *at == modified && *size == len)
+    {
+        let names = String::from_utf8_lossy(&fs::read(&path).ok()?)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|entry| {
+                Some((
+                    entry["id"].as_str()?.to_owned(),
+                    entry["thread_name"].as_str()?.trim().to_owned(),
+                ))
+            })
+            .collect();
+        *index = Some((path, modified, len, names));
+    }
+    index
+        .as_ref()?
+        .3
+        .get(id)
+        .filter(|name| !name.is_empty())
+        .cloned()
+}
+
+/// Redacted once the line is plain text, since escaped Markdown can hide a secret
+/// from recognition, and before clipping, which can cut one short of it.
+fn redacted_title(text: &str, line: fn(&str) -> Option<String>) -> Option<String> {
+    let line = crate::session_redaction::SessionRedactor::text(&line(text)?);
+    crate::session_presentation::title_line(&line)
+}
+
+/// A native session name prepared like any other uploaded session title.
+fn native_title(name: &str) -> Option<String> {
+    redacted_title(name, crate::session_presentation::name_line)
+}
+
+pub fn codex_thread_title(id: &str) -> Option<String> {
+    native_title(&codex_thread_name(id)?)
 }
 
 pub(crate) fn codex_memory_stores(home: &Path) -> [PathBuf; 2] {
@@ -500,15 +619,14 @@ pub fn validate_session_import(tool: &str, records: &[Value]) -> Result<()> {
     Ok(())
 }
 fn transcript_title(records: &[Value]) -> String {
-    records
-        .iter()
-        .find_map(title_from_record)
-        .unwrap_or_else(|| "Imported session".into())
+    crate::session_presentation::native_name(records)
+        .and_then(|name| native_title(&name))
+        .or_else(|| records.iter().find_map(title_from_record))
+        .unwrap_or_else(|| crate::session_presentation::UNTITLED.into())
 }
 fn title_from_record(record: &Value) -> Option<String> {
     let text = session_translation::user_text(record)?;
-    let redacted = crate::session_redaction::SessionRedactor::text(&text);
-    crate::session_presentation::request_text(&redacted)
+    redacted_title(&text, crate::session_presentation::request_line)
 }
 pub fn transcript_messages(records: &[Value]) -> Vec<Value> {
     session_translation::messages(records)
@@ -1250,6 +1368,8 @@ fn deliver_hook_context(
                     )
                     .map_err(|e| e.to_string())?;
             }
+        } else if id != "unknown" && !sources.is_empty() {
+            record_handoff_memories(&transaction, project_id, id, &sources)?;
         }
         if id != "unknown" {
             db::set(&transaction, &delivery_key, &fingerprints)?;

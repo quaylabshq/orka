@@ -1,6 +1,12 @@
 import { useProductView } from "../desktop-usage.js";
 import { ArrowRightIcon, FolderIcon, UserPlusIcon } from "lucide-react";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Button } from "../button.js";
 import { TextField } from "../text-field.js";
@@ -13,10 +19,13 @@ import { AuthRecovery } from "../auth-recovery.js";
 import { ProfileStep } from "./profile-step.js";
 import { RecoveryStep } from "./recovery-step.js";
 import {
+  activityTime,
   destinationCandidates,
   frameForStep,
+  rankedProjects,
   readableSelection,
   suggestedSource,
+  type DiscoveredProject,
   type OnboardingStep,
 } from "./model.js";
 import { useOnboarding } from "./use-onboarding.js";
@@ -25,6 +34,7 @@ import "./onboarding.css";
 import { RepositoryOnboarding } from "../repository-onboarding.js";
 import { useRepositoryCommand } from "../repository-connections.js";
 import { firstSyncLabel } from "../sync-queue.js";
+import { UpdatedTime } from "../updated-time.js";
 
 const descriptions = {
   memory: ["Memories", "Project instructions and knowledge."],
@@ -98,9 +108,15 @@ export function Onboarding({
     step === "scanning" ||
     (syncing && showProgress) ||
     (step === "ready" && showProgress);
+  const now = new Date();
   const query = search.trim().toLowerCase();
-  const visibleProjects = draft.projects.filter((p) =>
-    [p.name, p.path, p.displayPath].some((value) =>
+  // A restored review can return to the picker without running discovery again.
+  const pickerProjects = useMemo(
+    () => (step === "select" ? rankedProjects(draft.projects) : draft.projects),
+    [draft.projects, step],
+  );
+  const visibleProjects = pickerProjects.filter((p) =>
+    [p.repository, p.name, p.path, p.displayPath].some((value) =>
       value?.toLowerCase().includes(query),
     ),
   );
@@ -494,7 +510,9 @@ export function Onboarding({
                             onChange={() => flow.toggle(project.path)}
                           />
                           <span className="onboarding-flow__project-details">
-                            <strong>{project.name}</strong>
+                            <strong title={project.repository ?? project.name}>
+                              {project.repository ?? project.name}
+                            </strong>
                             <small title={project.path}>
                               {project.displayPath}
                             </small>
@@ -517,8 +535,10 @@ export function Onboarding({
                               </span>
                             ))}
                           </span>
-                          {project.readable === false && (
+                          {project.readable === false ? (
                             <span>Needs access</span>
+                          ) : (
+                            <ProjectActivity project={project} now={now} />
                           )}
                         </label>
                       ))}
@@ -831,5 +851,37 @@ export function Onboarding({
         />
       )}
     </main>
+  );
+}
+
+/** How much and how recently someone worked here, from their coding history. */
+function ProjectActivity({
+  project,
+  now,
+}: {
+  project: DiscoveredProject;
+  now: Date;
+}) {
+  const sessions = project.sessions ?? 0;
+  const lastActive = activityTime(project.lastActiveAt);
+  const exactCount = project.sessionsPartial === false;
+  if (!sessions && !lastActive) return null;
+  return (
+    <span className="onboarding-flow__activity">
+      {sessions > 0 && (
+        <span>
+          {sessions}
+          {exactCount ? "" : "+"}{" "}
+          {sessions === 1 && exactCount ? "session" : "sessions"}
+        </span>
+      )}
+      {lastActive > 0 && (
+        <UpdatedTime
+          value={new Date(lastActive).toISOString()}
+          now={now}
+          label="Last active"
+        />
+      )}
+    </span>
   );
 }

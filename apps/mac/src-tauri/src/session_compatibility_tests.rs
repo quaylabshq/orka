@@ -149,6 +149,71 @@ fn synced_codex_sessions_stay_cached_through_updates_scans_and_deletion() {
 }
 
 #[test]
+fn synced_claude_sessions_stay_cached_until_an_explicit_open() {
+    let f = Fixture::new();
+    f.mock_claude();
+    let source_id = uuid::Uuid::new_v4().to_string();
+    let id = uuid::Uuid::new_v4().to_string();
+    let project = f.project["id"].as_str().unwrap();
+    let home = native::claude_home().unwrap();
+    let codex_home = native::codex_home().unwrap();
+    let owner = uuid::Uuid::new_v4().to_string();
+    let snapshot = |revision, text| {
+        let bytes = native::encode(&[
+            json!({"type":"user","sessionId":source_id,"cwd":"/origin","uuid":"first","message":{"role":"user","content":text}}),
+        ]);
+        json!({"resourceId":id,"projectId":project,"owner":owner,"revision":revision,"kind":"session","source":"claude","logicalPath":format!("claude/{source_id}"),"title":"Shared Claude session","deleted":false,"files":[{"path":"session.jsonl","size":bytes.len(),"hash":db::blob(&bytes).unwrap()}]})
+    };
+    for (revision, text) in [(1, "First turn"), (2, "New shared snapshot")] {
+        let resource = snapshot(revision, text);
+        db::upsert(&f.db, "resources", &id, project, &resource).unwrap();
+        for _ in 0..2 {
+            sync::materialize(&f.db, &f.project, &resource).unwrap();
+        }
+        let binding = indexer::binding(&f.db, &id).unwrap();
+        assert!(binding["nativeId"].is_null());
+        assert_eq!(binding["paths"], json!([]));
+        assert_eq!(binding["base"], resource);
+        assert!(!home.exists(), "Sync created Claude's native history");
+        assert!(!codex_home.exists(), "Sync created Codex's native history");
+        let inspected =
+            crate::commands::inspect_resource(id.clone(), "session.jsonl".into(), None, None)
+                .unwrap();
+        assert!(inspected["content"].as_str().unwrap().contains(text));
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    crate::repair::workspace(&f.db).unwrap();
+    assert!(f.outbox().is_empty());
+    assert!(!home.exists());
+
+    let resource = snapshot(2, "New shared snapshot");
+    let fork = native::fork_session(&f.db, &f.project, &resource).unwrap();
+    let child = crate::session_forks::record(&f.db, &resource, &fork, "desktop").unwrap();
+    assert_ne!(fork["nativeId"], source_id);
+    let existing = crate::session_forks::resumable(&f.db, &resource)
+        .unwrap()
+        .unwrap();
+    assert_eq!(existing["resourceId"], child["resourceId"]);
+    let binding = crate::session_forks::binding(&f.db, &existing).unwrap();
+    let path = PathBuf::from(binding["paths"][0].as_str().unwrap());
+    let original = fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&original).contains("New shared snapshot"));
+
+    // A receiving Mac may already have a direct native binding from an older
+    // version. Incoming snapshots leave its native ID and guards intact.
+    db::upsert(&f.db, "bindings", &id, project, &binding).unwrap();
+    let later = snapshot(3, "Later shared snapshot");
+    sync::materialize(&f.db, &f.project, &later).unwrap();
+    let mut expected = binding;
+    expected["availableRevision"] = json!(3);
+    expected["availableManifest"] = json!(indexer::manifest_hash(&later["files"]));
+    assert_eq!(indexer::binding(&f.db, &id).unwrap(), expected);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    assert!(!codex_home.exists());
+}
+
+#[test]
 fn incoming_codex_updates_preserve_existing_native_history_and_binding() {
     let f = Fixture::new();
     let (resource, paths) = paginated_chain(&f);
@@ -180,6 +245,7 @@ fn incoming_codex_updates_preserve_existing_native_history_and_binding() {
     sync::materialize(&f.db, &f.project, &incoming).unwrap();
     let mut expected = binding.clone();
     expected["availableRevision"] = json!(2);
+    expected["availableManifest"] = json!(indexer::manifest_hash(&incoming["files"]));
     assert_eq!(indexer::binding(&f.db, id).unwrap(), expected);
     for (path, bytes) in paths.iter().zip(originals) {
         assert_eq!(fs::read(path).unwrap(), bytes);
@@ -361,14 +427,7 @@ fn local_codex_forks_use_complete_cached_history_and_never_replace_source_files(
 #[test]
 fn local_claude_forks_preserve_native_graphs_and_leave_an_active_original_untouched() {
     let f = Fixture::new();
-    let bin = f._home.path().join(".local/bin");
-    fs::create_dir_all(&bin).unwrap();
-    fs::write(
-        bin.join("claude"),
-        "#!/bin/sh\nprintf '2.1.286 (Claude Code)\\n'\n",
-    )
-    .unwrap();
-    fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
+    f.mock_claude();
     let original_id = uuid::Uuid::new_v4().to_string();
     let records = vec![
         json!({"type":"user","sessionId":original_id,"cwd":f.root,"uuid":"first","parentUuid":null,"message":{"role":"user","content":"Keep this history"}}),

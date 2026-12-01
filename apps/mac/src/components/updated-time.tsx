@@ -35,13 +35,21 @@ function relativeUpdated(date: Date, now: number, year: number) {
 }
 
 /** When an item last changed, relative to now, with the full time on hover. */
-export function UpdatedTime({ value, now }: { value: string; now: Date }) {
+export function UpdatedTime({
+  value,
+  now,
+  label = "Updated",
+}: {
+  value: string;
+  now: Date;
+  label?: string;
+}) {
   const updated = new Date(value);
   const tooltip = Number.isNaN(updated.getTime())
     ? updated.toString()
     : dateTime.format(updated);
   return (
-    <time dateTime={value} title={`Updated ${tooltip}`}>
+    <time dateTime={value} title={`${label} ${tooltip}`}>
       {relativeUpdated(updated, now.getTime(), now.getFullYear())}
     </time>
   );

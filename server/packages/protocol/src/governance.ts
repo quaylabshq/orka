@@ -80,6 +80,7 @@ export const memoryMetadata = z
             p.split("/").every((v) => v !== "" && v !== "." && v !== "..")),
       ),
     provider: z.enum(["codex", "claude", "manual"]),
+    mirrorOf: z.uuid().optional(),
     supersedes: z.array(z.uuid()).max(20).default([]),
   })
   .strict();
@@ -89,6 +90,8 @@ export type ReviewRequest = {
   projectId: string;
   author: string;
   type: "change" | "access";
+  decisionKind?: "memory_conflict";
+  retained?: boolean;
   resourceId: string;
   title: string;
   status: "pending" | "approved" | "rejected" | "stale";

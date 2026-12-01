@@ -171,7 +171,7 @@ pub fn project(db: &Connection, id: &str) -> Result<Value> {
         .ok_or("Project unavailable".into())
 }
 pub fn latest_draft(db: &Connection, project: &str, resource: &str) -> Result<Option<Value>> {
-    Ok(db::rows(db,"SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? ORDER BY coalesce(json_extract(value,'$.updatedAt'),json_extract(value,'$.createdAt')) DESC,rowid DESC LIMIT 1", &[&project,&resource])?.into_iter().next())
+    Ok(db::rows(db,"SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? AND json_extract(value,'$.status') IS NOT 'retained' ORDER BY coalesce(json_extract(value,'$.updatedAt'),json_extract(value,'$.createdAt')) DESC,rowid DESC LIMIT 1", &[&project,&resource])?.into_iter().next())
 }
 pub fn capture(
     db: &Connection,
@@ -179,6 +179,12 @@ pub fn capture(
     resource: &Value,
     paths: &Value,
 ) -> Result<String> {
+    if crate::memory_upload::learned(resource) && db.is_autocommit() {
+        let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+        let id = capture(&tx, project, resource, paths)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(id);
+    }
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let fingerprint = db::digest(
         format!(
@@ -190,6 +196,17 @@ pub fn capture(
         .as_bytes(),
     );
     let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, fingerprint.as_bytes()).to_string();
+    capture_as(db, project, resource, paths, id)
+}
+
+pub(crate) fn capture_as(
+    db: &Connection,
+    project: &Value,
+    resource: &Value,
+    paths: &Value,
+    id: String,
+) -> Result<String> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
     let mut resource = resource.clone();
     crate::sources::scope(project, &mut resource);
     if project["governed"] == true {
@@ -262,6 +279,12 @@ pub fn capture(
         params![id, project_id, draft.to_string()],
     )
     .map_err(|e| e.to_string())?;
+    if crate::memory_upload::learned(&resource)
+        && latest.as_ref().is_some_and(|old| old["id"] != id)
+    {
+        // Capture can reuse the fingerprint of an earlier dismissed submission.
+        crate::memory_upload::reconcile(db, project_id)?;
+    }
     if matches!(resource["kind"].as_str(), Some("memory" | "skill")) {
         let refresh = latest.as_ref().is_some_and(|latest| latest["id"] != id);
         db.execute("UPDATE drafts SET value=json_remove(json_set(value,'$.status','local','$.resource',json(?),'$.baseRevision',?,'$.precedingDraft',json(?)),'$.submission','$.requestId','$.request','$.dismissalReason','$.conflictReview','$.archivedAt','$.supersededByRevision') WHERE id=? AND project=? AND ((? AND (json_extract(value,'$.status') IN ('published','approved') OR json_extract(value,'$.dismissalReason')='source_replaced')) OR (json_extract(value,'$.status')='dismissed' AND json_extract(value,'$.dismissalReason')='superseded'))",params![resource.to_string(),base,preceding.to_string(),id,project_id,refresh]).map_err(|error|error.to_string())?;
@@ -276,6 +299,10 @@ pub fn capture(
     if resource["kind"] == "memory" {
         db.execute("UPDATE drafts SET value=json_set(value,'$.status','dismissed','$.dismissalReason','source_replaced') WHERE project=? AND id<>? AND json_extract(value,'$.status')='local' AND json_extract(value,'$.resource.resourceId')=?", params![project_id,id,resource["resourceId"].as_str()]).map_err(|e| e.to_string())?;
     }
+    if crate::memory_upload::learned(&resource) {
+        crate::memory_upload::replace_proposed(db, project_id, &resource, &id)?;
+        crate::memory_upload::reconcile(db, project_id)?;
+    }
     Ok(id)
 }
 pub fn localize_outbox(db: &Connection, project: &Value) -> Result<()> {
@@ -286,10 +313,10 @@ pub fn localize_outbox(db: &Connection, project: &Value) -> Result<()> {
     let paused_sources = crate::sources::paused_upload_sources(project);
     for q in db::rows(
         db,
-        "SELECT json_object('id',id,'path',path,'value',json(value)) FROM outbox WHERE project=?",
+        "SELECT json_object('id',id,'path',path,'value',json(value),'error',error) FROM outbox WHERE project=? AND NOT EXISTS(SELECT 1 FROM meta WHERE key='reviewed-memory-push:'||outbox.id)",
         &[&id],
     )? {
-        if q["path"] == crate::global_skills::IMPORT_PATH
+        if crate::memory_upload_review::held(&q) || q["path"] == crate::global_skills::IMPORT_PATH
             || q["path"] == crate::context_sharing::QUEUE_PATH
             || q["path"] == crate::selective_sharing::QUEUE_PATH
         {
@@ -313,7 +340,7 @@ pub(crate) fn block_legacy_retry(db: &Connection, project: &Value) -> Result<()>
         return Ok(());
     }
     let id = project["id"].as_str().ok_or("Missing project")?;
-    db.execute("UPDATE outbox SET error='409: Legacy knowledge requires review in Orka before publication; original queued bytes and request ID preserved' WHERE project=? AND path NOT IN (?,?,?) AND json_extract(value,'$.resource.kind') IN ('memory','skill')",params![id,crate::global_skills::IMPORT_PATH,crate::selective_sharing::QUEUE_PATH,crate::context_sharing::QUEUE_PATH]).map_err(|e|e.to_string())?;
+    db.execute("UPDATE outbox SET error='409: Legacy knowledge requires review in Orka before publication; original queued bytes and request ID preserved' WHERE project=? AND path NOT IN (?,?,?) AND NOT EXISTS(SELECT 1 FROM meta WHERE key='reviewed-memory-push:'||outbox.id) AND (error IS NULL OR error NOT IN (?,?,?)) AND json_extract(value,'$.resource.kind') IN ('memory','skill')",params![id,crate::global_skills::IMPORT_PATH,crate::selective_sharing::QUEUE_PATH,crate::context_sharing::QUEUE_PATH,crate::memory_upload_review::LOCAL_REVIEW,crate::memory_upload_review::CONTEXT_LIMIT,crate::selective_sharing::OWNER_DECISION_PENDING]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -607,6 +634,9 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
                 capture(db, p, &conflict["candidate"], &b["paths"])?;
             }
         }
+        if r["kind"] == "skill" {
+            crate::skill_reconciliation::detach_retained(db, project_id, id)?;
+        }
         for table in ["resources", "bindings"] {
             db.execute(&format!("DELETE FROM {table} WHERE id=?"), [id])
                 .map_err(|e| e.to_string())?;
@@ -643,17 +673,62 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
     Ok(())
 }
 pub fn reconcile_requests(db: &Connection, project: &str, requests: &Value) -> Result<()> {
+    reconcile_request_page(db, project, requests, false)
+}
+
+pub fn reconcile_request_page(
+    db: &Connection,
+    project: &str,
+    requests: &Value,
+    pull_complete: bool,
+) -> Result<()> {
+    let owner = db::get(db, "user")?;
     for mut draft in db::rows(db, "SELECT value FROM drafts WHERE project=?", &[&project])? {
+        let mut changed = crate::memory_upload::refresh(
+            &mut draft,
+            requests.as_array().map(Vec::as_slice).unwrap_or_default(),
+            pull_complete,
+            owner.as_str(),
+        );
         if let Some(request) = requests
             .as_array()
             .and_then(|rows| rows.iter().find(|r| r["id"] == draft["requestId"]))
+            .filter(|r| {
+                r["id"]
+                    .as_str()
+                    .is_some_and(|id| draft["retiredMemoryUploads"][id].is_null())
+            })
         {
-            draft["status"] = match request["status"].as_str() {
-                Some("pending") => json!("proposed"),
-                Some("approved") => json!("published"),
-                _ => request["status"].clone(),
-            };
-            draft["request"] = request.clone();
+            if draft["automaticMergeRequestId"].is_string()
+                && draft["automaticMergeRequestId"] == request["id"]
+                && !db::get(db, "user")?.as_str().is_some_and(|owner| {
+                    crate::context_sharing::matches_skill_proposal(
+                        &draft["submission"],
+                        request,
+                        owner,
+                    )
+                })
+            {
+                continue;
+            }
+            // A mismatched catalog record cannot close this draft. Still save
+            // any independently verified updates to its retired submissions.
+            if let Ok(retained) = crate::memory_upload::retained_request(
+                &draft["submission"],
+                request,
+                owner.as_str(),
+            ) {
+                draft["status"] = match (retained, request["status"].as_str()) {
+                    (true, _) => json!("held"),
+                    (_, Some("pending")) => json!("proposed"),
+                    (_, Some("approved")) => json!("published"),
+                    _ => request["status"].clone(),
+                };
+                draft["request"] = request.clone();
+                changed = true;
+            }
+        }
+        if changed {
             db::upsert(
                 db,
                 "drafts",
@@ -831,6 +906,44 @@ async fn remote(action: &str, input: &Value) -> Result<Value> {
     )
     .await
 }
+async fn submit_memory_suggestion(
+    db: Connection,
+    project: &Value,
+    draft_id: &str,
+    project_id: &str,
+) -> Result<Value> {
+    let queued = crate::context_sharing::queue_memory_suggestion(&db, project, draft_id)?;
+    let owner = db::get(&db, "user")?;
+    let replaced = "The source memory was replaced. Review the newer edit.";
+    if !crate::memory_upload::current(&db, &queued)? {
+        return Err(replaced.into());
+    }
+    let request = crate::context_sharing::wire_change(&queued)?;
+    let owner = owner.as_str().ok_or("Sign in required")?;
+    let result = match crate::repair::upload(owner, project_id, &request["resource"]).await {
+        Err(error) => Err(error),
+        Ok(()) if !crate::memory_upload::begin_dispatch(&db, &queued)? => {
+            return Err(replaced.into())
+        }
+        Ok(()) => crate::context_sharing::submit_suggestion(owner, &request).await,
+    };
+    let accepted = match result {
+        Ok(accepted) => accepted,
+        Err(error) => {
+            sync::record_upload_failure(&db, &queued, &error)?;
+            return Err(error);
+        }
+    };
+    let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+    crate::context_sharing::complete(&tx, &queued, &json!({"proposal":accepted}))?;
+    tx.execute(
+        "DELETE FROM outbox WHERE project=? AND id=?",
+        params![project_id, queued["id"].as_str()],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(accepted)
+}
 #[tauri::command]
 pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     if !crate::env::enabled() && (input["class"] == "env" || action == "replace-env") {
@@ -928,10 +1041,16 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
         }
         "refresh-draft"=>{
             let id=input["id"].as_str().ok_or("Choose a draft")?;
-            let mut draft=db::rows(&db,"SELECT value FROM drafts WHERE id=? AND project=?",&[&id,&project_id])?.into_iter().next().ok_or("Draft unavailable")?;
+            let tx = rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+            let mut draft=db::rows(&tx,"SELECT value FROM drafts WHERE id=? AND project=?",&[&id,&project_id])?.into_iter().next().ok_or("Draft unavailable")?;
             if draft["status"]=="proposed" {return Err("This suggestion is still pending; review its decision before retrying".into());}
+            if draft["status"] == "retained" {return Err("This snapshot is retained privately".into());}
+            let frozen: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE project=? AND json_extract(value,'$.skillImport')=? AND (json_extract(value,'$.automaticSkillMerge')=1 OR outbox.id=?))", params![project_id, id, draft["automaticMergeRequestId"].as_str()], |row| row.get(0)).map_err(|e|e.to_string())?;
+            if frozen {return Err("This skill update is queued. Wait for sync before refreshing the draft.".into());}
             draft["requestId"]=Value::Null;draft["submission"]=Value::Null;draft["request"]=Value::Null;draft["status"]=json!("local");
-            db::upsert(&db,"drafts",id,project_id,&draft)?;return Ok(draft);
+            db::upsert(&tx,"drafts",id,project_id,&draft)?;
+            tx.commit().map_err(|e|e.to_string())?;
+            return Ok(draft);
         }
         "draft"|"submit-draft"=>{
             let id=input["id"].as_str().ok_or("Choose a draft")?;
@@ -945,6 +1064,8 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
                 let (before,before_manifest)=if current["files"].is_array(){preview_files(&current["files"])?}else{(json!({}),json!([]))};
                 return Ok(json!({"draft":draft,"files":files,"manifest":manifest,"beforeManifest":before_manifest,"sourceUnavailable":crate::context_sharing::require_active_source(&p,&draft).is_err(),"related":related,"canPublish":can_publish,"baseRevision":current["revision"].as_u64().unwrap_or(0),"before":before}));
             }
+            if draft["status"] == "held" {return Ok(json!({"status":"held"}));}
+            if draft["status"] == "retained" {return Err("This snapshot is retained privately".into());}
             crate::context_sharing::require_active_source(&p,&draft)?;
             crate::skill_reconciliation::verify_candidate(&db,&p,&draft)?;
             if let Some(files) = input.get("reviewedFiles") {
@@ -960,17 +1081,31 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
                 }
             }
             if let Some(revision) = input.get("reviewedRevision") {
-                let prepared=crate::context_sharing::publication_resource(&db,project_id,&draft["resource"])?;
+                let tx = rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+                draft=db::rows(&tx,"SELECT value FROM drafts WHERE id=? AND project=?",&[&id,&project_id])?.into_iter().next().ok_or("Draft unavailable")?;
+                let prepared=crate::context_sharing::publication_resource(&tx,project_id,&draft["resource"])?;
                 let resource_id = prepared["resourceId"].as_str().ok_or("Missing resource")?;
-                let current = db::rows(&db, "SELECT value FROM resources WHERE id=? AND project=?", &[&resource_id, &project_id])?
+                let current = db::rows(&tx, "SELECT value FROM resources WHERE id=? AND project=?", &[&resource_id, &project_id])?
                     .first().and_then(|resource| resource["revision"].as_u64()).unwrap_or(0);
                 if revision.as_u64() != Some(current)
+                    || input.get("reviewedFiles").is_some_and(|files|files!=&draft["resource"]["files"])
                     || (!draft["submission"].is_null() && revision != &draft["submission"]["baseRevision"]) {
                     return Err("Local or shared files changed; review the update again".into());
                 }
+                let released=crate::memory_upload::allow_reviewed(&tx,project_id,&draft,&input)?;
+                if released {
+                    // The previous submission can share this draft ID after A → B → A.
+                    draft=db::rows(&tx,"SELECT value FROM drafts WHERE id=? AND project=?",&[&id,&project_id])?.into_iter().next().ok_or("Draft unavailable")?;
+                    draft.as_object_mut().ok_or("Invalid draft")?.remove("memoryUploadReview");
+                    draft["automaticSharing"]=json!(false);
+                }
                 draft["baseRevision"]=revision.clone();
                 draft["conflictReview"]=json!(false);
-                db::upsert(&db,"drafts",id,project_id,&draft)?;
+                db::upsert(&tx,"drafts",id,project_id,&draft)?;
+                tx.commit().map_err(|e|e.to_string())?;
+            }
+            if input["reviewedRevision"].is_null() {
+                crate::memory_upload::allow_reviewed(&db,project_id,&draft,&input)?;
             }
             if matches!(draft["resource"]["kind"].as_str(), Some("memory" | "skill")) && (input["publishIfAllowed"] == true || crate::context_sharing::publication_mode(&db, project_id, &draft["resource"])? == "publish") {
                 if input["publishIfAllowed"]==true && input["reviewedRevision"].is_null() {
@@ -980,6 +1115,11 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
                     db::upsert(&db,"drafts",id,project_id,&draft)?;
                 }
                 return crate::context_sharing::queue(&db, &p, id);
+            }
+            if crate::memory_upload::learned(&draft["resource"]) {
+                let accepted = submit_memory_suggestion(db, &p, id, project_id).await?;
+                record_usage("memory_candidate_submitted");
+                return Ok(accepted);
             }
             projects::require_sharing(&db,project_id,draft["resource"]["kind"].as_str().ok_or("Missing kind")?)?;
             let mut r=draft["resource"].clone();
@@ -1059,7 +1199,9 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     if db::get(&current, "user")? != account || db::get(&current, "config")?["apiUrl"] != service {
         return Err("Account or service changed. Reopen Settings.".into());
     }
-    if action == "request" {
+    // The two owner choices may each contain independent edits. The server
+    // returns their complete text under the same preview hash as the decision.
+    if action == "request" && result["request"]["decisionKind"] != "memory_conflict" {
         let r = &result["content"]["resource"];
         if r["files"].is_array() {
             let owner = account.as_str().ok_or("Sign in required")?;

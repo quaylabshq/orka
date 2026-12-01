@@ -372,6 +372,8 @@ mod doctor_tests {
 mod global_skill_tests;
 #[path = "governance_tests.rs"]
 mod governance_tests;
+#[path = "handoff_tests.rs"]
+mod handoff_tests;
 #[path = "hook_capture_tests.rs"]
 mod hook_capture_tests;
 #[path = "local_resource_tests.rs"]
@@ -1587,6 +1589,18 @@ impl Fixture {
             db,
             project,
         }
+    }
+    fn mock_claude(&self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let bin = self._home.path().join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(
+            bin.join("claude"),
+            "#!/bin/sh\nprintf '2.1.286 (Claude Code)\\n'\n",
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
     }
     fn select_codex_binary(&self) {
         if let Some(binary) = std::env::var_os("ORKA_TEST_CODEX_BINARY") {
@@ -3348,6 +3362,26 @@ fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
         db::profile_path(&id, cloud).unwrap(),
         db::profile_path(&id, private).unwrap()
     );
+}
+
+#[test]
+fn onboarding_marks_counts_from_incomplete_history() {
+    let home = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+    let fixture = Fixture::with_home(home);
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let metadata = json!({"type":"session_meta","payload":{"cwd":fixture.root,"id":"local"}});
+    fs::write(sessions.join("rollout-local.jsonl"), metadata.to_string()).unwrap();
+    let scan = || crate::onboarding::discovery::discover(None).unwrap();
+    let complete = scan();
+    assert_eq!(complete["projects"][0]["sessions"], 1);
+    assert_eq!(complete["projects"][0]["sessionsPartial"], false);
+
+    fs::write(sessions.join("rollout-unreadable.jsonl"), "broken data").unwrap();
+    let incomplete = scan();
+    assert_eq!(incomplete["incomplete"], true);
+    assert_eq!(incomplete["projects"][0]["sessions"], 1);
+    assert_eq!(incomplete["projects"][0]["sessionsPartial"], true);
 }
 
 #[test]

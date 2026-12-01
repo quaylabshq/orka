@@ -30,8 +30,13 @@ import type { IconGlyph } from "./icons.js";
 import { useMemberLabel } from "./member-names.js";
 import { memberLabel } from "./project-permissions.js";
 import { useQueuedUploadReview } from "./resource-menu.js";
-import { workspaceAttention } from "./sync-attention.js";
 import {
+  SessionRecoveryCard,
+  useSessionRecoveryReview,
+  type RecoveryResult,
+} from "./session-recovery-card.js";
+import {
+  indexSyncPanelAttention,
   leavesPanel,
   presentNow,
   resolveSyncPanel,
@@ -118,6 +123,15 @@ export function SyncMenu({
   onSettings: () => void;
 }) {
   const reviewUpload = useQueuedUploadReview();
+  const recoveryReview = useSessionRecoveryReview(state);
+  const [recoveryResult, setRecoveryResult] = useState<
+    (RecoveryResult & { projectId: string }) | null
+  >(null);
+  const currentRecoveryResult =
+    recoveryResult &&
+    state.projects.some((project) => project.id === recoveryResult.projectId)
+      ? recoveryResult
+      : null;
   const selectedMemberName = useMemberLabel(state.user);
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
@@ -130,6 +144,7 @@ export function SyncMenu({
     return () => window.clearInterval(timer);
   }, [open]);
   const {
+    user,
     projects,
     resources,
     bindings,
@@ -142,7 +157,8 @@ export function SyncMenu({
   // The 500 ms progress poll leaves these snapshot collections unchanged.
   const attention = useMemo(
     () =>
-      workspaceAttention({
+      indexSyncPanelAttention({
+        user,
         projects,
         resources,
         bindings,
@@ -153,6 +169,7 @@ export function SyncMenu({
         drafts,
       }),
     [
+      user,
       projects,
       resources,
       bindings,
@@ -448,6 +465,34 @@ export function SyncMenu({
               </div>
             )}
           </section>
+          {panel.now.kind !== "signedOut" && currentRecoveryResult && (
+            <section className="session-recovery-result" role="status">
+              <h4>
+                {currentRecoveryResult.queued}{" "}
+                {currentRecoveryResult.queued === 1 ? "choice" : "choices"}{" "}
+                queued for sync
+              </h4>
+              {currentRecoveryResult.failures.length > 0 && (
+                <>
+                  <p>
+                    {currentRecoveryResult.failures.length} still need review.
+                  </p>
+                  <ul>
+                    {currentRecoveryResult.failures.map((message, i) => (
+                      <li key={i}>{message}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <Button
+                variant="tertiary"
+                size="sm"
+                onClick={() => setRecoveryResult(null)}
+              >
+                Dismiss
+              </Button>
+            </section>
+          )}
           {tab && (
             <>
               <div className="sync-tabs" role="tablist" aria-label="Sync lists">
@@ -502,44 +547,78 @@ export function SyncMenu({
                           className="sync-needs"
                           aria-label={group.label ?? undefined}
                         >
-                          {group.rows.map((row) => (
-                            <li key={row.key} className="sync-needs-row">
-                              <div className="sync-needs-copy">
-                                <strong title={row.heading}>
-                                  {row.heading}
-                                </strong>
-                                <span
-                                  title={row.reason}
-                                  className={
-                                    row.kind === "actionError" ||
-                                    row.kind === "refreshError"
-                                      ? "sync-recovery-error"
-                                      : undefined
+                          {group.rows.map((row) =>
+                            row.kind === "sessionRecovery" ? (
+                              <li key={row.key}>
+                                <SessionRecoveryCard
+                                  episode={row.episode}
+                                  review={recoveryReview}
+                                  busy={busy}
+                                  sharing={
+                                    state.projects.find(
+                                      (project) => project.id === row.projectId,
+                                    )?.sharing?.session !== false
                                   }
-                                >
-                                  {row.reason}
-                                </span>
-                              </div>
-                              {row.action && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="sync-row-action"
-                                  data-focus={row.key}
-                                  aria-label={
-                                    working(row.key)
-                                      ? undefined
-                                      : (row.accessibleLabel ??
-                                        `${row.label} ${row.heading}`)
+                                  device={
+                                    state.devices?.find(
+                                      (device) =>
+                                        device.id === row.episode.device,
+                                    )?.name
                                   }
-                                  disabled={busy}
-                                  onClick={() => run(row.key, row.action!)}
-                                >
-                                  {working(row.key) ? "Working…" : row.label}
-                                </Button>
-                              )}
-                            </li>
-                          ))}
+                                  onOpen={(resourceId) =>
+                                    run(row.key, {
+                                      kind: "open",
+                                      projectId: row.projectId,
+                                      resourceId,
+                                    })
+                                  }
+                                  onFinish={(result) =>
+                                    setRecoveryResult({
+                                      ...result,
+                                      projectId: row.projectId,
+                                    })
+                                  }
+                                />
+                              </li>
+                            ) : (
+                              <li key={row.key} className="sync-needs-row">
+                                <div className="sync-needs-copy">
+                                  <strong title={row.heading}>
+                                    {row.heading}
+                                  </strong>
+                                  <span
+                                    title={row.reason}
+                                    className={
+                                      row.kind === "actionError" ||
+                                      row.kind === "refreshError"
+                                        ? "sync-recovery-error"
+                                        : undefined
+                                    }
+                                  >
+                                    {row.reason}
+                                  </span>
+                                </div>
+                                {row.action && (
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    className="sync-row-action"
+                                    data-focus={row.key}
+                                    aria-label={
+                                      working(row.key)
+                                        ? undefined
+                                        : (row.accessibleLabel ??
+                                          `${row.label} ${row.heading}`)
+                                    }
+                                    disabled={busy}
+                                    onClick={() => run(row.key, row.action!)}
+                                  >
+                                    {working(row.key) ? "Working…" : row.label}
+                                  </Button>
+                                )}
+                              </li>
+                            ),
+                          )}
                         </ul>
                       </div>
                     ))

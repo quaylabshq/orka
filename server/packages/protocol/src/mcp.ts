@@ -180,7 +180,7 @@ export const orkaTools = [
   ),
   define(
     "create_memory",
-    "Save new project or repository knowledge. Preserves project permissions and returns published or approval_required. A stable requestId prevents duplicate retries.",
+    "Save new project or repository knowledge. Optional mirrorOf binds the new memory to the matching accepted bytes of a readable learned-memory source in the same repository and scope. Preserves project permissions and returns published or approval_required. A stable requestId prevents duplicate retries.",
     z
       .object({
         ...operation,
@@ -189,6 +189,7 @@ export const orkaTools = [
         text: z.string().min(1).max(200000),
         scope: z.string().max(512).optional(),
         contextSources: z.array(id).max(100).optional(),
+        mirrorOf: id.optional(),
       })
       .strict(),
     "orka.write",
