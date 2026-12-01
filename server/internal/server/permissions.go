@@ -343,6 +343,27 @@ func (s *Store) sourcePermissions(q *Queries, user, project string, r, current O
 	if !q.Require(len(refs) <= 100, 400, "Too many context references") || !q.Require(!includes(refs, text(r["resourceId"])), 400, "A resource cannot derive from itself") {
 		return
 	}
+	saved := q.pullPermissions
+	defer func() { q.pullPermissions = saved }()
+	sharedResources := map[string]Object{}
+	userCaches := map[string]*pullPermissions{}
+	withUserCache := func(u string) {
+		cache := userCaches[u]
+		if cache == nil {
+			cache = &pullPermissions{
+				user:          u,
+				project:       project,
+				resources:     sharedResources,
+				resourceRules: map[string]Object{},
+				memberRules:   map[string]Object{},
+				decisions:     map[accessInput]Object{},
+			}
+			userCaches[u] = cache
+		}
+		q.pullPermissions = cache
+	}
+	withUserCache(user)
+
 	var reaches func(string, map[string]bool) bool
 	reaches = func(id string, seen map[string]bool) bool {
 		if id == text(r["resourceId"]) {
@@ -372,6 +393,7 @@ func (s *Store) sourcePermissions(q *Queries, user, project string, r, current O
 	}
 	for _, member := range q.Rows("select user_id from orka.members where project_id=$1", project) {
 		reader := text(member["user_id"])
+		withUserCache(reader)
 		allowed := true
 		for _, id := range refs {
 			if !s.canRead(q, reader, project, id) {
