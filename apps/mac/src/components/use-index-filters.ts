@@ -18,7 +18,6 @@ const initial: Record<Kind, IndexFilters> = {
   plan: opening("plan"),
 };
 
-/** Each collection's filters, and the header repository selection for ENVs. */
 export function useIndexFilters(scope: string) {
   const [stored, setStored] = useState({
     scope,

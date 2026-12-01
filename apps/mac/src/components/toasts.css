@@ -27,8 +27,6 @@
     justify-content: flex-end;
     transform: none;
   }
-  /* Margin centering keeps the modal's exact geometry without a transformed
-     containing block that would clip a viewport-positioned notification. */
   .modal.toast-host-modal {
     inset: 0;
     margin: auto;

@@ -53,7 +53,6 @@ await test("deletion summaries point to surviving new-file lines", () => {
     deletions: 1,
     ranges: "Line 2",
   });
-  // An independent later insertion must not hide an earlier deletion's position.
   assert.deepEqual(summarizeDiff("a\nb\nc\nd\n", "a\nc\nd\ne\n"), {
     additions: 1,
     deletions: 1,

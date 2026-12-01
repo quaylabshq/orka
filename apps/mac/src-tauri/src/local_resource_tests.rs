@@ -1,5 +1,5 @@
 use super::*;
-use crate::{commands, local_resources};
+use crate::{commands, history, local_resources};
 
 pub(super) fn prepare(f: &mut Fixture) {
     f.project["sharing"] =
@@ -40,17 +40,43 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
         .await
         .unwrap();
     assert_eq!(first["messages"][0]["text"], "Private conversation");
+    let first_snapshot = &first["sessionSnapshot"];
+    assert_eq!(
+        first_snapshot["snapshotHash"],
+        commands::session_snapshot_hash(&stored)
+    );
+    let cached_page = commands::session_messages(id.into(), None, Some(1), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(cached_page["sessionSnapshot"], *first_snapshot);
     let archive = native::codex_home().unwrap().join("archived_sessions");
     fs::create_dir_all(&archive).unwrap();
     let archived = archive.join(original.file_name().unwrap());
     let mut data = fs::read(&original).unwrap();
     data.extend(native::encode(&[json!({"type":"event_msg","payload":{"type":"user_message","message":"A later private turn"}})]));
     fs::write(&original, &data).unwrap();
+    // The reader follows the live bytes even before the catalog is refreshed.
+    let live = commands::session_messages(id.into(), None, Some(0), Some(200))
+        .await
+        .unwrap();
+    assert_ne!(live["sessionSnapshot"], *first_snapshot);
+    let previous = serde_json::from_value(first_snapshot.clone()).unwrap();
+    assert_eq!(
+        crate::handoffs::candidates_with(&f.db, id, Some(&previous)).unwrap_err(),
+        crate::handoffs::REVIEW_CHANGED
+    );
+    let shown = serde_json::from_value(live["sessionSnapshot"].clone()).unwrap();
+    let candidate = crate::handoffs::candidates_with(&f.db, id, Some(&shown)).unwrap();
+    assert_eq!(
+        candidate["sessionSnapshot"]["snapshotHash"],
+        live["sessionSnapshot"]["snapshotHash"]
+    );
     let refreshed = local_resources::catalog(&f.db, &f.project, "session").unwrap();
     fs::rename(&original, &archived).unwrap();
     let updated = commands::session_messages(id.into(), None, Some(0), Some(200))
         .await
         .unwrap();
+    assert_eq!(updated["sessionSnapshot"], live["sessionSnapshot"]);
     assert!(updated["messages"]
         .as_array()
         .unwrap()
@@ -76,6 +102,54 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
     assert!(f.outbox().is_empty());
     assert!(f.resources().is_empty());
     assert_eq!(fs::read(&archived).unwrap(), data);
+}
+
+#[tokio::test]
+async fn local_session_titles_follow_codex_thread_names_without_publishing() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let title = |f: &Fixture| {
+        local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"][0]["title"]
+            .clone()
+    };
+    assert_eq!(title(&f), "Private conversation");
+    let entry = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    let id = entry["resource"]["resourceId"].as_str().unwrap();
+    let thread = entry["nativeId"].as_str().unwrap();
+    let rollout = fs::read(entry["paths"][0].as_str().unwrap()).unwrap();
+    let index = native::codex_home().unwrap().join("session_index.jsonl");
+    // An earlier import can leave Orka's untitled placeholder as the Codex name.
+    let mut names = format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Imported session (copy)"})
+    );
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Private conversation");
+    names.push_str(&format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Review held uploads"})
+    ));
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Review held uploads");
+    // A rename only appends to the Codex index; the unchanged rollout stays cached.
+    names.push_str(&format!(
+        "{}\n",
+        json!({"id":thread,"thread_name":"Restore held uploads"})
+    ));
+    fs::write(&index, &names).unwrap();
+    assert_eq!(title(&f), "Restore held uploads");
+    assert_eq!(
+        commands::session_display_title(id.into()).await.unwrap(),
+        Some("Restore held uploads".into())
+    );
+    assert_eq!(
+        fs::read(entry["paths"][0].as_str().unwrap()).unwrap(),
+        rollout
+    );
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
 }
 
 #[tokio::test]
@@ -318,8 +392,6 @@ async fn local_library_restores_every_persistent_collection_while_sync_is_busy()
         );
         catalogs.push((kind, catalog));
     }
-    // Reopen the on-disk index, then make a new scan impossible. Reading the
-    // saved catalog must work without tool histories or a connected folder.
     f.db = db::open().unwrap();
     fs::remove_dir_all(&f.root).unwrap();
     fs::remove_dir_all(native::codex_home().unwrap()).unwrap();
@@ -328,7 +400,6 @@ async fn local_library_restores_every_persistent_collection_while_sync_is_busy()
         fs::remove_dir_all(claude).unwrap();
     }
     let lock = crate::projects::lock().unwrap();
-    // WAL readers must also work while a discovery transaction is uncommitted.
     f.db.execute_batch("BEGIN IMMEDIATE").unwrap();
     db::set(&f.db, "uncommitted-discovery", &json!(true)).unwrap();
     for (kind, expected) in &catalogs {
@@ -374,8 +445,6 @@ async fn local_library_cached_reads_are_read_only_and_preserve_scope_and_ownersh
         &published,
     )
     .unwrap();
-    // A lock-free read may normalize a shared version but must not persist
-    // provenance or change any catalog metadata while another writer runs.
     let before: i64 =
         f.db.pragma_query_value(None, "data_version", |row| row.get(0))
             .unwrap();
@@ -395,8 +464,6 @@ async fn local_library_cached_reads_are_read_only_and_preserve_scope_and_ownersh
         f.db.pragma_query_value(None, "data_version", |row| row.get(0))
             .unwrap();
     assert_eq!(before, after, "cached reads must not write provenance");
-    // A normal refresh records ownership; removing shared access cannot turn
-    // that teammate's snapshot into a personal local resource on restart.
     read(true).await.unwrap();
     f.db.execute("DELETE FROM resources WHERE id=?", [id])
         .unwrap();
@@ -503,8 +570,6 @@ fn local_library_groups_native_forks_without_changing_session_identity() {
 
     let codex_fork_path = codex_file(&codex_child, Some(&codex_parent));
     claude_file(&claude_child, Some(&claude_parent));
-    // Non-interactive Claude forks keep the request's originating session on
-    // replayed assistant messages, followed by replies authored in the new ID.
     let assistant = |origin: Option<&str>| {
         let uuid = uuid::Uuid::new_v4().to_string();
         let mut record = json!({"type":"assistant","uuid":uuid,"sessionId":claude_resumed_fork,"cwd":f.root,"message":{"role":"assistant","content":"Example Claude reply"}});
@@ -520,7 +585,6 @@ fn local_library_groups_native_forks_without_changing_session_identity() {
         native::encode(&[inherited, assistant(Some(&claude_parent)), assistant(None)]),
     )
     .unwrap();
-    // A matching UUID from a different provider cannot become a parent.
     claude_file(&orphan, Some(&codex_parent));
     let after = local_resources::catalog(&f.db, &f.project, "session").unwrap();
     assert_eq!(after["errors"], json!([]));
@@ -790,6 +854,324 @@ fn local_library_first_discovery_keeps_healthy_sessions_beside_corrupt_unrelated
 }
 
 #[test]
+fn local_library_discovers_oversized_claude_without_creating_a_snapshot() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{native_id}.jsonl"));
+    let prefix = native::encode(&[json!({
+        "type":"user", "cwd":f.root, "sessionId":native_id,
+        "message":{"role":"user", "content":"Open the native Claude history"}
+    })]);
+    fs::write(&path, &prefix).unwrap();
+    let size = history::MAX_FILE + 1;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(size)
+        .unwrap();
+    let result = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(result["errors"], json!([]));
+    let resource = result["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == "claude")
+        .unwrap();
+    assert_eq!(resource["title"], "Open the native Claude history");
+    assert_eq!(resource["oversizedLocalSession"], json!({"sizeBytes":size}));
+    assert_eq!(resource["files"], json!([]));
+    assert_eq!(resource["local"], true);
+    let source = local_resources::open_oversized_transcript(&f.db, resource).unwrap();
+    assert_eq!(source.path, path.canonicalize().unwrap());
+    assert_eq!(source.native_id, native_id);
+    assert_eq!(source.tool, "claude");
+    assert_eq!(source.stamp.length, size);
+    let mut read = vec![0; prefix.len()];
+    (&source.file).read_exact(&mut read).unwrap();
+    assert_eq!(read, prefix);
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
+    assert!(indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .iter()
+        .all(|entry| entry["resource"]["source"] != "claude"));
+}
+
+#[test]
+fn local_library_streams_oversized_claude_with_metadata_beyond_the_fast_prefix() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let size = history::MAX_FILE + 1;
+    let large = "a".repeat(history::MAX_ATTRIBUTION_PREFIX as usize + 1);
+    let headings = [
+        "Claude with a large first message",
+        "Claude after tool output",
+    ];
+    for (preceded, heading) in headings.into_iter().enumerate() {
+        let native_id = uuid::Uuid::new_v4().to_string();
+        let path = directory.join(format!("{native_id}.jsonl"));
+        let mut message = json!({
+            "type":"user", "cwd":f.root, "sessionId":native_id,
+            "message":{"role":"user", "content":format!("{heading}\n{}", "more ".repeat(32))}
+        });
+        let records = if preceded == 0 {
+            message["padding"] = json!(large);
+            vec![message]
+        } else {
+            vec![
+                json!({"type":"progress","data":"Starting"}),
+                json!({"type":"progress","data":large}),
+                message,
+            ]
+        };
+        fs::write(&path, native::encode(&records)).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    }
+
+    let catalog = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(catalog["errors"], json!([]));
+    let rows = catalog["resources"].as_array().unwrap();
+    for heading in headings {
+        let resource = rows.iter().find(|row| row["title"] == heading).unwrap();
+        assert_eq!(resource["oversizedLocalSession"], json!({"sizeBytes":size}));
+        assert_eq!(resource["files"], json!([]));
+        let id = resource["resourceId"].as_str().unwrap();
+        let opened = tauri::async_runtime::block_on(crate::transcript::open_transcript(
+            id.into(),
+            None,
+            Some(true),
+        ))
+        .unwrap();
+        let opened = serde_json::to_value(opened).unwrap();
+        assert!(opened["sessionSnapshot"].is_null());
+        let reader = opened["readerId"].as_str().unwrap();
+        let page = tauri::async_runtime::block_on(crate::transcript::read_transcript(
+            reader.into(),
+            Some(0),
+            96,
+            None,
+        ))
+        .unwrap();
+        let page = serde_json::to_value(page).unwrap();
+        assert!(page["text"].as_str().unwrap().contains(heading), "{page}");
+        crate::transcript::close_transcript(reader.into()).unwrap();
+    }
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
+}
+
+#[test]
+fn local_library_routes_oversized_claude_to_dialogue_instead_of_progress() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let other = f._home.path().join("unrelated-project");
+    fs::create_dir(&other).unwrap();
+    let other = other.canonicalize().unwrap();
+    let mut wrong_project = f.project.clone();
+    wrong_project["id"] = json!(uuid::Uuid::new_v4().to_string());
+    wrong_project["path"] = json!(other);
+    db::upsert(
+        &f.db,
+        "projects",
+        wrong_project["id"].as_str().unwrap(),
+        "",
+        &wrong_project,
+    )
+    .unwrap();
+
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let directory = native::claude_home().unwrap().join("projects/fixture");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join(format!("{native_id}.jsonl"));
+    let progress = json!({"type":"progress","cwd":other,"sessionId":native_id});
+    let title = "Dialogue belongs to the connected repository";
+    let padding = "a".repeat(history::MAX_ATTRIBUTION_PREFIX as usize);
+    let dialogue = json!({"type":"user","cwd":f.root,"sessionId":native_id,"message":{"role":"user","content":title},"padding":padding});
+    fs::write(&path, native::encode(&[progress, dialogue])).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(history::MAX_FILE + 1)
+        .unwrap();
+
+    let wrong = local_resources::catalog(&f.db, &wrong_project, "session").unwrap();
+    assert_eq!(wrong["resources"], json!([]));
+    assert_eq!(wrong["errors"], json!([]));
+    let right = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let row = right["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"] == "claude")
+        .unwrap();
+    assert_eq!(right["errors"], json!([]));
+    assert_eq!(row["title"], title);
+    assert_eq!(row["projectId"], f.project["id"]);
+    assert!(local_resources::open_oversized_transcript(&f.db, row).is_ok());
+}
+
+#[test]
+fn local_library_keeps_oversized_codex_identity_and_last_published_version() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let catalog = || local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let initial = catalog();
+    let id = initial["resources"][0]["resourceId"].as_str().unwrap();
+    let entry = local_resources::resource(&f.db, id).unwrap();
+    let path = PathBuf::from(entry["paths"][0].as_str().unwrap());
+    let original = fs::read(&path).unwrap();
+    let mut published = initial["resources"][0].clone();
+    published.as_object_mut().unwrap().remove("local");
+    published["revision"] = json!(7);
+    let project_id = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "resources", id, project_id, &published).unwrap();
+
+    let set_size = |size: u64| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+    };
+    set_size(history::MAX_FILE + 1);
+    let grown = catalog();
+    assert_eq!(grown["resources"].as_array().unwrap().len(), 1);
+    let current = &grown["resources"][0];
+    assert_eq!(current["resourceId"], id);
+    assert_eq!(current["revision"], 7);
+    assert_eq!(current["sharedRevision"], 7);
+    assert_eq!(current["localChanges"], true);
+    assert_eq!(current["files"], json!([]));
+    assert_eq!(
+        current["oversizedLocalSession"]["sizeBytes"],
+        history::MAX_FILE + 1
+    );
+    assert_eq!(f.resources(), vec![published.clone()]);
+    assert!(f.outbox().is_empty());
+    assert!(local_resources::open_oversized_transcript(&f.db, current).is_ok());
+
+    // A different inode with the same path and metadata cannot replace the
+    // cataloged original before a fresh discovery.
+    let previous = f._home.path().join("previous.jsonl");
+    fs::rename(&path, &previous).unwrap();
+    fs::write(&path, &original).unwrap();
+    set_size(history::MAX_FILE + 1);
+    assert!(local_resources::open_oversized_transcript(&f.db, current).is_err());
+    fs::rename(&previous, &path).unwrap();
+
+    set_size(original.len() as u64);
+    let recovered = catalog();
+    assert_eq!(recovered["resources"][0]["resourceId"], id);
+    assert_eq!(recovered["resources"][0]["files"], published["files"]);
+    assert!(recovered["resources"][0]["oversizedLocalSession"].is_null());
+    assert_eq!(f.resources(), vec![published]);
+    assert!(f.outbox().is_empty());
+}
+
+#[test]
+fn local_library_lists_oversized_pi_and_compressed_codex() {
+    use std::io::Write;
+
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let smaller = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let mut published = smaller["resources"][0].clone();
+    published.as_object_mut().unwrap().remove("local");
+    published["revision"] = json!(1);
+    let resource_id = published["resourceId"].as_str().unwrap();
+    let original = local_resources::resource(&f.db, resource_id).unwrap();
+    let rollout = PathBuf::from(original["paths"][0].as_str().unwrap());
+    let compressed = rollout.with_extension("jsonl.zst");
+    let mut encoder =
+        zstd::stream::write::Encoder::new(fs::File::create(&compressed).unwrap(), 1).unwrap();
+    encoder.write_all(&fs::read(&rollout).unwrap()).unwrap();
+    let padding = vec![b'\n'; 64 * 1024];
+    for _ in 0..=history::MAX_FILE / padding.len() as u64 {
+        encoder.write_all(&padding).unwrap();
+    }
+    encoder.finish().unwrap();
+    fs::remove_file(rollout).unwrap();
+    assert!(fs::metadata(compressed).unwrap().len() < history::MAX_FILE);
+    let project_id = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "resources", resource_id, project_id, &published).unwrap();
+    db::upsert(
+        &f.db,
+        "bindings",
+        resource_id,
+        project_id,
+        &json!({"base":published,"nativeId":original["nativeId"],"paths":original["paths"]}),
+    )
+    .unwrap();
+    f.db.execute("DELETE FROM local_resources WHERE id=?", [resource_id])
+        .unwrap();
+    assert!(local_resources::has_oversized_native_session(&f.db, &published).unwrap());
+
+    let pi_id = uuid::Uuid::new_v4().to_string();
+    let pi_dir = crate::pi_sessions::directory().unwrap();
+    fs::create_dir_all(&pi_dir).unwrap();
+    let pi = pi_dir.join(format!("{pi_id}.jsonl"));
+    let pi_records = [
+        json!({"type":"session","version":3,"id":pi_id,"cwd":f.root}),
+        json!({"type":"message","id":"start","parentId":null,"message":{"role":"user","content":"Prompt from the prefix branch"}}),
+    ];
+    assert_eq!(
+        native::session_info("pi", &pi_records).unwrap().2,
+        "Prompt from the prefix branch"
+    );
+    fs::write(&pi, native::encode(&pi_records)).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&pi)
+        .unwrap()
+        .set_len(history::MAX_FILE + 1)
+        .unwrap();
+
+    let catalog = local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert_eq!(catalog["errors"], json!([]));
+    let resources = catalog["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 2);
+    let codex = resources
+        .iter()
+        .find(|row| row["source"] == "codex")
+        .unwrap();
+    assert_eq!(
+        codex["oversizedLocalSession"],
+        json!({"sizeBytes":history::MAX_FILE + 1,"sizeIsLowerBound":true})
+    );
+    assert_eq!(codex["files"], json!([]));
+    assert_eq!(
+        local_resources::open_oversized_transcript(&f.db, codex)
+            .err()
+            .as_deref(),
+        Some("oversized_transcript_compressed")
+    );
+    let pi = resources.iter().find(|row| row["source"] == "pi").unwrap();
+    assert_eq!(pi["title"], format!("Pi session {}", &pi_id[..8]));
+    assert_eq!(
+        pi["oversizedLocalSession"],
+        json!({"sizeBytes":history::MAX_FILE + 1})
+    );
+    assert_eq!(pi["files"], json!([]));
+    let original = local_resources::open_oversized_transcript(&f.db, pi).unwrap();
+    assert_eq!((original.tool, original.native_id), ("pi".into(), pi_id));
+    assert!(f.outbox().is_empty());
+    assert_eq!(f.resources(), vec![published]);
+}
+
+#[test]
 fn local_library_unattributed_oversized_history_preserves_last_known_sessions() {
     let mut f = Fixture::new();
     prepare(&mut f);
@@ -858,7 +1240,6 @@ fn local_library_preserves_published_owner_and_private_session_updates() {
     )
     .unwrap();
     let native = local_resources::resource(&f.db, &id).unwrap();
-    // A published snapshot remains frozen as this Mac's native conversation grows.
     let entry = db::rows(
         &f.db,
         "SELECT value FROM local_resources WHERE id=?",
@@ -983,7 +1364,6 @@ fn local_library_keeps_imported_session_provenance_after_binding_removal() {
     assert_eq!(found["resources"][0]["resourceId"], imported_id);
     f.db.execute("DELETE FROM resources", []).unwrap();
     f.db.execute("DELETE FROM bindings", []).unwrap();
-    // The one-off sharing plugin also refreshes this same private cache.
     let selected = indexer::discover(&f.db, &f.project, "session").unwrap();
     assert_eq!(selected[0]["resource"]["resourceId"], imported_id);
     let found = local_resources::catalog(&f.db, &f.project, "session").unwrap();

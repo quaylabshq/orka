@@ -33,7 +33,6 @@ export interface MemoryDetailProps {
   deviceId: string;
   busy: boolean;
   accessRequest?: React.ReactNode;
-  /** The project's unresolved conflicts; only this resource's are shown. */
   conflicts: SessionConflict[];
   view: ResourceView;
   actions: ResourceActionHandlers;
@@ -41,7 +40,6 @@ export interface MemoryDetailProps {
   onError: (message: string) => void;
 }
 
-/** The memory and plan reader on the shared detail shell. */
 export function MemoryDetail({
   resource,
   title,

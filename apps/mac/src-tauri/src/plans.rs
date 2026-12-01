@@ -193,8 +193,6 @@ fn expand_path(raw: &str, cwd: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-// References are accepted only from provider metadata and tool inputs, never
-// arbitrary conversation text that happens to mention another project's file.
 pub fn references(source: &str, root: &Path, records: &[Value]) -> Result<Vec<PathBuf>> {
     let project = project_directory(root, source)?;
     let native = native_directory(source)?;

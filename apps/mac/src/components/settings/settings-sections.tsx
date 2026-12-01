@@ -182,7 +182,6 @@ export function SettingsFolder({
                 const folderState = source.path
                   ? (source.folderState ?? "connected")
                   : "locate";
-                // Legacy single-folder projects have no per-source count.
                 const pending = source.queuedChanges ?? queued;
                 const connect = () =>
                   source.id

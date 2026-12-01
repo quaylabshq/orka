@@ -4,7 +4,6 @@ export interface SkillMarkdown {
   name: string;
   description: string;
   body: string;
-  /** A frontmatter block is present but could not be read as metadata. */
   invalid: boolean;
 }
 
@@ -17,7 +16,6 @@ export function readSkillMarkdown(content: string): SkillMarkdown {
     const doc = parseDocument(match[1], { logLevel: "silent" });
     if (doc.errors.length || !isMap(doc.contents))
       return { ...fallback, invalid: true };
-    // Read scalars without resolving YAML aliases or materializing collections.
     const name = doc.get("name");
     const description = doc.get("description");
     return {

@@ -8,8 +8,6 @@ import { Icon, type ControlSize } from "../apps/mac/src/components/icon.js";
 import { IconButton } from "../apps/mac/src/components/icon-button.js";
 import postcss from "postcss";
 
-// Render the actual components with production CSS, so the review artifact
-// catches missing Tailwind classes as well as component/stylesheet drift.
 const assets = new URL("../apps/mac/dist/assets/", import.meta.url);
 const cssFile = readdirSync(assets).find((file) => file.endsWith(".css"));
 if (!cssFile)
@@ -28,8 +26,6 @@ const h = React.createElement;
 const sizes: ControlSize[] = ["lg", "md", "sm"];
 const variants = ["primary", "secondary", "tertiary"] as const;
 const states = ["Default", "Hover", "Pressed", "Focus", "Disabled"] as const;
-// Pin real production pseudo-states for side-by-side comparison. These
-// aliases exist only in the gallery, not in the component API or app CSS.
 const stateRules: string[] = [];
 postcss.parse(css).walkRules((rule) => {
   const selectors = rule.selectors.filter(
@@ -48,7 +44,6 @@ postcss.parse(css).walkRules((rule) => {
         )
         .join(","),
     });
-    // Keep pointer and reduced-motion conditions around the pinned states.
     for (
       let parent: typeof rule.parent | postcss.Document = rule.parent;
       parent;

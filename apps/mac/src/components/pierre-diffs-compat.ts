@@ -3,11 +3,6 @@ type PierreRuntime = Pick<
   "CSS" | "CSSStyleSheet" | "ShadowRoot" | "RegExp"
 >;
 
-/**
- * Pierre 1.6.4 requires modern WebKit even though Orka supports macOS 12.
- * Detect the renderer's actual features, not the OS or browser user agent, so
- * older WebViews can offer Open in editor instead of mounting a broken diff.
- */
 export function supportsPierreDiffs(
   runtime: PierreRuntime = globalThis,
 ): boolean {

@@ -28,6 +28,7 @@ await test("desktop event names match the native contract and each connector too
     "share_selected",
     "list_local_skills",
     "install_skill",
+    "open_session",
     "get_sync_status",
     "retry_sync",
     "repair_sync",

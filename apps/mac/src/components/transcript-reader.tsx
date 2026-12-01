@@ -23,6 +23,16 @@ import {
 } from "./transcript-range.js";
 
 const PREVIEW_TOO_LARGE = "transcript_preview_too_large";
+const unsupportedOriginals = new Map([
+  [
+    "oversized_transcript_compressed",
+    "Open this session in Codex to read its compressed transcript.",
+  ],
+  [
+    "oversized_transcript_inherited",
+    "Open this session in Codex to read its inherited history.",
+  ],
+]);
 const EDGE_HEIGHT = 64;
 const CACHE_BYTES = 512 * 1024;
 const LOOKAHEAD_PX = 4800;
@@ -35,7 +45,6 @@ const preparingJump = {
   end: "Preparing the end of the transcript…",
 };
 
-// After a seek, pages can produce blocks with the same start and different ends.
 function blockKey(block: TranscriptBlock) {
   return `${block.offset}-${block.end}`;
 }
@@ -43,10 +52,12 @@ function blockKey(block: TranscriptBlock) {
 interface TranscriptReaderProps {
   id: string;
   conflictId: string;
+  localOriginal?: boolean;
   readerRef: React.RefObject<HTMLDivElement | null>;
   busy: boolean;
   offline: boolean;
-  onDownload: (snapshot: SessionSnapshotDownload | null) => void;
+  onDownload?: (snapshot: SessionSnapshotDownload | null) => void;
+  onSnapshotChange?: (snapshot: SessionSnapshotDownload | null) => void;
   onReady?: () => void;
 }
 
@@ -57,11 +68,25 @@ interface OpenTranscript extends SessionTranscriptOpen {
 }
 
 export function TranscriptReader(props: TranscriptReaderProps) {
-  const { id, conflictId, busy, offline, onDownload, readerRef } = props;
+  const {
+    id,
+    conflictId,
+    localOriginal,
+    busy,
+    offline,
+    onDownload,
+    readerRef,
+  } = props;
   const [opened, setOpened] = useState<OpenTranscript | null>(null);
   useLayoutEffect(() => {
     if (readerRef.current) readerRef.current.scrollTop = 0;
   }, [readerRef, opened?.viewKey]);
+  const { onSnapshotChange } = props;
+  const snapshot = opened?.removed ? null : (opened?.sessionSnapshot ?? null);
+  useLayoutEffect(() => {
+    onSnapshotChange?.(snapshot);
+    return () => onSnapshotChange?.(null);
+  }, [onSnapshotChange, snapshot]);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const openFailureRetry = useRef<HTMLButtonElement>(null);
@@ -82,6 +107,7 @@ export function TranscriptReader(props: TranscriptReaderProps) {
     void invoke<SessionTranscriptOpen>("open_transcript", {
       id,
       conflictId: conflictId || null,
+      ...(localOriginal && !conflictId && { localOriginal: true }),
     }).then(
       (result) => {
         readerId = result.readerId;
@@ -90,22 +116,25 @@ export function TranscriptReader(props: TranscriptReaderProps) {
         } else {
           setOpened((previous) => {
             const snapshot = result.sessionSnapshot;
-            // A new native handle can address the same immutable transcript.
-            const sameSnapshot =
-              snapshot?.snapshotHash &&
-              snapshot.snapshotHash ===
-                previous?.sessionSnapshot?.snapshotHash &&
-              (snapshot.conflictId ?? null) ===
-                (previous.sessionSnapshot.conflictId ?? null);
+            const previousSnapshot = previous?.sessionSnapshot;
+            const localRevision = result.localContentRevision;
+            const previousLocalRevision = previous?.localContentRevision;
+            const sameVersion =
+              previous &&
+              ((localRevision && localRevision === previousLocalRevision) ||
+                (snapshot?.snapshotHash &&
+                  snapshot.snapshotHash === previousSnapshot?.snapshotHash &&
+                  (snapshot.conflictId ?? null) ===
+                    (previousSnapshot.conflictId ?? null)));
             return {
               ...result,
               attempt,
-              viewKey: sameSnapshot ? previous.viewKey : attempt,
-              changedOnRetry: sameSnapshot
+              viewKey: sameVersion ? previous.viewKey : attempt,
+              changedOnRetry: sameVersion
                 ? previous.changedOnRetry
                 : Boolean(
-                    previous?.sessionSnapshot?.snapshotHash &&
-                    snapshot?.snapshotHash,
+                    (previousLocalRevision && localRevision) ||
+                    (previousSnapshot?.snapshotHash && snapshot?.snapshotHash),
                   ),
             };
           });
@@ -113,7 +142,6 @@ export function TranscriptReader(props: TranscriptReaderProps) {
       },
       (reason: unknown) => {
         if (!disposed) {
-          // A failed open cannot confirm continued access to the retained text.
           setOpened(null);
           setError(String(reason));
         }
@@ -123,33 +151,44 @@ export function TranscriptReader(props: TranscriptReaderProps) {
       disposed = true;
       if (readerId) close(readerId);
     };
-  }, [id, conflictId, attempt]);
+  }, [id, conflictId, localOriginal, attempt]);
 
-  const download = opened?.removed ? null : (
-    <Button
-      size="sm"
-      variant="secondary"
-      disabled={busy || (!!conflictId && !opened?.sessionSnapshot)}
-      className="transcript-download"
-      onClick={() => onDownload(opened?.sessionSnapshot ?? null)}
-    >
-      <Icon icon={DownloadIcon} size="xs" />
-      {conflictId ? "Download incoming version" : "Download session"}
-    </Button>
-  );
-  if (error === PREVIEW_TOO_LARGE)
+  const download =
+    !onDownload || opened?.removed ? null : (
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy || (!!conflictId && !opened?.sessionSnapshot)}
+        className="transcript-download"
+        onClick={() => onDownload(opened?.sessionSnapshot ?? null)}
+      >
+        <Icon icon={DownloadIcon} size="xs" />
+        {conflictId ? "Download incoming version" : "Download session"}
+      </Button>
+    );
+  const unsupported = unsupportedOriginals.get(error);
+  if (unsupported || error === PREVIEW_TOO_LARGE)
     return (
       <ReaderState
         illustration="preview-unavailable"
-        title="Transcript exceeds the preview limit"
-        message="Download this version to read the full transcript."
-        action={download}
+        title={
+          unsupported
+            ? "Transcript preview unavailable"
+            : "Transcript exceeds the preview limit"
+        }
+        message={
+          unsupported ??
+          (download
+            ? "Download this version to read the full transcript."
+            : "Open this session in its original app to read the full transcript.")
+        }
+        action={unsupported ? null : download}
       />
     );
   if (!opened)
     return (
       <section aria-label="Transcript text" className="transcript-reader">
-        <div className="transcript-actions">{download}</div>
+        {download && <div className="transcript-actions">{download}</div>}
         {error ? (
           <TranscriptError
             offline={offline}
@@ -361,8 +400,6 @@ function TranscriptText({
       );
     },
     scrollMargin: geometry.margin,
-    // Preserve the reading position when a prepend or trim moves the first block.
-    // Anchoring to the end on append would follow a newly measured last block.
     anchorTo: readingText && firstBlockChanged ? "end" : "start",
     followOnAppend: false,
     overscan: 2,
@@ -439,8 +476,6 @@ function TranscriptText({
         eof: backwards ? current.eof : range.eof,
       };
 
-      // Keep the scroll extent within a browser-safe height on dense logs.
-      // The discarded edge can be read again when the user reverses direction.
       const view = virtualizer.range;
       if (combined.length > MAX_WINDOW_BLOCKS && view) {
         const excess = combined.length - MAX_WINDOW_BLOCKS + TRIM_WINDOW_BLOCKS;
@@ -470,7 +505,6 @@ function TranscriptText({
       if (current?.blocks[0] === next.blocks[0])
         appendedAt.current = readerRef.current?.scrollTop ?? null;
       if (range.eof && nextBlocks.length === 1) {
-        // A one-line ending replaces the loading row without shrinking the viewport.
         finalEdgeBlock.current = nextBlocks[0];
       }
     }
@@ -530,8 +564,6 @@ function TranscriptText({
       })
       .catch((reason: unknown) => {
         if (ticket !== generation.current) return;
-        // A native read error closes this handle. A queued jump or an effect
-        // from an earlier render must not reuse it before Retry reopens it.
         readerClosed.current = true;
         queuedJump.current = null;
         if (reason === PREVIEW_TOO_LARGE) {
@@ -576,7 +608,6 @@ function TranscriptText({
     }
   });
 
-  // Closing the native reader cancels preparation. Disregard any late IPC reply.
   useEffect(
     () => () => {
       generation.current++;
@@ -609,8 +640,6 @@ function TranscriptText({
       );
       const previous = previousListMargin.current;
       if (previous !== null && margin !== previous) {
-        // The virtualizer anchors the added records, but the final prepend
-        // also removes the reserved loading space above the list.
         scroller.scrollTop += margin - previous;
         previousListMargin.current = null;
       }
@@ -650,8 +679,6 @@ function TranscriptText({
       });
       setAnnouncement(end ? "End of transcript" : "Start of transcript");
     } else if (appendedAt.current !== null) {
-      // Measuring an append can release an old scroll adjustment clamped at the
-      // previous bottom. Preserve the position the reader actually reached.
       const top = appendedAt.current;
       appendedAt.current = null;
       if (readerRef.current && readerRef.current.scrollTop !== top)
@@ -746,7 +773,6 @@ function TranscriptText({
         return;
       }
 
-      // DOM Range concatenates text nodes without adding block separators.
       event.clipboardData?.setData("text/plain", range.toString());
       setAnnouncement("");
     };
@@ -764,7 +790,6 @@ function TranscriptText({
       ...blocks.slice(first, last + 1).map(({ offset }) => offset),
       ...selected,
     ]);
-    // Revisit stale positions without evicting the text currently being read.
     for (const offset of keep) {
       const entry = cache.current.get(offset);
       if (!entry) continue;
@@ -786,7 +811,6 @@ function TranscriptText({
       read({ kind: "initial", offset: 0 });
       return;
     }
-    // Load visible gaps first, then reuse the same batch path for overscan.
     let missing = -1;
     for (let i = first; i <= last; i++) {
       if (cache.current.has(blocks[i].offset)) continue;
@@ -821,8 +845,6 @@ function TranscriptText({
       virtualizer.scrollDirection === "backward" &&
       (readingText || !fetchedAtHeader.current)
     ) {
-      // A fast drag to the header exposes one earlier page without draining the
-      // entire history while the controls above the transcript remain visible.
       fetchedAtHeader.current = !readingText;
       read({ kind: "before", offset: index.start });
     } else if (
@@ -889,7 +911,6 @@ function TranscriptText({
   const showAnnouncement =
     announcement.startsWith("Preparing") || announcement.startsWith("Select");
 
-  // Retry obtains a fresh native handle before resuming this snapshot.
   return (
     <section
       ref={region}

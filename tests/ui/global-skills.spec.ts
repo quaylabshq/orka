@@ -237,7 +237,6 @@ async function fixture(page: Page, mode = "normal") {
                 mode === "empty"
                   ? []
                   : skills
-                      // Its folder was removed after the first scan.
                       .filter(
                         (skill) =>
                           !(
@@ -416,7 +415,6 @@ for (const viewport of [
     const dialog = popover(page);
     await expect(pick(page, "Code review")).toBeVisible();
     await expect(pick(page, "Writing guide")).toBeVisible();
-    // Skills already in the project, or that cannot be read, stay hidden.
     await expect(pick(page, "existing")).toHaveCount(0);
     await expect(pick(page, "unsafe")).toHaveCount(0);
     await expect(dialog.getByText("22 global skills")).toBeVisible();
@@ -450,7 +448,6 @@ test("search matches names and reveals skills that cannot be added", async ({
     name: "Search global skills",
   });
   await expect(search).toBeFocused();
-  // Descriptions are not searched.
   await search.fill("supporting scripts");
   await expect(dialog.getByText("No global skills match")).toBeVisible();
   await dialog.getByRole("button", { name: "Clear search" }).last().click();
@@ -607,7 +604,6 @@ for (const viewport of [
     await popover(page)
       .getByRole("button", { name: "Add 1 skill", exact: true })
       .click();
-    // The popover closes and a toast says where the skill went.
     await expect(popover(page)).toBeHidden();
     await expect(page.getByText("Code review added to Orka")).toBeVisible();
     await expect(rows(page)).toHaveCount(1);
@@ -615,7 +611,6 @@ for (const viewport of [
     await expect(row).toContainText("Code review");
     await expect(row).toContainText("Sharing queued");
     await expect(row.getByLabel("On this Mac")).toBeVisible();
-    // Everything here is yours, so there is nobody to credit.
     await expect(
       page.getByRole("columnheader", { name: "Shared by" }),
     ).toHaveCount(0);
@@ -719,7 +714,6 @@ test("without a folder the popover offers to connect one; an empty scan says so"
     popover(page).getByRole("button", { name: "Connect folder" }),
   ).toBeEnabled();
   expect(await calls(page, "scan_global_skills")).toHaveLength(0);
-  // The button opens the macOS folder picker; cancelling it changes nothing.
   await popover(page).getByRole("button", { name: "Connect folder" }).click();
   await expect
     .poll(async () => (await calls(page, "plugin:dialog|open")).length)
@@ -779,7 +773,6 @@ test("adding locks the popover until the one request finishes", async ({
   await expect(
     dialog.getByRole("searchbox", { name: "Search global skills" }),
   ).toBeDisabled();
-  // Keyboard and pointer interaction keep the user in the picker mid-add.
   await page.keyboard.press("Escape");
   await page.keyboard.press("Tab");
   await expect(dialog).toBeFocused();
@@ -916,7 +909,6 @@ test("Select all follows the search and only ticked skills are added", async ({
   await dialog
     .getByRole("searchbox", { name: "Search global skills" })
     .fill("");
-  // The earlier pick survived the search, and nothing hidden was ticked.
   await expect(pick(page, "Writing guide")).toBeChecked();
   await expect(pick(page, "Code review")).toBeChecked();
   await expect(pick(page, "Extra skill 0")).not.toBeChecked();
@@ -978,7 +970,6 @@ test("a stale skill stays ticked for another try while the rest are added", asyn
       .locator(".add-skills-row", { hasText: "Writing guide" })
       .getByLabel("Couldn’t be added"),
   ).toBeVisible();
-  // The one that went in has left the list.
   await expect(pick(page, "Code review")).toHaveCount(0);
   const dismiss = page.getByRole("button", { name: "Dismiss", exact: true });
   await expect(
@@ -1037,7 +1028,6 @@ test("choosing a repository with the keyboard changes the destination without ad
   await expect(page.getByRole("menuitemradio").nth(1)).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(destination).toContainText("backen");
-  // Enter chose the repository; it did not submit the earlier selection.
   expect(await calls(page, "add_global_skills")).toHaveLength(0);
   await expect(pick(page, "Code review")).not.toBeChecked();
   await expect(dialog).toBeVisible();
@@ -1105,7 +1095,6 @@ test("changing repositories clears the selection and scopes the add to the chose
   await expect(destination).toContainText("orka-platform-infrastructure");
   await destination.click();
   const options = page.getByRole("menuitemradio");
-  // Only repositories with a folder on this Mac are offered.
   await expect(options).toHaveText([
     "orka-platform-infrastructure · deskto",
     "orka-platform-infrastructure · backen",

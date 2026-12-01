@@ -28,7 +28,6 @@
   flex-direction: column;
 }
 
-/* The app's base label style stacks its children; these labels are rows. */
 .add-skills-search,
 .add-skills-select-all,
 .add-skills-row {
@@ -217,7 +216,6 @@
   padding: 0 6px 6px;
   overflow-y: auto;
   list-style: none;
-  /* Rows fade out at the bottom edge, so it is clear the list goes on. */
   mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
 }
 
@@ -301,7 +299,6 @@
   white-space: pre-line;
 }
 
-/* The icon sits in a slot one text line high, so it centers on the first line. */
 .add-skills-note-icon {
   display: inline-flex;
   height: 20px;

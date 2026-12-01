@@ -1,6 +1,5 @@
 import type { SyncQueueEntry } from "../types.js";
 
-/** The short state shown beside a project in the sync panel. */
 export function queueStateLabel(
   entry: SyncQueueEntry,
   now = Date.now(),
@@ -13,7 +12,6 @@ export function queueStateLabel(
   return `Retry ${retryIn(at, now)}`;
 }
 
-/** When a retry runs, as "in 3 min", "in 2 hr", "in 1 day" or "soon". */
 export function retryIn(at: number, now = Date.now()): string {
   const minutes = Math.ceil((at - now) / 60_000);
   if (!Number.isFinite(minutes) || minutes <= 0) return "soon";
@@ -24,7 +22,6 @@ export function retryIn(at: number, now = Date.now()): string {
   return `in ${days} ${days === 1 ? "day" : "days"}`;
 }
 
-/** A newly connected folder waits a few minutes before its first sync. */
 export function firstSyncLabel(at: number, now = Date.now()): string {
   const minutes = Math.ceil((at - now) / 60_000);
   if (!Number.isFinite(minutes) || minutes <= 0) return "Starting shortly";
@@ -53,7 +50,6 @@ export function lastSyncLabel(
   return `Synced ${days} ${days === 1 ? "day" : "days"} ago`;
 }
 
-/** Native replies are not guaranteed to be a list in older or mocked builds. */
 export function queueEntries(value: unknown): SyncQueueEntry[] {
   return Array.isArray(value) ? (value as SyncQueueEntry[]) : [];
 }

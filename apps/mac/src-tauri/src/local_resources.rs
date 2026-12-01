@@ -8,6 +8,8 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fs::File,
+    io::{BufRead, BufReader, Read, Seek},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -49,8 +51,6 @@ pub fn origin(
     )
 }
 
-/// Keep identity and ownership outside the prunable reading catalog so an
-/// archived native history retains its origin when it becomes available again.
 pub fn remember_origin(
     db: &Connection,
     project: &Value,
@@ -119,7 +119,6 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
     }
     let published = match shared(db, id)? {
         Some(resource) => Some(resource),
-        // A teammate's promotion never owns this Mac's independently learned memory.
         None if input["kind"] == "memory" && input["source"] != "shared" => shared(
             db,
             &context_sharing::publication_id(
@@ -132,8 +131,9 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         None => None,
     };
     let mut resource = if let Some(resource) = published.filter(|r| r["deleted"] != true) {
-        // A downloaded teammate copy remains the authorized shared version.
-        if resource["owner"] != user || resource["files"] == input["files"] {
+        if resource["owner"] != user
+            || resource["files"] == input["files"] && input["oversizedLocalSession"].is_null()
+        {
             return Ok(Some(resource));
         }
         let mut resource = resource;
@@ -141,7 +141,6 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
         resource["sharedRevision"] = resource["revision"].clone();
         resource
     } else {
-        // Never resurrect a revoked teammate resource as a new personal item.
         if entry["owner"].is_string() && entry["owner"] != user {
             return Ok(None);
         }
@@ -155,6 +154,10 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
     resource["files"] = input["files"].clone();
     if input["nativeSession"] == true {
         resource["nativeSession"] = json!(true);
+    }
+    if !input["oversizedLocalSession"].is_null() {
+        resource["oversizedLocalSession"] = input["oversizedLocalSession"].clone();
+        resource["title"] = input["title"].clone();
     }
     resource["hash"] = json!(indexer::manifest_hash(&input["files"]));
     resource["updatedBy"] = user;
@@ -193,8 +196,6 @@ pub fn catalog(db: &Connection, project: &Value, kind: &str) -> Result<Value> {
     read_catalog(db, project, kind, errors, true)
 }
 
-/// A read-only view for exports, including private cached content when its
-/// original files are gone. Keep the same ownership and source checks as reads.
 pub(crate) fn cached_catalog(db: &Connection, project: &Value, kind: &str) -> Result<Value> {
     read_catalog(db, project, kind, Vec::new(), false)
 }
@@ -222,7 +223,6 @@ fn read_catalog(
                 let local_id = entry["resource"]["resourceId"]
                     .as_str()
                     .ok_or("Missing resource")?;
-                // Preserve provenance after access revocation removes shared state.
                 if !db::rows(
                     db,
                     "SELECT value FROM local_resources WHERE id=?",
@@ -313,8 +313,6 @@ pub async fn local_resource_catalog(
         let refresh = refresh.unwrap_or(true);
         let lock = if refresh { projects::try_lock()? } else { None };
         let db = db::open()?;
-        // A read transaction sees one committed catalog even while the daemon
-        // updates projects, ownership, and discoveries on another connection.
         let tx = db
             .unchecked_transaction()
             .map_err(|error| error.to_string())?;
@@ -328,7 +326,6 @@ pub async fn local_resource_catalog(
         }
         let project = governance::project(&tx, &project_id)?;
         if lock.is_some() {
-            // Discovery owns per-source transactions and provenance writes.
             tx.commit().map_err(|error| error.to_string())?;
             catalog(&db, &project, &kind)
         } else {
@@ -390,8 +387,6 @@ fn local_entry(db: &Connection, id: &str) -> Result<Option<(Value, Value)>> {
     Ok(None)
 }
 
-/// Local reading content is deliberately separate from governance::resource,
-/// which remains the source for every operation that mutates shared resources.
 pub fn resource(db: &Connection, id: &str) -> Result<Value> {
     if let Some((project, entry)) = local_entry(db, id)? {
         if let Some(mut resource) = normalize(db, &project, &entry)? {
@@ -437,14 +432,23 @@ struct LocalSession<'a> {
     require_catalog_match: bool,
 }
 
-/// Resolve catalog history using the same native identity and source routing
-/// as discovery. Codex may have moved the transcript to its archive.
-fn resolve_session<'a>(
-    db: &Connection,
+struct LocalSessionLocation<'a> {
+    source: Value,
+    tool: &'a str,
+    id: &'a str,
+    path: PathBuf,
+    canonical: PathBuf,
+    codex: Option<history::CodexSegmentIndex>,
+    require_catalog_match: bool,
+}
+
+/// Resolve the provider path beneath the configured native home. Codex may
+/// have moved the transcript to its archive since discovery.
+fn resolve_session_location<'a>(
     project: &Value,
     entry: &'a Value,
     allow_catalog_snapshot: bool,
-) -> std::result::Result<LocalSession<'a>, SessionReadError> {
+) -> std::result::Result<LocalSessionLocation<'a>, SessionReadError> {
     let resource = &entry["resource"];
     let source =
         sources::for_resource(project, resource).ok_or("Connect this session's repository")?;
@@ -460,11 +464,6 @@ fn resolve_session<'a>(
             SessionReadError::Rejected(error)
         }
     })?;
-    let root = Path::new(
-        source["path"]
-            .as_str()
-            .ok_or("Connect this session's repository")?,
-    );
     let tool = resource["source"]
         .as_str()
         .ok_or("Missing session provider")?;
@@ -477,8 +476,6 @@ fn resolve_session<'a>(
             .ok_or("Native session unavailable")?,
     );
     let home = session_home(tool)?;
-    // Trust the configured Codex home, including its alias. Validate the
-    // transcript's path beneath the resolved home without following child links.
     let (home, path) = if tool == "codex" {
         codex_home_location(&home, path)?
     } else {
@@ -505,7 +502,55 @@ fn resolve_session<'a>(
     {
         return Err("The session's native identity changed. Open the collection again.".into());
     }
-    crate::resource_commands::canonical_path(&home, &path)?;
+    let canonical = crate::resource_commands::canonical_path(&home, &path)?;
+    Ok(LocalSessionLocation {
+        source,
+        tool,
+        id,
+        path,
+        canonical,
+        codex,
+        require_catalog_match,
+    })
+}
+
+fn session_checkout(
+    db: &Connection,
+    source: &Value,
+    tool: &str,
+    id: &str,
+    cwd: &Path,
+) -> std::result::Result<worktrees::SessionCheckout, SessionReadError> {
+    let root = source["path"]
+        .as_str()
+        .map(Path::new)
+        .ok_or("Connect this session's repository")?;
+    let worktrees_home = worktrees::home()?;
+    let sources = worktrees::session_sources(db, source)?;
+    let resolved =
+        worktrees::SessionScope::new(db, source, root, &sources, &worktrees_home)?.read_only();
+    resolved
+        .for_session(tool, id, cwd)?
+        .ok_or_else(|| "The session is no longer in this repository.".into())
+}
+
+/// Resolve catalog history using the same native identity and source routing
+/// as discovery.
+fn resolve_session<'a>(
+    db: &Connection,
+    project: &Value,
+    entry: &'a Value,
+    allow_catalog_snapshot: bool,
+) -> std::result::Result<LocalSession<'a>, SessionReadError> {
+    let LocalSessionLocation {
+        source,
+        tool,
+        id,
+        path,
+        codex,
+        require_catalog_match,
+        ..
+    } = resolve_session_location(project, entry, allow_catalog_snapshot)?;
     let stamp = crate::scan_cache::FileStamp::of(&path);
     let bytes = history::read_session(&path)?;
     let records = native::complete_records(&bytes).map_err(SessionReadError::Unavailable)?;
@@ -514,15 +559,7 @@ fn resolve_session<'a>(
         return Err("The session's native identity changed. Open the collection again.".into());
     }
     let cwd = native::session_cwd(tool, &records).map_err(SessionReadError::Unavailable)?;
-    let worktrees_home = worktrees::home()?;
-    let sources = worktrees::session_sources(db, &source)?;
-    let resolved =
-        worktrees::SessionScope::new(db, &source, root, &sources, &worktrees_home)?.read_only();
-    let checkout = resolved
-        .for_session(tool, id, &cwd)?
-        .ok_or("The session is no longer in this repository.")?;
-    // A readable identity and cwd must pass attribution before a malformed
-    // format can fall back to a stored snapshot.
+    let checkout = session_checkout(db, &source, tool, id, &cwd)?;
     crate::session_translation::format(tool, &records).map_err(SessionReadError::Unavailable)?;
     Ok(LocalSession {
         tool,
@@ -537,11 +574,256 @@ fn resolve_session<'a>(
     })
 }
 
+pub(crate) struct OversizedTranscriptSource {
+    pub(crate) path: PathBuf,
+    pub(crate) file: File,
+    pub(crate) stamp: crate::scan_cache::FileStamp,
+    pub(crate) tool: String,
+    pub(crate) native_id: String,
+}
+
+fn claude_dialogue_metadata(record: &Value) -> bool {
+    matches!(record["type"].as_str(), Some("user" | "assistant"))
+        && record["cwd"].is_string()
+        && record["sessionId"].is_string()
+}
+
+/// Claude can put its first attributable message after a large tool record.
+/// Search a fixed prefix while retaining at most one record at a time.
+fn late_claude_dialogue(file: &mut File) -> Result<Option<Value>> {
+    const SCAN_LIMIT: u64 = 32 * 1024 * 1024;
+    // Match the original transcript reader's per-record visibility limit.
+    const RECORD_LIMIT: u64 = 16 * 1024 * 1024;
+    file.rewind().map_err(history::native_read_error)?;
+    let mut input = BufReader::new(file.take(SCAN_LIMIT));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let bytes = (&mut input)
+            .take(RECORD_LIMIT)
+            .read_until(b'\n', &mut line)
+            .map_err(history::native_read_error)?;
+        if !line.ends_with(b"\n") {
+            if bytes as u64 == RECORD_LIMIT {
+                input
+                    .skip_until(b'\n')
+                    .map_err(history::native_read_error)?;
+                continue;
+            }
+            return Ok(None);
+        }
+        if line == b"\n" {
+            continue;
+        }
+        let record: Value = serde_json::from_slice(&line)
+            .map_err(|_| "Unknown or corrupt native transcript; source preserved")?;
+        if claude_dialogue_metadata(&record) {
+            return Ok(Some(record));
+        }
+    }
+}
+
+/// Read only complete records in the discovery budget, using the descriptor
+/// the reader will keep open. Refuse a file changed while checking its header.
+pub(crate) fn oversized_transcript_prefix(
+    path: &Path,
+    stamp: &crate::scan_cache::FileStamp,
+    tool: &str,
+) -> Result<(File, Vec<Value>)> {
+    use crate::scan_cache::FileStamp;
+    let mut file = history::session_file(path)?;
+    let descriptor_stamp = |file: &File| {
+        file.metadata()
+            .ok()
+            .and_then(|metadata| FileStamp::from_metadata(&metadata))
+    };
+    let changed = "The original transcript changed. Refresh Sessions and reopen it.";
+    if descriptor_stamp(&file).as_ref() != Some(stamp) {
+        return Err(changed.into());
+    }
+    let mut records = {
+        let mut prefix = Vec::new();
+        history::decoded_reader(path, &mut file)?
+            .take(history::MAX_ATTRIBUTION_PREFIX)
+            .read_to_end(&mut prefix)
+            .map_err(history::native_read_error)?;
+        native::complete_records(&prefix)?
+    };
+    if tool == "claude" && !records.iter().any(claude_dialogue_metadata) {
+        let dialogue = late_claude_dialogue(&mut file)?
+            .ok_or("Missing attributable Claude dialogue in the transcript prefix")?;
+        records.push(dialogue);
+    }
+    if descriptor_stamp(&file).as_ref() != Some(stamp)
+        || FileStamp::of(path).as_ref() != Some(stamp)
+    {
+        return Err(changed.into());
+    }
+    file.rewind().map_err(history::native_read_error)?;
+    Ok((file, records))
+}
+
+pub(crate) fn open_oversized_transcript(
+    db: &Connection,
+    resource: &Value,
+) -> Result<OversizedTranscriptSource> {
+    use crate::scan_cache::FileStamp;
+    let resource_id = resource["resourceId"].as_str().ok_or("Missing session")?;
+    let missing = "The original transcript is no longer available in Sessions.";
+    let (project, entry) = local_entry(db, resource_id)?.ok_or(missing)?;
+    let current = normalize(db, &project, &entry)?.ok_or(missing)?;
+    if current["kind"] != "session"
+        || current["deleted"] == true
+        || current["owner"] != db::get(db, "user")?
+        || current["owner"] != resource["owner"]
+        || current["projectId"] != resource["projectId"]
+        || current["sourceId"] != resource["sourceId"]
+        || current["source"] != resource["source"]
+        || current["access"]["mode"] == "hidden"
+        || current["oversizedLocalSession"].is_null()
+    {
+        return Err(missing.into());
+    }
+    let location = resolve_session_location(&project, &entry, false)?;
+    let LocalSessionLocation {
+        source,
+        tool,
+        id,
+        canonical: path,
+        ..
+    } = location;
+    if path.extension().is_some_and(|ext| ext == "zst") {
+        return Err("oversized_transcript_compressed".into());
+    }
+    if path.extension().is_none_or(|ext| ext != "jsonl") {
+        return Err("This transcript format cannot be streamed from its original file.".into());
+    }
+    let observed = &entry["oversizedSessionSource"];
+    let known =
+        serde_json::from_value::<FileStamp>(observed["stamp"].clone()).map_err(|_| missing)?;
+    let stamp = FileStamp::of(&path).ok_or(missing)?;
+    if stamp.device != known.device
+        || stamp.inode != known.inode
+        || stamp != known && stamp.length <= known.length
+        || stamp.length <= history::MAX_FILE
+    {
+        return Err("The original transcript changed. Refresh Sessions and reopen it.".into());
+    }
+    let (file, records) = oversized_transcript_prefix(&path, &stamp, tool)?;
+    if history::session_identity(tool, &records)? != id
+        || tool == "codex" && !history::eligible_codex_session(db, id, &records)?
+    {
+        return Err("The session's native identity changed. Open the collection again.".into());
+    }
+    let cwd = native::session_cwd(tool, &records)?;
+    if observed["cwd"].as_str().map(Path::new) != Some(cwd.as_path()) {
+        return Err(
+            "The session's native working directory changed. Open the collection again.".into(),
+        );
+    }
+    session_checkout(db, &source, tool, id, &cwd)?;
+    crate::session_translation::format(tool, &records)?;
+    if tool == "codex" && !records[0]["payload"]["history_base"].is_null() {
+        return Err("oversized_transcript_inherited".into());
+    }
+    Ok(OversizedTranscriptSource {
+        path,
+        file,
+        stamp,
+        tool: tool.to_owned(),
+        native_id: id.to_owned(),
+    })
+}
+
+/// A published session can match its last local manifest after its original
+/// grows. Check the original before preparing a handoff from that stale view.
+pub(crate) fn has_oversized_native_session(db: &Connection, resource: &Value) -> Result<bool> {
+    use crate::scan_cache::FileStamp;
+    if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
+        return Ok(false);
+    }
+    if !resource["oversizedLocalSession"].is_null() {
+        return Ok(true);
+    }
+    let id = resource["resourceId"].as_str().ok_or("Missing session")?;
+    let (project, entry) = match local_entry(db, id)? {
+        Some((project, entry)) if entry["resource"]["nativeSession"] == true => (project, entry),
+        _ => {
+            let binding = indexer::binding(db, id)?;
+            let base = &binding["base"];
+            if !binding["nativeId"].is_string()
+                || base["kind"] != "session"
+                || base["owner"] != resource["owner"]
+                || base["projectId"] != resource["projectId"]
+                || base["sourceId"] != resource["sourceId"]
+                || base["source"] != resource["source"]
+            {
+                return Ok(false);
+            }
+            let project =
+                governance::project(db, resource["projectId"].as_str().ok_or("Missing project")?)?;
+            let Some(source) = sources::for_resource(&project, resource) else {
+                return Ok(false);
+            };
+            (
+                project,
+                json!({"resource":resource,"owner":base["owner"],"paths":binding["paths"],"nativeId":binding["nativeId"],"path":source["path"],"folderIdentity":source["folderIdentity"]}),
+            )
+        }
+    };
+    if project["id"] != resource["projectId"]
+        || entry["owner"].is_string() && entry["owner"] != resource["owner"]
+    {
+        return Ok(false);
+    }
+    let Ok(location) = resolve_session_location(&project, &entry, false) else {
+        return Ok(false);
+    };
+    let path = &location.canonical;
+    let Some(stamp) = FileStamp::of(path) else {
+        return Ok(false);
+    };
+    if path.extension().is_some_and(|ext| ext == "zst") {
+        if unchanged_session_manifest(db, resource).unwrap_or(false) {
+            return Ok(false);
+        }
+        // A compressed native file can exceed the limit even when physically
+        // small. Stop at the boundary and discard decoded bytes as we go.
+        let mut decoded = history::reader(path)?.take(history::MAX_FILE + 1);
+        let length = std::io::copy(&mut decoded, &mut std::io::sink())
+            .map_err(history::native_read_error)?;
+        if FileStamp::of(path).as_ref() != Some(&stamp) {
+            return Err("The original transcript changed. Refresh Sessions and reopen it.".into());
+        }
+        if length <= history::MAX_FILE {
+            return Ok(false);
+        }
+    } else if stamp.length <= history::MAX_FILE {
+        return Ok(false);
+    }
+    let tool = location.tool;
+    let (_, records) = oversized_transcript_prefix(path, &stamp, tool)?;
+    let native_id = location.id;
+    if history::session_identity(tool, &records)? != native_id
+        || tool == "codex" && !history::eligible_codex_session(db, native_id, &records)?
+    {
+        return Err("The session's native identity changed. Open the collection again.".into());
+    }
+    let cwd = native::session_cwd(tool, &records)?;
+    session_checkout(db, &location.source, tool, native_id, &cwd)?;
+    Ok(true)
+}
+
 pub(crate) fn live_session(
     db: &Connection,
     project: &Value,
     entry: &Value,
 ) -> std::result::Result<history::SessionSnapshot, SessionReadError> {
+    if !entry["resource"]["oversizedLocalSession"].is_null() {
+        return Err(SessionReadError::Rejected(
+            history::SESSION_SIZE_ERROR.into(),
+        ));
+    }
     let session = resolve_session(db, project, entry, true)?;
     let snapshot = history::session_snapshot(
         session.tool,
@@ -552,8 +834,6 @@ pub(crate) fn live_session(
         session.scope.as_deref(),
         session.codex.as_ref(),
     )?;
-    // An unreadable tree could contain a newer generation. An exact
-    // reconstruction is safe to show as the last cataloged snapshot.
     if session.require_catalog_match
         && entry["resource"]["files"] != json!(snapshot.content.manifest())
     {
@@ -574,8 +854,6 @@ pub(crate) fn reading_session(
     live_session(db, &project, &entry)
 }
 
-/// Project export also accepts archived and recoverable deleted projects.
-/// Reuse its authorized project snapshot instead of opening an active project.
 pub(crate) fn export_session(
     db: &Connection,
     project: &Value,
@@ -597,6 +875,9 @@ pub(crate) fn export_session(
     if entry["resource"]["nativeSession"] != true {
         return Err("The session catalog changed. Try exporting again.".into());
     }
+    if !entry["resource"]["oversizedLocalSession"].is_null() {
+        return Ok(None);
+    }
     match live_session(db, project, &entry) {
         Ok(snapshot) => Ok(Some(snapshot)),
         Err(SessionReadError::Unavailable(_)) => Ok(None),
@@ -604,8 +885,6 @@ pub(crate) fn export_session(
     }
 }
 
-/// A previously discovered file manifest can key the in-memory conversation
-/// cache only while the original and its ancestry are still the same.
 pub(crate) fn unchanged_session_manifest(db: &Connection, resource: &Value) -> Result<bool> {
     Ok(unchanged_session_file(db, resource)?.is_some())
 }
@@ -616,8 +895,6 @@ pub(crate) struct DiscoveredSessionFile {
     pub(crate) raw_hash: Option<String>,
 }
 
-/// Return the observed native file only after validating its original scan,
-/// repository attribution and complete ancestor set against the current scope.
 pub(crate) fn unchanged_session_file(
     db: &Connection,
     resource: &Value,
@@ -648,7 +925,6 @@ pub(crate) fn unchanged_session_file(
         return Ok(None);
     };
     let home = session_home(tool)?;
-    // Scan-cache keys and dependency paths use the original, configured spelling.
     if tool == "codex" {
         let (canonical_home, canonical_path) = codex_home_location(&home, path)?;
         crate::resource_commands::canonical_path(&canonical_home, &canonical_path)?;
@@ -680,7 +956,6 @@ pub(crate) fn unchanged_session_file(
         return Ok(None);
     }
     if tool == "codex" {
-        // Import recovery can change eligibility while the file is unchanged.
         if !crate::codex_import::attempts(db)?.is_empty() {
             return Ok(None);
         }
@@ -695,6 +970,48 @@ pub(crate) fn unchanged_session_file(
         stamp,
         raw_hash: known.raw_hash,
     }))
+}
+
+/// The folder an own native session's CLI resumes from, while that folder
+/// still routes to the session's source: the connected folder, a folder inside
+/// it or a registered Git worktree. Otherwise the session's own checkout.
+/// Copies and teammate sessions have no such folder; Orka writes them for the
+/// connected folder.
+pub fn launch_folder(db: &Connection, resource: &Value) -> Result<Option<PathBuf>> {
+    if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
+        return Ok(None);
+    }
+    let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
+    let Some((project, entry)) = local_entry(db, id)? else {
+        return Ok(None);
+    };
+    if entry["resource"]["nativeSession"] != true {
+        return Ok(None);
+    }
+    let session = resolve_session(db, &project, &entry, false)?;
+    // A removed worktree only keeps its attribution; its folder is gone.
+    let Some(checkout) = session.scope else {
+        return Ok(None);
+    };
+    let source = sources::for_resource(&project, &entry["resource"])
+        .ok_or("Connect this session's repository")?;
+    let root = Path::new(source["path"].as_str().ok_or("Missing source")?);
+    let sources = worktrees::session_sources(db, &source)?;
+    let worktrees_home = worktrees::home()?;
+    let routes =
+        worktrees::SessionScope::new(db, &source, root, &sources, &worktrees_home)?.read_only();
+    let routed = |folder: &Path| {
+        folder.is_dir()
+            && routes
+                .checkout_scope(folder)
+                .is_some_and(|route| !route.historical)
+    };
+    Ok(
+        crate::session_translation::resume_cwd(session.tool, &session.records)
+            .filter(|folder| routed(folder))
+            .or_else(|| checkout.is_dir().then_some(checkout))
+            .map(|folder| folder.components().collect()),
+    )
 }
 
 pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>> {

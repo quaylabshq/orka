@@ -2,7 +2,6 @@ import type { Project } from "../types.js";
 
 export type InactiveReason = "archived" | "deleted" | "purged" | "removed";
 
-/** Why a project stopped syncing, or null when it is active. */
 export function inactiveReason(project: Project): InactiveReason | null {
   if (project.purged) return "purged";
   if (project.revoked || project.detachedAt) return "removed";
@@ -51,7 +50,6 @@ export function inactiveMessage(project: Project): string {
   }
 }
 
-/** Local removal clears the reading cache and queue, while retaining drafts. */
 export function removalWarning(project?: Project): string {
   const pending = changeCount(project?.pendingChanges);
   const included = pending

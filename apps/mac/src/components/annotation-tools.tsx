@@ -3,8 +3,6 @@ import { Agentation } from "agentation";
 
 function observeOverlays(changed: () => void) {
   const observer = new MutationObserver(() => {
-    // Radix may hide the portal before Agentation moves it into the dialog.
-    // Restore only the tool that is now inside the active focus boundary.
     activeOverlay()
       ?.querySelector('[data-agentation-portal][aria-hidden="true"]')
       ?.removeAttribute("aria-hidden");
@@ -27,7 +25,6 @@ function activeOverlay() {
 }
 
 export default function AnnotationTools() {
-  // Keep annotation input inside Radix's active focus boundary.
   const portalContainer = useSyncExternalStore(observeOverlays, activeOverlay);
   return (
     <Agentation

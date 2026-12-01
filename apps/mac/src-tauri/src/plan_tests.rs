@@ -202,7 +202,6 @@ fn plan_only_scan_skips_unrelated_codex_histories_before_parsing_their_bodies() 
         json!({"type":"session_meta","payload":{"id":uuid::Uuid::new_v4().to_string(),"cwd":f.root.with_file_name("project-other")}}),
         json!({"type":"event_msg","payload":{"message":"x".repeat(1024 * 1024)}}),
     ]);
-    // Past the attribution prefix: parsing the entire body must fail.
     unrelated.extend_from_slice(b"not JSON\n");
     let mut originals = Vec::new();
     for extension in ["jsonl", "jsonl.zst"] {

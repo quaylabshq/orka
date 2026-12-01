@@ -4,7 +4,6 @@ import { useToastNotice } from "../toasts.js";
 
 type Capability = { supported: boolean; enabled: boolean };
 
-/** Owns native request lifetime, operation locking, and catalog refresh. */
 export function useEnvConnection(projectId: string) {
   const [capability, setCapability] = useState<Capability | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
@@ -71,7 +70,6 @@ export function useEnvConnection(projectId: string) {
       active.current = false;
       generation.current += 1;
       locked.current = false;
-      // Native commands are queued so cleanup precedes the next view's requests.
       void envCommand("clear").catch(() => {});
     };
   }, [checkAvailability]);

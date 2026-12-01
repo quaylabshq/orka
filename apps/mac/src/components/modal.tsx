@@ -7,7 +7,6 @@ import { useUiMotion } from "./use-ui-motion.js";
 import { ToastViewport, useToastEscape } from "./toasts.js";
 import "./modal.css";
 
-/** 340, 390 (the Share dialog) or 640px wide. */
 export type ModalSize = "compact" | "default" | "wide";
 
 interface DialogEvents {
@@ -18,37 +17,21 @@ interface DialogEvents {
 }
 
 export interface ModalProps extends DialogEvents {
-  /** The visible heading and the dialog's accessible name. */
   title: string;
-  /** Visible heading text when it is longer than the accessible name. */
   heading?: string;
   onClose: () => void;
   size?: ModalSize;
-  /** Actions, aligned to the end of the footer. */
   footer?: React.ReactNode;
-  /** Why the last step failed, shown at the start of the footer. */
   error?: string;
-  /** Give multi-line recovery instructions a separate row above the actions. */
   fullWidthError?: boolean;
-  /** False for a confirmation whose footer already has Cancel. */
   closeButton?: boolean;
   closeLabel?: string;
   closeDisabled?: boolean;
-  /** Body styling only; the frame belongs to Modal. */
   className?: string;
   children?: React.ReactNode;
-  /**
-   * Keeps a dialog that still draws its own heading in the previous frame.
-   * Each migration removes it from its callers; the last one removes the prop.
-   */
   legacyFrame?: boolean;
 }
 
-/**
- * Every centered dialog in Orka: the Share dialog's title row, close button,
- * scrolling body and footer, with Escape, backdrop and focus return in one
- * place.
- */
 export function Modal({
   title,
   heading,
@@ -124,7 +107,6 @@ export function Modal({
   );
 }
 
-/** The right-side panel. Same dismissal and focus rules, no title row. */
 export function Drawer({
   title,
   onClose,
@@ -152,8 +134,6 @@ export function Drawer({
 function focusModalContent(event: Event) {
   const frame = event.currentTarget as HTMLElement;
   event.preventDefault();
-  // DOM order puts body controls before footer actions. A hidden or inert
-  // control can still match the selector, so verify that focus actually moved.
   const candidates = frame.querySelectorAll<HTMLElement>(
     ":is(.ui-modal-body, .ui-modal-footer) :is(input, select, textarea, button, a[href], [tabindex])",
   );

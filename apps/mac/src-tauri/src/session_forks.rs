@@ -16,8 +16,6 @@ pub(crate) fn native_parent<'a>(tool: &str, id: &str, records: &'a [Value]) -> O
 
 fn claude_parent<'a>(id: &str, records: &'a [Value]) -> Option<&'a str> {
     let own_records = records.iter().filter(|record| record["sessionId"] == id);
-    // Nested --fork-session copies can retain older /branch markers. Use the
-    // last replayed reply before this session starts producing its own replies.
     let inherited_parent = own_records
         .clone()
         .filter(|record| record["type"] == "assistant")
@@ -80,8 +78,6 @@ pub fn annotate(db: &Connection, resources: &mut [Value]) -> Result<()> {
     Ok(())
 }
 
-/// Earlier launchers kept import receipts but no parent link. Recover only an
-/// exact, unique snapshot match; repeated titles are never evidence of lineage.
 fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
     let receipts = db::rows(db, "SELECT json_object('key',key,'receipt',json(value)) FROM meta WHERE key LIKE 'codexImport:%' OR key LIKE 'claudeImport:%'", &[])?;
     if receipts.is_empty() {
@@ -161,8 +157,6 @@ fn recover_legacy(db: &Connection, resources: &[Value]) -> Result<()> {
     Ok(())
 }
 
-/// Keep the native copy browsable before sync runs, using the same provisional
-/// resource and binding identity that the indexer will later publish.
 pub fn record(
     db: &Connection,
     source: &Value,
@@ -235,7 +229,6 @@ pub fn record(
         }
         saved_binding["piCopyOrigin"] = origin;
     } else {
-        // The first scan still needs to publish the native copy at base revision 0.
         saved_binding["base"]["files"] = json!([]);
     }
     let fork = json!({"parentId":source["resourceId"],"nativeId":native_id,"projectId":project,"destination":destination,"createdAt":resource["updatedAt"]});
@@ -250,7 +243,6 @@ pub fn resumable(db: &Connection, resource: &Value) -> Result<Option<Value>> {
     if resource["nativeId"].is_string() {
         match crate::local_resources::native_binding(db, resource) {
             Ok(Some(_)) => return Ok(Some(resource.clone())),
-            // Report an unusable own Pi file as the resume error and keep Fork available.
             Err(_) if resource["source"] == "pi" => return Ok(Some(resource.clone())),
             Err(error) => return Err(error),
             Ok(None) => (),
@@ -262,7 +254,6 @@ pub fn resumable(db: &Connection, resource: &Value) -> Result<Option<Value>> {
         && resource["owner"] == db::get(db, "user")?
         && (!db::get(db, &format!("sessionFork:{id}"))?.is_null() || binding(db, resource).is_ok())
     {
-        // Never silently replace a fork whose local native session disappeared.
         return Ok(Some(resource.clone()));
     }
     let children = db::rows(db,
@@ -345,13 +336,17 @@ pub(crate) fn reading_resource(
 ) -> Result<crate::history::SessionRead> {
     use crate::history::{SessionContent, SessionRead};
     if resource["nativeSession"] == true {
+        if resource["oversizedLocalSession"].is_object() {
+            return Err(crate::history::SESSION_SIZE_ERROR.into());
+        }
         return match crate::local_resources::reading_session(db, resource) {
             Ok(snapshot) => Ok(SessionRead::from_snapshot(resource.clone(), snapshot)),
-            Err(crate::history::SessionReadError::Unavailable(_))
-                if resource["files"].as_array().is_some_and(|files| {
-                    !files.is_empty()
-                        && db::BlobStore::current().is_ok_and(|blobs| blobs.all_present(files))
-                }) =>
+            Err(crate::history::SessionReadError::Unavailable(ref error))
+                if error != crate::history::SESSION_SIZE_ERROR
+                    && resource["files"].as_array().is_some_and(|files| {
+                        !files.is_empty()
+                            && db::BlobStore::current().is_ok_and(|blobs| blobs.all_present(files))
+                    }) =>
             {
                 Ok(SessionRead::stored(resource.clone()))
             }
@@ -387,7 +382,13 @@ pub(crate) fn reading_resource(
         .as_array()
         .and_then(|paths| paths.last())
         .and_then(Value::as_str);
-    let Some(path) = path.filter(|path| std::path::Path::new(path).is_file()) else {
+    let tool = resource["source"].as_str().ok_or("Missing tool")?;
+    // Read through the resolved path, and only while it stays in the tool's
+    // native home: a replaced parent directory must not redirect the read.
+    let Some(path) = path
+        .filter(|path| std::path::Path::new(path).is_file())
+        .and_then(|path| contained_native_path(tool, std::path::Path::new(path)))
+    else {
         // Explicit recovery forks can still use cached history.
         return Ok(SessionRead::stored(resource.clone()));
     };
@@ -398,12 +399,49 @@ pub(crate) fn reading_resource(
         .as_ref()
         .and_then(|s| s["path"].as_str())
         .map(std::path::Path::new);
-    let content = crate::history::session_content(
-        resource["source"].as_str().ok_or("Missing tool")?,
-        std::path::Path::new(path),
-        root,
-    )?;
+    let Ok(content) = crate::history::session_content(tool, &path, root) else {
+        return Ok(SessionRead::stored(resource.clone()));
+    };
+    // A path inside the home can still be replaced by another session's
+    // transcript; read live only when it is still this fork.
+    let expected = binding["nativeId"].as_str().filter(|id| !id.is_empty());
+    if expected.is_some_and(|id| live_identity(tool, &content).as_deref() != Some(id)) {
+        return Ok(SessionRead::stored(resource.clone()));
+    }
     Ok(SessionRead::live(resource.clone(), content))
+}
+
+/// The native session ID of a live read's own transcript, not its ancestors'.
+fn live_identity(tool: &str, content: &crate::history::SessionContent) -> Option<String> {
+    let file = content
+        .manifest()
+        .into_iter()
+        .find(|file| file["path"] == "session.jsonl")?;
+    let bytes = content.read(file["hash"].as_str()?).ok()?;
+    let records = crate::native::complete_records(&bytes).ok()?;
+    crate::history::session_identity(tool, &records)
+        .ok()
+        .map(str::to_owned)
+}
+
+/// The canonical form of a fork's native file when it resolves inside the
+/// tool's own native session home.
+fn contained_native_path(tool: &str, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let homes = match tool {
+        "codex" => vec![crate::native::codex_home().ok()?],
+        "claude" => vec![crate::native::claude_home().ok()?],
+        "pi" => vec![
+            crate::pi_sessions::directory().ok()?,
+            crate::pi_sessions::copy_directory().ok()?,
+        ],
+        _ => return None,
+    };
+    let path = path.canonicalize().ok()?;
+    homes
+        .iter()
+        .filter_map(|home| home.canonicalize().ok())
+        .any(|home| path.starts_with(home))
+        .then_some(path)
 }
 
 pub fn handoff(

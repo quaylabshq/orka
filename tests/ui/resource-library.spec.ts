@@ -6,7 +6,6 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 
-/** Scrolls the list, as a person would, until a row not drawn yet is in view. */
 async function reveal(page: Page, target: Locator) {
   const body = page.locator(".resource-index-body");
   while (!(await target.count()))
@@ -308,7 +307,6 @@ for (const { kind, label } of kinds)
     ).toBeVisible();
     await expect(table.locator("tbody tr")).toHaveCount(4);
     const person = personLabel(kind);
-    // Memories credit whoever last updated them, other lists their owner.
     const teammate = kind === "memory" ? `My shared ${kind}` : `Mira's ${kind}`;
     await pick(page, person, "Mira");
     await expect(table.locator("tbody tr")).toHaveCount(1);

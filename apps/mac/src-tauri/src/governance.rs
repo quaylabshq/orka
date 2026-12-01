@@ -103,8 +103,6 @@ pub(crate) fn prepare_context(
             sources.push(r["resourceId"].clone());
         }
     }
-    // Until the transcript identifies the new native session, retain its pending
-    // handoff sources conservatively rather than publishing a broader derivative.
     for source in db::get(db, &format!("pendingHandoffSources:{id}"))?
         .as_array()
         .cloned()
@@ -171,7 +169,7 @@ pub fn project(db: &Connection, id: &str) -> Result<Value> {
         .ok_or("Project unavailable".into())
 }
 pub fn latest_draft(db: &Connection, project: &str, resource: &str) -> Result<Option<Value>> {
-    Ok(db::rows(db,"SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? ORDER BY coalesce(json_extract(value,'$.updatedAt'),json_extract(value,'$.createdAt')) DESC,rowid DESC LIMIT 1", &[&project,&resource])?.into_iter().next())
+    Ok(db::rows(db,"SELECT value FROM drafts WHERE project=? AND json_extract(value,'$.resource.resourceId')=? AND json_extract(value,'$.status') IS NOT 'retained' ORDER BY coalesce(json_extract(value,'$.updatedAt'),json_extract(value,'$.createdAt')) DESC,rowid DESC LIMIT 1", &[&project,&resource])?.into_iter().next())
 }
 pub fn capture(
     db: &Connection,
@@ -196,6 +194,17 @@ pub fn capture(
         .as_bytes(),
     );
     let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, fingerprint.as_bytes()).to_string();
+    capture_as(db, project, resource, paths, id)
+}
+
+pub(crate) fn capture_as(
+    db: &Connection,
+    project: &Value,
+    resource: &Value,
+    paths: &Value,
+    id: String,
+) -> Result<String> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
     let mut resource = resource.clone();
     crate::sources::scope(project, &mut resource);
     if project["governed"] == true {
@@ -302,10 +311,10 @@ pub fn localize_outbox(db: &Connection, project: &Value) -> Result<()> {
     let paused_sources = crate::sources::paused_upload_sources(project);
     for q in db::rows(
         db,
-        "SELECT json_object('id',id,'path',path,'value',json(value)) FROM outbox WHERE project=?",
+        "SELECT json_object('id',id,'path',path,'value',json(value),'error',error) FROM outbox WHERE project=? AND NOT EXISTS(SELECT 1 FROM meta WHERE key='reviewed-memory-push:'||outbox.id)",
         &[&id],
     )? {
-        if q["path"] == crate::global_skills::IMPORT_PATH
+        if crate::memory_upload_review::held(&q) || q["path"] == crate::global_skills::IMPORT_PATH
             || q["path"] == crate::context_sharing::QUEUE_PATH
             || q["path"] == crate::selective_sharing::QUEUE_PATH
         {
@@ -329,7 +338,7 @@ pub(crate) fn block_legacy_retry(db: &Connection, project: &Value) -> Result<()>
         return Ok(());
     }
     let id = project["id"].as_str().ok_or("Missing project")?;
-    db.execute("UPDATE outbox SET error='409: Legacy knowledge requires review in Orka before publication; original queued bytes and request ID preserved' WHERE project=? AND path NOT IN (?,?,?) AND json_extract(value,'$.resource.kind') IN ('memory','skill')",params![id,crate::global_skills::IMPORT_PATH,crate::selective_sharing::QUEUE_PATH,crate::context_sharing::QUEUE_PATH]).map_err(|e|e.to_string())?;
+    db.execute("UPDATE outbox SET error='409: Legacy knowledge requires review in Orka before publication; original queued bytes and request ID preserved' WHERE project=? AND path NOT IN (?,?,?) AND NOT EXISTS(SELECT 1 FROM meta WHERE key='reviewed-memory-push:'||outbox.id) AND (error IS NULL OR error NOT IN (?,?,?)) AND json_extract(value,'$.resource.kind') IN ('memory','skill')",params![id,crate::global_skills::IMPORT_PATH,crate::selective_sharing::QUEUE_PATH,crate::context_sharing::QUEUE_PATH,crate::memory_upload_review::LOCAL_REVIEW,crate::memory_upload_review::CONTEXT_LIMIT,crate::selective_sharing::OWNER_DECISION_PENDING]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
@@ -369,10 +378,6 @@ pub fn detach_legacy_memory(db: &Connection, project: &Value) -> Result<()> {
     }
     Ok(())
 }
-/// The one-time teardown for a project this Mac can no longer reach. Every
-/// queued upload that could still become a private draft is preserved by
-/// `reset`, then the remaining queue and per-project sync state are cleared.
-/// `detachedAt` makes repeated catalog merges a no-op.
 pub(crate) trait DetachProject {
     fn detach_project(&self, project_id: &str) -> Result<()>;
 }
@@ -391,8 +396,6 @@ impl DetachProject for Connection {
             return Ok(());
         }
         reset(self, project_id, &json!([]))?;
-        // `reset` captures queue entries that still have a local resource row.
-        // Preserve anything else before clearing the project's queue outright.
         for queued in db::rows(self,"SELECT json_object('id',id,'path',path,'value',json(value)) FROM outbox WHERE project=?", &[&project_id])? {
             let resource_id = queued["value"]["resource"]["resourceId"]
                 .as_str()
@@ -556,8 +559,6 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
         let b = indexer::binding(db, id)?;
         let private_pi = crate::pi_sessions::is_private_copy(&b);
         if private_pi {
-            // A private copy is this user's local work: keep it, local-only once
-            // its shared origin is gone.
             let origin = &b["piCopyOrigin"];
             if let Some(origin) = origin.as_str().filter(|origin| {
                 !visible.iter().any(|event| {
@@ -574,7 +575,6 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
             preserve_queued(db, p, &queued, &b["paths"])?;
             db.execute("DELETE FROM outbox WHERE id=?",[queued["id"].as_str()]).map_err(|e|e.to_string())?;
         }
-        // Capture dirty local files before removing Orka-managed copies from agent discovery.
         if let Some(paths) = b["paths"].as_array().filter(|_| available) {
             for raw in paths {
                 let path = Path::new(raw.as_str().ok_or("Invalid binding")?);
@@ -616,12 +616,12 @@ fn reset_source(db: &Connection, project_id: &str, events: &Value, p: &Value) ->
             "SELECT value FROM conflicts WHERE project=? AND json_extract(value,'$.resourceId')=?",
             &[&project_id, &id],
         )? {
-            // A rejected upload has left the outbox already. Keep this user's
-            // candidate before access teardown drops the conflict cache, but
-            // never turn another member's candidate into private local work.
             if user.is_string() && conflict["author"] == user {
                 capture(db, p, &conflict["candidate"], &b["paths"])?;
             }
+        }
+        if r["kind"] == "skill" {
+            crate::skill_reconciliation::detach_retained(db, project_id, id)?;
         }
         for table in ["resources", "bindings"] {
             db.execute(&format!("DELETE FROM {table} WHERE id=?"), [id])
@@ -668,11 +668,13 @@ pub fn reconcile_request_page(
     requests: &Value,
     pull_complete: bool,
 ) -> Result<()> {
+    let owner = db::get(db, "user")?;
     for mut draft in db::rows(db, "SELECT value FROM drafts WHERE project=?", &[&project])? {
         let mut changed = crate::memory_upload::refresh(
             &mut draft,
             requests.as_array().map(Vec::as_slice).unwrap_or_default(),
             pull_complete,
+            owner.as_str(),
         );
         if let Some(request) = requests
             .as_array()
@@ -683,13 +685,34 @@ pub fn reconcile_request_page(
                     .is_some_and(|id| draft["retiredMemoryUploads"][id].is_null())
             })
         {
-            draft["status"] = match request["status"].as_str() {
-                Some("pending") => json!("proposed"),
-                Some("approved") => json!("published"),
-                _ => request["status"].clone(),
-            };
-            draft["request"] = request.clone();
-            changed = true;
+            if draft["automaticMergeRequestId"].is_string()
+                && draft["automaticMergeRequestId"] == request["id"]
+                && !db::get(db, "user")?.as_str().is_some_and(|owner| {
+                    crate::context_sharing::matches_skill_proposal(
+                        &draft["submission"],
+                        request,
+                        owner,
+                    )
+                })
+            {
+                continue;
+            }
+            // A mismatched catalog record cannot close this draft. Still save
+            // any independently verified updates to its retired submissions.
+            if let Ok(retained) = crate::memory_upload::retained_request(
+                &draft["submission"],
+                request,
+                owner.as_str(),
+            ) {
+                draft["status"] = match (retained, request["status"].as_str()) {
+                    (true, _) => json!("held"),
+                    (_, Some("pending")) => json!("proposed"),
+                    (_, Some("approved")) => json!("published"),
+                    _ => request["status"].clone(),
+                };
+                draft["request"] = request.clone();
+                changed = true;
+            }
         }
         if changed {
             db::upsert(
@@ -706,8 +729,6 @@ pub fn reconcile_request_page(
 fn texts(files: &Value) -> Result<Value> {
     Ok(preview_files(files)?.0)
 }
-// Preserve the text-only response for existing consumers while exposing the
-// hashes and decode result needed to distinguish binary-only changes.
 pub(crate) fn preview_files(files: &Value) -> Result<(Value, Value)> {
     let mut result = serde_json::Map::new();
     let mut manifest = Vec::new();
@@ -992,10 +1013,16 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
         }
         "refresh-draft"=>{
             let id=input["id"].as_str().ok_or("Choose a draft")?;
-            let mut draft=db::rows(&db,"SELECT value FROM drafts WHERE id=? AND project=?",&[&id,&project_id])?.into_iter().next().ok_or("Draft unavailable")?;
+            let tx = rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+            let mut draft=db::rows(&tx,"SELECT value FROM drafts WHERE id=? AND project=?",&[&id,&project_id])?.into_iter().next().ok_or("Draft unavailable")?;
             if draft["status"]=="proposed" {return Err("This suggestion is still pending; review its decision before retrying".into());}
+            if draft["status"] == "retained" {return Err("This snapshot is retained privately".into());}
+            let frozen: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM outbox WHERE project=? AND json_extract(value,'$.skillImport')=? AND (json_extract(value,'$.automaticSkillMerge')=1 OR outbox.id=?))", params![project_id, id, draft["automaticMergeRequestId"].as_str()], |row| row.get(0)).map_err(|e|e.to_string())?;
+            if frozen {return Err("This skill update is queued. Wait for sync before refreshing the draft.".into());}
             draft["requestId"]=Value::Null;draft["submission"]=Value::Null;draft["request"]=Value::Null;draft["status"]=json!("local");
-            db::upsert(&db,"drafts",id,project_id,&draft)?;return Ok(draft);
+            db::upsert(&tx,"drafts",id,project_id,&draft)?;
+            tx.commit().map_err(|e|e.to_string())?;
+            return Ok(draft);
         }
         "draft"|"submit-draft"=>{
             let id=input["id"].as_str().ok_or("Choose a draft")?;
@@ -1009,6 +1036,8 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
                 let (before,before_manifest)=if current["files"].is_array(){preview_files(&current["files"])?}else{(json!({}),json!([]))};
                 return Ok(json!({"draft":draft,"files":files,"manifest":manifest,"beforeManifest":before_manifest,"sourceUnavailable":crate::context_sharing::require_active_source(&p,&draft).is_err(),"related":related,"canPublish":can_publish,"baseRevision":current["revision"].as_u64().unwrap_or(0),"before":before}));
             }
+            if draft["status"] == "held" {return Ok(json!({"status":"held"}));}
+            if draft["status"] == "retained" {return Err("This snapshot is retained privately".into());}
             crate::context_sharing::require_active_source(&p,&draft)?;
             crate::skill_reconciliation::verify_candidate(&db,&p,&draft)?;
             if let Some(files) = input.get("reviewedFiles") {
@@ -1070,7 +1099,6 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
             if r["kind"]=="memory" && r["source"]!="shared" && !managed {
                 r=crate::context_sharing::publication_resource(&db,project_id,&r)?;
             }
-            // Drafts store source metadata locally; only protocol fields cross the service boundary.
             let mut clean=json!({});
             for key in ["resourceId","sourceId","kind","source","logicalPath","title","files","deleted","memory","contextSources"] {if !r[key].is_null(){clean[key]=r[key].clone();}}
             let base=db::rows(&db,"SELECT value FROM resources WHERE id=? AND project=?",&[&clean["resourceId"].as_str().ok_or("Missing resource")?,&project_id])?.first().map(|v|v["revision"].clone()).unwrap_or(json!(0));
@@ -1142,7 +1170,9 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     if db::get(&current, "user")? != account || db::get(&current, "config")?["apiUrl"] != service {
         return Err("Account or service changed. Reopen Settings.".into());
     }
-    if action == "request" {
+    // The two owner choices may each contain independent edits. The server
+    // returns their complete text under the same preview hash as the decision.
+    if action == "request" && result["request"]["decisionKind"] != "memory_conflict" {
         let r = &result["content"]["resource"];
         if r["files"].is_array() {
             let owner = account.as_str().ok_or("Sign in required")?;

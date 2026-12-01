@@ -203,7 +203,6 @@ pub fn catalog(db: &Connection, project: &Value) -> db::Result<Vec<Entry>> {
         })
         .filter_map(|e| summary_thread(&e.text))
         .collect();
-    // Prefer the provider's source update time over the time a file was synced.
     entries.sort_by_cached_key(|e| {
         let curated = usize::from(e.resource["memory"].is_object()) * 2
             + usize::from(
@@ -261,15 +260,28 @@ pub fn select(
 ) -> db::Result<Vec<Entry>> {
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
     let mut query_terms = terms(query.unwrap_or(""));
-    // A project name is not evidence that a memory is relevant to this task.
     for word in terms(project["name"].as_str().unwrap_or("")) {
         query_terms.remove(&word);
     }
     if query.is_some() && query_terms.is_empty() {
         return Ok(vec![]);
     }
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let held = db::get(db, &format!("held-memory-ids:{project_id}"))?;
+    let held: BTreeSet<&str> = held
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
     let mut ranked = Vec::new();
     for mut entry in catalog(db, project)? {
+        if entry.resource["resourceId"]
+            .as_str()
+            .is_some_and(|id| held.contains(id))
+        {
+            continue;
+        }
         if governance::protected(&entry.resource) {
             continue;
         }
@@ -291,7 +303,6 @@ pub fn select(
             continue;
         };
         let score = best * 3 + title.intersection(&query_terms).count() * 2;
-        // With several task terms, one incidental word is too weak a match.
         let matches: BTreeSet<_> = parts
             .iter()
             .flat_map(|(_, part)| terms(part))

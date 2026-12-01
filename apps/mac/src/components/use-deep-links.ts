@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { invoke } from "@tauri-apps/api/core";
 
-/** Delivers orka:// links from launch and from the running app; other protocols are ignored. */
 export function useDeepLinks(
   onLink: (link: URL) => void,
   enabled = true,
@@ -39,7 +38,6 @@ export function useDeepLinks(
           if (parsed.protocol !== "orka:") continue;
           if (parsed.hostname === "auth") {
             void invoke("route_auth_callback", { callback: link }).catch(() => {
-              // Surface invalid/unsupported callbacks through the normal login error path.
               if (!stopped) handler.current(parsed);
             });
             continue;

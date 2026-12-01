@@ -54,7 +54,6 @@ export interface DiscoveredProject {
   worktrees?: number;
   worktreePaths?: string[];
   linkedWorktreePaths?: string[];
-  // Set on rows that came from a folder pick, so a rescan checks them again.
   folderPick?: boolean;
   pendingChanges?: number;
   projectId?: string;

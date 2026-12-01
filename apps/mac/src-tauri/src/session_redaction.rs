@@ -15,6 +15,10 @@ static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+// A browser handoff token grants access without signing in. Preserve the
+// surrounding prose, including punctuation and the rest of its URL.
+static BROWSER_HANDOFF: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/handoff/([A-Fa-f0-9]{64,})").unwrap());
 static BEARER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(Bearer[ \t]+)[A-Za-z0-9._~+/-]+=*").unwrap());
 static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
@@ -57,8 +61,6 @@ impl SessionRedactor {
     }
 
     pub(crate) fn text(text: &str) -> String {
-        // Walk JSON string tokens without collapsing duplicate fields or parsing
-        // numeric values. Only re-encode strings whose contents actually change.
         let text = JSON_STRING.replace_all(text, |c: &Captures<'_>| {
             let Ok(value) = serde_json::from_str::<String>(&c[3]) else {
                 return c[0].to_owned();
@@ -86,6 +88,13 @@ impl SessionRedactor {
         let text = ASSIGNMENT.replace_all(&text, |c: &Captures<'_>| {
             if SECRET_NAME.is_match(&c[2]) {
                 format!("{}[REDACTED]", &c[1])
+            } else {
+                c[0].to_owned()
+            }
+        });
+        let text = BROWSER_HANDOFF.replace_all(&text, |c: &Captures<'_>| {
+            if c[1].len() == 64 {
+                "/handoff/[REDACTED]".into()
             } else {
                 c[0].to_owned()
             }

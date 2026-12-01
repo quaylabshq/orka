@@ -12,8 +12,6 @@ import {
   type Scene,
 } from "./fixtures/reviews-scene.js";
 
-// The Reviews tab: its list, the review page and the access dialog. Each test
-// asserts behavior and saves a capture for design review. Synthetic data only.
 const items = [
   shared("res-m1", "memory", "Desktop interaction guidelines"),
   shared("res-p1", "plan", "Onboarding rollout plan", "backend"),
@@ -101,6 +99,28 @@ test("03 all clear", async ({ page }) => {
     "No sections. One line and an illustration.",
   );
 });
+test("a retained memory leaves the owner's inbox clear", async ({ page }) => {
+  const title = "Signed storage quota";
+  await start(page, {
+    requests: [
+      req("m1", title, {
+        decisionKind: "memory_conflict",
+        status: "rejected",
+        retained: true,
+        canReview: false,
+        unread: false,
+      }),
+    ],
+  });
+  await toReviews(page);
+  await expect(reviews(page).getByText("Nothing to review")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Reviews", exact: true }),
+  ).toBeVisible();
+  await reviews(page).getByRole("button", { name: "History" }).click();
+  await expect(reviews(page).getByText(title)).toHaveCount(0);
+});
+
 test("05 twelve to decide", async ({ page }) => {
   await start(page, { ...owner, requests: twelve });
   await toReviews(page);
@@ -291,7 +311,6 @@ test("42 permissions off still reaches setup", async ({ page }) => {
   );
 });
 
-// ---------- The review page and the access dialog ----------
 const flag = (page: Page, flags: Record<string, boolean | number | string>) =>
   page.evaluate((flags) => Object.assign(window, flags), flags);
 const setReviewRequests = (
@@ -343,6 +362,187 @@ test("R02 new memory", async ({ page }) => {
     "Topic and scope are rows in the details panel.",
   );
 });
+const memoryConflict = req("m1", "Desktop interaction guidelines", {
+  decisionKind: "memory_conflict",
+  author: "owner",
+});
+const memoryDecision = {
+  currentText: "Release from main.\nUse stable signing.\n",
+  proposedText: "Release from a tag.\nUse stable signing.\n",
+};
+
+for (const choice of [
+  {
+    label: "Keep current",
+    decision: "reject",
+    memoryChoice: "keep_current",
+    governed: false,
+  },
+  {
+    label: "Use proposed",
+    decision: "approve",
+    memoryChoice: "accept_incoming",
+    governed: true,
+  },
+]) {
+  test(`owner resolves a learned memory with ${choice.label}`, async ({
+    page,
+  }) => {
+    await start(
+      page,
+      { governed: choice.governed, requests: [memoryConflict], memoryDecision },
+      choice.governed ? undefined : compact,
+    );
+    await toReviews(page);
+    await openRow(page, /Desktop interaction/);
+    await expect(
+      detail(page)
+        .getByRole("region", { name: "Current wording" })
+        .locator("pre"),
+    ).toHaveText(memoryDecision.currentText);
+    await expect(
+      detail(page)
+        .getByRole("region", { name: "Proposed wording" })
+        .locator("pre"),
+    ).toHaveText(memoryDecision.proposedText);
+    await shot(
+      page,
+      `owner-memory-${choice.governed ? "wide" : "compact"}`,
+      "Owner reviews both complete versions of the learned memory.",
+    );
+    const button = detail(page).getByRole("button", { name: choice.label });
+    await button.focus();
+    await button.press("Enter");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { reviewDecisionsSent: unknown[] })
+              .reviewDecisionsSent,
+        ),
+      )
+      .toEqual([
+        {
+          projectId: "project",
+          id: memoryConflict.id,
+          decision: choice.decision,
+          memoryChoice: choice.memoryChoice,
+          previewHash: memoryConflict.previewHash,
+          expectedPolicyRevision: 1,
+        },
+      ]);
+    await expect(detail(page)).toBeHidden();
+  });
+}
+
+test("a refreshed memory choice under the same request ID unlocks its new preview", async ({
+  page,
+}) => {
+  await start(page, { requests: [memoryConflict], memoryDecision });
+  await toReviews(page);
+  await openRow(page, /Desktop interaction/);
+  await flag(page, { decideStale: true, failNextCatalog: true });
+  await detail(page).getByRole("button", { name: "Keep current" }).click();
+  await expect(info(page)).toContainText("Needs refresh");
+  await flag(page, { decideStale: false });
+  await setReviewRequests(page, [
+    { ...memoryConflict, previewHash: "refreshed-hash" },
+  ]);
+  await detail(page).getByRole("button", { name: "Use proposed" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (
+          window as unknown as {
+            reviewDecisionsSent: { previewHash: string }[];
+          }
+        ).reviewDecisionsSent.map((item) => item.previewHash),
+      ),
+    )
+    .toEqual([memoryConflict.previewHash, "refreshed-hash"]);
+});
+
+test("the author sees a memory choice awaiting its project owner", async ({
+  page,
+}) => {
+  await start(page, {
+    role: "member",
+    governed: false,
+    requests: [{ ...memoryConflict, author: "mira", canReview: false }],
+    memoryDecision,
+  });
+  await toReviews(page);
+  await openRow(page, /Desktop interaction/);
+  await expect(info(page)).toContainText("Awaiting approval");
+  await expect(
+    detail(page).getByRole("region", { name: "Proposed wording" }),
+  ).toBeVisible();
+  await expect(
+    detail(page).getByRole("button", { name: "Use proposed" }),
+  ).toHaveCount(0);
+  await expect(
+    detail(page).getByRole("button", { name: "Keep current" }),
+  ).toHaveCount(0);
+});
+
+test("opening a stale memory in History lets the owner review the current deletion", async ({
+  page,
+}) => {
+  await start(page, {
+    requests: [{ ...memoryConflict, status: "stale", canReview: false }],
+    memoryDecision: { ...memoryDecision, currentText: "" },
+    keepMemoryDeleted: true,
+    refreshedMemoryDetail: {
+      status: "pending",
+      canReview: true,
+      previewHash: "refrozen-after-delete",
+    },
+  });
+  await toReviews(page);
+  await reviews(page).getByRole("button", { name: "History" }).click();
+  await openRow(page, /Desktop interaction/);
+  await expect(
+    detail(page).getByRole("region", { name: "Current version (deleted)" }),
+  ).toBeVisible();
+  await expect(
+    detail(page).getByRole("button", { name: "Restore memory" }),
+  ).toBeEnabled();
+  await detail(page).getByRole("button", { name: "Keep deleted" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (
+          window as unknown as {
+            reviewDecisionsSent: {
+              previewHash: string;
+              memoryChoice: string;
+            }[];
+          }
+        ).reviewDecisionsSent
+          .slice(-1)
+          .map((x) => [x.previewHash, x.memoryChoice]),
+      ),
+    )
+    .toEqual([["refrozen-after-delete", "keep_current"]]);
+});
+
+test("an incomplete memory preview prevents either choice", async ({
+  page,
+}) => {
+  await start(page, { requests: [memoryConflict] });
+  await toReviews(page);
+  await openRow(page, /Desktop interaction/);
+  await expect(detail(page).getByRole("alert")).toContainText(
+    "Couldn’t load both memory versions",
+  );
+  await expect(
+    detail(page).getByRole("button", { name: "Use proposed" }),
+  ).toBeDisabled();
+  await expect(
+    detail(page).getByRole("button", { name: "Keep current" }),
+  ).toBeDisabled();
+});
+
 test("a new skill shows the repository from the proposed content", async ({
   page,
 }) => {
@@ -724,7 +924,6 @@ test("D04 access dialog at the smallest window", async ({ page }) => {
   await shot(page, "D04-access-900", "Same dialog, centered.");
 });
 
-// ---------- States nobody drew ----------
 const violations = async (page: Page, selector: string) =>
   (await new AxeBuilder({ page }).include(selector).analyze()).violations;
 
@@ -979,7 +1178,6 @@ test("the list, the review page and the access dialog pass the accessibility che
     detail(page).getByRole("button", { name: "Approve" }),
   ).toBeEnabled();
   expect(await violations(page, ".reviews-page")).toEqual([]);
-  // The header sync status has a known naming issue of its own; check what this page adds.
   expect(await violations(page, ".review-stepper")).toEqual([]);
 });
 test("a long list fades only at the edge that hides rows", async ({ page }) => {
@@ -993,7 +1191,6 @@ test("a long list fades only at the edge that hides rows", async ({ page }) => {
   });
   await expect(list).toHaveAttribute("data-fade-top", "");
   await expect(list).not.toHaveAttribute("data-fade-bottom", "");
-  // A list that fits has no fade at all.
   await reviews(page).getByRole("button", { name: "History" }).click();
   await expect(list).not.toHaveAttribute("data-fade-bottom", "");
   await expect(list).not.toHaveAttribute("data-fade-top", "");
@@ -1011,7 +1208,6 @@ test("the smallest window drops Repository, and History also drops From", async 
   await expect(header("Outcome")).toBeVisible();
   await expect(header("From")).toBeHidden();
   await expect(header("Repository")).toBeHidden();
-  // Nothing spills past the page.
   expect(
     await reviews(page)
       .locator(".reviews-scroll")
@@ -1252,7 +1448,6 @@ test("a decision cannot be sent twice by leaving the page and coming back", asyn
       () => (window as unknown as { decisions: number }).decisions,
     ),
   ).toBe(1);
-  // Reopened on the same request, so it moves on as any decision does.
   await expect(
     detail(page).getByRole("heading", { level: 2 }).first(),
   ).toHaveText("Desktop interaction guidelines");
@@ -1336,7 +1531,6 @@ test("a decision stays locked through Settings and another tab", async ({
     ).finishRequestDecision(),
   );
   await expect(page.getByText("Approved release-checklist")).toBeVisible();
-  // Nobody is pulled into the next review by a decision sent from an earlier page.
   await expect(
     detail(page).getByRole("heading", { level: 2 }).first(),
   ).toHaveText("release-checklist");
@@ -1350,7 +1544,6 @@ test("a decision that fails after leaving the page says so", async ({
   await openRow(page, /release-checklist/);
   await flag(page, { decideFail: true });
   await page.evaluate(() => {
-    // Hold the failing call until the reviewer has left the page.
     const w = window as unknown as {
       releaseDecision: () => void;
       __TAURI_INTERNALS__: {

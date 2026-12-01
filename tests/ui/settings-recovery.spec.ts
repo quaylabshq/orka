@@ -30,7 +30,6 @@ for (const section of ["General", "Profile"])
         .click();
     };
     const returnToSection = async () => {
-      // Reviews is a tab of its own, so Settings is reopened from the sidebar.
       await page.getByRole("button", { name: "Settings", exact: true }).click();
       await button(settings, section).click();
     };

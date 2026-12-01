@@ -33,7 +33,6 @@ function loadMermaid() {
           lineColor: token("--text-secondary"),
           textColor: token("--text-primary"),
         },
-        // Synced document directives cannot weaken the host's rendering policy.
         secure: [
           "secure",
           "securityLevel",
@@ -59,7 +58,6 @@ function loadMermaid() {
   return runtime;
 }
 
-/** Mermaid has shared configuration and temporary DOM, so render one graph at a time. */
 export function renderMermaid(source: string): Promise<string> {
   if (source.length > MAX_SOURCE_LENGTH)
     return Promise.reject(new Error("Diagram is too large"));
@@ -75,8 +73,6 @@ export function renderMermaid(source: string): Promise<string> {
         source,
         container,
       );
-      // Strict-mode rendering sanitizes SVG, but can still emit link markup.
-      // Keep diagrams read-only and retain the reader's no-embedded-images rule.
       const parsedSvg = new DOMParser().parseFromString(svg, "image/svg+xml");
       if (parsedSvg.querySelector("parsererror"))
         throw new Error("Invalid diagram SVG");
@@ -94,8 +90,6 @@ export function renderMermaid(source: string): Promise<string> {
         }
       });
       const root = parsedSvg.documentElement;
-      // Mermaid defaults to width="100%", which shrinks a wide graph to its
-      // container. Preserve the rendered scale and let the reader scroll it.
       if (
         root instanceof SVGSVGElement &&
         root.getAttribute("width") === "100%"
@@ -105,7 +99,6 @@ export function renderMermaid(source: string): Promise<string> {
           root.setAttribute("width", String(width));
         }
       }
-      // Do not install Mermaid's optional diagram click handlers.
       return new XMLSerializer().serializeToString(root);
     } finally {
       container.remove();

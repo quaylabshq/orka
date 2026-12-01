@@ -34,12 +34,6 @@ const archivedMessage =
 const wrongAccountMessage = (email: string) =>
   `This invite was sent to ${email}. Sign in with that email address to join.`;
 
-/**
- * The native bridge puts the HTTP status in front of every server message, so a
- * failed join reads "400: Invite expired or already used". Join errors are shown
- * as one plain line each, and running a line through this twice returns it
- * unchanged so both the join flow and the dialog can call it.
- */
 export function joinErrorMessage(error: unknown): string {
   const message = (
     typeof error === "string"
@@ -57,7 +51,6 @@ export function joinErrorMessage(error: unknown): string {
   if (wrongAccount) return wrongAccountMessage(wrongAccount[1]);
   if (/^This invite has expired\./.test(message)) return expiredMessage;
   if (/^This invite was already used\b/.test(message)) return usedMessage;
-  // Servers before invite states shipped one message for both outcomes.
   if (/^Invite expired or already used\b/.test(message))
     return inviteExpiredOrUsedMessage;
   if (/^This project is archived\b/.test(message)) return archivedMessage;

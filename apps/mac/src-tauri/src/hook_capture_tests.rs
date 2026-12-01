@@ -1,5 +1,3 @@
-//! Hooks keep tracking a session in a deleted project that can still be
-//! restored, but inject no shared context until the project is back.
 use super::*;
 
 fn memory(f: &Fixture, title: &str, content: &str) -> Value {
@@ -84,7 +82,6 @@ fn a_deleted_project_tracks_the_session_without_injecting_context() {
     assert!(output.to_string().contains("Developer ID"), "{output}");
     let known = json!([fact["resourceId"]]);
 
-    // Leave matching, undelivered context so deduplication cannot explain {}.
     memory(
         &f,
         "Signing notarization status",
@@ -100,7 +97,6 @@ fn a_deleted_project_tracks_the_session_without_injecting_context() {
         "Check signing notarization",
     );
     assert_eq!(output, json!({}));
-    // The session is still recorded against the project, with its sources.
     let active = active_row(&f, &session).unwrap();
     assert_eq!(active["project"], f.project["id"]);
     assert_eq!(active["source"], "codex");
@@ -108,7 +104,6 @@ fn a_deleted_project_tracks_the_session_without_injecting_context() {
     assert_eq!(active["contextSources"], known);
     assert_eq!(session_sources(&f, &session), known);
     assert!(db::get(&f.db, "hookSeen:codex").unwrap().is_string());
-    // A later prompt still injects nothing.
     assert_eq!(
         hook(
             &f,
@@ -118,7 +113,6 @@ fn a_deleted_project_tracks_the_session_without_injecting_context() {
         ),
         json!({})
     );
-    // Ending the session closes it and keeps the sources for the upload.
     assert_eq!(hook(&f, &session, "SessionEnd", ""), json!({}));
     assert!(active_row(&f, &session).is_none());
     assert_eq!(session_sources(&f, &session), known);
@@ -127,7 +121,6 @@ fn a_deleted_project_tracks_the_session_without_injecting_context() {
 #[test]
 fn an_active_project_still_injects_shared_context_once() {
     let f = Fixture::new();
-    // A governed project records the sources it delivered in the session.
     set_lifecycle(&f, json!({"governed":true}));
     let fact = memory(
         &f,
@@ -142,7 +135,6 @@ fn an_active_project_still_injects_shared_context_once() {
         "Check signing notarization",
     );
     assert!(output.to_string().contains("Developer ID"), "{output}");
-    // The same context is not delivered twice in a session.
     assert_eq!(
         hook(
             &f,
@@ -178,7 +170,6 @@ fn other_inactive_projects_record_nothing() {
             "archived only",
             json!({"archivedAt":"2026-11-01T00:00:00Z"}),
         ),
-        // A server before 0.7.4 sends no purgeAfter, so nothing is captured.
         (
             "deleted without purgeAfter",
             json!({"deletedAt":"2026-11-01T00:00:00Z"}),
@@ -225,8 +216,6 @@ fn a_past_deadline_still_tracks_until_the_catalog_drops_the_project() {
         "Signing notarization",
         "Signing notarization requires the Developer ID certificate.",
     );
-    // The restore window ends with a purge tombstone or a catalog that no
-    // longer lists the project, not with this Mac's clock.
     set_lifecycle(
         &f,
         json!({"deletedAt":"2026-11-01T00:00:00Z","archivedAt":"2026-11-01T00:00:00Z","purgeAfter":"2026-11-02T00:00:00Z"}),
@@ -246,7 +235,6 @@ fn a_past_deadline_still_tracks_until_the_catalog_drops_the_project() {
         f.project["id"]
     );
     assert_eq!(session_sources(&f, &session), Value::Null);
-    // A detached copy records nothing for a new session.
     set_lifecycle(
         &f,
         json!({"deletedAt":"2026-11-01T00:00:00Z","purgeAfter":"2026-11-02T00:00:00Z","detachedAt":"2026-11-02T00:00:00Z"}),
@@ -275,7 +263,6 @@ fn hook_activity_is_recorded_per_source_folder_and_tool_wide() {
         json!({"cwd":second.join("nested"),"session_id":"s","hook_event_name":"SessionStart"}),
     )
     .unwrap();
-    // Older Orka versions and setup status still read the tool-wide key.
     assert!(db::get(&f.db, "hookSeen:codex").unwrap().is_string());
     assert!(db::get(&f.db, "hookSeen:codex:two").unwrap().is_string());
     assert!(db::get(&f.db, "hookSeen:codex:one").unwrap().is_null());

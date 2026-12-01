@@ -1,7 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager};
 
-// A window-scoped navigation guard, not persisted draft or account state.
 #[derive(Default)]
 pub struct SettingsCloseGuard(pub AtomicBool);
 
@@ -14,8 +13,6 @@ pub fn guard_settings_close(state: tauri::State<SettingsCloseGuard>, enabled: bo
 pub fn install_quit_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, WINDOW_SUBMENU_ID};
 
-    // The native Quit item calls AppKit's terminate: directly, bypassing
-    // ExitRequested. Preserve the standard menu, but route Quit through Tauri.
     let menu = Menu::default(app)?;
     if let Some(submenu) = menu.items()?.first().and_then(|item| item.as_submenu()) {
         submenu.insert(
@@ -97,7 +94,6 @@ pub fn finish_settings_close(
         app.exit(0);
         Ok(())
     } else {
-        // Settings remain mounted while the workspace is hidden.
         window.hide().map_err(|error| error.to_string())
     }
 }

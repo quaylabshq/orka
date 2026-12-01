@@ -47,7 +47,6 @@ try {
     join(root, "../../licenses/Orka-MIT.txt"),
     join(staged, "Orka-MIT.txt"),
   );
-  // Codex and Claude Code load this manifest. Pi registers the same bridge via `pi mcp add`.
   await writeFile(
     join(staged, ".mcp.json"),
     JSON.stringify(

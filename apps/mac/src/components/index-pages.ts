@@ -31,7 +31,6 @@ export type IndexSort =
   "updated" | "title" | "author" | "status" | "repository";
 export type IndexSortDirection = "asc" | "desc";
 export type IndexRepository = { id: string; label: string };
-/** A category in an index's Filter menu. */
 export type IndexFilterKey =
   | "statuses"
   | "people"
@@ -41,13 +40,10 @@ export type IndexFilterKey =
   | "forks"
   | "kinds";
 
-/** Presentation-only view state for one collection; never touches stored data. */
 export interface IndexFilters {
   query: string;
   sort: IndexSort;
-  /** Unset means the sort's natural order: newest first, or A to Z. */
   direction?: IndexSortDirection;
-  /** Filter menu picks by category; an empty or missing list filters nothing. */
   picks?: Partial<Record<IndexFilterKey, string[]>>;
 }
 
@@ -59,30 +55,21 @@ const nouns: Record<ProjectResource["kind"], string> = {
   session: "sessions",
   plan: "plans",
 };
-/** The lowercase plural used for labels such as "Search memories". */
 export const collectionNoun = (kind: ProjectResource["kind"]) => nouns[kind];
 
-/** A column between the name and the row menu. */
 export type IndexColumn =
   "agent" | "repository" | "person" | "updated" | "status";
 
-/** What one collection's index offers: columns, filters, sorts, and search. */
 export interface IndexPage {
   kind: ProjectResource["kind"];
-  /** The name column's heading. */
   title: string;
-  /** The member each row credits, as the column, filter, and sort name them. */
   person: { label: string; field: "owner" | "updatedBy" };
   columns: IndexColumn[];
-  /** Filter categories in menu order. */
   filters: IndexFilterKey[];
   statuses: FilterOption[];
-  /** Where a status sorts under Most urgent first; no status sorts last. */
   statusRank: (status: IndexStatus | null) => number;
-  /** Sort options in menu order. */
   sorts: SortOption<IndexSort>[];
   defaultSort: IndexSort;
-  /** The text a search matches. */
   searchText: (resource: ProjectResource, title: string) => string[];
 }
 
@@ -138,11 +125,9 @@ const statusOptions = (
   }));
 
 const agents: ResourceSource[] = ["claude", "codex", "pi"];
-/** The coding tool behind a row; shared items have none. */
 export const agentOf = (resource: ProjectResource) =>
   resource.source === "shared" ? undefined : resource.source;
 
-/** The team has a revision of it; a fork Orka just made has none yet. */
 export const isShared = (resource: ProjectResource) =>
   !resource.local && resource.revision > 0;
 
@@ -150,14 +135,14 @@ const locations = {
   mac: { value: "mac", label: "On this Mac", icon: LaptopIcon },
   shared: { value: "shared", label: "Shared with team", icon: UsersIcon },
 };
-/** Where a row lives, as its leading icon and the Location filter name it. */
 export const locationOf = (resource: ProjectResource) =>
-  locations[isShared(resource) ? "shared" : "mac"];
+  locations[
+    isShared(resource) && !resource.oversizedLocalSession ? "shared" : "mac"
+  ];
 
 export const isFork = (resource: ProjectResource) =>
   Boolean(resource.fork || resource.nativeForkParentId);
 
-/** Lists search the path and agent too; Skills search names only. */
 const listSearch = (resource: ProjectResource, title: string) => {
   const agent = agentOf(resource);
   return [
@@ -240,7 +225,6 @@ export const indexPages: Record<ProjectResource["kind"], IndexPage> = {
   },
 };
 
-/** The member a row credits: you for items only on this Mac. */
 export const creditedMember = (
   page: IndexPage,
   resource: ProjectResource,
@@ -250,7 +234,6 @@ export const creditedMember = (
     ? resource[page.person.field]
     : (user ?? resource[page.person.field]);
 
-/** Last updated reads newest first; every other sort reads A to Z. */
 export const sortDirection = (filters: IndexFilters): IndexSortDirection =>
   filters.direction ?? (filters.sort === "updated" ? "desc" : "asc");
 
@@ -270,7 +253,6 @@ interface IndexContext {
 }
 type OptionContext = Pick<IndexContext, "user" | "memberName"> & {
   page: IndexPage;
-  /** Lists use active project sources. Skills use the repositories in their rows. */
   repositories: IndexRepository[];
 };
 
@@ -279,7 +261,6 @@ const categories: Record<
   {
     label: (page: IndexPage) => string;
     icon: IconGlyph;
-    /** The option a row files under, if any. */
     value: (
       resource: ProjectResource,
       context: IndexContext & { page: IndexPage },
@@ -288,7 +269,6 @@ const categories: Record<
       resources: ProjectResource[],
       context: OptionContext,
     ) => FilterOption[];
-    /** Shown only when there are at least two options to choose between. */
     choice?: true;
   }
 > = {
@@ -314,7 +294,6 @@ const categories: Record<
             Number(b.value === user) - Number(a.value === user) ||
             a.label.localeCompare(b.label),
         ),
-    // A solo project has nobody else to filter by.
     choice: true,
   },
   agents: {
@@ -375,7 +354,6 @@ const categories: Record<
   },
 };
 
-/** The page's filter categories for this collection, with the current picks. */
 export function filterCategories(
   page: IndexPage,
   resources: ProjectResource[],
@@ -386,8 +364,6 @@ export function filterCategories(
     const category = categories[id];
     const options = category.options(resources, { ...context, page });
     if (category.choice && options.length < 2) return [];
-    // A pick whose option is gone (a removed repository, a member who left)
-    // is dropped, so it can never filter the list from out of sight.
     const selected = (filters.picks?.[id] ?? []).filter((value) =>
       options.some((option) => option.value === value),
     );
@@ -403,7 +379,6 @@ export function filterCategories(
   });
 }
 
-/** The filters that can still apply: each category's surviving picks. */
 export const effectiveFilters = (
   filters: IndexFilters,
   shown: FilterCategory[],
@@ -417,7 +392,6 @@ export const effectiveFilters = (
 const compareText = (a: string, b: string) =>
   a.localeCompare(b, undefined, { sensitivity: "base" });
 
-/** Search, then narrow within each of the page's categories, then sort. */
 export function applyPageFilters(
   page: IndexPage,
   resources: ProjectResource[],
@@ -461,7 +435,6 @@ export function applyPageFilters(
     }
   };
   const flip = sortDirection(filters) === "desc" ? -1 : 1;
-  // Ties always fall back to name A to Z, so same-name copies stay together.
   return [...matches].sort(
     (a, b) =>
       flip * primary(a, b) ||

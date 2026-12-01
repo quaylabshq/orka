@@ -1,7 +1,5 @@
 import type { ProjectResource } from "../types.js";
 
-/** Each fork's parent and each parent's forks, in collection order. A
- * missing parent, a cycle, or another project or repository links nothing. */
 export function sessionTree(resources: ProjectResource[]) {
   const parentId = (resource: ProjectResource) =>
     resource.fork?.parentId ?? resource.nativeForkParentId ?? "";

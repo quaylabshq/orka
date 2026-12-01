@@ -1,6 +1,6 @@
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { WorkspaceResource as Resource } from "../types.js";
+import type { ProjectResource as Resource } from "../types.js";
 
 type Preview = { title: string | null; unavailable?: boolean };
 type TitleItem = { id: string; key: string };
@@ -50,7 +50,11 @@ export function useSessionTitles(
       JSON.stringify(
         enabled
           ? resources
-              .filter((resource) => resource.kind === "session")
+              .filter(
+                (resource) =>
+                  resource.kind === "session" &&
+                  !resource.oversizedLocalSession,
+              )
               .map((resource) => ({
                 id: resource.resourceId,
                 key: JSON.stringify([
@@ -60,6 +64,8 @@ export function useSessionTitles(
                   resource.files.length
                     ? resource.files.map((file) => file.hash)
                     : resource.revision,
+                  // A Codex rename retitles an unpublished session without changing files.
+                  resource.title,
                 ]),
               }))
           : [],
@@ -116,11 +122,9 @@ export function useSessionTitles(
         const preview = await loadTitle(item, cache);
         if (canceled) return;
         previews.set(item.id, preview);
-        // Many quick IPC replies should not each trigger a table render.
         timer ??= window.setTimeout(() => publish(true), publishInterval);
       }
     }
-    // Complete histories stay native-side; this view starts at most two reads.
     void Promise.all([worker(), worker()]).then(() => {
       if (!canceled) publish(false);
     });

@@ -9,7 +9,6 @@ export interface MetadataState {
 }
 export type MetadataWindow = Window & { metadata: MetadataState };
 
-/** Real Home and Skills components with their native metadata reads held. */
 export async function metadataLoadingFixture(page: Page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {

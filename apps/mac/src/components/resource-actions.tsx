@@ -4,7 +4,6 @@ import * as Popover from "@radix-ui/react-popover";
 import { IconButton } from "./icon-button.js";
 
 export interface ActionPopoverProps {
-  /** The control that opens the menu; it receives the Radix trigger props. */
   trigger: React.ReactElement;
   label: string;
   align?: "start" | "end";
@@ -13,10 +12,6 @@ export interface ActionPopoverProps {
   children: React.ReactNode;
 }
 
-/**
- * Anchored action menu shared by the ⋯ button and the fact chips. It closes
- * after any enabled action unless the control opts out with data-keep-open.
- */
 export function ActionPopover({
   trigger,
   label,
