@@ -38,7 +38,7 @@ Browser tests use Google Chrome on macOS and Playwright Chromium on Linux. Nativ
 - Keep native request lifetimes and account/project workflows in their dedicated hooks. Bind asynchronous results to the selected resource and revision, clear stale content, and provide retries for failed reads.
 - Call native commands through `invoke` in `apps/mac/src/components/product-command.ts`. When you register a command in `main.rs`, add its name to `native-command.ts`; lint and `npm test` enforce both.
 - Keep changes focused and reuse existing protocol schemas, native contracts, and UI components.
-- Read the [design system](docs/design-system/components.md) before changing the interface.
+- Read the [style guide](docs/design-system/style-guide.md) and the [design gate](docs/design-system/design-gate.md) before changing the interface, then the [components](docs/design-system/components.md). State the design tier in the pull request.
 - Preserve app identifiers, Keychain services, account storage, and sync contracts unless an explicit migration accompanies the change.
 - Cover behavior changes at the relevant boundary using synthetic fixtures and isolated native homes.
 - Keep lockfiles committed. Never commit credentials, database copies, logs, build outputs, or native session history.

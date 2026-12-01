@@ -1,0 +1,46 @@
+# The design gate
+
+An interface change earns trust by passing checks, not by waiting for one person to look at it. The design owner's attention is kept for decisions that change what Orka is.
+
+## Tiers
+
+Decide the tier before designing. When two apply, the higher letter wins.
+
+| Tier | The change                                                                                                                                                                                                     | What happens                                                                                                                 |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| A    | Uses only existing tokens and components, and every check below passes                                                                                                                                         | Ready for review. No design sign-off needed                                                                                  |
+| B    | Passes the checks and adds a screen, dialog or state from existing components, or rewords a primary action, status or error                                                                                    | Ready for review, with a short design note and before and after captures in the pull request                                 |
+| C    | Adds or changes a token, adds a shared component or interaction pattern, changes a shared control's default look, touches onboarding or sign-in, adds copper or any color in a new place, or raises a baseline | The design owner decides. Bring one recommendation, with alternatives built and captured when the choice is about appearance |
+
+State the tier and the reason in the pull request.
+
+## The checks
+
+These run in CI with every other test.
+
+| Check          | Command                                             | Fails when                                                                                                                                                                                                      |
+| -------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lint           | `npm run lint`                                      | A file breaks a renderer rule, such as importing a dialog or menu primitive directly                                                                                                                            |
+| Literal values | `npm test` (`tests/design-literals.test.ts`)        | A style file has more literal colors, radii, font sizes, font families, shadows, gradients, timings or `!important` than its baseline                                                                           |
+| Rendered audit | `npm run test:ui` (`tests/ui/design-audit.spec.ts`) | Home, Memories, Skills, Settings or the sync menu, at 1160x800 or 900x640, renders a color, font size, font, radius, gradient or shadow that is not a token, gains a target under 24px, or scrolls horizontally |
+
+The rendered audit reads every custom property the page defines and treats their resolved values as the allowed set. It then checks each visible element's computed style against that set.
+
+Both baselines record what already existed. They do not need to be clean, and a change does not have to fix what is already there. A check fails only on what a change adds.
+
+## Updating a baseline
+
+Lowering a baseline is always welcome: after removing literals or fixing a small target, record it so the gain is kept.
+
+```sh
+ORKA_DESIGN_BASELINE=write npx tsx --test tests/design-literals.test.ts
+ORKA_DESIGN_BASELINE=write npx playwright test tests/ui/design-audit.spec.ts --workers=1
+```
+
+Raising a baseline means the product now has a value outside the design system. That is a Tier C change. Say why in the pull request.
+
+## What the checks cannot see
+
+They measure. They do not judge hierarchy, alignment, wording, or whether a screen feels like Orka. Review against [the style guide](style-guide.md) covers that. They also run in a browser with a simulated native side, so window chrome, the menu-bar panel and anything the real macOS app draws are not covered.
+
+When review still has to correct the design of a change that passed, close the gap at the highest level that works: a token, a lint rule, an audit check, a spec, and only last a sentence in the guide.
