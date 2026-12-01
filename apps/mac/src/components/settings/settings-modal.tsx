@@ -73,6 +73,7 @@ function focusSection(panel: HTMLDivElement | null, section: SettingsSection) {
 const syncDraft = (state: Snapshot) => ({
   minutes: state.config ? String(state.config.syncMinutes ?? 15) : "",
   background: state.background,
+  memoryNewestEditWins: state.memoryNewestEditWins ?? true,
 });
 
 export const SettingsModal = forwardRef<
@@ -180,9 +181,12 @@ export const SettingsModal = forwardRef<
       sharing[key as keyof typeof sharing] !==
       savedSharing[key as keyof typeof sharing],
   );
-  const syncDirty =
+  const scheduleDirty =
     sync.minutes !== savedSync.minutes ||
     sync.background !== savedSync.background;
+  const syncDirty =
+    scheduleDirty ||
+    sync.memoryNewestEditWins !== savedSync.memoryNewestEditWins;
   const dirty = () =>
     section === "general"
       ? nameDirty || sharingDirty
@@ -208,7 +212,10 @@ export const SettingsModal = forwardRef<
   const busy = workspaceBusy || saving;
   const syncMinutes = state.config?.syncMinutes;
   const background = state.background;
+  const memoryNewestEditWins = state.memoryNewestEditWins ?? true;
   const hasConfig = Boolean(state.config);
+  const syncUnavailable =
+    !hasConfig || (scheduleDirty && sync.background === null);
   const [syncExtended, setSyncExtended] = useState(false);
   useEffect(() => {
     setSyncExtended(false);
@@ -227,11 +234,12 @@ export const SettingsModal = forwardRef<
       const next = {
         minutes: hasConfig ? String(syncMinutes ?? 15) : "",
         background,
+        memoryNewestEditWins,
       };
       setSync(next);
       setSavedSync(next);
     }
-  }, [syncMinutes, background, syncDirty, hasConfig]);
+  }, [syncMinutes, background, memoryNewestEditWins, syncDirty, hasConfig]);
   const run = async (action: () => Promise<unknown>, message = "") => {
     if (locked.current || workspaceBusy) return false;
     locked.current = true;
@@ -523,7 +531,7 @@ export const SettingsModal = forwardRef<
       }, "Changes saved.");
     }
     if (section === "sync") {
-      if (!state.config || sync.background === null) {
+      if (syncUnavailable) {
         setError(
           "Sync preferences are unavailable. Try again after refreshing.",
         );
@@ -531,8 +539,10 @@ export const SettingsModal = forwardRef<
       }
       const completed: string[] = [];
       return run(async () => {
+        let setting: "sync_interval" | "background_sync" | "sync" = "sync";
         try {
           if (sync.minutes !== savedSync.minutes) {
+            setting = "sync_interval";
             if (!["1", "5", "15"].includes(sync.minutes))
               throw new Error("Choose one of the three sync intervals.");
             await invoke("configure", {
@@ -553,6 +563,7 @@ export const SettingsModal = forwardRef<
             completed.push("Sync interval saved.");
           }
           if (sync.background !== savedSync.background) {
+            setting = "background_sync";
             await invoke("background_agent", { enabled: sync.background });
             record(
               "settings_background_sync_changed",
@@ -565,13 +576,21 @@ export const SettingsModal = forwardRef<
               }));
             completed.push("Background sync saved.");
           }
+          if (sync.memoryNewestEditWins !== savedSync.memoryNewestEditWins) {
+            setting = "sync";
+            await invoke("settings_command", {
+              action: "memory-newest-edit-wins",
+              context: { user: state.user, service: state.config?.apiUrl },
+              input: { enabled: sync.memoryNewestEditWins },
+            });
+            if (active.current)
+              setSavedSync((current) => ({
+                ...current,
+                memoryNewestEditWins: sync.memoryNewestEditWins,
+              }));
+          }
         } catch (error) {
-          record(
-            "settings_save_failed",
-            completed.length || sync.minutes === savedSync.minutes
-              ? "background_sync"
-              : "sync_interval",
-          );
+          record("settings_save_failed", setting);
           throw new Error(`${completed.join(" ")} ${String(error)}`.trim(), {
             cause: error,
           });
@@ -864,12 +883,7 @@ export const SettingsModal = forwardRef<
                       action={
                         <Button
                           variant="primary"
-                          disabled={
-                            busy ||
-                            !syncDirty ||
-                            !state.config ||
-                            sync.background === null
-                          }
+                          disabled={busy || !syncDirty || syncUnavailable}
                           onClick={() => void save()}
                         >
                           {saving && <ActivityIndicator />}
@@ -944,6 +958,28 @@ export const SettingsModal = forwardRef<
                             />
                           )}
                         </LoadingRegion>
+                      </div>
+                      <div className="settings-row">
+                        <div>
+                          <h3>Prefer newer memory edits</h3>
+                          <p id="settings-memory-newest-edit-wins-hint">
+                            When this Mac uploads a memory edit that Orka would
+                            otherwise hold, prefer the edit made later.
+                          </p>
+                        </div>
+                        <Switch
+                          aria-label="Prefer newer memory edits"
+                          aria-describedby="settings-memory-newest-edit-wins-hint"
+                          checked={sync.memoryNewestEditWins}
+                          disabled={busy || !hasConfig}
+                          onChange={(event) => {
+                            setSync({
+                              ...sync,
+                              memoryNewestEditWins: event.target.checked,
+                            });
+                            setNotice("");
+                          }}
+                        />
                       </div>
                       <SettingsDiagnostics state={state} />
                     </div>

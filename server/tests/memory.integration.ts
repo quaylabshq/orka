@@ -26,7 +26,7 @@ await test("retained memory and mirror revisions survive sync retries and receip
       "test",
       "-count=1",
       "-run",
-      "^TestMemory(OwnerDecision|Mirror)Postgres$",
+      "^TestMemory(OwnerDecision|Mirror|EditTime|TimeProvenance)Postgres$",
       "./internal/server",
     ],
     {

@@ -429,11 +429,14 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		receipt, err := s.transaction(r.Context(), func(q *Queries) any { return s.change(q, user, input, ChangeOptions{}) })
+		query := r.URL.Query()
+		receipt, err := s.transaction(r.Context(), func(q *Queries) any {
+			return s.change(q, user, input, ChangeOptions{memoryEdit: memoryEditFromQuery(query)})
+		})
 		if err != nil {
 			return nil, false, err
 		}
-		return compatibleMemoryReceipt(object(receipt), r.URL.Query().Get("memoryDecision")), false, nil
+		return compatibleMemoryReceipt(object(receipt), query.Get("memoryDecision")), false, nil
 	case path == "/v2/sessions/resolve" && method == http.MethodPost:
 		input, err := contract("resolution")
 		if err != nil {
@@ -457,7 +460,8 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		result, err := s.shareSelected(r.Context(), user, input, r.URL.Query().Get("memoryDecision"))
+		query := r.URL.Query()
+		result, err := s.shareSelected(r.Context(), user, input, query.Get("memoryDecision"), memoryEditFromQuery(query))
 		return result, false, err
 	case path == "/v2/sync/pull" && method == http.MethodGet:
 		project := r.URL.Query().Get("projectId")
@@ -717,7 +721,7 @@ func (s *Store) joinProject(q *Queries, user, token string, supported bool, veri
 	q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1 and governed", project)
 	return Object{"id": project}
 }
-func (s *Store) shareSelected(ctx context.Context, user string, input Object, version string) (any, error) {
+func (s *Store) shareSelected(ctx context.Context, user string, input Object, version string, edit memoryEditTime) (any, error) {
 	if flag(field(input["resource"], "deleted")) {
 		return nil, bad("Select a snapshot to share, not a deletion")
 	}
@@ -730,7 +734,9 @@ func (s *Store) shareSelected(ctx context.Context, user string, input Object, ve
 		return nil, err
 	}
 	if !pending {
-		receipt, err := s.transaction(ctx, func(q *Queries) any { return s.change(q, user, input, ChangeOptions{}) })
+		receipt, err := s.transaction(ctx, func(q *Queries) any {
+			return s.change(q, user, input, ChangeOptions{memoryEdit: edit})
+		})
 		if err == nil {
 			if heldMemoryReceipt(receipt) && version == "2" {
 				return Object{"status": "held", "receipt": receipt}, nil
