@@ -6,48 +6,71 @@ Exact values live in `apps/mac/src/design-system.css` and the other files in thi
 
 How a change is checked is in [the design gate](design-gate.md).
 
-## The idea
+## What is decided and what is not
 
-**Orka is an instrument, not a billboard.** People keep it open all day beside the tools they think in. It should read like a well-made gauge: quiet until something needs you, exact when it speaks, and warm where a hand touches it.
+Orka is early, and its identity is expected to change. Read every rule with this table in mind.
 
-That gives one material palette on both surfaces: **copper and pearl on neutral black**.
+| Part                         | Status                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| The ten rules below          | Decided. Enforced now                                                                                                                    |
+| The one-line idea            | Not decided. The line below is a placeholder until the brainstorm                                                                        |
+| The brand accent hue         | Provisional. Copper is in the code today. Its warm orange hue sits too close to Claude and Raycast, and an alternative is being explored |
+| A serif for website headings | Undecided                                                                                                                                |
+| A light theme                | Planned for all three surfaces, with no date                                                                                             |
 
-- Neutral black is the panel. Three flat surfaces, one hairline. No tint.
-- Pearl is what you press. The primary action is a warm off-white, never pure white.
-- Copper is the only brand color. It means the product is alive: work in progress on Desktop, the invitation to start on Web.
+The design owner decides changes to any row of this table.
 
-The two surfaces use the same materials for different jobs.
+## The idea (placeholder)
 
-|                | Desktop app                                    | Website                                  |
-| -------------- | ---------------------------------------------- | ---------------------------------------- |
-| Job            | Be read all day                                | Be understood in five seconds            |
-| Copper         | Rare. Live progress and a few accents          | The primary action and the brand moments |
-| Primary action | Pearl                                          | Copper, with pearl as the alternative    |
-| Type           | Compact, 14px default                          | Editorial, 16px body and large display   |
-| Motion         | Only in response to the person or to real work | May stage a reveal once                  |
+**Orka is an instrument, not a billboard.** People keep it open all day beside the tools they think in. It should read like a well-made gauge: quiet until something needs you, exact when it speaks.
+
+Do not build on this line as if it were settled. Build on the rules.
+
+## The roles
+
+Rules name roles, not colors, so they hold in a dark theme today and a light theme later. Each role maps to tokens per theme.
+
+| Role           | What it is                             | In the dark theme today                                         |
+| -------------- | -------------------------------------- | --------------------------------------------------------------- |
+| Base surfaces  | The page and the two steps above it    | Neutral near-black, three tones                                 |
+| Primary action | The one thing to press                 | Pearl, a warm off-white                                         |
+| Brand accent   | The one brand color                    | Copper (provisional)                                            |
+| Status colors  | Success, failure, warning, information | Green, red, amber, blue, each as text on its own tinted surface |
+| Hairline       | The one dividing line                  | A single gray                                                   |
+
+The same roles do different jobs on each surface.
+
+|                | Desktop and Dashboard                          | Website                                                            |
+| -------------- | ---------------------------------------------- | ------------------------------------------------------------------ |
+| Job            | Be read all day                                | Be understood in five seconds                                      |
+| Brand accent   | Rare. Live progress and a few accents          | The primary action and the brand moments                           |
+| Primary action | The primary action color                       | The brand accent, with the primary action color as the alternative |
+| Type           | Compact                                        | Editorial, with large display type                                 |
+| Motion         | Only in response to the person or to real work | May stage a reveal once                                            |
 
 ## What makes it Orka
 
-Each line is a rule and the common alternative it rejects. If a screen could be mistaken for another developer tool, one of these was broken.
+Each line is a rule and the common alternative it rejects. The products Orka must not be mistaken for are **Raycast** and **Claude**. Sitting near Linear in density and restraint is fine; its indigo and purple accents and glow are not.
 
-1. **Copper, not blue or purple.** No indigo, violet or blue as a brand or accent color, and no glow. Blue exists only as a status color.
-2. **Pearl, not white.** The brightest element on any screen is the primary action in pearl. Pure white is not in the palette.
-3. **Untinted grays.** Surfaces are neutral. Warmth comes from copper and pearl, never from brown or blue tinted grays.
-4. **Flat fill, not glass.** Surfaces are solid fills separated by tone. No blur, translucency or gradient as decoration on app surfaces. The macOS menu-bar panel is the one native exception.
+1. **One brand accent, never indigo or purple.** No indigo, violet or blue as a brand or accent color, and no glow. Blue exists only as a status color. The accent's hue is provisional; its singleness is not.
+2. **The primary action is the strongest contrast on screen, and it is not pure white or pure black.** One primary action per view.
+3. **Untinted base surfaces.** Warmth or coolness comes from the accent and the primary action, never from tinted grays.
+4. **No glass.** No blur or translucency on any surface, except the native macOS menu-bar panel. Gradients are allowed. Build them from tokens.
 5. **Tone before lines.** Group by surface tone and spacing. Hairlines appear inside lists and tables and at structural edges, not around every card.
-6. **Color means state.** Green, red, amber and blue appear only to report status, each as text on its own 12% surface. They never decorate.
-7. **One typeface.** Inter for everything a person reads, including paths, counts and steps. IBM Plex Mono only for code and identifiers.
+6. **Color means state.** Status colors appear only to report status. They never decorate.
+7. **One typeface in the app.** Inter for everything a person reads on Desktop and Dashboard, including paths, counts and steps. IBM Plex Mono only for code and identifiers. The website's heading typeface is undecided.
 8. **Soft corners with a scale.** Radius comes from the scale and grows with the size of the thing. Controls are not pills and not squares.
 9. **Nothing moves unless something happened.** Motion answers an action or shows real work. No idle loops, no decorative entrances in the app. Reduced motion is always honored.
 10. **Say what happened.** Copy is short, plain and specific. A label reports the outcome the system acknowledged, not the one hoped for. No slogans, no exclamation marks, no emoji.
 
-## Non-negotiables on both surfaces
+## Non-negotiables on every surface
 
 - Use tokens. A literal color, radius, font size, shadow or duration in new code is a defect.
 - Reuse the existing component before writing a new one.
 - Every interactive element has an accessible name that contains its visible text, a visible keyboard focus state, and a target of at least 24 by 24 pixels.
 - Every screen works at its smallest supported size without horizontal scrolling.
 - Every state the change can reach is designed: empty, loading, populated, long content, error with a way out, and busy.
+- Build for the dark theme today. Do not hard-code an assumption that the surface is dark: take colors from role tokens so a light theme can replace their values.
 
 ## How rules are enforced
 
@@ -76,12 +99,14 @@ The desktop is the instrument. A person has it open for hours next to their edit
 | Brand                                    | `brand-copper` and its deep and light steps                 | `#c4865a`                                  |
 | Status                                   | `green`, `red`, `amber`, `blue`, each `-text` on `-surface` | text on a 12% fill                         |
 
+- Orka is dark today and a light theme is planned. Take every color from a role token, so a light theme can replace the values. Never assume the surface is dark.
 - Use only these tokens for color. `[test]` `[audit]`
 - Three surfaces is the whole depth model. Do not add a fourth tone to separate two things; use spacing or the hairline. `[audit]`
-- One primary action per view, in pearl. Everything else is secondary or tertiary. `[review]`
-- Copper is rare on the desktop. Today it appears in live sync progress, the Primary Brand button and diff highlights. Adding copper anywhere else is a decision for the design owner. `[review]`
+- One primary action per view, in the primary action color (pearl today). Everything else is secondary or tertiary. `[review]`
+- The brand accent is rare on the desktop. It is copper today, and that hue is provisional. It appears in live sync progress, the Primary Brand button and diff highlights. Adding it anywhere else is a decision for the design owner. `[review]`
 - Status color reports state only: a sync result, a conflict, a failure. Never use it to make a section look lively. `[review]`
-- No gradients except the copper sweep that shows sync in progress. `[test]` `[audit]`
+- Gradients are allowed. Build every color stop from a token. `[test]` `[audit]`
+- No glass: no blur or translucency behind a surface. `[test]` `[audit]`
 - Hover is `state-hover` and pressed is `state-pressed`, white at 6% and 10%. Do not invent a lighter surface for hover. `[audit]`
 
 ## Type
@@ -127,7 +152,7 @@ Inter Variable for everything. IBM Plex Mono for code and identifiers only. The 
 - Dialogs go through `Modal` or `Drawer`. `[lint]` Menus, popovers and selects reuse the existing ones. `[review]`
 - Icons are Lucide, drawn in the current text color, 16px in a 20px box for medium and large controls and 14px in 18px for small. Align them optically, not only by their box. `[review]`
 - A dialog that changes step keeps its frame, title and action anchors still. Long detail scrolls inside. `[review]`
-- The menu-bar panel is the exception to flat fill: native translucent glass, compact, with a direct sync action. `[review]`
+- The menu-bar panel is the one exception to the no-glass rule: native translucent glass, compact, with a direct sync action. `[review]`
 
 ## States
 
@@ -143,7 +168,7 @@ Every state a change can reach is part of the design.
 ## Motion
 
 - Controls ease in 160ms, press in 100ms, popovers leave in 120ms, with the control curve from the tokens. `[test]`
-- Motion answers an action or shows real work. The copper sweep runs only while a sync runs. `[review]`
+- Motion answers an action or shows real work. The accent sweep runs only while a sync runs. `[review]`
 - Reduced motion is honored everywhere. `[review]`
 - A panel that grows with progress may expand smoothly. A dialog may not jump. `[review]`
 

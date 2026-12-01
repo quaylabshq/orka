@@ -132,6 +132,7 @@ function measure(): Audit {
     fontFamily: new Set(),
     radius: new Set(),
     gradient: new Set(),
+    glass: new Set(),
     shadow: new Set(),
     smallTargets: new Set(),
     overflow: new Set(),
@@ -189,10 +190,18 @@ function measure(): Audit {
       !allowed.color.has(style.borderTopColor)
     )
       found.border.add(style.borderTopColor);
-    if (style.backgroundImage.includes("gradient("))
-      found.gradient.add(
-        style.backgroundImage.replace(/\s+/g, " ").slice(0, 120),
-      );
+    if (style.backgroundImage.includes("gradient(")) {
+      const stops =
+        style.backgroundImage.match(
+          /rgba?\([^)]*\)|color\([^)]*\)|oklab\([^)]*\)|oklch\([^)]*\)|color-mix\([^)]*\)/g,
+        ) ?? [];
+      if (stops.some((stop) => !clear(stop) && !allowed.color.has(stop)))
+        found.gradient.add(
+          style.backgroundImage.replace(/\s+/g, " ").slice(0, 120),
+        );
+    }
+    if (style.backdropFilter && style.backdropFilter !== "none")
+      found.glass.add(style.backdropFilter);
     if (
       !allowed.shadow.has(style.boxShadow) &&
       style.boxShadow.replace(/rgba\(0, 0, 0, 0\)[^,]*,?\s*/g, "").trim()
@@ -279,6 +288,6 @@ for (const [scene, open] of Object.entries(scenes))
       );
       expect(
         added,
-        "This screen now renders values that are not design-system tokens, or new targets under 24px. Use a token or an existing component. See docs/design-system/design-gate.md.",
+        "This screen now renders values that are not design-system tokens, glass, or new targets under 24px. Use a token or an existing component. See docs/design-system/design-gate.md.",
       ).toEqual([]);
     });

@@ -12,7 +12,7 @@ const checks: [string, RegExp][] = [
   ["font size", /font-size\s*:\s*[\d.]+(?:px|rem|em)|\btext-\[\d/],
   ["font family", /font-family\s*:\s*(?!var\(|inherit)/],
   ["shadow", /box-shadow\s*:\s*(?!var\(|none)/],
-  ["gradient", /(?:linear|radial|conic)-gradient\(/],
+  ["glass", /backdrop-filter\s*:\s*(?!none)/],
   [
     "motion timing",
     /(?:transition|animation)(?:-duration)?\s*:\s*[^;]*\b\d+(?:ms|s)\b/,
