@@ -34,13 +34,15 @@ pub(crate) fn automatic_skill_request(db: &Connection, queued: &Value) -> Result
 
 /// Prepare persisted skill requests before selecting uploads. Pilot rows can
 /// carry an older local marker, a downgraded desktop can refresh their drafts,
-/// and a definitive server refusal can outlive the conditions that caused it.
+/// and a definitive stale-base refusal can outlive either kind of skill publication.
 pub(crate) fn reconcile_skill_requests(db: &Connection, project: &str) -> Result<()> {
     let rows = db::rows(db,
         "SELECT json_object('id',o.id,'project',o.project,'path',o.path,'body',o.value,'error',o.error,'draft',d.value)
          FROM outbox o JOIN drafts d ON d.project=o.project AND d.id=json_extract(o.value,'$.skillImport')
          WHERE o.project=?1 AND o.path=?2
-           AND (json_extract(o.value,'$.automaticSkillMerge')=1 OR
+           AND ((o.error=?3 AND json_extract(o.value,'$.resource.kind')='skill'
+                 AND json_extract(o.value,'$.reviewRequired') IS NOT 1) OR
+                json_extract(o.value,'$.automaticSkillMerge')=1 OR
                 (json_extract(d.value,'$.automaticMergeRequestId')=o.id AND
                  (json_extract(d.value,'$.submission') IS NULL OR o.error IN (?3,?4))))",
         &[&project, &crate::global_skills::IMPORT_PATH, &crate::sync::EXACT_REVISION_CONFLICT, &crate::sync::PUBLISH_DENIED])?;
@@ -599,6 +601,9 @@ pub(crate) fn queue_in(
         }
         draft["requestId"] = json!(uuid::Uuid::new_v4().to_string());
         draft["submission"] = json!({"version":2,"id":draft["requestId"],"projectId":project_id,"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
+        if crate::memory_upload::learned(&draft["resource"]) {
+            draft["submissionMemoryEditedAtMs"] = draft["memoryEditedAtMs"].clone();
+        }
         crate::memory_upload::mark_unsent(&mut draft);
     }
     draft["automaticSharing"] = json!(true);
@@ -617,6 +622,11 @@ pub(crate) fn queue_in(
         .map_err(|error| error.to_string())?;
     if !pending {
         indexer::queue(db, project_id, path, &change)?;
+        crate::memory_upload_review::freeze_edit_time(
+            db,
+            &change,
+            draft["submissionMemoryEditedAtMs"].as_i64(),
+        )?;
         SyncQueue::request(db, project_id, Priority::Local, "share")?;
     }
     Ok(json!({"status":"queued"}))
@@ -729,7 +739,8 @@ pub async fn share(
     }
     let change = wire_change(queued)?;
     if queued["value"]["reviewRequired"] != true {
-        match crate::memory_upload_review::push(owner, origin, &change, memory_decisions).await {
+        match crate::memory_upload_review::push(db, owner, origin, &change, memory_decisions).await
+        {
             Ok(receipt) => return Ok(Some(receipt)),
             Err(error) if error.starts_with("403:") && !automatic_merge => {
                 // Persist the route before submitting, so a lost response retries

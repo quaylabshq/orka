@@ -6,8 +6,8 @@ import {
   visibleRequest,
 } from "../apps/mac/src/lib/features.js";
 import { envCommand } from "../apps/mac/src/components/env/api.js";
-import { permissionSections } from "../apps/mac/src/components/project-permissions.js";
-import { sharingChoices } from "../apps/mac/src/components/project-sharing.js";
+import { permissionSections } from "../apps/mac/src/components/access/project-permissions.js";
+import { sharingChoices } from "../apps/mac/src/components/projects/project-sharing.js";
 
 await test(
   "disabled ENV commands stop before the native bridge",

@@ -361,7 +361,7 @@ test("unsupported diff features keep the file and editor reachable", async ({
 }) => {
   const adapterRequests: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("/src/components/pierre-diff.tsx"))
+    if (request.url().includes("/src/components/reader/pierre-diff.tsx"))
       adapterRequests.push(request.url());
   });
   await page.addInitScript(() => {

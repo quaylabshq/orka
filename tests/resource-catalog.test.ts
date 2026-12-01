@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ProjectResource } from "../apps/mac/src/types.js";
-import { resourceCatalog } from "../apps/mac/src/components/resource-catalog.js";
+import { resourceCatalog } from "../apps/mac/src/components/library/resource-catalog.js";
 import {
   applyPageFilters,
   defaultIndexFilters,
   indexPages,
-} from "../apps/mac/src/components/index-pages.js";
+} from "../apps/mac/src/components/library/index-pages.js";
 
 const resource = (
   id: string,

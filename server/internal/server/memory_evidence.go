@@ -55,7 +55,7 @@ func (s *Store) inspectMemoryHold(q *Queries, project string, request, content O
 		s.requestReadable(q, user, project, request, content) {
 		targetHash := memoryFileHash(target)
 		mirror := text(field(proposal["memory"], "mirrorOf"))
-		if mirror == "" && targetHash != "" && targetHash == memoryFileHash(proposal) && number(target["revision"]) > number(request["baseRevision"]) {
+		if mirror == "" && !flag(target[memoryTimeDerived]) && targetHash != "" && targetHash == memoryFileHash(proposal) && number(target["revision"]) > number(request["baseRevision"]) {
 			// A publisher already accepted these exact bytes on the original target.
 			proof, alternative, reason = target, "proposal", "accepted_target_revision"
 		} else if mirror != "" {
@@ -103,9 +103,12 @@ func (s *Store) confirmedSourceRevision(q *Queries, project string, head Object,
 			break
 		}
 		if memoryFileHash(previous) != memoryFileHash(candidate) {
+			if flag(candidate[memoryTimeDerived]) {
+				return nil
+			}
 			return candidate
 		}
-		if Hash(resourceInputOnly(previous)) == Hash(resourceInputOnly(candidate)) && s.exactMemoryRepublication(q, project, previous, candidate) {
+		if !flag(candidate[memoryTimeDerived]) && Hash(resourceInputOnly(previous)) == Hash(resourceInputOnly(candidate)) && s.exactMemoryRepublication(q, project, previous, candidate) {
 			return candidate
 		}
 		candidate = previous

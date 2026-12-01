@@ -1,10 +1,10 @@
-import { productAction } from "../desktop-usage.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot } from "../../types.js";
-import { useDesktopFeature } from "../desktop-usage.js";
+import { useDesktopFeature } from "../platform/desktop-usage.js";
 import {
   destinationCandidates,
   initialDraft,

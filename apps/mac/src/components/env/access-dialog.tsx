@@ -1,5 +1,5 @@
 import type { Draft } from "./api.js";
-import { Button } from "../button.js";
+import { Button } from "../ui/button.js";
 import { Recipients } from "./recipients.js";
 import type { EnvController } from "./use-environments.js";
 export function EnvAccessDialog({ c }: { c: EnvController }) {

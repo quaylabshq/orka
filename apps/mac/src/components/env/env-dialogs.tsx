@@ -5,8 +5,8 @@ import { EnvAccessDialog } from "./access-dialog.js";
 import { DeviceApprovalDialog } from "./device-dialog.js";
 import { ApprovalCodeDialog } from "./code-dialog.js";
 import { ImportEnvDialog } from "./import-dialog.js";
-import { Button } from "../button.js";
-import { Modal } from "../modal.js";
+import { Button } from "../ui/button.js";
+import { Modal } from "../ui/modal.js";
 import type { EnvController } from "./use-environments.js";
 export function EnvDialogs({ c }: { c: EnvController }) {
   const { modal, close, busy, error } = c;

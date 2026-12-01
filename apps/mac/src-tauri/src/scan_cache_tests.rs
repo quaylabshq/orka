@@ -454,6 +454,7 @@ fn governed_cached_session_still_persists_active_context_sources_when_handoffs_e
         &f.project,
         &json!({"resourceId": "mem-handoff", "contextSources": ["mem-handoff"]}),
         &handoff_file,
+        &[],
     )
     .unwrap();
 

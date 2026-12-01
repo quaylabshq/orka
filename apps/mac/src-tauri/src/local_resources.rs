@@ -972,12 +972,21 @@ pub(crate) fn unchanged_session_file(
     }))
 }
 
+pub(crate) struct LocalLaunchFolder {
+    pub path: PathBuf,
+    pub context_path: PathBuf,
+}
+
 /// The folder an own native session's CLI resumes from, while that folder
 /// still routes to the session's source: the connected folder, a folder inside
 /// it or a registered Git worktree. Otherwise the session's own checkout.
 /// Copies and teammate sessions have no such folder; Orka writes them for the
 /// connected folder.
-pub fn launch_folder(db: &Connection, resource: &Value) -> Result<Option<PathBuf>> {
+pub(crate) fn launch_folder(
+    db: &Connection,
+    resource: &Value,
+    snapshot_records: Option<&[Value]>,
+) -> Result<Option<LocalLaunchFolder>> {
     if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
         return Ok(None);
     }
@@ -1000,18 +1009,27 @@ pub fn launch_folder(db: &Connection, resource: &Value) -> Result<Option<PathBuf
     let worktrees_home = worktrees::home()?;
     let routes =
         worktrees::SessionScope::new(db, &source, root, &sources, &worktrees_home)?.read_only();
-    let routed = |folder: &Path| {
-        folder.is_dir()
-            && routes
-                .checkout_scope(folder)
-                .is_some_and(|route| !route.historical)
-    };
-    Ok(
-        crate::session_translation::resume_cwd(session.tool, &session.records)
-            .filter(|folder| routed(folder))
-            .or_else(|| checkout.is_dir().then_some(checkout))
-            .map(|folder| folder.components().collect()),
-    )
+    let records = snapshot_records.unwrap_or(&session.records);
+    let preferred =
+        crate::session_translation::resume_cwd(session.tool, records).and_then(|folder| {
+            let route = routes.checkout_scope(&folder)?;
+            if !folder.is_dir() || route.historical {
+                return None;
+            }
+            let context_path = folder
+                .strip_prefix(&route.scope)
+                .map_or_else(|_| root.to_path_buf(), |relative| root.join(relative));
+            Some(LocalLaunchFolder {
+                path: folder.components().collect(),
+                context_path,
+            })
+        });
+    Ok(preferred.or_else(|| {
+        checkout.is_dir().then(|| LocalLaunchFolder {
+            path: checkout.components().collect(),
+            context_path: root.to_path_buf(),
+        })
+    }))
 }
 
 pub fn native_binding(db: &Connection, resource: &Value) -> Result<Option<Value>> {

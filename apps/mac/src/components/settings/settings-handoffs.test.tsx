@@ -11,10 +11,13 @@ import React from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { Snapshot } from "../../types.js";
-import { DesktopUsageProvider } from "../desktop-usage.js";
-import { LoadingProvider } from "../loading-region.js";
-import type { DesktopUpdates } from "../use-desktop-updates.js";
-import { WorkspaceCache, WorkspaceCacheProvider } from "../workspace-cache.js";
+import { DesktopUsageProvider } from "../platform/desktop-usage.js";
+import { LoadingProvider } from "../ui/loading-region.js";
+import type { DesktopUpdates } from "../updates/use-desktop-updates.js";
+import {
+  WorkspaceCache,
+  WorkspaceCacheProvider,
+} from "../platform/workspace-cache.js";
 import {
   SettingsHandoffs,
   type ActiveHandoff,

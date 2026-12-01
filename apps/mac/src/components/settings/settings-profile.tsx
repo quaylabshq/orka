@@ -7,19 +7,19 @@ import {
   useRef,
   useState,
 } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import type { Snapshot } from "../../types.js";
 import type { AccountProfile } from "../onboarding/model.js";
 import { photoData } from "../onboarding/profile-step.js";
-import { Button } from "../button.js";
-import { Icon } from "../icon.js";
-import { TextField } from "../text-field.js";
-import { CopyLinkButton } from "../copy-link-button.js";
-import { ActivityIndicator } from "../activity-indicator.js";
-import { LoadingRegion } from "../loading-region.js";
+import { Button } from "../ui/button.js";
+import { Icon } from "../ui/icon.js";
+import { TextField } from "../ui/text-field.js";
+import { CopyLinkButton } from "../ui/copy-link-button.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
+import { LoadingRegion } from "../ui/loading-region.js";
 import { SettingsAccount } from "./settings-account.js";
-import { Modal } from "../modal.js";
-import { PermissionSelect } from "../permission-select.js";
+import { Modal } from "../ui/modal.js";
+import { PermissionSelect } from "../access/permission-select.js";
 import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 
