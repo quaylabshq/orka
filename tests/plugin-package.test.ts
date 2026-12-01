@@ -150,11 +150,15 @@ await test("plugin packaging rejects symlinks inside the package", async () => {
   }
 });
 
-await test("plugin packaging rejects non-HTTPS or credentialed listing URLs", async () => {
+await test("plugin packaging rejects missing or unsafe listing URLs", async () => {
   const directory = await mkdtemp(join(tmpdir(), "orka-plugin-test-"));
   try {
-    const fixture = join(directory, "orka");
+    // Mirror the repo layout so a valid manifest packs: package.mjs reads
+    // ../../LICENSE and ../../licenses/Orka-MIT.txt from the plugin folder.
+    const fixture = join(directory, "plugins", "orka");
     await cp("plugins/orka", fixture, { recursive: true });
+    await cp("LICENSE", join(directory, "LICENSE"));
+    await cp("licenses/Orka-MIT.txt", join(directory, "licenses/Orka-MIT.txt"));
     type Manifest = {
       homepage?: string;
       author: { url?: string };
@@ -163,32 +167,47 @@ await test("plugin packaging rejects non-HTTPS or credentialed listing URLs", as
     const source = JSON.parse(
       await readFile("plugins/orka/plugin.json", "utf8"),
     ) as Manifest;
-    const cases: [(m: Manifest) => void, RegExp][] = [
-      [(m) => (m.homepage = "http://tryorka.ai"), /homepage/],
-      [(m) => (m.author.url = "https://user:pass@tryorka.ai"), /author\.url/],
-      [
-        (m) =>
-          (m.extensions["com.openai"].interface.websiteURL =
-            `https://tryorka.ai/${"a".repeat(1024)}`),
-        /websiteURL/,
-      ],
-      [(m) => delete m.homepage, /homepage/],
-    ];
-    for (const [patch, message] of cases) {
+    const pack = async (patch: (m: Manifest) => void) => {
       const manifest = structuredClone(source);
       patch(manifest);
       await writeFile(
         join(fixture, "plugin.json"),
         JSON.stringify(manifest, null, 2) + "\n",
       );
-      await assert.rejects(
-        run(process.execPath, [
-          join(fixture, "scripts/package.mjs"),
-          join(directory, "orka.zip"),
-        ]),
-        message,
-      );
-    }
+      return run(process.execPath, [
+        join(fixture, "scripts/package.mjs"),
+        join(directory, "orka.zip"),
+      ]);
+    };
+    await pack(() => {});
+    const homepage = /Plugin homepage must be an HTTPS URL/;
+    const authorURL = /Plugin author\.url must be an HTTPS URL/;
+    const websiteURL = /Plugin websiteURL must be an HTTPS URL/;
+    const cases: [(m: Manifest) => void, RegExp][] = [
+      [(m) => (m.homepage = "http://tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https:tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https://tryorka.ai\n"), homepage],
+      [(m) => (m.homepage = " https://tryorka.ai"), homepage],
+      [
+        (m) => (m.homepage = `https://tryorka.ai/${"a".repeat(2048)}`),
+        homepage,
+      ],
+      [(m) => delete m.homepage, homepage],
+      [(m) => (m.author.url = "https://user:pass@tryorka.ai"), authorURL],
+      [(m) => delete m.author.url, authorURL],
+      [
+        (m) =>
+          (m.extensions["com.openai"].interface.websiteURL =
+            `https://tryorka.ai/${"a".repeat(1024)}`),
+        websiteURL,
+      ],
+      [
+        (m) => delete m.extensions["com.openai"].interface.websiteURL,
+        websiteURL,
+      ],
+    ];
+    for (const [patch, message] of cases)
+      await assert.rejects(pack(patch), message);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

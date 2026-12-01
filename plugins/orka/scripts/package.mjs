@@ -37,22 +37,28 @@ if (!output.endsWith(".zip")) throw new Error("Output must end in .zip");
 if (manifest.extensions["com.openai"].interface.shortDescription.length > 30)
   throw new Error("Plugin subtitle exceeds 30 characters");
 const checkPublicURL = (label, value, maxLength) => {
+  const invalid = new Error(
+    `Plugin ${label} must be an HTTPS URL without credentials, at most ${maxLength} characters`,
+  );
+  if (
+    typeof value !== "string" ||
+    value.length > maxLength ||
+    !/^https:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/.test(value)
+  )
+    throw invalid;
   let url;
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`Plugin ${label} must be a valid URL`);
+    throw invalid;
   }
   if (
-    typeof value !== "string" ||
-    value.length > maxLength ||
     url.protocol !== "https:" ||
+    !url.hostname ||
     url.username ||
     url.password
   )
-    throw new Error(
-      `Plugin ${label} must be an HTTPS URL without credentials, at most ${maxLength} characters`,
-    );
+    throw invalid;
 };
 checkPublicURL("author.url", manifest.author.url, 2048);
 checkPublicURL("homepage", manifest.homepage, 2048);
