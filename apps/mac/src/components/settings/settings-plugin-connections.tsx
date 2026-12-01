@@ -8,6 +8,7 @@ import {
 } from "../plugin-authorization.js";
 import { Button } from "../button.js";
 import { Icon } from "../icon.js";
+import { SettingsPluginUpdates } from "./settings-plugin-updates.js";
 import { SettingsHeading, settingsScope } from "./settings-shared.js";
 
 interface ConnectionStatus {
@@ -278,6 +279,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
           )}
         </section>
       )}
+      <SettingsPluginUpdates />
       <section
         className="settings-group connector-setup"
         aria-labelledby="connector-setup-title"

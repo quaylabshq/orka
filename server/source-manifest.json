@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "f4e76472128682c02bebd980b2a776ec1ded715a",
+  "commit": "87a0aa0dd73ebca2e69fbed82c7a461a6557c94c",
   "candidate": false,
-  "sourceTreeSha256": "04ce44f603665b77012fc45947716cd1c55862c6c7c4f149f798fd69c771a8b4",
+  "sourceTreeSha256": "7d2ffdb405492b510991a37f941ae0f819652a9b29b1cad35716102d4bf11a2a",
   "files": [
     {
       "path": ".dockerignore",
@@ -151,7 +151,7 @@
     },
     {
       "path": "docs/compatibility.md",
-      "sha256": "12e9e3207ecdda826c397d5e4e8175d3d0c2a5ca908cb48d9e91f56a3eef0288",
+      "sha256": "27fd72818c647d62e105069188daa31a51365437ececf50420796982bc30405f",
       "mode": 420
     },
     {
@@ -241,22 +241,22 @@
     },
     {
       "path": "GO_THIRD_PARTY_NOTICES.md",
-      "sha256": "e1b7265424e0be97ff4cef4cbaf4a31223724e52a1fe22d9d8994a9587b373a5",
+      "sha256": "bb83c081ddc718a14d0874956ea4f4f8f478c1277f99013c474cbf479e87171d",
       "mode": 420
     },
     {
       "path": "go.mod",
-      "sha256": "db50c10cf30be71f2dae8f6d4c598758763a40ee6f6eb86f408e1221165b1b7a",
+      "sha256": "24984e927f36ddcfc9d24f61d8e743f03574f5cc3f47811bc93e811ea15fb421",
       "mode": 420
     },
     {
       "path": "go.sum",
-      "sha256": "08cd170b48adee980633fcd7a4aca0341d60eb575d8449e1d67fd752f9d89568",
+      "sha256": "df52859e5e7f897b4d35298589b931925ce87efe84167245339701b0da775144",
       "mode": 420
     },
     {
       "path": "internal/server/api.go",
-      "sha256": "c2377652131546348f86d9610cd8d1de002e0c927ecf18aef9798e33ae483560",
+      "sha256": "e9d81fe5256a6cd4740e8b1b2c75f0cab5b11b3a44993d5f46cf00e5e9685082",
       "mode": 420
     },
     {
@@ -272,11 +272,6 @@
     {
       "path": "internal/server/blob_cleanup_test.go",
       "sha256": "324a8d3257254f5aa3796276f17d2ff2d012d9349b930fbcc1ed90bead52c7ff",
-      "mode": 420
-    },
-    {
-      "path": "internal/server/blob_read_tx_test.go",
-      "sha256": "3b2ff379ecefe3a2b0fc514fde34499dd438d81ce495b39145dc3ae0e145e888",
       "mode": 420
     },
     {
@@ -490,11 +485,6 @@
       "mode": 420
     },
     {
-      "path": "internal/server/pull_last_sync_read_test.go",
-      "sha256": "a36765d7208b4dd83526716719aaa8567c0c4bbf9fe98aa1e06d41b44b69fa83",
-      "mode": 420
-    },
-    {
       "path": "internal/server/pull_permissions_test.go",
       "sha256": "236e69a7b04171a277665f0c1de25578309b318acdc4c2c19b5eb7afeb2eead5",
       "mode": 420
@@ -530,13 +520,23 @@
       "mode": 420
     },
     {
+      "path": "internal/server/skill_links_test.go",
+      "sha256": "74189faad111757785c7d28ba39737d5a6c2f4f488eda45530847fa40ee7092e",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/skill_links.go",
+      "sha256": "4747d2d1d7e48a9e6be5742e5085fda1be5080671a3f754b75a0a63379b43ae8",
+      "mode": 420
+    },
+    {
       "path": "internal/server/source_migration.go",
       "sha256": "3547c873932f0c1585768b0f47443d96e4396332eef604b5a57a94a6ddee1095",
       "mode": 420
     },
     {
       "path": "internal/server/sync.go",
-      "sha256": "1dc0eb95b5c23631d1451d2dc81efba285f2c08bce2e4887fa9ef65efde570d3",
+      "sha256": "aafc9e88eb6db913a9bc707c9b588348b912231cf6dc303e69643305bc5c407d",
       "mode": 420
     },
     {
@@ -891,7 +891,7 @@
     },
     {
       "path": "tests/cloud.integration.ts",
-      "sha256": "a8b3e7bd85f8f689c7ed977e3782862e2bc6978d799eebfdadd76fac1cc715f5",
+      "sha256": "e0b27279bccb6c1b50c6b5e6715b6cf8ead4c7eb47d9ac60f18bb9cf33340525",
       "mode": 420
     },
     {

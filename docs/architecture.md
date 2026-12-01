@@ -38,7 +38,7 @@ profile's account and service cache before refreshing the counts from local
 history. The JSON file contains skill IDs and counts, plus whether the scan was
 partial. The per-transcript SQLite cache avoids re-reading unchanged history.
 
-Memories, plans, and text skill files use three-way merges. Binary files and executable flags use whole-value acceptance. Sessions preserve complete native snapshots and use explicit conflict handling; they are never line-merged. Active native sessions are protected from incoming replacement or deletion.
+Memories and plans can use three-way merges. The service accepts skill updates as exact packages against the current revision. Sessions preserve complete native snapshots and use explicit conflict handling; they are never line-merged. Active native sessions are protected from incoming replacement or deletion.
 
 ENV support remains in the native implementation for compatibility, but is currently disabled in the desktop UI. See the [security model](security-model.md).
 
