@@ -20,6 +20,7 @@ export function ConflictPanel({
   multipleCandidates,
   canPublish,
   canCopy,
+  localTranscript,
   preview,
   onPreview,
   onResolve,
@@ -34,6 +35,7 @@ export function ConflictPanel({
   multipleCandidates?: boolean;
   canPublish?: boolean;
   canCopy?: boolean;
+  localTranscript?: { selected: boolean; onSelect: () => void };
   /** The conflict being read, or empty for the shared version. */
   preview: string;
   onPreview: (conflictId: string) => void;
@@ -71,9 +73,19 @@ export function ConflictPanel({
       </p>
       {sharingOff && <p>{sessionRecoverySharingHint}</p>}
       <div className="actions">
+        {localTranscript && (
+          <Button
+            aria-pressed={localTranscript.selected}
+            onClick={localTranscript.onSelect}
+            variant="secondary"
+            size="sm"
+          >
+            View local transcript
+          </Button>
+        )}
         {!recovery && (
           <Button
-            aria-pressed={!preview}
+            aria-pressed={!preview && !localTranscript?.selected}
             onClick={() => onPreview("")}
             variant="secondary"
             size="sm"

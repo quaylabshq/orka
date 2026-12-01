@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { Snapshot, SyncProgress, SyncQueueEntry } from "../types.js";
 import type { ActionFeedback } from "./use-resource-actions.js";
 import { queueEntries } from "./sync-queue.js";

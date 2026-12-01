@@ -4,6 +4,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs,
     os::unix::fs::PermissionsExt,
@@ -279,41 +280,82 @@ pub(crate) fn fork(db: &rusqlite::Connection, project: &Value, resource: &Value)
     Ok(json!({"base":base,"nativeId":id,"paths":[path]}))
 }
 
-pub(crate) fn branch(records: &[Value]) -> Result<Vec<&Value>> {
-    let header = records.first().ok_or("Missing Pi session header")?;
+pub(crate) fn validate_branch_header(header: &Value) -> Result<()> {
     if header["type"] != "session" || !matches!(header["version"].as_u64(), Some(2 | 3)) {
         return Err("Unsupported Pi session format; original preserved".into());
     }
-    let mut entries = HashMap::with_capacity(records.len() - 1);
-    let mut leaf = None;
-    for record in &records[1..] {
-        let id = record["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or("Missing Pi entry ID")?;
-        let parent = match record.get("parentId") {
-            Some(Value::Null) => None,
-            Some(Value::String(parent)) if entries.contains_key(parent.as_str()) => {
-                Some(parent.as_str())
-            }
-            _ => return Err("Invalid Pi entry parent".into()),
-        };
-        if !record["type"]
-            .as_str()
-            .is_some_and(|kind| !kind.is_empty() && kind != "session")
-            || entries.insert(id, (record, parent)).is_some()
-        {
-            return Err("Invalid Pi session tree".into());
+    Ok(())
+}
+
+pub(crate) fn branch_entry(record: &Value) -> Result<(&str, Option<&str>)> {
+    let id = record["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("Missing Pi entry ID")?;
+    let parent = match record.get("parentId") {
+        Some(Value::Null) => None,
+        Some(Value::String(parent)) => Some(parent.as_str()),
+        _ => return Err("Invalid Pi entry parent".into()),
+    };
+    if !record["type"]
+        .as_str()
+        .is_some_and(|kind| !kind.is_empty() && kind != "session")
+    {
+        return Err("Invalid Pi session tree".into());
+    }
+    Ok((id, parent))
+}
+
+/// Validate parents in persistence order and retain only metadata needed by
+/// the caller for the last branch. The oversized reader stores source offsets.
+pub(crate) struct BranchIndex<'a, T> {
+    ids: HashMap<Cow<'a, str>, usize>,
+    entries: Vec<(T, Option<usize>)>,
+}
+
+impl<'a, T: Copy> BranchIndex<'a, T> {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            ids: HashMap::with_capacity(capacity),
+            entries: Vec::with_capacity(capacity),
         }
-        leaf = Some(id);
     }
 
-    let mut branch = Vec::new();
-    while let Some(id) = leaf {
-        let (record, parent) = entries[id];
-        branch.push(record);
-        leaf = parent;
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
     }
-    branch.reverse();
-    Ok(branch)
+
+    pub(crate) fn add(&mut self, id: Cow<'a, str>, parent: Option<&str>, entry: T) -> Result<()> {
+        let parent = parent
+            .map(|id| self.ids.get(id).copied().ok_or("Invalid Pi entry parent"))
+            .transpose()?;
+        if self.ids.insert(id, self.entries.len()).is_some() {
+            return Err("Invalid Pi session tree".into());
+        }
+        self.entries.push((entry, parent));
+        Ok(())
+    }
+
+    pub(crate) fn active_branch(self) -> Vec<T> {
+        let mut leaf = self.entries.len().checked_sub(1);
+        let mut branch = Vec::new();
+        while let Some(index) = leaf {
+            let (entry, parent) = self.entries[index];
+            branch.push(entry);
+            leaf = parent;
+        }
+        branch.reverse();
+        branch
+    }
+}
+
+pub(crate) fn branch(records: &[Value]) -> Result<Vec<&Value>> {
+    let header = records.first().ok_or("Missing Pi session header")?;
+    validate_branch_header(header)?;
+    let mut index = BranchIndex::new(records.len() - 1);
+    for record in &records[1..] {
+        let (id, parent) = branch_entry(record)?;
+        index.add(Cow::Borrowed(id), parent, record)?;
+    }
+    Ok(index.active_branch())
 }

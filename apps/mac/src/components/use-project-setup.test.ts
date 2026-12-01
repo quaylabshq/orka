@@ -134,7 +134,7 @@ test("cancelling while waiting for sync closes the dialog without an error", asy
 
   act(() => result.current.cancelWait());
   expect(result.current.cancelling).toBe(true);
-  expect(invoke).toHaveBeenCalledWith("cancel_project_setup");
+  expect(invoke).toHaveBeenCalledWith("cancel_project_setup", undefined);
   await act(async () => {
     workspace.release(new Error("Cancelled while waiting for sync to finish."));
     await submitted;

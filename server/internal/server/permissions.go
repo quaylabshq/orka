@@ -270,7 +270,8 @@ func (s *Store) canReview(q *Queries, user, project string, r Object) bool {
 	}
 	return text(a["mode"]) == "publish" && (current != nil || text(a["create"]) == "publish") && (text(r["kind"]) != "session" || current == nil || text(current["owner"]) == user)
 }
-func (s *Store) requestReadable(q *Queries, user, project string, request, resource Object) bool {
+func (s *Store) requestReadable(q *Queries, user, project string, request, content Object) bool {
+	resource := object(content["resource"])
 	if request["decisionKind"] == memoryConflict && user != text(request["author"]) && !flag(s.projectAccess(q, project, user)["owner"]) {
 		return false
 	}
@@ -281,7 +282,14 @@ func (s *Store) requestReadable(q *Queries, user, project string, request, resou
 	if current != nil && !s.canRead(q, user, project, text(current["resourceId"])) {
 		return false
 	}
-	for _, id := range stringsOf(resource["contextSources"]) {
+	links := stringsOf(resource["contextSources"])
+	if request["decisionKind"] == memoryConflict {
+		// Detail and retained blob access include the frozen alternatives and
+		// original upload. Check their sources even if the live target moved.
+		links = unique(append(links, stringsOf(field(content["keepResource"], "contextSources"))...))
+		links = unique(append(links, stringsOf(field(field(content["change"], "resource"), "contextSources"))...))
+	}
+	for _, id := range links {
 		if !s.canRead(q, user, project, id) {
 			return false
 		}
@@ -306,7 +314,7 @@ func (s *Store) blobReadable(q *Queries, user, project, hash string) bool {
 	}
 	proposals := q.Rows("select payload,content from orka.review_requests where project_id=$1 and (content->'resource'->>'kind'<>'session' or payload->>'status'='pending') and "+heldFiles, project, pattern)
 	for _, row := range proposals {
-		if s.requestReadable(q, user, project, object(row["payload"]), object(field(row["content"], "resource"))) {
+		if s.requestReadable(q, user, project, object(row["payload"]), object(row["content"])) {
 			return true
 		}
 	}

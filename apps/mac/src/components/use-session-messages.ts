@@ -6,7 +6,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { ProjectResource, SessionPage } from "../types.js";
 import { useWorkspaceScope } from "./workspace-cache.js";
 
@@ -36,7 +36,7 @@ export class SessionMessagesQuery {
     scope: string,
     session: ProjectResource,
   ) {
-    if (session.kind !== "session") return;
+    if (session.kind !== "session" || session.oversizedLocalSession) return;
     return client.prefetchInfiniteQuery({
       ...this.options(
         scope,
@@ -58,6 +58,7 @@ export function useSessionMessages(
   conflictId: string,
   contentKey: string,
   refreshOnMount = false,
+  enabled = true,
 ) {
   const scope = useWorkspaceScope();
   const client = useQueryClient();
@@ -69,7 +70,8 @@ export function useSessionMessages(
   );
   const key = options.queryKey;
   const pendingAtMount = useRef(
-    refreshOnMount &&
+    enabled &&
+      refreshOnMount &&
       !conflictId &&
       client.getQueryState(key)?.fetchStatus === "fetching",
   );
@@ -87,6 +89,7 @@ export function useSessionMessages(
     earlier?.pages.flatMap((page) => page.messages ?? []).length ?? 0;
   const query = useInfiniteQuery({
     ...options,
+    enabled,
     refetchOnMount: refreshOnMount && !conflictId ? "always" : false,
     initialPageParam: {
       offset: 0,
@@ -100,7 +103,7 @@ export function useSessionMessages(
     },
   });
   useEffect(() => {
-    if (!pendingAtMount.current) return;
+    if (!enabled || !pendingAtMount.current) return;
     pendingAtMount.current = false;
     const filters = {
       queryKey: SessionMessagesQuery.key(scope, id, conflictId, contentKey),
@@ -113,7 +116,7 @@ export function useSessionMessages(
     return () => {
       active = false;
     };
-  }, [client, scope, id, conflictId, contentKey]);
+  }, [client, scope, id, conflictId, contentKey, enabled]);
   if (query.data) previous.current = { key, data: query.data };
   const data = query.data ?? earlier;
   const messages = data?.pages.flatMap((page) => page.messages ?? []);

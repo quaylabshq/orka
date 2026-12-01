@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { ServiceMode, Snapshot } from "../types.js";
 import { normalizeServiceUrl, sameServiceUrl } from "./project-invite.js";
 

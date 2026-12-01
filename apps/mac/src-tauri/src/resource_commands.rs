@@ -575,6 +575,9 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
             if resource["owner"] != input["accountId"] && resource["kind"] != "skill" {
                 return Err("Copy this teammate's item before sharing a continuation.".into());
             }
+            if resource["oversizedLocalSession"].is_object() {
+                return Err(crate::history::SESSION_SIZE_ERROR.into());
+            }
             let kind = resource["kind"].as_str().ok_or("Missing item category")?;
             report_progress(progress, json!({"label":"Checking local files"}));
             let report = |label: &str, path: Option<&Path>| {

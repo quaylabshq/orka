@@ -762,6 +762,15 @@ struct Scanned<'a> {
     native_id: Option<&'a str>,
     native_parent: Option<&'a str>,
 }
+
+enum ScannedSession<'a> {
+    Snapshot(&'a history::SessionContent),
+    Oversized {
+        stamp: &'a scan_cache::FileStamp,
+        cwd: &'a Path,
+    },
+}
+
 fn collect(
     db: &rusqlite::Connection,
     project: &Value,
@@ -776,7 +785,7 @@ fn collect_with_session(
     project: &Value,
     scanned: Scanned<'_>,
     seen: &mut BTreeSet<String>,
-    content: Option<&history::SessionContent>,
+    session: Option<ScannedSession<'_>>,
 ) -> Result<()> {
     let Scanned {
         kind,
@@ -829,7 +838,19 @@ fn collect_with_session(
         if kind == "session" {
             resource["nativeSession"] = json!(true);
         }
-        resource["contextSources"] = if source == "pi" {
+        let oversized = if let Some(ScannedSession::Oversized { stamp, cwd }) = session {
+            resource["oversizedLocalSession"] = json!({"sizeBytes":stamp.length});
+            if paths[0].extension().is_some_and(|ext| ext == "zst") {
+                // Session limits apply to decoded JSONL. The existing
+                // capped read only proves the decoded size exceeded the cap.
+                resource["oversizedLocalSession"] =
+                    json!({"sizeBytes":history::MAX_FILE + 1,"sizeIsLowerBound":true});
+            }
+            Some(json!({"stamp":stamp,"cwd":cwd}))
+        } else {
+            None
+        };
+        resource["contextSources"] = if source == "pi" || oversized.is_some() {
             json!([])
         } else {
             scanned_sources(db, project, logical, native_id)?
@@ -874,14 +895,17 @@ fn collect_with_session(
                 &json!({"nativeId":native_id,"paths":paths}),
             )?;
         }
-        return db::upsert(
-            db,
-            "local_resources",
-            &id,
-            project_id,
-            &json!({"resource":resource,"paths":paths,"nativeId":native_id,"nativeParentId":native_parent,"discoveredAt":db::now(),"updatedAt":updated,"path":project["path"],"folderIdentity":project["folderIdentity"],"owner":owner,"generation":project["catalogGeneration"]}),
-        );
+        let mut entry = json!({"resource":resource,"paths":paths,"nativeId":native_id,"nativeParentId":native_parent,"discoveredAt":db::now(),"updatedAt":updated,"path":project["path"],"folderIdentity":project["folderIdentity"],"owner":owner,"generation":project["catalogGeneration"]});
+        if let Some(oversized) = oversized {
+            entry["oversizedSessionSource"] = oversized;
+        }
+        return db::upsert(db, "local_resources", &id, project_id, &entry);
     }
+    let content = match session {
+        Some(ScannedSession::Snapshot(content)) => Some(content),
+        Some(ScannedSession::Oversized { .. }) => return Err(history::SESSION_SIZE_ERROR.into()),
+        None => None,
+    };
     if kind == "session" {
         let fork = crate::session_forks::info(db, &id)?;
         if let (Some(parent), Some(destination), Some(native_id)) = (
@@ -1235,7 +1259,9 @@ pub(crate) fn discover_with_progress(
         !project["sources"].is_array(),
         progress,
     )?;
-    db::rows(db, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND json_extract(value,'$.generation')=? ORDER BY json_extract(value,'$.resource.title'),id", &[&id,&kind,&generation])
+    // Sharing may use only fresh, publishable discoveries. Oversized rows and
+    // older entries retained after incomplete scans are for local reading.
+    db::rows(db, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND json_extract(value,'$.generation')=? AND json_extract(value,'$.resource.oversizedLocalSession') IS NULL ORDER BY json_extract(value,'$.resource.title'),id", &[&id,&kind,&generation])
 }
 
 fn restore_catalog_metadata(
@@ -1257,7 +1283,9 @@ fn restore_catalog_metadata(
         if old["owner"].is_string() && !current["owner"].is_string() {
             current["owner"] = old["owner"].clone();
         }
-        if old["resource"]["files"] == current["resource"]["files"] && old["updatedAt"].is_string()
+        if old["resource"]["files"] == current["resource"]["files"]
+            && old["oversizedSessionSource"] == current["oversizedSessionSource"]
+            && old["updatedAt"].is_string()
         {
             current["updatedAt"] = old["updatedAt"].clone();
         }
@@ -1543,6 +1571,73 @@ fn session_directories(
         directories.push(("pi", crate::pi_sessions::directory()?));
     }
     Ok(directories)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_oversized_session(
+    db: &rusqlite::Connection,
+    project: &Value,
+    scope: &crate::worktrees::SessionScope<'_>,
+    codex: &history::CodexSegmentIndex,
+    tool: &str,
+    path: &Path,
+    stamp: &scan_cache::FileStamp,
+    seen: &mut BTreeSet<String>,
+) -> Result<bool> {
+    let Ok((_, records)) = crate::local_resources::oversized_transcript_prefix(path, stamp, tool)
+    else {
+        return Ok(false);
+    };
+    let Ok((id, cwd, native_title)) = native::session_info(tool, &records) else {
+        return Ok(false);
+    };
+    let Some(checkout) = scope.for_session(tool, &id, &cwd)? else {
+        // Attribution succeeded for a different source. Do not fall back to
+        // a shorter prefix that may contain an unrelated tool record's cwd.
+        return Ok(true);
+    };
+    if tool == "codex"
+        && (codex.current_path(path, &id)? != path
+            || !history::eligible_codex_session(db, &id, &records)?)
+        || tool == "claude" && path.file_stem().and_then(|name| name.to_str()) != Some(&id)
+    {
+        return Ok(false);
+    }
+    scope.pin(&checkout, tool, &id)?;
+    let handoff = crate::session_forks::handoff_origin(db, project, tool, &records)?;
+    let logical = match handoff {
+        Some(origin) => format!(
+            "{tool}/forks/{}/{}/{id}",
+            origin["parentId"].as_str().ok_or("Missing parent")?,
+            origin["destination"]
+                .as_str()
+                .ok_or("Missing destination")?,
+        ),
+        None => format!("{tool}/{id}"),
+    };
+    let title = match tool {
+        "codex" => native::codex_thread_title(&id).unwrap_or(native_title),
+        // Later records can select a different branch from this prefix.
+        "pi" => format!("Pi session {}", id.get(..8).unwrap_or(&id)),
+        _ => native_title,
+    };
+    collect_with_session(
+        db,
+        project,
+        Scanned {
+            kind: "session",
+            source: tool,
+            logical: &logical,
+            title: &title,
+            files: vec![],
+            paths: vec![path.into()],
+            native_id: Some(&id),
+            native_parent: crate::session_forks::native_parent(tool, &id, &records),
+        },
+        seen,
+        Some(ScannedSession::Oversized { stamp, cwd: &cwd }),
+    )?;
+    Ok(true)
 }
 
 pub fn scan(db: &rusqlite::Connection, project: &Value) -> Result<()> {
@@ -2570,6 +2665,38 @@ fn scan_source(
                     }
                     Err(err) => {
                         if err == history::SESSION_SIZE_ERROR {
+                            let oversized_stamp = leaf_stamp.as_ref().filter(|_| {
+                                project["catalogOnly"] == true
+                                    && crate::projects::sharing_allowed(project, "session")
+                            });
+                            if let Some(stamp) = oversized_stamp {
+                                let result = collect_oversized_session(
+                                    db,
+                                    project,
+                                    &session_scope,
+                                    &codex_index,
+                                    tool,
+                                    e.path(),
+                                    stamp,
+                                    &mut seen,
+                                );
+                                if !matches!(result, Ok(false)) {
+                                    if unattributed_paths.contains(&unattributed) {
+                                        db.execute(
+                                            "DELETE FROM errors WHERE source=?",
+                                            [&unattributed],
+                                        )
+                                        .map_err(|e| e.to_string())?;
+                                    }
+                                    sessions_complete &= result.is_ok();
+                                    crate::sync::record_result(
+                                        db,
+                                        &format!("{scan_id}:scan:{}", e.path().display()),
+                                        result.map(|_| ()),
+                                    )?;
+                                    continue;
+                                }
+                            }
                             match history::session_cwd_prefix(e.path(), tool) {
                                 None => {
                                     error(db, &unattributed, history::UNATTRIBUTED_SESSION_ERROR)?;
@@ -2829,7 +2956,7 @@ fn scan_source(
                         },
                     },
                     &mut seen,
-                    Some(&snapshot.content),
+                    Some(ScannedSession::Snapshot(&snapshot.content)),
                 );
                 if result.is_ok() && can_cache {
                     scan_cache::save_session(

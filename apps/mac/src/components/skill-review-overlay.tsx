@@ -15,7 +15,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { AccessMode } from "@portable/protocol";
 import type {
   Inspection,

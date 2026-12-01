@@ -1,6 +1,7 @@
 import { productAction } from "./desktop-usage.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Project, ProjectSharing } from "../types.js";
 import type { ProjectSetupMode } from "./project-setup.js";

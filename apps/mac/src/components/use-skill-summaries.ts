@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./product-command.js";
 import type { WorkspaceResource as Resource } from "../types.js";
 import type { Inspection } from "../types.js";
 

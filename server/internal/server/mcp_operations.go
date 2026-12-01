@@ -374,7 +374,7 @@ func (r Reader) priorOperation(q *Queries, input Object, name string) any {
 		if passiveMemory(object(row["payload"])) {
 			result = merge(result, Object{"status": "held", "request": heldSummary(object(row["payload"]))})
 		}
-		if !q.Require(r.Store.requestReadable(q, r.User, text(input["projectId"]), request, object(content["resource"])), 403, "Request access denied") {
+		if !q.Require(r.Store.requestReadable(q, r.User, text(input["projectId"]), request, content), 403, "Request access denied") {
 			return nil
 		}
 	}

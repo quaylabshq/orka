@@ -4,6 +4,43 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 
+const dialogOwners = [
+  "apps/mac/src/components/modal.tsx",
+  "apps/mac/src/components/onboarding/**",
+];
+const dialogImport = {
+  name: "@radix-ui/react-dialog",
+  message:
+    "Use Modal or Drawer from components/modal.js so every dialog shares one frame.",
+};
+const bridgeOwners = [
+  "apps/mac/src/components/product-command.ts",
+  "apps/mac/src/components/desktop-usage.tsx",
+  "apps/mac/src/**/*.test.{ts,tsx}",
+];
+const bridgeMessage =
+  "Use invoke from components/product-command.js so command names are checked and outcomes are recorded once.";
+const bridgeImports = [
+  {
+    name: "@tauri-apps/api/core",
+    importNames: ["invoke"],
+    message: bridgeMessage,
+  },
+  { name: "@tauri-apps/api", importNames: ["core"], message: bridgeMessage },
+];
+const bridgeDynamicImports = [
+  {
+    selector:
+      'ImportExpression:not([source.type="Literal"]):not([source.type="TemplateLiteral"][source.expressions.length=0])',
+    message:
+      "Use a string literal for dynamic renderer imports so ESLint can enforce the native command bridge.",
+  },
+  ...bridgeImports.map(({ name }) => ({
+    selector: `ImportExpression:matches([source.value="${name}"], [source.expressions.length=0][source.quasis.0.value.cooked="${name}"])`,
+    message: bridgeMessage,
+  })),
+];
+
 export default defineConfig(
   {
     ignores: [
@@ -48,24 +85,28 @@ export default defineConfig(
   },
   {
     files: ["apps/mac/src/**/*.{ts,tsx}"],
-    ignores: [
-      "apps/mac/src/components/modal.tsx",
-      "apps/mac/src/components/onboarding/**",
-    ],
+    ignores: [...dialogOwners, ...bridgeOwners],
     rules: {
       "no-restricted-imports": [
         "error",
-        {
-          paths: [
-            {
-              name: "@radix-ui/react-dialog",
-              message:
-                "Use Modal or Drawer from components/modal.js so every dialog shares one frame.",
-            },
-          ],
-        },
+        { paths: [dialogImport, ...bridgeImports] },
       ],
     },
+  },
+  {
+    files: dialogOwners,
+    ignores: bridgeOwners,
+    rules: { "no-restricted-imports": ["error", { paths: bridgeImports }] },
+  },
+  {
+    files: ["apps/mac/src/**/*.{ts,tsx}"],
+    ignores: bridgeOwners,
+    rules: { "no-restricted-syntax": ["error", ...bridgeDynamicImports] },
+  },
+  {
+    files: bridgeOwners,
+    ignores: dialogOwners,
+    rules: { "no-restricted-imports": ["error", { paths: [dialogImport] }] },
   },
   {
     files: ["tests/ui/**/*.ts", "tests/e2e/**/*.ts"],

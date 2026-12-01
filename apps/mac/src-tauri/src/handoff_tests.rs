@@ -754,6 +754,95 @@ fn instance(browser: &str) -> (String, u16, Value) {
 }
 
 #[tokio::test]
+async fn oversized_native_session_cannot_update_or_create_a_handoff() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![instance("http://localhost:3000")], None).await;
+    let mut request = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    f.project["sharing"]["memory"] = json!(false);
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    sharing_tests::seed(&f);
+    let directory = native::codex_home().unwrap().join("sessions");
+    let original = fs::read_dir(directory)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(f.outbox().len(), 1);
+    let shared = f.accept(&f.resources().remove(0));
+    let id = shared["resourceId"].as_str().unwrap();
+    crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    request["sessionId"] = json!(id);
+    request["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    review(&f.db, &mut request);
+    let share = json!({"projectId":f.project["id"],"accountId":request["accountId"],"serviceOrigin":service.url,"kind":"session","resourceId":id});
+    let preview = crate::selective_sharing::preview(&f.db, &f.project, &share).unwrap();
+    let mut submission = share.clone();
+    submission["previewToken"] = preview["previewToken"].clone();
+
+    let original_len = fs::metadata(&original).unwrap().len();
+    let oversized_len = crate::history::MAX_FILE + 1;
+    let file = fs::OpenOptions::new().write(true).open(&original).unwrap();
+    file.set_len(oversized_len).unwrap();
+    let size_error = crate::history::SESSION_SIZE_ERROR;
+    // Even before the next discovery, a readable older blob must not be used
+    // to create a handoff after the native file crosses the limit.
+    assert_eq!(
+        handoffs::create(request.clone()).await.unwrap_err(),
+        size_error
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+    assert_eq!(
+        crate::selective_sharing::queue(&f.db, &f.project, &submission).unwrap_err(),
+        size_error,
+    );
+
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let local = &catalog["resources"][0];
+    assert_eq!(local["resourceId"], id);
+    assert_eq!(local["sharedRevision"], shared["revision"]);
+    assert_eq!(local["oversizedLocalSession"]["sizeBytes"], oversized_len);
+    assert_eq!(local["files"], json!([]));
+    assert_eq!(
+        handoffs::candidates_with(&f.db, id, None).unwrap_err(),
+        size_error
+    );
+    assert_eq!(
+        handoffs::create(request.clone()).await.unwrap_err(),
+        size_error
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+
+    assert_eq!(
+        crate::resource_commands::run_command("preview-share".into(), share.clone(), None)
+            .await
+            .unwrap_err(),
+        size_error,
+    );
+    assert_eq!(
+        crate::selective_sharing::preview(&f.db, &f.project, &share).unwrap_err(),
+        size_error,
+    );
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(f.resources().as_slice(), std::slice::from_ref(&shared));
+    assert!(f.outbox().is_empty());
+
+    file.set_len(original_len).unwrap();
+    let recovered = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    assert!(recovered["resources"][0]["oversizedLocalSession"].is_null());
+    assert!(handoffs::candidates_with(&f.db, id, None).is_ok());
+}
+
+#[tokio::test]
 async fn create_handoff_posts_the_reviewed_payload_and_validates_the_link() {
     let mut f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();
