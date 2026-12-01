@@ -297,6 +297,18 @@ func (s *Store) requestReadable(q *Queries, user, project string, request, conte
 	return true
 }
 func (s *Store) blobReadable(q *Queries, user, project, hash string) bool {
+	if q.permissionsFor(user, project) == nil {
+		saved := q.pullPermissions
+		defer func() { q.pullPermissions = saved }()
+		q.pullPermissions = &pullPermissions{
+			user:          user,
+			project:       project,
+			resources:     map[string]Object{},
+			resourceRules: map[string]Object{},
+			memberRules:   map[string]Object{},
+			decisions:     map[accessInput]Object{},
+		}
+	}
 	governed := flag(s.projectAccess(q, project, user)["governed"])
 	pattern := string(jsonBytes([]any{Object{"hash": hash}}))
 	// Ungoverned projects share their accepted blobs. A retained upload and its
