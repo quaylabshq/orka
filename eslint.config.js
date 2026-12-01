@@ -46,6 +46,7 @@ const component = (...names) =>
   names.map((name) => `apps/mac/src/components/${name}`);
 const errorClassifiers = component(
   "project-invite.ts",
+  "skill-status.ts",
   "sync-issues.ts",
   "sync-panel-model.ts",
   "toast-copy.ts",
@@ -54,11 +55,13 @@ const unclassifiedErrors = component(
   "governance-dialog.tsx",
   "onboarding/recovery-step.tsx",
   "onboarding/use-onboarding.ts",
+  "reviews-page.tsx",
   "settings/settings-danger.tsx",
   "settings/settings-members.tsx",
   "settings/settings-modal.tsx",
   "settings/settings-permissions.tsx",
   "sign-in-form.tsx",
+  "skill-review-overlay.tsx",
   "use-repositories.ts",
 );
 const webLinkOwners = component(
