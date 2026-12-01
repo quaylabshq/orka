@@ -754,7 +754,7 @@ fn pi_terminal_script_opens_the_exact_copy_and_blocks_an_overlapping_launch() {
                     lock: &lock_path,
                 },
                 &f.root,
-                &home,
+                Some(&home),
                 &[&tab, &legacy],
                 Some(&marker),
             ),
@@ -1967,7 +1967,7 @@ fn codex_trust_launcher_starts_without_a_prompt_in_the_connected_folder() {
             Tool::Codex,
             LaunchIntent::Start,
             &root,
-            &home,
+            Some(&home),
             &[],
             None,
         ),
@@ -2015,7 +2015,7 @@ fn terminal_scripts_preserve_arguments_working_directory_and_native_home_literal
                 tool,
                 LaunchIntent::Resume("exact-session-id"),
                 &root,
-                &home,
+                Some(&home),
                 &cleanup,
                 track_startup.then_some(started.as_path()),
             );
@@ -2184,7 +2184,7 @@ fn warp_starts_at_most_once_even_with_preopened_scripts() {
                 Tool::Codex,
                 LaunchIntent::Resume("session-1"),
                 root,
-                root,
+                Some(root),
                 &[&tab, &legacy],
                 Some(&started),
             ),
@@ -2555,7 +2555,7 @@ fn cross_provider_cli_receives_one_literal_prompt_without_a_resume_id() {
             tool,
             LaunchIntent::Handoff(prompt),
             temp.path(),
-            temp.path(),
+            Some(temp.path()),
             &[],
             None,
         );
@@ -2756,4 +2756,277 @@ fn pi_recovery_export_redacts_new_and_legacy_snapshots() {
     )
     .unwrap();
     assert_eq!(exported, snapshot);
+}
+
+#[test]
+fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
+    let mut f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    f.project["sharing"] =
+        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    let tree = crate::worktrees::home().unwrap().join("feature");
+    super::worktree_tests::worktree(&f.root, &tree);
+    let codex_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    // Codex compares a resume with the latest turn's folder, not the first.
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":tree,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":tree.join("docs")}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Work in the worktree"}}),
+    ])).unwrap();
+    let claude_id = uuid::Uuid::new_v4().to_string();
+    let transcript = native::claude_home()
+        .unwrap()
+        .join(format!("projects/fixture/{claude_id}.jsonl"));
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, native::encode(&[
+        json!({"type":"user","cwd":f.root.join("app"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Start in app"}}),
+        // Claude records follow the shell after `cd`; it resumes where it started.
+        json!({"type":"assistant","cwd":f.root.join("docs"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"assistant","content":[{"type":"text","text":"Looked in docs"}]}}),
+    ])).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let resource = |source: &str| {
+        catalog["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["source"] == source)
+            .unwrap_or_else(|| panic!("missing {source} session: {catalog}"))["resourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let host = FakeHost::default();
+    let opened = |id: &str, tool: Tool, destination: Destination| {
+        session_launcher::launch_with(id, tool, destination, false, &host).unwrap();
+        host.calls.borrow().last().unwrap()["root"].clone()
+    };
+    let codex = resource("codex");
+    let claude = resource("claude");
+    assert_eq!(
+        opened(&codex, Tool::Codex, Destination::Terminal),
+        json!(tree.join("docs"))
+    );
+    assert_eq!(
+        opened(&claude, Tool::Claude, Destination::Warp),
+        json!(f.root.join("app"))
+    );
+    // Claude Desktop resume runs the CLI from the same folder.
+    assert_eq!(
+        opened(&claude, Tool::Claude, Destination::Desktop),
+        json!(f.root.join("app"))
+    );
+    // A continuation is a new conversation; it reads its context file from the
+    // connected folder, so it starts there.
+    assert_eq!(
+        opened(&codex, Tool::Claude, Destination::Terminal),
+        json!(f.root)
+    );
+    fs::remove_dir_all(tree.join("docs")).unwrap();
+    assert_eq!(
+        opened(&codex, Tool::Codex, Destination::Terminal),
+        json!(tree)
+    );
+    fs::remove_dir_all(f.root.join("app")).unwrap();
+    assert_eq!(
+        opened(&claude, Tool::Claude, Destination::Terminal),
+        json!(f.root)
+    );
+    // A removed worktree keeps its attribution but has no folder to open.
+    super::worktree_tests::git(
+        &f.root,
+        &["worktree", "remove", "--force", tree.to_str().unwrap()],
+    );
+    assert_eq!(
+        opened(&codex, Tool::Codex, Destination::Terminal),
+        json!(f.root)
+    );
+}
+
+#[test]
+fn recorded_folders_must_still_route_to_the_session_source() {
+    let mut f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    f.project["sharing"] =
+        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    let other = crate::worktrees::home().unwrap().join("other");
+    super::worktree_tests::worktree(&f.root, &other);
+    let outside = crate::worktrees::home().unwrap().join("unrelated");
+    fs::create_dir_all(&outside).unwrap();
+    let codex_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":f.root,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":outside}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Leave the repository"}}),
+    ])).unwrap();
+    let claude_id = uuid::Uuid::new_v4().to_string();
+    let transcript = native::claude_home()
+        .unwrap()
+        .join(format!("projects/fixture/{claude_id}.jsonl"));
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, native::encode(&[
+        json!({"type":"user","cwd":f.root,"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Move to the other worktree"}}),
+        json!({"type":"relocated","sessionId":claude_id,"relocatedCwd":other}),
+    ])).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let resource = |source: &str| {
+        catalog["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["source"] == source)
+            .unwrap_or_else(|| panic!("missing {source} session: {catalog}"))["resourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let host = FakeHost::default();
+    let opened = |id: &str, tool: Tool| {
+        session_launcher::launch_with(id, tool, Destination::Terminal, false, &host).unwrap();
+        host.calls.borrow().last().unwrap()["root"].clone()
+    };
+    // An existing folder in another repository never becomes the launch folder.
+    let codex = resource("codex");
+    assert_eq!(opened(&codex, Tool::Codex), json!(f.root));
+    // Another registered worktree of the same repository does.
+    assert_eq!(opened(&resource("claude"), Tool::Claude), json!(other));
+    // A folder inside the checkout that another connected source owns does not.
+    let nested = f.root.join("app");
+    let owner = json!({"id":uuid::Uuid::new_v4().to_string(),"name":"app","path":nested});
+    db::upsert(&f.db, "projects", owner["id"].as_str().unwrap(), "", &owner).unwrap();
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":f.root,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":nested}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Leave the repository"}}),
+    ])).unwrap();
+    assert_eq!(opened(&codex, Tool::Codex), json!(f.root));
+    // Once that source is gone, the folder belongs to this session's checkout.
+    let mut removed = owner.clone();
+    removed["deletedAt"] = json!("2026-12-01T00:00:00Z");
+    db::upsert(
+        &f.db,
+        "projects",
+        owner["id"].as_str().unwrap(),
+        "",
+        &removed,
+    )
+    .unwrap();
+    assert_eq!(opened(&codex, Tool::Codex), json!(nested));
+}
+
+#[test]
+fn a_chosen_terminal_leads_the_options_and_becomes_the_default() {
+    let f = Fixture::new();
+    let id = session(&f, "codex", false)["resourceId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let host = FakeHost {
+        missing: Some(Destination::Desktop),
+        ..FakeHost::default()
+    };
+    let options = || {
+        serde_json::to_value(session_launcher::options_with(&id, &host).unwrap())
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|option| option["tool"] == "codex")
+            .map(|option| (option["destination"].clone(), option["isDefault"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        options(),
+        [
+            (json!("terminal"), json!(true)),
+            (json!("warp"), json!(false)),
+            (json!("iterm2"), json!(false))
+        ]
+    );
+    session_launcher::set_terminal(Destination::Iterm2).unwrap();
+    assert_eq!(
+        options(),
+        [
+            (json!("iterm2"), json!(true)),
+            (json!("terminal"), json!(false)),
+            (json!("warp"), json!(false))
+        ]
+    );
+    assert!(session_launcher::set_terminal(Destination::Desktop).is_err());
+    assert_eq!(db::get(&f.db, "sessionTerminal").unwrap(), json!("iterm2"));
+}
+
+#[test]
+fn cli_homes_are_passed_only_when_configured_or_not_the_default() {
+    let default = Path::new("/Users/fixture/.claude");
+    assert_eq!(
+        session_launcher::explicit_home(false, default.into(), Some(default)),
+        None
+    );
+    assert_eq!(
+        session_launcher::explicit_home(true, default.into(), Some(default)),
+        Some(default.into())
+    );
+    let custom = PathBuf::from("/Users/fixture/claude-work");
+    assert_eq!(
+        session_launcher::explicit_home(false, custom.clone(), Some(default)),
+        Some(custom.clone())
+    );
+    assert_eq!(
+        session_launcher::explicit_home(false, custom.clone(), None),
+        Some(custom)
+    );
+
+    // Without an override the script clears a value from the terminal's shell,
+    // so Claude Code keeps its default global settings and sign-in.
+    let temp = tempfile::tempdir().unwrap();
+    let binary = temp.path().join("cli");
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"${CLAUDE_CONFIG_DIR-unset}\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let script = session_launcher::terminal_script(
+        &binary,
+        Tool::Claude,
+        LaunchIntent::Resume("exact-session-id"),
+        temp.path(),
+        None,
+        &[],
+        None,
+    );
+    assert!(script.contains("\nunset CLAUDE_CONFIG_DIR\n"));
+    assert!(!script.contains("export CLAUDE_CONFIG_DIR"));
+    let path = temp.path().join("launch.command");
+    fs::write(&path, script).unwrap();
+    let result = Command::new("/bin/sh")
+        .arg(&path)
+        .env("CLAUDE_CONFIG_DIR", "/from/the/login/shell")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!("{}\nunset\n", temp.path().display())
+    );
 }

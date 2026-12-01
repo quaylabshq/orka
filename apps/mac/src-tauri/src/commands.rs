@@ -1416,6 +1416,12 @@ pub async fn session_launch_options(
         .map_err(|error| error.to_string())?
 }
 #[tauri::command]
+pub async fn set_session_terminal(destination: crate::session_launcher::Destination) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(move || crate::session_launcher::set_terminal(destination))
+        .await
+        .map_err(|error| error.to_string())?
+}
+#[tauri::command]
 pub async fn session_handoff_prompt(
     id: String,
     session_snapshot: Option<SessionSnapshotSelection>,

@@ -399,6 +399,7 @@ fn main() {
                 commands::resolve_session_recovery,
                 commands::resume_session,
                 commands::session_launch_options,
+                commands::set_session_terminal,
                 commands::session_handoff_prompt,
                 handoffs::handoff_candidates,
                 handoffs::create_handoff,
