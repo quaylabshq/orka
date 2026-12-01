@@ -2788,8 +2788,12 @@ fn pi_recovery_export_redacts_new_and_legacy_snapshots() {
 
 #[test]
 fn handoff_prompt_includes_project_decisions_and_creates_handoffs_gitignore() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    let source_id = uuid::Uuid::new_v4().to_string();
+    f.project["governed"] = json!(true);
+    f.project["sources"] = json!([{"id":source_id,"path":f.root}]);
     let project_id = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project_id, "", &f.project).unwrap();
     let decision_id = uuid::Uuid::new_v4().to_string();
     let decision_text = crate::memory_context::format_decision(
         "Keep SQLite WAL mode",
@@ -2798,6 +2802,7 @@ fn handoff_prompt_includes_project_decisions_and_creates_handoffs_gitignore() {
     let decision_resource = json!({
         "resourceId": decision_id,
         "projectId": project_id,
+        "sourceId": source_id,
         "kind": "memory",
         "source": "shared",
         "logicalPath": format!("knowledge/{decision_id}.md"),
@@ -2817,18 +2822,40 @@ fn handoff_prompt_includes_project_decisions_and_creates_handoffs_gitignore() {
     )
     .unwrap();
 
-    let resource = session(&f, "claude", true);
+    let mut resource = session(&f, "claude", true);
+    resource["sourceId"] = json!(source_id);
     let id = resource["resourceId"].as_str().unwrap().to_owned();
+    db::upsert(&f.db, "resources", &id, project_id, &resource).unwrap();
     let prompt = session_launcher::handoff_prompt(&id).unwrap();
     let text = prompt["text"].as_str().unwrap();
-    assert!(text.contains("Keep SQLite WAL mode"));
-    assert!(text.contains("Prevents reader contention during sync"));
-    assert!(text.contains("do not override"));
+    assert!(text.contains(&format!("Orka memory {decision_id} (revision 1)")));
+    assert!(text.contains("fetch_resource"));
+    assert!(!text.contains("Prevents reader contention during sync"));
 
     let host = FakeHost::default();
     let launched =
         session_launcher::resume_with(&id, Tool::Codex, Destination::Terminal, &host).unwrap();
     let handoff_path = PathBuf::from(launched["handoff"].as_str().unwrap());
+    let artifact = fs::read_to_string(&handoff_path).unwrap();
+    assert!(
+        artifact
+            .find("Prevents reader contention during sync")
+            .unwrap()
+            < artifact.find("Continue this task").unwrap()
+    );
+    let pending = db::get(&f.db, &format!("pendingHandoffSources:{project_id}")).unwrap();
+    assert_eq!(pending, json!([id, decision_id]));
+
+    let permission_refresh = crate::projects::try_lock_scope(Some(project_id))
+        .unwrap()
+        .unwrap();
+    let during_sync =
+        session_launcher::resume_with(&id, Tool::Codex, Destination::Terminal, &host).unwrap();
+    let transcript_only = fs::read_to_string(during_sync["handoff"].as_str().unwrap()).unwrap();
+    assert!(transcript_only.contains("Continue this task"));
+    assert!(!transcript_only.contains("Prevents reader contention during sync"));
+    drop(permission_refresh);
+
     let handoffs_gitignore = handoff_path.parent().unwrap().join(".gitignore");
     assert_eq!(fs::read_to_string(&handoffs_gitignore).unwrap(), "*\n");
     assert!(!f.root.join(".gitignore").exists());

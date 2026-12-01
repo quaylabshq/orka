@@ -1310,7 +1310,7 @@ fn governed_bundles_remain_private_and_handoffs_keep_source_audiences() {
         .join(format!("{}.md", r["resourceId"].as_str().unwrap()));
     fs::create_dir_all(handoff.parent().unwrap()).unwrap();
     fs::write(&handoff, "Synthetic exported source\n").unwrap();
-    native::record_handoff(&f.db, &f.project, &r, &handoff).unwrap();
+    native::record_handoff(&f.db, &f.project, &r, &handoff, &[]).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     native::hook(
         "claude",
@@ -1408,6 +1408,26 @@ fn save_candidate_records_decisions_with_reason_and_rejects_partial_input() {
     .unwrap();
     let legacy_draft = command(&f, "draft", json!({"id": legacy["id"]})).unwrap();
     assert_eq!(legacy_draft["files"]["content.md"], "Plain memory");
+
+    let pickup = || {
+        command(&f, "context", json!({"query":"Pick up where I left off"})).unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(f.outbox().is_empty());
+    assert!(!pickup().contains("Avoids thread exhaustion"));
+    let queued = command(
+        &f,
+        "submit-draft",
+        json!({"id":saved["id"],"publishIfAllowed":true}),
+    )
+    .unwrap();
+    assert_eq!(queued["status"], "queued");
+    assert!(!pickup().contains("Avoids thread exhaustion"));
+    f.accept(&f.outbox()[0]["resource"]);
+    assert!(pickup().contains("Use asyncio.Semaphore"));
+    assert!(pickup().contains("Avoids thread exhaustion under load"));
 }
 
 #[path = "skill_decision_tests.rs"]

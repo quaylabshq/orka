@@ -25,7 +25,7 @@ pub fn context_with_query(
     query: Option<&str>,
     delivered: Option<&Value>,
 ) -> Result<(String, Vec<Value>, Value)> {
-    let result = prepare_context(db, project, cwd, query, delivered)?;
+    let result = prepare_context(db, project, cwd, query, delivered, false)?;
     record_context_sources(db, project, &result.1)?;
     Ok(result)
 }
@@ -36,6 +36,7 @@ pub(crate) fn prepare_context(
     cwd: &Path,
     query: Option<&str>,
     delivered: Option<&Value>,
+    native_resume: bool,
 ) -> Result<(String, Vec<Value>, Value)> {
     crate::sources::validate(project)?;
     let root = Path::new(project["path"].as_str().ok_or("Connect a folder")?);
@@ -46,7 +47,7 @@ pub(crate) fn prepare_context(
         .cloned()
         .filter(Value::is_object)
         .unwrap_or(json!({}));
-    for entry in memory_context::select(db, project, cwd, query)? {
+    for entry in memory_context::select(db, project, cwd, query, native_resume)? {
         let r = entry.resource;
         let resource_id = r["resourceId"].as_str().ok_or("Missing resource")?;
         sources.push(json!(resource_id));

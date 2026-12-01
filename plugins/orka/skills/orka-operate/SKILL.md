@@ -21,7 +21,7 @@ Use `get_resource_history` and `compare_revisions` to inspect authors, timestamp
 
 For a requested knowledge write, use `create_memory` or `update_plan` with the selected repository, exact content and current revision where required. Keep the same operation ID when retrying an uncertain result. A stale revision requires reading and reconciling the newer content before a new write. Report the actual outcome, including approval requirements or conflicts. Saving knowledge never enables automatic sharing.
 
-When recording an architectural decision or invariant, use `create_memory` with this exact `text` format so Orka indexes and prioritizes it in handoffs:
+For a user-authorized project decision or invariant, use the regular publication and review flow with the following `create_memory` text. Put the reason and any relevant failed approach in `Reason`. A private local candidate can use `decision` and `reason` with the desktop `save-candidate` action.
 
 ```markdown
 ---

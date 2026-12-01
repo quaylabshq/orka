@@ -31,6 +31,11 @@ blobs = {}
 installation_mode = "allow"
 skill = None
 desktop_connector_capability = 1
+decision_source, unrelated_source, root_decision, folder_decision, selected_memory = (
+    str(uuid.uuid4()) for _ in range(5)
+)
+handoff_mode = "available"
+handoff_prepared = False
 if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
@@ -63,6 +68,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def handle_call(self):
+        global handoff_prepared
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = (
             json.loads(data)
@@ -71,7 +77,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else data
         )
         requests.append((self.command, self.path, body))
-        assert self.headers.get("Authorization") == "Bearer native-fixture-token"
+        # Instance discovery also runs before sign-in. Every other tested
+        # service route must use the native fixture credential.
+        if (self.command, self.path) != ("GET", "/v2/instance"):
+            assert self.headers.get("Authorization") == "Bearer native-fixture-token"
         if self.path == "/v2/connector/tools":
             name = body["name"]
             if name == "get_profile":
@@ -82,6 +91,66 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 }
             elif name == "list_skills":
                 result = {"items": []}
+            elif name == "get_project_context":
+                args = body["arguments"]
+                assert args["projectId"] == pid and args["sourceId"] == decision_source
+                assert args["query"] == "orka_type: decision"
+                if handoff_mode == "context_unavailable":
+                    self.respond({"error": "Context unavailable"}, 503)
+                    return
+                if handoff_mode == "context_forbidden":
+                    self.respond({"error": "Project access denied"}, 403)
+                    return
+
+                def decision(ident, scope="", source=decision_source, truncated=False):
+                    return {
+                        "id": ident, "kind": "memory", "projectId": pid,
+                        "sourceId": source, "scope": scope, "revision": 3,
+                        "excerpt": "---\norka_type: decision\n---\nDecision: Preserve a bounded queue.\nReason: An unbounded queue exhausted the worker pool.\n",
+                        "truncated": truncated,
+                    }
+                if handoff_mode == "decision_superseded" and handoff_prepared:
+                    result = {"items": [decision(selected_memory)], "nextCursor": None}
+                elif "cursor" not in args:
+                    result = {
+                        "items": [
+                            decision(str(uuid.uuid4()), source=unrelated_source),
+                            decision(str(uuid.uuid4()), "ingestion-old"),
+                            decision(str(uuid.uuid4()), truncated=True),
+                            decision(selected_memory),
+                            decision(root_decision),
+                        ],
+                        "nextCursor": {"revision": 3, "resourceId": root_decision},
+                    }
+                else:
+                    assert args["cursor"] == {"revision": 3, "resourceId": root_decision}
+                    result = {
+                        "items": [decision(folder_decision, "ingestion")],
+                        "nextCursor": None,
+                    }
+            elif name == "prepare_claude_handoff":
+                args = body["arguments"]
+                assert args["projectId"] == pid and args["goal"] == "Resume ingestion"
+                assert "decisionSourceId" not in args and "decisionScope" not in args
+                ids = args.get("resourceIds", [])
+                if handoff_mode == "decision_revoked" and root_decision in ids:
+                    self.respond({"error": "Source unavailable"}, 404)
+                    return
+                if handoff_mode == "decision_superseded" and root_decision in ids:
+                    handoff_prepared = True
+                sources = [
+                    {
+                        "id": ident, "kind": "memory", "projectId": pid,
+                        "sourceId": decision_source,
+                        "revision": 4 if handoff_mode == "decision_changed" and ident == root_decision else 3,
+                    }
+                    for ident in ids
+                ]
+                result = {
+                    "markdown": "Fixture rationale: an unbounded queue exhausted the worker pool"
+                    if root_decision in ids else "Fixture handoff with caller-selected sources",
+                    "sources": sources,
+                }
             elif name == "review_request":
                 content = base64.b64encode(b"x" * 1_000_000).decode()
                 result = {
@@ -659,6 +728,84 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert bridge.tool("get_profile")["accountId"] == uid
         assert bridge.tool("list_projects")["items"][0]["id"] == pid
         bridge.tool("list_skills", {"projectId": pid})
+        handoff_schema = next(
+            tool["inputSchema"] for tool in readonly.rpc("tools/list")["result"]["tools"]
+            if tool["name"] == "prepare_claude_handoff"
+        )
+        assert handoff_schema["properties"]["decisionSourceId"]["format"] == "uuid"
+        assert "decisionSourceId" not in handoff_schema["required"]
+
+        def handoff_calls(start):
+            return [payload for _, path, payload in requests[start:] if path == "/v2/connector/tools"]
+
+        original = {
+            "projectId": pid, "goal": "Resume ingestion",
+            "sessionIds": [], "resourceIds": [selected_memory],
+        }
+        start = len(requests)
+        original_handoff = readonly.tool("prepare_claude_handoff", original)
+        assert handoff_calls(start) == [{"name": "prepare_claude_handoff", "arguments": original}]
+        scoped = dict(original, decisionSourceId=decision_source, decisionScope="ingestion/jobs")
+        start = len(requests)
+        result = readonly.tool("prepare_claude_handoff", scoped)
+        calls = handoff_calls(start)
+        assert [c["name"] for c in calls] == [
+            "get_project_context", "get_project_context", "prepare_claude_handoff",
+            "get_project_context", "get_project_context",
+        ], calls
+        assert calls[0]["arguments"]["scope"] == "ingestion/jobs"
+        assert calls[2]["arguments"]["resourceIds"] == [root_decision, folder_decision, selected_memory]
+        assert [source["id"] for source in result["sources"]] == [root_decision, folder_decision, selected_memory]
+        assert "worker pool" in result["markdown"]
+
+        start = len(requests)
+        result = readonly.tool("prepare_claude_handoff", dict(original, decisionSourceId=decision_source))
+        assert [source["id"] for source in result["sources"]] == [root_decision, selected_memory]
+        assert handoff_calls(start)[0]["arguments"]["scope"] == ""
+
+        for mode, expected in [
+            ("context_unavailable", ["get_project_context", "prepare_claude_handoff"]),
+            ("decision_revoked", ["get_project_context", "get_project_context", "prepare_claude_handoff", "prepare_claude_handoff"]),
+            ("decision_changed", ["get_project_context", "get_project_context", "prepare_claude_handoff", "prepare_claude_handoff"]),
+            ("decision_superseded", [
+                "get_project_context", "get_project_context", "prepare_claude_handoff",
+                "get_project_context", "prepare_claude_handoff",
+            ]),
+        ]:
+            handoff_mode = mode
+            start = len(requests)
+            assert readonly.tool("prepare_claude_handoff", scoped) == original_handoff
+            calls = handoff_calls(start)
+            assert [c["name"] for c in calls] == expected, calls
+            assert calls[-1]["arguments"] == original
+
+        handoff_mode = "context_forbidden"
+        start = len(requests)
+        readonly.tool("prepare_claude_handoff", scoped, error="Project access denied")
+        assert [c["name"] for c in handoff_calls(start)] == ["get_project_context"]
+        handoff_mode = "available"
+        start = len(requests)
+        readonly.tool(
+            "prepare_claude_handoff", dict(original, decisionScope="ingestion"),
+            error="Choose a repository",
+        )
+        readonly.tool(
+            "prepare_claude_handoff", dict(scoped, decisionScope="../other"),
+            error="Unsafe relative path",
+        )
+        readonly.tool(
+            "prepare_claude_handoff", dict(scoped, decisionScope="ingestion/."),
+            error="Use a repository-relative decision scope",
+        )
+        assert handoff_calls(start) == []
+
+        start = len(requests)
+        capacity = dict(scoped, resourceIds=[str(uuid.uuid4()) for _ in range(10)])
+        result = readonly.tool("prepare_claude_handoff", capacity)
+        assert [source["id"] for source in result["sources"]] == capacity["resourceIds"]
+        assert [c["name"] for c in handoff_calls(start)] == ["prepare_claude_handoff"]
+        print("connector handoff decision lookup, source scope, provenance and fallback passed")
+
         bridge.tool("list_local_skills", {"projectId": pid})
         bridge.tool("list_local_resources", {"projectId": pid, "kind": "memory"})
         bridge.tool(

@@ -1,4 +1,6 @@
 use crate::{db::Result, plugin_broker, plugin_connection, plugin_operations, selective_sharing};
+
+mod decision_context;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
@@ -40,6 +42,9 @@ pub fn tools() -> Value {
             if !providers.contains(&json!("pi")) {
                 providers.push(json!("pi"));
             }
+        }
+        if tool["name"] == "prepare_claude_handoff" {
+            decision_context::describe(&mut tool);
         }
         let read = tool["scope"] == "orka.read";
         tool["annotations"] = json!({"readOnlyHint":read,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true});
@@ -187,16 +192,11 @@ pub(crate) async fn call_session(
                     return Err("Update the Orka service to list shared Pi sessions.".into());
                 }
             }
-            let result = crate::sync::api_at(
-                &binding.account_id,
-                &binding.service_origin,
-                "POST",
-                "/v2/connector/tools",
-                Some(&json!({"name":name,"arguments":arguments})),
-            )
-            .await;
-            binding.check_current()?;
-            return result;
+            return if name == "prepare_claude_handoff" {
+                decision_context::prepare(&binding, arguments).await
+            } else {
+                remote_tool(&binding, name, arguments).await
+            };
         }
         let mut input = arguments.clone();
         input["accountId"] = json!(binding.account_id);
@@ -237,6 +237,24 @@ pub(crate) async fn call_session(
     );
     outcome
 }
+async fn remote_tool(
+    binding: &plugin_connection::Binding,
+    name: &str,
+    arguments: &Value,
+) -> Result<Value> {
+    binding.check_current()?;
+    let result = crate::sync::api_at(
+        &binding.account_id,
+        &binding.service_origin,
+        "POST",
+        "/v2/connector/tools",
+        Some(&json!({"name":name,"arguments":arguments})),
+    )
+    .await;
+    binding.check_current()?;
+    result
+}
+
 fn envelope(value: Value) -> Value {
     json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
 }

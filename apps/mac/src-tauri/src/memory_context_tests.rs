@@ -39,6 +39,7 @@ fn memory_retrieval_filters_tasks_and_collapses_summary_lineage() {
         &f.project,
         &f.root,
         Some("Check signing notarization"),
+        false,
     )
     .unwrap();
     assert_eq!(entries.len(), 1);
@@ -56,13 +57,16 @@ fn memory_retrieval_filters_tasks_and_collapses_summary_lineage() {
         &f.db,
         &f.project,
         &f.root,
-        Some("Fix a Rust compilation error")
+        Some("Fix a Rust compilation error"),
+        false,
     )
     .unwrap()
     .is_empty());
-    assert!(memory_context::select(&f.db, &f.project, &f.root, Some(""))
-        .unwrap()
-        .is_empty());
+    assert!(
+        memory_context::select(&f.db, &f.project, &f.root, Some(""), false)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -672,6 +676,12 @@ fn decision_parser_handles_multiline_and_rejects_malformed() {
         Some(("Line 1\nLine 2".into(), "Why 1\nWhy 2".into()))
     );
 
+    let decision = "Use semaphore\nReason: deliberately part of the decision\n\\another line";
+    assert_eq!(
+        memory_context::parse_decision(&memory_context::format_decision(decision, "Actual reason")),
+        Some((decision.into(), "Actual reason".into()))
+    );
+
     assert!(memory_context::parse_decision("Ordinary memory text").is_none());
     assert!(
         memory_context::parse_decision("---\norka_type: note\n---\nDecision: A\nReason: B\n")
@@ -701,9 +711,10 @@ fn handoff_decisions_filter_accepted_current_project_and_truncate_whole_entries(
     let project_id = f.project["id"].as_str().unwrap();
 
     // No decisions yet.
-    assert_eq!(
-        memory_context::handoff_decisions_section(&f.db, &f.project).unwrap(),
-        None
+    assert!(
+        memory_context::handoff_decisions_section(&f.db, &f.project, &f.root, 8)
+            .unwrap()
+            .is_none()
     );
 
     // Draft in drafts table must never be included.
@@ -762,9 +773,10 @@ fn handoff_decisions_filter_accepted_current_project_and_truncate_whole_entries(
     );
 
     // Still no valid accepted decisions for this project.
-    assert_eq!(
-        memory_context::handoff_decisions_section(&f.db, &f.project).unwrap(),
-        None
+    assert!(
+        memory_context::handoff_decisions_section(&f.db, &f.project, &f.root, 8)
+            .unwrap()
+            .is_none()
     );
 
     // Superseded decision must be excluded.
@@ -789,9 +801,11 @@ fn handoff_decisions_filter_accepted_current_project_and_truncate_whole_entries(
         &[&old_id],
     );
 
-    let section = memory_context::handoff_decisions_section(&f.db, &f.project)
+    let section = memory_context::handoff_decisions_section(&f.db, &f.project, &f.root, 8)
         .unwrap()
         .unwrap();
+    assert_eq!(section.source_ids, vec![json!(new_id)]);
+    let section = section.text;
     assert!(section.contains("Current choice"));
     assert!(section.contains("Updated reason"));
     assert!(section.contains("do not override"));
@@ -800,12 +814,13 @@ fn handoff_decisions_filter_accepted_current_project_and_truncate_whole_entries(
     assert!(!section.contains("Foreign decision"));
     assert!(!section.contains("Missing reason"));
 
-    // Many decisions exceeding 4,000 chars: whole decisions only, newest first, exact omitted count.
+    // The handoff can skip oversized entries and include a later small one.
     let big_reason = "r".repeat(1700);
     for (idx, ts) in [
         ("oldest", "2026-11-11T00:00:00Z"),
         ("middle", "2026-11-12T00:00:00Z"),
         ("newest", "2026-11-13T00:00:00Z"),
+        ("oversized", "2026-11-14T00:00:00Z"),
     ] {
         let id = uuid::Uuid::new_v4().to_string();
         curated_memory(
@@ -816,20 +831,33 @@ fn handoff_decisions_filter_accepted_current_project_and_truncate_whole_entries(
             ts,
             &memory_context::format_decision(
                 &format!("Choice {idx}"),
-                &format!("{idx}:{big_reason}"),
+                &if idx == "oversized" {
+                    big_reason.repeat(3)
+                } else {
+                    format!("{idx}:{big_reason}")
+                },
             ),
             &[],
         );
     }
-    let truncated = memory_context::handoff_decisions_section(&f.db, &f.project)
+    let truncated = memory_context::handoff_decisions_section(&f.db, &f.project, &f.root, 8)
         .unwrap()
         .unwrap();
-    assert!(truncated.contains("Choice newest"));
-    assert!(truncated.contains("Choice middle"));
-    assert!(!truncated.contains("Choice oldest"));
-    assert!(!truncated.contains("Current choice"));
-    assert!(truncated
-        .contains("2 earlier recorded decisions were omitted due to the 4000-character limit."));
+    assert_eq!(truncated.source_ids.len(), 3);
+    assert!(truncated.text.contains("Choice newest"));
+    assert!(truncated.text.contains("Choice middle"));
+    assert!(!truncated.text.contains("Choice oldest"));
+    assert!(!truncated.text.contains("Choice oversized"));
+    assert!(truncated.text.contains("Current choice"));
+    assert!(truncated.text.contains("eligible decisions were omitted"));
+    assert!(truncated.text.chars().count() <= memory_context::HANDOFF_DECISION_LIMIT);
+
+    let no_capacity = memory_context::handoff_decisions_section(&f.db, &f.project, &f.root, 0)
+        .unwrap()
+        .unwrap();
+    assert!(no_capacity.source_ids.is_empty());
+    assert!(no_capacity.text.contains("eligible decisions were omitted"));
+    assert!(!no_capacity.text.contains("Current choice"));
 }
 
 #[test]
@@ -861,8 +889,14 @@ fn context_selection_reserves_at_least_two_slots_for_non_decision_memories() {
         );
     }
 
-    let selected =
-        memory_context::select(&f.db, &f.project, &f.root, Some("crawler concurrency")).unwrap();
+    let selected = memory_context::select(
+        &f.db,
+        &f.project,
+        &f.root,
+        Some("crawler concurrency"),
+        false,
+    )
+    .unwrap();
     assert_eq!(selected.len(), 4);
     let decision_count = selected
         .iter()
@@ -900,8 +934,14 @@ fn context_selection_counts_multiline_decision_with_blank_line_toward_slot_limit
         );
     }
 
-    let selected =
-        memory_context::select(&f.db, &f.project, &f.root, Some("crawler concurrency")).unwrap();
+    let selected = memory_context::select(
+        &f.db,
+        &f.project,
+        &f.root,
+        Some("crawler concurrency"),
+        false,
+    )
+    .unwrap();
     assert_eq!(selected.len(), 4);
     let decision_count = selected
         .iter()
@@ -912,4 +952,121 @@ fn context_selection_counts_multiline_decision_with_blank_line_toward_slot_limit
         })
         .count();
     assert_eq!(decision_count, 2);
+}
+
+#[test]
+fn native_pickup_delivers_applicable_durable_decisions_once() {
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project, "", &f.project).unwrap();
+    let folder = f.root.join("ingestion");
+    fs::create_dir(&folder).unwrap();
+
+    let decision_id = uuid::Uuid::new_v4().to_string();
+    let mut scoped = curated_memory(
+        &f,
+        project,
+        &decision_id,
+        "Ingestion",
+        "2026-11-26T00:00:00Z",
+        &memory_context::format_decision(
+            "Keep async ingestion and cap parallelism",
+            "Unbounded workers exhausted the pool",
+        ),
+        &[],
+    );
+    scoped["memory"]["scope"] = json!("ingestion");
+    db::upsert(&f.db, "resources", &decision_id, project, &scoped).unwrap();
+    let held = uuid::Uuid::new_v4().to_string();
+    curated_memory(
+        &f,
+        project,
+        &held,
+        "Held decision",
+        "2026-11-27T00:00:00Z",
+        &memory_context::format_decision("A disputed decision", "An old assumption"),
+        &[],
+    );
+    db::set(&f.db, &format!("held-memory-ids:{project}"), &json!([held])).unwrap();
+
+    let handoff = memory_context::handoff_decisions_section(&f.db, &f.project, &folder, 8)
+        .unwrap()
+        .unwrap();
+    assert_eq!(handoff.source_ids, vec![json!(decision_id)]);
+    assert!(
+        memory_context::handoff_decisions_section(&f.db, &f.project, &f.root, 8)
+            .unwrap()
+            .is_none()
+    );
+
+    for provider in ["codex", "claude"] {
+        let run_hook = |session: &str, event: &str, source: &str, prompt: &str, cwd: &Path| {
+            native::hook(
+                provider,
+                json!({"cwd":cwd,"session_id":session,"hook_event_name":event,"source":source,"prompt":prompt}),
+            )
+            .unwrap()
+        };
+        let resumed = uuid::Uuid::new_v4().to_string();
+        let hook = run_hook(&resumed, "SessionStart", "resume", "", &folder);
+        let text = hook["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(text.contains("Keep async ingestion and cap parallelism"));
+        assert!(text.contains("Unbounded workers exhausted the pool"));
+        assert!(!text.contains("A disputed decision"));
+        assert_eq!(
+            native::session_sources(&f.db, project, &resumed).unwrap(),
+            json!([decision_id])
+        );
+        assert_eq!(
+            run_hook(
+                &resumed,
+                "UserPromptSubmit",
+                "",
+                "Pick up where I left off.",
+                &folder
+            ),
+            json!({})
+        );
+
+        let fresh = uuid::Uuid::new_v4().to_string();
+        let hook = run_hook(&fresh, "SessionStart", "startup", "", &folder);
+        assert!(!hook
+            .to_string()
+            .contains("Unbounded workers exhausted the pool"));
+        let hook = run_hook(
+            &fresh,
+            "UserPromptSubmit",
+            "",
+            "Fix the dashboard styling",
+            &folder,
+        );
+        assert!(!hook
+            .to_string()
+            .contains("Unbounded workers exhausted the pool"));
+        let hook = run_hook(
+            &fresh,
+            "UserPromptSubmit",
+            "",
+            "Pick up where I left off.",
+            &f.root,
+        );
+        assert!(!hook
+            .to_string()
+            .contains("Unbounded workers exhausted the pool"));
+        let hook = run_hook(
+            &fresh,
+            "UserPromptSubmit",
+            "",
+            "Pick up where I left off.",
+            &folder,
+        );
+        assert!(hook
+            .to_string()
+            .contains("Unbounded workers exhausted the pool"));
+        assert!(!hook.to_string().contains("A disputed decision"));
+    }
+    assert!(f.outbox().is_empty());
 }

@@ -207,6 +207,7 @@ pub fn record_handoff(
     project: &Value,
     resource: &Value,
     path: &Path,
+    decision_sources: &[Value],
 ) -> Result<()> {
     if project["governed"] != true {
         return Ok(());
@@ -217,8 +218,10 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if !sources.contains(&resource["resourceId"]) {
-        sources.push(resource["resourceId"].clone());
+    for source in std::iter::once(&resource["resourceId"]).chain(decision_sources) {
+        if !sources.contains(source) {
+            sources.push(source.clone());
+        }
     }
     db::set(
         db,
@@ -818,8 +821,12 @@ impl Hooks {
         let contents = json!({
             "name":"orka-worktree-context",
             "version":env!("CARGO_PKG_VERSION"),
-            "description":"Load shared Orka context on the first prompt in a connected Git worktree.",
-            "hooks":{"UserPromptSubmit":handler,"SessionEnd":handler}
+            "description":"Load shared Orka context when resuming or prompting in a connected Git worktree.",
+            "hooks":{
+                "SessionStart":[{"matcher":"resume","hooks":handler[0]["hooks"]}],
+                "UserPromptSubmit":handler,
+                "SessionEnd":handler
+            }
         });
         let bytes = serde_json::to_vec_pretty(&contents).map_err(|e| e.to_string())?;
         db::atomic(&manifest.join("plugin.json"), &bytes)?;
@@ -1158,12 +1165,12 @@ pub fn hook(tool: &str, input: Value) -> Result<Value> {
 }
 
 pub(crate) fn claude_worktree_hook(scope: &str, input: Value) -> Result<Value> {
-    if !matches!(
-        input["hook_event_name"].as_str(),
-        Some("UserPromptSubmit" | "SessionEnd")
-    ) || !input["session_id"]
-        .as_str()
-        .is_some_and(|id| !id.is_empty() && id != "unknown")
+    let event = input["hook_event_name"].as_str();
+    let resume = event == Some("SessionStart") && input["source"] == "resume";
+    if !(resume || matches!(event, Some("UserPromptSubmit" | "SessionEnd")))
+        || !input["session_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && id != "unknown")
     {
         return Ok(json!({}));
     }
@@ -1311,6 +1318,7 @@ fn deliver_hook_context(
             equivalent_cwd,
             Some(input["prompt"].as_str().unwrap_or("")),
             (id != "unknown").then_some(&delivered),
+            event == "SessionStart" && input["source"] == "resume",
         )?;
         let transaction = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
