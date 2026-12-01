@@ -131,7 +131,7 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
     assert_eq!(fs::read(root.join(CATALOGS[0])).unwrap(), original_catalog);
     // The new package uses the bundled resolver and still counts as standard.
     assert_eq!(local_source_version(&root), Some(version.clone()));
-    let resolver = fs::metadata(source.join("bin/orka-mcp")).unwrap();
+    let resolver = fs::metadata(source.join("libexec/orka-mcp")).unwrap();
     assert_eq!(resolver.permissions().mode() & 0o111, 0o111);
 
     fs::remove_file(claude.join("fail")).unwrap();
@@ -231,8 +231,20 @@ fn recognizes_only_standard_resolver_configs() {
     fixture(&root, "0.3.4");
     let source = root.join(PLUGIN_PATH);
     let server = |command: &str, args: Value| json!({"mcpServers": {"orka": {"command": command, "args": args}}});
-    let mut codex_mcp = server("./bin/orka-mcp", json!(["--orka-plugin"]));
+    let mut codex_mcp = server("./libexec/orka-mcp", json!(["--orka-plugin"]));
     codex_mcp["mcpServers"]["orka"]["cwd"] = json!(".");
+    // Without forwarded env vars the Codex config is not the standard one.
+    put(&source.join(CODEX_MCP), codex_mcp.clone());
+    put(
+        &source.join(CODEX_MANIFEST),
+        json!({"name": "orka", "version": "0.3.4", "mcpServers": CODEX_MCP}),
+    );
+    put(
+        &source.join(".mcp.json"),
+        server(CLAUDE_BRIDGE, json!(["--orka-plugin"])),
+    );
+    assert!(local_source_version(&root).is_none());
+    codex_mcp["mcpServers"]["orka"]["env_vars"] = json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
     put(
         &source.join(".mcp.json"),
         server(CLAUDE_BRIDGE, json!(["--orka-plugin"])),
@@ -316,4 +328,28 @@ fn records_bridge_path_per_profile_without_following_symlinks() {
     symlink(&elsewhere, state.join("profiles/linked")).unwrap();
     assert!(write_bridge(home, "linked", app).is_err());
     assert!(!elsewhere.join("plugin-bridge").exists());
+}
+
+#[test]
+fn records_only_packaged_app_bridges() {
+    for path in [
+        "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Users/me/Tools/Orka Beta.app/Contents/MacOS/orka-desktop",
+    ] {
+        assert!(recordable_bridge(Path::new(path)), "{path}");
+    }
+    for path in [
+        "Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Users/me/orka/apps/mac/src-tauri/target/debug/portable-workspace-mac",
+        "/Applications/Orka.app/Contents/MacOS/other",
+        "/Applications/Orka.app/Contents/Resources/portable-workspace-mac",
+        "/Volumes/Orka/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/private/var/folders/x/T/AppTranslocation/ABC/d/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Users/me/Library/Application Support/com.orka.updates/x/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Users/me/Previous/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Applications/../tmp/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Applications/.app/Contents/MacOS/portable-workspace-mac",
+    ] {
+        assert!(!recordable_bridge(Path::new(path)), "{path}");
+    }
 }

@@ -28,10 +28,10 @@ const CATALOGS: [&str; 2] = [
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ];
-// Packages up to 0.3.3 baked the app path in. Later ones run bin/orka-mcp,
+// Packages up to 0.3.3 baked the app path in. Later ones run libexec/orka-mcp,
 // which finds the app wherever it is installed.
 const LEGACY_BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
-const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/bin/orka-mcp";
+const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp";
 const CODEX_MCP: &str = "./.codex-plugin/mcp.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -303,8 +303,10 @@ fn standard_bridge(source: &Path, codex_manifest: &Value) -> bool {
     if claude == server(LEGACY_BRIDGE) {
         return true;
     }
-    let mut codex = server("./bin/orka-mcp");
+    let mut codex = server("./libexec/orka-mcp");
     codex["mcpServers"]["orka"]["cwd"] = ".".into();
+    codex["mcpServers"]["orka"]["env_vars"] =
+        serde_json::json!(["ORKA_PLUGIN_BIN", "ORKA_PROFILE"]);
     claude == server(CLAUDE_BRIDGE)
         && codex_manifest["mcpServers"] == CODEX_MCP
         && json_file(&source.join(CODEX_MCP)) == Some(codex)
@@ -319,16 +321,43 @@ fn bridge_record(home: &Path, profile: &str) -> PathBuf {
     }
 }
 
-/// Writes the bridge executable path that `bin/orka-mcp` reads first, so the
-/// plugin finds this app wherever it is installed. Best effort.
+/// Writes the bridge executable path that `libexec/orka-mcp` reads first, so
+/// the plugin finds this app wherever it is installed. Best effort, and only
+/// for a packaged app the plugin can keep using.
 pub fn record_bridge() {
     let executable = crate::updates::executable()
         .ok()
         .filter(|path| path.is_file())
         .or_else(|| std::env::current_exe().ok());
     if let (Ok(home), Some(executable)) = (db::home(), executable) {
-        let _ = write_bridge(&home, profiles::current(), &executable);
+        if recordable_bridge(&executable) {
+            let _ = write_bridge(&home, profiles::current(), &executable);
+        }
     }
+}
+
+/// Accepts `Something.app/Contents/MacOS/<bridge>` outside disk images, App
+/// Translocation and update leftovers. Dev builds and copies run from a DMG
+/// would leave a path that stops working.
+fn recordable_bridge(executable: &Path) -> bool {
+    let Some(path) = executable.to_str().filter(|_| executable.is_absolute()) else {
+        return false;
+    };
+    let mut parts = executable.iter().rev().skip(1);
+    matches!(
+        executable.file_name().and_then(|name| name.to_str()),
+        Some("portable-workspace-mac" | "orka-desktop")
+    ) && parts.next() == Some("MacOS".as_ref())
+        && parts.next() == Some("Contents".as_ref())
+        && parts
+            .next()
+            .and_then(|app| app.to_str())
+            .is_some_and(|app| app.len() > 4 && app.ends_with(".app"))
+        && !path.starts_with("/Volumes/")
+        && !path.contains("/AppTranslocation/")
+        && !executable
+            .iter()
+            .any(|part| part == "com.orka.updates" || part == "Previous" || part == "..")
 }
 
 fn write_bridge(home: &Path, profile: &str, executable: &Path) -> std::io::Result<()> {

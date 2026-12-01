@@ -9,7 +9,14 @@ Assistant → local stdio bridge → running Orka desktop → Orka API
                                    └─ local files, skills and sync
 ```
 
-The plugin starts the bridge through its bundled `bin/orka-mcp` script, which finds the installed Orka app wherever it lives. It checks `ORKA_PLUGIN_BIN`, then the path Orka desktop records for the current profile, then Launch Services and Spotlight, and finally `/Applications/Orka.app` and `~/Applications/Orka.app`. Each candidate must be the Orka app's own executable; update backups are skipped. Set `ORKA_PLUGIN_BIN` to the absolute path of the Orka executable to override the search.
+The plugin starts the bridge through its bundled `libexec/orka-mcp` script, which finds the installed Orka app without starting it. It checks, in order:
+
+1. `ORKA_PLUGIN_BIN`, if set. It must be an absolute path to the Orka executable, otherwise the script stops with an error.
+2. The path Orka desktop records for the current profile when it opens or starts the bridge. Orka only records a packaged app, not a copy running from a disk image, App Translocation or a development build. Desktops before this plugin release do not record it.
+3. Spotlight results for the Orka bundle ID, preferring `/Applications`, then `~/Applications`, then anywhere else.
+4. `/Applications/Orka.app`, then `~/Applications/Orka.app`.
+
+Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable. Inside an app bundle, the bundle ID must be Orka's. Update backups are skipped. If nothing matches, the script prints an error and exits.
 
 The bridge forwards requests over a private, profile-local Unix socket. It does not open account databases, read credentials or execute tools independently. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials never reach the assistant. There is no remote MCP server or browser plugin login. Ordinary Dashboard login remains available for the web product.
 
@@ -42,10 +49,10 @@ Use Pi 1.6.0 or a later release with native `pi mcp` support. Sign in to Orka de
 ```sh
 pi install /absolute/path/to/extracted/orka
 pi mcp add orka --exposure direct -- \
-  /absolute/path/to/extracted/orka/bin/orka-mcp --orka-plugin
+  /absolute/path/to/extracted/orka/libexec/orka-mcp --orka-plugin
 ```
 
-Use the `orka` directory inside the extracted ZIP for `pi install`. That installs the workflow skills, not a second connector. If you run a named Orka profile, append `--profile <name>` after `--orka-plugin`. `bin/orka-mcp` finds the Orka app; set `ORKA_PLUGIN_BIN` if it cannot.
+Use the `orka` directory inside the extracted ZIP for `pi install`. That installs the workflow skills, not a second connector. If you run a named Orka profile, append `--profile <name>` after `--orka-plugin`. `libexec/orka-mcp` finds the Orka app; set `ORKA_PLUGIN_BIN` if it cannot.
 
 If Pi is open, run `/reload`. Ask Pi to check the Orka connection, then open **Settings → Connectors → Review request** in Orka to approve the live session. Start with read access if you only need project context. Ask Pi to list your Orka projects to verify access. To revoke it, use **Settings → Connectors** in Orka. To remove the setup from Pi, run `pi mcp remove orka` and `pi remove /absolute/path/to/extracted/orka`.
 
@@ -90,7 +97,7 @@ Use `open_session` only when the user explicitly asks to open a specific session
 node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.4.zip
 ```
 
-This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, desktop bridge configurations for each host, the `bin/orka-mcp` resolver, skills, and assets. Packaging works offline and contains no account credentials. By default the package does not name an app path; Claude Code runs `${CLAUDE_PLUGIN_ROOT}/bin/orka-mcp` from `.mcp.json`, and Codex runs `./bin/orka-mcp` from the plugin root through `.codex-plugin/mcp.json`. To bake in one executable instead, for example an isolated development app/profile:
+This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, desktop bridge configurations for each host, the `libexec/orka-mcp` resolver, skills, and assets. Packaging works offline and contains no account credentials. By default the package does not name an app path. Claude Code runs `${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp` from `.mcp.json`. Codex reads `.codex-plugin/mcp.json`, which runs `./libexec/orka-mcp` with `"cwd": "."`; Codex resolving that `cwd` to the installed plugin root was verified on Codex 0.171.0-alpha. Codex forwards `ORKA_PLUGIN_BIN` and `ORKA_PROFILE` through the config's `env_vars`, so set them in the environment Codex starts from. Other hosts only pass them on if they forward the environment. The resolver lives in `libexec/` because Claude Code adds a plugin's `bin/` to its Bash tool's `PATH`. To bake in one executable instead, for example an isolated development app/profile:
 
 ```sh
 node plugins/orka/scripts/package.mjs artifacts/orka-dev.zip /absolute/path/to/orka-desktop demo-profile

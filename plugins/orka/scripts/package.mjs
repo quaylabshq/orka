@@ -23,7 +23,8 @@ if (
   throw new Error(
     "Desktop only. Usage: node plugins/orka/scripts/package.mjs [output.zip] [orka-executable] [profile]",
   );
-// Without an explicit executable, the bundled bin/orka-mcp finds the app.
+// Without an explicit executable, the bundled libexec/orka-mcp finds the app.
+// It stays out of bin/ because Claude Code adds plugin bin/ to the Bash PATH.
 const appBinary = args[1];
 if (
   appBinary !== undefined &&
@@ -44,7 +45,7 @@ const directory = await mkdtemp(join(tmpdir(), "orka-plugin-package-"));
 try {
   const staged = join(directory, "orka");
   await mkdir(staged);
-  for (const name of ["README.md", "skills", "assets", "bin"])
+  for (const name of ["README.md", "skills", "assets", "libexec"])
     await cp(join(root, name), join(staged, name), {
       recursive: true,
       filter: async (path) => {
@@ -59,9 +60,10 @@ try {
     join(root, "../../licenses/Orka-MIT.txt"),
     join(staged, "Orka-MIT.txt"),
   );
-  await chmod(join(staged, "bin", "orka-mcp"), 0o755);
-  // Claude Code expands ${CLAUDE_PLUGIN_ROOT}; Codex runs from cwd ".",
-  // which it resolves to the installed plugin root.
+  await chmod(join(staged, "libexec", "orka-mcp"), 0o755);
+  // Claude Code expands ${CLAUDE_PLUGIN_ROOT}. Codex does not, but resolves
+  // cwd "." to the installed plugin root (checked on Codex 0.171.0-alpha) and
+  // forwards other environment variables only when listed in env_vars.
   const server = (command, extra) => ({
     mcpServers: {
       orka: {
@@ -73,7 +75,7 @@ try {
   });
   await writeFile(
     join(staged, ".mcp.json"),
-    JSON.stringify(server("${CLAUDE_PLUGIN_ROOT}/bin/orka-mcp"), null, 2) +
+    JSON.stringify(server("${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp"), null, 2) +
       "\n",
   );
   const hostManifest = {
@@ -100,7 +102,14 @@ try {
   await mkdir(join(staged, ".codex-plugin"));
   await writeFile(
     join(staged, ".codex-plugin", "mcp.json"),
-    JSON.stringify(server("./bin/orka-mcp", { cwd: "." }), null, 2) + "\n",
+    JSON.stringify(
+      server("./libexec/orka-mcp", {
+        cwd: ".",
+        env_vars: ["ORKA_PLUGIN_BIN", "ORKA_PROFILE"],
+      }),
+      null,
+      2,
+    ) + "\n",
   );
   await writeFile(
     join(staged, ".codex-plugin", "plugin.json"),
@@ -158,7 +167,7 @@ try {
         transport: "stdio",
         desktopRequired: true,
         desktopOwnsIdentity: true,
-        executable: appBinary ?? "bin/orka-mcp",
+        executable: appBinary ?? "libexec/orka-mcp",
         profile: profile ?? "default",
         authenticatedNativeWorkflowVerified: false,
       },

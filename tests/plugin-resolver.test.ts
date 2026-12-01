@@ -5,8 +5,10 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -15,7 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const resolver = resolve("plugins/orka/bin/orka-mcp");
+const resolver = resolve("plugins/orka/libexec/orka-mcp");
 // Bundle id checks read Info.plist with macOS tools.
 const macOnly = { skip: process.platform !== "darwin" };
 
@@ -38,8 +40,8 @@ async function fixture() {
   const home = join(root, "home");
   const stubs = join(root, "stubs");
   await mkdir(home, { recursive: true });
-  // Keep the real Launch Services and Spotlight out of the test.
-  await executable(join(stubs, "osascript"), "exit 1");
+  // Keep the real Spotlight out of the test, and notice any osascript call.
+  await executable(join(stubs, "osascript"), `touch '${root}/osascript-ran'`);
   await executable(join(stubs, "mdfind"), "exit 0");
   const bridge = (path: string) =>
     executable(path, 'printf "ran %s %s\\n" "$0" "$*"');
@@ -132,8 +134,19 @@ await test("the desktop path file is used per profile and skipped when invalid",
   }
 });
 
+await test("never uses a lookup that can launch Orka", async () => {
+  const code = (await readFile(resolver, "utf8"))
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+  assert.doesNotMatch(
+    code,
+    /osascript|path to application|\bopen\s+-|\/usr\/bin\/open|lsappinfo|launchctl|LSOpen/,
+  );
+});
+
 await test(
-  "Launch Services and Spotlight hits must be Orka and not update backups",
+  "Spotlight hits must be Orka, skip update backups and prefer Applications",
   macOnly,
   async () => {
     const f = await fixture();
@@ -145,29 +158,36 @@ await test(
         "Library/Application Support/com.orka.updates/x/Previous/Orka.app",
       );
       await f.app(previous);
-      const custom = join(f.root, "Tools", "Orka.app");
-      const binary = await f.app(custom);
-      await executable(
-        join(f.stubs, "osascript"),
-        `printf '%s/\\n' '${wrong}'`,
-      );
+      const tools = join(f.root, "Tools", "Orka.app");
+      const user = join(f.home, "Applications", "Orka Beta.app");
+      const system = join(f.root, "Applications", "Orka Beta.app");
+      const binaries = [
+        await f.app(tools),
+        await f.app(user),
+        await f.app(system),
+      ];
       await executable(
         join(f.stubs, "mdfind"),
-        `printf '%s\\n' '${previous}' '${custom}'`,
+        `printf '%s\\n' '${wrong}' '${previous}' '${tools}' '${user}' '${system}'`,
       );
-      assert.equal((await f.resolve()).stdout, `ran ${binary} --orka-plugin\n`);
-      await executable(
-        join(f.stubs, "osascript"),
-        `printf '%s/\\n' '${custom}'`,
-      );
-      await executable(join(f.stubs, "mdfind"), "exit 0");
-      assert.equal((await f.resolve()).stdout, `ran ${binary} --orka-plugin\n`);
+      for (const [app, binary] of [
+        [system, binaries[2]],
+        [user, binaries[1]],
+        [tools, binaries[0]],
+      ]) {
+        assert.equal(
+          (await f.resolve()).stdout,
+          `ran ${binary} --orka-plugin\n`,
+        );
+        await rm(app, { recursive: true });
+      }
+      await assert.rejects(f.resolve(), /could not find the Orka app/);
       // A path file pointing at the wrong bundle is skipped too.
-      await executable(join(f.stubs, "osascript"), "exit 1");
       await f.record(
         `${join(wrong, "Contents/MacOS/portable-workspace-mac")}\n`,
       );
       await assert.rejects(f.resolve(), /could not find the Orka app/);
+      await assert.rejects(stat(join(f.root, "osascript-ran")));
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }

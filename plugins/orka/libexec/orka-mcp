@@ -2,7 +2,10 @@
 # Finds the installed Orka desktop app and runs its plugin bridge with the
 # given arguments. Orka can live anywhere, so this checks, in order:
 # ORKA_PLUGIN_BIN, the path the desktop last wrote for this profile,
-# Launch Services, Spotlight, then /Applications and ~/Applications.
+# Spotlight, then /Applications and ~/Applications.
+#
+# It never asks Launch Services (osascript "path to application") because
+# that starts Orka when it is not running.
 
 BUNDLE_ID=com.relay.portable-workspace
 NEWLINE='
@@ -86,13 +89,7 @@ if [ -n "$record" ] && [ -n "${HOME:-}" ] && [ -f "$record" ] && [ ! -L "$record
   try "$(cat "$record")" "$@"
 fi
 
-# 3. Launch Services.
-if osascript=$(tool osascript); then
-  app=$("$osascript" -e "POSIX path of (path to application id \"$BUNDLE_ID\")" 2>/dev/null) &&
-    [ -n "$app" ] && try_app "$app" "$@"
-fi
-
-# 4. Spotlight, preferring /Applications, then ~/Applications.
+# 3. Spotlight, preferring /Applications, then ~/Applications.
 if mdfind=$(tool mdfind); then
   hits=$("$mdfind" "kMDItemCFBundleIdentifier == \"$BUNDLE_ID\"" 2>/dev/null)
   set -f
@@ -108,7 +105,7 @@ if mdfind=$(tool mdfind); then
   set +f
 fi
 
-# 5. Usual install locations.
+# 4. Usual install locations.
 try "$APPLICATIONS/Orka.app/Contents/MacOS/portable-workspace-mac" "$@"
 try "$HOME/Applications/Orka.app/Contents/MacOS/portable-workspace-mac" "$@"
 
