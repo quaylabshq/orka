@@ -173,6 +173,74 @@ const featureBoundaries = {
   },
 };
 
+const baselineGaps = {
+  globals: {
+    structuredClone: "a typed copy, such as spreading each nested object",
+  },
+  statics: {
+    "Object.hasOwn": "Object.prototype.hasOwnProperty.call",
+    "Object.groupBy": "a loop into a Map or object",
+    "Map.groupBy": "a loop into a Map",
+    "Promise.withResolvers": "new Promise",
+    "Array.fromAsync": "a for await loop",
+  },
+  methods: {
+    at: "list[list.length - 1], or .pop() on a list made for the purpose",
+    findLast: "a reverse loop",
+    findLastIndex: "a reverse loop",
+    toSorted: "[...list].sort()",
+    toReversed: "[...list].reverse()",
+    toSpliced: "a copy and splice",
+  },
+};
+
+const webkitBaseline = {
+  meta: {
+    type: "problem",
+    schema: [],
+    messages: {
+      missing:
+        "{{name}} is missing from the WebKit in macOS 12.0, the minimum in tauri.conf.json, and fails there at runtime. Use {{instead}} instead.",
+    },
+  },
+  create(context) {
+    const report = (node, name, instead) =>
+      context.report({ node, messageId: "missing", data: { name, instead } });
+    return {
+      CallExpression(node) {
+        const callee = node.callee;
+        if (
+          callee.type === "Identifier" &&
+          Object.prototype.hasOwnProperty.call(
+            baselineGaps.globals,
+            callee.name,
+          )
+        )
+          report(node, callee.name, baselineGaps.globals[callee.name]);
+        if (
+          callee.type === "MemberExpression" &&
+          !callee.computed &&
+          Object.prototype.hasOwnProperty.call(
+            baselineGaps.methods,
+            callee.property.name,
+          )
+        )
+          report(
+            node,
+            `.${callee.property.name}()`,
+            baselineGaps.methods[callee.property.name],
+          );
+      },
+      MemberExpression(node) {
+        if (node.computed || node.object.type !== "Identifier") return;
+        const name = `${node.object.name}.${node.property.name}`;
+        if (Object.prototype.hasOwnProperty.call(baselineGaps.statics, name))
+          report(node, name, baselineGaps.statics[name]);
+      },
+    };
+  },
+};
+
 export default {
   rules: {
     "no-error-text-match": noErrorTextMatch,
@@ -180,5 +248,6 @@ export default {
     "no-new-overlay-primitive": noNewOverlayPrimitive,
     "no-color-literal": noColorLiteral,
     "feature-boundaries": featureBoundaries,
+    "webkit-baseline": webkitBaseline,
   },
 };

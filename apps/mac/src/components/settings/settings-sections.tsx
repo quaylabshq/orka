@@ -145,7 +145,7 @@ export function SettingsFolder({
     : [
         {
           id: "",
-          name: project.path?.split("/").filter(Boolean).at(-1) ?? project.name,
+          name: project.path?.split("/").filter(Boolean).pop() ?? project.name,
           path: project.path,
           folderState: project.folderState,
         },

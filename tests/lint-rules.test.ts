@@ -140,3 +140,25 @@ await test("folders import only what their boundary allows", async () => {
   ])
     assert.deepEqual(await rules(code, file), [], code);
 });
+
+await test("renderer code runs on the macOS 12.0 WebKit", async () => {
+  for (const code of [
+    "export const a = (o: object, k: string) => Object.hasOwn(o, k);",
+    "export const a = (l: string[]) => l.at(-1);",
+    'export const a = (p: string) => p.split("/").at(-1);',
+    "export const a = <T,>(v: T) => structuredClone(v);",
+    "export const a = (l: number[]) => l.findLast((n) => n > 1);",
+    "export const a = (l: number[]) => l.toSorted();",
+    "export const a = () => Promise.withResolvers();",
+  ])
+    assert.deepEqual(await rules(code), ["orka/webkit-baseline"], code);
+  for (const code of [
+    "export const a = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);",
+    "export const a = (l: string[]) => l[l.length - 1];",
+    'export const a = (p: string) => p.split("/").pop();',
+    'export const a = () => typeof structuredClone === "function";',
+    "export const a = (o: object) => Object.keys(o);",
+    "export const a = (l: number[]) => [...l].sort();",
+  ])
+    assert.deepEqual(await rules(code), [], code);
+});

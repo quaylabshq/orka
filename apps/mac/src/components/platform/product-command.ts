@@ -82,13 +82,13 @@ export async function invoke<T>(
         ? args.operation
         : "";
   const action = typeof fields === "string" ? fields : "";
-  const actions = Object.hasOwn(acknowledged, command)
+  const actions = Object.prototype.hasOwnProperty.call(acknowledged, command)
     ? acknowledged[command]
     : undefined;
   const success =
-    actions && Object.hasOwn(actions, action)
+    actions && Object.prototype.hasOwnProperty.call(actions, action)
       ? actions[action]
-      : Object.hasOwn(simple, command)
+      : Object.prototype.hasOwnProperty.call(simple, command)
         ? simple[command]
         : undefined;
   try {

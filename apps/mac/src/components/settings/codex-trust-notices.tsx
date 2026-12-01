@@ -109,7 +109,7 @@ export function CodexTrustNotices({
   }, [loading, recheckOnReturn, refresh]);
   const name = (sourceId: string | null, path: string) =>
     project.sources?.find((source) => source.id === sourceId)?.name ??
-    path.split("/").filter(Boolean).at(-1) ??
+    path.split("/").filter(Boolean).pop() ??
     path;
   const folders = (status.data?.folders ?? []).filter(
     (folder) => message(folder.state, "") !== null,

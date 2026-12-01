@@ -205,6 +205,7 @@ export default defineConfig(
       "orka/no-new-overlay-primitive": "error",
       "orka/no-color-literal": "error",
       "orka/feature-boundaries": ["error", featureDependencies],
+      "orka/webkit-baseline": "error",
     },
   },
   {
