@@ -1,3 +1,4 @@
+import { createRequestId } from "../lib/request-id.js";
 import {
   CheckIcon,
   CopyIcon,
@@ -383,7 +384,7 @@ export function BrowserHandoffDialog({
     const requestId =
       pendingRequestRef.current?.signature === selectionSignature
         ? pendingRequestRef.current.requestId
-        : crypto.randomUUID();
+        : createRequestId();
     pendingRequestRef.current = { signature: selectionSignature, requestId };
     const startedAccount = accountId;
     const startedService = serviceOrigin;

@@ -190,7 +190,7 @@ export function RecoveryStep({
                       <small key={index} title={item}>
                         {item && (
                           <b>
-                            {item.split(":scan:").at(-1)?.split("/").at(-1)}{" "}
+                            {item.split(":scan:").pop()?.split("/").pop()}{" "}
                             ·{" "}
                           </b>
                         )}

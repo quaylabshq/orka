@@ -29,7 +29,7 @@ export function useSourceFolders() {
     merge(
       paths.map((path) => ({
         path,
-        name: path.split("/").filter(Boolean).at(-1) ?? path,
+        name: path.split("/").filter(Boolean).pop() ?? path,
       })),
     );
     setFolders((previous) => [...new Set([...previous, ...paths])]);

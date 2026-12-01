@@ -389,7 +389,9 @@ export function ToastViewport({ modal = false }: { modal?: boolean }) {
   }, [modal, setBounds]);
   const hostActive =
     context &&
-    (modal ? context.modalHosts.at(-1) === id : !context.modalHosts.length);
+    (modal
+      ? context.modalHosts[context.modalHosts.length - 1] === id
+      : !context.modalHosts.length);
   const active = hostActive ? context?.queue[0] : undefined;
   useEffect(() => {
     active?.onDisplay?.();

@@ -1,3 +1,4 @@
+import { createRequestId } from "../../lib/request-id.js";
 import { DesktopUsageScreen } from "../desktop-usage.js";
 import {
   BookOpenIcon,
@@ -44,6 +45,7 @@ import {
   accessOptions,
   categories,
   categoryNames,
+  copyPolicies,
   defaultPolicies,
   permissionDrafts,
   policyComparison,
@@ -428,9 +430,9 @@ export const SettingsPermissions = forwardRef<
     setVerifiedMissing(false);
     setError("");
     const submission = record.submission ?? {
-      operationId: crypto.randomUUID(),
+      operationId: createRequestId(),
       expectedPolicyRevision: record.revision,
-      policies: structuredClone(record.draft),
+      policies: copyPolicies(record.draft),
       ...(migration ? { migrationHash: migration.migrationHash } : {}),
     };
     setRecord({ ...record, submission });
@@ -891,7 +893,7 @@ export const SettingsPermissions = forwardRef<
                     !conflict.choices[`${cell.role}:${cell.category}`],
                 )}
                 onClick={() => {
-                  const draft = structuredClone(conflict.latest.policies);
+                  const draft = copyPolicies(conflict.latest.policies);
                   for (const cell of comparison)
                     if (
                       cell.edited &&

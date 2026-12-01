@@ -3,6 +3,7 @@ import { defineConfig } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
+import orka from "./scripts/webkit-baseline-lint.js";
 
 const dialogOwners = [
   "apps/mac/src/components/modal.tsx",
@@ -107,6 +108,12 @@ export default defineConfig(
     files: bridgeOwners,
     ignores: dialogOwners,
     rules: { "no-restricted-imports": ["error", { paths: [dialogImport] }] },
+  },
+  {
+    files: ["apps/mac/src/**/*.{ts,tsx}"],
+    ignores: ["apps/mac/src/**/*.test.{ts,tsx}"],
+    plugins: { orka },
+    rules: { "orka/webkit-baseline": "error" },
   },
   {
     files: ["tests/ui/**/*.ts", "tests/e2e/**/*.ts"],
