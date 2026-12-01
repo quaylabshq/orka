@@ -37,7 +37,7 @@ func (s *Store) reviewer(q *Queries, user string, request, content Object) bool 
 func (s *Store) requestRows(q *Queries, user, project string) []any {
 	result := []any{}
 	policy := s.projectAccess(q, project, user)
-	for _, row := range q.Rows("select payload,content from orka.review_requests where project_id=$1 and ($2 or payload->>'decisionKind'=$3) order by payload->>'createdAt' desc", project, policy["governed"], memoryConflict) {
+	for _, row := range q.Rows("select r.payload,r.content,nr.preview_hash from orka.review_requests r left join orka.notification_reads nr on nr.project_id=r.project_id and nr.user_id=$4 and nr.request_id=r.id where r.project_id=$1 and ($2 or r.payload->>'decisionKind'=$3) order by r.payload->>'createdAt' desc", project, policy["governed"], memoryConflict, user) {
 		request := object(row["payload"])
 		if passiveMemory(request) {
 			if user == request["author"] && s.requestReadable(q, user, project, request, object(row["content"])) {
@@ -62,7 +62,7 @@ func (s *Store) requestRows(q *Queries, user, project string) []any {
 		if stale {
 			status = "stale"
 		}
-		seen := q.One("select preview_hash from orka.notification_reads where project_id=$1 and user_id=$2 and request_id=$3", project, user, request["id"])["preview_hash"]
+		seen := row["preview_hash"]
 		title := request["title"]
 		if hidden {
 			title = "Resource access changed"
