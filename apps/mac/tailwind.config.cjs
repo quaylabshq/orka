@@ -13,6 +13,18 @@ module.exports = {
     relative: true,
     files: ["./index.html", "./src/**/*.{ts,tsx}"],
   },
+  // Keep previously shipped utilities available to rendered content such as
+  // Mermaid, whose class names are supplied at runtime.
+  safelist: [
+    "absolute",
+    "bg-hover",
+    "grid",
+    "grow",
+    "invisible",
+    "lowercase",
+    "pointer-events-none",
+    "shadow",
+  ],
   theme: {
     colors: {
       transparent: "transparent",
@@ -44,7 +56,6 @@ module.exports = {
       },
       fontFamily: {
         sans: ["Inter Variable", "sans-serif"],
-        // Tailwind preflight uses mono for code, pre, kbd, and samp.
         mono: ["Inter Variable", "sans-serif"],
       },
     },

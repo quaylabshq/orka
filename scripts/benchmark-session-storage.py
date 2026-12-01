@@ -19,7 +19,6 @@ import threading
 import time
 import uuid
 
-
 REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 NATIVE = pathlib.Path("apps/mac/src-tauri")
 BENCH_FILE = NATIVE / "src/session_storage_bench.rs"
@@ -29,7 +28,6 @@ TEST_MODULE = (
     '#[path = "session_storage_bench.rs"]\n'
     'mod session_storage_bench;\n'
 )
-
 
 def command(args, cwd=REPOSITORY, env=None, timeout=900):
     result = subprocess.run(
@@ -47,10 +45,8 @@ def command(args, cwd=REPOSITORY, env=None, timeout=900):
         raise RuntimeError(f"{args[0]} exited with status {result.returncode}")
     return result
 
-
 def git(*args, cwd=REPOSITORY):
     return command(["git", *args], cwd=cwd).stdout.strip()
-
 
 @contextlib.contextmanager
 def baseline_source(commit, owned_path):
@@ -66,7 +62,6 @@ def baseline_source(commit, owned_path):
             yield worktree
         finally:
             git("worktree", "remove", "--force", str(worktree))
-
 
 def build(cargo, source, test):
     if not (source / "node_modules/@portable/protocol/fixtures/env-signature.json").is_file():
@@ -87,7 +82,6 @@ def build(cargo, source, test):
     if len(results) != 1:
         raise RuntimeError("Could not resolve the native benchmark executable")
     return results[0]
-
 
 @contextlib.contextmanager
 def service(automatic_root=None, automatic_result=None):
@@ -215,7 +209,6 @@ def service(automatic_root=None, automatic_result=None):
         assert selected[0] == selected[1], "Selected requests changed across restart"
         assert uploaded[0] == uploaded[1], "Approved snapshot bytes changed across restart"
 
-
 def test(binary, phase, home=None, origin=None):
     environment = dict(os.environ)
     if home is not None:
@@ -234,7 +227,6 @@ def test(binary, phase, home=None, origin=None):
             samples.append(json.loads(line.split("ORKA_BENCH ", 1)[1]))
     return fixture, samples
 
-
 def execute(binary, run, runs, label):
     print(f"{label} fixture {run}/{runs}", file=sys.stderr, flush=True)
     fixture, browse = test(binary, "browse")
@@ -250,17 +242,14 @@ def execute(binary, run, runs, label):
     return {"fixture": fixture, "browse": browse, "share": initial + retry,
             "automaticFixture": automatic_fixture, "automatic": automatic}
 
-
 def allocated(root):
     return sum(path.stat().st_blocks * 512 for path in root.rglob("*") if path.is_file())
-
 
 def cleanup(binary, home, apply):
     switches = ["--apply"] if apply else []
     root = home / "orka"
     before = allocated(root)
     env = dict(os.environ, ORKA_TEST_HOME=str(home))
-    # The utility is a separate process. /usr/bin/time reports macOS peak RSS in bytes.
     start = time.monotonic()
     result = command([
         "/usr/bin/time", "-l", str(binary), "--profile", "default",
@@ -272,7 +261,6 @@ def cleanup(binary, home, apply):
     data = json.loads(result.stdout)
     return {"report": data, "elapsedMs": elapsed, "processPeakRssBytes": int(peak[1]),
             "allocatedBeforeBytes": before, "allocatedAfterBytes": allocated(root)}
-
 
 def run_upgrade(base, candidate, utility):
     with tempfile.TemporaryDirectory(prefix="orka-storage-benchmark-upgrade-") as folder:
@@ -295,15 +283,12 @@ def run_upgrade(base, candidate, utility):
         second = cleanup(utility, home, apply=True)
         assert sum(scope["eligibleCount"] + scope["removedCount"] for scope in second["report"]["scopes"]) == 0, second
         _, upgraded = test(candidate, "upgraded_read", home, origin)
-        # An older data epoch is only compatible with its full pre-upgrade data.
-        # Restore to the same path so the saved native transcript locators hold.
         home.rename(parent / "upgraded-home")
         backup.rename(home)
         _, restored = test(base, "upgraded_read", home, origin)
         return {"dryRun": dry_run, "apply": apply, "secondApply": second,
                 "candidateUpgradeRead": migrated, "candidateReadAfterCleanup": upgraded,
                 "preUpgradeBackupRestoreRead": restored}
-
 
 def summary(runs):
     phases = collections.defaultdict(list)
@@ -320,7 +305,6 @@ def summary(runs):
              "newBlobBytes", "allocatedDeltaBytes", "allocatedBytes"]
         }} for phase, samples in phases.items()
     }
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -340,8 +324,6 @@ def main():
     with baseline_source(base, options.baseline_worktree) as source:
         if source.resolve() == REPOSITORY:
             parser.error("The baseline must use a separate disposable checkout")
-        # Copy the test-only driver into the requested source. Compare all other
-        # tracked baseline files with the pinned commit before building.
         changed = set(git("diff", "--name-only", "HEAD", "--", cwd=source).splitlines())
         untracked = set(git("ls-files", "--others", "--exclude-standard", cwd=source).splitlines())
         if untracked - {str(BENCH_FILE)}:
@@ -395,7 +377,6 @@ def main():
             destination.write(serialized)
     else:
         print(serialized, end="")
-
 
 if __name__ == "__main__":
     main()

@@ -7,9 +7,6 @@ import {
   type SkillFixtureOptions,
 } from "./fixtures/skill-detail.js";
 
-// States page: one screenshot per linked Figma state, in the order of the
-// handoff boards. Assertions keep each capture honest about what is on screen.
-// detail-gallery.spec.ts captures memories, plans, and sessions.
 const shot = (page: Page, name: string) => capture(page, "skills", name);
 const wide = { width: 1440, height: 900 };
 const compact = { width: 900, height: 640 };
@@ -48,7 +45,6 @@ test("reader and file previews", async ({ page }) => {
   ).toBeVisible();
   await shot(page, "05-reader-pdf");
   await files.filter({ hasText: "SKILL.md" }).click();
-  // Reader mode resets with the file; the formatted view returns.
   await expect(
     view.getByRole("article", { name: "Rendered Markdown" }),
   ).toBeVisible();
@@ -341,7 +337,6 @@ test("incoming up to date", async ({ page }) => {
 });
 
 test("approved removal", async ({ page }) => {
-  // Removed skills leave the index; Reviews keeps the review reachable.
   await open(page, wide, { installation: "removal", open: false });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Members", exact: true }).click();
@@ -383,7 +378,6 @@ test("compact reader and review", async ({ page }) => {
   await shot(page, "32-compact-review");
 });
 
-// Implicit states: what appears on hover, focus, right-click, or expansion.
 test("menus, tooltip, and keyboard focus", async ({ page }) => {
   const view = await open(page, wide);
   await rail(page)

@@ -7,7 +7,6 @@ export interface Token {
 
 const inlinePattern = /(`+)([^`]*?)\1|\[([^\]\n]+)\]\(([^)\n]+)\)/g;
 
-/** Code spans and links; other inline Markdown stays plain. */
 function inline(text: string): Token[] {
   const tokens: Token[] = [];
   let last = 0;
@@ -32,10 +31,6 @@ function inline(text: string): Token[] {
   return tokens;
 }
 
-/**
- * A small, line-oriented Markdown tinter: frontmatter keys and values,
- * heading markers and text, list markers, fences, code spans, and links.
- */
 export function tokenizeMarkdown(source: string): Token[][] {
   const lines =
     source === "" ? [""] : source.replace(/\r?\n$/, "").split(/\r\n|\n/);

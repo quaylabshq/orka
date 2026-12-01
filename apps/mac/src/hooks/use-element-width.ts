@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
-/** The border-box width of an element, measured before paint and on resize. */
 export function useElementWidth<T extends HTMLElement>(): [
   RefObject<T | null>,
   number,

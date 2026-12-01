@@ -62,7 +62,6 @@ pub fn menu_bar_resize(window: tauri::WebviewWindow, height: f64) -> db::Result<
                 let Ok(pointer) = target.ns_window() else {
                     return;
                 };
-                // AppKit uses bottom-left coordinates; change frame once to keep the top anchored.
                 let native = unsafe { &*(pointer as *const NSWindow) };
                 let work = native.screen().map(|screen| screen.visibleFrame());
                 native.setFrame_display(resized_frame(native.frame(), height, work), true);
@@ -93,7 +92,6 @@ pub(crate) fn snapshot(db: &rusqlite::Connection, running: bool) -> db::Result<V
     }))
 }
 
-/// Brings the main window forward, on another Space, minimized or hidden.
 pub fn open_main(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Some(panel) = app.get_webview_window(LABEL) {
         panel.hide()?;
@@ -176,7 +174,6 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
             .build()?;
     let appearance = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
     let pointer = panel.ns_window()?;
-    // Setup runs on AppKit's main thread; the retained panel owns this window.
     let native = unsafe { &*(pointer as *const NSWindow) };
     native.setAppearance(appearance.as_deref());
     let dismissed = std::sync::Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
@@ -203,7 +200,6 @@ pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                // Clicking the status item can blur the panel before mouse-up.
                 if dismissed.lock().is_ok_and(|last| {
                     last.is_some_and(|last| last.elapsed() < std::time::Duration::from_millis(200))
                 }) {

@@ -14,7 +14,6 @@ import type { Run } from "./use-resource-actions.js";
 
 const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 
-/** The view for a project that stays visible but no longer syncs. */
 export function InactiveProject({
   project,
   busy,

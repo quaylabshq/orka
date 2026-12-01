@@ -1,4 +1,3 @@
-/* Canonical color, typography, and control tokens. */
 @layer base {
   :root {
     --shell-header-height: 52px;
@@ -20,9 +19,6 @@
     --radius-list: 15px;
     --radius-full: 9999px;
     color-scheme: dark;
-    /* Colors. These 24 tokens mirror the "Colors" collection in the Orka
-       Library Figma file. Hover and pressed are translucent overlays that sit
-       on any surface, so components need no hover grays of their own. */
     --surface-primary: #0a0a0a;
     --surface-secondary: #121212;
     --surface-tertiary: #1c1c1c;
@@ -39,8 +35,6 @@
     --action-solid: #f2eeeb;
     --action-solid-hover: #dddbd9;
     --brand-copper: #c4865a;
-    /* Sync progress paints a copper gradient: the deep and light stops sit on
-       either side of --brand-copper. They are not part of the 24. */
     --brand-copper-deep: #7a4b2c;
     --brand-copper-light: #e6b48c;
     --green-text: #4ade80;
@@ -93,7 +87,6 @@
     --button-sm-gap: 6px;
     --icon-xs-container: 16px;
     --icon-xs-size: 12px;
-    /* Skill source and comparison readers, from Orka Figma 1491:5544 and 1463:4745. */
     --font-mono:
       "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -134,7 +127,6 @@
     --body-2xs-font-weight: 400;
     --body-2xs-letter-spacing: 0em;
 
-    /* Compact interface roles reuse the body metrics, with explicit emphasis. */
     --heading-xs-font-size: var(--body-xl-font-size);
     --heading-xs-line-height: var(--body-xl-line-height);
     --heading-xs-font-weight: var(--font-weight-semibold);
@@ -205,8 +197,6 @@
     inset: 0;
     border: 0;
     border-radius: var(--radius-full);
-    /* Off sits one overlay step above the tertiary surface so the track
-       stays visible on cards as well as on the page. */
     background: var(--surface-tertiary);
     box-shadow: inset 0 0 0 100vmax var(--state-pressed);
     pointer-events: none;
@@ -296,9 +286,6 @@
       filter 120ms ease,
       transform var(--motion-control-duration) var(--motion-control-ease);
   }
-  /* Solid fills carry their own hover color. Secondary and tertiary take the
-     shared state overlays: tertiary has no fill, so the overlay is its
-     background; secondary has one, so the overlay is laid over it. */
   .ui-button--primary {
     color: var(--text-on-solid);
     background: var(--action-solid);
@@ -350,7 +337,6 @@
     outline: 1px solid var(--border-focus);
     outline-offset: 2px;
   }
-  /* Keep text and icons stationary on hover; reserve scale for press feedback. */
   .ui-button:active:not(:disabled):not(:focus-visible) {
     transform: scale(var(--button-scale-pressed));
     transition-duration: var(--motion-control-press-duration);
@@ -393,8 +379,6 @@
     height: var(--icon-size);
     display: block;
   }
-  /* Lucide icons are stroked on a 24px grid. 1.75 keeps a 14px icon at a
-     1px line beside Inter; the local filled glyphs carry no stroke. */
   svg.lucide {
     stroke-width: var(--icon-stroke, 1.75);
   }
@@ -402,7 +386,6 @@
     fill: currentColor;
     stroke: none;
   }
-  /* Button size wins over an inline icon's standalone default. */
   .ui-button .ui-icon {
     --icon-container: var(--control-icon-container);
     --icon-size: var(--control-icon-size);
@@ -446,7 +429,6 @@
     --icon-container: var(--button-sm-icon-container);
     --icon-size: var(--button-sm-icon-size);
   }
-  /* Inline facts and path lines: a 12px glyph beside 12px text. */
   .ui-icon--xs {
     --icon-container: var(--icon-xs-container);
     --icon-size: var(--icon-xs-size);
@@ -630,7 +612,6 @@
     }
   }
 }
-/* Display-size Inter includes the optical axis used by the current Figma titles. */
 @font-face {
   font-family: "Orka Display Inter";
   src: url("@fontsource-variable/inter/files/inter-latin-standard-normal.woff2")

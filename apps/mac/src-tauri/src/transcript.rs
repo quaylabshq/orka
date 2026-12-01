@@ -1,4 +1,3 @@
-//! Local, snapshot-bound ranges for the Transcript tab.
 use crate::commands::{inspection_source, session_snapshot_hash, SessionSnapshotSelection};
 use crate::db::{CacheScope, Result};
 use crate::session_translation::{self, Message};
@@ -88,9 +87,6 @@ impl Reader {
         let current_hash = session_snapshot_hash(&candidate);
         let mut catalog_hash = self.catalog_hash.lock().map_err(|_| SNAPSHOT_INVALIDATED)?;
         if current_hash != *catalog_hash {
-            // A private session can advance before discovery runs. Accept the
-            // catalog catching up to the opened bytes once. A later rollback
-            // is a different snapshot.
             if current_hash != self.snapshot_hash {
                 return Err(SNAPSHOT_INVALIDATED.into());
             }
@@ -223,7 +219,6 @@ fn live_data(
     let snapshot = crate::session_forks::reading_resource(db, candidate)?;
     let mut data = Ok(TranscriptData::default());
     if snapshot.is_live() {
-        // Keep the pinned ZIP action even when this snapshot exceeds the text budget.
         data = match format(&snapshot) {
             Ok(tape) => Ok(TranscriptData {
                 tape: Some(tape),
@@ -295,8 +290,6 @@ pub async fn read_transcript(
             reader.validate()?;
             page
         };
-        // Invalid snapshots and cancelled readers must release their file
-        // immediately. An invalid page offset can be retried by reopening.
         let result = run();
         if result.is_err() {
             close_reader(&reader_id)?;
@@ -319,9 +312,6 @@ struct Candidate {
     tier: usize,
 }
 
-// The tape is anonymous and unlinked. Only byte ranges and duplicate keys
-// remain in memory between records. Unselected higher-tier entries are
-// never returned by a page.
 struct TapeBuilder {
     output: BufWriter<File>,
     bytes: u64,
@@ -381,8 +371,6 @@ impl TapeBuilder {
         if session_translation::starts_turn(record) {
             self.flush_turn();
         }
-        // A prefix read still scans and authenticates every segment. Once this
-        // segment has a whole page, skip formatting and retaining later turns.
         if self
             .prefix
             .is_some_and(|limit| self.segment_bytes >= (limit - 3) as u64)
@@ -396,9 +384,6 @@ impl TapeBuilder {
             if let Some(key) = key {
                 self.occurrences.entry(key).or_default().0[tier] += 1;
             }
-            // Base records and entries with no deduplication key cannot
-            // be suppressed by a later record. Keep the stable prefix
-            // immediately as long as no earlier candidate is undecided.
             if (tier == 0 || key.is_none()) && self.turn.is_empty() {
                 self.segment_bytes += range.end - range.start;
                 push_range(&mut self.segment, range);
@@ -427,7 +412,6 @@ impl TapeBuilder {
 
     fn finish(self) -> Result<Tape> {
         let mut total = 0;
-        // Stored Codex history is verified leaf first. Present oldest first.
         let ranges = self
             .segments
             .into_iter()
@@ -447,8 +431,6 @@ impl TapeBuilder {
             file,
             total,
             ranges,
-            // A harvested prefix includes up to a full UTF-8 scalar beyond
-            // the page limit. If it still fits in a page, it was the whole text.
             partial: self.prefix.is_some() && total > PAGE_LIMIT as u64,
         })
     }
@@ -469,7 +451,6 @@ struct Tape {
     file: File,
     total: u64,
     partial: bool,
-    // Logical output start and absolute backing-file range for each record.
     ranges: Vec<(u64, Range<u64>)>,
 }
 
@@ -530,8 +511,6 @@ impl Tape {
 }
 
 fn visit_pi(reader: &Reader, builder: &mut TapeBuilder) -> Result<()> {
-    // The last persisted Pi entry is the branch head. Only retain the
-    // metadata used to validate/select that branch and message byte ranges.
     let mut entries = Vec::new();
     let mut ranges = HashMap::new();
     crate::history::visit_stored_transcript(
@@ -567,9 +546,6 @@ fn visit_pi(reader: &Reader, builder: &mut TapeBuilder) -> Result<()> {
     builder.record(None)
 }
 
-// A private source whose exact redacted manifest was already established by
-// discovery. Hold the original bytes only in memory, and release them when
-// the full redacted tape supersedes them or the reader closes.
 struct CapturedSession {
     bytes: Vec<u8>,
     cursor: usize,
@@ -608,8 +584,6 @@ impl TranscriptData {
         if current_stamp().as_ref() != Some(&stamp) || crate::db::digest(&bytes) != raw_hash {
             return None;
         }
-        // The formatter recognizes a Pi-style branch header by its record
-        // type. Preserve that adapter even if the catalog provider is Claude.
         if resource["source"] == "claude" {
             let (_, first) = crate::native::complete_record_iter(&bytes).next()?;
             if first.ok()?["type"] == "session" {
@@ -636,8 +610,6 @@ impl TranscriptData {
 }
 
 impl CapturedSession {
-    /// Commit enough deduplicated output to answer this range and distinguish
-    /// EOF. Only an End request needs the complete transcript.
     fn extend(
         &mut self,
         tape: &mut Tape,
@@ -708,14 +680,10 @@ fn prepare_live(snapshot: &crate::history::SessionRead) -> Result<Tape> {
 }
 
 pub(crate) fn can_cache_prefix(resource: &Value, records: &[Value]) -> bool {
-    // A prefix tape can stage up to one prefix per candidate before a turn is
-    // deduplicated. Preserve its exceptional size-limit path on very dense inputs.
     if records.len() as u64 > TAPE_LIMIT / (PAGE_LIMIT as u64 + 4) {
         return false;
     }
     match resource["source"].as_str() {
-        // resource_records_with validated all referenced Codex segments, lineage,
-        // and ordinals. Each segment starts a new translation turn.
         Some("codex") => true,
         Some("claude") => {
             resource["files"]
@@ -764,8 +732,6 @@ fn prepare(reader: &Reader, first: bool) -> Result<Tape> {
             });
         }
     }
-    // A UTF-8 scalar can require four bytes. Keep enough lookahead to tell a
-    // full first page from EOF, without exposing any partial byte sequence.
     let prefix = (first && reader.resource["source"] != "pi").then_some(PAGE_LIMIT + 4);
     let mut builder = TapeBuilder::new(prefix)?;
     if reader.resource["source"] == "pi" {

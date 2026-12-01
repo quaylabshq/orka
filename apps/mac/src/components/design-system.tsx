@@ -30,7 +30,6 @@ export default function DesignSystem({ onClose }: { onClose: () => void }) {
       closeLabel="Close design system"
       className="design-system-gallery"
       onEscapeKeyDown={(event) => {
-        // Radix handles Escape in the capture phase, before the input does.
         if (
           event.target instanceof HTMLInputElement &&
           event.target.type === "search" &&

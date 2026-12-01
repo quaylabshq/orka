@@ -8,7 +8,6 @@ import type {
   WorkspaceResource as Resource,
 } from "../types.js";
 
-/** Runs a native action with the shared busy and error handling, then refreshes. */
 export type ActionFeedback = {
   errorTitle?: string;
   successTitle?: string;
@@ -44,7 +43,6 @@ export const sessionTool = (
     : undefined;
 export type ResourceActionHandlers = ReturnType<typeof useResourceActions>;
 
-/** The native commands behind the reading view's buttons and menu. */
 export function useResourceActions({
   act,
   resource,
@@ -231,15 +229,31 @@ export function useResourceActions({
         action: SessionActionName,
         conflictId: string | null = null,
         selected: SessionVersion | null = null,
+        recovery = false,
       ) =>
         act(
           async () => {
-            await invoke("session_action", {
-              id,
-              action,
-              conflictId,
-              selected,
-            });
+            if (recovery && conflictId) {
+              await invoke("resolve_session_recovery", {
+                projectId: resource.projectId,
+                id,
+                conflictId,
+                expectedRevision: resource.revision,
+                choice:
+                  action === "copy"
+                    ? "copy"
+                    : selected === "current"
+                      ? "keep"
+                      : "restore",
+                singleCandidate: false,
+              });
+            } else
+              await invoke("session_action", {
+                id,
+                action,
+                conflictId,
+                selected,
+              });
             onNotice(
               action === "copy"
                 ? "Session copy queued"
@@ -272,6 +286,7 @@ export function useResourceActions({
       launchError,
       manualResume,
       resource.revision,
+      resource.projectId,
       sessionSelection,
       startFeature,
     ],

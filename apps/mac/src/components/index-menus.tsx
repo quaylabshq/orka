@@ -17,7 +17,6 @@ export interface FilterOption {
   value: string;
   label: string;
   icon?: IconGlyph;
-  /** Options in one group sit together; a separator divides two groups. */
   group?: string;
 }
 
@@ -32,7 +31,6 @@ export interface FilterCategory {
 const activeCount = (categories: FilterCategory[]) =>
   categories.reduce((count, category) => count + category.selected.length, 0);
 
-/** One Filter button: categories, each opening its options beside it. */
 export function FilterMenu({
   categories,
   onToggle,
@@ -99,7 +97,6 @@ export function FilterMenu({
                         onCheckedChange={() =>
                           onToggle(category.id, option.value)
                         }
-                        // The menu stays open so several options can be ticked.
                         onSelect={(event) => event.preventDefault()}
                       >
                         {option.icon && (
@@ -138,7 +135,6 @@ export function FilterMenu({
   );
 }
 
-/** One chip per filtered category, each with its own remove button. */
 export function ActiveFilters({
   categories,
   onRemove,
@@ -151,7 +147,6 @@ export function ActiveFilters({
   const group = useRef<HTMLDivElement>(null);
   const active = categories.filter((category) => category.selected.length);
   if (!active.length) return null;
-  /** The removed chip's button is gone; hand focus to the Filter button. */
   const refocus = () =>
     group.current?.parentElement
       ?.querySelector<HTMLElement>(".index-menu-trigger")
@@ -211,11 +206,9 @@ export interface SortOption<T extends string> {
   value: T;
   label: string;
   icon: IconGlyph;
-  /** Labels for ascending and descending, such as "A to Z" and "Z to A". */
   directions: [string, string];
 }
 
-/** Sort beside Filter: the current order on the button, direction in the menu. */
 export function SortButton<T extends string>({
   value,
   direction,

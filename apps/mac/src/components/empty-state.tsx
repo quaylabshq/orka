@@ -25,7 +25,6 @@ export function EmptyState({
   heading?: "h2" | "h3";
   announce?: boolean;
   actions?: ReactNode;
-  /** More about the state below the actions, such as a reported cause. */
   details?: ReactNode;
 }) {
   return (

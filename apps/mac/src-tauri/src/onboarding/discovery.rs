@@ -1,4 +1,3 @@
-//! Bounded discovery reads tool history, never project content.
 use crate::{
     db::{self, Result},
     native,
@@ -43,6 +42,7 @@ impl Candidate {
     }
 }
 const DAY: u64 = 86_400_000;
+const SCAN_TIMEOUT: Duration = Duration::from_secs(5);
 /// Day numbers for history file times, used for the active-day signal.
 fn active_days<I: IntoIterator<Item = u64>>(times: I) -> BTreeSet<u64> {
     times
@@ -76,20 +76,18 @@ impl Kind {
         }
     }
 }
-/// Conversation folders hold one chat each, so they are not offers of a project.
 fn chat(path: &Path, home: &Path) -> bool {
     ["Documents/Codex", ".t3/scratch"].iter().any(|root| {
         let root = home.join(root);
         path != root && path.starts_with(root)
     })
 }
-/// Relevance blends recency, sessions, active days, and a working tree.
+/// Relevance blends recency, sessions, active days, and a working tree. It
+/// orders projects last active at the same time.
 fn relevance(candidate: &Candidate, kind: Kind, now: u64) -> f64 {
     let age = now.saturating_sub(candidate.last) as f64 / DAY as f64;
     let recency = (-age / 14.0).exp();
-    // 50 sessions and 30 active days saturate their terms.
     let sessions = (1.0 + candidate.sessions as f64).ln() / 51.0_f64.ln();
-    // Today and the 89 days before it.
     let active = candidate
         .days
         .iter()
@@ -123,10 +121,12 @@ fn ranked(found: BTreeMap<PathBuf, Candidate>, home: &Path, now: u64) -> Vec<Ran
             }
         })
         .collect();
+    // Newest first, so the list matches what someone last worked on.
     rows.sort_by(|a, b| {
-        b.relevance
-            .total_cmp(&a.relevance)
-            .then(b.candidate.last.cmp(&a.candidate.last))
+        b.candidate
+            .last
+            .cmp(&a.candidate.last)
+            .then(b.relevance.total_cmp(&a.relevance))
             .then(a.path.cmp(&b.path))
     });
     rows
@@ -151,7 +151,7 @@ impl Budget {
         }
     }
     fn next(&mut self) -> bool {
-        if self.files >= 2000 || self.start.elapsed() >= Duration::from_secs(5) {
+        if self.files >= 2000 || self.start.elapsed() >= SCAN_TIMEOUT {
             self.truncated = true;
             return false;
         }
@@ -160,7 +160,7 @@ impl Budget {
     }
     fn tick(&mut self) -> bool {
         self.walked += 1;
-        if self.walked > 20_000 || self.start.elapsed() >= Duration::from_secs(5) {
+        if self.walked > 20_000 || self.start.elapsed() >= SCAN_TIMEOUT {
             self.truncated = true;
             return false;
         }
@@ -185,7 +185,7 @@ impl Budget {
             Ok(entries) => {
                 for entry in entries {
                     // After the deadline we can no longer tell what's in the directory.
-                    if self.start.elapsed() >= Duration::from_secs(5) {
+                    if self.start.elapsed() >= SCAN_TIMEOUT {
                         self.truncated = true;
                         break;
                     }
@@ -219,9 +219,7 @@ impl Budget {
         listed
     }
 }
-/// A missing optional history directory is normal unless its path crosses an unavailable mount.
 fn history_dir_absent(path: &Path) -> bool {
-    // Inspect each missing ancestor as a link before accepting that the directory is absent.
     for ancestor in path
         .ancestors()
         .take_while(|path| !path.as_os_str().is_empty())
@@ -298,7 +296,6 @@ fn git_metadata(path: &Path) -> Option<String> {
     (text.len() as u64 <= LIMIT).then_some(text)
 }
 
-/// Resolves a Git directory and the common directory shared by its worktrees.
 fn git_dirs(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let git = path.join(".git");
     if git.is_dir() {
@@ -325,7 +322,6 @@ fn linked_common_dir(path: &Path) -> Option<PathBuf> {
     (directory != common).then_some(common)
 }
 
-/// Walk only to the closest Git boundary, never inspect $HOME itself.
 pub(crate) fn enclosing_checkout(path: &Path, home: &Path) -> Option<PathBuf> {
     for parent in path
         .ancestors()
@@ -347,8 +343,6 @@ fn checkout_pointer(directory: &Path) -> Option<PathBuf> {
     (path.file_name()? == ".git").then_some(path)
 }
 
-/// Both sides of the registration must agree. A copied or stale .git file is
-/// not enough to inherit a connected folder's hooks or memory.
 pub(crate) fn registered_worktree(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let (directory, common) = git_dirs(path)?;
     if directory == common || directory.parent()? != common.join("worktrees") {
@@ -479,8 +473,6 @@ impl MainCheckouts {
     }
 
     fn main_for(&self, common: &Path) -> Option<&PathBuf> {
-        // A Git directory named .git can live outside its checkout. Its parent
-        // is not enough to identify the primary without a known project path.
         let mut matches = self.0.get(common)?.iter();
         match (matches.next(), matches.next()) {
             (Some(only), None) => Some(only),
@@ -488,7 +480,6 @@ impl MainCheckouts {
         }
     }
 }
-/// Worktrees connect to their main checkout, so they are one project, not two.
 fn fold_worktrees(
     found: &mut BTreeMap<PathBuf, Candidate>,
     home: &Path,
@@ -516,7 +507,6 @@ fn fold_worktrees(
 fn project_root(path: &Path, home: &Path) -> Option<PathBuf> {
     let path = match fs::canonicalize(path) {
         Ok(path) => path,
-        // Keep known history entries visible so the native picker can grant access.
         Err(e)
             if e.kind() == std::io::ErrorKind::PermissionDenied
                 && path.is_absolute()
@@ -656,7 +646,6 @@ fn claude(
         }
         let mut files = budget.entries(&folder.path(), false, |file| {
             let path = file.path();
-            // Sync imports use their own native IDs and carry historical timestamps.
             if !path.extension().is_some_and(|e| e == "jsonl")
                 || path
                     .file_stem()
@@ -693,7 +682,11 @@ fn claude(
                 if !budget.next() {
                     break;
                 }
-                let last = data["lastSessionDate"].as_u64().unwrap_or(0);
+                // The renderer consumes epoch milliseconds within JavaScript Date’s range.
+                let last = data["lastSessionDate"]
+                    .as_u64()
+                    .filter(|last| *last <= 8_640_000_000_000_000)
+                    .unwrap_or(0);
                 records.push(Record {
                     cwd: PathBuf::from(path),
                     tool: Some("claude"),
@@ -809,7 +802,6 @@ fn history(
                 continue;
             }
             let payload = &record["payload"];
-            // Subagent and review rollouts continue another thread, not a new session.
             let derived = payload["parent_thread_id"]
                 .as_str()
                 .is_some_and(|parent| Some(parent) != payload["id"].as_str())
@@ -829,7 +821,6 @@ fn history(
     }
     Ok(records)
 }
-/// One history entry before it is attributed to a project.
 struct Record {
     cwd: PathBuf,
     tool: Option<&'static str>,
@@ -838,7 +829,6 @@ struct Record {
     days: BTreeSet<u64>,
     remote: Option<String>,
 }
-/// Attributes history to projects, including history from folders that were deleted.
 fn resolve(
     records: Vec<Record>,
     home: &Path,
@@ -870,7 +860,6 @@ fn resolve(
     if missing.is_empty() {
         return;
     }
-    // Gather checkout evidence before matching any deleted record's remote.
     let known_paths = || {
         found.keys().chain(connected.keys()).chain(
             missing
@@ -895,7 +884,6 @@ fn resolve(
         }
     }
 }
-/// Remote identities of discovered projects, read once per scan.
 #[derive(Default)]
 struct Remotes {
     keys: BTreeMap<PathBuf, Option<String>>,
@@ -914,7 +902,6 @@ impl Remotes {
         key
     }
 }
-/// Extracts the checkout root from a known worktree layout even if the CWD is gone.
 fn worktree_below(path: &Path, root: &Path, depth: usize) -> Option<PathBuf> {
     let mut components = path.strip_prefix(root).ok()?.components();
     let mut worktree = root.to_path_buf();
@@ -928,7 +915,6 @@ fn worktree_below(path: &Path, root: &Path, depth: usize) -> Option<PathBuf> {
 }
 
 fn claude_checkout(path: &Path, home: &Path) -> Option<(PathBuf, PathBuf)> {
-    // Claude Code keeps its worktrees inside the repository they belong to.
     path.ancestors().find_map(|checkout| {
         let worktrees = checkout.parent()?;
         let config = worktrees.parent()?;
@@ -943,7 +929,6 @@ fn claude_checkout(path: &Path, home: &Path) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
-/// Returns the repository to credit and an old checkout path when its identity is known.
 fn credited_root(
     record: &Record,
     home: &Path,
@@ -981,7 +966,6 @@ fn credited_root(
             .flatten()
             .filter_map(|entry| linked_common_dir(&entry.path()))
         {
-            // An unverified sibling may belong to a different checkout.
             siblings.insert(mains.main_for(&common)?);
         }
     }
@@ -989,8 +973,6 @@ fn credited_root(
     let mut named = roots
         .iter()
         .filter(|root| root.file_name() == basename && root.join(".git").exists());
-    // A T3 workspace name can be reused. Without a remote, these clues may
-    // credit activity only when they agree and never migrate a saved selection.
     match siblings.len() {
         1 => {
             let main = siblings.into_iter().next()?;
@@ -1079,7 +1061,6 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
         .unwrap_or(0);
     let projects: Vec<Value> = ranked(found, &home, now)
         .into_iter()
-        // Chats stay available as folder picks, but never fill the history scan.
         .filter(|row| {
             path.is_some()
                 || !row
@@ -1107,6 +1088,12 @@ pub fn discover(path: Option<&str>) -> Result<Value> {
                 "alreadyConnected":connected_folders.contains_key(&path),
                 "pendingChanges":connected_folders.get(&path).copied().unwrap_or(0)
             });
+            if c.sessions > 0 {
+                project["sessionsPartial"] = json!(budget.incomplete());
+            }
+            if let Some(repository) = repository_name(&path, budget.start + SCAN_TIMEOUT) {
+                project["repository"] = json!(repository);
+            }
             if !c.worktree_paths.is_empty() {
                 project["worktreePaths"] = json!(c.worktree_paths);
             }
@@ -1156,21 +1143,26 @@ pub fn normalize_remote(raw: &str) -> Option<String> {
     }
     Some(format!("{host}/{path}"))
 }
+/// `owner/repo` from the checkout's origin remote, or its first other remote.
+fn repository_name(root: &Path, deadline: Instant) -> Option<String> {
+    let (origin, other) = remote_urls(root, Some(deadline)).ok()?;
+    let remote = normalize_remote(origin.first().or(other.first())?)?;
+    let (_, path) = remote.split_once('/')?;
+    Some(path.to_owned())
+}
 pub(crate) fn key_for_remote(url: &str) -> Option<String> {
     normalize_remote(url).map(|value| db::digest(format!("orka-remote-v1:{value}").as_bytes()))
 }
 
 pub fn remote_key(path: &str) -> Result<Option<String>> {
     let root = fs::canonicalize(path).map_err(|_| "Project folder is unavailable")?;
-    let (origin, other) = remote_urls(&root)?;
+    let (origin, other) = remote_urls(&root, None)?;
     Ok(origin
         .last()
         .or(other.first())
         .and_then(|url| key_for_remote(url)))
 }
 
-/// Origin first, then other remotes in config order. Never use remote names as
-/// evidence of identity: a GitHub link or shared pin can match any of them.
 pub(crate) fn remote_keys(path: &Path) -> Result<Vec<String>> {
     let home = dirs::home_dir().map(|home| resolved(&home));
     source_remote_keys(path, home.as_deref())
@@ -1185,7 +1177,7 @@ fn source_remote_keys(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
     else {
         return Ok(Vec::new());
     };
-    let (origin, other) = remote_urls(root)?;
+    let (origin, other) = remote_urls(root, None)?;
     Ok(origin
         .into_iter()
         .chain(other)
@@ -1193,7 +1185,12 @@ fn source_remote_keys(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
         .collect())
 }
 
-fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
+/// Source identity uses only literal URLs in this checkout's config. A display
+/// name can also consult Git for checkout-local includes and their conditions.
+fn remote_urls(
+    root: &Path,
+    display_deadline: Option<Instant>,
+) -> Result<(Vec<String>, Vec<String>)> {
     if !root.join(".git").exists() {
         return Ok(Default::default());
     }
@@ -1218,7 +1215,16 @@ fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
             Err(error) => return Err(error.to_string()),
         };
         let line = line.trim();
-        if line.starts_with('[') {
+        if let Some(header) = line.strip_prefix('[') {
+            let section = header
+                .split([']', ' ', '\t', '.'])
+                .next()
+                .unwrap_or_default();
+            if let Some(deadline) = display_deadline.filter(|_| {
+                section.eq_ignore_ascii_case("include") || section.eq_ignore_ascii_case("includeIf")
+            }) {
+                return Ok(included_remote_urls(root, deadline).unwrap_or_default());
+            }
             current = line.to_string();
         } else if current.starts_with("[remote ") {
             if let Some((key, value)) = line.split_once('=') {
@@ -1235,10 +1241,52 @@ fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
     }
     Ok((origin, other))
 }
+/// Ask Git to expand includes in config order. Ordinary checkouts take the
+/// in-process path above. This optional label shares the history scan deadline.
+fn included_remote_urls(root: &Path, deadline: Instant) -> Option<(Vec<String>, Vec<String>)> {
+    // The system Git shim may need to locate the developer tools on first use.
+    let timeout = deadline.checked_duration_since(Instant::now())?;
+    let mut command = std::process::Command::new("/usr/bin/git");
+    command
+        .current_dir(root)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("HOME", db::home().ok()?)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .arg("--git-dir")
+        .arg(root.join(".git"))
+        .args([
+            "config",
+            "--local",
+            "--includes",
+            "--null",
+            "--get-regexp",
+            r"^remote\..*\.url$",
+        ]);
+    if let Some(developer_dir) = std::env::var_os("DEVELOPER_DIR") {
+        command.env("DEVELOPER_DIR", developer_dir);
+    }
+    let output = crate::session_launcher::output(&mut command, timeout).ok()?;
+    if !output.status.success() || output.stdout.len() > 65_536 {
+        return None;
+    }
+    let data = std::str::from_utf8(&output.stdout).ok()?;
+    let mut origin = Vec::new();
+    let mut other = Vec::new();
+    for entry in data.split_terminator('\0') {
+        let (key, url) = entry.split_once('\n')?;
+        if key == "remote.origin.url" {
+            origin.push(url.to_owned());
+        } else {
+            other.push(url.to_owned());
+        }
+    }
+    Some((origin, other))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Creates a T3 linked worktree whose Git directory lives in `main`.
     fn linked_worktree(home: &Path, main: &Path, name: &str) -> PathBuf {
         let git = main.join(".git/worktrees").join(name);
         fs::create_dir_all(&git).unwrap();
@@ -1563,7 +1611,7 @@ mod tests {
         candidate
     }
     #[test]
-    fn relevance_ranks_active_repositories_above_quiet_folders_and_chats() {
+    fn projects_are_listed_newest_first_with_relevance_breaking_ties() {
         let temp = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(temp.path()).unwrap();
         let repository = home.join("Development/orka");
@@ -1607,12 +1655,72 @@ mod tests {
         let order: Vec<_> = rows.iter().map(|row| row.path.clone()).collect();
         assert_eq!(
             order,
-            vec![repository, quiet, notes, conversation],
-            "recent sessions on a checkout outrank a quiet checkout, a plain folder, and a chat"
+            vec![repository, notes, conversation, quiet],
+            "a quiet checkout follows anything used more recently; same-day rows keep relevance order"
         );
-        assert_eq!(rows.last().unwrap().kind, Kind::Chat);
-        assert!(rows.last().unwrap().relevance < 11.0);
+        assert_eq!(rows[2].kind, Kind::Chat);
+        assert!(rows[2].relevance < 11.0);
         assert!(rows[0].relevance > 70.0);
+    }
+    #[test]
+    fn repository_name_uses_the_first_fetch_url_of_origin_or_the_first_other_remote() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let name = || repository_name(root, Instant::now() + SCAN_TIMEOUT);
+        fs::create_dir_all(root.join(".git")).unwrap();
+        assert_eq!(name(), None);
+        fs::write(
+            root.join(".git/config"),
+            "[remote \"upstream\"]\nurl = git@github.com:Other/Fork.git\n[remote \"origin\"]\nurl = https://github.com/QuayLabsHQ/Orka.git\nurl = https://github.com/Mirror/Copy.git\n",
+        )
+        .unwrap();
+        assert_eq!(name().as_deref(), Some("quaylabshq/orka"));
+        fs::write(
+            root.join(".git/config"),
+            "[remote \"upstream\"]\nurl = git@gitlab.com:team/app.git\n",
+        )
+        .unwrap();
+        assert_eq!(name().as_deref(), Some("team/app"));
+    }
+    #[test]
+    fn repository_name_reads_local_includes_in_place_without_changing_source_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        assert!(std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .arg(root)
+            .status()
+            .unwrap()
+            .success());
+        fs::write(
+            root.join(".git/fixture-remotes"),
+            "[remote \"origin\"]\nurl = https://github.com/team/source.git\n",
+        )
+        .unwrap();
+        let config = root.join(".git/config");
+        let initial = fs::read_to_string(&config).unwrap();
+        fs::write(&config, format!("{initial}\n[include]\npath = fixture-remotes\n[remote \"origin\"]\nurl = https://github.com/team/mirror.git\n")).unwrap();
+        assert_eq!(
+            repository_name(root, Instant::now() + SCAN_TIMEOUT).as_deref(),
+            Some("team/source")
+        );
+        assert_eq!(
+            remote_key(root.to_str().unwrap()).unwrap(),
+            key_for_remote("https://github.com/team/mirror.git")
+        );
+        assert_eq!(repository_name(root, Instant::now()), None);
+        fs::write(
+            &config,
+            format!(
+                "{initial}\n[includeIf \"gitdir:{}/.git\"]\npath = fixture-remotes\n",
+                root.canonicalize().unwrap().display()
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            repository_name(root, Instant::now() + SCAN_TIMEOUT).as_deref(),
+            Some("team/source")
+        );
     }
     #[test]
     fn active_days_count_the_last_ninety_days() {
@@ -1718,8 +1826,6 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let last = temp.path().join("rollout-last.jsonl");
         fs::write(&last, "{}\n").unwrap();
-        // The remaining folder sorts after the final rollout. Its contents
-        // aren't inspected, so the caller must treat the scan as truncated.
         fs::create_dir(temp.path().join("2025")).unwrap();
         let mut files = vec![PathBuf::new(); 999];
         let mut budget = Budget::new();
@@ -1884,7 +1990,6 @@ mod tests {
         let codex = home.join(".codex");
         let deleted = codex.join("worktrees/old/orka");
         let mut found = BTreeMap::new();
-        // The remote record may be processed before the Claude record.
         let records = vec![
             Record {
                 tool: Some("codex"),
@@ -2210,6 +2315,8 @@ mod tests {
             )
             .unwrap();
         }
+        // A broken config timestamp must not supersede the valid transcript time.
+        fs::write(home.join(".claude.json"), json!({"projects":{project.to_str().unwrap():{"lastSessionDate":1_780_000_000_000_000_000_u64}}}).to_string()).unwrap();
         let records = claude(
             &home,
             &claude_home,

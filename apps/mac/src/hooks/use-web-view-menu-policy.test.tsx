@@ -15,7 +15,6 @@ function Policy({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/** fireEvent returns false when a listener cancelled the WebView menu. */
 const keepsNativeMenu = (element: Element) => fireEvent.contextMenu(element);
 
 test("keeps the native menu for text fields, links and selected text", () => {

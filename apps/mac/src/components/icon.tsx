@@ -2,7 +2,6 @@ import React from "react";
 import type { IconGlyph } from "./icons.js";
 
 export type ControlSize = "lg" | "md" | "sm";
-/** Control sizes plus the 12px inline glyph used by facts and path lines. */
 export type IconSize = ControlSize | "xs";
 export type IconVariant = "primary" | "secondary" | "tertiary" | "inherit";
 
@@ -23,12 +22,10 @@ export interface IconProps {
   icon: IconGlyph;
   size?: IconSize;
   variant?: IconVariant;
-  /** Omit for decorative icons; labeled controls supply their own name. */
   label?: string;
   className?: string;
 }
 
-/** A Lucide or local glyph centered in a container matching the label line height. */
 export function Icon({
   icon: Glyph,
   size = "md",

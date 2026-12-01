@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { defaultProjectRules } from "@portable/protocol";
 
-// Shared scene for the Reviews captures. Design tooling; synthetic data only.
 const root = process.env.REVIEWS_SHOTS;
 export const wide = { width: 1160, height: 800 };
 export const compact = { width: 900, height: 640 };
@@ -26,16 +25,16 @@ export type Scene = {
     | "long"
     | "binary"
     | "longpath";
+  memoryDecision?: { currentText: string; proposedText: string };
+  refreshedMemoryDetail?: Record<string, unknown>;
+  keepMemoryDeleted?: boolean;
   canPublish?: boolean;
   longNames?: boolean;
-  /** Extra shared resources, so requests can resolve a kind and repository. */
   resources?: Record<string, unknown>[];
-  /** Skill proposal returned by request detail, absent from the shared snapshot. */
   proposedResource?: Record<string, unknown>;
 };
 
 export async function shot(page: Page, name: string, caption: string) {
-  // Captures are for design review; a normal run asserts and moves on.
   if (!root) return;
   mkdirSync(root, { recursive: true });
   await page.addStyleTag({
@@ -177,7 +176,6 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
         policy: suggest,
         access: suggest,
         members,
-        // Ana can only view sessions, so her request reads as a step up.
         memberRules: [
           {
             userId: "ana",
@@ -322,6 +320,23 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
                   };
                   const kind = scene.detail ?? "skill";
                   if (kind === "access") return { request };
+                  if (
+                    "decisionKind" in request &&
+                    request.decisionKind === "memory_conflict"
+                  ) {
+                    return {
+                      request: { ...request, ...scene.refreshedMemoryDetail },
+                      content: {
+                        resource: {
+                          ...resource,
+                          kind: "memory",
+                          title: request.title,
+                        },
+                        memoryDecision: scene.memoryDecision,
+                        keepResource: { deleted: scene.keepMemoryDeleted },
+                      },
+                    };
+                  }
                   if ((kind as string) === "longpath")
                     return {
                       request,
@@ -508,6 +523,7 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
                   (w.readCalls ??= []).push(args.input?.id);
                   return { ok: true };
                 case "decide": {
+                  (w.reviewDecisionsSent ??= []).push(args.input);
                   if (w.decideFail) throw new Error("Network unavailable");
                   if (w.decisionError) {
                     if (w.removeRequestOnDecision)
@@ -599,7 +615,6 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
   await page.goto("/");
 }
 
-/** A shared item a request can point at. */
 export const shared = (
   id: string,
   kind: "memory" | "plan" | "skill" | "session",

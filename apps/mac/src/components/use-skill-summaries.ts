@@ -7,9 +7,6 @@ export type SkillSummary = { name: string; description: string };
 export type SkillSummaries = Record<string, SkillSummary | null>;
 export const skillSummaryKey = (skill: Resource) =>
   `${skill.projectId}:${skill.resourceId}:${skill.revision}:${skill.files.find((file) => file.path === "SKILL.md")?.hash ?? ""}`;
-// Home and Skills can read the same revision. Share completed and pending reads,
-// but include the account/service/profile scope in every key. The 500-entry
-// bound below applies across scopes, not separately to each mounted reader.
 const cache = new Map<string, SkillSummary | null>();
 const pending = new Map<string, Promise<SkillSummary | null>>();
 const cacheKey = (scope: string, key: string) => JSON.stringify([scope, key]);
@@ -30,7 +27,6 @@ function loadSummary(id: string, key: string): Promise<SkillSummary | null> {
     })
     .catch(() => null)
     .then((summary) => {
-      // Unreadable revisions keep their fallback title until the file changes.
       cache.set(key, summary);
       if (cache.size > 500) cache.delete(cache.keys().next().value!);
       return summary;
@@ -40,7 +36,6 @@ function loadSummary(id: string, key: string): Promise<SkillSummary | null> {
   return request;
 }
 
-/** Resolve the entire collection before search and sorting, with bounded reads. */
 export function useSkillSummaries(
   resources: Resource[],
   scope: string,

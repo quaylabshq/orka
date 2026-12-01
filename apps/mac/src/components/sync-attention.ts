@@ -61,7 +61,6 @@ const skillConflictMessages = new Set([
 export const isSkillConflictMessage = (message: string) =>
   skillConflictMessages.has(message);
 
-/** Local history the service could not attribute to a project. */
 export const accountIssues = (state: Snapshot) =>
   state.errors.filter((error) =>
     error.source.startsWith("history:unattributed:"),
@@ -78,7 +77,6 @@ type AttentionRecords = Pick<
   | "drafts"
 >;
 
-/** Native scanners prefix targets with the project and, on multi-source projects, the source ID. */
 export function scanTarget(projectId: string, source: string) {
   const prefix = `${projectId}:`;
   if (!source.startsWith(prefix)) return;
@@ -88,7 +86,6 @@ export function scanTarget(projectId: string, source: string) {
   if (scan) return { sourceId: scan[1], target: scan[2] };
 }
 
-/** Split the native snapshot once so the header does not reindex the full catalog for every project. */
 export function workspaceAttention(
   state: AttentionRecords & Pick<Snapshot, "projects">,
 ) {
@@ -131,10 +128,15 @@ export function workspaceAttention(
     const id = owners?.get(error.source) ?? error.source.split(":", 1)[0];
     byProject.get(id)?.errors.push(error);
   }
-  return state.projects.map((project) => ({
-    project,
-    ...projectAttention(byProject.get(project.id)!, project.id),
-  }));
+  return state.projects.map((project) => {
+    const records = byProject.get(project.id)!;
+    return {
+      project,
+      resources: records.resources,
+      outbox: records.outbox,
+      ...projectAttention(records, project.id),
+    };
+  });
 }
 
 function indexBindingPaths(
@@ -158,7 +160,6 @@ function indexBindingPaths(
   return paths;
 }
 
-/** One attention item per resource, regardless of how many local records describe it. */
 export function projectAttention(
   state: AttentionRecords,
   projectId: string,

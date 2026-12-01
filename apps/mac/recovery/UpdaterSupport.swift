@@ -49,7 +49,6 @@ extension Installation {
         case .orderedDescending:
             return true
         case .orderedSame:
-            // An unreleased build can change the updater protocol without changing its bundle version.
             return files.contentsEqual(atPath: updaterExecutable.path,
                                        andPath: embeddedUpdater.appendingPathComponent(updaterExecutablePath).path)
         }

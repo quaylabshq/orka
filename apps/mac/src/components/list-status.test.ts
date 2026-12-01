@@ -62,7 +62,6 @@ const readFailure = {
 const stale =
   "409: Resource changed; refresh and review the exact version again";
 
-/** The parts of an item's data that each make one status hold. */
 interface Part {
   resource?: Partial<ProjectResource>;
   conflicted?: boolean;
@@ -206,8 +205,6 @@ describe("listStatus edge cases", () => {
     expect(keyOf("session", osError, { files: [readFailureFile] })).toBe(
       "could-not-read",
     );
-    // A bare OS error names its file only through the source, so another
-    // file's error, or a rescan of the item, is not this item's read failure.
     expect(keyOf("session", osError, { files: ["/work/other.jsonl"] })).toBe(
       null,
     );
@@ -294,8 +291,6 @@ describe("listStatus from the project snapshot", () => {
           source: "p:repo:scan:instructions/AGENTS.md",
           error: "No such file or directory (os error 2)",
         },
-        // A plan kept in a session transcript has no file of its own, and a
-        // rescan of a bound item reports on the item, not on reading a file.
         {
           source: "p:repo:scan:plan:codex/thread/plan.md",
           error: readFailure.error,

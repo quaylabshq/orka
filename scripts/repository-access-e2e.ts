@@ -258,9 +258,6 @@ try {
     "A cached green tick must never bypass the live clone authorization",
   );
   assert.equal((await command<{ state: string }[]>("jobs"))[0].state, "failed");
-  // A running sync holds the workspace lock. Linking a repository must wait
-  // for it: the server link already happened, and failing here made the
-  // user's retry hit a stale-revision conflict.
   const sync = spawn(
     "/usr/bin/python3",
     [

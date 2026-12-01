@@ -54,13 +54,11 @@ export type ReviewMode = "outgoing" | "incoming";
 
 interface Loaded {
   changes: (FileChange & { copyPath?: string })[];
-  /** Incoming reviews: the approved revision and its preview token. */
   revision: number;
   token?: string;
   dirty: boolean;
   localCopies?: { paths: string[]; allPresent: boolean; differ: boolean };
   draft?: LocalDraft;
-  /** What the preview was built from; a different snapshot makes it stale. */
   signature: string;
 }
 
@@ -103,12 +101,6 @@ export interface SkillReviewOverlayProps {
   onCloseAutoFocus?: (event: Event) => void;
 }
 
-/**
- * The right-side review drawer. Outgoing reviews compare the approved shared
- * version with the draft on this Mac, publishing or requesting approval by access; incoming
- * reviews preview an approved update or removal and install it with the
- * reviewed token.
- */
 export function SkillReviewOverlay({
   mode,
   project,
@@ -157,8 +149,6 @@ export function SkillReviewOverlay({
   );
   const load = useCallback(async () => {
     const current = ++generation.current;
-    // Capture the snapshot at this explicit review, not when the callback was
-    // created. Binding changes mark an open preview stale without auto-reloading.
     const {
       state: currentState,
       resource: currentResource,
@@ -266,13 +256,11 @@ export function SkillReviewOverlay({
     } catch {
       if (current === generation.current) setPhase({ status: "error" });
     }
-    // The signature is read when a preview starts; later changes mark it stale.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call, mode, removal, resource.resourceId, resource.revision]);
   useEffect(() => {
     void load();
   }, [load]);
-  // A preview built from an older snapshot cannot be applied safely.
   useEffect(() => {
     if (phase.status === "ready" && phase.signature !== signature)
       setStale(true);
@@ -380,7 +368,6 @@ export function SkillReviewOverlay({
       (message) => setFailure(message),
     );
 
-  // The bottom fade only appears while more of the diff continues below.
   const bodyRef = useRef<HTMLDivElement>(null);
   const [hasMore, setHasMore] = useState(false);
   const measure = useCallback(() => {

@@ -291,8 +291,6 @@ fn transcript_ranges_use_the_authorized_conflict_manifest_for_reading_and_downlo
         &json!({"id":id,"resourceId":resource["resourceId"],"candidate":candidate}),
     )
     .unwrap();
-    // Opening a conflict changes which source authorizes the default side,
-    // even when the visible catalog manifest still has exactly the same hash.
     let previous_reader = previous["readerId"].as_str().unwrap();
     let error =
         tauri::async_runtime::block_on(read_transcript(previous_reader.into(), Some(0), 128, None))
@@ -324,8 +322,6 @@ fn private_transcript_range_and_download_use_the_same_native_snapshot_without_bl
     let resource = local_resources::resource(&fixture.db, id).unwrap();
     assert_eq!(resource["nativeSession"], true);
     let path = PathBuf::from(resource["paths"][0].as_str().unwrap());
-    // The native source can grow since the last catalog scan. Opening and
-    // download must use the fresh redacted manifest in both cases.
     let original = fs::read(&path).unwrap();
     let mut bytes = original.clone();
     bytes.extend(native::encode(&[json!({"type":"event_msg","payload":{"type":"user_message","message":"A private turn after the catalog scan 🧪"}})]));
@@ -371,8 +367,6 @@ fn private_transcript_range_and_download_use_the_same_native_snapshot_without_bl
     );
     assert_eq!(page(reader, Some(0), 16 * 1024, false)["text"], expected);
 
-    // Rolling back to the first catalog manifest must invalidate the reader
-    // once discovery has observed the live version that the user opened.
     fs::write(&path, original).unwrap();
     local_resources::catalog(&fixture.db, &fixture.project, "session").unwrap();
     let result = tauri::async_runtime::block_on(read_transcript(reader.into(), None, 32, None));
@@ -432,8 +426,6 @@ fn unchanged_private_codex_reads_a_redacted_prefix_and_pins_the_remaining_native
         .unwrap();
     assert_eq!(transcript, expected);
 
-    // Even a same-length edit before the first page must leave the existing
-    // reader immutable and force a fresh capture on the next open.
     let changed = native::encode(&edited);
     assert_eq!(changed.len() as u64, fs::metadata(&path).unwrap().len());
     fs::write(&path, changed).unwrap();
@@ -446,8 +438,6 @@ fn unchanged_private_codex_reads_a_redacted_prefix_and_pins_the_remaining_native
     assert!(head["text"].as_str().unwrap().contains("[REDACTED]"));
     assert!(!head["text"].as_str().unwrap().contains(&secret));
     let mut next = head["nextOffset"].as_u64().unwrap();
-    // Scrolling beyond the first 32 KiB should serve another exact page
-    // while the unread tail is still unformatted.
     for _ in 0..2 {
         let forward = page(reader, Some(next), 16 * 1024, false);
         let offset = next as usize;
@@ -481,7 +471,6 @@ fn missing_or_mismatched_raw_hash_uses_the_full_private_snapshot() {
     let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
     let resource = crate::local_resources::resource(&f.db, id).unwrap();
     for raw_hash in [Some("different bytes with the same stamps"), None] {
-        // Simulate a coarse-timestamp filesystem or a cache from an earlier build.
         let changed = f.db.execute(
             "UPDATE meta SET value=json_set(value,'$.raw_hash',?1) WHERE key LIKE 'scanCache:%:session:%' AND json_extract(value,'$.files[0].hash')=?2",
             rusqlite::params![raw_hash,resource["files"][0]["hash"].as_str().unwrap()],
@@ -649,8 +638,6 @@ fn transcript_ranges_reuse_a_verified_head_for_initial_forward_lookahead() {
     assert_eq!(head["eof"], false);
     let blob = db::blob_path(resource["files"][0]["hash"].as_str().unwrap()).unwrap();
     fs::remove_file(blob).unwrap();
-    // The second 16 KiB was already verified by the bounded head harvest.
-    // A full re-prepare would try to reopen the now-missing source file.
     let cached = page(reader, head["nextOffset"].as_u64(), 16 * 1024, false);
     assert_eq!(cached["nextOffset"], 32 * 1024);
     assert_eq!(cached["eof"], false);

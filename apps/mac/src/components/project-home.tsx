@@ -92,7 +92,6 @@ export function ProjectHome({
         .slice(0, 6),
     [items],
   );
-  // Reuse the reading views' bounded, cached metadata lookups for these six rows.
   const sessionTitles = useSessionTitles(recent, true, titleCache);
   const skillSummaries = useSkillSummaries(recent, scope);
   const pendingTitles = new Set(

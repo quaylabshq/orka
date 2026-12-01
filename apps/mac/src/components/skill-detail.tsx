@@ -42,7 +42,6 @@ const contentSkeleton = (
 
 export interface SkillDetailProps {
   resource: Resource;
-  /** The display title with SKILL.md frontmatter already applied. */
   title: string;
   skill: (SkillMarkdown & { key: string }) | null;
   project: Project;
@@ -56,11 +55,9 @@ export interface SkillDetailProps {
   onRefresh: () => Promise<void>;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
-  /** Opens Requests for local skills whose sharing needs review. */
   onGovernance?: () => void;
 }
 
-/** The skill reader: the shared detail shell with review and install actions. */
 export function SkillDetail({
   resource,
   title,
@@ -90,7 +87,6 @@ export function SkillDetail({
   const outgoingRef = useRef<HTMLButtonElement>(null);
   const editorRef = useRef<HTMLButtonElement>(null);
 
-  // SKILL.md is the expected entry point even if its manifest entry is missing.
   const paths = resource.files.map((file) => file.path);
   if (!paths.includes("SKILL.md")) paths.unshift("SKILL.md");
   paths.sort((a, b) => (a === "SKILL.md" ? -1 : b === "SKILL.md" ? 1 : 0));
@@ -110,7 +106,6 @@ export function SkillDetail({
       : String(resource.revision);
   const description = skill?.description ?? "";
 
-  // Compact readers clamp long descriptions and offer Show more.
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const descriptionRef = useRef<HTMLParagraphElement>(null);
@@ -346,8 +341,6 @@ export function SkillDetail({
             onRefresh={onRefresh}
             onNotice={onNotice}
             onCloseAutoFocus={(event) => {
-              // Return focus to the opener explicitly: WebKit does not focus a
-              // clicked button, so the captured active element can be the body.
               const trigger =
                 overlay === "incoming"
                   ? incomingRef.current

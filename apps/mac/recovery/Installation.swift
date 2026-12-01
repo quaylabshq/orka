@@ -94,8 +94,6 @@ struct Installation {
         }
         if let offer = await rolloutOffer {
             if eligible(offer) { return (policy, offer) }
-            // A preview requiring a newer macOS or data epoch can coexist with
-            // a public approval that has not reached the legacy feed yet.
             if offer.audience == .early, let publicOffer = try? await rollout?.offer(key: feed.key, token: nil),
                eligible(publicOffer) { return (policy, publicOffer) }
         }
@@ -146,8 +144,6 @@ struct Installation {
         recordOutcome("desktop_update_installed", version: release.version, scope: scope)
     }
 
-    // The desktop consumes one same-account receipt after the replacement launches.
-    // The helper never opens a session, calls an analytics service or records errors.
     private func recordOutcome(_ event: String, version: String, scope: String?) {
         guard let scope, scope.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { return }
         let record: [String: Any] = ["event": event, "version": version, "scope": scope, "at": Int(Date().timeIntervalSince1970)]
@@ -218,17 +214,13 @@ struct Installation {
            feed?.cached()?.allows(current.version) == true, (try? verify(app)) != nil {
             backup = try stagePrevious()
         }
-        // Audience and withdrawal can change while Orka is stopping or saving the backup.
         try await refreshPolicy()
-        // Stage on the installation volume. The original or replacement is always at the normal path.
         let policyLock = try FileLock(state.appendingPathComponent("policy.lock"), operation: LOCK_SH)
         try withExtendedLifetime(policyLock) {
             try validateCached()
             guard renamex_np(next.path, app.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw UpdateError("macOS couldn’t replace Orka. Check that you can write to its Applications folder.")
             }
-            // A failed install leaves the existing backup intact. If publishing
-            // the new backup fails, the replacement and the old backup are still valid.
             if let backup, feed?.cached()?.allows(current.version) == true {
                 try? publishPrevious(backup)
             }
@@ -294,7 +286,6 @@ func run(_ executable: String, _ arguments: [String]) throws {
     guard child.terminationStatus == 0 else { throw UpdateError("macOS couldn’t prepare the Orka update.") }
 }
 
-// Match Rust’s canonicalize for macOS aliases such as /tmp and /var.
 func canonicalPath(_ url: URL) -> String {
     guard let path = realpath(url.path, nil) else { return url.standardizedFileURL.path }
     defer { free(path) }

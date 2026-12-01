@@ -211,3 +211,65 @@ for (const unavailable of ["deleted", "missing"] as const)
     );
     expect(upload.error).toMatch(/^409:/);
   });
+
+for (const action of ["keep", "retry"] as const) {
+  test(`oversized memory review can ${action} the exact queued snapshot`, async ({
+    page,
+  }) => {
+    await syncAttentionFixture(page, { memoryUploadReview: "held" });
+    await page.goto("/");
+    const status = page.locator(".workspace-header .sync-status");
+    await expect(status).toHaveAccessibleName("Needs you, 1 item");
+    await status.click();
+    const needsYou = page
+      .getByRole("dialog", { name: "Sync status and notifications" })
+      .getByRole("tabpanel", { name: "Needs you 1", exact: true });
+    const row = needsYou
+      .getByRole("listitem")
+      .filter({ hasText: "Release notes" });
+    await row
+      .getByRole("button", { name: "Review Release notes", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Review queued upload" });
+    await expect(dialog).toContainText("rollback steps");
+    await expect(dialog.getByText(/Shared version/)).toHaveCount(0);
+    const keep = dialog.getByRole("button", { name: "Keep as private draft" });
+    const retry = dialog.getByRole("button", { name: "Retry after upgrade" });
+    await expect(keep).toBeInViewport();
+    await expect(retry).toBeInViewport();
+    if (action === "keep") {
+      await page.evaluate(() => {
+        window.attentionFixture.uploadReviewFailure =
+          "Update the Orka service to support owner review, or keep the snapshot as a private draft.";
+      });
+      await retry.click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Update the Orka service",
+      );
+      await expect(keep).toBeEnabled();
+      await keep.click();
+    } else {
+      await retry.dblclick();
+    }
+    await expect(dialog).toHaveCount(0);
+    const actions = await page.evaluate(() =>
+      window.attentionFixture.calls.filter(
+        (call) =>
+          call.args?.action === "retry-upload" ||
+          call.args?.action === "keep-upload-local",
+      ),
+    );
+    expect(actions.map((call) => call.args?.action)).toEqual(
+      action === "keep"
+        ? ["retry-upload", "keep-upload-local"]
+        : ["retry-upload"],
+    );
+    for (const call of actions)
+      expect(call.args?.input).toMatchObject({
+        projectId: "one",
+        resourceId: "memory",
+        uploadId: "memory-upload",
+        previewToken: "review-1",
+      });
+  });
+}

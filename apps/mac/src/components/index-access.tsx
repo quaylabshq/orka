@@ -4,7 +4,6 @@ import * as Popover from "@radix-ui/react-popover";
 import type { IconGlyph } from "./icons.js";
 import { Modal } from "./modal.js";
 
-/** One warning leads to the folder and permission actions for this project. */
 export function IndexAccessDialog({
   label,
   busy = false,
@@ -52,7 +51,6 @@ export function IndexAccessDialog({
   );
 }
 
-/** An amber pill beside the toolbar that explains a limit on the whole page. */
 export function AccessPill({
   label,
   title,
@@ -83,7 +81,6 @@ export function AccessPill({
           align="end"
           sideOffset={8}
           collisionPadding={12}
-          // Its action can open a dialog of its own; the panel stays under it.
           onFocusOutside={(event) => {
             if (
               event.target instanceof Element &&

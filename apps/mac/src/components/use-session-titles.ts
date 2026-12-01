@@ -60,6 +60,8 @@ export function useSessionTitles(
                   resource.files.length
                     ? resource.files.map((file) => file.hash)
                     : resource.revision,
+                  // A Codex rename retitles an unpublished session without changing files.
+                  resource.title,
                 ]),
               }))
           : [],
@@ -116,11 +118,9 @@ export function useSessionTitles(
         const preview = await loadTitle(item, cache);
         if (canceled) return;
         previews.set(item.id, preview);
-        // Many quick IPC replies should not each trigger a table render.
         timer ??= window.setTimeout(() => publish(true), publishInterval);
       }
     }
-    // Complete histories stay native-side; this view starts at most two reads.
     void Promise.all([worker(), worker()]).then(() => {
       if (!canceled) publish(false);
     });

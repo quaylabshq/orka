@@ -27,8 +27,6 @@ fn known(value: &str) -> Option<&'static str> {
     }
 }
 
-/// Use only hardware model names/identifiers, never an editable ComputerName.
-/// Opaque Apple Silicon MacNN,N identifiers need system_profiler's model name.
 fn family(model: &str) -> Option<&'static str> {
     let model = match model.trim().split_once('(') {
         Some((name, detail)) if detail.ends_with(')') => name.trim(),
@@ -67,9 +65,6 @@ fn profiler_family(bytes: &[u8]) -> Option<&'static str> {
         .find_map(family)
 }
 
-/// Nonblocking reads keep the deadline effective even if a descendant holds
-/// stdout open. A private process group lets timeout cleanup stop the probe and
-/// its children without touching the app's other work.
 #[cfg(unix)]
 fn output(mut command: Command, deadline: Instant) -> Option<Vec<u8>> {
     use std::os::{fd::AsRawFd, unix::process::CommandExt};
@@ -83,7 +78,6 @@ fn output(mut command: Command, deadline: Instant) -> Option<Vec<u8>> {
         .spawn()
         .ok()?;
     let stop = |child: &mut std::process::Child| {
-        // The child was spawned as leader of its own process group above.
         let group = child.id() as libc::pid_t;
         if group > 1 {
             unsafe {
@@ -98,7 +92,6 @@ fn output(mut command: Command, deadline: Instant) -> Option<Vec<u8>> {
         return None;
     };
     let fd = stdout.as_raw_fd();
-    // The owned pipe is valid for this scope. Preserve its existing flags.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
     if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
         stop(&mut child);
@@ -168,7 +161,6 @@ fn detect() -> Option<&'static str> {
     None
 }
 
-/// Isolated test homes stand in for separate Macs, so they never read this one.
 fn local_probes() -> bool {
     !(cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some())
 }
@@ -203,9 +195,6 @@ fn derive_id(hardware: &Uuid, account: &Uuid, profile: &str) -> String {
     .to_string()
 }
 
-/// One identity per Mac, account and profile, so a reset or reinstall returns
-/// to its existing registration. Named development profiles stay separate
-/// devices. The hardware UUID itself never leaves this Mac.
 pub fn stable_id(account: &Uuid) -> Option<String> {
     if !local_probes() {
         return None;
@@ -223,7 +212,6 @@ fn display_name(reported: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Older services include the registration name in other members' presence data.
 fn registration_with_name(
     device: &str,
     capabilities: &Value,
@@ -289,7 +277,6 @@ fn remember_local(db: &Connection, detected: &str) -> Result<&'static str> {
         .unwrap_or("generic"))
 }
 
-/// Never erase positively identified local hardware after a process restart.
 pub fn local_family(db: &Connection) -> Result<&'static str> {
     remember_local(db, hardware_family())
 }
@@ -320,8 +307,6 @@ fn merge(reported: &Value, previous: &Value, device: &str, local: &str) -> Value
     result
 }
 
-/// Retain only actual registered rows. This Mac can use local hardware with an
-/// older service; remote rows use only their own reported/previous metadata.
 pub fn devices(db: &Connection, reported: &Value) -> Result<Value> {
     Ok(merge(
         reported,

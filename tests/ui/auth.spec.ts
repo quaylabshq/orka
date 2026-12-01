@@ -191,8 +191,6 @@ async function openEmailSignIn(page: Page) {
 
 async function checkEntryAccessibility(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
-  // Pratham chose Figma's exact #626262 OR label on October 23, 2026.
-  // Keep this single contrast exception visible; all other checks stay strict.
   const unexpected = violations.flatMap((violation) =>
     violation.nodes
       .filter(
@@ -544,7 +542,6 @@ test("a runtime invite survives password sign-in", async ({ page }) => {
   await fixture(page, false, { passwordOnly: true });
   await openEmailSignIn(page);
   const invite = `orka://join/${"ab".repeat(24)}?server=https%3A%2F%2Fcloud.example.test`;
-  // Unlike a launch URL, this consumed runtime event cannot replay on remount.
   await page.evaluate((link) => window.deliverAuthLink(link), invite);
   await expect(page.getByText(/Your invite is ready/)).toBeVisible();
   await page.getByLabel("Email", { exact: true }).fill("person@example.test");

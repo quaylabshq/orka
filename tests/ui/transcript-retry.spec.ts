@@ -272,7 +272,6 @@ for (const [width, oneLine] of [
     replay.release();
     await expect(region).toContainText("Can you summarize");
     const drift = await page.evaluate(async () => {
-      // ResizeObserver is deferred to an animation frame by the virtualizer.
       for (let i = 0; i < 5; i++)
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => resolve()),

@@ -235,8 +235,6 @@ pub fn apply(root: &Path, relative: &str, expected: &str, entries: &[Entry]) -> 
     let document = dotenv::parse(original.as_ref().map(|s| s.to_string()).unwrap_or_default())?;
     let merged = dotenv::merge(&document, entries)?;
     let parent = path.parent().ok_or("Invalid ENV destination")?;
-    // Stage inside Git's administrative directory so a concurrent `git add .`
-    // cannot capture plaintext under a temporary, unignored filename.
     let git_dir = git(root, &["rev-parse", "--absolute-git-dir"])?;
     if !git_dir.status.success() {
         return Err("Cannot locate a safe ENV staging directory".into());

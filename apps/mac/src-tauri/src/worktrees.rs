@@ -310,7 +310,6 @@ pub(crate) struct SessionScope<'a> {
 
 pub(crate) fn session_sources(db: &rusqlite::Connection, source: &Value) -> Result<Vec<Value>> {
     let mut sources = active_sources(db)?;
-    // Discovery can scan a source view before the enclosing project is saved.
     sources.retain(|candidate| {
         candidate["id"] != source["id"]
             || candidate["path"] != source["path"]

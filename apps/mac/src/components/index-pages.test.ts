@@ -511,7 +511,6 @@ describe("the memory, session, and plan pages", () => {
     expect(run("memory", memories, { query: "instructions/" })).toEqual([
       "AGENTS.md",
     ]);
-    // A shared memory has no agent to match.
     expect(run("memory", memories, { query: "shared" })).toEqual([]);
     expect(
       applyPageFilters(
@@ -585,7 +584,6 @@ describe("the memory, session, and plan pages", () => {
       "claude-memory",
       "codex-memory",
     ]);
-    // Memories credit whoever updated them; items only on this Mac credit you.
     expect(run("memory", memories, { picks: { people: ["mira"] } })).toEqual([
       "AGENTS.md",
     ]);
@@ -596,7 +594,6 @@ describe("the memory, session, and plan pages", () => {
       "token audit",
       "fork",
     ]);
-    // A page ignores a category it does not offer.
     expect(run("plan", sessions, { picks: { forks: ["fork"] } })).toHaveLength(
       3,
     );
@@ -670,7 +667,6 @@ describe("the memory, session, and plan pages", () => {
     expect(
       run("plan", plans, { sort: "status", direction: "desc" }, statuses),
     ).toEqual(["d", "b", "a", "e", "c"]);
-    // Skills keep ranking by tone, so equally red rows fall back to name.
     expect(
       titles(
         applyPageFilters(

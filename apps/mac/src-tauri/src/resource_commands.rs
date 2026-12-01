@@ -479,8 +479,6 @@ async fn artifact_link(action: &str, input: &Value) -> Result<Value> {
     }
     let owner = input["accountId"].as_str().ok_or("Sign in required")?;
     let origin = input["serviceOrigin"].as_str().ok_or("Choose a service")?;
-    // Release the local database before waiting on the service. The scoped API
-    // client binds the credential to the account and service validated above.
     drop(db);
     let result = if action == "public-link-status" {
         let path = format!(
@@ -557,6 +555,7 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
     match action {
         "preview-upload" => crate::upload_review::preview(&db, input).await,
         "retry-upload" => crate::upload_review::retry(&db, input).await,
+        "keep-upload-local" => crate::upload_review::finish_memory_review(&db, input, true),
         "paths" | "reveal" => {
             let paths = paths(&db, &project, input)?;
             if action == "reveal" {
@@ -668,7 +667,7 @@ pub(crate) async fn run_command(
 ) -> Result<Value> {
     let label = match action.as_str() {
         "preview-share" => Some("Preparing snapshot review"),
-        "preview-upload" => Some("Refreshing shared plan for review"),
+        "preview-upload" => Some("Preparing upload review"),
         "retry-upload" => Some("Queuing reviewed upload"),
         "preview-delete" => Some("Preparing deletion review"),
         "share" => Some("Preparing to share snapshot"),

@@ -15,7 +15,6 @@ for (const kind of ["memory", "plan"] as const)
         if (request.url().includes("/src/components/pierre-diff.tsx"))
           rendererRequests.push(request.url());
       });
-      // Match an older supported WebView without importing the modern renderer.
       await page.addInitScript(() => {
         const supports = CSS.supports.bind(CSS);
         CSS.supports = ((...args: string[]) =>

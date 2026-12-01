@@ -14,7 +14,6 @@ export type SwitchProps = Omit<
 const travel = 16;
 const thumbSize = 20;
 
-/** The native input owns value, labels, focus, forms and disabled semantics. */
 export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
   { className = "", ...props },
   ref,
@@ -66,11 +65,9 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
     }
   }
 
-  // Controlled updates, including Discard, move the existing thumb to its new target.
   useLayoutEffect(() => updateThumb());
   useLayoutEffect(() => {
     const form = input.current?.form;
-    // Form reset's default action runs after its event listeners.
     const reset = () => {
       cancelAnimationFrame(resetFrame.current);
       resetFrame.current = requestAnimationFrame(() => updateThumb(true));
@@ -128,7 +125,6 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
         }}
         onClick={(event) => {
           props.onClick?.(event);
-          // A label click reaches the input without a pointer-down on the track.
           if (event.detail > 0) keyboard.current = false;
         }}
         onKeyDown={(event) => {
@@ -196,7 +192,6 @@ export const Switch = forwardRef<HTMLInputElement, SwitchProps>(function Switch(
               active.position > travel / 2 !== event.currentTarget.checked
             )
               event.currentTarget.click();
-            // The pointer-up's subsequent native click must not toggle again.
             suppressDragClick();
           }
           updateThumb();

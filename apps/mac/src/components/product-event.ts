@@ -1,4 +1,3 @@
-// Names accepted from the desktop renderer by the native catalogue.
 export type ProductEvent =
   | "auth_signin_cancelled"
   | "auth_recovery_completed"

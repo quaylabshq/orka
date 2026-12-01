@@ -1,4 +1,3 @@
-// Development-only preview of the actual app screens. Never connects to Tauri or a service.
 if (import.meta.env.DEV) {
   const step = new URLSearchParams(location.search).get("step") || "setup";
   const style = document.createElement("style");
