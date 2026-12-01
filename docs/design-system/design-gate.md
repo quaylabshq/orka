@@ -18,15 +18,22 @@ State the tier and the reason in the pull request.
 
 These run in CI with every other test.
 
-| Check          | Command                                             | Fails when                                                                                                                                                                                                                                                   |
-| -------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Lint           | `npm run lint`                                      | A file breaks a renderer rule, such as importing a dialog or menu primitive directly                                                                                                                                                                         |
-| Literal values | `npm test` (`tests/design-literals.test.ts`)        | A style file has more literal colors, radii, font sizes, font families, shadows, timings, glass or `!important` than its baseline. Gradients are allowed; a literal color inside one still counts                                                            |
-| Rendered audit | `npm run test:ui` (`tests/ui/design-audit.spec.ts`) | Home, Memories, Skills, Settings or the sync menu, at 1160x800 or 900x640, renders a color, font size, font, radius or shadow that is not a token, a gradient with a color that is not a token, or glass; gains a target under 24px; or scrolls horizontally |
+| Check          | Command                                             | Fails when                                                                                                                                                                                                                                                                                             |
+| -------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Lint           | `npm run lint`                                      | A file breaks a renderer rule, such as importing a dialog or menu primitive directly                                                                                                                                                                                                                   |
+| Literal values | `npm test` (`tests/design-literals.test.ts`)        | A style file has more literal colors, radii, font sizes, font families, shadows, timings, glass or `!important` than its baseline. Gradients are allowed; a literal color inside one still counts                                                                                                      |
+| Rendered audit | `npm run test:ui` (`tests/ui/design-audit.spec.ts`) | Home, Memories, Skills, Settings or the sync menu, at 1160x800 or 900x640, renders a color, font size, font, radius or shadow that is not a token, a gradient with a color that is not a token, or glass; gains a target under 24px; or scrolls horizontally                                           |
+| State gate     | `npm run test:ui` (`tests/ui/state-gate.spec.ts`)   | A listed state stops opening, renders a value outside the design system, or loses a behavior it had: a dialog that no longer fits the window, keeps focus, closes on Escape or returns focus; an empty or error state that says nothing; an error with no way out; navigation that locks while loading |
 
 The rendered audit reads every custom property the page defines and treats their resolved values as the allowed set. It then checks each visible element's computed style against that set.
 
 Both baselines record what already existed. They do not need to be clean, and a change does not have to fix what is already there. A check fails only on what a change adds.
+
+## The state list
+
+Regressions hide in the states nobody opens by hand: a dialog at the smallest window, an empty list, a failed load. `tests/ui/state-gate.spec.ts` holds a list of such states. Each entry says what kind of state it is (dialog, empty, error or loading), how to reach it with the existing fixtures, and for a dialog what opened it. CI opens every one at both window sizes.
+
+It starts with dialogs and confirmations and with empty, loading and error states. When you add or change a dialog or one of those states, add it to the list in the same change. A feature whose states are not listed is not protected.
 
 ## Updating a baseline
 
@@ -34,7 +41,7 @@ Lowering a baseline is always welcome: after removing literals or fixing a small
 
 ```sh
 ORKA_DESIGN_BASELINE=write npx tsx --test tests/design-literals.test.ts
-ORKA_DESIGN_BASELINE=write npx playwright test tests/ui/design-audit.spec.ts --workers=1
+ORKA_DESIGN_BASELINE=write npx playwright test tests/ui/design-audit.spec.ts tests/ui/state-gate.spec.ts --workers=1
 ```
 
 Raising a baseline means the product now has a value outside the design system. That is a Tier C change. Say why in the pull request.
