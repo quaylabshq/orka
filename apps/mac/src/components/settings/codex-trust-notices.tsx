@@ -51,7 +51,6 @@ function message(state: TrustState, name: string) {
   }
 }
 
-/** Helps users trust the folder in Codex and approve Orka hooks in Settings. */
 export function CodexTrustNotices({
   project,
   user,
@@ -115,7 +114,6 @@ export function CodexTrustNotices({
   const folders = (status.data?.folders ?? []).filter(
     (folder) => message(folder.state, "") !== null,
   );
-  // Group folders with disabled hooks into one notice.
   const shown = folders.filter(
     (folder, index) =>
       folder.state !== "hooks-disabled" ||

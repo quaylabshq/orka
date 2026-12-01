@@ -253,7 +253,6 @@ for (const viewport of [
       ...(ENV_ENABLED ? [["ENVs", "env"]] : []),
     ]) {
       await page.getByRole("button", { name: new RegExp(`^${tab}`) }).click();
-      // Collections filter by repository inside their own Filter menu.
       await expect(
         page.getByRole("combobox", { name: /Filter.*repository/ }),
       ).toHaveCount(kind === "env" ? 1 : 0);
@@ -283,7 +282,6 @@ for (const viewport of [
       await page.screenshot({
         path: testInfo.outputPath(`${kind}-${viewport.width}.png`),
       });
-      // The index tables check the label and its title above.
       if (kind === "env") {
         const overflowing = await page
           .locator(".resource-repository")
@@ -304,7 +302,6 @@ for (const viewport of [
         (await new AxeBuilder({ page }).include("main").analyze()).violations,
       ).toEqual([]);
     }
-    // Only ENVs keep the header repository picker.
     if (!ENV_ENABLED) return;
     const geometry = await header.evaluate((el) => {
       const filter = el.querySelector(".workspace-repository-filter")!,
@@ -442,7 +439,6 @@ test("Home can open a resource outside the previous repository selection", async
     "desktop instructions",
   );
   await page.getByRole("button", { name: "Back to Memories" }).click();
-  // The page keeps its own filter; the item opened from Home is outside it.
   await expect(
     page.getByRole("group", { name: "Active filters" }),
   ).toContainText("backend");

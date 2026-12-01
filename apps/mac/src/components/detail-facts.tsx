@@ -7,8 +7,13 @@ import { SourceLabel } from "./source-label.js";
 const isShared = (resource: Resource) =>
   !resource.local && resource.revision > 0;
 
-/** The title card chip for anything that isn't fully shared. */
 export function sharingStatus(resource: Resource) {
+  if (resource.oversizedLocalSession)
+    return (
+      <span className="detail-status detail-status--warning">
+        On this Mac · over 128 MB
+      </span>
+    );
   if (!resource.local && !resource.localChanges) return null;
   return (
     <span
@@ -19,7 +24,6 @@ export function sharingStatus(resource: Resource) {
   );
 }
 
-/** Info card facts shared by memories, plans, and sessions. */
 export function detailFacts(resource: Resource, author: string): DetailFact[] {
   return [
     { label: "Updated by", value: author },
@@ -36,18 +40,25 @@ export function detailFacts(resource: Resource, author: string): DetailFact[] {
       ? [{ label: "Repository", value: resource.repositoryName }]
       : []),
     ...(isShared(resource)
-      ? [{ label: "Version", value: resource.revision }]
+      ? [
+          {
+            label: "Version",
+            value: resource.oversizedLocalSession
+              ? `${resource.revision} (shared)`
+              : resource.revision,
+          },
+        ]
       : []),
   ];
 }
 
-/** The same facts on one line, for the compact reader. */
 export function detailMeta(resource: Resource, author: string) {
   return (
     <>
       Updated by {author} · {metaDate(resource.updatedAt)} ·{" "}
       <SourceLabel source={resource.source} />
-      {isShared(resource) && ` · Version ${resource.revision}`}
+      {isShared(resource) &&
+        ` · ${resource.oversizedLocalSession ? "Shared version" : "Version"} ${resource.revision}`}
     </>
   );
 }

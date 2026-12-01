@@ -1,6 +1,5 @@
 import type { ProjectResource } from "../types.js";
 
-/** A discovered local snapshot replaces only the matching shared base revision. */
 export function resourceCatalog(
   shared: ProjectResource[],
   local: ProjectResource[],

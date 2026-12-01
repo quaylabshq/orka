@@ -1,30 +1,15 @@
 import type { Page } from "@playwright/test";
 
-// Synthetic project for the Memories, Sessions, and Plans indexes: the rows,
-// people, repositories, and statuses of the design's benchmark frames.
 export type ListsScene = {
-  /** Every row is yours, as in a project nobody else has joined. */
   solo?: boolean;
-  /** One connected repository instead of four. */
   oneRepository?: boolean;
-  /** Two repositories, the second removed from the project; its rows stay. */
   removedRepository?: boolean;
-  /** Extra sessions after the sample ones; every seventh is a fork. */
   sessions?: number;
-  /** Nothing shared and nothing on this Mac. */
   empty?: boolean;
-  /** No repository is connected on this Mac. */
   disconnected?: boolean;
-  /** A member whose role only reads, or cannot see, shared items. */
   access?: "read" | "hidden";
-  /**
-   * Local discovery never finishes, or fails until the test sets
-   * `window.listsDiscovery` to "ok".
-   */
   discovery?: "pending" | "failed";
-  /** A newest plan with a very long title and a deep file path. */
   longText?: boolean;
-  /** Two plans from different sessions with the same title and metadata. */
   duplicatePlans?: boolean;
 };
 
@@ -35,7 +20,6 @@ type Row = {
   source?: "claude" | "codex";
   repo: number;
   owner: "user" | "mira" | "dev";
-  /** Minutes ago, or an ISO date for older rows. */
   updated: number | string;
   status?:
     | "conflict"
@@ -45,18 +29,15 @@ type Row = {
     | "waiting"
     | "edits"
     | "unreadable";
-  /** A second condition the row is in at the same time. */
   also?: Row["status"];
   local?: true;
   logicalPath?: string;
-  /** The file Copy local path reports; none when it is not on this Mac. */
   path?: string;
   forkOf?: string;
   revision?: number;
 };
 
 export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
-  // The dev-only annotation toolbar is not part of the product.
   await page.route(/annotation-tools/, (route) =>
     route.fulfill({
       contentType: "text/javascript",
@@ -97,7 +78,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
         ["Detail page layout unification", 0, "user", 2 * day + 60, "waiting"],
         ["Add skills popover build", 0, "user", 3 * day, undefined, true],
         ["Lucide icon migration plan", 1, "user", 4 * day, "refused"],
-        // Waiting to sync and unreadable at once.
         [
           "Copy pass with Orka guidelines",
           1,
@@ -350,7 +330,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
           "user",
           "2026-11-12T10:00:00",
         ],
-        // Forked in Orka and not shared yet: no shared revision, no local flag.
         [
           "Unify detail pages on one layout",
           "codex",
@@ -384,7 +363,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
           `2026-10-${String(28 - (index % 27)).padStart(2, "0")}T10:00:00`,
           undefined,
           undefined,
-          // A fork shares its parent's repository.
           index % 7 === 6
             ? `session-${16 + index - repositories.length}`
             : undefined,
@@ -477,7 +455,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
       scene.empty || scene.access === "hidden"
         ? []
         : all
-            // A fork not shared yet exists only on this Mac, like a local row.
             .filter(
               ({ row }) =>
                 !row.local && !(scene.disconnected && row.revision === 0),
@@ -532,8 +509,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
     );
     const scanOf = ({ kind, row }: { kind: Kind; row: Row }) =>
       `one:${resource(kind, row).sourceId}:scan:`;
-    // An unreadable session or plan is the file this Mac's binding records;
-    // an instruction file is scanned by its path in the repository.
     const unreadable = withStatus("unreadable").map((item) => ({
       ...item,
       file:
@@ -541,7 +516,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
           ? undefined
           : `${home}/.${item.row.source ?? "claude"}/${item.kind}s/${item.row.id}`,
     }));
-    // A rescan of a bound plan that failed for a reason other than reading it.
     const rescanned = all.find(({ row }) => row.id === "plan-4")!;
     Object.assign(window, {
       listsCalls: [],
@@ -565,7 +539,6 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
                   sources,
                 },
               ],
-              // Rows a test has taken out of later snapshots.
               resources: shared.filter(
                 ({ resourceId }) =>
                   !((window as any).listsHidden ?? []).includes(resourceId),

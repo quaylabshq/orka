@@ -13,7 +13,6 @@ export default defineConfig(
       "**/gen/**",
       "artifacts/**",
       ".runtime/**",
-      // The backend has its own dependency graph, TypeScript project and lint command.
       "server/**",
       ".agents/skills/fluid-functionalism/**",
       ".claude/skills/fluid-functionalism/**",
@@ -49,7 +48,6 @@ export default defineConfig(
   },
   {
     files: ["apps/mac/src/**/*.{ts,tsx}"],
-    // Onboarding is a full-screen sequence rather than a dialog.
     ignores: [
       "apps/mac/src/components/modal.tsx",
       "apps/mac/src/components/onboarding/**",
@@ -72,7 +70,6 @@ export default defineConfig(
   {
     files: ["tests/ui/**/*.ts", "tests/e2e/**/*.ts"],
     languageOptions: { globals: globals.browser },
-    // Browser fixtures emulate the native bridge, including deliberately malformed responses.
     rules: { "@typescript-eslint/no-explicit-any": "off" },
   },
 );

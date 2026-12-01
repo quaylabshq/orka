@@ -42,7 +42,6 @@ import {
 import type { ReviewsView } from "./reviews-page.js";
 import "./share-dialog.css";
 
-/** One glyph per shareable kind, shared with Reviews. */
 export const resourceKindIcons: Record<ProjectResource["kind"], IconGlyph> = {
   memory: LayersIcon,
   plan: ScrollTextIcon,
@@ -111,6 +110,7 @@ export function fileSize(bytes: number) {
 
 const shareNotices = {
   published: { title: "Shared with team", kind: "success" },
+  held: { title: "Memory edit saved separately", kind: "info" },
   conflict: { title: "Someone changed it first", kind: "warning" },
   queued: { title: "Queued to share", kind: "queued" },
 } satisfies Record<string, ToastInput>;
@@ -119,7 +119,7 @@ type ShareReceipt = {
   requestId: string;
   reason?: string;
 } & (
-  | { status: keyof typeof shareNotices | "approval_required" }
+  | { status: keyof typeof shareNotices | "approval_required" | "rejected" }
   | {
       status: "review_closed";
       result: {
@@ -128,10 +128,6 @@ type ShareReceipt = {
     }
 );
 
-/**
- * Shares one reviewed snapshot of a local item. The frame never changes size;
- * only the heading, the Status pill and the footer button follow the phase.
- */
 export function ShareDialog({
   resource,
   context,
@@ -198,8 +194,6 @@ export function ShareDialog({
     };
   }, [attempt, accountId, serviceOrigin, projectId, resourceId]);
 
-  // A review is valid for ten minutes. Prepare a fresh one before it lapses
-  // instead of letting Share fail on an expired token.
   useEffect(() => {
     if (phase.step !== "ready" || !preview?.expiresAt) return;
     const wait = preview.expiresAt * 1000 - Date.now() - 5_000;
@@ -273,16 +267,18 @@ export function ShareDialog({
       if (result.status === "published") recordShared();
       if (result.status === "queued") record("share_queued");
       if (result.status === "conflict") record("share_failed");
-      // The share already landed; a failed refresh must not report it failed.
       await context.onRefresh().catch(() => {});
       if (
         result.status === "approval_required" ||
+        result.status === "rejected" ||
         result.status === "review_closed"
       ) {
         const review =
           result.status === "review_closed"
             ? result.result.request.status
-            : "pending";
+            : result.status === "rejected"
+              ? "rejected"
+              : "pending";
         if (open.current) setPhase({ step: "approval", review });
         else {
           const { title, kind } = shareReviewOutcomes[review];
@@ -305,8 +301,8 @@ export function ShareDialog({
         else notify(shareNotices[result.status]);
         return;
       }
-      if (result.status === "published") {
-        notify(shareNotices.published);
+      if (result.status === "published" || result.status === "held") {
+        notify(shareNotices[result.status]);
         onClose();
       } else if (result.status === "conflict")
         setPhase({ step: "conflict", requestId: result.requestId });
@@ -370,8 +366,6 @@ export function ShareDialog({
 
   const act = (action: ShareAction) => {
     if (action === "close") onClose();
-    // A failed share prepares a fresh review rather than resending a token
-    // that may have expired or no longer matches the item.
     else if (action === "retry") setAttempt((value) => value + 1);
     else if (action === "share") void submit();
     else if (action === "requests" && phase.step === "approval") {

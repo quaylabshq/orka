@@ -51,8 +51,6 @@ fn leaving_the_deleted_or_archived_state_queues_a_local_sync() {
         crate::projects::merge_catalog(&f.db, &json!([inactive])).unwrap();
         assert!(crate::projects::active(&f.db, &id).is_err());
         assert_eq!(queue(&f, &id), None);
-        // 0.3.13 left this uncoded refusal behind. A restore clears it with the
-        // other 403 rows even though the one-time sweep already ran.
         set_error(&f, "refused", &id, "403: Project access denied");
         for (key, reason) in [
             ("selected-refused", "403: Publishing requires permission"),
@@ -127,7 +125,6 @@ fn an_owner_restore_receipt_unblocks_held_uploads_after_the_legacy_sweep() {
     );
     assert_eq!(queue(&f, id), Some((2, "restore".to_string())));
 
-    // A retry of the same mutation receipt does not retry a fresh denial.
     set_error(&f, "refused", id, "403: Project access denied");
     crate::projects::apply_restore_receipt(&f.db, id, &receipt).unwrap();
     assert_eq!(
@@ -135,7 +132,6 @@ fn an_owner_restore_receipt_unblocks_held_uploads_after_the_legacy_sweep() {
         Some("403: Project access denied")
     );
 
-    // The old receipt cannot bring back a project deleted again elsewhere.
     let mut deleted_again = deleted;
     deleted_again[0]["lifecycleRevision"] = json!(3);
     crate::projects::merge_catalog(&f.db, &deleted_again).unwrap();
@@ -173,7 +169,6 @@ fn the_legacy_access_denied_retry_runs_once_and_leaves_other_errors_alone() {
         {"id":archived,"name":"archive","archivedAt":"2026-01-01T00:00:00Z","lifecycleRevision":2}
     ]);
     crate::projects::merge_catalog(&f.db, &catalog).unwrap();
-    // The uncoded 0.3.13 row retries now; every other failure keeps its meaning.
     assert_eq!(error(&f, "legacy"), None);
     assert_eq!(
         error(&f, "coded").as_deref(),
@@ -183,14 +178,12 @@ fn the_legacy_access_denied_retry_runs_once_and_leaves_other_errors_alone() {
         error(&f, "offline").as_deref(),
         Some("503: Service unavailable")
     );
-    // A project that still cannot send waits for its own restore.
     assert_eq!(
         error(&f, "inactive").as_deref(),
         Some("403: Project access denied")
     );
     assert_eq!(db::get(&f.db, "legacyDeniedRetry").unwrap(), json!(true));
     assert_eq!(queue(&f, &id), Some((1, "retry".to_string())));
-    // The sweep never runs again, so a later legacy row is left in place.
     f.db.execute("DELETE FROM sync_queue", []).unwrap();
     set_error(&f, "later", &id, "403: Project access denied");
     crate::projects::merge_catalog(&f.db, &catalog).unwrap();

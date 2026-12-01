@@ -408,7 +408,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert!(lock.parent().unwrap().is_dir());
     assert!(host.forks.borrow().is_empty());
 
-    // Continue in Pi, then fork: the copy carries every raw turn.
     let mut continued = bytes.clone();
     continued.extend(native::encode(&[json!({"type":"message","id":"later","parentId":"start","message":{"role":"assistant","content":"Later turn"}})]));
     fs::write(&original, &continued).unwrap();
@@ -423,8 +422,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert_eq!(&copied[1..], &raw[1..]);
     assert_eq!(fs::read(&original).unwrap(), continued);
     let fork_id = fork["resourceId"].as_str().unwrap();
-    // The new Pi file keeps the raw turns; Orka's stored snapshot is redacted
-    // and no raw session bytes reach its blob store.
     assert!(fs::read_to_string(&copy).unwrap().contains(secret));
     let stored = crate::local_resources::resource(&f.db, fork_id).unwrap();
     let snapshot = json!(crate::history::resource_records(&stored).unwrap()).to_string();
@@ -438,8 +435,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
         [copy.canonicalize().unwrap()]
     );
 
-    // A copy that no longer matches the checkout cannot reopen, but forking it
-    // still keeps the turns added in Pi.
     let mut moved = copied.clone();
     moved[0]["cwd"] = json!("/moved/checkout");
     moved.push(json!({"type":"message","id":"copy-turn","parentId":"later","message":{"role":"user","content":"Turn in the copy"}}));
@@ -456,8 +451,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert_eq!(reforked[0]["cwd"], json!(f.root));
     assert_eq!(&reforked[1..], &moved[1..]);
 
-    // A copy with an invalid Pi tree or exceeding the size cap falls back to
-    // the stored snapshot on explicit fork instead of copying invalid data.
     fs::write(
         &copy,
         native::encode(&[
@@ -496,7 +489,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
             .unwrap();
     assert_ne!(recovered_oversized["nativeId"], fork["nativeId"]);
 
-    // A corrupt copy is preserved and an explicit fork recovers from the snapshot.
     fs::write(&copy, "invalid JSON\n").unwrap();
     let recovered =
         session_launcher::launch_with(fork_id, Tool::Pi, Destination::Terminal, true, &host)
@@ -504,9 +496,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     assert_ne!(recovered["nativeId"], fork["nativeId"]);
     assert_eq!(fs::read_to_string(&copy).unwrap(), "invalid JSON\n");
 
-    // Catalog-only discovery never saved a fallback for the original. An
-    // oversized or corrupt original cannot resume or fork. The copies made
-    // explicitly above retain their frozen snapshots independently.
     fs::File::create(&original)
         .unwrap()
         .set_len(crate::history::MAX_FILE + 1)
@@ -529,7 +518,6 @@ fn own_pi_session_resumes_in_place_and_forks_every_raw_turn() {
     );
     assert_eq!(fs::read_to_string(&original).unwrap(), "invalid JSON\n");
 
-    // MacHost's overlap check and the launch script share one Orka-owned lock.
     let held = fs::File::create(crate::pi_sessions::prepare_lock(&copy).unwrap()).unwrap();
     use std::os::fd::AsRawFd;
     assert_eq!(
@@ -603,14 +591,11 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
     crate::governance::reset(&f.db, project, &json!([{"resource":source}])).unwrap();
     assert!(crate::local_resources::resource(&f.db, copy_id).is_ok());
 
-    // Reconnecting the same folder reopens the same copy.
     db::upsert(&f.db, "projects", project, project, &f.project).unwrap();
     let reopened =
         session_launcher::resume_with(copy_id, Tool::Pi, Destination::Terminal, &host).unwrap();
     assert_eq!(reopened["nativeId"], first["nativeId"]);
 
-    // Reading a copy uses its file even after the checkout moved, and falls
-    // back to the stored snapshot only when the file is unreadable.
     let stored = crate::local_resources::resource(&f.db, copy_id).unwrap();
     let mut records = native::complete_records(&fs::read(&copy).unwrap()).unwrap();
     records[0]["cwd"] = json!("/moved/checkout");
@@ -656,12 +641,10 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
     assert!(!changed_zip.exists());
     fs::write(&copy, &live).unwrap();
 
-    // A purge with a grace period keeps the project while a copy remains.
     let mut doomed = f.project.clone();
     doomed["purgeAfter"] = json!(db::now());
     db::upsert(&f.db, "projects", project, project, &doomed).unwrap();
     f.db.purge_local(project).unwrap();
-    // Like local drafts, the copy's records and file are kept for recovery.
     assert!(crate::pi_sessions::is_private_copy(
         &indexer::binding(&f.db, copy_id).unwrap()
     ));
@@ -672,8 +655,6 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
         1
     );
     assert!(copy.is_file());
-    // The recovery export carries the copy's later turns, read straight from
-    // the file rather than from a blob an earlier read stored.
     let mut records = native::complete_records(&fs::read(&copy).unwrap()).unwrap();
     records.push(json!({"type":"message","id":"export-turn","parentId":"copy-turn","message":{"role":"user","content":"Turn only on disk"}}));
     fs::write(&copy, native::encode(&records)).unwrap();
@@ -698,7 +679,6 @@ fn pi_copies_survive_a_folder_disconnect_and_purge_and_read_from_the_snapshot() 
         .collect();
     assert_eq!(exported.len(), 1, "{exported:?}");
     assert!(!db::blob_path(&exported[0]).unwrap().exists());
-    // An oversized copy falls back to its stored snapshot instead of aborting export.
     fs::File::create(&copy)
         .unwrap()
         .set_len(crate::history::MAX_FILE + 1)
@@ -754,7 +734,7 @@ fn pi_terminal_script_opens_the_exact_copy_and_blocks_an_overlapping_launch() {
                     lock: &lock_path,
                 },
                 &f.root,
-                &home,
+                Some(&home),
                 &[&tab, &legacy],
                 Some(&marker),
             ),
@@ -1025,7 +1005,6 @@ fn fork_lineage_survives_sync_without_local_metadata_and_respects_local_native_i
     )
     .unwrap();
     let id = first["resourceId"].as_str().unwrap();
-    // Simulate receiving the shared resource on another Mac with its own import ID.
     f.db.execute(
         "DELETE FROM meta WHERE key=?",
         [format!("sessionFork:{id}")],
@@ -1967,7 +1946,7 @@ fn codex_trust_launcher_starts_without_a_prompt_in_the_connected_folder() {
             Tool::Codex,
             LaunchIntent::Start,
             &root,
-            &home,
+            Some(&home),
             &[],
             None,
         ),
@@ -2015,7 +1994,7 @@ fn terminal_scripts_preserve_arguments_working_directory_and_native_home_literal
                 tool,
                 LaunchIntent::Resume("exact-session-id"),
                 &root,
-                &home,
+                Some(&home),
                 &cleanup,
                 track_startup.then_some(started.as_path()),
             );
@@ -2141,7 +2120,6 @@ fn warp_falls_back_after_rejected_or_silent_dispatch_and_stops_after_start() {
                 let config =
                     fs::read_to_string(home.join(".warp/launch_configurations/orka_fixture.yaml"))
                         .unwrap();
-                // Warp matches the URI stem against the YAML name field.
                 let config: Value = serde_json::from_str(&config).unwrap();
                 assert_eq!(config["name"], "orka_fixture");
                 if legacy_rejected {
@@ -2184,15 +2162,13 @@ fn warp_starts_at_most_once_even_with_preopened_scripts() {
                 Tool::Codex,
                 LaunchIntent::Resume("session-1"),
                 root,
-                root,
+                Some(root),
                 &[&tab, &legacy],
                 Some(&started),
             ),
         )
         .unwrap();
 
-        // Both shells already have the script open when startup or
-        // cancellation is decided. Deleting the source alone cannot stop them.
         let preopened = [
             fs::File::open(&script).unwrap(),
             fs::File::open(&script).unwrap(),
@@ -2283,6 +2259,34 @@ fn manual_fallback_does_not_claim_a_session_opened_or_replace_its_binding() {
     assert_eq!(result["manualCommand"], "exact resume command");
     assert_eq!(indexer::binding(&f.db, id).unwrap(), binding);
     assert_eq!(governance_resource(&f, id), resource);
+}
+
+#[test]
+fn plugin_session_open_rejects_wrong_project_stale_revision_and_revoked_grant() {
+    let f = Fixture::new();
+    db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
+    let resource = session(&f, "claude", false);
+    let grant = crate::plugin_connection::Binding::current().unwrap();
+    let mut input = json!({
+        "projectId":uuid::Uuid::new_v4(),
+        "resourceId":resource["resourceId"],
+        "tool":"codex",
+    });
+    assert_eq!(
+        session_launcher::open_from_plugin(&input, &grant).unwrap_err(),
+        "Session unavailable in the selected project"
+    );
+    input["projectId"] = f.project["id"].clone();
+    input["expectedRevision"] = json!(99);
+    assert!(session_launcher::open_from_plugin(&input, &grant)
+        .unwrap_err()
+        .contains("older snapshot"));
+    crate::plugin_connection::invalidate("Test connector grant revoked").unwrap();
+    assert_eq!(
+        session_launcher::open_from_plugin(&input, &grant).unwrap_err(),
+        crate::plugin_connection::RECONNECT
+    );
+    assert!(!f.root.join(".orka/handoffs").exists());
 }
 
 #[test]
@@ -2555,7 +2559,7 @@ fn cross_provider_cli_receives_one_literal_prompt_without_a_resume_id() {
             tool,
             LaunchIntent::Handoff(prompt),
             temp.path(),
-            temp.path(),
+            Some(temp.path()),
             &[],
             None,
         );
@@ -2725,7 +2729,6 @@ fn pi_recovery_export_redacts_new_and_legacy_snapshots() {
     assert!(!String::from_utf8_lossy(&snapshot).contains(TOKEN));
     assert!(String::from_utf8_lossy(&snapshot).contains("[REDACTED]"));
 
-    // Simulate a private copy created by the earlier build with a raw cache.
     let legacy = crate::pi_sessions::with_session_file(&stored, &raw, &db::blob(&raw).unwrap());
     db::upsert(&f.db, "resources", fork_id, project, &legacy).unwrap();
     fs::remove_file(fork_path).unwrap();
@@ -2756,4 +2759,277 @@ fn pi_recovery_export_redacts_new_and_legacy_snapshots() {
     )
     .unwrap();
     assert_eq!(exported, snapshot);
+}
+
+#[test]
+fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
+    let mut f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    f.project["sharing"] =
+        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    let tree = crate::worktrees::home().unwrap().join("feature");
+    super::worktree_tests::worktree(&f.root, &tree);
+    let codex_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    // Codex compares a resume with the latest turn's folder, not the first.
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":tree,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":tree.join("docs")}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Work in the worktree"}}),
+    ])).unwrap();
+    let claude_id = uuid::Uuid::new_v4().to_string();
+    let transcript = native::claude_home()
+        .unwrap()
+        .join(format!("projects/fixture/{claude_id}.jsonl"));
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, native::encode(&[
+        json!({"type":"user","cwd":f.root.join("app"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Start in app"}}),
+        // Claude records follow the shell after `cd`; it resumes where it started.
+        json!({"type":"assistant","cwd":f.root.join("docs"),"sessionId":claude_id,"version":"2.1.333","message":{"role":"assistant","content":[{"type":"text","text":"Looked in docs"}]}}),
+    ])).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let resource = |source: &str| {
+        catalog["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["source"] == source)
+            .unwrap_or_else(|| panic!("missing {source} session: {catalog}"))["resourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let host = FakeHost::default();
+    let opened = |id: &str, tool: Tool, destination: Destination| {
+        session_launcher::launch_with(id, tool, destination, false, &host).unwrap();
+        host.calls.borrow().last().unwrap()["root"].clone()
+    };
+    let codex = resource("codex");
+    let claude = resource("claude");
+    assert_eq!(
+        opened(&codex, Tool::Codex, Destination::Terminal),
+        json!(tree.join("docs"))
+    );
+    assert_eq!(
+        opened(&claude, Tool::Claude, Destination::Warp),
+        json!(f.root.join("app"))
+    );
+    // Claude Desktop resume runs the CLI from the same folder.
+    assert_eq!(
+        opened(&claude, Tool::Claude, Destination::Desktop),
+        json!(f.root.join("app"))
+    );
+    // A continuation is a new conversation; it reads its context file from the
+    // connected folder, so it starts there.
+    assert_eq!(
+        opened(&codex, Tool::Claude, Destination::Terminal),
+        json!(f.root)
+    );
+    fs::remove_dir_all(tree.join("docs")).unwrap();
+    assert_eq!(
+        opened(&codex, Tool::Codex, Destination::Terminal),
+        json!(tree)
+    );
+    fs::remove_dir_all(f.root.join("app")).unwrap();
+    assert_eq!(
+        opened(&claude, Tool::Claude, Destination::Terminal),
+        json!(f.root)
+    );
+    // A removed worktree keeps its attribution but has no folder to open.
+    super::worktree_tests::git(
+        &f.root,
+        &["worktree", "remove", "--force", tree.to_str().unwrap()],
+    );
+    assert_eq!(
+        opened(&codex, Tool::Codex, Destination::Terminal),
+        json!(f.root)
+    );
+}
+
+#[test]
+fn recorded_folders_must_still_route_to_the_session_source() {
+    let mut f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    f.project["sharing"] =
+        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    let other = crate::worktrees::home().unwrap().join("other");
+    super::worktree_tests::worktree(&f.root, &other);
+    let outside = crate::worktrees::home().unwrap().join("unrelated");
+    fs::create_dir_all(&outside).unwrap();
+    let codex_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":f.root,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":outside}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Leave the repository"}}),
+    ])).unwrap();
+    let claude_id = uuid::Uuid::new_v4().to_string();
+    let transcript = native::claude_home()
+        .unwrap()
+        .join(format!("projects/fixture/{claude_id}.jsonl"));
+    fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    fs::write(&transcript, native::encode(&[
+        json!({"type":"user","cwd":f.root,"sessionId":claude_id,"version":"2.1.333","message":{"role":"user","content":"Move to the other worktree"}}),
+        json!({"type":"relocated","sessionId":claude_id,"relocatedCwd":other}),
+    ])).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let resource = |source: &str| {
+        catalog["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["source"] == source)
+            .unwrap_or_else(|| panic!("missing {source} session: {catalog}"))["resourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let host = FakeHost::default();
+    let opened = |id: &str, tool: Tool| {
+        session_launcher::launch_with(id, tool, Destination::Terminal, false, &host).unwrap();
+        host.calls.borrow().last().unwrap()["root"].clone()
+    };
+    // An existing folder in another repository never becomes the launch folder.
+    let codex = resource("codex");
+    assert_eq!(opened(&codex, Tool::Codex), json!(f.root));
+    // Another registered worktree of the same repository does.
+    assert_eq!(opened(&resource("claude"), Tool::Claude), json!(other));
+    // A folder inside the checkout that another connected source owns does not.
+    let nested = f.root.join("app");
+    let owner = json!({"id":uuid::Uuid::new_v4().to_string(),"name":"app","path":nested});
+    db::upsert(&f.db, "projects", owner["id"].as_str().unwrap(), "", &owner).unwrap();
+    fs::write(sessions.join(format!("rollout-{codex_id}.jsonl")), native::encode(&[
+        json!({"type":"session_meta","payload":{"id":codex_id,"cwd":f.root,"cli_version":"0.159.2","source":"cli"}}),
+        json!({"type":"turn_context","payload":{"cwd":nested}}),
+        json!({"type":"event_msg","payload":{"type":"user_message","message":"Leave the repository"}}),
+    ])).unwrap();
+    assert_eq!(opened(&codex, Tool::Codex), json!(f.root));
+    // Once that source is gone, the folder belongs to this session's checkout.
+    let mut removed = owner.clone();
+    removed["deletedAt"] = json!("2026-12-01T00:00:00Z");
+    db::upsert(
+        &f.db,
+        "projects",
+        owner["id"].as_str().unwrap(),
+        "",
+        &removed,
+    )
+    .unwrap();
+    assert_eq!(opened(&codex, Tool::Codex), json!(nested));
+}
+
+#[test]
+fn a_chosen_terminal_leads_the_options_and_becomes_the_default() {
+    let f = Fixture::new();
+    let id = session(&f, "codex", false)["resourceId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let host = FakeHost {
+        missing: Some(Destination::Desktop),
+        ..FakeHost::default()
+    };
+    let options = || {
+        serde_json::to_value(session_launcher::options_with(&id, &host).unwrap())
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|option| option["tool"] == "codex")
+            .map(|option| (option["destination"].clone(), option["isDefault"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        options(),
+        [
+            (json!("terminal"), json!(true)),
+            (json!("warp"), json!(false)),
+            (json!("iterm2"), json!(false))
+        ]
+    );
+    session_launcher::set_terminal(Destination::Iterm2).unwrap();
+    assert_eq!(
+        options(),
+        [
+            (json!("iterm2"), json!(true)),
+            (json!("terminal"), json!(false)),
+            (json!("warp"), json!(false))
+        ]
+    );
+    assert!(session_launcher::set_terminal(Destination::Desktop).is_err());
+    assert_eq!(db::get(&f.db, "sessionTerminal").unwrap(), json!("iterm2"));
+}
+
+#[test]
+fn cli_homes_are_passed_only_when_configured_or_not_the_default() {
+    let default = Path::new("/Users/fixture/.claude");
+    assert_eq!(
+        session_launcher::explicit_home(false, default.into(), Some(default)),
+        None
+    );
+    assert_eq!(
+        session_launcher::explicit_home(true, default.into(), Some(default)),
+        Some(default.into())
+    );
+    let custom = PathBuf::from("/Users/fixture/claude-work");
+    assert_eq!(
+        session_launcher::explicit_home(false, custom.clone(), Some(default)),
+        Some(custom.clone())
+    );
+    assert_eq!(
+        session_launcher::explicit_home(false, custom.clone(), None),
+        Some(custom)
+    );
+
+    // Without an override the script clears a value from the terminal's shell,
+    // so Claude Code keeps its default global settings and sign-in.
+    let temp = tempfile::tempdir().unwrap();
+    let binary = temp.path().join("cli");
+    fs::write(
+        &binary,
+        "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"${CLAUDE_CONFIG_DIR-unset}\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    let script = session_launcher::terminal_script(
+        &binary,
+        Tool::Claude,
+        LaunchIntent::Resume("exact-session-id"),
+        temp.path(),
+        None,
+        &[],
+        None,
+    );
+    assert!(script.contains("\nunset CLAUDE_CONFIG_DIR\n"));
+    assert!(!script.contains("export CLAUDE_CONFIG_DIR"));
+    let path = temp.path().join("launch.command");
+    fs::write(&path, script).unwrap();
+    let result = Command::new("/bin/sh")
+        .arg(&path)
+        .env("CLAUDE_CONFIG_DIR", "/from/the/login/shell")
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!("{}\nunset\n", temp.path().display())
+    );
 }

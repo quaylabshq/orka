@@ -30,7 +30,6 @@ const statusIcons: Record<ReviewStatusId, IconGlyph> = {
   update: DownloadIcon,
 };
 
-/** The one status a review shows, with its icon and tone. */
 export function StatusPill({ status }: { status: ReviewRowStatus }) {
   return (
     <span className={`review-pill review-pill--${status.tone}`}>
@@ -40,7 +39,6 @@ export function StatusPill({ status }: { status: ReviewRowStatus }) {
   );
 }
 
-/** A member's full name, "You", or "Former member" once they have left. */
 export function personName(
   id: string,
   user: string | null,

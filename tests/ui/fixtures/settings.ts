@@ -20,9 +20,7 @@ export async function settingsFixture(
     emailInvites?: boolean;
     pendingInvites?: { email: string; expiresAt: string }[];
     failEmailInvite?: boolean;
-    /** Rejection for email invites, as the Tauri command reports it ("429: ..."). */
     emailInviteError?: string;
-    /** Simulates a service without POST /v2/invites/revoke. */
     revokeMissing?: boolean;
     update?: UpdateStatus;
     updateError?: string;
@@ -42,6 +40,25 @@ export async function settingsFixture(
     pendingRequests?: boolean;
     interval?: number;
     devices?: "empty" | "unavailable";
+    handoffs?:
+      | "empty"
+      | "unsupported"
+      | "unavailable"
+      | {
+          id: string;
+          title?: string;
+          source?: string;
+          createdAt?: string;
+          expiresAt?: string;
+          includeToolCalls?: boolean;
+          messageCount?: number;
+          toolCallCount?: number;
+          memoryCount?: number;
+          url: string | null;
+        }[];
+    handoffsDelay?: number;
+    revokeHandoffError?: string;
+    loseRevokeResponse?: boolean;
     deviceRows?: {
       id: string;
       name: string;
@@ -319,6 +336,40 @@ export async function settingsFixture(
       pluginStatusDelay: options.pluginStatusDelay ?? 0,
       pluginSessionCount: options.pluginSessionCount ?? 1,
       pluginStatusError: "",
+      handoffs: Array.isArray(options.handoffs)
+        ? structuredClone(options.handoffs)
+        : options.handoffs === "empty"
+          ? []
+          : [
+              {
+                id: "11111111-1111-4111-8111-111111111111",
+                title: "Investigate webhook retry backoff",
+                source: "claude",
+                createdAt: "2026-11-24T09:30:00Z",
+                expiresAt: "2026-12-01T09:30:00Z",
+                includeToolCalls: true,
+                messageCount: 14,
+                toolCallCount: 5,
+                memoryCount: 2,
+                url: null,
+              },
+              {
+                id: "22222222-2222-4222-8222-222222222222",
+                title: "Refactor session pagination",
+                source: "codex",
+                createdAt: "2026-11-25T14:00:00Z",
+                expiresAt: "2026-12-02T14:00:00Z",
+                includeToolCalls: false,
+                messageCount: 8,
+                toolCallCount: 0,
+                memoryCount: 1,
+                url: null,
+              },
+            ],
+      handoffsSupported: options.handoffs !== "unsupported",
+      handoffsError: options.handoffs === "unavailable",
+      handoffsDelay: options.handoffsDelay ?? 0,
+      revokeHandoffError: options.revokeHandoffError ?? "",
     };
     const wait = (ms: number) =>
       new Promise((resolve) => setTimeout(resolve, ms));
@@ -419,11 +470,17 @@ export async function settingsFixture(
                   id: "fixture-assistant",
                   name: options.pluginClientName ?? "Fixture Assistant",
                 },
-                scopes: ["orka.read", "orka.write", "orka.manage"],
+                scopes: [
+                  "orka.read",
+                  "orka.write",
+                  "orka.manage",
+                  "orka.open_session",
+                ],
                 permissionDescriptions: [
                   "Read local and shared project context.",
-                  "Share selected content, install skills, update memories and plans, and retry or repair synchronization.",
-                  "Manage project permissions and review requests within your existing authority.",
+                  "Share content, install skills, edit memories and plans, and retry or repair sync.",
+                  "Manage project permissions and review requests.",
+                  "Open selected sessions in Codex or Claude.",
                 ],
                 expiresAt: new Date(Date.now() + 60000).toISOString(),
                 verified: options.pluginRemembered,
@@ -474,7 +531,12 @@ export async function settingsFixture(
                           id: "fixture-assistant",
                           name: options.pluginClientName ?? "Fixture Assistant",
                         },
-                        scopes: ["orka.read", "orka.write", "orka.manage"],
+                        scopes: [
+                          "orka.read",
+                          "orka.write",
+                          "orka.manage",
+                          "orka.open_session",
+                        ],
                         state:
                           controls.pluginState === "linked"
                             ? "approved"
@@ -519,6 +581,32 @@ export async function settingsFixture(
           if (command === "plugin:dialog|open")
             return options.cancelPicker ? null : "/Projects/website";
           if (command.startsWith("plugin:")) return null;
+          if (command === "list_handoffs") {
+            await wait(controls.handoffsDelay);
+            if (controls.handoffsError) {
+              controls.handoffsError = false;
+              throw new Error("Couldn’t reach your Orka service.");
+            }
+            if (!controls.handoffsSupported)
+              return { supported: false, handoffs: [] };
+            return {
+              supported: true,
+              handoffs: structuredClone(controls.handoffs),
+            };
+          }
+          if (command === "revoke_handoff") {
+            if (controls.revokeHandoffError) {
+              const message = controls.revokeHandoffError;
+              controls.revokeHandoffError = "";
+              throw new Error(message);
+            }
+            controls.handoffs = controls.handoffs.filter(
+              (item: { id: string }) => item.id !== args.id,
+            );
+            if (options.loseRevokeResponse)
+              throw new Error("Connection interrupted");
+            return { id: args.id, revoked: true };
+          }
           if (command === "auth_capabilities") {
             if (controls.failService)
               throw new Error("This service is unavailable. Try again.");
@@ -907,7 +995,6 @@ export async function settingsFixture(
   if (options.openSettings === false) return settings;
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(settings).toBeVisible();
-  // Project settings specs use General as their starting point.
   if (!options.noProjects)
     await settings
       .getByRole("button", { name: "General", exact: true })

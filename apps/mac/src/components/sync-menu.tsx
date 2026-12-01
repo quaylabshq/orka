@@ -30,8 +30,13 @@ import type { IconGlyph } from "./icons.js";
 import { useMemberLabel } from "./member-names.js";
 import { memberLabel } from "./project-permissions.js";
 import { useQueuedUploadReview } from "./resource-menu.js";
-import { workspaceAttention } from "./sync-attention.js";
 import {
+  SessionRecoveryCard,
+  useSessionRecoveryReview,
+  type RecoveryResult,
+} from "./session-recovery-card.js";
+import {
+  indexSyncPanelAttention,
   leavesPanel,
   presentNow,
   resolveSyncPanel,
@@ -58,9 +63,6 @@ const tabNames: Record<SyncTab, string> = {
   upNext: "Up next",
 };
 
-/** Where focus goes, in order, when the control that held it leaves and
-    does not come back. Only a cancelled row hands focus to the next ×, so a
-    second press of Stop can never cancel another project. */
 const fallbackFocus = (from: string | undefined) => [
   ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
   ".sync-now-action:not(:disabled)",
@@ -113,11 +115,19 @@ export function SyncMenu({
   triggerRef?: React.Ref<HTMLButtonElement>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
-  /** Runs one panel action; a returned promise keeps its button busy. */
   onAction: (action: SyncPanelAction) => unknown;
   onSettings: () => void;
 }) {
   const reviewUpload = useQueuedUploadReview();
+  const recoveryReview = useSessionRecoveryReview(state);
+  const [recoveryResult, setRecoveryResult] = useState<
+    (RecoveryResult & { projectId: string }) | null
+  >(null);
+  const currentRecoveryResult =
+    recoveryResult &&
+    state.projects.some((project) => project.id === recoveryResult.projectId)
+      ? recoveryResult
+      : null;
   const selectedMemberName = useMemberLabel(state.user);
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
@@ -130,6 +140,7 @@ export function SyncMenu({
     return () => window.clearInterval(timer);
   }, [open]);
   const {
+    user,
     projects,
     resources,
     bindings,
@@ -139,10 +150,10 @@ export function SyncMenu({
     reviewRequests,
     drafts,
   } = state;
-  // The 500 ms progress poll leaves these snapshot collections unchanged.
   const attention = useMemo(
     () =>
-      workspaceAttention({
+      indexSyncPanelAttention({
+        user,
         projects,
         resources,
         bindings,
@@ -153,6 +164,7 @@ export function SyncMenu({
         drafts,
       }),
     [
+      user,
       projects,
       resources,
       bindings,
@@ -216,8 +228,6 @@ export function SyncMenu({
     setOpen(next);
   };
 
-  // An action that leaves the panel hands focus to the chip first, so a
-  // guard or dialog that opens next returns focus there when it closes.
   const trigger = useRef<HTMLButtonElement | null>(null);
   const leaving = useRef(false);
   const setTrigger = (element: HTMLButtonElement | null) => {
@@ -243,11 +253,6 @@ export function SyncMenu({
   };
   const working = (key: string) => busy && pressed === key;
 
-  // A busy action disables its button, which drops focus to the page. Once
-  // the workspace settles, focus returns to that control, or moves on when
-  // its row has gone or it stays disabled. The browser drops focus from a
-  // disabled control only at its next frame, so a fast action can settle
-  // while the disabled control still holds it.
   const content = useRef<HTMLDivElement>(null);
   const focusInside = useRef(false);
   const lastFocused = useRef<string | undefined>(undefined);
@@ -283,8 +288,6 @@ export function SyncMenu({
     );
   }, []);
   useLayoutEffect(updateFade);
-  // The popover caps the list's height after it first renders, and a window
-  // resize changes it without a render, so the list's size decides too.
   const observeList = useCallback(
     (element: HTMLDivElement | null) => {
       list.current = element;
@@ -354,7 +357,6 @@ export function SyncMenu({
           collisionPadding={12}
           aria-label="Sync status and notifications"
           onCloseAutoFocus={(event) => {
-            // A destination that took focus keeps it.
             if (leaving.current && document.activeElement !== document.body)
               event.preventDefault();
             leaving.current = false;
@@ -448,6 +450,34 @@ export function SyncMenu({
               </div>
             )}
           </section>
+          {panel.now.kind !== "signedOut" && currentRecoveryResult && (
+            <section className="session-recovery-result" role="status">
+              <h4>
+                {currentRecoveryResult.queued}{" "}
+                {currentRecoveryResult.queued === 1 ? "choice" : "choices"}{" "}
+                queued for sync
+              </h4>
+              {currentRecoveryResult.failures.length > 0 && (
+                <>
+                  <p>
+                    {currentRecoveryResult.failures.length} still need review.
+                  </p>
+                  <ul>
+                    {currentRecoveryResult.failures.map((message, i) => (
+                      <li key={i}>{message}</li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              <Button
+                variant="tertiary"
+                size="sm"
+                onClick={() => setRecoveryResult(null)}
+              >
+                Dismiss
+              </Button>
+            </section>
+          )}
           {tab && (
             <>
               <div className="sync-tabs" role="tablist" aria-label="Sync lists">
@@ -502,44 +532,78 @@ export function SyncMenu({
                           className="sync-needs"
                           aria-label={group.label ?? undefined}
                         >
-                          {group.rows.map((row) => (
-                            <li key={row.key} className="sync-needs-row">
-                              <div className="sync-needs-copy">
-                                <strong title={row.heading}>
-                                  {row.heading}
-                                </strong>
-                                <span
-                                  title={row.reason}
-                                  className={
-                                    row.kind === "actionError" ||
-                                    row.kind === "refreshError"
-                                      ? "sync-recovery-error"
-                                      : undefined
+                          {group.rows.map((row) =>
+                            row.kind === "sessionRecovery" ? (
+                              <li key={row.key}>
+                                <SessionRecoveryCard
+                                  episode={row.episode}
+                                  review={recoveryReview}
+                                  busy={busy}
+                                  sharing={
+                                    state.projects.find(
+                                      (project) => project.id === row.projectId,
+                                    )?.sharing?.session !== false
                                   }
-                                >
-                                  {row.reason}
-                                </span>
-                              </div>
-                              {row.action && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  className="sync-row-action"
-                                  data-focus={row.key}
-                                  aria-label={
-                                    working(row.key)
-                                      ? undefined
-                                      : (row.accessibleLabel ??
-                                        `${row.label} ${row.heading}`)
+                                  device={
+                                    state.devices?.find(
+                                      (device) =>
+                                        device.id === row.episode.device,
+                                    )?.name
                                   }
-                                  disabled={busy}
-                                  onClick={() => run(row.key, row.action!)}
-                                >
-                                  {working(row.key) ? "Working…" : row.label}
-                                </Button>
-                              )}
-                            </li>
-                          ))}
+                                  onOpen={(resourceId) =>
+                                    run(row.key, {
+                                      kind: "open",
+                                      projectId: row.projectId,
+                                      resourceId,
+                                    })
+                                  }
+                                  onFinish={(result) =>
+                                    setRecoveryResult({
+                                      ...result,
+                                      projectId: row.projectId,
+                                    })
+                                  }
+                                />
+                              </li>
+                            ) : (
+                              <li key={row.key} className="sync-needs-row">
+                                <div className="sync-needs-copy">
+                                  <strong title={row.heading}>
+                                    {row.heading}
+                                  </strong>
+                                  <span
+                                    title={row.reason}
+                                    className={
+                                      row.kind === "actionError" ||
+                                      row.kind === "refreshError"
+                                        ? "sync-recovery-error"
+                                        : undefined
+                                    }
+                                  >
+                                    {row.reason}
+                                  </span>
+                                </div>
+                                {row.action && (
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    className="sync-row-action"
+                                    data-focus={row.key}
+                                    aria-label={
+                                      working(row.key)
+                                        ? undefined
+                                        : (row.accessibleLabel ??
+                                          `${row.label} ${row.heading}`)
+                                    }
+                                    disabled={busy}
+                                    onClick={() => run(row.key, row.action!)}
+                                  >
+                                    {working(row.key) ? "Working…" : row.label}
+                                  </Button>
+                                )}
+                              </li>
+                            ),
+                          )}
                         </ul>
                       </div>
                     ))

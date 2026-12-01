@@ -2,7 +2,6 @@ import type { AccessMode, ReviewRequest } from "@portable/protocol";
 import type { ProjectResource, SyncProgress } from "../types.js";
 import { requestStatus } from "./review-presentation.js";
 
-/** Where the share flow is. Exactly one phase holds at a time. */
 export type SharePhase =
   | { step: "preparing" }
   | { step: "preview-failed"; error: string }
@@ -42,11 +41,9 @@ export interface ShareStatus {
   pill: string;
   tone: ShareTone;
   icon: ShareIcon;
-  /** The footer's primary button. */
   action: ShareAction;
   actionLabel: string;
   actionDisabled: boolean;
-  /** A second footer button, only where a result has a real second action. */
   secondary?: { action: ShareAction; label: string };
 }
 
@@ -54,16 +51,12 @@ export interface ShareFacts {
   phase: SharePhase;
   source: ProjectResource["source"];
   update: boolean;
-  /** The item or its account changed after the dialog opened. */
   stale: boolean;
-  /** Files in the reviewed snapshot, once the preview exists. */
   files?: number;
-  /** This member's access to the item's kind; undefined when unknown. */
   access?: AccessMode;
   online: boolean;
 }
 
-/** The label the confirm button carries before anything is sent. */
 function shareLabel(facts: ShareFacts) {
   if (facts.access === "suggest") return "Send for approval";
   if (facts.update) return "Share update";
@@ -88,11 +81,6 @@ const status = (
   actionDisabled,
 });
 
-/**
- * One status for the Status row, its heading and its button. When several
- * conditions hold, the earliest check here wins: results and failures
- * outrank progress, and progress outranks what the review would do.
- */
 export function shareStatus(facts: ShareFacts): ShareStatus {
   const { phase } = facts;
   const label = shareLabel(facts);

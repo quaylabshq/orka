@@ -134,7 +134,6 @@ fn global_skills_refresh_survives_restart_and_retries_without_reinstalling() {
     fs::remove_file(home.join("refresh-fails")).unwrap();
     crate::codex_skills::retry(&reopened).unwrap();
     crate::codex_skills::retry(&reopened).unwrap();
-    // A current package from an older build needs one refresh, not one per sync.
     crate::codex_skills::queue(&reopened, &f.project, false).unwrap();
     crate::codex_skills::retry(&reopened).unwrap();
     assert!(db::rows(
@@ -188,7 +187,6 @@ fn skill_package_names_source_read_and_cache_write_failures_separately() {
     let error = read_failure.unwrap_err();
     assert!(error.starts_with("Cannot read skill folder:"), "{error}");
 
-    // A directory at the content hash leaves the source readable and prevents a cache write.
     let cached = db::blob_path(&db::digest(&bytes)).unwrap();
     fs::create_dir(cached).unwrap();
     let error = packages::directory(&folder).unwrap_err();

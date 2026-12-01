@@ -1,13 +1,18 @@
-import React from "react";
+import React, { useState } from "react";
 import { DownloadIcon } from "lucide-react";
 import type { SessionConflict } from "@portable/protocol";
-import type { Project, ProjectResource as Resource } from "../types.js";
+import type {
+  Project,
+  SessionSnapshotDownload,
+  ProjectResource as Resource,
+} from "../types.js";
 import { IconButton } from "./icon-button.js";
 import { ConflictPanel } from "./conflict-panel.js";
 import { CopyLinkButton } from "./copy-link-button.js";
 import {
   ResourceMenuButton,
   resourceViewMenuActions,
+  useBrowserHandoff,
 } from "./resource-menu.js";
 import { useDetailLayout } from "./detail-layout.js";
 import { detailFacts, detailMeta, sharingStatus } from "./detail-facts.js";
@@ -30,7 +35,6 @@ export interface SessionDetailProps {
   deviceId: string;
   busy: boolean;
   accessRequest?: React.ReactNode;
-  /** The project's unresolved conflicts; only this session's are shown. */
   conflicts: SessionConflict[];
   view: ResourceView;
   actions: ResourceActionHandlers;
@@ -38,7 +42,6 @@ export interface SessionDetailProps {
   onError: (message: string) => void;
 }
 
-/** The session reader on the shared detail shell. */
 export function SessionDetail({
   scope,
   resource,
@@ -56,17 +59,44 @@ export function SessionDetail({
 }: SessionDetailProps) {
   const layout = useDetailLayout();
   const { notify } = useToasts();
+  const browserHandoff = useBrowserHandoff();
   const author = useMemberLabel(user)(resource.updatedBy);
   const resourceConflicts = conflicts.filter(
     (conflict) => conflict.resourceId === resource.resourceId,
   );
   const shared = !resource.local && resource.revision > 0;
   const menuActions = resourceViewMenuActions(view, true);
-  const { sessionSelection } = view;
+  const { sessionSelection, transcriptOnly } = view;
+  const oversized = Boolean(resource.oversizedLocalSession);
+  const status = oversized && !transcriptOnly ? null : sharingStatus(resource);
+  const linkLabel = oversized
+    ? "Copy shared snapshot link"
+    : "Copy session link";
+  const [conversationSnapshot, setConversationSnapshot] =
+    useState<SessionSnapshotDownload | null>(null);
+  const [transcriptSnapshot, setTranscriptSnapshot] =
+    useState<SessionSnapshotDownload | null>(null);
+  const displayedSnapshot = view.fullTranscript
+    ? transcriptSnapshot
+    : conversationSnapshot;
+  const handoffSelection =
+    !oversized &&
+    sessionSelection !== null &&
+    (displayedSnapshot?.conflictId ?? "") === view.preview
+      ? displayedSnapshot
+      : null;
   const version = view.sessionVersion ?? resource;
   const notes = [
-    resource.local && "This session is on this Mac and hasn’t been shared.",
-    resource.localChanges &&
+    transcriptOnly &&
+      "Sync, sharing, and new handoffs are unavailable for this transcript.",
+    transcriptOnly &&
+      shared &&
+      "Teammates can still open the last shared snapshot.",
+    !oversized &&
+      resource.local &&
+      "This session is on this Mac and hasn’t been shared.",
+    !oversized &&
+      resource.localChanges &&
       "Local changes are only on this Mac. Shared links open the last shared snapshot.",
     resource.owner !== user && "Resuming saves your continuation as a copy.",
   ].filter((note): note is string => Boolean(note));
@@ -76,12 +106,14 @@ export function SessionDetail({
       key={view.sessionVersion ? "comparison" : "session"}
       id={resource.resourceId}
       contentKey={view.sessionContentKey}
+      onConversationSnapshot={setConversationSnapshot}
       refreshOnMount={Boolean(
         resource.local || resource.localChanges || resource.fork,
       )}
       conflictId={view.preview}
       source={version.source}
       mode={view.fullTranscript ? "transcript" : "conversation"}
+      transcriptOnly={transcriptOnly}
       raw={view.rawMarkdown}
       transcript={(readerRef) => (
         <TranscriptReader
@@ -92,24 +124,31 @@ export function SessionDetail({
             resource.resourceId,
             version.revision,
             version.source,
+            transcriptOnly,
             version.files.map(({ path, hash }) => [path, hash]),
             view.preview,
           ])}
           readerRef={readerRef}
           id={resource.resourceId}
           conflictId={view.preview}
+          localOriginal={transcriptOnly}
           busy={busy || sessionSelection === null}
-          offline={offline}
+          offline={offline && !transcriptOnly}
           onReady={view.onTranscriptReady}
-          onDownload={(snapshot) =>
-            void actions.exportZip(
-              snapshot ?? sessionSelection ?? undefined,
-              () =>
-                notify({
-                  kind: "error",
-                  title: "Session changed. Reopen the transcript to download.",
-                }),
-            )
+          onSnapshotChange={setTranscriptSnapshot}
+          onDownload={
+            transcriptOnly
+              ? undefined
+              : (snapshot) =>
+                  void actions.exportZip(
+                    snapshot ?? sessionSelection ?? undefined,
+                    () =>
+                      notify({
+                        kind: "error",
+                        title:
+                          "Session changed. Reopen the transcript to download.",
+                      }),
+                  )
           }
         />
       )}
@@ -121,11 +160,12 @@ export function SessionDetail({
         resource: resource.deleted ? undefined : resource,
         file: view.file,
         sessionSelection,
+        handoffSelection,
         menuActions,
         title,
-        status: (resource.fork || sharingStatus(resource)) && (
+        status: (resource.fork || status) && (
           <div className="detail-status-row">
-            {sharingStatus(resource)}
+            {status}
             {resource.fork && (
               <span className="detail-status detail-status--neutral">
                 Forked
@@ -159,24 +199,25 @@ export function SessionDetail({
             )}
           </>
         ),
-        infoActions: (
+        infoActions: !resource.deleted && (
           <div className="detail-info-actions">
             {!resource.deleted && (
               <ResourceMenuButton
                 resource={resource}
                 file={view.file}
                 sessionSelection={sessionSelection}
+                handoffSelection={handoffSelection}
                 extraActions={menuActions}
               />
             )}
             {shared && !resource.deleted && (
-              <SkillActionTooltip label="Copy session link">
+              <SkillActionTooltip label={linkLabel}>
                 <CopyLinkButton
                   usageEvent="resource_link_copied"
                   iconOnly
                   nativeTooltip={false}
                   value={`orka://project/${project.id}/${resource.resourceId}`}
-                  label="Copy session link"
+                  label={linkLabel}
                   disabled={busy}
                   onError={onError}
                 />
@@ -196,7 +237,7 @@ export function SessionDetail({
             )}
           </div>
         ),
-        primaryActions: !resource.deleted && (
+        primaryActions: !oversized && !resource.deleted && (
           <SessionLauncher
             resource={resource}
             project={project}
@@ -204,6 +245,12 @@ export function SessionDetail({
             busy={busy}
             actions={actions}
             sessionSelection={sessionSelection}
+            onShareHandoff={
+              browserHandoff.available && handoffSelection !== null
+                ? (returnFocus) =>
+                    browserHandoff.open(resource, handoffSelection, returnFocus)
+                : undefined
+            }
             onError={onError}
           />
         ),
@@ -214,15 +261,43 @@ export function SessionDetail({
             deviceId={deviceId}
             user={user}
             owner={resource.owner}
+            sharingOff={resource.deleted && project.sharing?.session === false}
+            recovery={resource.deleted && !conflict.candidate.deleted}
+            multipleCandidates={resourceConflicts.length > 1}
+            canCopy={
+              !resource.deleted ||
+              (conflict.candidate.owner === user &&
+                (!resource.access ||
+                  (resource.access.mode !== "hidden" &&
+                    (!resource.access.create ||
+                      resource.access.create === "publish"))))
+            }
+            canPublish={!resource.access || resource.access.mode === "publish"}
             busy={busy}
+            localTranscript={
+              oversized && !resource.deleted
+                ? {
+                    selected: transcriptOnly,
+                    onSelect: () => view.setPreview(""),
+                  }
+                : undefined
+            }
             preview={view.preview}
-            onPreview={view.setPreview}
+            onPreview={(conflictId) => {
+              if (oversized && !conflictId) view.viewSharedSession();
+              else view.setPreview(conflictId);
+            }}
             onResolve={(action, conflictId, selected) =>
-              void actions.sessionAction(action, conflictId, selected)
+              void actions.sessionAction(
+                action,
+                conflictId,
+                selected,
+                resource.deleted && !conflict.candidate.deleted,
+              )
             }
           />
         )),
-        toolbar: (
+        toolbar: !transcriptOnly && (
           <SegmentedControl
             label="Session view"
             value={view.fullTranscript ? "transcript" : "conversation"}

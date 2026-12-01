@@ -1,12 +1,9 @@
 import React, { lazy, Suspense, useState } from "react";
 
-// The gallery opens with ?design-system in development; it has no sidebar entry.
-// Vite removes this import from production builds.
 const DesignSystem = import.meta.env.DEV
   ? lazy(() => import("./design-system.js"))
   : null;
 
-// The annotations mode is for local test bundles. Ordinary builds omit the tool.
 const Agentation =
   import.meta.env.DEV || import.meta.env.MODE === "annotations"
     ? lazy(() => import("./annotation-tools.js"))

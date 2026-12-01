@@ -1,7 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 
-/** Where the states page reads its screenshots and captions from. */
 export const galleryRoot = ".scratch/detail-layout/screenshots";
 
 export type GalleryKind = "memories" | "plans" | "sessions" | "skills";
@@ -10,10 +9,6 @@ export const wide = { width: 1440, height: 900 };
 export const compact = { width: 900, height: 640 };
 export const extraWide = { width: 1920, height: 1000 };
 
-/**
- * Captures one state. The name is `NN-kebab-title`; the caption beside it is
- * what the states page shows under the screenshot.
- */
 export async function capture(
   page: Page,
   kind: GalleryKind,
@@ -28,33 +23,23 @@ export async function capture(
 
 export type DetailGalleryOptions = {
   kind: "memory" | "plan" | "session";
-  /** Only on this Mac, never shared. */
   local?: boolean;
-  /** Shared, with newer edits on this Mac. */
   localChanges?: boolean;
   files?: string[];
   content?: string;
   previous?: "cached" | "equal" | "missing";
-  /** hold waits for window.finishInspect(); missing reports file not found. */
   inspect?: "ok" | "hold" | "error" | "missing";
   offline?: boolean;
   disconnected?: boolean;
   repository?: string;
-  /** Session only. */
   owner?: "me" | "teammate";
   fork?: boolean;
   conflict?: boolean;
-  /** hold waits for window.finishMessages(). */
-  /** paged serves 40 of 80 and holds the next page for finishMessages(). */
   messages?: "ok" | "hold" | "error" | "empty" | "long" | "paged";
   resumeError?: boolean;
-  /** slow waits for window.finishLaunchOptions(). */
   launch?: "slow" | "error" | "none";
-  /** A long title that wraps. */
   longTitle?: boolean;
-  /** Opening the editor fails. */
   editorFailure?: boolean;
-  /** A governed project where this member can only view. */
   viewOnly?: boolean;
 };
 
@@ -113,7 +98,6 @@ const displayTitle = (options: DetailGalleryOptions) =>
     ? `${titles[options.kind]} across memories, plans, sessions, and skills so every reader finds the same things in the same place`
     : titles[options.kind];
 
-/** One project holding a single memory, plan, or session in the chosen state. */
 export async function detailGalleryFixture(
   page: Page,
   options: DetailGalleryOptions,

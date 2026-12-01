@@ -111,7 +111,6 @@ impl Doctor {
                 ),
             }
         }
-        // Ask Codex once, and only about folders whose Codex hook file is correct.
         let asked: Vec<PathBuf> = folders
             .iter()
             .filter(|(_, _, status)| {
@@ -191,8 +190,6 @@ impl Doctor {
         }
         Ok(())
     }
-    /// Ok when Codex runs Orka's hooks in `root`; otherwise the finding and
-    /// next step that replace the activity check.
     fn codex(trust: &Report, root: &Path) -> Result<(), ((Verdict, String), &'static str)> {
         const APPROVE: &str =
             "Open Orka Settings > Source folders and choose Approve Orka hooks, then rerun doctor.";

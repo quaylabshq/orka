@@ -14,6 +14,8 @@ type Catalog = {
   resources: ProjectResource[];
   errors: string[];
   refreshPending?: boolean;
+  /** The refresh itself failed, rather than completing with item diagnostics. */
+  failed?: boolean;
 };
 type CatalogEntry = {
   catalog?: Catalog;
@@ -24,7 +26,6 @@ type CatalogEntry = {
 };
 type Catalogs = Partial<Record<LocalKind, CatalogEntry>>;
 
-/** Restore the private index before refreshing it independently of workspace sync. */
 export function useLocalResources({
   scope,
   project,
@@ -89,8 +90,6 @@ export function useLocalResources({
         entry.restoredAt = Date.now();
       })
       .catch(() => {
-        // Keep any previous rows. The open collection can still discover
-        // resources and surface errors even when its saved index cannot load.
         entry.catalog ??= { resources: [], errors: [] };
       })
       .finally(() => {
@@ -99,12 +98,9 @@ export function useLocalResources({
       });
   });
   useEffect(() => {
-    // Restore saved counts on project entry. Timing changes should only
-    // reschedule discovery and keep the open collection's confirmed rows.
     for (const kind of kinds) restore(kind);
   }, [args, catalogs]);
   const refresh = useCallback(() => {
-    // Home mutations can affect any cached collection in this project.
     for (const entry of kind ? [catalogs[kind]] : Object.values(catalogs)) {
       if (entry) entry.updatedAt = 0;
     }
@@ -139,7 +135,6 @@ export function useLocalResources({
         !entry.pending &&
         (!entry.updatedAt || Date.now() - entry.updatedAt >= refreshInterval)
       ) {
-        // A request belongs to its catalog, so navigation can reuse its result.
         entry.pending = Promise.resolve(entry.restoring)
           .then(() =>
             invoke<Catalog | null>("local_resource_catalog", {
@@ -154,8 +149,6 @@ export function useLocalResources({
               errors: result?.errors ?? [],
               refreshPending: result?.refreshPending,
             };
-            // A busy daemon has not checked freshness. Retry soon, keeping the
-            // persisted rows visible without turning contention into an error.
             entry.restoredAt = Date.now();
             entry.updatedAt = result?.refreshPending ? 0 : Date.now();
           })
@@ -163,6 +156,7 @@ export function useLocalResources({
             entry.catalog = {
               resources: entry.catalog?.resources ?? [],
               errors: [String(error)],
+              failed: true,
             };
             entry.updatedAt = Date.now();
           })

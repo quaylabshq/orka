@@ -1,4 +1,3 @@
-/* Current Figma authentication flow. Keep overrides within onboarding. */
 @font-face {
   font-family: "Orka Onboarding Inter";
   src: url("@fontsource-variable/inter/files/inter-latin-standard-normal.woff2")
@@ -13,7 +12,6 @@
   isolation: isolate;
   padding: calc(100vh * 105 / 900) 24px 32px;
   background: var(--surface-primary);
-  /* Figma uses Inter's optical-size axis; the app's default face has weight only. */
   font-family: "Orka Onboarding Inter", "Inter Variable", sans-serif;
   font-optical-sizing: auto;
 }
@@ -182,7 +180,6 @@
 .onboarding-entry__field .ui-field__control {
   height: 44px;
   border: 1px solid var(--border-default);
-  /* WebKit can retain a disabled transition's colors after native navigation. */
   transition: none;
 }
 

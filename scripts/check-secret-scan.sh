@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Proves .gitleaksignore hides only the known screenshot checksum finding.
-# Commits a synthetic 64-hex credential in a non-image field of that same
-# manifest under a temporary ref, scans all history in git mode, and expects
-# exactly one finding: the synthetic one.
-# Usage: scripts/check-secret-scan.sh path/to/gitleaks-8.30.1
 set -euo pipefail
 gitleaks=${1:?Pass the path to the Gitleaks 8.30.1 binary}
 cd "$(git rev-parse --show-toplevel)"
@@ -12,7 +7,6 @@ ref="refs/orka-secret-scan/fixture-$$"
 work=$(mktemp -d)
 trap 'git update-ref -d "$ref" 2>/dev/null || true; rm -rf "$work"' EXIT
 
-# The default generic-api-key rule in Gitleaks 8.30.1 uses entropy = 3.5.
 secret=$(python3 - <<'PY'
 from collections import Counter
 from hashlib import sha256

@@ -33,7 +33,6 @@
   width: 124px;
 }
 
-/* Memories, Sessions, and Plans keep their own widths for shared columns. */
 .index-table:not([data-kind="skill"]) .index-table-col-repository {
   width: 224px;
 }
@@ -63,7 +62,6 @@
   color: var(--text-secondary);
 }
 
-/* The headings stay under the toolbar while rows pass beneath them. */
 .index-table thead th {
   position: sticky;
   z-index: 1;
@@ -74,8 +72,6 @@
   color: var(--text-tertiary);
 }
 
-/* The table's top edge and corners move with the headings. At rest they lie
-   over the table's own; the corners hide the rows passing outside them. */
 .index-table thead th::before {
   content: "";
   position: absolute;
@@ -100,7 +96,6 @@
     var(--surface-secondary);
 }
 
-/* A row scrolled to for focus lands below the toolbar and headings. */
 .index-table tbody :is(tr, button) {
   scroll-margin-top: var(--index-rows-top, 0px);
 }
@@ -109,8 +104,6 @@
   border-bottom: 0;
 }
 
-/* WebKit selects the word under a secondary click, and selected text gets
-   the native text menu in place of the row's own. */
 .index-table tbody tr {
   cursor: pointer;
   -webkit-user-select: none;
@@ -122,8 +115,6 @@
   background: var(--state-hover);
 }
 
-/* Rows not drawn: only their height, so the list scrolls its full length.
-   Drawing rows never moves what is on screen. */
 .index-table tbody .index-table-spacer {
   overflow-anchor: none;
   cursor: default;
@@ -382,7 +373,6 @@
   color: var(--text-tertiary);
 }
 
-/* Updated has its own column until the window is too narrow for it. */
 .index-table-peek-updated {
   display: none;
   color: var(--text-tertiary);
@@ -406,14 +396,12 @@
   width: 70%;
 }
 
-/* Default window: the repository column gives width back to skill names. */
 @media (max-width: 1280px) {
   .index-table-col-repository {
     width: 22%;
   }
 }
 
-/* Default window: list agents and people become a logo and an avatar. */
 @media (max-width: 1280px) {
   .index-table-col-agent,
   .index-table:not([data-kind="skill"]) .index-table-col-person {
@@ -424,7 +412,6 @@
     width: 150px;
   }
 
-  /* Hidden from sight only: the names still label the logo and the avatar. */
   .index-table-agent .source-label > span,
   .index-table-agent-heading .index-table-heading-label,
   .index-table:not([data-kind="skill"]) .index-table-person-name,
@@ -440,8 +427,6 @@
   }
 }
 
-/* Minimum window: list rows move Updated into the peek. The repository
-   keeps the Skills width, enough for its heading and a short name. */
 @media (max-width: 1000px) {
   .index-table:not([data-kind="skill"]) .index-table-col-repository {
     width: 134px;
@@ -465,14 +450,12 @@
   }
 }
 
-/* A peek that would say only when the row was updated waits for that width. */
 @media (min-width: 1001px) {
   .index-table-peek:not(:has(> :not(.index-table-peek-updated))) {
     display: none;
   }
 }
 
-/* Minimum window: Shared by becomes an avatar, and the repository narrows. */
 @media (max-width: 1000px) {
   .index-table-col-repository {
     width: 134px;
@@ -486,7 +469,6 @@
     width: 168px;
   }
 
-  /* Hidden from sight only: the name still labels the avatar and the column. */
   .index-table-person-name,
   .index-table-person-heading .index-table-heading-label {
     position: absolute;

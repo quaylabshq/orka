@@ -2,6 +2,11 @@ import { test, expect, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
+  browserHandoffs?: "conflict" | "live";
+  oversizedSessions?: boolean;
+  oversizedReaderIssue?:
+    "oversized_transcript_compressed" | "oversized_transcript_inherited";
+  holdIncomingConversation?: boolean;
   forks?: number;
   appIcons?: Record<string, string | null>;
   launchOptions?: "missing-default" | "slow" | "error";
@@ -17,6 +22,8 @@ type Options = {
   sessionTitle?: string;
   sessionLineageFirst?: boolean;
   sessionLinkError?: boolean;
+  terminalSaveError?: boolean;
+  savedTerminal?: "warp" | "iterm2";
   sessionMessages?: [string, string];
   deepLink?: string;
   slowSnapshot?: boolean;
@@ -26,7 +33,6 @@ type Options = {
   slowMemberCatalog?: boolean;
 };
 
-/** Two projects, a conflicted session, another owner's session, and recorded invokes. */
 async function detailFixture(page: Page, options: Options = {}) {
   await page.addInitScript((options: Options) => {
     const user = options.memberCatalog
@@ -133,6 +139,32 @@ async function detailFixture(page: Page, options: Options = {}) {
         ]
       ).map((path) => ({ path, hash: "hash", size: 10 })),
     }));
+    const oversizedCatalog = options.oversizedSessions
+      ? [
+          {
+            ...resources.find(
+              (resource) => resource.resourceId === "session-c",
+            )!,
+            title: "Long maintenance session",
+            localChanges: true,
+            sharedRevision: 1,
+            oversizedLocalSession: { sizeBytes: 151_000_000 },
+            files: [],
+          },
+          {
+            ...resources.find(
+              (resource) => resource.resourceId === "session-c",
+            )!,
+            resourceId: "session-oversized",
+            logicalPath: "codex/session-oversized",
+            title: "Local release investigation",
+            revision: 0,
+            local: true,
+            oversizedLocalSession: { sizeBytes: 172_000_000 },
+            files: [],
+          },
+        ]
+      : [];
     const titles: Record<string, string> = {
       "session-c": options.sessionTitle ?? "Polish navigation",
       "session-m": "Shared planning",
@@ -161,7 +193,6 @@ async function detailFixture(page: Page, options: Options = {}) {
     if ((options.forks ?? 0) > 1) addFork("fork-1");
     const calls: { name: string; args?: Record<string, unknown> }[] = [];
     let snapshots = 0;
-    // Deterministic clipboard: record the text instead of relying on permissions.
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: {
@@ -182,6 +213,46 @@ async function detailFixture(page: Page, options: Options = {}) {
         unregisterCallback: () => {},
         invoke: async (name: string, args?: Record<string, unknown>) => {
           calls.push({ name, args });
+          if (options.browserHandoffs && name === "auth_capabilities")
+            return {
+              browserHandoffs: 1,
+              auth: { browserOrigin: "https://dashboard.example" },
+            };
+          if (
+            name === "handoff_candidates" &&
+            options.browserHandoffs === "live" &&
+            args?.sessionSnapshot
+          )
+            throw new Error(
+              "The session or a selected memory changed. Reopen the handoff to review it again.",
+            );
+          if (name === "handoff_candidates")
+            return {
+              session: {
+                id: "session-c",
+                title: "Incoming session",
+                source: "codex",
+                messageCount: 1,
+                toolCallCount: 0,
+              },
+              sessionSnapshot: {
+                conflictId: "conflict-1",
+                snapshotHash: "incoming-content",
+                title: "Incoming session",
+              },
+              memories: [],
+            };
+          if (name === "create_handoff")
+            throw new Error("Test stopped after recording the request.");
+          if (name === "local_resource_catalog" && options.oversizedSessions) {
+            return {
+              resources:
+                args?.kind === "session" && args.projectId === "one"
+                  ? oversizedCatalog
+                  : [],
+              errors: [],
+            };
+          }
           if (name === "snapshot") {
             if (options.slowSnapshot && snapshots++ === 0)
               await new Promise((resolve) => setTimeout(resolve, 300));
@@ -208,18 +279,21 @@ async function detailFixture(page: Page, options: Options = {}) {
               ],
               resources: resources.map((resource) => ({ ...resource })),
               bindings: [],
-              conflicts: [
-                {
-                  id: "conflict-1",
-                  resourceId: "session-c",
-                  author: teammate,
-                  deviceId: "other-device",
-                  candidate: resources.find(
-                    (r) => r.resourceId === "session-c",
-                  ),
-                  revision: 1,
-                },
-              ],
+              conflicts:
+                options.browserHandoffs === "live"
+                  ? []
+                  : [
+                      {
+                        id: "conflict-1",
+                        resourceId: "session-c",
+                        author: teammate,
+                        deviceId: "other-device",
+                        candidate: resources.find(
+                          (r) => r.resourceId === "session-c",
+                        ),
+                        revision: 1,
+                      },
+                    ],
               activity: options.memberCatalog
                 ? [
                     {
@@ -274,9 +348,15 @@ async function detailFixture(page: Page, options: Options = {}) {
             const selected = resources.find((r) => r.resourceId === args?.id);
             if (options.noApps) return [];
             const tools = [source, source === "codex" ? "claude" : "codex"];
+            // The native layer lists a saved terminal first.
+            const terminals = ["terminal", "warp", "iterm2"].sort(
+              (a, b) =>
+                Number(b === options.savedTerminal) -
+                Number(a === options.savedTerminal),
+            );
             const destinations = options.cliOrigin
-              ? ["terminal", "warp", "iterm2", "desktop"]
-              : ["desktop", "terminal", "warp", "iterm2"];
+              ? [...terminals, "desktop"]
+              : ["desktop", ...terminals];
             const result = tools.flatMap((tool) =>
               destinations.map((destination) => ({
                 tool,
@@ -375,13 +455,29 @@ async function detailFixture(page: Page, options: Options = {}) {
             throw new Error("Destination is not writable");
           if (name === "session_display_title")
             return titles[String(args?.id)] ?? null;
-          if (name === "session_messages")
+          if (name === "session_messages") {
+            if (options.holdIncomingConversation && args?.conflictId)
+              await new Promise<void>((resolve) => {
+                (
+                  window as unknown as { finishIncomingRead: () => void }
+                ).finishIncomingRead = resolve;
+              });
             return {
+              sessionSnapshot: args?.conflictId
+                ? {
+                    conflictId: args.conflictId,
+                    snapshotHash: "incoming-content",
+                  }
+                : { snapshotHash: "conversation-version" },
               messages: [
                 {
                   index: 0,
                   role: "user",
-                  text: options.sessionMessages?.[0] ?? "Session conversation",
+                  text:
+                    options.sessionMessages?.[0] ??
+                    (args?.conflictId
+                      ? "Incoming conversation"
+                      : "Session conversation"),
                 },
                 {
                   index: 1,
@@ -392,6 +488,22 @@ async function detailFixture(page: Page, options: Options = {}) {
               total: 2,
               offset: 0,
             };
+          }
+          if (
+            name === "open_transcript" &&
+            args?.localOriginal === true &&
+            !args.conflictId &&
+            oversizedCatalog.some(
+              (resource) => resource.resourceId === args?.id,
+            )
+          ) {
+            if (options.oversizedReaderIssue)
+              throw options.oversizedReaderIssue;
+            return {
+              readerId: `oversized-transcript-${String(args?.id)}`,
+              sessionSnapshot: null,
+            };
+          }
           if (name === "open_transcript")
             return {
               readerId:
@@ -403,6 +515,42 @@ async function detailFixture(page: Page, options: Options = {}) {
                   : "shared-snapshot",
               },
             };
+          if (
+            name === "read_transcript" &&
+            String(args?.readerId).startsWith("oversized-transcript-")
+          ) {
+            const text =
+              "## User\n\nFirst turn from the original file on this Mac.\n\n" +
+              "## Assistant\n\n" +
+              "The native transcript reader loads bounded pages.\n".repeat(
+                960,
+              ) +
+              "Final turn from the original file.\n";
+            const max = Number(args?.maxBytes);
+            const offset = args?.before
+              ? Math.max(0, Number(args.offset) - max)
+              : typeof args?.offset === "number"
+                ? args.offset
+                : text.length - max;
+            const nextOffset = args?.before
+              ? Number(args.offset)
+              : Math.min(text.length, offset + max);
+            return {
+              offset,
+              nextOffset,
+              text: text.slice(offset, nextOffset),
+              eof: nextOffset === text.length,
+            };
+          }
+          if (
+            name === "read_transcript" &&
+            options.oversizedSessions &&
+            args?.readerId === "fixture-transcript-current"
+          ) {
+            const text =
+              "## User\n\nLast published version of this conversation.\n";
+            return { offset: 0, text, nextOffset: text.length, eof: true };
+          }
           if (name === "read_transcript") {
             const text = "# Preview\nSome content";
             return { offset: 0, text, nextOffset: text.length, eof: true };
@@ -410,6 +558,8 @@ async function detailFixture(page: Page, options: Options = {}) {
           if (name === "close_transcript") return null;
           if (name === "open_web_link" && options.sessionLinkError)
             throw new Error("Cannot open your browser");
+          if (name === "set_session_terminal" && options.terminalSaveError)
+            throw new Error("Couldn’t save the terminal choice");
           if (
             name === "inspect_resource" &&
             args?.file === "SKILL.md" &&
@@ -446,8 +596,6 @@ async function detailFixture(page: Page, options: Options = {}) {
 
 const heading = (page: Page) => page.locator(".workspace-header h1");
 
-// Copy activity left the sync panel with History; a conflict still opens
-// its session from a Needs you row.
 for (const [action, row, title] of [
   ["Resolve", "Imported session", "Polish navigation"],
 ])
@@ -518,7 +666,6 @@ test("resource skeletons keep the reader header and navigation usable", async ({
     exact: true,
   });
   await expect(title).toBeVisible();
-  // Keep the before and after measurements on the same loaded font.
   await page.evaluate(() => document.fonts.ready);
   const before = await title.boundingBox();
   await expect(view.locator(".loading-region")).toHaveAttribute(
@@ -528,8 +675,6 @@ test("resource skeletons keep the reader header and navigation usable", async ({
   await expect(
     view.getByRole("heading", { name: "Project notes", exact: true }),
   ).toHaveCount(0);
-  // Safari 15 discards @scope rules. The app's fallback must hide the sample
-  // while leaving its geometry and the measured skeleton bars intact.
   await page.evaluate(() => {
     for (const sheet of Array.from(document.styleSheets)) {
       for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
@@ -593,7 +738,6 @@ test("skeleton shapes never persist resource URLs or paths", async ({
       .getByRole("article", { name: "Rendered Markdown" })
       .getByRole("link", { name: "Internal document" }),
   ).toBeVisible();
-  // Include delayed saves from resizing/mutations as well as the initial save.
   await page.clock.runFor(1000);
   expect(
     await page.evaluate(() => localStorage.getItem("skullet:shapes")),
@@ -604,7 +748,6 @@ test("skeleton shapes never persist resource URLs or paths", async ({
 test("conversation skeletons give way to virtualized turns and paging preserves existing messages", async ({
   page,
 }) => {
-  // Exercise paging without a reveal animation changing the scroll range.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await detailFixture(page);
   await page.evaluate(() => {
@@ -721,8 +864,6 @@ for (const [width, height, memberCatalog] of [
         const row = page.getByRole("row").filter({
           has: page.getByRole("button", { name: title, exact: true }),
         });
-        // Every plan here is yours. The Owner column still shows once the
-        // project is known to have other members, so loading never moves it.
         if (collection === "Plans" && memberCatalog === "fetch")
           await expect(row.locator(".index-table-person")).toHaveCount(0);
         else
@@ -737,7 +878,6 @@ for (const [width, height, memberCatalog] of [
           exact: collection !== "Skills",
         })
         .click();
-      // Readers show the author in the rail facts, or in the compact meta line.
       if (width === 900)
         await expect(page.locator(".detail-meta")).toContainText(
           `Updated by ${author}`,
@@ -871,7 +1011,6 @@ test("a conflict panel sits above the session content with its actions", async (
     .toContainEqual(
       expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
     );
-  // The author of the incoming version is not this user, so only the owner actions stay enabled.
   await expect(
     conflict.getByRole("button", { name: "Create copy", exact: true }),
   ).toBeDisabled();
@@ -1211,7 +1350,6 @@ for (const size of [
       .filter({ hasText: "Review checklist" })
       .click();
     if (size.width === 900) {
-      // Compact readers keep the file list in a popover beside the view tabs.
       const files = page.getByRole("button", { name: "Files, 2" });
       const filesMenu = page.getByRole("dialog", {
         name: "Files",
@@ -1235,7 +1373,6 @@ for (const size of [
       .toContainEqual(
         expect.objectContaining({ file: "references/tokens.md" }),
       );
-    // The More menu remains on memories; the skill reader exposes its actions directly.
     await page
       .getByRole("button", { name: "Back to Skills", exact: true })
       .click();
@@ -1251,7 +1388,6 @@ for (const size of [
     await expect(more(page)).toBeFocused();
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
-    // Escape remains instant even after a pointer opened the menu.
     const exits = await page.evaluate(() => (window as any).popoverExits);
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
@@ -1366,7 +1502,6 @@ test("Back returns focus to the opened row, or to the search field when filtered
   await back.focus();
   await page.keyboard.press("Enter");
   await expect(row).toBeFocused();
-  // A deep link can open a memory while the index filters hide it.
   const search = page.getByRole("searchbox", { name: "Search memories" });
   await search.fill("archi");
   await expect(row).toHaveCount(0);
@@ -1416,7 +1551,6 @@ test("the sidebar collapses and expands while a detail is open", async ({
   await page
     .getByRole("button", { name: "Design decisions", exact: true })
     .click();
-  // The toggle keeps its index position, ahead of Back, without needing hover.
   const back = page.getByRole("button", { name: "Back to Memories" });
   await expect(back).toBeVisible();
   await page.mouse.move(600, 400);
@@ -1548,7 +1682,6 @@ for (const dimension of ["profile", "user", "service"] as const) {
     await expect
       .poll(() => page.evaluate(() => (window as any).pendingSummaryReads))
       .toBe(1);
-    // Home and Skills reuse the same request even while the read is unresolved.
     await page.getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: /^Skills/ }).click();
     expect(await page.evaluate(() => (window as any).pendingSummaryReads)).toBe(
@@ -1676,6 +1809,174 @@ async function openSession(page: Page, title = "Polish navigation") {
   await page.getByRole("button", { name: /^Sessions/ }).click();
   await page.getByRole("button", { name: title, exact: true }).click();
 }
+
+for (const [width, height] of [
+  [1160, 800],
+  [900, 640],
+]) {
+  test(`oversized sessions stay local and open directly to their transcript at ${width} × ${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await detailFixture(page, {
+      browserHandoffs: "live",
+      oversizedSessions: true,
+    });
+    await page.getByRole("button", { name: /^Sessions/ }).click();
+    const cases = [
+      { id: "session-c", title: "Long maintenance session", shared: true },
+      {
+        id: "session-oversized",
+        title: "Local release investigation",
+        shared: false,
+      },
+    ];
+    await expect(
+      page
+        .locator(".index-table .index-status-pill")
+        .filter({ hasText: "Over 128 MB" }),
+    ).toHaveCount(2);
+    for (const { id, title, shared } of cases) {
+      const row = page.getByRole("row").filter({
+        has: page.getByRole("button", { name: title, exact: true }),
+      });
+      await expect(row.locator('[aria-label="On this Mac"]')).toBeVisible();
+      await expect(row.getByText("Over 128 MB", { exact: true })).toBeVisible();
+      await row
+        .getByRole("button", { name: `Actions for ${title}`, exact: true })
+        .click();
+      await expect(
+        page.getByRole("menuitem", { name: "Open", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("menuitem", {
+          name: /Share with team|Share handoff link|Download session|Continue or fork/,
+        }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await row
+        .getByRole("button", { name: title, exact: true })
+        .press("Enter");
+      const view = page.getByRole("region", { name: "Session details" });
+      const reader = view.getByRole("region", { name: "Transcript text" });
+      await expect(reader).toContainText(
+        "First turn from the original file on this Mac.",
+      );
+      await expect(
+        view.getByText("On this Mac · over 128 MB", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        view.getByText(
+          "Sync, sharing, and new handoffs are unavailable for this transcript.",
+        ),
+      ).toBeVisible();
+      await expect(
+        view.getByText("Teammates can still open the last shared snapshot."),
+      ).toHaveCount(shared ? 1 : 0);
+      const link = view.getByRole("button", {
+        name: "Copy shared snapshot link",
+      });
+      await expect(link).toHaveCount(shared ? 1 : 0);
+      if (shared) {
+        await link.click();
+        expect(await page.evaluate(() => (window as any).copiedText)).toBe(
+          "orka://project/one/session-c",
+        );
+      }
+      await expect(
+        view.getByRole("button", {
+          name: /Download session|Share handoff link|Choose how to open session|^Conversation$/,
+        }),
+      ).toHaveCount(0);
+      await expect(
+        new AxeBuilder({ page }).include(".session-view").analyze(),
+      ).resolves.toMatchObject({ violations: [] });
+      await reader.press("End");
+      await expect(reader).toContainText("Final turn from the original file.");
+      expect(await calls(page, "open_transcript")).toContainEqual({
+        id,
+        conflictId: null,
+        localOriginal: true,
+      });
+      expect(await calls(page, "session_messages")).not.toContainEqual(
+        expect.objectContaining({ id }),
+      );
+      expect(await calls(page, "handoff_candidates")).toEqual([]);
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await expect(row).toBeVisible();
+    }
+  });
+}
+
+test("an oversized session can switch between the original, shared, and incoming transcripts", async ({
+  page,
+}) => {
+  await detailFixture(page, { oversizedSessions: true });
+  await openSession(page, "Long maintenance session");
+  const view = page.getByRole("region", { name: "Session details" });
+  const reader = view.getByRole("region", { name: "Transcript text" });
+  const local = view.getByRole("button", {
+    name: "View local transcript",
+    exact: true,
+  });
+  const shared = view.getByRole("button", {
+    name: "View shared version",
+    exact: true,
+  });
+  const incoming = view.getByRole("button", {
+    name: "View incoming version",
+    exact: true,
+  });
+  await expect(reader).toContainText(
+    "First turn from the original file on this Mac.",
+  );
+  await expect(local).toHaveAttribute("aria-pressed", "true");
+  await expect(shared).toHaveAttribute("aria-pressed", "false");
+  await expect(incoming).toHaveAttribute("aria-pressed", "false");
+  await shared.click();
+  await expect(reader).toContainText(
+    "Last published version of this conversation.",
+  );
+  await expect(local).toHaveAttribute("aria-pressed", "false");
+  await expect(shared).toHaveAttribute("aria-pressed", "true");
+  await expect(incoming).toHaveAttribute("aria-pressed", "false");
+  await incoming.click();
+  await expect(reader).toContainText("Some content");
+  await expect(local).toHaveAttribute("aria-pressed", "false");
+  await expect(shared).toHaveAttribute("aria-pressed", "false");
+  await expect(incoming).toHaveAttribute("aria-pressed", "true");
+  await local.click();
+  await expect(reader).toContainText(
+    "First turn from the original file on this Mac.",
+  );
+  await expect(local).toHaveAttribute("aria-pressed", "true");
+  expect(await calls(page, "open_transcript")).toEqual([
+    { id: "session-c", conflictId: null, localOriginal: true },
+    { id: "session-c", conflictId: null },
+    { id: "session-c", conflictId: "conflict-1" },
+    { id: "session-c", conflictId: null, localOriginal: true },
+  ]);
+});
+
+test("an oversized compressed transcript explains how to read the original", async ({
+  page,
+}) => {
+  await detailFixture(page, {
+    oversizedSessions: true,
+    oversizedReaderIssue: "oversized_transcript_compressed",
+  });
+  await openSession(page, "Local release investigation");
+  const view = page.getByRole("region", { name: "Session details" });
+  await expect(view.getByText("Transcript preview unavailable")).toBeVisible();
+  await expect(
+    view.getByText(
+      "Open this session in Codex to read its compressed transcript.",
+    ),
+  ).toBeVisible();
+  await expect(
+    view.getByRole("button", { name: /Retry|Download session/ }),
+  ).toHaveCount(0);
+});
 
 test("session web links open through the native browser command", async ({
   page,
@@ -1812,6 +2113,73 @@ test("opening retains the existing fork and only the explicit action creates ano
   await expect(page.getByRole("img", { name: "Forked session" })).toHaveCount(
     2,
   );
+});
+
+test("a chosen terminal is saved as the default for every session", async ({
+  page,
+}) => {
+  await detailFixture(page, { cliOrigin: true });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await chooseTerminal(page, "iTerm2");
+  await expect
+    .poll(() => calls(page, "set_session_terminal"))
+    .toEqual([{ destination: "iterm2" }]);
+  await page
+    .getByRole("menuitem", { name: /^(Open|Fork) in Codex CLI/ })
+    .first()
+    .click();
+  expect((await calls(page, "resume_session")).at(-1)).toMatchObject({
+    tool: "codex",
+    destination: "iterm2",
+  });
+});
+
+test("a saved terminal is the default terminal for another session", async ({
+  page,
+}) => {
+  await detailFixture(page, { savedTerminal: "iterm2" });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("iTerm2");
+  await page
+    .getByRole("menuitem", { name: /^(Open|Fork) in Codex CLI/ })
+    .first()
+    .click();
+  expect((await calls(page, "resume_session")).at(-1)).toMatchObject({
+    tool: "codex",
+    destination: "iterm2",
+  });
+  expect(await calls(page, "set_session_terminal")).toEqual([]);
+});
+
+test("a terminal choice that cannot be saved reports the error", async ({
+  page,
+}) => {
+  await detailFixture(page, { cliOrigin: true, terminalSaveError: true });
+  await openSession(page);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
+  await chooseTerminal(page, "Warp");
+  const toast = page.locator("[data-orka-toast]");
+  await expect(toast.getByRole("alert")).toHaveText(
+    "Couldn’t complete this action",
+  );
+  await toast.getByRole("button", { name: "View details" }).click();
+  await expect(
+    page.getByText("Couldn’t save the terminal choice"),
+  ).toBeVisible();
+  // The choice still applies to this menu.
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("Warp");
 });
 
 test("explicit forks can use the selected terminal without changing the opening default", async ({
@@ -1956,7 +2324,6 @@ test("session destinations render icons provided by the local app discovery", as
       .toBe(32);
   }
   await chooseTerminal(page, "Warp");
-  // An unreadable app icon must preserve the destination and its action.
   await page.evaluate(() => {
     const image = document.querySelector(
       '.session-launcher-popover button img[src*="warp"]',
@@ -2051,7 +2418,6 @@ test("missing default app leaves alternatives and download available", async ({
   await page
     .getByRole("button", { name: "Choose how to open session" })
     .click();
-  // The reason an option is unavailable is its hover title.
   const unavailable = page.getByRole("menuitem", {
     name: "Fork in Codex",
     exact: true,
@@ -2472,7 +2838,6 @@ for (const [tool, sourceTitle, label] of [
           exact: true,
         }),
       ).toHaveText(`Fork and open in ${label}`);
-      // The launcher sits in the rail or below the title, never beside it.
       const heading = page.locator(".detail-title-card");
       expect((await heading.boundingBox())!.width).toBeGreaterThanOrEqual(280);
       const trigger = page.getByRole("button", {
@@ -2556,7 +2921,6 @@ for (const width of [1160, 900])
       if (/node_modules.*mermaid|\/mermaid[^/]*\.js/.test(request.url()))
         diagramRequests.push(request.url());
     });
-    // Apply the native app's existing policy; no wider permissions are needed.
     await page.route("**/", async (route) => {
       if (route.request().resourceType() !== "document")
         return route.continue();
@@ -2998,6 +3362,30 @@ test("synced Mermaid cannot enable HTML or interactive links through directives"
   ).toHaveCount(0);
 });
 
+test("Mermaid diagram nodes keep the invisible utility class", async ({
+  page,
+}) => {
+  await detailFixture(page);
+  await readerContent(
+    page,
+    [
+      "```mermaid",
+      "flowchart LR",
+      "  A[Spacer] --> B[Visible node]",
+      "  class A invisible",
+      "```",
+    ].join("\n"),
+  );
+  await openMemory(page);
+  const diagram = page.getByRole("img", { name: "Mermaid diagram" });
+  await expect(diagram.locator("svg")).toBeVisible();
+  await expect(diagram.locator("g.node.invisible")).toHaveCSS(
+    "visibility",
+    "hidden",
+  );
+  await expect(diagram.locator("g.node:not(.invisible)")).toBeVisible();
+});
+
 test("resource reads work offline and reuse the current revision on return", async ({
   page,
   context,
@@ -3008,7 +3396,6 @@ test("resource reads work offline and reuse the current revision on return", asy
   await page
     .getByRole("button", { name: "Back to Memories", exact: true })
     .click();
-  // The reader chunk is loaded; the next, uncached native read must work offline.
   await context.setOffline(true);
   await page
     .getByRole("button", { name: "Architecture notes", exact: true })
@@ -3056,8 +3443,6 @@ test("a new revision refreshes the open resource instead of serving the cached v
     };
   });
   await openMemory(page);
-  // A reveal can briefly contain both panes. Check the settled document list
-  // atomically so the assertion retries until one current document remains.
   await expect(
     page.getByRole("article", { name: "Rendered Markdown" }),
   ).toHaveText(["Version 1"]);
@@ -3386,4 +3771,115 @@ test("a late prompt cannot copy context after selecting another session", async 
     }),
   ).toBeEnabled();
   expect(await page.evaluate(() => (window as any).copiedText)).toBeUndefined();
+});
+
+test("hands off the reviewed incoming version from the detail menu and session launcher", async ({
+  page,
+}) => {
+  await detailFixture(page, {
+    browserHandoffs: "conflict",
+    holdIncomingConversation: true,
+  });
+  await openSession(page);
+  await page.getByRole("button", { name: "View incoming version" }).click();
+  await expect
+    .poll(() => calls(page, "session_messages"))
+    .toContainEqual(
+      expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
+    );
+  await page
+    .getByRole("button", { name: "Choose how to open session", exact: true })
+    .click();
+  await expect(
+    page.getByRole("menu", { name: "Open session", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Share handoff link…", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() =>
+    (
+      window as unknown as { finishIncomingRead: () => void }
+    ).finishIncomingRead(),
+  );
+  await expect(
+    page.getByText("Incoming conversation", { exact: true }),
+  ).toBeVisible();
+  for (const trigger of [
+    "More resource actions",
+    "Choose how to open session",
+  ]) {
+    await page.getByRole("button", { name: trigger, exact: true }).click();
+    if (trigger === "More resource actions")
+      await page
+        .getByRole("menuitem", { name: "More actions", exact: true })
+        .press("ArrowRight");
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Test stopped after recording the request.",
+    );
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+  const selection = expect.objectContaining({
+    sessionId: "session-c",
+    sessionSnapshot: {
+      conflictId: "conflict-1",
+      snapshotHash: "incoming-content",
+    },
+  });
+  expect(await calls(page, "handoff_candidates")).toEqual([
+    selection,
+    selection,
+  ]);
+  const create = {
+    input: expect.objectContaining({
+      sessionId: "session-c",
+      sessionSnapshot: {
+        conflictId: "conflict-1",
+        snapshotHash: "incoming-content",
+        title: "Incoming session",
+      },
+    }),
+  };
+  expect(await calls(page, "create_handoff")).toEqual([create, create]);
+});
+
+test("a changed live conversation or full transcript must be reviewed before sharing", async ({
+  page,
+}) => {
+  await detailFixture(page, { browserHandoffs: "live" });
+  await openSession(page);
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  for (const mode of ["Conversation", "Transcript"]) {
+    if (mode === "Transcript")
+      await page
+        .getByRole("button", { name: "Transcript", exact: true })
+        .click();
+    await page
+      .getByRole("button", { name: "Choose how to open session" })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Reopen the session to review it",
+    );
+    await expect(
+      dialog.getByRole("button", { name: "Create handoff link" }),
+    ).toHaveCount(0);
+    await dialog
+      .getByRole("button", { name: "Close", exact: true })
+      .last()
+      .click();
+  }
+  expect(await calls(page, "handoff_candidates")).toEqual(
+    ["conversation-version", "shared-snapshot"].map((snapshotHash) =>
+      expect.objectContaining({ sessionSnapshot: { snapshotHash } }),
+    ),
+  );
+  expect(await calls(page, "create_handoff")).toEqual([]);
 });

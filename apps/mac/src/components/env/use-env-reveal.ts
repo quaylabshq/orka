@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { EnvConnection } from "./use-env-connection.js";
 
-/** Keeps revealed secrets scoped to one view and hides them on blur or expiry. */
 export function useEnvReveal(
   context: string,
   { active, env, run }: EnvConnection,

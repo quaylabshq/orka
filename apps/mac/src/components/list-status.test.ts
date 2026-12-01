@@ -62,7 +62,6 @@ const readFailure = {
 const stale =
   "409: Resource changed; refresh and review the exact version again";
 
-/** The parts of an item's data that each make one status hold. */
 interface Part {
   resource?: Partial<ProjectResource>;
   conflicted?: boolean;
@@ -74,6 +73,9 @@ interface Part {
 }
 const produces: Record<ListStatusKey, (kind: ListKind) => Part> = {
   conflict: () => ({ conflicted: true }),
+  "oversized-session": () => ({
+    resource: { oversizedLocalSession: { sizeBytes: 134217729 } },
+  }),
   "upload-failed": () => ({ uploads: [upload("503: Service unavailable")] }),
   "could-not-read": () => ({ errors: [readFailure], files: [readFailureFile] }),
   "upload-refused": () => ({ uploads: [upload("403: Sharing is disabled")] }),
@@ -105,7 +107,7 @@ const keyOf = (kind: ListKind, ...parts: Part[]) =>
 const kinds: ListKind[] = ["session", "plan", "memory"];
 
 describe("listStatuses", () => {
-  it("offers six statuses on Sessions and seven on Plans and Memories, failures first", () => {
+  it("offers seven statuses on each collection, with the size limit only on Sessions", () => {
     const seven = [
       ["Conflict", "red"],
       ["Upload failed", "red"],
@@ -119,9 +121,11 @@ describe("listStatuses", () => {
       listStatuses[kind].map(({ label, tone }) => [label, tone]);
     expect(shown("plan")).toEqual(seven);
     expect(shown("memory")).toEqual(seven);
-    expect(shown("session")).toEqual(
-      seven.filter(([label]) => label !== "Needs review"),
-    );
+    expect(shown("session")).toEqual([
+      seven[0],
+      ["Over 128 MB", "amber"],
+      ...seven.slice(1).filter(([label]) => label !== "Needs review"),
+    ]);
   });
 });
 
@@ -206,8 +210,6 @@ describe("listStatus edge cases", () => {
     expect(keyOf("session", osError, { files: [readFailureFile] })).toBe(
       "could-not-read",
     );
-    // A bare OS error names its file only through the source, so another
-    // file's error, or a rescan of the item, is not this item's read failure.
     expect(keyOf("session", osError, { files: ["/work/other.jsonl"] })).toBe(
       null,
     );
@@ -294,8 +296,6 @@ describe("listStatus from the project snapshot", () => {
           source: "p:repo:scan:instructions/AGENTS.md",
           error: "No such file or directory (os error 2)",
         },
-        // A plan kept in a session transcript has no file of its own, and a
-        // rescan of a bound item reports on the item, not on reading a file.
         {
           source: "p:repo:scan:plan:codex/thread/plan.md",
           error: readFailure.error,

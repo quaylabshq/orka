@@ -20,7 +20,6 @@ export function ProjectInviteDialog({
   projectName: string;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
-  /** Reports whether an email invite reached the mail service (503 means not). */
   onDelivery?: (email: string, delivered: boolean) => void;
 }) {
   const [emailAvailable, setEmailAvailable] = useState<boolean | null>(null);

@@ -16,7 +16,6 @@ export interface RequestAccessProps {
   state: Snapshot;
   onRefresh: () => Promise<void>;
   className?: string;
-  /** Show these controls inside a dialog owned by the caller. */
   renderInDialog?: (
     request: React.ReactNode,
     busy: boolean,
@@ -75,11 +74,9 @@ export function RequestAccess({
       } catch {
         if (!active) return;
         if (usesRolePolicies) {
-          // A failed check gives us no new information about the role.
           retryTimer = window.setTimeout(() => void load(), 5000);
           return;
         }
-        // Legacy projects still offer a request when the first check fails.
         setPermissions(
           (current) => current ?? { modes: ["hidden"], roleBased: false },
         );

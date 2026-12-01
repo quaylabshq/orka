@@ -18,7 +18,6 @@ import {
 } from "./index-pages.js";
 import { SearchField } from "./search-field.js";
 
-/** The filter categories this collection can offer, with the current picks. */
 export function useFilterCategories(
   page: IndexPage,
   resources: ProjectResource[],
@@ -38,7 +37,6 @@ export function useFilterCategories(
   );
 }
 
-/** Search, Filter, Sort, then the trailing controls and whatever the page adds. */
 export function IndexToolbar({
   page,
   showTools,
@@ -53,7 +51,6 @@ export function IndexToolbar({
   categories: FilterCategory[];
   filters: IndexFilters;
   onChange: (filters: IndexFilters) => void;
-  /** Controls at the right end, such as refresh; they can stand alone. */
   trailing?: React.ReactNode;
   actions?: React.ReactNode;
 }) {
@@ -115,8 +112,6 @@ export function IndexToolbar({
                 onChange({
                   ...filters,
                   sort: next,
-                  // A new sort starts in its natural order; picking the current
-                  // one again keeps the direction it has.
                   direction:
                     next === sort
                       ? (direction ?? filters.direction)

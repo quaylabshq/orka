@@ -27,8 +27,6 @@ function markCallout(quote: Blockquote, source: string) {
   )
     return;
 
-  // Check the authored line so escaped markers and same-line markup keep
-  // their literal meaning even after Markdown has parsed the paragraph.
   const marker = alertMarker.exec(source.slice(offset));
   if (!marker) return;
   const label = marker[1][0] + marker[1].slice(1).toLowerCase();
@@ -46,7 +44,6 @@ function markCallout(quote: Blockquote, source: string) {
 }
 
 const remarkCallouts: Plugin<[], Root> = () => (tree, file) => {
-  // The Markdown parser omits the initial BOM from its source offsets.
   const source = file.toString().replace(/^\uFEFF/, "");
   function visit(parent: Parent) {
     for (const node of parent.children) {

@@ -170,8 +170,6 @@ test("after a restart, members show from the catalog with no loading state", asy
     await screen.findByRole("button", { name: "Invite member" }),
   ).toBeTruthy();
 
-  // Reopening the tab keeps the confirmed list and owner controls on screen
-  // while the service is asked again.
   rerender(tree(false));
   rerender(tree(true));
   expect(screen.getByText("Bob")).toBeTruthy();

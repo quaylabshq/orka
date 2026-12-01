@@ -619,8 +619,6 @@ fn pi_shared_delete_preview_keeps_later_private_turns() {
     let frozen = crate::resource_commands::delete_request(&f.db, &f.project, &input).unwrap();
     assert_eq!(frozen["request"]["resource"]["deleted"], true);
     assert_eq!(frozen["request"]["resource"]["files"], json!([]));
-    // An older or foreign binding can still point at the native session. Acknowledging
-    // the shared deletion must settle it without removing Pi's own file.
     let mut deleted = resource.clone();
     deleted["deleted"] = json!(true);
     deleted["files"] = json!([]);
@@ -634,7 +632,6 @@ fn pi_shared_delete_preview_keeps_later_private_turns() {
         &binding,
     )
     .unwrap();
-    // Drive the real materialization path that removes files for other providers.
     f.project["sharing"]["session"] = json!(true);
     db::upsert(
         &f.db,
@@ -647,7 +644,6 @@ fn pi_shared_delete_preview_keeps_later_private_turns() {
     sync::materialize(&f.db, &f.project, &deleted).unwrap();
     assert_eq!(indexer::binding(&f.db, id).unwrap()["paths"], json!([]));
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    // Record the tombstone the service would return, then read the private catalog.
     sync::apply_event(&f.db, &json!({"resource":deleted,"conflicts":[]})).unwrap();
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let local = catalog["resources"]
@@ -1108,7 +1104,6 @@ fn acknowledged_skill_deletion_survives_preflight_without_inventing_local_change
     );
     assert!(f.outbox().is_empty());
 
-    // Recreating the same bytes after deletion has finished is a real restoration.
     let restored = f.root.join(".agents/skills/example");
     fs::create_dir_all(&restored).unwrap();
     fs::write(restored.join("SKILL.md"), "# Accepted skill").unwrap();

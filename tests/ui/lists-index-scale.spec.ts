@@ -9,7 +9,6 @@ const actions = (page: Page, name: string) =>
 const body = (page: Page) => page.locator(".resource-index-body");
 const scrollTop = (page: Page) =>
   body(page).evaluate((element) => element.scrollTop);
-/** Scrolls the list down, as a person would, until `row` is drawn and in view. */
 const reveal = async (page: Page, row: Locator) => {
   while (!(await row.count()))
     await body(page).evaluate((element) => {
@@ -24,10 +23,6 @@ const open = async (page: Page, label: string, scene: ListsScene = {}) => {
   await expect(page.locator(".index-table tbody th").first()).toBeVisible();
 };
 
-/**
- * Later snapshots report the session in `window.listsBumped` as updated just
- * now, so it sorts to the top of Last updated.
- */
 const bumpable = (page: Page) =>
   page.addInitScript(() => {
     let inner: any;
@@ -50,7 +45,6 @@ const bumpable = (page: Page) =>
     });
   });
 
-/** Resolves once the app has applied one more snapshot from the fixture. */
 const nextSnapshot = async (page: Page) => {
   const calls = () =>
     page.evaluate(
@@ -61,7 +55,6 @@ const nextSnapshot = async (page: Page) => {
     );
   const seen = await calls();
   await expect.poll(calls, { timeout: 10_000 }).toBeGreaterThan(seen);
-  // Let React apply it and the browser draw it.
   await page.evaluate(
     () =>
       new Promise((resolve) =>
@@ -70,11 +63,9 @@ const nextSnapshot = async (page: Page) => {
   );
 };
 
-/** WebKit on macOS moves focus to buttons with Option-Tab, as Safari does. */
 const tab = (page: Page, browserName: string) =>
   page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
 
-/** Long enough for a peek that was going to open to have opened. */
 const peekWait = 600;
 
 test("a row's peek opens when Tab reaches it, but not when focus comes back to it", async ({
@@ -84,12 +75,10 @@ test("a row's peek opens when Tab reaches it, but not when focus comes back to i
   await open(page, "Sessions");
   const first = "Fix packaged launcher identity on reinstall";
   const second = "Skills index redesign review";
-  // Keyboard navigation onto a row opens its peek.
   await actions(page, first).focus();
   await tab(page, browserName);
   await expect(title(page, second)).toBeFocused();
   await expect(peek(page)).toBeVisible();
-  // Escape from its menu hands focus back without opening the peek.
   await tab(page, browserName);
   await expect(actions(page, second)).toBeFocused();
   await page.keyboard.press("Enter");
@@ -99,7 +88,6 @@ test("a row's peek opens when Tab reaches it, but not when focus comes back to i
   await expect(actions(page, second)).toBeFocused();
   await page.waitForTimeout(peekWait);
   await expect(peek(page)).toHaveCount(0);
-  // Back from the item hands focus back without opening the peek.
   await title(page, second).focus();
   await page.keyboard.press("Enter");
   const back = page.getByRole("button", {
@@ -147,7 +135,6 @@ test("a refresh never scrolls the list back to the focused row", async ({
   expect(left).toBeGreaterThan(1000);
   await nextSnapshot(page);
   expect(await scrollTop(page)).toBe(left);
-  // Nor when the refresh moves that row somewhere else.
   await page.evaluate(() => ((window as any).listsBumped = "session-16"));
   await nextSnapshot(page);
   expect(await scrollTop(page)).toBe(left);
@@ -184,7 +171,6 @@ test("two thousand sessions draw only the rows near view and reach the last one"
   const last = page.locator('.index-table tr[aria-rowindex="2017"]');
   await expect(last).toBeInViewport();
   expect(await drawn.count()).toBeLessThan(80);
-  // Headers and the rows drawn are what a screen reader is told about.
   await expect(table.getByRole("columnheader").first()).toHaveText("Session");
   await expect(last.getByRole("rowheader")).toHaveCount(1);
 });
@@ -267,7 +253,6 @@ test("a peek with a long path stays inside the list at the minimum window", asyn
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  // Every repository folder is about 350 characters long.
   await page.addInitScript(() => {
     let inner: any;
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
@@ -293,7 +278,6 @@ test("a peek with a long path stays inside the list at the minimum window", asyn
   await open(page, "Sessions", { sessions: 60 });
   const view = (await body(page).boundingBox())!;
   const rows = page.locator(".index-table tbody tr[aria-rowindex]");
-  // The lowest row with the old 144 px of room under it.
   const index = await rows.evaluateAll((elements, bottom) => {
     let last = 0;
     elements.forEach((element, position) => {
@@ -313,16 +297,11 @@ test("a peek with a long path stays inside the list at the minimum window", asyn
   expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height);
 });
 
-/**
- * Scrolls the list well past its start, then expects the heading row right
- * under the toolbar, with the toolbar and headings covering the rows behind them.
- */
 const expectHeadingsUnderToolbar = async (page: Page) => {
   await body(page).evaluate((element) => {
     element.scrollTop = element.scrollHeight / 2;
   });
   expect(await scrollTop(page)).toBeGreaterThan(1000);
-  // The cells stick; their row keeps its place at the top of the table.
   const headings = page.locator(".index-table thead th");
   await expect(headings.first()).toBeInViewport();
   const toolbar = (await page.locator(".index-head").boundingBox())!;
@@ -340,11 +319,9 @@ const expectHeadingsUnderToolbar = async (page: Page) => {
   });
   expect(strip).toEqual([false, false, false]);
   const box = (await headings.first().boundingBox())!;
-  // Only the table's top edge, a pixel, lies between them.
   const gap = box.y - (toolbar.y + toolbar.height);
   expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThanOrEqual(1);
-  // The headings span the table, even with rows left undrawn.
   const table = (await page.locator(".index-table").boundingBox())!;
   const end = (await headings.last().boundingBox())!;
   expect(table.x + table.width - (end.x + end.width)).toBeLessThan(2);
@@ -361,7 +338,6 @@ const expectHeadingsUnderToolbar = async (page: Page) => {
     );
   });
   expect(covered).toEqual([]);
-  // Rows really are passing beneath the headings.
   const under = await page
     .locator(".index-table tbody tr[aria-rowindex]")
     .evaluateAll(

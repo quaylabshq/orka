@@ -110,7 +110,6 @@ test("an inactive project explains the pause and offers export and removal", asy
       },
     ]);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  // After local removal, the remaining active project is shown.
   await expect(
     page.getByRole("heading", { name: "Home", exact: true }),
   ).toBeVisible();

@@ -41,7 +41,6 @@ impl From<ProtectionError> for String {
 
 fn git_command(checkout: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("/usr/bin/git");
-    // Hooks may inherit Git's environment for a different checkout or index.
     for key in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -91,7 +90,6 @@ pub(crate) fn untracked(
     Ok(())
 }
 
-/// Check user-owned paths without changing Git's ignore rules.
 pub(crate) fn check_hook_ownership(
     checkout: &Path,
     relative: &Path,
@@ -121,7 +119,6 @@ pub(crate) fn check_hook_ownership(
             .into());
     }
     write.map_err(|error| error.to_string())?;
-    // Verbose NUL-delimited records contain source, line, pattern and path.
     if output
         .stdout
         .split(|byte| *byte == 0)
@@ -287,8 +284,6 @@ pub(crate) fn scratch(relative: &Path) -> PathBuf {
     ))
 }
 
-/// The caller protects both paths and journals ownership before publication.
-/// No scratch name aliases an existing user file, even after a crash.
 pub(crate) fn publish(
     path: &Path,
     scratch: &Path,

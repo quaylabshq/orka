@@ -20,7 +20,6 @@ import { projectLabel } from "../project-navigation.js";
 
 const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 
-/** Format only an authoritative deadline returned by the service. */
 export function restorableUntil(value?: string | null) {
   if (!value) return null;
   const date = new Date(value);
@@ -61,7 +60,6 @@ function groupProjects(catalog?: ProjectCatalog) {
     deleted: [],
     unavailable: [],
   };
-  // The owner recovery lists also include projects removed from this Mac.
   const projects = new Map(
     [
       ...(catalog?.managedProjects ?? []),
@@ -224,7 +222,6 @@ export function SettingsDanger({
         if (kind === "leave" && typeof catalog.policyRevision === "number")
           setPolicyRevision(catalog.policyRevision);
       })
-      // Membership counts are optional; never fabricate a team size.
       .catch(() => {});
     return () => {
       active = false;

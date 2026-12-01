@@ -248,8 +248,6 @@ fn install(db: &Connection, project: &Value, skill: &GlobalSkill) -> Result<Valu
 pub use crate::context_sharing::complete as complete_share;
 pub use crate::context_sharing::queue as queue_share;
 
-/// The importing Mac already chose these exact bytes. Never overwrite edits or
-/// skip installation review for a different package or another person's import.
 pub fn adopt_import(
     db: &Connection,
     project: &Value,
@@ -324,7 +322,6 @@ pub fn adopt_import(
     Ok(candidate)
 }
 
-/// A local reading catalog, separate from the resources authorized for sharing.
 pub fn local_skills(db: &Connection, project: &Value) -> Result<Vec<Value>> {
     let Some(root) = project["path"].as_str().map(Path::new) else {
         return Ok(vec![]);
@@ -380,7 +377,6 @@ pub fn local_skills(db: &Connection, project: &Value) -> Result<Vec<Value>> {
     Ok(skills)
 }
 
-/// Recover origin for imports from earlier builds once, without reading chat history.
 pub fn global_origin(db: &Connection, resource: &Value) -> Result<bool> {
     let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
     let key = format!("global-skill-origin:{id}");
@@ -434,7 +430,6 @@ pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -
         let db = scope.open()?;
         let project = governance::project(&db, &project_id)?;
         let project = crate::sources::select(&project, source_id.as_deref())?;
-        // Read the saved order before the UI requests a history refresh.
         let mut scan = scan(&db, &project)?;
         scan.usage = skill_usage::cached_global(&scope);
         Ok(scan)

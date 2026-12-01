@@ -10,30 +10,26 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionConflict } from "@portable/protocol";
-import type { WorkspaceResource as Resource } from "../types.js";
+import type { ProjectResource as Resource } from "../types.js";
 import type { Inspection, SessionSnapshotSelection } from "../types.js";
 
-/** The comparison to select when opening a resource reader. */
 export type ResourceComparison = "changes" | { conflictId: string };
 
 export interface ResourceView {
-  /** The inspected file: SKILL.md for skills, session.jsonl for sessions, otherwise the first file. */
   file: string;
   setFile: Dispatch<SetStateAction<string>>;
   inspection: Inspection | null;
   inspectionError: string;
   retryInspection: () => void;
-  /** The conflict version being read; empty for the shared version. */
   preview: string;
-  setPreview: Dispatch<SetStateAction<string>>;
-  /** The preserved side displayed during a session conflict. */
+  setPreview: (conflictId: string) => void;
+  viewSharedSession: () => void;
   sessionVersion?: Resource;
   sessionContentKey: string;
-  /** Undefined for a live reader, null for a deleted comparison side. */
   sessionSelection?: SessionSnapshotSelection | null;
   fullTranscript: boolean;
+  transcriptOnly: boolean;
   setFullTranscript: Dispatch<SetStateAction<boolean>>;
-  /** Literal line diff against the previous revision. */
   changes: boolean;
   setChanges: Dispatch<SetStateAction<boolean>>;
   rawMarkdown: boolean;
@@ -42,16 +38,13 @@ export interface ResourceView {
   onTranscriptReady: () => void;
 }
 
-/**
- * Reading state for the selected resource and the native inspection that
- * matches it. Sessions only inspect the raw transcript in transcript mode.
- */
 export function useResourceView(
   resourceId: string,
   resource: Resource | undefined,
   conflicts: SessionConflict[],
   scope: string,
   deviceId?: string,
+  sharedSession?: Resource,
 ): ResourceView {
   const loaded = Boolean(resource);
   const defaultFile =
@@ -69,8 +62,21 @@ export function useResourceView(
   ]);
   const [file, setFile] = useState(defaultFile);
   const [selection, setSelection] = useState(selectionKey);
-  const [preview, setPreview] = useState("");
-  const [fullTranscript, setFullTranscript] = useState(false);
+  const [chosenPreview, setPreview] = useState<string | null>("");
+  const preview =
+    chosenPreview ||
+    (resource?.kind === "session" && resource.deleted
+      ? (conflicts.find(
+          (c) => c.resourceId === resource.resourceId && !c.candidate.deleted,
+        )?.id ?? "")
+      : "");
+  const [showTranscript, setFullTranscript] = useState(false);
+  const selectedSharedSession =
+    chosenPreview === null ? sharedSession : undefined;
+  const transcriptOnly = Boolean(
+    resource?.oversizedLocalSession && !preview && !selectedSharedSession,
+  );
+  const fullTranscript = transcriptOnly || showTranscript;
   const [changes, setChanges] = useState(false);
   const [rawMarkdown, setRawMarkdown] = useState(false);
   const id = resource?.resourceId;
@@ -78,8 +84,6 @@ export function useResourceView(
   useEffect(() => {
     setRawMarkdown(false);
   }, [resourceId, file, preview]);
-  // Reset on selection, and again when the resource arrives after its id did
-  // (a deep link handled before the first snapshot).
   useEffect(() => {
     setFile(defaultFile);
     setSelection(selectionKey);
@@ -88,8 +92,12 @@ export function useResourceView(
     setPreview("");
   }, [selectionKey, defaultFile]);
   useEffect(() => {
-    if (preview && !conflicts.some((c) => c.id === preview)) setPreview("");
-  }, [conflicts, preview]);
+    if (
+      (preview && !conflicts.some((c) => c.id === preview)) ||
+      (chosenPreview === null && !sharedSession)
+    )
+      setPreview("");
+  }, [chosenPreview, conflicts, preview, sharedSession]);
   const sessionConflicts = conflicts.filter(
     (item) =>
       item.resourceId === id &&
@@ -98,24 +106,26 @@ export function useResourceView(
   const conflict = sessionConflicts.find((item) => item.id === preview);
   const sessionVersion =
     kind === "session" && sessionConflicts.length
-      ? (conflict?.candidate ?? resource)
+      ? (conflict?.candidate ?? selectedSharedSession ?? resource)
       : undefined;
-  const sessionSelection = !sessionVersion
-    ? undefined
-    : sessionVersion.deleted
-      ? null
-      : {
-          conflictId: conflict?.id,
-          reviewed: {
-            projectId: sessionVersion.projectId,
-            resourceId: sessionVersion.resourceId,
-            source: sessionVersion.source,
-            files: sessionVersion.files.map(({ path, hash }) => ({
-              path,
-              hash,
-            })),
-          },
-        };
+  const sessionSelection = transcriptOnly
+    ? null
+    : !sessionVersion
+      ? undefined
+      : sessionVersion.deleted
+        ? null
+        : {
+            conflictId: conflict?.id,
+            reviewed: {
+              projectId: sessionVersion.projectId,
+              resourceId: sessionVersion.resourceId,
+              source: sessionVersion.source,
+              files: sessionVersion.files.map(({ path, hash }) => ({
+                path,
+                hash,
+              })),
+            },
+          };
   const sessionContentKey =
     (sessionVersion ?? resource)?.files.map((item) => item.hash).join(":") ??
     "";
@@ -149,8 +159,6 @@ export function useResourceView(
         conflictId: preview || null,
         maxBytes: null,
       });
-      // Native IPC itself cannot be aborted. Consuming the signal lets Query
-      // discard a response after selection or scope changes.
       if (signal.aborted) throw new Error("Resource inspection canceled");
       return result;
     },
@@ -159,6 +167,7 @@ export function useResourceView(
     selectionKey,
     resource?.revision,
     preview,
+    transcriptOnly,
   ]);
   const [readyTranscript, setReadyTranscript] = useState<string | null>(null);
   const onTranscriptReady = useCallback(
@@ -219,12 +228,17 @@ export function useResourceView(
     },
     preview,
     setPreview,
+    viewSharedSession: () => {
+      setPreview(null);
+      if (transcriptOnly) setFullTranscript(true);
+    },
     sessionVersion,
     sessionSelection,
     sessionContentKey: sessionVersion
       ? `shared:${sessionContentKey}`
       : sessionContentKey,
     fullTranscript,
+    transcriptOnly,
     setFullTranscript,
     changes,
     setChanges,

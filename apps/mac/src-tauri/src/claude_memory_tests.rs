@@ -1,6 +1,3 @@
-//! Claude keeps auto memory per git repository. Orka must collect it from
-//! there, keep files at the older per-folder location, and collect a shared
-//! repository's memory once per project.
 use super::*;
 
 fn git(args: &[&str], dir: &Path) {
@@ -46,7 +43,6 @@ fn write(dir: &Path, name: &str, text: &str) {
     fs::write(dir.join(name), text).unwrap();
 }
 
-/// Claude memory resources Orka collected, as (source id, logical path, text).
 fn collected(f: &Fixture, project: &Value) -> Vec<(String, String, String)> {
     indexer::scan(&f.db, project).unwrap();
     let mut found: Vec<_> = f
@@ -184,7 +180,6 @@ fn a_linked_worktree_shares_the_main_worktree_memory() {
     fs::create_dir(&impostor).unwrap();
     fs::copy(worktree.join(".git"), impostor.join(".git")).unwrap();
     assert_eq!(indexer::claude_memory_root(&impostor), impostor);
-    // A folder without readable Git metadata keeps its own path.
     let broken = f.root.parent().unwrap().join("broken");
     fs::create_dir_all(&broken).unwrap();
     fs::write(broken.join(".git"), "gitdir: /does/not/exist\n").unwrap();
@@ -230,7 +225,6 @@ fn files_at_the_older_per_folder_location_are_kept_and_claude_wins_a_shared_name
             ),
         ]
     );
-    // Files Orka already tracks at the older location stay inside a safe base.
     let tracked = older.join("teammate.md");
     assert_eq!(indexer::claude_memory_base(&sub, &tracked).unwrap(), older);
     assert_eq!(
@@ -250,7 +244,6 @@ fn source_folders_sharing_a_repository_collect_its_memory_once() {
     }
     let memory = indexer::claude_memory(&root).unwrap();
     write(&memory, "MEMORY.md", "Repository learning\n");
-    // Without the repository root connected, the first folder by path owns it.
     let project = connect(
         &f,
         json!([{"id":"b","path":root.join("b")},{"id":"a","path":root.join("a")}]),
@@ -263,7 +256,6 @@ fn source_folders_sharing_a_repository_collect_its_memory_once() {
             "Repository learning\n".into()
         )]
     );
-    // A late root registration must not re-upload the file under another ID.
     let expected = collected(&f, &project);
     let project = connect(
         &f,
@@ -527,7 +519,6 @@ fn user_settings_can_move_claude_memory_and_project_settings_override_them() {
     );
     assert_eq!(indexer::claude_memory(&f.root).unwrap(), project);
     assert!(indexer::claude_memory_base(&f.root, &project.join("MEMORY.md")).is_err());
-    // A broken user file is skipped; a broken trusted project file still fails.
     fs::remove_file(f.root.join(".claude/settings.local.json")).unwrap();
     fs::write(user.join("settings.json"), "{ not json").unwrap();
     assert_ne!(indexer::claude_memory(&f.root).unwrap(), custom);

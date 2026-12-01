@@ -43,7 +43,6 @@ for (const width of [1160, 900]) {
       );
       await expect(collection.getByRole("status")).toHaveClass("sr-only");
       await expect(skeleton).not.toContainText(/Loading/);
-      // The table's own header sits over placeholder rows of its height.
       await expect(skeleton.locator("thead th")).toHaveText([...headings, ""]);
       const rows = skeleton.locator("tbody tr");
       await expect(rows).toHaveCount(8);
@@ -82,7 +81,6 @@ for (const width of [1160, 900]) {
         }),
       ).toBeVisible();
       await expect(skeleton).toHaveCount(0);
-      // The loaded table keeps the header the skeleton drew.
       await expect(collection.locator("thead th")).toHaveText([
         ...headings,
         "Actions",

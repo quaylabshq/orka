@@ -1,5 +1,3 @@
-//! Each former writer of the `syncRequest` flag now queues the projects it
-//! changed. The flag stays readable for older builds, but nothing here writes it.
 use super::*;
 use crate::sync_queue::{Priority, SyncQueue, WORKSPACE};
 
@@ -136,8 +134,6 @@ fn a_teammates_changed_session_queues_its_project_at_local_priority() {
         json!({"type":"user","cwd":f.root,"sessionId":native_id,"version":"2.1.286","message":{"role":"user","content":"Teammate turn"}}),
     ];
     fs::write(&path, native::encode(&records)).unwrap();
-    // A session this Mac did not create: its contents changed locally, so the
-    // project needs one more sync to send a copy back.
     let binding = json!({"nativeId":native_id,"paths":[path],"lastSeenHash":"stale","base":{"resourceId":resource,"owner":uuid::Uuid::new_v4().to_string(),"projectId":f.project["id"]}});
     db::upsert(
         &f.db,

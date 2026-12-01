@@ -11,13 +11,8 @@ import type { ProjectResource, SessionPage } from "../types.js";
 import { useWorkspaceScope } from "./workspace-cache.js";
 
 const SESSION_PAGE_SIZE = 40;
-/** The native command serves at most this many turns per call. */
 const SESSION_PAGE_LIMIT = 200;
 
-/**
- * Message pages for one catalog version. Local forks can grow before discovery
- * updates their hashes, so their readers also revalidate on each visit.
- */
 export class SessionMessagesQuery {
   static key(scope: string, id: string, conflict: string, content: string) {
     return ["session-messages", scope, id, conflict, content] as const;
@@ -41,7 +36,7 @@ export class SessionMessagesQuery {
     scope: string,
     session: ProjectResource,
   ) {
-    if (session.kind !== "session") return;
+    if (session.kind !== "session" || session.oversizedLocalSession) return;
     return client.prefetchInfiniteQuery({
       ...this.options(
         scope,
@@ -53,23 +48,17 @@ export class SessionMessagesQuery {
     });
   }
 
-  /** Whether two keys read the same session and conflict, at any content. */
   static sameSession(a: QueryKey, b: QueryKey) {
     return a.slice(0, 4).every((part, index) => part === b[index]);
   }
 }
 
-/**
- * Pages through a session's readable turns, oldest first. Only the requested
- * window crosses the native bridge; the parsed transcript stays native-side.
- * Returning to a session reads the shared cache. When its content changes,
- * the earlier turns stay visible until the new version's first page arrives.
- */
 export function useSessionMessages(
   id: string,
   conflictId: string,
   contentKey: string,
   refreshOnMount = false,
+  enabled = true,
 ) {
   const scope = useWorkspaceScope();
   const client = useQueryClient();
@@ -80,15 +69,12 @@ export function useSessionMessages(
     contentKey,
   );
   const key = options.queryKey;
-  // A pending read may have captured an older native file before this visit.
-  // Refetch-on-mount alone can deduplicate an existing background read.
   const pendingAtMount = useRef(
-    refreshOnMount &&
+    enabled &&
+      refreshOnMount &&
       !conflictId &&
       client.getQueryState(key)?.fetchStatus === "fetching",
   );
-  // Keep confirmed turns across content changes and failed refreshes. Query's
-  // placeholder data disappears on error, when the earlier turns remain useful.
   const previous = useRef<{
     key: QueryKey;
     data: InfiniteData<SessionPage>;
@@ -103,6 +89,7 @@ export function useSessionMessages(
     earlier?.pages.flatMap((page) => page.messages ?? []).length ?? 0;
   const query = useInfiniteQuery({
     ...options,
+    enabled,
     refetchOnMount: refreshOnMount && !conflictId ? "always" : false,
     initialPageParam: {
       offset: 0,
@@ -116,7 +103,7 @@ export function useSessionMessages(
     },
   });
   useEffect(() => {
-    if (!pendingAtMount.current) return;
+    if (!enabled || !pendingAtMount.current) return;
     pendingAtMount.current = false;
     const filters = {
       queryKey: SessionMessagesQuery.key(scope, id, conflictId, contentKey),
@@ -129,7 +116,7 @@ export function useSessionMessages(
     return () => {
       active = false;
     };
-  }, [client, scope, id, conflictId, contentKey]);
+  }, [client, scope, id, conflictId, contentKey, enabled]);
   if (query.data) previous.current = { key, data: query.data };
   const data = query.data ?? earlier;
   const messages = data?.pages.flatMap((page) => page.messages ?? []);
@@ -138,9 +125,12 @@ export function useSessionMessages(
   const error = query.error ? String(query.error) : "";
   return {
     messages: messages ?? [],
+    // Paging can cross a live-file update. Keep the identity of the first displayed page.
+    sessionSnapshot: last?.removed
+      ? null
+      : (data?.pages[0]?.sessionSnapshot ?? null),
     total: last ? (last.total ?? messages?.length ?? 0) : null,
     loading,
-    /** No turns to show yet, from the cache or an earlier version. */
     pending: query.isPending && !data,
     error,
     removed: last?.removed === true,

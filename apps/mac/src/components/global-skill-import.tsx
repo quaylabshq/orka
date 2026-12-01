@@ -62,16 +62,11 @@ interface ImportResult {
 }
 type Run = (action: () => Promise<unknown>) => Promise<void>;
 
-/** How long the pointer rests on a row before its details open. */
 const PEEK_DELAY = 400;
-/** After this long the Add button says it is waiting on a running sync. */
 const SYNC_WAIT_MS = 5000;
-/** The one per-skill failure a second attempt can fix: the list went stale. */
 const STALE_SKILL = "Global skill unavailable. Scan again.";
-/** Native's wording when the project already has a skill folder of that name. */
 const NAME_TAKEN =
   "A skill with this folder name is already in the project. Existing files were preserved.";
-/** A toast has room for one short reason. */
 const reason = (error?: string) =>
   error === NAME_TAKEN
     ? "A skill with the same folder name is already in this project."
@@ -101,7 +96,6 @@ function AgentLogos({ agents }: { agents: Agent[] }) {
   );
 }
 
-/** Paths keep both ends readable: the home folder and the skill's own name. */
 function middle(path: string, max = 38) {
   if (path.length <= max) return path;
   const tail = Math.ceil((max - 1) * 0.45);
@@ -119,7 +113,6 @@ export function GlobalSkillImport({
   busy: boolean;
   run: Run;
   onReview: () => void;
-  /** Toolbar size and the short label, for use beside Filter and Sort. */
   compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -132,7 +125,6 @@ export function GlobalSkillImport({
   return (
     <Popover.Root
       open={open}
-      // Skills are being copied in; the popover stays until that finishes.
       onOpenChange={(next) => (next || !adding) && setOpen(next)}
     >
       <Popover.Trigger asChild>
@@ -194,7 +186,6 @@ export function GlobalSkillImport({
           sideOffset={8}
           collisionPadding={12}
         >
-          {/* Mounted per open, so every open reads the folders again. */}
           <AddSkills
             project={project}
             busy={busy}
@@ -233,7 +224,6 @@ function AddSkills({
   );
   const [picked, setPicked] = useState(repositories[0]?.id);
   const sourceId = picked ?? repositories[0]?.id;
-  // The first connected repository is the default only before a destination exists.
   if (picked === undefined && sourceId) setPicked(sourceId);
   const repository = repositories.find((source) => source.id === sourceId);
   const path = project.sources ? repository?.path : project.path;
@@ -251,7 +241,6 @@ function AddSkills({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  /** Why the last attempt failed, when trying again can fix it. */
   const [retry, setRetry] = useState("");
   const [failed, setFailed] = useState<Record<string, string>>({});
   const [peek, setPeek] = useState<{
@@ -310,7 +299,6 @@ function AddSkills({
     window.cancelAnimationFrame(rankingFrame.current);
     rankingFrame.current = window.requestAnimationFrame(() => {
       const usage = pendingUsage.current;
-      // Wait for the pointer and focus to leave before moving rows.
       if (!usage || list.current?.matches(":hover, :focus-within")) return;
       pendingUsage.current = undefined;
       setScan((current) => current && { ...current, usage });
@@ -360,14 +348,12 @@ function AddSkills({
     skill.exists ? "Already in project" : skill.error ? "Can’t be added" : "";
   const addable = skills.filter((skill) => !unavailable(skill));
   const search = query.trim().toLocaleLowerCase();
-  // Skills that cannot be added stay out of sight until a search asks for one.
   const visible = skills.filter(
     (skill) =>
       (search ? skill.name.toLocaleLowerCase().includes(search) : true) &&
       (search || !unavailable(skill)),
   );
   useEffect(() => {
-    // Filtering out every row removes the list without a pointer-leave event.
     if (!visible.length) applyRanking();
   }, [applyRanking, visible.length]);
   const selectable = visible.filter((skill) => !unavailable(skill));
@@ -419,7 +405,6 @@ function AddSkills({
           title: `${subject} added to ${destination}`,
         });
     }
-    // A failure that trying again cannot fix is explained once and let go.
     if (dead.length)
       notify({
         kind: "error",
@@ -448,7 +433,6 @@ function AddSkills({
     const attempted = chosen;
     const name = (id: string) =>
       attempted.find((skill) => skill.id === id)?.name ?? "A skill";
-    // Set once native has answered: a later refresh failure is not a failed add.
     let answered = false;
     let closeOnSuccess = false;
     try {
@@ -463,8 +447,6 @@ function AddSkills({
         );
         answered = true;
         const added = results.filter((item) => item.result);
-        // Native installs both local mirrors before returning a result. Its
-        // queued status applies to publishing those files, not the import.
         if (added.length) recordImported();
         if (added.length < attempted.length) record("skill_import_failed");
         let stale = results.filter((item) => item.error === STALE_SKILL);
@@ -628,8 +610,6 @@ function AddSkills({
     <div
       className="add-skills"
       onKeyDown={(event) => {
-        // A portaled menu's keys bubble here through React; only keys from
-        // inside the popover itself may submit.
         if (
           event.key === "Enter" &&
           event.currentTarget.contains(event.target as Node) &&

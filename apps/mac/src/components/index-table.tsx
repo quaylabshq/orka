@@ -36,13 +36,9 @@ import { UpdatedTime } from "./updated-time.js";
 import type { SkillSummaries } from "./use-skill-summaries.js";
 import "./index-table.css";
 
-/** How long the pointer rests on a row before its description opens. */
 const PEEK_DELAY = 400;
-/** Room a description needs under its row before it opens upward instead. */
 const PEEK_ROOM = 144;
-/** Rows drawn past each edge of the visible part of the list. */
 const OVERSCAN = 20;
-/** A row's height until one is measured; index-table.css sets it. */
 const ROW_HEIGHT = 44;
 
 const headings: Record<
@@ -113,7 +109,6 @@ function IndexStatusPill({ status }: { status: IndexStatus }) {
   );
 }
 
-/** A skill's peek: its description, and where it came from. */
 export function SkillPeek({
   skill,
   summary,
@@ -145,14 +140,12 @@ export function SkillPeek({
   );
 }
 
-/** The rows drawn, `start` up to `end` of the list, and each row's height. */
 interface RowSpan {
   start: number;
   end: number;
   height: number;
 }
 
-/** What a row does with a pointer, focus, or its menu. Stable across renders. */
 interface RowEvents {
   open: (id: string) => void;
   intent: (resource: Resource) => void;
@@ -162,7 +155,6 @@ interface RowEvents {
   menu: (id: string, open: boolean) => void;
 }
 
-/** The resource whose row holds `element`. */
 const rowOf = (element: Element | null | undefined) =>
   element
     ?.closest("tr")
@@ -194,33 +186,24 @@ export function IndexTable({
   memberName: (id: string) => string;
   statusOf: (resource: Resource) => IndexStatus | null;
   displayTitle: (resource: Resource) => string;
-  /** Columns follow the whole collection, so filtering never moves them. */
   showRepository: boolean;
   showPerson: boolean;
   sort: IndexSort;
   direction: IndexSortDirection;
-  /** Row titles are still loading. */
   busy?: boolean;
-  /** A row about to take focus, such as after Back; drawn wherever it is. */
   focusResource?: string;
   onOpen: (id: string) => void;
-  /** A pointer or focus arriving on a row, such as to prefetch it. */
   onRowIntent?: (resource: Resource) => void;
-  /** What a row's peek says after its pointer rests or it takes focus. */
   peek: (resource: Resource) => React.ReactNode;
-  /** A marker right after a row's title, such as a session's fork. */
   titleTrailing?: (resource: Resource) => React.ReactNode;
-  /** The path suffix that distinguishes a plan from another with the same title. */
   titleDetail?: (resource: Resource) => string | undefined;
 }) {
   const peekId = useId();
   const [peek, setPeek] = useState<{ id: string; above: boolean }>();
   const timer = useRef(0);
-  // An open row menu owns the row; the description stays out of its way.
   const [menu, setMenu] = useState<string>();
   const body = useRef<HTMLTableSectionElement>(null);
   const count = resources.length;
-  // Only rows near the visible part of the list are drawn.
   const [span, setSpan] = useState<RowSpan>(() => ({
     start: 0,
     end: Math.min(count, Math.ceil(window.innerHeight / ROW_HEIGHT) + OVERSCAN),
@@ -236,7 +219,6 @@ export function IndexTable({
       )
         setHeld(undefined);
     };
-    // Portalled menus and dialogs can still return focus to a row.
     document.addEventListener("focusin", release);
     return () => document.removeEventListener("focusin", release);
   }, []);
@@ -260,7 +242,6 @@ export function IndexTable({
         window.clearTimeout(timer.current);
         if (latest.current.menu !== undefined) return;
         timer.current = window.setTimeout(() => {
-          // A row near the bottom of the visible list opens its description upward.
           const view = row.closest(".resource-index-body");
           const bottom =
             view?.getBoundingClientRect().bottom ?? window.innerHeight;
@@ -305,7 +286,6 @@ export function IndexTable({
         : { start, end, height },
     );
   }, [count]);
-  /** The row of the resource `id`, when it is drawn. */
   const rowFor = (id: string | undefined) =>
     id === undefined
       ? undefined
@@ -313,8 +293,6 @@ export function IndexTable({
           ?.querySelector(`[data-resource-id="${CSS.escape(id)}"]`)
           ?.closest("tr");
   const previous = useRef(resources);
-  // A late title can re-sort the list. The row being acted on keeps its place
-  // on screen when it moves, unless the person had already scrolled it away.
   useLayoutEffect(() => {
     const before = previous.current;
     previous.current = resources;
@@ -328,29 +306,22 @@ export function IndexTable({
     const from = before.findIndex(({ resourceId }) => resourceId === id);
     const to = resources.findIndex(({ resourceId }) => resourceId === id);
     if (from < 0 || from === to) return;
-    // Rows are one height, so the row sat this far from where it is now.
     const { top, height } = row.getBoundingClientRect();
     const moved = (to - from) * height;
     const bounds = view.getBoundingClientRect();
     if (top - moved < bounds.bottom && top - moved + height > bounds.top)
       view.scrollTop += moved;
   }, [resources, menu]);
-  // The row Back is about to focus comes into view first, so the rows drawn
-  // next are the ones around it.
   useLayoutEffect(() => {
     rowFor(focusResource)?.scrollIntoView({ block: "nearest" });
   }, [focusResource]);
-  // The rows drawn follow the scroll position, the window size, and the list.
   useLayoutEffect(update, [update, resources]);
-  // The headings stick right under the toolbar, which grows with its chips
-  // and when it wraps.
   useLayoutEffect(() => {
     const table = body.current?.closest("table");
     const view = table?.closest(".resource-index-body");
     const head = view?.querySelector<HTMLElement>(":scope > .index-head");
     if (!table || !view || !head) return;
     const stick = () => {
-      // The table's top edge, drawn above the headings, stays in view too.
       const bottom =
         parseFloat(getComputedStyle(head).top) +
         head.offsetHeight +
@@ -389,16 +360,12 @@ export function IndexTable({
       window.removeEventListener("scroll", events.unpeek, true);
     };
   }, [peek, events]);
-  // A description taller than PEEK_ROOM, such as one with a long path, also
-  // opens above its row when it runs past the bottom of the list and there
-  // is more room above. It can grow as it loads.
   useLayoutEffect(() => {
     const tip = peek && !peek.above ? document.getElementById(peekId) : null;
     if (!tip) return;
     const place = () => {
       const row = tip.closest("tr")?.getBoundingClientRect();
       const view = tip.closest(".resource-index-body")?.getBoundingClientRect();
-      // Rows start below the headings, which stay in view.
       const top = tip
         .closest("table")
         ?.querySelector("thead th")
@@ -455,8 +422,6 @@ export function IndexTable({
   );
   const start = Math.min(span.start, count);
   const end = Math.min(span.end, count);
-  // Keep rows mounted while they own focus or a menu, or are about to
-  // receive focus from Back.
   const pinned = [held, menu, focusResource].flatMap((id) => {
     if (id === undefined) return [];
     const index = resources.findIndex(({ resourceId }) => resourceId === id);
@@ -467,9 +432,6 @@ export function IndexTable({
     ...Array.from({ length: end - start }, (_, offset) => start + offset),
   ].sort((a, b) => a - b);
   const rows: React.ReactNode[] = [];
-  // Rows not drawn keep their height, so the list scrolls its full length.
-  // One cell is enough: a span would count a column the window hides and
-  // add one to the table.
   const gap = (from: number, to: number) =>
     to > from &&
     rows.push(
@@ -573,8 +535,6 @@ const IndexRow = React.memo(function IndexRow({
   const id = resource.resourceId;
   const rowLabel = titleDetail ? `${title}, ${resource.logicalPath}` : title;
   const location = locationOf(resource);
-  // A row that leaves the list takes its open menu with it, and that menu
-  // never reports closing.
   useEffect(() => {
     if (!menuOpen) return;
     return () => events.menu(id, false);
@@ -644,8 +604,6 @@ const IndexRow = React.memo(function IndexRow({
           }}
           onPointerLeave={events.unpeek}
           onFocus={() => events.focus(resource)}
-          // Tab ends on the row it moved focus to. Focus handed back by a
-          // closing menu or the reader's Back leaves the peek closed.
           onKeyUp={(event) => {
             if (event.key === "Tab") events.peek(id, event.currentTarget, 0);
           }}

@@ -94,7 +94,6 @@ fn refresh_global(db: &Connection, scope: &db::CacheScope, project: &Value) -> R
     let mut usage = collect(db, &scan.skills)?;
     usage.partial |= !scan.errors.is_empty();
     if let (Ok(dir), Ok(bytes)) = (scope.path(), serde_json::to_vec(&usage)) {
-        // A cache write failure should still return the counts just computed.
         let _ = db::atomic(&dir.join(GLOBAL_CACHE_FILE), &bytes);
     }
     Ok(usage)

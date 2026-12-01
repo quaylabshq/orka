@@ -1,4 +1,3 @@
-//! Desktop-owned connector consent. Local session credentials never contain account tokens.
 use crate::{
     auth,
     db::{self, Result},
@@ -13,7 +12,8 @@ use uuid::Uuid;
 pub const RECONNECT: &str =
     "Reconnect the Orka connector in your assistant, then approve the new session in Orka.";
 const STATE_FILE: &str = "plugin-connection.json";
-const SCOPES: [&str; 3] = ["orka.read", "orka.write", "orka.manage"];
+pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
+const SCOPES: [&str; 4] = ["orka.read", "orka.write", "orka.manage", OPEN_SESSION_SCOPE];
 
 fn state_lock() -> Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -38,7 +38,6 @@ fn read_state() -> Result<Value> {
             let mut state: Value = serde_json::from_slice(&raw).map_err(|_| RECONNECT)?;
             Uuid::parse_str(state["generation"].as_str().ok_or(RECONNECT)?)
                 .map_err(|_| RECONNECT)?;
-            // Old remote-proof approvals are intentionally not migrated into desktop grants.
             if !state["sessions"].is_object() {
                 state["sessions"] = json!({});
             }
@@ -60,8 +59,6 @@ fn write_state(state: &Value) -> Result<()> {
     db::atomic(&db::root()?.join(STATE_FILE), state.to_string().as_bytes())
 }
 
-// A saved approval is not proof of a running connection. Keep legacy credentials
-// private until authenticated traffic identifies their live helper after upgrade.
 fn reconcile(state: &mut Value) -> bool {
     let before = state["sessions"].clone();
     if let Some(sessions) = state["sessions"].as_object_mut() {
@@ -87,7 +84,6 @@ fn reconcile(state: &mut Value) -> bool {
     state["sessions"] != before
 }
 
-// Import already-approved assistants before reconciliation removes old sessions.
 fn remember_approvals(state: &mut Value) -> bool {
     let apps: Vec<String> = state["sessions"]
         .as_object()
@@ -140,7 +136,6 @@ pub(crate) fn invalidate(reason: &str) -> Result<()> {
     remember_approvals(&mut state);
     state["generation"] = json!(Uuid::new_v4().to_string());
     state["reason"] = json!(reason);
-    // Keep tombstones: a live old helper must never acquire a new account's grant.
     for session in state["sessions"]
         .as_object_mut()
         .ok_or(RECONNECT)?
@@ -257,9 +252,23 @@ fn public_session(value: &Value, generation: &Value) -> Value {
     result
 }
 fn preview(value: &Value) -> Value {
+    let descriptions: Vec<_> = value["requestedScopes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|scope| match scope.as_str()? {
+            "orka.read" => Some("Read local and shared project context."),
+            "orka.write" => Some(
+                "Share content, install skills, edit memories and plans, and retry or repair sync.",
+            ),
+            "orka.manage" => Some("Manage project permissions and review requests."),
+            OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
+            _ => None,
+        })
+        .collect();
     json!({"requestId":value["requestId"],"account":value["account"],"serviceOrigin":value["binding"]["service_origin"],
         "client":value["client"],"verified":value["assistantApp"].is_string(),"scopes":value["requestedScopes"],"expiresAt":value["expiresAt"],
-        "permissionDescriptions":["Read local and shared project context.","Share selected content, install skills, update memories and plans, and retry or repair synchronization.","Manage project permissions and review requests within your existing authority."]})
+        "permissionDescriptions":descriptions})
 }
 
 pub(crate) fn initialize_session(
@@ -359,8 +368,6 @@ pub(crate) fn initialize_session(
         return Ok(result);
     }
     if state["sessions"].as_object().ok_or(RECONNECT)?.len() >= 512 {
-        // Only initialize may create a grant. A live helper initializes once; an
-        // evicted credential can only fail subsequent calls, never adopt a grant.
         let oldest = state["sessions"]
             .as_object()
             .ok_or(RECONNECT)?
@@ -430,7 +437,6 @@ pub(crate) fn identify_session(id: &str, secret: &str, peer: &Peer) -> Result<()
             return Err(RECONNECT.into());
         }
     } else {
-        // Retain a live pre-upgrade session's existing grant, never copy one by name.
         value["members"] = json!({id:{"secretHash":value["secretHash"],"process":peer.helper}});
         value["assistant"] = json!(peer.assistant);
         value.as_object_mut().ok_or(RECONNECT)?.remove("secretHash");
@@ -504,7 +510,6 @@ pub(crate) fn has_first_pending_consent() -> Result<bool> {
     Ok(first_pending_consent(&live_state()?).is_some())
 }
 
-/// Supply the main window with an initial consent request or a quiet reconnect notice.
 #[tauri::command]
 pub fn plugin_connection_attention(
     allow_prompt: bool,
@@ -685,9 +690,14 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
         .cloned()
         .unwrap_or_else(|| value["requestedScopes"].clone());
     let list = scopes.as_array().ok_or("Choose connector access")?;
+    let requested = value["requestedScopes"]
+        .as_array()
+        .ok_or("Choose connector access")?;
     if !list.contains(&json!("orka.read"))
-        || list.iter().any(|s| !SCOPES.iter().any(|a| s == a))
-        || list.len() > 3
+        || list
+            .iter()
+            .any(|s| !requested.contains(s) || !SCOPES.iter().any(|a| s == a))
+        || list.len() > SCOPES.len()
     {
         return Err("Choose read access and only the requested connector scopes".into());
     }
@@ -701,7 +711,6 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
     Ok(json!({"approved":true}))
 }
 
-// Browser OAuth handoffs no longer grant access to the desktop connector.
 pub(crate) fn callback(_raw: &str) -> Result<(String, String, String)> {
     Err("Connect the Orka desktop connector in your assistant. Browser plugin login is no longer supported.".into())
 }

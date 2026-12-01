@@ -243,7 +243,6 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
       height: 36,
     }),
   );
-  // The official hover system routes a click in the 8px gap to its nearest row.
   const skill = boxes[2];
   await page.mouse.move(skill.x + 30, skill.y - 1);
   const hover = nav.locator('[data-slot="fluid-hover-highlight"]');
@@ -272,7 +271,6 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();
-  // Reverse before the spring has settled, then check the final geometry.
   await page
     .getByRole("button", { name: "Expand sidebar", exact: true })
     .click();
@@ -329,7 +327,6 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
     collapsedSelector.y,
   );
   await page.keyboard.press("Escape");
-  // The popover restores focus to its trigger asynchronously after closing.
   await expect(collapsedProject).toBeFocused();
   const expand = page.getByRole("button", {
     name: "Expand sidebar",

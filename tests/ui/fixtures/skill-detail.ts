@@ -1,11 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { InstallPreview } from "../../../apps/mac/src/components/project-permissions.js";
 
-/**
- * One governed project with a shared, multi-file skill. Options select the
- * installation binding, local draft, cached previous version, read failures,
- * connectivity, and governance outcomes the reader and review drawer handle.
- */
 export type SkillFixtureOptions = {
   localFirstApproval?: boolean;
   access?: "publish" | "suggest" | "read";
@@ -23,9 +18,7 @@ export type SkillFixtureOptions = {
   editorFailure?: boolean;
   submitFailure?: "once" | "always";
   applyFailure?: "stale" | "error";
-  /** Hold apply-install until window.finishApply() runs, to show Installing. */
   applyHold?: boolean;
-  /** Stay on the Skills index instead of opening the skill. */
   open?: false;
   previewFailure?: "once";
   skillReviewFingerprint?: string;
@@ -80,7 +73,6 @@ const localScript = sharedScript.replace("--limit 10", "--limit 20");
 const sharedCsv =
   "platform,check,required\nmacOS,Run the test suite,yes\nWindows,Verify the affected behavior,yes\n";
 
-/** One governed project with a shared, multi-file skill and recorded invokes. */
 export async function skillFixture(
   page: Page,
   options: SkillFixtureOptions = {},
@@ -187,7 +179,6 @@ export async function skillFixture(
             },
           ]
         : [];
-      // Removals are reviewed from Requests; a pending request opens that page.
       const requests =
         installation === "removal"
           ? [

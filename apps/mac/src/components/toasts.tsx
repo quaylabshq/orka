@@ -96,7 +96,6 @@ export function ToastProvider({
   );
   scopeRef.current = scope;
   useEffect(() => {
-    // Drop old entries so returning to a project cannot resurrect its notices.
     setItems((previous) => previous.filter((item) => item.scope === scope));
   }, [scope]);
   useEffect(() => {
@@ -112,8 +111,6 @@ export function ToastProvider({
           ? target
           : null;
     };
-    // WebKit does not focus pointer-clicked buttons. Capture the click after
-    // any dialog focus trap reacts to mouse-down, but before the action runs.
     document.addEventListener("click", rememberTarget, true);
     document.addEventListener("focusin", rememberTarget, true);
     return () => {
@@ -128,8 +125,6 @@ export function ToastProvider({
   const reducedMotion = useReducedMotion();
   const notify = useCallback(
     (input: ToastInput) => {
-      // An asynchronous result from a previous project/account cannot leak into
-      // the newly selected workspace. Nothing is persisted in app settings.
       if (!input.title || scopeRef.current !== scope) return;
       if (!ENV_ENABLED && /\bENVs?\b/.test(input.title)) return;
       const target = input.returnFocusTo ?? interactionTarget.current;
@@ -220,8 +215,6 @@ export function ToastProvider({
       setPaused({ hover: false, focus: false });
     }
     if (activeId === undefined || blocked) return;
-    // This duration represents elapsed time, deliberately linear rather than a
-    // UI spring. Stopping the same motion value preserves the remaining time.
     const controls = animate(progress, 1, {
       duration: ((1 - progress.get()) * TOAST_DURATION_MS) / 1000,
       ease: "linear",
@@ -294,7 +287,6 @@ export function useToasts() {
   return context;
 }
 
-/** Radix handles Escape in document capture, before the toast's React handler. */
 export function useToastEscape() {
   const context = useContext(ToastContext);
   return (event: KeyboardEvent) => {
@@ -360,7 +352,6 @@ export function useToastNavigation(
   }, [navigation, handler]);
 }
 
-/** A modal host keeps its toast inside Radix's focus and accessibility scope. */
 export function ToastViewport({ modal = false }: { modal?: boolean }) {
   const context = useContext(ToastContext);
   const id = useId();

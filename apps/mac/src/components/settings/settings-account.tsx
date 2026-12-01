@@ -6,7 +6,6 @@ import { Icon } from "../icon.js";
 import { ServiceConnection } from "../service-connection.js";
 import { useAccount } from "../use-account.js";
 
-/** A separate draft prevents canceled service edits from leaking into sign-in. */
 export function SettingsAccount({
   state,
   busy,

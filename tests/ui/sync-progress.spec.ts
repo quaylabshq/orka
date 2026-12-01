@@ -941,7 +941,6 @@ test("an overflowing list fades as soon as the panel opens", async ({
     }));
   });
   await expect(chip(page)).toHaveAttribute("aria-label", /24 items/);
-  // Hold later snapshots so only the panel's own layout can show the fade.
   await page.evaluate(() => {
     const internals = (
       window as unknown as {
