@@ -39,22 +39,30 @@ func (s *Store) checkSkillLinks(q *Queries, project string, current, incoming Ob
 func skillMarkdownBody(data []byte) []byte {
 	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	first, rest, _ := bytes.Cut(data, []byte("\n"))
-	if !bytes.Equal(bytes.TrimSuffix(first, []byte("\r")), []byte("---")) {
+	if !bytes.Equal(bytes.TrimRight(first, " \t\r"), []byte("---")) {
 		return data
 	}
 	// Recognize the conventional skill frontmatter delimiters and a
 	// skill metadata field. An ordinary leading thematic break is prose.
 	hasSkillField := false
-	for len(rest) != 0 {
+	headerSize := 0
+	for len(rest) != 0 && headerSize <= 32_768 {
 		line, next, _ := bytes.Cut(rest, []byte("\n"))
-		switch string(bytes.TrimSuffix(line, []byte("\r"))) {
-		case "---", "...":
+		switch string(bytes.TrimRight(line, " \t\r")) {
+		case "---":
 			if hasSkillField {
 				return next
 			}
 			return data
 		}
-		hasSkillField = hasSkillField || bytes.HasPrefix(line, []byte("name:")) || bytes.HasPrefix(line, []byte("description:"))
+		key, _, field := bytes.Cut(line, []byte(":"))
+		if field {
+			switch string(bytes.TrimRight(key, " \t")) {
+			case "name", "description":
+				hasSkillField = true
+			}
+		}
+		headerSize += len(line) + 1
 		rest = next
 	}
 	return data

@@ -73,7 +73,8 @@ fn retire_candidates(
 
 // Background capture can predate the shared revision that creates the hold.
 // Its exact local files are already in the private snapshot. Keep independently
-// submitted proposals and other local versions in their original state.
+// submitted proposals and other local versions in their original state. A
+// stale upload is archived only when the retained snapshot has its exact files.
 fn archive_retained_captures(
     db: &Connection,
     project: &str,
@@ -86,7 +87,9 @@ fn archive_retained_captures(
          WHERE project=?2 AND json_extract(value,'$.resource.resourceId')=?3
            AND json_extract(value,'$.status')='local' AND json_type(value,'$.paths')='array'
            AND json_extract(value,'$.submission') IS NULL AND json_extract(value,'$.requestId') IS NULL
-           AND json_extract(value,'$.lastRejectedSubmission') IS NULL
+           AND (json_extract(value,'$.lastRejectedSubmission') IS NULL OR
+                (json_extract(value,'$.lastRejectedSubmission.resource.resourceId')=?3
+                 AND json_extract(value,'$.lastRejectedSubmission.resource.files')=json_extract(value,'$.resource.files')))
            AND json_extract(value,'$.resource.files') IN (SELECT value FROM json_each(?4))",
         params![db::now(), project, resource, json!(manifests).to_string()],
     ).map(|_| ()).map_err(|e| e.to_string())

@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "222699765ad655b1b9f9665a4ce6b04328bbdf1f",
+  "commit": "87a0aa0dd73ebca2e69fbed82c7a461a6557c94c",
   "candidate": false,
-  "sourceTreeSha256": "c5df77e71f763a6a56c8f7aa1ef51e3c9ffe9ad37a74cd356e85b821b0405c65",
+  "sourceTreeSha256": "7d2ffdb405492b510991a37f941ae0f819652a9b29b1cad35716102d4bf11a2a",
   "files": [
     {
       "path": ".dockerignore",
@@ -521,12 +521,12 @@
     },
     {
       "path": "internal/server/skill_links_test.go",
-      "sha256": "87ab40e8f14ff7364e372fe205650551c6d7c709d26d580feca3e4b8ad124f20",
+      "sha256": "74189faad111757785c7d28ba39737d5a6c2f4f488eda45530847fa40ee7092e",
       "mode": 420
     },
     {
       "path": "internal/server/skill_links.go",
-      "sha256": "3f2ad5f5e9cd1e7804f6a7df097263657b85f5e96410ac12079993888f6442f8",
+      "sha256": "4747d2d1d7e48a9e6be5742e5085fda1be5080671a3f754b75a0a63379b43ae8",
       "mode": 420
     },
     {

@@ -614,6 +614,18 @@ fn skill_decision_holds_a_stale_ordinary_publication() {
         .unwrap()
         .remove(0);
         assert_eq!(hold["sharedFiles"], shared["files"]);
+        let archived = db::rows(
+            &f.db,
+            "SELECT value FROM drafts WHERE id=?",
+            &[&row["value"]["skillImport"].as_str()],
+        )
+        .unwrap()
+        .remove(0);
+        assert_eq!(archived["status"], "dismissed");
+        assert_eq!(
+            archived["lastRejectedSubmission"],
+            draft["lastRejectedSubmission"]
+        );
         assert!(hold["mirrors"]
             .as_array()
             .unwrap()
