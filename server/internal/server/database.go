@@ -19,9 +19,11 @@ type queryer interface {
 // Queries retains the first failure, skips later SQL, and prevents a failed unit
 // of work from committing. Domain functions share it across permission checks.
 type Queries struct {
-	ctx context.Context
-	db  queryer
-	err error
+	ctx             context.Context
+	db              queryer
+	err             error
+	pullPermissions *pullPermissions
+	memoryChanges   []Object
 }
 
 func (q *Queries) Err() error { return q.err }
@@ -151,6 +153,9 @@ func (s *Store) transaction(ctx context.Context, fn func(*Queries) any) (any, er
 	}()
 	q := &Queries{ctx: ctx, db: tx}
 	result := fn(q)
+	for i := 0; i < len(q.memoryChanges) && q.err == nil; i++ {
+		s.reconcileMemoryHolds(q, q.memoryChanges[i])
+	}
 	if q.err != nil {
 		return nil, q.err
 	}
