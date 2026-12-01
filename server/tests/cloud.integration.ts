@@ -313,60 +313,163 @@ await test("exchange API: isolation, retries, merges, snapshots, and session con
       assert.equal(removed.event.resource.deleted, true);
       assert.deepEqual(await store.mutate(owner, planChange), planBase);
     }
+    const skillBody = (generate: string, attach: string, script: string) =>
+      `## Generate\nCreate ${generate} only using [the script](${script}).\n\n## Send\n${attach}\n\nSee [project docs](../README.md) and [external guidance](https://example.com/docs).\n`;
     const skill: ResourceInput = {
       ...original,
       resourceId: randomUUID(),
       kind: "skill",
       logicalPath: "test-skill",
       files: [
-        await textFile(project, "skill", "SKILL.md"),
+        await textFile(
+          project,
+          skillBody(
+            "report.md",
+            "Attach the generated report.",
+            "scripts/run.sh",
+          ),
+          "SKILL.md",
+        ),
         await textFile(project, "echo hello", "scripts/run.sh", true),
       ],
     };
-    const packageChange = { ...first, id: randomUUID(), resource: skill };
-    const skillBase = await store.mutate(owner, packageChange);
-    await store.mutate(owner, {
-      ...packageChange,
+    const pushSkill = async (change: Change, author = owner) => {
+      const response = await api("/v2/sync/push", "POST", change, author);
+      assert.equal(response.status, 200, JSON.stringify(response.value));
+      const receipt = response.value as unknown as Receipt;
+      assert.equal(receipt.conflict, false);
+      assert.deepEqual(receipt.event.resource.files, change.resource.files);
+      return receipt;
+    };
+    const skillChange = { ...first, id: randomUUID(), resource: skill };
+    const skillBase = await pushSkill(skillChange);
+    const acceptedSkillEdit: Change = {
+      ...skillChange,
       id: randomUUID(),
+      deviceId: teammateDevice,
       baseRevision: skillBase.event.revision,
       resource: {
         ...skill,
-        files: [{ ...skill.files[0], executable: true }, skill.files[1]],
+        files: [
+          await textFile(
+            project,
+            skillBody(
+              "results.md",
+              "Attach the generated report.",
+              "scripts/run.sh",
+            ),
+            "SKILL.md",
+            true,
+          ),
+          await textFile(project, "echo updated", "scripts/run.sh", true),
+        ],
       },
-    });
-    const packageMerge = await store.mutate(owner, {
-      ...packageChange,
+    };
+    const skillEdited = await pushSkill(acceptedSkillEdit, teammate);
+    assert.deepEqual(await pushSkill(acceptedSkillEdit, teammate), skillEdited);
+
+    const staleSkillEdit = await api("/v2/sync/push", "POST", {
+      ...skillChange,
       id: randomUUID(),
       baseRevision: skillBase.event.revision,
       resource: {
         ...skill,
         files: [
-          skill.files[0],
-          await textFile(project, "echo updated", "scripts/run.sh", true),
+          await textFile(
+            project,
+            skillBody(
+              "report.md",
+              "Attach legacy-report.md only.",
+              "scripts/run.sh",
+            ),
+            "SKILL.md",
+          ),
+          skill.files[1],
         ],
       },
     });
-    assert.ok(
-      packageMerge.event.resource.files.find((f) => f.path === "SKILL.md")
-        ?.executable,
-    );
-    const modeMerge = await store.mutate(owner, {
-      ...packageChange,
+    assert.equal(staleSkillEdit.status, 409);
+    assert.match(String(staleSkillEdit.value.error), /^Resource changed;/);
+
+    const editLatestSkill = {
+      ...acceptedSkillEdit,
+      deviceId: device,
+      baseRevision: skillEdited.event.revision,
+    };
+    const currentFiles = acceptedSkillEdit.resource.files;
+    const missingRoot = await api("/v2/sync/push", "POST", {
+      ...editLatestSkill,
       id: randomUUID(),
-      baseRevision: skillBase.event.revision,
+      resource: { ...skill, files: [currentFiles[1]] },
+    });
+    assert.equal(missingRoot.status, 400);
+    const denied = await api(
+      "/v2/sync/push",
+      "POST",
+      { ...editLatestSkill, id: randomUUID() },
+      outsider,
+    );
+    assert.equal(denied.status, 403);
+    const danglingReference = await api("/v2/sync/push", "POST", {
+      ...editLatestSkill,
+      id: randomUUID(),
+      resource: { ...skill, files: [currentFiles[0]] },
+    });
+    assert.equal(danglingReference.status, 400);
+    assert.equal(
+      danglingReference.value.error,
+      "Skill still links to removed package file: scripts/run.sh",
+    );
+
+    const skillFeed = await api(
+      `/v2/sync/pull?projectId=${project}&cursor=${skillBase.event.revision}`,
+      "GET",
+      undefined,
+      teammate,
+    );
+    assert.equal(skillFeed.status, 200);
+    const skillEvents = skillFeed.value.events as Receipt["event"][];
+    assert.deepEqual(
+      skillEvents
+        .filter((event) => event.resource.resourceId === skill.resourceId)
+        .map((event) => [event.resource.revision, event.resource.files]),
+      [[skillEdited.event.revision, currentFiles]],
+    );
+
+    const renamedSkill = await pushSkill({
+      ...editLatestSkill,
+      id: randomUUID(),
       resource: {
         ...skill,
-        files: [skill.files[0], { ...skill.files[1], executable: false }],
+        files: [
+          await textFile(
+            project,
+            skillBody(
+              "results.md",
+              "Attach the generated report.",
+              "scripts/render.sh",
+            ),
+            "SKILL.md",
+            true,
+          ),
+          { ...currentFiles[1], path: "scripts/render.sh", executable: false },
+        ],
       },
     });
-    const script = modeMerge.event.resource.files.find(
-      (f) => f.path === "scripts/run.sh",
-    )!;
-    assert.equal(script.executable, false);
-    assert.equal(
-      (await blobs.read(project, script.hash)).toString(),
-      "echo updated",
+    const history = await pool.query(
+      `select payload->'files' as files from orka.snapshots
+       where project_id=$1 and resource_id=$2 order by revision`,
+      [project, skill.resourceId],
     );
+    assert.deepEqual(
+      history.rows.map((row) => row.files),
+      [skill.files, currentFiles, renamedSkill.event.resource.files],
+    );
+    await pushSkill({
+      ...skillChange,
+      id: randomUUID(),
+      baseRevision: renamedSkill.event.revision,
+    });
     const session: ResourceInput = {
       ...original,
       resourceId: randomUUID(),

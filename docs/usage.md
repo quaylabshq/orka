@@ -47,7 +47,7 @@ For a T3 Code provider running Claude on the same Mac as Orka, set up the launch
 
 In T3 Code, open **Settings → Providers → Claude → Launch arguments**, and add `--plugin-dir "<printed directory>"` alongside any existing arguments. Repeat the Orka command if you move the app. When you change Orka accounts or services, run it again and replace the prior Orka plugin path in Launch arguments.
 
-T3 Code loads the plugin when a Claude session starts. In a registered worktree of a connected source, the hook adds authorized Orka context before Claude processes the first prompt. It uses the user's existing Claude configuration and respects settings that disable hooks. New worktrees use the configured provider automatically. The launch plugin delivers context without editing Claude's settings files. Separately, background worktree setup still copies skills and installs hooks in eligible worktrees while preserving user-owned settings files.
+T3 Code loads the plugin when a Claude session starts. In a registered worktree of a connected source, the hook adds applicable project decisions on resume and authorized Orka context before Claude processes the first prompt. It uses the user's existing Claude configuration and respects settings that disable hooks. New worktrees use the configured provider automatically. The launch plugin delivers context without editing Claude's settings files. Separately, background worktree setup still copies skills and installs hooks in eligible worktrees while preserving user-owned settings files.
 
 ## Project names
 

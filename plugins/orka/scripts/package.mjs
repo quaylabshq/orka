@@ -1,5 +1,6 @@
 import {
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
@@ -21,8 +22,6 @@ if (
   throw new Error(
     "Desktop only. Usage: node plugins/orka/scripts/package.mjs [output.zip] [orka-executable] [profile]",
   );
-const output = resolve(args[0] ?? "artifacts/orka-plugin-0.3.2.zip");
-if (!output.endsWith(".zip")) throw new Error("Output must end in .zip");
 const appBinary =
   args[1] ?? "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 if (!appBinary.startsWith("/") || /[\r\n\0]/.test(appBinary))
@@ -31,6 +30,10 @@ const profile = args[2];
 if (profile && !/^[a-z][a-z0-9-]{0,47}$/.test(profile))
   throw new Error("Use a valid Orka profile name");
 const manifest = JSON.parse(await readFile(join(root, "plugin.json"), "utf8"));
+const output = resolve(
+  args[0] ?? `artifacts/orka-plugin-${manifest.version}.zip`,
+);
+if (!output.endsWith(".zip")) throw new Error("Output must end in .zip");
 if (manifest.extensions["com.openai"].interface.shortDescription.length > 30)
   throw new Error("Plugin subtitle exceeds 30 characters");
 const directory = await mkdtemp(join(tmpdir(), "orka-plugin-package-"));
@@ -40,7 +43,12 @@ try {
   for (const name of ["README.md", "skills", "assets"])
     await cp(join(root, name), join(staged, name), {
       recursive: true,
-      dereference: false,
+      filter: async (path) => {
+        const entry = await lstat(path);
+        if (!entry.isFile() && !entry.isDirectory())
+          throw new Error(`Invalid plugin package entry: ${path}`);
+        return true;
+      },
     });
   await cp(join(root, "../../LICENSE"), join(staged, "LICENSE"));
   await cp(

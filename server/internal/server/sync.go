@@ -237,7 +237,11 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 			return nil
 		}
 	}
-	exactVersion := flag(incoming["deleted"]) && text(incoming["kind"]) != "session" || flag(access["governed"]) && includes([]string{"instructions", "skill", "plan"}, policyClass(existing))
+	// A composed skill must come from a client that verified the package
+	// against the current revision. Generic text merging can break its steps.
+	exactVersion := text(existing["kind"]) == "skill" ||
+		flag(incoming["deleted"]) && text(incoming["kind"]) != "session" ||
+		flag(access["governed"]) && includes([]string{"instructions", "plan"}, policyClass(existing))
 	if existing != nil && exactVersion && !q.Require(number(input["baseRevision"]) == number(existing["revision"]), 409, "Resource changed; refresh and review the exact version again") {
 		return nil
 	}
@@ -254,6 +258,10 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		return nil
 	}
 	if current == nil && !q.Require(number(input["baseRevision"]) == 0, 409, "Unknown base revision") {
+		return nil
+	}
+	s.checkSkillLinks(q, project, current, incoming)
+	if q.err != nil {
 		return nil
 	}
 	var base Object
@@ -344,19 +352,11 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 			base = merge(current, Object{"files": []any{}})
 		}
 		resource["files"] = s.mergeFiles(q, project, base, current, resource)
-		size, hasSkill := int64(0), false
+		var size int64
 		for _, raw := range array(resource["files"]) {
 			size += number(field(raw, "size"))
-			hasSkill = hasSkill || text(field(raw, "path")) == "SKILL.md"
 		}
-		if text(resource["kind"]) == "skill" && !q.Require(hasSkill, 409, "Merged skill must contain SKILL.md") {
-			return nil
-		}
-		limit := int64(1000000)
-		if text(resource["kind"]) == "skill" {
-			limit = 4000000
-		}
-		if !q.Require(size <= limit, 413, "Merged resource exceeds size limit") {
+		if !q.Require(size <= 1000000, 413, "Merged resource exceeds size limit") {
 			return nil
 		}
 	}
