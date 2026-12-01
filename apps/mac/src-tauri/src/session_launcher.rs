@@ -392,7 +392,7 @@ fn root(session: &Session) -> Result<PathBuf> {
 /// Start where the session last worked, such as its Git worktree. Use the
 /// connected folder when that folder cannot be confirmed.
 fn launch_folder(db: &Connection, resource: &Value, root: &Path) -> PathBuf {
-    crate::local_resources::launch_folder(db, resource)
+    crate::local_resources::launch_folder(db, resource, None)
         .ok()
         .flatten()
         .map_or_else(|| root.to_path_buf(), |folder| folder.path)
@@ -791,7 +791,7 @@ fn remaining_handoff_sources(resource: &Value) -> usize {
 fn project_handoff_decisions(
     db: &Connection,
     resource: &Value,
-    use_live_folder: bool,
+    live_records: Option<&[Value]>,
 ) -> Result<Option<String>> {
     let Some(project_id) = resource["projectId"].as_str() else {
         return Ok(None);
@@ -819,13 +819,11 @@ fn project_handoff_decisions(
             .as_str()
             .ok_or("Connect this repository's folder")?,
     );
-    let folder = if use_live_folder {
-        crate::local_resources::launch_folder(db, resource)
+    let folder = live_records.and_then(|records| {
+        crate::local_resources::launch_folder(db, resource, Some(records))
             .ok()
             .flatten()
-    } else {
-        None
-    };
+    });
     let cwd = folder
         .as_ref()
         .map_or(root, |folder| folder.context_path.as_path());
@@ -870,14 +868,13 @@ pub fn handoff_prompt(id: &str) -> Result<Value> {
     let db = db::open()?;
     let resource = session_resource(&db, id)?;
     let snapshot = session_forks::reading_resource(&db, &resource)?;
-    snapshot_handoff_prompt(&db, &snapshot, &resource["revision"], true)
+    snapshot_handoff_prompt(&db, &snapshot, &resource["revision"])
 }
 
 pub(crate) fn snapshot_handoff_prompt(
     db: &Connection,
     snapshot: &crate::history::SessionRead,
     revision: &Value,
-    use_live_folder: bool,
 ) -> Result<Value> {
     let resource = &snapshot.resource;
     let source = if resource["source"] == "pi" {
@@ -886,7 +883,8 @@ pub(crate) fn snapshot_handoff_prompt(
         Tool::parse(resource["source"].as_str().unwrap_or(""))?.name()
     };
     let records = snapshot.records()?;
-    let decisions = project_handoff_decisions(db, resource, use_live_folder)?;
+    let decisions =
+        project_handoff_decisions(db, resource, snapshot.is_live().then_some(records.as_ref()))?;
     Ok(
         json!({"text":continuation_prompt(source, &records, decisions.as_deref())?,"revision":revision}),
     )

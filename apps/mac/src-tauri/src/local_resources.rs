@@ -710,6 +710,7 @@ pub(crate) struct LocalLaunchFolder {
 pub(crate) fn launch_folder(
     db: &Connection,
     resource: &Value,
+    snapshot_records: Option<&[Value]>,
 ) -> Result<Option<LocalLaunchFolder>> {
     if resource["kind"] != "session" || resource["owner"] != db::get(db, "user")? {
         return Ok(None);
@@ -733,8 +734,9 @@ pub(crate) fn launch_folder(
     let worktrees_home = worktrees::home()?;
     let routes =
         worktrees::SessionScope::new(db, &source, root, &sources, &worktrees_home)?.read_only();
-    let preferred = crate::session_translation::resume_cwd(session.tool, &session.records)
-        .and_then(|folder| {
+    let records = snapshot_records.unwrap_or(&session.records);
+    let preferred =
+        crate::session_translation::resume_cwd(session.tool, records).and_then(|folder| {
             let route = routes.checkout_scope(&folder)?;
             if !folder.is_dir() || route.historical {
                 return None;

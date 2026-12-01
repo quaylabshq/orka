@@ -2867,6 +2867,73 @@ fn handoff_prompt_includes_project_decisions_and_creates_handoffs_gitignore() {
 }
 
 #[test]
+fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
+    let f = Fixture::new();
+    let folder = f.root.join("ingestion");
+    fs::create_dir(&folder).unwrap();
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let sessions = native::codex_home().unwrap().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join(format!("rollout-{native_id}.jsonl")),
+        native::encode(&[
+            json!({"type":"session_meta","payload":{"id":native_id,"cwd":folder,"source":"cli"}}),
+            json!({"type":"event_msg","payload":{"type":"user_message","message":"Continue ingestion work"}}),
+        ]),
+    )
+    .unwrap();
+    let project_id = f.project["id"].as_str().unwrap();
+    let decision_id = uuid::Uuid::new_v4().to_string();
+    let text = crate::memory_context::format_decision(
+        "Keep bounded concurrency",
+        "Excess workers exhausted the pool",
+    );
+    let decision = json!({
+        "resourceId":decision_id,"projectId":project_id,"kind":"memory","source":"shared",
+        "logicalPath":"knowledge/ingestion.md","memory":{"scope":"ingestion"},"revision":1,"deleted":false,
+        "files":[{"path":"content.md","hash":db::blob(text.as_bytes()).unwrap()}]
+    });
+    db::upsert(&f.db, "resources", &decision_id, project_id, &decision).unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    let snapshot = crate::commands::inspection_source(&f.db, id, None)
+        .unwrap()
+        .read(&f.db)
+        .unwrap();
+    assert!(snapshot.is_live());
+    let hash = crate::commands::session_snapshot_hash(&snapshot.resource);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let copy = |conflict_id| {
+        let selected = crate::commands::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
+        runtime
+            .block_on(crate::commands::session_handoff_prompt(
+                id.into(),
+                Some(selected),
+            ))
+            .unwrap()
+    };
+    assert!(copy(None)["text"]
+        .as_str()
+        .unwrap()
+        .contains("Excess workers exhausted the pool"));
+
+    let conflict = uuid::Uuid::new_v4().to_string();
+    let stored = snapshot.persist().unwrap();
+    db::upsert(
+        &f.db,
+        "conflicts",
+        &conflict,
+        project_id,
+        &json!({"resourceId":id,"candidate":stored}),
+    )
+    .unwrap();
+    let stored_copy = copy(Some(conflict));
+    let stored_text = stored_copy["text"].as_str().unwrap();
+    assert!(stored_text.contains("Continue ingestion work"));
+    assert!(!stored_text.contains("Excess workers exhausted the pool"));
+}
+
+#[test]
 fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
     let mut f = Fixture::new();
     super::worktree_tests::init(&f.root);

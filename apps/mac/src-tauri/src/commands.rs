@@ -1436,7 +1436,6 @@ pub async fn session_handoff_prompt(
             &db,
             &snapshot,
             &snapshot.resource["revision"],
-            false,
         )
     })
     .await

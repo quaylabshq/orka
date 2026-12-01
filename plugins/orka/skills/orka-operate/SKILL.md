@@ -27,6 +27,7 @@ For a user-authorized project decision or invariant, use the regular publication
 ---
 orka_type: decision
 ---
+
 Decision: <decision or invariant>
 Reason: <why this choice was made>
 ```
