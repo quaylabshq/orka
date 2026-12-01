@@ -13,6 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -43,11 +44,17 @@ async function fixture() {
   // Keep the real Spotlight out of the test, and notice any osascript call.
   await executable(join(stubs, "osascript"), `touch '${root}/osascript-ran'`);
   await executable(join(stubs, "mdfind"), "exit 0");
-  // Every app looks signed by Orka unless a test writes another team ID,
-  // so location checks alone must keep decoys out.
+  // A fake codesign on PATH must never be used for the trust check.
   await executable(
     join(stubs, "codesign"),
-    `printf 'TeamIdentifier=%s\\n' "$(cat '${root}/team' 2>/dev/null || echo 4H62787SYY)" >&2`,
+    `touch '${root}/path-codesign-ran'`,
+  );
+  // The verify stub passes for every app unless a test writes "fail", so
+  // location checks alone must keep decoys out. It logs its arguments.
+  const verify = join(root, "verify");
+  await executable(
+    verify,
+    `printf '%s\\n' "$*" >> '${root}/verify-calls'; [ ! -f '${root}/fail' ]`,
   );
   const bridge = (path: string) =>
     executable(path, 'printf "ran %s %s\\n" "$0" "$*"');
@@ -64,6 +71,8 @@ async function fixture() {
       env: {
         HOME: home,
         PATH: `${stubs}:/usr/bin:/bin`,
+        ORKA_PLUGIN_CODESIGN: verify,
+        ORKA_PLUGIN_MDFIND: join(stubs, "mdfind"),
         ORKA_PLUGIN_APPLICATIONS_DIR: join(root, "Applications"),
         ...env,
       },
@@ -169,11 +178,14 @@ await test(
         join(f.stubs, "mdfind"),
         `printf '%s\\n' '${wrong}' '${tools}' '${user}' '${system}'`,
       );
-      for (const team of ["-", "not set", "ABCDE12345"]) {
-        await writeFile(join(f.root, "team"), `${team}\n`);
-        await assert.rejects(f.resolve(), /could not find the Orka app/);
-      }
-      await rm(join(f.root, "team"));
+      await writeFile(join(f.root, "fail"), "");
+      await assert.rejects(f.resolve(), /could not find the Orka app/);
+      const calls = await readFile(join(f.root, "verify-calls"), "utf8");
+      assert.match(
+        calls,
+        /^--verify --deep --strict --all-architectures -R=anchor apple generic and identifier "com\.relay\.portable-workspace" and certificate leaf\[subject\.OU\] = "4H62787SYY" and certificate leaf\[field\.1\.2\.840\.113635\.100\.6\.1\.13\] exists \//m,
+      );
+      await rm(join(f.root, "fail"));
       assert.equal(
         (await f.resolve()).stdout,
         `ran ${systemBinary} --orka-plugin\n`,
@@ -187,6 +199,7 @@ await test(
       // Outside the Applications folders, even an Orka-signed hit is ignored.
       await assert.rejects(f.resolve(), /could not find the Orka app/);
       await assert.rejects(stat(join(f.root, "osascript-ran")));
+      await assert.rejects(stat(join(f.root, "path-codesign-ran")));
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }
@@ -224,7 +237,7 @@ await test(
   async () => {
     const f = await fixture();
     try {
-      await writeFile(join(f.root, "team"), "-\n");
+      await writeFile(join(f.root, "fail"), "");
       const dev = await f.app(join(f.root, "Previous", "Orka Dev.app"));
       await f.record(`${dev}\n`);
       assert.equal((await f.resolve()).stdout, `ran ${dev} --orka-plugin\n`);
@@ -269,6 +282,38 @@ await test(
       assert.equal((await f.resolve()).stdout, `ran ${user} --orka-plugin\n`);
       const system = await f.app(join(f.root, "Applications", "Orka.app"));
       assert.equal((await f.resolve()).stdout, `ran ${system} --orka-plugin\n`);
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  },
+);
+
+const shipped = "/Applications/Orka.app";
+await test(
+  "a signed Orka copy with a swapped bridge binary is refused",
+  {
+    skip:
+      process.platform !== "darwin" ||
+      !existsSync(`${shipped}/Contents/MacOS/portable-workspace-mac`),
+  },
+  async () => {
+    const f = await fixture();
+    try {
+      const app = join(f.root, "Applications", "Orka.app");
+      await mkdir(dirname(app), { recursive: true });
+      await run("/usr/bin/ditto", [shipped, app]);
+      // The untouched copy still verifies, so the failure below is the swap.
+      await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+      await rm(join(app, "Contents/MacOS/portable-workspace-mac"));
+      await f.bridge(join(app, "Contents/MacOS/portable-workspace-mac"));
+      await assert.rejects(
+        f.resolve({ ORKA_PLUGIN_CODESIGN: "" }),
+        (error: { code: number; stdout: string }) => {
+          assert.equal(error.code, 1);
+          assert.equal(error.stdout, "");
+          return true;
+        },
+      );
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }

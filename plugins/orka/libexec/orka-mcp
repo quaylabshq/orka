@@ -3,36 +3,37 @@
 # given arguments. It checks, in order:
 # ORKA_PLUGIN_BIN, the path the desktop last wrote for this profile,
 # Orka.app in /Applications and ~/Applications, then Spotlight hits inside
-# those two folders. Apps found by searching must carry Orka's signature.
+# those two folders. Apps found by searching must pass a full code signature
+# check for Orka's Developer ID, which also covers the helper it runs.
 #
 # It never asks Launch Services (osascript "path to application") because
 # that starts Orka when it is not running.
 
 BUNDLE_ID=com.relay.portable-workspace
-# Team ID that signs the shipped Orka app.
-TEAM_ID=4H62787SYY
+# Orka's Developer ID signature, the same requirement the release workflow
+# checks. 4H62787SYY is the team that signs the shipped app.
+REQUIREMENT='anchor apple generic and identifier "com.relay.portable-workspace" and certificate leaf[subject.OU] = "4H62787SYY" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 NEWLINE='
 '
-# Tests point this at a fake Applications folder.
+# Tests point these at a fake Applications folder and stub tools. The
+# system tools are called by absolute path so PATH can't stand in for them.
 APPLICATIONS=${ORKA_PLUGIN_APPLICATIONS_DIR:-/Applications}
-
-tool() {
-  command -v "$1" 2>/dev/null || { [ -x "/usr/bin/$1" ] && printf '%s\n' "/usr/bin/$1"; }
-}
+CODESIGN=${ORKA_PLUGIN_CODESIGN:-/usr/bin/codesign}
+MDFIND=${ORKA_PLUGIN_MDFIND:-/usr/bin/mdfind}
 
 bundle_id() {
   if [ -x /usr/libexec/PlistBuddy ]; then
     /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1" 2>/dev/null
-  elif plutil=$(tool plutil); then
-    "$plutil" -extract CFBundleIdentifier raw -o - "$1" 2>/dev/null
+  elif [ -x /usr/bin/plutil ]; then
+    /usr/bin/plutil -extract CFBundleIdentifier raw -o - "$1" 2>/dev/null
   fi
 }
 
-# Succeeds only when the app is signed by Orka's team. Fails closed.
+# Verifies the whole bundle, nested helpers included, against Orka's
+# signature. Fails closed when codesign is missing.
 signed_by_orka() {
-  codesign=$(tool codesign) || return 1
-  team=$("$codesign" -dv "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')
-  [ "$team" = "$TEAM_ID" ]
+  [ -x "$CODESIGN" ] &&
+    "$CODESIGN" --verify --deep --strict --all-architectures -R="$REQUIREMENT" "$1" >/dev/null 2>&1
 }
 
 # Prints the physical path of an acceptable bridge binary, or fails.
@@ -114,8 +115,8 @@ try_app "$APPLICATIONS/Orka.app" "$@"
 try_app "$HOME/Applications/Orka.app" "$@"
 
 # 4. Spotlight, only inside those Applications folders.
-if mdfind=$(tool mdfind); then
-  hits=$("$mdfind" "kMDItemCFBundleIdentifier == \"$BUNDLE_ID\"" 2>/dev/null)
+if [ -x "$MDFIND" ]; then
+  hits=$("$MDFIND" "kMDItemCFBundleIdentifier == \"$BUNDLE_ID\"" 2>/dev/null)
   set -f
   for prefix in "$APPLICATIONS/" "$HOME/Applications/"; do
     old_ifs=$IFS
@@ -129,5 +130,5 @@ if mdfind=$(tool mdfind); then
   set +f
 fi
 
-printf 'orka-mcp: could not find the Orka app. Install or open Orka, or set ORKA_PLUGIN_BIN to its executable (for example /Applications/Orka.app/Contents/MacOS/portable-workspace-mac).\n' >&2
+printf 'orka-mcp: could not find the Orka app. Install Orka in /Applications or ~/Applications, or set ORKA_PLUGIN_BIN to its executable (for example /Applications/Orka.app/Contents/MacOS/portable-workspace-mac). Recent Orka versions also record their location when opened.\n' >&2
 exit 1
