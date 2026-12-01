@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import type { SessionConflict } from "@portable/protocol";
-import type { WorkspaceResource as Resource } from "../../types.js";
+import type { ProjectResource as Resource } from "../../types.js";
 import type { Inspection, SessionSnapshotSelection } from "../../types.js";
 
 export type ResourceComparison = "changes" | { conflictId: string };
@@ -22,11 +22,13 @@ export interface ResourceView {
   inspectionError: string;
   retryInspection: () => void;
   preview: string;
-  setPreview: Dispatch<SetStateAction<string>>;
+  setPreview: (conflictId: string) => void;
+  viewSharedSession: () => void;
   sessionVersion?: Resource;
   sessionContentKey: string;
   sessionSelection?: SessionSnapshotSelection | null;
   fullTranscript: boolean;
+  transcriptOnly: boolean;
   setFullTranscript: Dispatch<SetStateAction<boolean>>;
   changes: boolean;
   setChanges: Dispatch<SetStateAction<boolean>>;
@@ -42,6 +44,7 @@ export function useResourceView(
   conflicts: SessionConflict[],
   scope: string,
   deviceId?: string,
+  sharedSession?: Resource,
 ): ResourceView {
   const loaded = Boolean(resource);
   const defaultFile =
@@ -59,7 +62,7 @@ export function useResourceView(
   ]);
   const [file, setFile] = useState(defaultFile);
   const [selection, setSelection] = useState(selectionKey);
-  const [chosenPreview, setPreview] = useState("");
+  const [chosenPreview, setPreview] = useState<string | null>("");
   const preview =
     chosenPreview ||
     (resource?.kind === "session" && resource.deleted
@@ -67,7 +70,13 @@ export function useResourceView(
           (c) => c.resourceId === resource.resourceId && !c.candidate.deleted,
         )?.id ?? "")
       : "");
-  const [fullTranscript, setFullTranscript] = useState(false);
+  const [showTranscript, setFullTranscript] = useState(false);
+  const selectedSharedSession =
+    chosenPreview === null ? sharedSession : undefined;
+  const transcriptOnly = Boolean(
+    resource?.oversizedLocalSession && !preview && !selectedSharedSession,
+  );
+  const fullTranscript = transcriptOnly || showTranscript;
   const [changes, setChanges] = useState(false);
   const [rawMarkdown, setRawMarkdown] = useState(false);
   const id = resource?.resourceId;
@@ -83,8 +92,12 @@ export function useResourceView(
     setPreview("");
   }, [selectionKey, defaultFile]);
   useEffect(() => {
-    if (preview && !conflicts.some((c) => c.id === preview)) setPreview("");
-  }, [conflicts, preview]);
+    if (
+      (preview && !conflicts.some((c) => c.id === preview)) ||
+      (chosenPreview === null && !sharedSession)
+    )
+      setPreview("");
+  }, [chosenPreview, conflicts, preview, sharedSession]);
   const sessionConflicts = conflicts.filter(
     (item) =>
       item.resourceId === id &&
@@ -93,24 +106,26 @@ export function useResourceView(
   const conflict = sessionConflicts.find((item) => item.id === preview);
   const sessionVersion =
     kind === "session" && sessionConflicts.length
-      ? (conflict?.candidate ?? resource)
+      ? (conflict?.candidate ?? selectedSharedSession ?? resource)
       : undefined;
-  const sessionSelection = !sessionVersion
-    ? undefined
-    : sessionVersion.deleted
-      ? null
-      : {
-          conflictId: conflict?.id,
-          reviewed: {
-            projectId: sessionVersion.projectId,
-            resourceId: sessionVersion.resourceId,
-            source: sessionVersion.source,
-            files: sessionVersion.files.map(({ path, hash }) => ({
-              path,
-              hash,
-            })),
-          },
-        };
+  const sessionSelection = transcriptOnly
+    ? null
+    : !sessionVersion
+      ? undefined
+      : sessionVersion.deleted
+        ? null
+        : {
+            conflictId: conflict?.id,
+            reviewed: {
+              projectId: sessionVersion.projectId,
+              resourceId: sessionVersion.resourceId,
+              source: sessionVersion.source,
+              files: sessionVersion.files.map(({ path, hash }) => ({
+                path,
+                hash,
+              })),
+            },
+          };
   const sessionContentKey =
     (sessionVersion ?? resource)?.files.map((item) => item.hash).join(":") ??
     "";
@@ -152,6 +167,7 @@ export function useResourceView(
     selectionKey,
     resource?.revision,
     preview,
+    transcriptOnly,
   ]);
   const [readyTranscript, setReadyTranscript] = useState<string | null>(null);
   const onTranscriptReady = useCallback(
@@ -212,12 +228,17 @@ export function useResourceView(
     },
     preview,
     setPreview,
+    viewSharedSession: () => {
+      setPreview(null);
+      if (transcriptOnly) setFullTranscript(true);
+    },
     sessionVersion,
     sessionSelection,
     sessionContentKey: sessionVersion
       ? `shared:${sessionContentKey}`
       : sessionContentKey,
     fullTranscript,
+    transcriptOnly,
     setFullTranscript,
     changes,
     setChanges,

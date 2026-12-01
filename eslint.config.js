@@ -19,12 +19,28 @@ const bridgeOwners = [
   "apps/mac/src/components/platform/desktop-usage.tsx",
   "apps/mac/src/**/*.test.{ts,tsx}",
 ];
-const bridgeImport = {
-  name: "@tauri-apps/api/core",
-  importNames: ["invoke"],
-  message:
-    "Use invoke from components/platform/product-command.js so command names are checked and outcomes are recorded once.",
-};
+const bridgeMessage =
+  "Use invoke from components/platform/product-command.js so command names are checked and outcomes are recorded once.";
+const bridgeImports = [
+  {
+    name: "@tauri-apps/api/core",
+    importNames: ["invoke"],
+    message: bridgeMessage,
+  },
+  { name: "@tauri-apps/api", importNames: ["core"], message: bridgeMessage },
+];
+const bridgeDynamicImports = [
+  {
+    selector:
+      'ImportExpression:not([source.type="Literal"]):not([source.type="TemplateLiteral"][source.expressions.length=0])',
+    message:
+      "Use a string literal for dynamic renderer imports so ESLint can enforce the native command bridge.",
+  },
+  ...bridgeImports.map(({ name }) => ({
+    selector: `ImportExpression:matches([source.value="${name}"], [source.expressions.length=0][source.quasis.0.value.cooked="${name}"])`,
+    message: bridgeMessage,
+  })),
+];
 
 const component = (...names) =>
   names.map((name) => `apps/mac/src/components/${name}`);
@@ -181,14 +197,19 @@ export default defineConfig(
     rules: {
       "no-restricted-imports": [
         "error",
-        { paths: [dialogImport, bridgeImport] },
+        { paths: [dialogImport, ...bridgeImports] },
       ],
     },
   },
   {
     files: dialogOwners,
     ignores: bridgeOwners,
-    rules: { "no-restricted-imports": ["error", { paths: [bridgeImport] }] },
+    rules: { "no-restricted-imports": ["error", { paths: bridgeImports }] },
+  },
+  {
+    files: ["apps/mac/src/**/*.{ts,tsx}"],
+    ignores: bridgeOwners,
+    rules: { "no-restricted-syntax": ["error", ...bridgeDynamicImports] },
   },
   {
     files: bridgeOwners,

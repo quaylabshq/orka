@@ -2271,6 +2271,7 @@ fn session_conflict_inspection_shows_both_preserved_versions() {
         let opened = tauri::async_runtime::block_on(crate::transcript::open_transcript(
             id.clone(),
             selection,
+            None,
         ))
         .unwrap();
         let opened = serde_json::to_value(opened).unwrap();

@@ -8,6 +8,12 @@ const isShared = (resource: Resource) =>
   !resource.local && resource.revision > 0;
 
 export function sharingStatus(resource: Resource) {
+  if (resource.oversizedLocalSession)
+    return (
+      <span className="detail-status detail-status--warning">
+        On this Mac · over 128 MB
+      </span>
+    );
   if (!resource.local && !resource.localChanges) return null;
   return (
     <span
@@ -34,7 +40,14 @@ export function detailFacts(resource: Resource, author: string): DetailFact[] {
       ? [{ label: "Repository", value: resource.repositoryName }]
       : []),
     ...(isShared(resource)
-      ? [{ label: "Version", value: resource.revision }]
+      ? [
+          {
+            label: "Version",
+            value: resource.oversizedLocalSession
+              ? `${resource.revision} (shared)`
+              : resource.revision,
+          },
+        ]
       : []),
   ];
 }
@@ -44,7 +57,8 @@ export function detailMeta(resource: Resource, author: string) {
     <>
       Updated by {author} · {metaDate(resource.updatedAt)} ·{" "}
       <SourceLabel source={resource.source} />
-      {isShared(resource) && ` · Version ${resource.revision}`}
+      {isShared(resource) &&
+        ` · ${resource.oversizedLocalSession ? "Shared version" : "Version"} ${resource.revision}`}
     </>
   );
 }

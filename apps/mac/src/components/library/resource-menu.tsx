@@ -107,6 +107,7 @@ const identity = (resource: ProjectResource) =>
   JSON.stringify([
     resource.projectId,
     resource.resourceId,
+    Boolean(resource.oversizedLocalSession),
     resource.source === "pi"
       ? (resource.sharedRevision ?? resource.revision)
       : resource.revision,
@@ -278,12 +279,14 @@ export function ResourceMenuProvider({
     currentResources.current.some(
       (item) => !item.deleted && identity(item) === identity(resource),
     );
-  const hasSession = (resource: ProjectResource) =>
+  const hasHandoffSession = (resource: ProjectResource) =>
+    !resource.oversizedLocalSession &&
     active.current &&
     scope.current === props.scope &&
     currentResources.current.some(
       (item) =>
         !item.deleted &&
+        !item.oversizedLocalSession &&
         item.projectId === resource.projectId &&
         item.resourceId === resource.resourceId,
     );
@@ -294,9 +297,10 @@ export function ResourceMenuProvider({
     sharedArtifact,
     request: (kind, resource, options) => {
       if (
-        kind === "browser-handoff"
-          ? !hasSession(resource)
-          : !isCurrent(resource)
+        (kind === "share" && resource.oversizedLocalSession) ||
+        (kind === "browser-handoff"
+          ? !hasHandoffSession(resource)
+          : !isCurrent(resource))
       )
         return;
       const upload = props.state.outbox.find(
@@ -389,7 +393,7 @@ export function ResourceMenuProvider({
             serviceOrigin={service}
             sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
-            stale={!hasSession(request.resource)}
+            stale={!hasHandoffSession(request.resource)}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
@@ -551,6 +555,7 @@ function ResourceMenuTarget({
   });
   if (!project) return children([]);
   const shared = !resource.local && resource.revision > 0;
+  const oversized = Boolean(resource.oversizedLocalSession);
   const connected = Boolean(sourcePath(project, resource.sourceId));
   const selectedFile =
     file ??
@@ -594,6 +599,7 @@ function ResourceMenuTarget({
     },
   ];
   if (
+    !oversized &&
     (resource.local || resource.localChanges) &&
     resource.sharing !== "queued" &&
     resource.sharing !== "approval" &&
@@ -610,14 +616,16 @@ function ResourceMenuTarget({
       onSelect: () => context.request("share", resource),
     });
   if (resource.kind === "session") {
-    items.push({
-      id: "launch",
-      icon: GitForkIcon,
-      label: "Continue or fork in…",
-      disabled: context.busy,
-      onSelect: () => context.request("launch", resource, { sessionSelection }),
-    });
-    if (sessionSelection !== null)
+    if (!oversized)
+      items.push({
+        id: "launch",
+        icon: GitForkIcon,
+        label: "Continue or fork in…",
+        disabled: context.busy,
+        onSelect: () =>
+          context.request("launch", resource, { sessionSelection }),
+      });
+    if (!oversized && sessionSelection !== null)
       items.push({
         id: "prompt",
         icon: CopyIcon,
@@ -630,7 +638,7 @@ function ResourceMenuTarget({
             "session_prompt_copied",
           ),
       });
-    if (shared && !resource.localChanges)
+    if (!oversized && shared && !resource.localChanges)
       items.push({
         id: "copy",
         label: "Create copy",
@@ -677,7 +685,10 @@ function ResourceMenuTarget({
     items.push({
       id: "link",
       icon: LinkIcon,
-      label: resource.localChanges ? "Copy shared snapshot link" : "Copy link",
+      label:
+        oversized || resource.localChanges
+          ? "Copy shared snapshot link"
+          : "Copy link",
       onSelect: () =>
         copy(
           () =>
@@ -700,7 +711,7 @@ function ResourceMenuTarget({
       onSelect: () => context.request("public-link", resource),
     });
   const secondary: ItemMenuAction[] = [];
-  if (connected) {
+  if (connected && !oversized) {
     secondary.push({
       id: "reveal",
       icon: FolderIcon,
@@ -768,7 +779,7 @@ function ResourceMenuTarget({
       label: "Review local update…",
       onSelect: () => context.onReview(resource, "incoming"),
     });
-  if (resource.kind !== "memory" && sessionSelection !== null)
+  if (!oversized && resource.kind !== "memory" && sessionSelection !== null)
     secondary.unshift({
       id: "export",
       icon: DownloadIcon,
@@ -781,6 +792,7 @@ function ResourceMenuTarget({
     });
   if (
     resource.kind === "session" &&
+    !oversized &&
     !resource.deleted &&
     handoffSelection !== null &&
     context.browserHandoffOrigin

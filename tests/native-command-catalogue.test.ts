@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
+import type { invoke } from "../apps/mac/src/components/platform/product-command.js";
+
+type Assert<T extends true> = T;
+export type BridgeRejectsUnknownCommand = Assert<
+  "snapshott" extends Parameters<typeof invoke>[0] ? false : true
+>;
 
 await test("renderer command names match the native handler", () => {
   const native = new URL("../apps/mac/src-tauri/src/", import.meta.url);

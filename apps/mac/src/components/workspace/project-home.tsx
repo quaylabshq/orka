@@ -103,6 +103,7 @@ export function ProjectHome({
         item.kind === "skill"
           ? skillSummaries[skillSummaryKey(item)] === undefined
           : item.kind === "session" &&
+            !item.oversizedLocalSession &&
             sessionTitles.loading &&
             sessionTitles.previews[item.resourceId] === undefined,
       )

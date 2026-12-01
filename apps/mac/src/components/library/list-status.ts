@@ -16,6 +16,7 @@ export type ListKind = Exclude<ProjectResource["kind"], "skill">;
 
 export type ListStatusKey =
   | "conflict"
+  | "oversized-session"
   | "upload-failed"
   | "could-not-read"
   | "upload-refused"
@@ -60,6 +61,16 @@ const rules: {
       icon: TriangleAlertIcon,
     },
     holds: ({ conflicted }) => conflicted,
+  },
+  {
+    status: {
+      key: "oversized-session",
+      label: "Over 128 MB",
+      tone: "amber",
+      icon: FileWarningIcon,
+    },
+    holds: ({ resource }) =>
+      resource.kind === "session" && Boolean(resource.oversizedLocalSession),
   },
   {
     status: {
@@ -155,8 +166,8 @@ export const listStatusRank = (status: IndexStatus | null) =>
   (status && priority.get(status.key)) ?? all.length;
 
 export const listStatuses: Record<ListKind, ListStatus[]> = {
-  memory: all,
-  plan: all,
+  memory: all.filter(({ key }) => key !== "oversized-session"),
+  plan: all.filter(({ key }) => key !== "oversized-session"),
   session: all.filter(({ key }) => key !== "needs-review"),
 };
 

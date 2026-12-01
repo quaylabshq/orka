@@ -20,6 +20,8 @@ export type ProjectResource = WorkspaceResource & {
   repositoryName?: string;
   local?: true;
   localChanges?: boolean;
+  /** A native transcript that can be read here and exceeds the sharing limit. */
+  oversizedLocalSession?: { sizeBytes: number };
   sharedRevision?: number;
   global?: boolean;
   sharing?: "queued" | "approval" | "paused" | "blocked";
@@ -207,6 +209,7 @@ export type SessionSnapshotSelection =
 export interface SessionTranscriptOpen {
   readerId: string;
   sessionSnapshot: SessionSnapshotDownload | null;
+  localContentRevision?: string;
   removed?: boolean;
 }
 

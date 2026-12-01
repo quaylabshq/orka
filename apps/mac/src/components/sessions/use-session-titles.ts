@@ -1,6 +1,6 @@
 import { startTransition, useEffect, useMemo, useState } from "react";
 import { invoke } from "../platform/product-command.js";
-import type { WorkspaceResource as Resource } from "../../types.js";
+import type { ProjectResource as Resource } from "../../types.js";
 
 type Preview = { title: string | null; unavailable?: boolean };
 type TitleItem = { id: string; key: string };
@@ -50,7 +50,11 @@ export function useSessionTitles(
       JSON.stringify(
         enabled
           ? resources
-              .filter((resource) => resource.kind === "session")
+              .filter(
+                (resource) =>
+                  resource.kind === "session" &&
+                  !resource.oversizedLocalSession,
+              )
               .map((resource) => ({
                 id: resource.resourceId,
                 key: JSON.stringify([
