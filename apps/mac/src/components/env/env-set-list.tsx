@@ -1,9 +1,9 @@
 import { KeyRoundIcon } from "lucide-react";
 import { useState } from "react";
-import { SearchField } from "../search-field.js";
+import { SearchField } from "../ui/search-field.js";
 import type { EnvController } from "./use-environments.js";
-import { repositoryLabel } from "../project-sources.js";
-import { RepositoryLabel } from "../repository-label.js";
+import { repositoryLabel } from "../projects/project-sources.js";
+import { RepositoryLabel } from "../projects/repository-label.js";
 export function EnvSetList({
   c,
   repository,

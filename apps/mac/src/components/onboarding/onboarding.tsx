@@ -1,4 +1,4 @@
-import { useProductView } from "../desktop-usage.js";
+import { useProductView } from "../platform/desktop-usage.js";
 import { ArrowRightIcon, FolderIcon, UserPlusIcon } from "lucide-react";
 import React, {
   useEffect,
@@ -8,14 +8,17 @@ import React, {
   useState,
 } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Button } from "../button.js";
-import { TextField } from "../text-field.js";
-import { Icon } from "../icon.js";
-import { PermissionSelect } from "../permission-select.js";
-import { SharingModeSelect } from "../project-sharing.js";
-import { OnboardingError, onboardingAsset } from "../onboarding-auth-layout.js";
+import { Button } from "../ui/button.js";
+import { TextField } from "../ui/text-field.js";
+import { Icon } from "../ui/icon.js";
+import { PermissionSelect } from "../access/permission-select.js";
+import { SharingModeSelect } from "../projects/project-sharing.js";
+import {
+  OnboardingError,
+  onboardingAsset,
+} from "../account/onboarding-auth-layout.js";
 import type { Snapshot } from "../../types.js";
-import { AuthRecovery } from "../auth-recovery.js";
+import { AuthRecovery } from "../account/auth-recovery.js";
 import { ProfileStep } from "./profile-step.js";
 import { RecoveryStep } from "./recovery-step.js";
 import {
@@ -29,12 +32,12 @@ import {
   type OnboardingStep,
 } from "./model.js";
 import { useOnboarding } from "./use-onboarding.js";
-import { ProjectInviteDialog } from "../project-invite-dialog.js";
+import { ProjectInviteDialog } from "../projects/project-invite-dialog.js";
 import "./onboarding.css";
-import { RepositoryOnboarding } from "../repository-onboarding.js";
-import { useRepositoryCommand } from "../repository-connections.js";
-import { firstSyncLabel } from "../sync-queue.js";
-import { UpdatedTime } from "../updated-time.js";
+import { RepositoryOnboarding } from "../projects/repository-onboarding.js";
+import { useRepositoryCommand } from "../projects/repository-connections.js";
+import { firstSyncLabel } from "../sync/sync-queue.js";
+import { UpdatedTime } from "../ui/updated-time.js";
 
 const descriptions = {
   memory: ["Memories", "Project instructions and knowledge."],

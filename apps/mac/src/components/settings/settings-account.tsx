@@ -1,10 +1,10 @@
 import { ServerIcon } from "lucide-react";
 import { useState } from "react";
 import type { Snapshot } from "../../types.js";
-import { Button } from "../button.js";
-import { Icon } from "../icon.js";
-import { ServiceConnection } from "../service-connection.js";
-import { useAccount } from "../use-account.js";
+import { Button } from "../ui/button.js";
+import { Icon } from "../ui/icon.js";
+import { ServiceConnection } from "../account/service-connection.js";
+import { useAccount } from "../account/use-account.js";
 
 export function SettingsAccount({
   state,

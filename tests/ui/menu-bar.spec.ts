@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
-import type { MenuBarSnapshot } from "../../apps/mac/src/components/menu-bar.js";
+import type { MenuBarSnapshot } from "../../apps/mac/src/components/menu-bar/menu-bar.js";
 
 declare global {
   interface Window {

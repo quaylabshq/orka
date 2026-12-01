@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import type { invoke } from "../apps/mac/src/components/product-command.js";
+import type { invoke } from "../apps/mac/src/components/platform/product-command.js";
 
 type Assert<T extends true> = T;
 export type BridgeRejectsUnknownCommand = Assert<
@@ -32,7 +32,10 @@ await test("renderer command names match the native handler", () => {
     .filter(Boolean)
     .map((name) => renamed.get(name) ?? name);
   const renderer = readFileSync(
-    new URL("../apps/mac/src/components/native-command.ts", import.meta.url),
+    new URL(
+      "../apps/mac/src/components/platform/native-command.ts",
+      import.meta.url,
+    ),
     "utf8",
   );
   assert.deepEqual(

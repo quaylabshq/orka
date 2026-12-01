@@ -1,6 +1,6 @@
 import type { RefObject, ReactNode } from "react";
-import { Button } from "../button.js";
-import { syncIssueRecovery } from "../sync-issues.js";
+import { Button } from "../ui/button.js";
+import { syncIssueRecovery } from "../sync/sync-issues.js";
 import type { useOnboarding } from "./use-onboarding.js";
 
 export function RecoveryStep({
@@ -190,7 +190,7 @@ export function RecoveryStep({
                       <small key={index} title={item}>
                         {item && (
                           <b>
-                            {item.split(":scan:").at(-1)?.split("/").at(-1)}{" "}
+                            {item.split(":scan:").pop()?.split("/").pop()}{" "}
                             ·{" "}
                           </b>
                         )}

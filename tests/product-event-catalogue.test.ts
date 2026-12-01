@@ -9,7 +9,10 @@ await test("desktop event names match the native contract and each connector too
     .filter((line) => line && !line.startsWith("#"))
     .map((line) => line.split(/\s+/));
   const renderer = readFileSync(
-    new URL("../apps/mac/src/components/product-event.ts", import.meta.url),
+    new URL(
+      "../apps/mac/src/components/platform/product-event.ts",
+      import.meta.url,
+    ),
     "utf8",
   );
   assert.deepEqual(

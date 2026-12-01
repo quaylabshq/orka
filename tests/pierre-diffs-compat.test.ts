@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { supportsPierreDiffs } from "../apps/mac/src/components/pierre-diffs-compat.js";
+import { supportsPierreDiffs } from "../apps/mac/src/components/reader/pierre-diffs-compat.js";
 
 type Runtime = NonNullable<Parameters<typeof supportsPierreDiffs>[0]>;
 

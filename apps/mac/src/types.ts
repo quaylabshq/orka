@@ -175,6 +175,7 @@ export interface Snapshot {
   deviceId: string;
   localHardwareFamily?: string | null;
   background: boolean | null;
+  memoryNewestEditWins?: boolean;
 }
 export interface LocalDraft {
   id: string;

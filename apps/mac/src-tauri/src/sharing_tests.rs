@@ -140,6 +140,41 @@ fn sharing_off_preserves_files_and_bindings_without_uploads_or_tombstones() {
 }
 
 #[tokio::test]
+async fn memory_conflict_preference_defaults_on_and_persists_locally() {
+    let f = Fixture::new();
+    let context = json!({
+        "user": db::get(&f.db, "user").unwrap(),
+        "service": db::get(&f.db, "config").unwrap()["apiUrl"],
+    });
+    assert!(crate::settings::memory_newest_edit_wins(&f.db).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["memoryNewestEditWins"],
+        true
+    );
+    crate::settings::settings_command(
+        "memory-newest-edit-wins".into(),
+        context.clone(),
+        Some(json!({"enabled":false})),
+    )
+    .await
+    .unwrap();
+    assert!(!crate::settings::memory_newest_edit_wins(&db::open().unwrap()).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["memoryNewestEditWins"],
+        false
+    );
+    assert!(crate::settings::settings_command(
+        "memory-newest-edit-wins".into(),
+        json!({"user":context["user"],"service":"https://different.example"}),
+        Some(json!({"enabled":true})),
+    )
+    .await
+    .unwrap_err()
+    .contains("Account or service changed"));
+    assert!(!crate::settings::memory_newest_edit_wins(&f.db).unwrap());
+}
+
+#[tokio::test]
 async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     let mut f = Fixture::new();
     set_sharing(&mut f, &[]);

@@ -1,12 +1,12 @@
 import { createRoot } from "react-dom/client";
 import { MotionConfig } from "motion/react";
 import { App } from "./app.js";
-import { DevelopmentTools } from "./components/development-tools.js";
+import { DevelopmentTools } from "./components/dev/development-tools.js";
 import "@fontsource-variable/inter";
 import "@fontsource/ibm-plex-mono/400.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import "./style.css";
-import { MenuBar } from "./components/menu-bar.js";
+import { MenuBar } from "./components/menu-bar/menu-bar.js";
 
 const menuBar = new URLSearchParams(window.location.search).has("menu-bar");
 if (menuBar) document.documentElement.classList.add("menu-bar-window");
