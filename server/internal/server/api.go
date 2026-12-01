@@ -545,6 +545,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 				return nil, false, err
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 			_, err = w.Write(content)
 			return nil, true, err
 		}
