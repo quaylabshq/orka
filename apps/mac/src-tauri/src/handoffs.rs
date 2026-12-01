@@ -689,6 +689,9 @@ fn session(
     {
         return Err(SESSION_UNAVAILABLE.into());
     }
+    if local_resources::has_oversized_native_session(db, &resource)? {
+        return Err(crate::history::SESSION_SIZE_ERROR.into());
+    }
     let read = match snapshot {
         Some(snapshot) => commands::validated_session_snapshot(db, id, snapshot).map_err(|e| {
             if e == commands::SESSION_SNAPSHOT_CHANGED {

@@ -336,13 +336,17 @@ pub(crate) fn reading_resource(
 ) -> Result<crate::history::SessionRead> {
     use crate::history::{SessionContent, SessionRead};
     if resource["nativeSession"] == true {
+        if resource["oversizedLocalSession"].is_object() {
+            return Err(crate::history::SESSION_SIZE_ERROR.into());
+        }
         return match crate::local_resources::reading_session(db, resource) {
             Ok(snapshot) => Ok(SessionRead::from_snapshot(resource.clone(), snapshot)),
-            Err(crate::history::SessionReadError::Unavailable(_))
-                if resource["files"].as_array().is_some_and(|files| {
-                    !files.is_empty()
-                        && db::BlobStore::current().is_ok_and(|blobs| blobs.all_present(files))
-                }) =>
+            Err(crate::history::SessionReadError::Unavailable(ref error))
+                if error != crate::history::SESSION_SIZE_ERROR
+                    && resource["files"].as_array().is_some_and(|files| {
+                        !files.is_empty()
+                            && db::BlobStore::current().is_ok_and(|blobs| blobs.all_present(files))
+                    }) =>
             {
                 Ok(SessionRead::stored(resource.clone()))
             }

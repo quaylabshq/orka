@@ -23,6 +23,16 @@ import {
 } from "./transcript-range.js";
 
 const PREVIEW_TOO_LARGE = "transcript_preview_too_large";
+const unsupportedOriginals = new Map([
+  [
+    "oversized_transcript_compressed",
+    "Open this session in Codex to read its compressed transcript.",
+  ],
+  [
+    "oversized_transcript_inherited",
+    "Open this session in Codex to read its inherited history.",
+  ],
+]);
 const EDGE_HEIGHT = 64;
 const CACHE_BYTES = 512 * 1024;
 const LOOKAHEAD_PX = 4800;
@@ -42,10 +52,11 @@ function blockKey(block: TranscriptBlock) {
 interface TranscriptReaderProps {
   id: string;
   conflictId: string;
+  localOriginal?: boolean;
   readerRef: React.RefObject<HTMLDivElement | null>;
   busy: boolean;
   offline: boolean;
-  onDownload: (snapshot: SessionSnapshotDownload | null) => void;
+  onDownload?: (snapshot: SessionSnapshotDownload | null) => void;
   onSnapshotChange?: (snapshot: SessionSnapshotDownload | null) => void;
   onReady?: () => void;
 }
@@ -57,7 +68,15 @@ interface OpenTranscript extends SessionTranscriptOpen {
 }
 
 export function TranscriptReader(props: TranscriptReaderProps) {
-  const { id, conflictId, busy, offline, onDownload, readerRef } = props;
+  const {
+    id,
+    conflictId,
+    localOriginal,
+    busy,
+    offline,
+    onDownload,
+    readerRef,
+  } = props;
   const [opened, setOpened] = useState<OpenTranscript | null>(null);
   useLayoutEffect(() => {
     if (readerRef.current) readerRef.current.scrollTop = 0;
@@ -88,6 +107,7 @@ export function TranscriptReader(props: TranscriptReaderProps) {
     void invoke<SessionTranscriptOpen>("open_transcript", {
       id,
       conflictId: conflictId || null,
+      ...(localOriginal && !conflictId && { localOriginal: true }),
     }).then(
       (result) => {
         readerId = result.readerId;
@@ -127,33 +147,44 @@ export function TranscriptReader(props: TranscriptReaderProps) {
       disposed = true;
       if (readerId) close(readerId);
     };
-  }, [id, conflictId, attempt]);
+  }, [id, conflictId, localOriginal, attempt]);
 
-  const download = opened?.removed ? null : (
-    <Button
-      size="sm"
-      variant="secondary"
-      disabled={busy || (!!conflictId && !opened?.sessionSnapshot)}
-      className="transcript-download"
-      onClick={() => onDownload(opened?.sessionSnapshot ?? null)}
-    >
-      <Icon icon={DownloadIcon} size="xs" />
-      {conflictId ? "Download incoming version" : "Download session"}
-    </Button>
-  );
-  if (error === PREVIEW_TOO_LARGE)
+  const download =
+    !onDownload || opened?.removed ? null : (
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={busy || (!!conflictId && !opened?.sessionSnapshot)}
+        className="transcript-download"
+        onClick={() => onDownload(opened?.sessionSnapshot ?? null)}
+      >
+        <Icon icon={DownloadIcon} size="xs" />
+        {conflictId ? "Download incoming version" : "Download session"}
+      </Button>
+    );
+  const unsupported = unsupportedOriginals.get(error);
+  if (unsupported || error === PREVIEW_TOO_LARGE)
     return (
       <ReaderState
         illustration="preview-unavailable"
-        title="Transcript exceeds the preview limit"
-        message="Download this version to read the full transcript."
-        action={download}
+        title={
+          unsupported
+            ? "Transcript preview unavailable"
+            : "Transcript exceeds the preview limit"
+        }
+        message={
+          unsupported ??
+          (download
+            ? "Download this version to read the full transcript."
+            : "Open this session in its original app to read the full transcript.")
+        }
+        action={unsupported ? null : download}
       />
     );
   if (!opened)
     return (
       <section aria-label="Transcript text" className="transcript-reader">
-        <div className="transcript-actions">{download}</div>
+        {download && <div className="transcript-actions">{download}</div>}
         {error ? (
           <TranscriptError
             offline={offline}

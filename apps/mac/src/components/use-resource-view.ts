@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import type { SessionConflict } from "@portable/protocol";
-import type { WorkspaceResource as Resource } from "../types.js";
+import type { ProjectResource as Resource } from "../types.js";
 import type { Inspection, SessionSnapshotSelection } from "../types.js";
 
 export type ResourceComparison = "changes" | { conflictId: string };
@@ -27,6 +27,7 @@ export interface ResourceView {
   sessionContentKey: string;
   sessionSelection?: SessionSnapshotSelection | null;
   fullTranscript: boolean;
+  transcriptOnly: boolean;
   setFullTranscript: Dispatch<SetStateAction<boolean>>;
   changes: boolean;
   setChanges: Dispatch<SetStateAction<boolean>>;
@@ -67,7 +68,9 @@ export function useResourceView(
           (c) => c.resourceId === resource.resourceId && !c.candidate.deleted,
         )?.id ?? "")
       : "");
-  const [fullTranscript, setFullTranscript] = useState(false);
+  const [showTranscript, setFullTranscript] = useState(false);
+  const transcriptOnly = Boolean(resource?.oversizedLocalSession && !preview);
+  const fullTranscript = transcriptOnly || showTranscript;
   const [changes, setChanges] = useState(false);
   const [rawMarkdown, setRawMarkdown] = useState(false);
   const id = resource?.resourceId;
@@ -95,22 +98,24 @@ export function useResourceView(
     kind === "session" && sessionConflicts.length
       ? (conflict?.candidate ?? resource)
       : undefined;
-  const sessionSelection = !sessionVersion
-    ? undefined
-    : sessionVersion.deleted
-      ? null
-      : {
-          conflictId: conflict?.id,
-          reviewed: {
-            projectId: sessionVersion.projectId,
-            resourceId: sessionVersion.resourceId,
-            source: sessionVersion.source,
-            files: sessionVersion.files.map(({ path, hash }) => ({
-              path,
-              hash,
-            })),
-          },
-        };
+  const sessionSelection = transcriptOnly
+    ? null
+    : !sessionVersion
+      ? undefined
+      : sessionVersion.deleted
+        ? null
+        : {
+            conflictId: conflict?.id,
+            reviewed: {
+              projectId: sessionVersion.projectId,
+              resourceId: sessionVersion.resourceId,
+              source: sessionVersion.source,
+              files: sessionVersion.files.map(({ path, hash }) => ({
+                path,
+                hash,
+              })),
+            },
+          };
   const sessionContentKey =
     (sessionVersion ?? resource)?.files.map((item) => item.hash).join(":") ??
     "";
@@ -218,6 +223,7 @@ export function useResourceView(
       ? `shared:${sessionContentKey}`
       : sessionContentKey,
     fullTranscript,
+    transcriptOnly,
     setFullTranscript,
     changes,
     setChanges,

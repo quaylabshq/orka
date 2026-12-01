@@ -3,6 +3,9 @@ import { AxeBuilder } from "@axe-core/playwright";
 
 type Options = {
   browserHandoffs?: "conflict" | "live";
+  oversizedSessions?: boolean;
+  oversizedReaderIssue?:
+    "oversized_transcript_compressed" | "oversized_transcript_inherited";
   holdIncomingConversation?: boolean;
   forks?: number;
   appIcons?: Record<string, string | null>;
@@ -136,6 +139,32 @@ async function detailFixture(page: Page, options: Options = {}) {
         ]
       ).map((path) => ({ path, hash: "hash", size: 10 })),
     }));
+    const oversizedCatalog = options.oversizedSessions
+      ? [
+          {
+            ...resources.find(
+              (resource) => resource.resourceId === "session-c",
+            )!,
+            title: "Long maintenance session",
+            localChanges: true,
+            sharedRevision: 1,
+            oversizedLocalSession: { sizeBytes: 151_000_000 },
+            files: [],
+          },
+          {
+            ...resources.find(
+              (resource) => resource.resourceId === "session-c",
+            )!,
+            resourceId: "session-oversized",
+            logicalPath: "codex/session-oversized",
+            title: "Local release investigation",
+            revision: 0,
+            local: true,
+            oversizedLocalSession: { sizeBytes: 172_000_000 },
+            files: [],
+          },
+        ]
+      : [];
     const titles: Record<string, string> = {
       "session-c": options.sessionTitle ?? "Polish navigation",
       "session-m": "Shared planning",
@@ -215,6 +244,15 @@ async function detailFixture(page: Page, options: Options = {}) {
             };
           if (name === "create_handoff")
             throw new Error("Test stopped after recording the request.");
+          if (name === "local_resource_catalog" && options.oversizedSessions) {
+            return {
+              resources:
+                args?.kind === "session" && args.projectId === "one"
+                  ? oversizedCatalog
+                  : [],
+              errors: [],
+            };
+          }
           if (name === "snapshot") {
             if (options.slowSnapshot && snapshots++ === 0)
               await new Promise((resolve) => setTimeout(resolve, 300));
@@ -451,6 +489,21 @@ async function detailFixture(page: Page, options: Options = {}) {
               offset: 0,
             };
           }
+          if (
+            name === "open_transcript" &&
+            args?.localOriginal === true &&
+            !args.conflictId &&
+            oversizedCatalog.some(
+              (resource) => resource.resourceId === args?.id,
+            )
+          ) {
+            if (options.oversizedReaderIssue)
+              throw options.oversizedReaderIssue;
+            return {
+              readerId: `oversized-transcript-${String(args?.id)}`,
+              sessionSnapshot: null,
+            };
+          }
           if (name === "open_transcript")
             return {
               readerId:
@@ -462,6 +515,33 @@ async function detailFixture(page: Page, options: Options = {}) {
                   : "shared-snapshot",
               },
             };
+          if (
+            name === "read_transcript" &&
+            String(args?.readerId).startsWith("oversized-transcript-")
+          ) {
+            const text =
+              "## User\n\nFirst turn from the original file on this Mac.\n\n" +
+              "## Assistant\n\n" +
+              "The native transcript reader loads bounded pages.\n".repeat(
+                960,
+              ) +
+              "Final turn from the original file.\n";
+            const max = Number(args?.maxBytes);
+            const offset = args?.before
+              ? Math.max(0, Number(args.offset) - max)
+              : typeof args?.offset === "number"
+                ? args.offset
+                : text.length - max;
+            const nextOffset = args?.before
+              ? Number(args.offset)
+              : Math.min(text.length, offset + max);
+            return {
+              offset,
+              nextOffset,
+              text: text.slice(offset, nextOffset),
+              eof: nextOffset === text.length,
+            };
+          }
           if (name === "read_transcript") {
             const text = "# Preview\nSome content";
             return { offset: 0, text, nextOffset: text.length, eof: true };
@@ -1720,6 +1800,148 @@ async function openSession(page: Page, title = "Polish navigation") {
   await page.getByRole("button", { name: /^Sessions/ }).click();
   await page.getByRole("button", { name: title, exact: true }).click();
 }
+
+for (const [width, height] of [
+  [1160, 800],
+  [900, 640],
+]) {
+  test(`oversized sessions stay local and open directly to their transcript at ${width} × ${height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await detailFixture(page, {
+      browserHandoffs: "live",
+      oversizedSessions: true,
+    });
+    await page.getByRole("button", { name: /^Sessions/ }).click();
+    const cases = [
+      { id: "session-c", title: "Long maintenance session", shared: true },
+      {
+        id: "session-oversized",
+        title: "Local release investigation",
+        shared: false,
+      },
+    ];
+    await expect(
+      page
+        .locator(".index-table .index-status-pill")
+        .filter({ hasText: "Over 128 MB" }),
+    ).toHaveCount(2);
+    for (const { id, title, shared } of cases) {
+      const row = page.getByRole("row").filter({
+        has: page.getByRole("button", { name: title, exact: true }),
+      });
+      await expect(row.locator('[aria-label="On this Mac"]')).toBeVisible();
+      await expect(row.getByText("Over 128 MB", { exact: true })).toBeVisible();
+      await row
+        .getByRole("button", { name: `Actions for ${title}`, exact: true })
+        .click();
+      await expect(
+        page.getByRole("menuitem", { name: "Open", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("menuitem", {
+          name: /Share with team|Share handoff link|Download session|Continue or fork/,
+        }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await row
+        .getByRole("button", { name: title, exact: true })
+        .press("Enter");
+      const view = page.getByRole("region", { name: "Session details" });
+      const reader = view.getByRole("region", { name: "Transcript text" });
+      await expect(reader).toContainText(
+        "First turn from the original file on this Mac.",
+      );
+      await expect(
+        view.getByText("On this Mac · over 128 MB", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        view.getByText(
+          "Sync, sharing, and new handoffs are unavailable for this transcript.",
+        ),
+      ).toBeVisible();
+      await expect(
+        view.getByText("Teammates can still open the last shared snapshot."),
+      ).toHaveCount(shared ? 1 : 0);
+      const link = view.getByRole("button", {
+        name: "Copy shared snapshot link",
+      });
+      await expect(link).toHaveCount(shared ? 1 : 0);
+      if (shared) {
+        await link.click();
+        expect(await page.evaluate(() => (window as any).copiedText)).toBe(
+          "orka://project/one/session-c",
+        );
+      }
+      await expect(
+        view.getByRole("button", {
+          name: /Download session|Share handoff link|Choose how to open session|^Conversation$/,
+        }),
+      ).toHaveCount(0);
+      await expect(
+        new AxeBuilder({ page }).include(".session-view").analyze(),
+      ).resolves.toMatchObject({ violations: [] });
+      await reader.press("End");
+      await expect(reader).toContainText("Final turn from the original file.");
+      expect(await calls(page, "open_transcript")).toContainEqual({
+        id,
+        conflictId: null,
+        localOriginal: true,
+      });
+      expect(await calls(page, "session_messages")).not.toContainEqual(
+        expect.objectContaining({ id }),
+      );
+      expect(await calls(page, "handoff_candidates")).toEqual([]);
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await expect(row).toBeVisible();
+    }
+  });
+}
+
+test("an oversized local transcript leaves incoming conflict previews pinned", async ({
+  page,
+}) => {
+  await detailFixture(page, { oversizedSessions: true });
+  await openSession(page, "Long maintenance session");
+  const view = page.getByRole("region", { name: "Session details" });
+  const reader = view.getByRole("region", { name: "Transcript text" });
+  await expect(reader).toContainText(
+    "First turn from the original file on this Mac.",
+  );
+  await view
+    .getByRole("button", { name: "View incoming version", exact: true })
+    .click();
+  await expect(
+    view.getByText("Incoming conversation", { exact: true }),
+  ).toBeVisible();
+  await view.getByRole("button", { name: "Transcript", exact: true }).click();
+  await expect(reader).toContainText("Some content");
+  expect(await calls(page, "open_transcript")).toEqual([
+    { id: "session-c", conflictId: null, localOriginal: true },
+    { id: "session-c", conflictId: "conflict-1" },
+  ]);
+});
+
+test("an oversized compressed transcript explains how to read the original", async ({
+  page,
+}) => {
+  await detailFixture(page, {
+    oversizedSessions: true,
+    oversizedReaderIssue: "oversized_transcript_compressed",
+  });
+  await openSession(page, "Local release investigation");
+  const view = page.getByRole("region", { name: "Session details" });
+  await expect(view.getByText("Transcript preview unavailable")).toBeVisible();
+  await expect(
+    view.getByText(
+      "Open this session in Codex to read its compressed transcript.",
+    ),
+  ).toBeVisible();
+  await expect(
+    view.getByRole("button", { name: /Retry|Download session/ }),
+  ).toHaveCount(0);
+});
 
 test("session web links open through the native browser command", async ({
   page,

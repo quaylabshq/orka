@@ -78,7 +78,20 @@ pub fn preview(db: &Connection, project: &Value, input: &Value) -> Result<Value>
     let local = indexer::discover(db, project, kind)?
         .into_iter()
         .find(|item| item["resource"]["resourceId"] == input["resourceId"])
-        .ok_or("Local resource unavailable; list this category again")?;
+        .ok_or_else(|| {
+            if kind == "session"
+                && input["resourceId"].as_str().is_some_and(|id| {
+                    crate::local_resources::resource(db, id).is_ok_and(|resource| {
+                        resource["projectId"] == project["id"]
+                            && resource["oversizedLocalSession"].is_object()
+                    })
+                })
+            {
+                crate::history::SESSION_SIZE_ERROR
+            } else {
+                "Local resource unavailable; list this category again"
+            }
+        })?;
     preview_from_local(db, project, input, &local)
 }
 
@@ -113,6 +126,9 @@ pub(crate) fn preview_from_local_with_progress(
         return Err("Local resource no longer matches the selected item".into());
     }
     let mut resource = local["resource"].clone();
+    if resource["oversizedLocalSession"].is_object() {
+        return Err(crate::history::SESSION_SIZE_ERROR.into());
+    }
     let scoped = sources::for_resource(project, &resource)
         .ok_or("Connect this resource's repository on this Mac")?;
     sources::validate(&scoped)?;
@@ -311,6 +327,16 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     let id = change["id"].as_str().ok_or("Missing share request")?;
     let key = format!("selected-share:{id}");
     let prior = db::get(&tx, &key)?;
+    if prior.is_null() && change["resource"]["kind"] == "session" {
+        let current = preview["localResourceId"]
+            .as_str()
+            .and_then(|id| crate::local_resources::resource(&tx, id).ok());
+        if let Some(resource) = current {
+            if crate::local_resources::has_oversized_native_session(&tx, &resource)? {
+                return Err(crate::history::SESSION_SIZE_ERROR.into());
+            }
+        }
+    }
     let was_approval_only = prior["requireApproval"] == true;
     let legacy_review = matches!(prior["status"].as_str(), Some("queued" | "superseded"))
         && prior.get("requireApproval").is_none()
