@@ -42,7 +42,7 @@ export async function settingsFixture(
       updateDelay?: number;
       checkError?: boolean;
       installDelay?: number;
-      installError?: boolean;
+      installError?: boolean | "unavailable";
       deferInstall?: boolean;
     };
     role?: "owner" | "admin" | "member";
@@ -617,7 +617,15 @@ export async function settingsFixture(
             await wait(options.pluginUpdates?.installDelay ?? 0);
             await pendingPluginInstall;
             if (controls.pluginInstallError) {
+              const failure = controls.pluginInstallError;
               controls.pluginInstallError = false;
+              if (failure === "unavailable") {
+                return {
+                  host: args.host,
+                  status: "unavailable",
+                  installedVersion: null,
+                };
+              }
               throw "Plugin installation failed";
             }
             const report = controls.pluginUpdateStatus;

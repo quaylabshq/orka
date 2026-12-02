@@ -92,7 +92,9 @@ async function run(action: Action) {
       if (
         action === "update" &&
         host.status === "unavailable" &&
-        (old?.status === "update_available" || old?.status === "error")
+        (old?.status === "update_available" ||
+          old?.status === "package_update_required" ||
+          old?.status === "error")
       ) {
         return { ...host, status: "error" };
       }
@@ -124,8 +126,12 @@ async function install(host: PluginHost) {
     status: "install_error",
     installedVersion: null,
   }));
+  const outcome: PluginHostUpdate =
+    result.status === "unavailable"
+      ? { ...result, status: "install_error" }
+      : result;
   const hosts = report.hosts.map((entry) =>
-    entry.host === host ? result : entry,
+    entry.host === host ? outcome : entry,
   );
   setPluginState({ report: { ...report, hosts }, pending: null });
 }

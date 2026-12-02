@@ -436,7 +436,7 @@ test("can install a missing plugin and still update the other host", async ({
         second,
       ),
       installDelay: 600,
-      installError: true,
+      installError: "unavailable",
       results: [
         pluginReport(
           { ...first, status: "up_to_date", installedVersion: "0.3.3" },
@@ -580,7 +580,10 @@ test("can update the local plugin package before installing", async ({
         { ...first, status: "package_update_required" },
         oldHost,
       ),
-      results: [pluginReport({ ...first, status: "not_installed" }, oldHost)],
+      results: [
+        pluginReport({ ...first, status: "unavailable" }, oldHost),
+        pluginReport({ ...first, status: "not_installed" }, oldHost),
+      ],
     },
   });
   await settings
@@ -608,6 +611,7 @@ test("can update the local plugin package before installing", async ({
   ).toBe(true);
   await expect(install).toHaveCount(0);
   await update.click();
+  await plugins.getByRole("button", { name: "Retry plugin update" }).click();
   await expect(install).toBeEnabled();
   await expect(update).toBeDisabled();
 });
