@@ -276,6 +276,8 @@ fn create_error(status: u16, body: &Value) -> String {
         429 => message
             .unwrap_or("You reached the limit for new handoffs. Try again later.")
             .to_owned(),
+        400 if message == Some("Invalid handoff skill file") =>
+            "A selected skill has a file that can’t go in the ZIP. Uncheck the skill or turn off project skills and try again.".to_owned(),
         400..=499 => message
             .unwrap_or("The Orka service rejected this handoff.")
             .to_owned(),

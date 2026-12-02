@@ -180,7 +180,7 @@ function HandoffSkillOptions({
           </div>
           <p id={hintId} className="browser-handoff-status">
             {enabled
-              ? `${selected.size} of ${skills.length} skills selected · Redacted text files in ZIP`
+              ? `${selected.size} of ${skills.length} selected · Redacted text in ZIP`
               : "No project skills will be shared."}
             {enabled &&
               skills.length > SKILL_LIMIT &&

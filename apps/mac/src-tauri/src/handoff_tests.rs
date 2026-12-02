@@ -912,6 +912,10 @@ fn handoff_skill_selection_exports_redacted_project_text_and_rechecks_local_vers
         stale.contains("selected memory or skill changed"),
         "{stale}"
     );
+    fs::write(skill.join(".env.local"), "PRIVATE=1").unwrap();
+    let refreshed = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    assert_eq!(refreshed["skills"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["skills"][0]["title"], "unselected");
     let outbox: u32 =
         f.db.query_row("SELECT count(*) FROM outbox", [], |row| row.get(0))
             .unwrap();

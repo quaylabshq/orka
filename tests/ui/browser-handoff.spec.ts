@@ -544,7 +544,7 @@ for (const viewport of [
     const dialog = page.getByRole("dialog", { name: "Share handoff link" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("1 of 10 selected")).toBeVisible();
-    await expect(dialog.getByText(/8 of 8 skills selected/)).toBeVisible();
+    await expect(dialog.getByText(/8 of 8 selected/)).toBeVisible();
 
     const box = (await dialog.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);

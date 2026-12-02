@@ -169,13 +169,16 @@ fn text(bytes: &[u8]) -> Option<&str> {
         .then_some(text)
 }
 
-fn project_skills(db: &Connection, project: &Value) -> Result<Vec<Skill>> {
-    let project_id = project["id"].as_str().ok_or("Missing project")?;
-    let local = db::rows(
+fn cached_local_skills(db: &Connection, project: &str) -> Result<Vec<Value>> {
+    db::rows(
         db,
         "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')='skill' ORDER BY id",
-        &[&project_id],
-    )?;
+        &[&project],
+    )
+}
+
+fn project_skills(db: &Connection, project: &Value, local: Vec<Value>) -> Result<Vec<Skill>> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
     let views = sources::views(project);
     let shared = db::rows(
         db,
@@ -226,11 +229,11 @@ fn project_skills(db: &Connection, project: &Value) -> Result<Vec<Skill>> {
 
 pub(super) fn candidates(db: &Connection, project: &Value) -> Result<Vec<Value>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
-    if let Some(_lock) = projects::try_lock_scope(Some(project_id))? {
-        // Use the readable catalog's existing fallback for unavailable folders.
-        indexer::discover_library(db, project, "skill")?;
-    }
-    Ok(project_skills(db, project)?
+    let local = match projects::try_lock_scope(Some(project_id))? {
+        Some(_lock) => indexer::discover_handoff_skills(db, project)?,
+        None => cached_local_skills(db, project_id)?,
+    };
+    Ok(project_skills(db, project, local)?
         .into_iter()
         .map(|skill| {
             json!({
@@ -254,7 +257,9 @@ pub(super) fn prepare(
     }
     let mut skills = Vec::new();
     let mut bytes = 0;
-    for skill in project_skills(db, project)? {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let local = cached_local_skills(db, project_id)?;
+    for skill in project_skills(db, project, local)? {
         let Some(version) = selected.get(&skill.id) else {
             continue;
         };

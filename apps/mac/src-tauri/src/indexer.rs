@@ -1268,6 +1268,23 @@ pub(crate) fn discover_with_progress(
     kind: &str,
     progress: DiscoveryProgress<'_>,
 ) -> Result<Vec<Value>> {
+    discover_current(db, project, kind, !project["sources"].is_array(), progress)
+}
+
+pub(crate) fn discover_handoff_skills(
+    db: &rusqlite::Connection,
+    project: &Value,
+) -> Result<Vec<Value>> {
+    discover_current(db, project, "skill", false, None)
+}
+
+fn discover_current(
+    db: &rusqlite::Connection,
+    project: &Value,
+    kind: &str,
+    propagate_source_error: bool,
+    progress: DiscoveryProgress<'_>,
+) -> Result<Vec<Value>> {
     let id = project["id"].as_str().ok_or("Missing project")?;
     let generation = Uuid::new_v4().to_string();
     refresh_catalog(
@@ -1275,7 +1292,7 @@ pub(crate) fn discover_with_progress(
         project,
         kind,
         &generation,
-        !project["sources"].is_array(),
+        propagate_source_error,
         progress,
     )?;
     // Sharing may use only fresh, publishable discoveries. Oversized rows and
