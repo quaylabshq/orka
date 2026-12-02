@@ -1,4 +1,5 @@
 import {
+  chmod,
   cp,
   lstat,
   mkdir,
@@ -22,9 +23,13 @@ if (
   throw new Error(
     "Desktop only. Usage: node plugins/orka/scripts/package.mjs [output.zip] [orka-executable] [profile]",
   );
-const appBinary =
-  args[1] ?? "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
-if (!appBinary.startsWith("/") || /[\r\n\0]/.test(appBinary))
+// Without an explicit executable, the bundled libexec/orka-mcp finds the app.
+// It stays out of bin/ because Claude Code adds plugin bin/ to the Bash PATH.
+const appBinary = args[1];
+if (
+  appBinary !== undefined &&
+  (!appBinary.startsWith("/") || /[\r\n\0]/.test(appBinary))
+)
   throw new Error("Use an absolute path to the installed Orka executable");
 const profile = args[2];
 if (profile && !/^[a-z][a-z0-9-]{0,47}$/.test(profile))
@@ -72,7 +77,7 @@ const directory = await mkdtemp(join(tmpdir(), "orka-plugin-package-"));
 try {
   const staged = join(directory, "orka");
   await mkdir(staged);
-  for (const name of ["README.md", "skills", "assets"])
+  for (const name of ["README.md", "skills", "assets", "libexec"])
     await cp(join(root, name), join(staged, name), {
       recursive: true,
       filter: async (path) => {
@@ -87,20 +92,23 @@ try {
     join(root, "../../licenses/Orka-MIT.txt"),
     join(staged, "Orka-MIT.txt"),
   );
+  await chmod(join(staged, "libexec", "orka-mcp"), 0o755);
+  // Claude Code expands ${CLAUDE_PLUGIN_ROOT}. Codex does not, but resolves
+  // cwd "." to the installed plugin root (checked on Codex 0.171.0-alpha) and
+  // forwards other environment variables only when listed in env_vars.
+  const server = (command, extra) => ({
+    mcpServers: {
+      orka: {
+        command: appBinary ?? command,
+        args: ["--orka-plugin", ...(profile ? ["--profile", profile] : [])],
+        ...(appBinary ? {} : extra),
+      },
+    },
+  });
   await writeFile(
     join(staged, ".mcp.json"),
-    JSON.stringify(
-      {
-        mcpServers: {
-          orka: {
-            command: appBinary,
-            args: ["--orka-plugin", ...(profile ? ["--profile", profile] : [])],
-          },
-        },
-      },
-      null,
-      2,
-    ) + "\n",
+    JSON.stringify(server("${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp"), null, 2) +
+      "\n",
   );
   const hostManifest = {
     name: manifest.name,
@@ -126,12 +134,23 @@ try {
   );
   await mkdir(join(staged, ".codex-plugin"));
   await writeFile(
+    join(staged, ".codex-plugin", "mcp.json"),
+    JSON.stringify(
+      server("./libexec/orka-mcp", {
+        cwd: ".",
+        env_vars: ["ORKA_PLUGIN_BIN", "ORKA_PROFILE"],
+      }),
+      null,
+      2,
+    ) + "\n",
+  );
+  await writeFile(
     join(staged, ".codex-plugin", "plugin.json"),
     JSON.stringify(
       {
         ...hostManifest,
         skills: "./skills/",
-        mcpServers: "./.mcp.json",
+        mcpServers: "./.codex-plugin/mcp.json",
         interface: manifest.extensions["com.openai"].interface,
       },
       null,
@@ -181,7 +200,7 @@ try {
         transport: "stdio",
         desktopRequired: true,
         desktopOwnsIdentity: true,
-        executable: appBinary,
+        executable: appBinary ?? "libexec/orka-mcp",
         profile: profile ?? "default",
         authenticatedNativeWorkflowVerified: false,
       },

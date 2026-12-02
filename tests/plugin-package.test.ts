@@ -35,12 +35,34 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
     assert.deepEqual(await entry(".mcp.json"), {
       mcpServers: {
         orka: {
-          command:
-            "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
+          command: "${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp",
           args: ["--orka-plugin"],
         },
       },
     });
+    assert.deepEqual(await entry(".codex-plugin/mcp.json"), {
+      mcpServers: {
+        orka: {
+          command: "./libexec/orka-mcp",
+          args: ["--orka-plugin"],
+          cwd: ".",
+          env_vars: ["ORKA_PLUGIN_BIN", "ORKA_PROFILE"],
+        },
+      },
+    });
+    const resolver = (
+      await run("unzip", ["-Z", output, "orka/libexec/orka-mcp"])
+    ).stdout;
+    assert.match(resolver, /^-rwxr-xr-x /);
+    assert.equal(
+      (await run("unzip", ["-p", output, "orka/libexec/orka-mcp"])).stdout,
+      await readFile("plugins/orka/libexec/orka-mcp", "utf8"),
+    );
+    for (const path of [".mcp.json", ".codex-plugin/mcp.json"])
+      assert.doesNotMatch(
+        (await run("unzip", ["-p", output, `orka/${path}`])).stdout,
+        /Orka\.app/,
+      );
     const codex = await entry(".codex-plugin/plugin.json");
     const claude = await entry(".claude-plugin/plugin.json");
     const pi = await entry("package.json");
@@ -57,7 +79,7 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       private: true,
       pi: { skills: ["./skills"] },
     });
-    assert.equal(codex.mcpServers, "./.mcp.json");
+    assert.equal(codex.mcpServers, "./.codex-plugin/mcp.json");
     assert.equal(codex.skills, "./skills/");
     assert.deepEqual(
       codex.interface,
@@ -67,6 +89,8 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
     const inventory = (await run("unzip", ["-Z1", output])).stdout;
     assert.equal(inventory.match(/\/SKILL\.md$/gm)?.length, 5);
     assert.ok(!inventory.split("\n").includes("orka/plugin.json"));
+    // Claude Code puts plugin bin/ on the Bash PATH; the resolver stays out.
+    assert.ok(!inventory.split("\n").some((p) => p.startsWith("orka/bin/")));
     assert.ok(!inventory.split("\n").includes("orka/mcp.json"));
     assert.equal(
       (await run("unzip", ["-p", output, "orka/README.md"])).stdout,
@@ -85,14 +109,15 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       "/tmp/Orka Development.app/Contents/MacOS/orka-desktop",
       "demo-profile",
     ]);
-    assert.deepEqual(
-      JSON.parse((await run("unzip", ["-p", custom, "orka/.mcp.json"])).stdout)
-        .mcpServers.orka,
-      {
-        command: "/tmp/Orka Development.app/Contents/MacOS/orka-desktop",
-        args: ["--orka-plugin", "--profile", "demo-profile"],
-      },
-    );
+    for (const path of [".mcp.json", ".codex-plugin/mcp.json"])
+      assert.deepEqual(
+        JSON.parse((await run("unzip", ["-p", custom, `orka/${path}`])).stdout)
+          .mcpServers.orka,
+        {
+          command: "/tmp/Orka Development.app/Contents/MacOS/orka-desktop",
+          args: ["--orka-plugin", "--profile", "demo-profile"],
+        },
+      );
     for (const args of [
       ["https://service.example/mcp", output],
       [output, "--remote-only"],
