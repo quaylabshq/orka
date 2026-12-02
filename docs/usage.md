@@ -267,7 +267,7 @@ choose **Share with team** and follow the project's sharing policy separately.
 
 A new private session copy stores the readable conversation in a compressed
 format. To include tool calls and results for a specific session, turn on the
-option in its preview. Under **Settings → Account**, change the default for
+option in its preview. Under **Settings → Profile**, change the default for
 future cloud copies on your account. This preference also applies to team shares
 on services that offer compact team sessions. Existing copies keep their saved
 contents until you explicitly update or remove them.
