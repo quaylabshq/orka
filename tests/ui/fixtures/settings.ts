@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
-import type { Project } from "../../../apps/mac/src/types.js";
+import type { Project, ProjectSharing } from "../../../apps/mac/src/types.js";
 
 interface UpdateStatus {
   installedVersion: string;
@@ -88,8 +88,10 @@ export async function settingsFixture(
     delay?: number;
     saveDelay?: number;
     failSharing?: boolean;
+    sharingDelay?: number;
     failBackground?: boolean;
     failSnapshotAfterConfigure?: boolean;
+    failSnapshotAfterSharing?: boolean;
     failRename?: boolean;
     failSourceRemoval?: boolean;
     repositoryRecovery?:
@@ -443,6 +445,11 @@ export async function settingsFixture(
               failedSnapshot = true;
               throw new Error("Workspace refresh unavailable");
             }
+            if (
+              options.failSnapshotAfterSharing &&
+              calls.some((call) => call.args.action === "sharing-kind")
+            )
+              throw new Error("Workspace refresh unavailable");
             return clone({
               ...state,
               inactive: [...archivedProjects, ...deletedProjects],
@@ -1092,10 +1099,19 @@ export async function settingsFixture(
             }
             if (args.action === "local_name")
               Object.assign(project, { localName: args.input.name });
-            if (args.action === "sharing") {
+            if (args.action === "sharing" || args.action === "sharing-kind") {
+              if (options.sharingDelay)
+                await new Promise((resolve) =>
+                  setTimeout(resolve, options.sharingDelay),
+                );
               if (options.failSharing && !failedSharing) {
                 failedSharing = true;
-                throw new Error("Service unavailable. Try again.");
+                throw new Error("Sync is busy. Try again.");
+              }
+              if (args.action === "sharing-kind") {
+                project.sharing[args.input.kind as keyof ProjectSharing] =
+                  args.input.enabled;
+                return clone({ sharing: project.sharing });
               }
               project.sharing = args.input.sharing;
             }
