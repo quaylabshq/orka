@@ -348,6 +348,39 @@ test("shares current skill versions by default and creates a new request after c
   expect(createInputs[1].requestId).not.toBe(createInputs[0].requestId);
 });
 
+test("lets the sender distinguish same-named skills by source", async () => {
+  vi.mocked(invoke).mockResolvedValue({
+    ...defaultCandidates,
+    skills: projectSkills.map((skill, index) => ({
+      ...skill,
+      title: "Release guide",
+      scope: "shared",
+      sourceLabel: index === 0 ? "Desktop" : "example/api",
+    })),
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      supportsSkills
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+  const source = await screen.findByRole<HTMLInputElement>("checkbox", {
+    name: /Release guide, Desktop/,
+  });
+  fireEvent.click(source);
+  expect(source.checked).toBe(false);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Release guide, example\/api/,
+    }).checked,
+  ).toBe(true);
+});
+
 test("asks for a new review when a selected skill changes", async () => {
   const changed =
     "The session or a selected memory or skill changed. Reopen the handoff to review it again.";

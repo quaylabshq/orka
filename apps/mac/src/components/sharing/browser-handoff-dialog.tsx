@@ -49,6 +49,7 @@ export interface HandoffCandidateSkill {
   version: string;
   title: string;
   scope: "local" | "shared";
+  sourceLabel?: string;
 }
 
 export interface HandoffCandidates {
@@ -191,6 +192,7 @@ function HandoffSkillOptions({
             {skills.map((skill) => {
               const checked = selected.has(skill.id);
               const rowDisabled = disabled || (!checked && selectionFull);
+              const scope = skill.scope === "shared" ? "Shared" : "Local";
               return (
                 <label
                   key={skill.id}
@@ -201,17 +203,30 @@ function HandoffSkillOptions({
                     type="checkbox"
                     checked={checked}
                     disabled={rowDisabled}
+                    aria-label={
+                      skill.sourceLabel
+                        ? `${skill.title}, ${skill.sourceLabel}, ${scope}`
+                        : undefined
+                    }
                     onChange={() => onToggleSkill(skill.id)}
                   />
-                  <span
-                    className="browser-handoff-skill-title"
-                    title={skill.title}
-                  >
-                    {skill.title}
+                  <span className="browser-handoff-skill-label">
+                    <span
+                      className="browser-handoff-skill-title"
+                      title={skill.title}
+                    >
+                      {skill.title}
+                    </span>
+                    {skill.sourceLabel && (
+                      <span
+                        className="browser-handoff-skill-source"
+                        title={skill.sourceLabel}
+                      >
+                        {skill.sourceLabel}
+                      </span>
+                    )}
                   </span>
-                  <span className="browser-handoff-badge">
-                    {skill.scope === "shared" ? "Shared" : "Local"}
-                  </span>
+                  <span className="browser-handoff-badge">{scope}</span>
                 </label>
               );
             })}

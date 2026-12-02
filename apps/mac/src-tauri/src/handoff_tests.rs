@@ -943,6 +943,82 @@ fn handoff_skill_selection_exports_redacted_project_text_and_rechecks_local_vers
     assert_eq!(outbox, 0);
 }
 
+#[test]
+fn handoff_skill_review_identifies_sources_and_omits_ineligible_packages() {
+    let mut f = Fixture::new();
+    let first_source = uuid::Uuid::new_v4().to_string();
+    let second_source = uuid::Uuid::new_v4().to_string();
+    f.project["sources"] = json!([
+        {"id": first_source, "name": "Desktop"},
+        {"id": second_source, "name": "API", "repository": {"fullName": "example/api"}},
+    ]);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project, "", &f.project).unwrap();
+    let (_, records) = claude_records(&[user(json!("Continue the fixture task"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    let support = b"Review these checks.";
+    let support_hash = db::digest(support);
+    let guide = b"# Release guide";
+    let guide_hash = db::blob(guide).unwrap();
+    let add_skill = |source: &str, name: &str, support_files: Vec<Value>| {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut files = vec![json!({"path": "SKILL.md", "hash": guide_hash, "size": guide.len()})];
+        files.extend(support_files);
+        db::upsert(
+            &f.db,
+            "resources",
+            &id,
+            project,
+            &json!({
+                "resourceId": id, "projectId": project, "sourceId": source,
+                "kind": "skill", "source": "shared", "title": name, "logicalPath": name,
+                "revision": 1, "files": files,
+            }),
+        )
+        .unwrap();
+    };
+    add_skill(&first_source, "Release guide", vec![]);
+    add_skill(&second_source, "Release guide", vec![]);
+    add_skill(
+        &second_source,
+        "Downloading guide",
+        vec![json!({
+            "path": "references/notes.md", "hash": support_hash, "size": support.len(),
+        })],
+    );
+    #[cfg(target_os = "macos")]
+    add_skill(
+        &first_source,
+        "Conflicting paths",
+        ["refs/straße.md", "refs/strasse.md"]
+            .into_iter()
+            .map(|path| json!({"path": path, "hash": guide_hash, "size": guide.len()}))
+            .collect(),
+    );
+    let candidates = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let matches = candidates["skills"].as_array().unwrap();
+    assert_eq!(matches.len(), 2);
+    let labels: HashSet<_> = matches
+        .iter()
+        .filter_map(|skill| skill["sourceLabel"].as_str())
+        .collect();
+    assert_eq!(labels, HashSet::from(["Desktop", "example/api"]));
+    db::blob(support).unwrap();
+    let updated = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let mut input = json!({"sessionId": session});
+    select_preview(&mut input, &updated);
+    let downloaded = &updated["skills"][0];
+    assert_eq!(downloaded["title"], "Downloading guide");
+    assert!(downloaded.get("sourceLabel").is_none());
+    input["skillVersions"][downloaded["id"].as_str().unwrap()] = downloaded["version"].clone();
+    let handoff = handoffs::prepare_with(&f.db, &input).unwrap();
+    assert_eq!(
+        handoff.body["skills"][0]["files"][1]["content"],
+        "Review these checks."
+    );
+    assert!(handoff.body["skills"][0].get("sourceLabel").is_none());
+}
+
 #[tokio::test]
 async fn handoff_skill_upload_checks_capability_and_reports_the_attachment_count() {
     let mut f = Fixture::new();

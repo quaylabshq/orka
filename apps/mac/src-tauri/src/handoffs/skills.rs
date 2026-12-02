@@ -37,6 +37,7 @@ pub(super) fn selection(input: &Value) -> Result<Selection> {
 
 struct Skill {
     id: String,
+    source_id: Option<String>,
     title: String,
     slug: String,
     scope: &'static str,
@@ -45,7 +46,11 @@ struct Skill {
 }
 
 impl Skill {
-    fn from_resource(resource: &Value, local_copies: Vec<PathBuf>) -> Option<Self> {
+    fn from_resource(
+        resource: &Value,
+        local_copies: Vec<PathBuf>,
+        blobs: &db::BlobStore,
+    ) -> Option<Self> {
         if resource["deleted"] == true || resource["access"]["mode"] == "hidden" {
             return None;
         }
@@ -62,7 +67,7 @@ impl Skill {
             slug = slugify(&scrubbed, "skill");
         }
         let files = resource["files"].as_array()?;
-        if files.len() > MAX_FILES || !valid_files(files) {
+        if files.len() > MAX_FILES || !valid_files(files) || !blobs.all_present(files) {
             return None;
         }
         let guide = files.iter().find(|file| file["path"] == SKILL_GUIDE)?;
@@ -72,6 +77,7 @@ impl Skill {
         }
         Some(Self {
             id,
+            source_id: resource["sourceId"].as_str().map(str::to_owned),
             title,
             slug,
             scope: if local_copies.is_empty() {
@@ -111,7 +117,7 @@ fn valid_files(files: &[Value]) -> bool {
                 .as_u64()
                 .is_none_or(|size| size > MAX_FILE_BYTES as u64)
             || !file["hash"].is_string()
-            || !paths.insert(path.to_lowercase())
+            || !paths.insert(portable_path_key(path))
         {
             return false;
         }
@@ -122,6 +128,31 @@ fn valid_files(files: &[Value]) -> bool {
             .skip(1)
             .all(|parent| !parent.to_str().is_some_and(|parent| paths.contains(parent)))
     })
+}
+
+// The receiving archive validator compares canonically equivalent paths using
+// Unicode case folding (including expansions such as ß to ss).
+#[cfg(target_os = "macos")]
+fn portable_path_key(path: &str) -> String {
+    use objc2_foundation::{NSLocale, NSString, NSStringCompareOptions};
+
+    if path.is_ascii() {
+        return path.to_ascii_lowercase();
+    }
+    let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str("en_US_POSIX"));
+    NSString::from_str(path)
+        .decomposedStringWithCanonicalMapping()
+        .stringByFoldingWithOptions_locale(
+            NSStringCompareOptions::CaseInsensitiveSearch,
+            Some(&locale),
+        )
+        .precomposedStringWithCanonicalMapping()
+        .to_string()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn portable_path_key(path: &str) -> String {
+    path.to_lowercase()
 }
 
 fn portable_component(part: &str) -> bool {
@@ -185,6 +216,7 @@ fn project_skills(
 ) -> Result<Vec<Skill>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let views = sources::views(project);
+    let blobs = db::BlobStore::current()?;
     let shared = db::rows(
         db,
         "SELECT value FROM resources WHERE project=? AND json_extract(value,'$.kind')='skill' ORDER BY id",
@@ -219,7 +251,7 @@ fn project_skills(
         let Some(copies) = local_copies(&views, &entry) else {
             continue;
         };
-        if let Some(skill) = Skill::from_resource(resource, copies).filter(reviewed) {
+        if let Some(skill) = Skill::from_resource(resource, copies, &blobs).filter(reviewed) {
             seen.insert(skill.id.clone());
             skills.push(skill);
         }
@@ -231,12 +263,24 @@ fn project_skills(
         {
             continue;
         }
-        if let Some(skill) = Skill::from_resource(&resource, Vec::new()).filter(reviewed) {
+        if let Some(skill) = Skill::from_resource(&resource, Vec::new(), &blobs).filter(reviewed) {
             skills.push(skill);
         }
     }
     skills.sort_by(|a, b| (&a.title, &a.id).cmp(&(&b.title, &b.id)));
     Ok(skills)
+}
+
+fn source_label<'a>(project: &'a Value, source_id: Option<&str>) -> Option<&'a str> {
+    let source_id = source_id?;
+    let source = project["sources"]
+        .as_array()?
+        .iter()
+        .find(|source| source["removedAt"].is_null() && source["id"].as_str() == Some(source_id))?;
+    source["repository"]["fullName"]
+        .as_str()
+        .or_else(|| source["name"].as_str())
+        .or_else(|| source["path"].as_str())
 }
 
 pub(super) fn candidates(db: &Connection, project: &Value) -> Result<Vec<Value>> {
@@ -245,15 +289,29 @@ pub(super) fn candidates(db: &Connection, project: &Value) -> Result<Vec<Value>>
         Some(_lock) => indexer::discover_handoff_skills(db, project)?,
         None => cached_local_skills(db, project_id)?,
     };
-    Ok(project_skills(db, project, local, None)?
+    let skills: Vec<_> = project_skills(db, project, local, None)?
         .into_iter()
-        .map(|skill| {
-            json!({
+        .map(|skill| (clamp_title(&SessionRedactor::text(&skill.title)), skill))
+        .collect();
+    let mut title_counts = BTreeMap::new();
+    for (title, _) in &skills {
+        *title_counts.entry(title.as_str()).or_insert(0) += 1;
+    }
+    Ok(skills
+        .iter()
+        .map(|(title, skill)| {
+            let mut candidate = json!({
                 "id": skill.id,
                 "version": skill.version(),
-                "title": clamp_title(&SessionRedactor::text(&skill.title)),
+                "title": title,
                 "scope": skill.scope,
-            })
+            });
+            if title_counts[title.as_str()] > 1 {
+                if let Some(label) = source_label(project, skill.source_id.as_deref()) {
+                    candidate["sourceLabel"] = json!(clamp_title(&SessionRedactor::text(label)));
+                }
+            }
+            candidate
         })
         .collect())
 }

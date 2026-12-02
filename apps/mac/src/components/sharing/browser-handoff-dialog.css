@@ -251,6 +251,21 @@
   white-space: nowrap;
 }
 
+.browser-handoff-skill-label {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+
+.browser-handoff-skill-source {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--body-2xs-font-size);
+  line-height: var(--body-2xs-line-height);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .browser-handoff-memory-meta {
   display: flex;
   flex-shrink: 0;
