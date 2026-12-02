@@ -46,9 +46,7 @@ export function useSourceFolders() {
     });
     merge(found);
     setScanMessage(
-      found.length
-        ? `Found ${found.length} repositories. Select the folders to add.`
-        : "No repositories found directly inside this folder.",
+      found.length ? "" : "No repositories found inside this folder.",
     );
   };
   const toggle = (path: string) =>
@@ -70,41 +68,18 @@ export function SourceFolders({
   busy,
   run,
   folderNotes,
+  folderResults,
 }: {
   selection: ReturnType<typeof useSourceFolders>;
   busy: boolean;
   run: (action: () => Promise<unknown>) => void;
   folderNotes?: Record<string, string>;
+  folderResults?: Record<string, { error?: string }>;
 }) {
   return (
     <div className="source-folder-selection">
       <div className="source-folders-heading">
         <h3>Source folders</h3>
-      </div>
-      <div className="source-folder-list">
-        {selection.candidates.map((candidate) => (
-          <label
-            className="source-folder-row"
-            key={candidate.path}
-            title={candidate.path}
-          >
-            <input
-              type="checkbox"
-              checked={selection.folders.includes(candidate.path)}
-              disabled={busy}
-              onChange={() => selection.toggle(candidate.path)}
-            />
-            <span className="source-folder-name">
-              {candidate.name}
-              <span className="source-folder-path">{candidate.path}</span>
-              {folderNotes?.[candidate.path] && (
-                <span className="source-folder-path">
-                  {folderNotes[candidate.path]}
-                </span>
-              )}
-            </span>
-          </label>
-        ))}
       </div>
       <div className="actions">
         <Button
@@ -128,6 +103,39 @@ export function SourceFolders({
         <p className="source-scan-message" role="status">
           {selection.scanMessage}
         </p>
+      )}
+      {selection.candidates.length > 0 && (
+        <div className="source-folder-list" role="group" aria-label="Folders">
+          {selection.candidates.map((candidate) => {
+            const result = folderResults?.[candidate.path];
+            const note = folderNotes?.[candidate.path];
+            return (
+              <label
+                className="source-folder-row"
+                key={candidate.path}
+                title={candidate.path}
+              >
+                <input
+                  type="checkbox"
+                  checked={selection.folders.includes(candidate.path)}
+                  disabled={busy}
+                  onChange={() => selection.toggle(candidate.path)}
+                />
+                <span className="source-folder-name">
+                  {candidate.name}
+                  <span className="source-folder-path">{candidate.path}</span>
+                  {folderResults ? (
+                    <span className="source-folder-result" role="status">
+                      {result ? (result.error ?? "Connected") : note}
+                    </span>
+                  ) : (
+                    note && <span className="source-folder-path">{note}</span>
+                  )}
+                </span>
+              </label>
+            );
+          })}
+        </div>
       )}
     </div>
   );

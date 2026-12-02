@@ -60,7 +60,7 @@ export function RepositoryFolders({
                 ? `Matches ${row.source.name}`
                 : row.state === "new"
                   ? "New source"
-                  : (row.message ?? "Needs verification"),
+                  : (row.message ?? "Needs checking"),
             ]),
           ),
         });
@@ -101,7 +101,9 @@ export function RepositoryFolders({
         }
         next[path] = {};
       } catch (error) {
-        next[path] = { error: String(error) };
+        next[path] = {
+          error: error instanceof Error ? error.message : String(error),
+        };
       }
       setResults({ ...next });
     }
@@ -112,7 +114,7 @@ export function RepositoryFolders({
   return (
     <Modal
       title="Connect local folders"
-      className="repository-dialog"
+      className="repository-dialog repository-folders-dialog"
       closeDisabled={busy}
       onClose={() => {
         if (!busy) onClose();
@@ -131,7 +133,7 @@ export function RepositoryFolders({
             onClick={() => void run(connect)}
           >
             {busy && <ActivityIndicator />}
-            Connect selected folders
+            Connect folders
           </Button>
         </>
       }
@@ -140,60 +142,46 @@ export function RepositoryFolders({
         selection={selection}
         busy={busy}
         folderNotes={review?.scope === reviewPaths ? review.notes : undefined}
+        folderResults={results}
         run={(action) => void run(action)}
       />
-      {selection.folders.length > 0 && (
-        <>
-          <label className="flex items-center gap-2 text-label-sm">
+      {pending.length > 0 && (
+        <div className="repository-folder-options">
+          <div className="repository-folder-option">
+            <div>
+              <label htmlFor={`${linkHintId}-switch`}>
+                Link GitHub repositories
+              </label>
+              <p id={linkHintId}>Shares repository names with the project.</p>
+            </div>
             <Switch
+              id={`${linkHintId}-switch`}
               checked={rememberGitHub}
               disabled={busy}
               onChange={(event) => setRememberGitHub(event.target.checked)}
               aria-describedby={linkHintId}
             />
-            Link new GitHub repositories
-          </label>
-          <p id={linkHintId}>
-            Orka links repositories it can verify with your GitHub access.
-            Linking shares their names with the project and helps Orka find them
-            after a move. Members need their own GitHub access to clone.
-          </p>
-        </>
-      )}
-      {Object.keys(results).length > 0 && (
-        <ul
-          aria-label="Connection results"
-          aria-live="polite"
-          className="space-y-2"
-        >
-          {Object.entries(results).map(([path, result]) => (
-            <li key={path} className="break-words">
-              {selection.candidates.find((candidate) => candidate.path === path)
-                ?.name ?? path}
-              {" · "}
-              {result.error ?? "Connected on this Mac"}
-            </li>
-          ))}
-        </ul>
-      )}
-      {pending.some((path) => results[path]?.error) && (
-        <>
-          <label className="flex items-center gap-2 text-label-sm">
-            <Switch
-              checked={separateOnUnavailable}
-              disabled={busy}
-              onChange={(event) =>
-                setSeparateOnUnavailable(event.target.checked)
-              }
-              aria-describedby={separateHintId}
-            />
-            Allow separate sources without a verified match
-          </label>
-          <p id={separateHintId}>
-            Use this for different repositories, even when their folders have
-            the same name. Orka still reuses a verified match.
-          </p>
-        </>
+          </div>
+          {pending.some((path) => results[path]?.error) && (
+            <div className="repository-folder-option">
+              <div>
+                <label htmlFor={`${separateHintId}-switch`}>
+                  Allow separate sources
+                </label>
+                <p id={separateHintId}>For different repositories only.</p>
+              </div>
+              <Switch
+                id={`${separateHintId}-switch`}
+                checked={separateOnUnavailable}
+                disabled={busy}
+                onChange={(event) =>
+                  setSeparateOnUnavailable(event.target.checked)
+                }
+                aria-describedby={separateHintId}
+              />
+            </div>
+          )}
+        </div>
       )}
     </Modal>
   );

@@ -140,8 +140,31 @@ export function RepositoryRecovery({
         : !canCheck
           ? "Choose folder"
           : state === "unavailable"
-            ? "Retry verification"
+            ? "Retry"
             : "Check folder";
+  const originalRemote = verification?.previousRemote ?? previousRemote.trim();
+  const movedRemote =
+    repairable &&
+    originalRemote &&
+    originalRemote.toLowerCase() !== repairable.fullName.toLowerCase();
+  const status = matching
+    ? `Matches ${matching.name}.`
+    : state === "verified"
+      ? "Repository matches."
+      : repairable
+        ? previousRemote.trim()
+          ? "Links this repository for the project and keeps shared history."
+          : "Confirm the original repository to link it for the project and keep shared history."
+        : state === "different"
+          ? (verification?.message ??
+            "This folder belongs to a different repository.")
+          : state === "needs-owner"
+            ? owner
+              ? ""
+              : "A project owner needs to verify the original repository."
+            : state === "unavailable"
+              ? "Couldn’t verify this folder."
+              : "";
   const later = () => {
     if (!busy) onClose({ path, previousRemote });
   };
@@ -157,7 +180,7 @@ export function RepositoryRecovery({
       footer={
         <>
           <Button size="sm" disabled={busy} onClick={later}>
-            Do this later
+            Later
           </Button>
           <Button
             size="sm"
@@ -179,43 +202,55 @@ export function RepositoryRecovery({
         </>
       }
     >
-      <p className="break-all">
-        Source · {source.repository?.fullName ?? source.name}
+      <div className="repository-connection-summary">
+        <dl className="repository-connection-details">
+          <div>
+            <dt>Source</dt>
+            <dd>{source.repository?.fullName ?? source.name}</dd>
+          </div>
+          {path && (
+            <div>
+              <dt>Folder</dt>
+              <dd>{path}</dd>
+            </div>
+          )}
+          {repairable ? (
+            <div>
+              <dt>Repository</dt>
+              <dd>
+                {movedRemote && (
+                  <>
+                    {originalRemote} <span aria-hidden="true">→</span>
+                    <span className="sr-only"> to </span>{" "}
+                  </>
+                )}
+                {repairable.fullName}
+              </dd>
+            </div>
+          ) : (
+            (state === "different" || state === "needs-owner") &&
+            found &&
+            !matching && (
+              <div>
+                <dt>Found</dt>
+                <dd>{found}</dd>
+              </div>
+            )
+          )}
+        </dl>
+        {path && (canCheck || canConnect) && (
+          <Button
+            size="sm"
+            disabled={busy}
+            onClick={() => void run(chooseFolder)}
+          >
+            Change folder
+          </Button>
+        )}
+      </div>
+      <p role="status" className={status ? undefined : "sr-only"}>
+        {status}
       </p>
-      {path && <p className="break-all">Folder · {path}</p>}
-      {canCheck && (
-        <Button
-          size="sm"
-          className="self-start"
-          disabled={busy}
-          onClick={() => void run(chooseFolder)}
-        >
-          Choose another folder
-        </Button>
-      )}
-      <p role="status">
-        {state === "verified"
-          ? "This folder matches the saved repository."
-          : matching
-            ? `This folder matches ${matching.name} in this project.`
-            : repairable
-              ? previousRemote.trim()
-                ? `GitHub verified ${repairable.fullName}. Repair links this repository for the project and keeps the source’s shared history.`
-                : `GitHub verified the saved address as ${repairable.fullName}. Confirm this is the original repository before linking it for the project.`
-              : state === "different"
-                ? (verification?.message ??
-                  "This folder belongs to a different repository. Choose the original checkout, or add this repository as a separate source.")
-                : state === "needs-owner"
-                  ? owner
-                    ? "Enter the original GitHub repository to check whether it moved. You can also choose the original checkout."
-                    : "A project owner can verify the original repository and repair this source. You can continue with other sources."
-                  : state === "unavailable"
-                    ? "Orka couldn’t verify this folder yet. Your selection is ready to retry."
-                    : "Choose a checkout for this source. Orka will check the repository before connecting it."}
-      </p>
-      {(state === "different" || state === "needs-owner") &&
-        found &&
-        !matching && <p className="break-all">Found · {found}</p>}
       {verification?.state === "unavailable" &&
         verification.reason !== "retry" &&
         verification.reason && (
@@ -248,7 +283,7 @@ export function RepositoryRecovery({
             })
           }
         >
-          {copied ? "Copied" : "Copy details for a project owner"}
+          {copied ? "Copied" : "Copy for owner"}
         </Button>
       )}
       {owner &&
@@ -257,7 +292,7 @@ export function RepositoryRecovery({
         (repairDetails ? (
           <TextField
             label="Original GitHub repository"
-            hint="Enter its previous owner/repo or GitHub URL."
+            hint="Previous owner/repository or GitHub URL."
             value={previousRemote}
             maxLength={300}
             disabled={busy}
@@ -275,11 +310,6 @@ export function RepositoryRecovery({
             My repository moved
           </Button>
         ))}
-      {repairable && verification?.previousRemote && (
-        <p className="break-all">
-          Original repository · {verification.previousRemote}
-        </p>
-      )}
     </Modal>
   );
 }

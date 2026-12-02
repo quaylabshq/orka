@@ -12,6 +12,7 @@ const desktop = {
 test("adding local folders keeps the folders that connect when one needs attention", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
   const settings = await settingsFixture(page, {
     sourceRows: [desktop],
     repositoryRecovery: "folder-selection",
@@ -22,30 +23,30 @@ test("adding local folders keeps the folders that connect when one needs attenti
   await dialog.getByRole("checkbox", { name: /^desktop/ }).check();
   await dialog.getByRole("checkbox", { name: /^docs/ }).check();
   await expect(
-    dialog.getByText("Needs verification", { exact: true }),
+    dialog.getByText("Needs checking", { exact: true }),
   ).toBeVisible();
   await expect(dialog.getByText("New source", { exact: true })).toBeVisible();
   const link = dialog.getByRole("switch", {
-    name: "Link new GitHub repositories",
+    name: "Link GitHub repositories",
   });
   await expect(link).not.toBeChecked();
   const connect = dialog.getByRole("button", {
-    name: "Connect selected folders",
+    name: "Connect folders",
   });
   await connect.click();
-  const results = dialog.getByRole("list", { name: "Connection results" });
-  await expect(results).toContainText(
-    "desktop · Error: Choose the checkout that matches the saved repository.",
+  const folders = dialog.getByRole("group", { name: "Folders" });
+  await expect(folders.getByRole("status").nth(0)).toHaveText(
+    "Choose the checkout that matches the saved repository.",
   );
-  await expect(results).toContainText("docs · Connected on this Mac");
+  await expect(folders.getByRole("status").nth(1)).toHaveText("Connected");
   await link.check();
   const separate = dialog.getByRole("switch", {
-    name: "Allow separate sources without a verified match",
+    name: "Allow separate sources",
   });
   await expect(separate).not.toBeChecked();
   await separate.check();
   await connect.click();
-  await expect(results).toContainText("desktop · Connected on this Mac");
+  await expect(folders.getByRole("status").nth(0)).toHaveText("Connected");
   await expect(connect).toBeDisabled();
   const attempts = (await settingsCalls(page))
     .filter(({ args }) => args.action === "connect-source-folder")
@@ -76,21 +77,27 @@ test("an owner can retry verification and repair the existing source with queued
   const dialog = page.getByRole("dialog", {
     name: "Connect repository folder",
   });
-  await dialog.getByRole("button", { name: "Choose another folder" }).click();
-  await expect(dialog.getByRole("status")).toContainText("couldn’t verify");
-  await expect(dialog.getByText("Folder · /Projects/website")).toBeVisible();
-  await dialog.getByRole("button", { name: "Retry verification" }).click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Couldn’t verify");
   await expect(
-    dialog.getByText("Enter the original GitHub repository", { exact: false }),
+    dialog.getByText("/Projects/website", { exact: true }),
   ).toBeVisible();
-  await dialog
-    .getByRole("textbox", { name: "Original GitHub repository" })
-    .fill("previous/desktop");
+  await dialog.getByRole("button", { name: "Retry", exact: true }).click();
+  const original = dialog.getByRole("textbox", {
+    name: "Original GitHub repository",
+  });
+  await expect(original).toBeVisible();
+  await original.fill("previous/desktop");
   await dialog.getByRole("button", { name: "Check folder" }).click();
-  await expect(dialog.getByRole("status")).toContainText("example/desktop");
+  await expect(
+    dialog.getByText(/previous\/desktop.*example\/desktop/),
+  ).toBeVisible();
+  await expect(dialog.getByRole("status")).toContainText(
+    "keeps shared history",
+  );
   const frame = await dialog.boundingBox();
   const later = await dialog
-    .getByRole("button", { name: "Do this later" })
+    .getByRole("button", { name: "Later", exact: true })
     .boundingBox();
   expect(later!.x).toBeGreaterThan(frame!.x);
   expect(later!.x + later!.width).toBeLessThan(frame!.x + frame!.width);
@@ -140,9 +147,9 @@ test("a member can attach a folder to the source it matches", async ({
   const dialog = page.getByRole("dialog", {
     name: "Connect repository folder",
   });
-  await dialog.getByRole("button", { name: "Choose another folder" }).click();
+  await dialog.getByRole("button", { name: "Change folder" }).click();
   await expect(dialog.getByRole("status")).toContainText(
-    "matches public desktop",
+    "Matches public desktop",
   );
   await dialog.getByRole("button", { name: "Connect matching source" }).click();
   await expect(dialog).toHaveCount(0);

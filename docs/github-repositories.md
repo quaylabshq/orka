@@ -48,12 +48,12 @@ On services with repository recovery, **Use existing folder** is available
 even while GitHub access needs attention. Owners can also choose **Add local
 folders** and select several folders or scan a parent folder. Each folder has
 its own result, so you can retry a failed connection while using the others.
-Choose **Link new GitHub repositories** if you want to share the repository
+Choose **Link GitHub repositories** if you want to share the repository
 names with the project and keep the connection working after a move. If Orka
 cannot link a repository, you can still attach an eligible local folder and
 link it later from its source menu.
-If Orka cannot verify a match, retry or choose **Allow separate sources without
-a verified match** for repositories you intend to add as new sources. This also
+If Orka cannot verify a match, retry or choose **Allow separate sources** for
+repositories you intend to add as new sources. This also
 works when different repositories have the same folder name. Orka still reuses
 a verified match.
 
