@@ -143,7 +143,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
   return (
     <>
       <SettingsHeading
-        title="Connectors"
+        title="Connections & MCPs"
         description="Connect assistants to the Orka account on this Mac."
       />
       <section

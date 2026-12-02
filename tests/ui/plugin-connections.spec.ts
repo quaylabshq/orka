@@ -38,7 +38,9 @@ const openConnection = async (page: Page) => {
   await page.evaluate(() => {
     (window as any).settingsControls.pluginRequestId = "fixture-request";
   });
-  await page.getByRole("button", { name: "Connectors", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Review request", exact: true })
     .click();
@@ -284,7 +286,9 @@ test("requests stay in Settings and an expired request closes quietly", async ({
   ).toHaveLength(0);
   await capture(page, "startup");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Connectors", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
+    .click();
   const review = page.getByRole("button", {
     name: "Review request",
     exact: true,
@@ -374,7 +378,7 @@ test("connections show reconnect instructions and refresh recorded approval", as
   await page.setViewportSize({ width: 900, height: 640 });
   const settings = await settingsFixture(page, { noProjects: true });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByText("Not connected", { exact: true })).toBeVisible();
@@ -446,7 +450,7 @@ test("can install a missing plugin and still update the other host", async ({
     },
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const plugins = page.getByRole("region", {
     name: "Orka plugin",
@@ -503,7 +507,7 @@ test("retains a pending plugin install when reopening Connectors", async ({
     },
   });
   const connectors = settings.getByRole("button", {
-    name: "Connectors",
+    name: "Connections & MCPs",
     exact: true,
   });
   const profile = settings.getByRole("button", {
@@ -587,7 +591,7 @@ test("can update the local plugin package before installing", async ({
     },
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const plugins = settings.getByRole("region", {
     name: "Orka plugin",
@@ -634,7 +638,7 @@ test("updates both installed Orka plugins with one action", async ({
     },
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const plugins = page.getByRole("region", {
     name: "Orka plugin",
@@ -688,7 +692,7 @@ test("can retry a partial Orka plugin update in a compact window", async ({
     },
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const plugins = page.getByRole("region", {
     name: "Orka plugin",
@@ -735,7 +739,7 @@ test("rechecks plugin status without changing disabled or unavailable installs",
     },
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const plugins = page.getByRole("region", {
     name: "Orka plugin",
@@ -770,7 +774,7 @@ test("connector installation instructions open the maintained guide and recover 
   await page.setViewportSize({ width: 900, height: 640 });
   const settings = await settingsFixture(page, { noProjects: true });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   const setup = panel.getByRole("region", { name: "Connect or reconnect" });
@@ -821,7 +825,7 @@ test("Connectors keeps account details visible during recheck and reports retrya
 }) => {
   const settings = await settingsFixture(page);
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(
@@ -878,7 +882,7 @@ test("manual checks acknowledge an unchanged connection and can repeat", async (
 }) => {
   const settings = await settingsFixture(page, { pluginStatusDelay: 250 });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
@@ -914,7 +918,7 @@ test("hidden connectors still allow manual checks and refresh when visible again
     });
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
@@ -946,7 +950,7 @@ test("a manual check joins a pending background check instead of overlapping it"
 }) => {
   const settings = await settingsFixture(page);
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
@@ -979,7 +983,7 @@ test("checks discard an old service response before loading the new service", as
 }) => {
   const settings = await settingsFixture(page);
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(panel.getByRole("status")).toHaveText("Not connected");
@@ -1012,7 +1016,7 @@ test("one assistant connection shows its active sessions and revokes them togeth
     (window as any).settingsControls.pluginState = "linked";
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   const connections = panel.getByRole("region", { name: "Connector sessions" });
@@ -1059,7 +1063,7 @@ test("an idle assistant approval stays revocable without claiming an active conn
     (window as any).settingsControls.pluginState = "idle";
   });
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections & MCPs", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   const connections = panel.getByRole("region", { name: "Connector sessions" });

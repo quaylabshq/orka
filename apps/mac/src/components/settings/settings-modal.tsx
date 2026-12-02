@@ -42,6 +42,7 @@ import { SettingsPermissions } from "./settings-permissions.js";
 import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
 
 import { SettingsUpdates } from "./settings-updates.js";
+import { SettingsPrivateCloud } from "./settings-private-cloud.js";
 import { SettingsPluginConnections } from "./settings-plugin-connections.js";
 import type { DesktopUpdates } from "../updates/use-desktop-updates.js";
 
@@ -1056,7 +1057,13 @@ export const SettingsModal = forwardRef<
                 )}
                 {section === "updates" && <SettingsUpdates updates={updates} />}
                 {section === "connections" && (
-                  <SettingsPluginConnections state={state} />
+                  <>
+                    <SettingsPluginConnections state={state} />
+                    <SettingsPrivateCloud
+                      key={JSON.stringify([state.user, state.config?.apiUrl])}
+                      state={state}
+                    />
+                  </>
                 )}
                 {section === "devices" && (
                   <SettingsDeviceScreen state={state} />

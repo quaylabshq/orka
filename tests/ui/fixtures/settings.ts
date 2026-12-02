@@ -15,6 +15,7 @@ export async function settingsFixture(
   page: Page,
   options: {
     noProjects?: boolean;
+    privateCloudBulk?: boolean;
     disabledProjects?: Project[];
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
@@ -332,6 +333,7 @@ export async function settingsFixture(
       Object.assign(state, {
         governance: [{ projectId: "one", catalog: { members, access: {} } }],
       });
+    let allowMcpRead = true;
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
     let failedSharing = false,
@@ -768,9 +770,20 @@ export async function settingsFixture(
           if (command === "auth_capabilities") {
             if (controls.failService)
               throw new Error("This service is unavailable. Try again.");
-            return { auth: { password: true, github: true, magicLink: true } };
+            return {
+              auth: { password: true, github: true, magicLink: true },
+              ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
+            };
           }
           if (command === "settings_command") {
+            if (args.action === "private-cloud-settings")
+              return { allowMcpRead };
+            if (args.action === "set-private-mcp-access") {
+              allowMcpRead = args.input.allowMcpRead;
+              return { allowMcpRead };
+            }
+            if (args.action === "save-all-private-cloud")
+              return { saved: 3, skipped: 2, failed: 0, scanErrors: 0 };
             if (args.action === "memory-newest-edit-wins") {
               state.memoryNewestEditWins = args.input.enabled;
               return null;
