@@ -42,7 +42,7 @@ Orka is an open-source macOS app that keeps project memories, skills, plans, and
 2. Open Orka and choose **Orka Cloud** or **Connect to your server**.
 3. Create or join a project, connect a local folder, and choose what to share.
 
-New projects share memories, plans, and skills automatically; sessions are shared only when asked. Choices are saved per project and Mac. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md). ENV sharing is currently disabled in the desktop UI.
+Memories and skills default to **Share automatically** when you create or join a project. Plans and sessions default to **Only when asked**. Settings save each sharing choice as soon as you select it. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md). ENV sharing is currently disabled in the desktop UI.
 
 Orka is **alpha software**. Read [verification and limitations](docs/verification.md), especially for native session synchronization.
 

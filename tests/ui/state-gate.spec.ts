@@ -4,6 +4,7 @@ import { settled } from "./fixtures/design-measure.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
+import { settingsFixture } from "./fixtures/settings.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -45,6 +46,40 @@ const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
 const states: Record<string, State> = {
+  "settings: connect local folders": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "Add local folders" }),
+    open: async (page) => {
+      await settingsFixture(page, { repositoryRecovery: "folder-selection" });
+      await page.getByRole("button", { name: "Add local folders" }).click();
+      return page.getByRole("dialog", { name: "Connect local folders" });
+    },
+  },
+  "settings: repair repository connection": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Repair connection for desktop" }),
+    open: async (page) => {
+      await settingsFixture(page, {
+        repositoryRecovery: "repair",
+        sourceRows: [
+          {
+            id: "desktop",
+            name: "desktop",
+            path: "/Projects/desktop",
+            folderState: "repository-conflict",
+            remoteKey: "a".repeat(64),
+          },
+        ],
+      });
+      await page
+        .getByRole("button", { name: "Repair connection for desktop" })
+        .click();
+      return page.getByRole("dialog", { name: "Connect repository folder" });
+    },
+  },
   "connect repository: GitHub authorization": {
     kind: "dialog",
     trapFocus: true,
@@ -108,6 +143,41 @@ const states: Record<string, State> = {
       await expect(
         surface.getByRole("link", { name: "Open the onboarding preview" }),
       ).toHaveAttribute("href", "/onboarding-preview.html");
+      return surface;
+    },
+  },
+  "settings: plugin install failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "claude",
+                status: "not_installed",
+                installedVersion: null,
+              },
+            ],
+          },
+          installError: true,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connectors", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", { name: /^Install Orka plugin for/ })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText("Couldn’t install");
+      await surface
+        .getByRole("button", { name: /^Retry install for/ })
+        .click({ trial: true });
       return surface;
     },
   },
@@ -295,6 +365,16 @@ async function behavior(page: Page, state: State, surface: Locator) {
   }
   return found;
 }
+
+test.beforeEach(async ({ page }) => {
+  // The development annotation toolbar can move its shadow-DOM controls into a dialog.
+  await page.route("**/src/components/dev/annotation-tools.tsx*", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export default function AnnotationTools() {return null}",
+    }),
+  );
+});
 
 for (const [name, state] of Object.entries(states))
   for (const [size, viewport] of Object.entries(sizes))
