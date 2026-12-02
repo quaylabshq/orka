@@ -187,11 +187,11 @@ export function RepositoryFolders({
               }
               aria-describedby={separateHintId}
             />
-            Allow separate sources when GitHub is unavailable
+            Allow separate sources without a verified match
           </label>
           <p id={separateHintId}>
-            Turn this on only for folders you intend to add as new sources. Orka
-            still reuses a matching source when it can verify one.
+            Use this for different repositories, even when their folders have
+            the same name. Orka still reuses a verified match.
           </p>
         </>
       )}

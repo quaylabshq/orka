@@ -298,11 +298,17 @@ fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {
         && check_link(&source["repository"], remotes).is_ok()
 }
 
-pub(crate) fn checkout_source_index(
+enum CheckoutSourceMatch {
+    Existing(usize),
+    New,
+    DifferentNamedRepository(String),
+}
+
+fn checkout_source_match(
     sources: &[Value],
     root: &Path,
     remotes: &Result<Vec<String>>,
-) -> Result<Option<usize>> {
+) -> Result<CheckoutSourceMatch> {
     let name = root
         .file_name()
         .ok_or("Choose a named folder")?
@@ -318,23 +324,46 @@ pub(crate) fn checkout_source_index(
             .as_str()
             .is_some_and(|path| Path::new(path) == root)
     }) {
-        return Ok(Some(index));
+        return Ok(CheckoutSourceMatch::Existing(index));
     }
     let mut repository = active().filter(|(_, source)| same_repository(source, remotes));
     if let Some((index, _)) = repository.next() {
         return if repository.next().is_some() {
             Err("Several sources match this repository. Use Choose folder beside the intended source.".into())
         } else {
-            Ok(Some(index))
+            Ok(CheckoutSourceMatch::Existing(index))
         };
     }
     let mut named =
         active().filter(|(_, source)| source["name"] == name.as_ref() && source["path"].is_null());
     match named.next() {
-        Some(_) if named.next().is_some() => Err("Several sources have this name. Use Choose folder beside the intended source.".into()),
-        Some((_, source)) if has_repository(source) => Err(format!("“{name}” points to a different Git repository. Choose the intended source in Source folders.")),
-        Some((index, _)) => Ok(Some(index)),
-        None => Ok(None),
+        Some(_) if named.next().is_some() => Err(
+            "Several sources have this name. Use Choose folder beside the intended source.".into(),
+        ),
+        Some((_, source)) if has_repository(source) => {
+            let message = format!("“{name}” points to a different Git repository. Choose the intended source in Source folders.");
+            if remotes.as_ref().is_ok_and(|keys| !keys.is_empty()) {
+                Ok(CheckoutSourceMatch::DifferentNamedRepository(format!(
+                    "{message} A project owner can add this as a separate source."
+                )))
+            } else {
+                Err(message)
+            }
+        }
+        Some((index, _)) => Ok(CheckoutSourceMatch::Existing(index)),
+        None => Ok(CheckoutSourceMatch::New),
+    }
+}
+
+pub(crate) fn checkout_source_index(
+    sources: &[Value],
+    root: &Path,
+    remotes: &Result<Vec<String>>,
+) -> Result<Option<usize>> {
+    match checkout_source_match(sources, root, remotes)? {
+        CheckoutSourceMatch::Existing(index) => Ok(Some(index)),
+        CheckoutSourceMatch::New => Ok(None),
+        CheckoutSourceMatch::DifferentNamedRepository(message) => Err(message),
     }
 }
 
@@ -344,10 +373,11 @@ pub(crate) fn alternate_checkout_source(
     root: &Path,
 ) -> Option<Value> {
     let remotes = remote_keys(root);
-    let mut matches = project["sources"]
-        .as_array()?
-        .iter()
-        .filter(|source| source["removedAt"].is_null() && same_repository(source, &remotes));
+    let mut matches = project["sources"].as_array()?.iter().filter(|source| {
+        source["removedAt"].is_null()
+            && source["repository"]["id"].is_null()
+            && same_repository(source, &remotes)
+    });
     let matched = matches.next()?;
     (matched["id"] != source_id && matches.next().is_none())
         .then(|| json!({"id":matched["id"],"name":matched["name"]}))
@@ -986,9 +1016,10 @@ pub(crate) async fn connect_sources_locked(
                     .ok_or("Repository no longer belongs to this project; refresh and try again")?,
             )
         } else {
-            let local = checkout_source_index(&sources, &root, &remote);
+            let local = checkout_source_match(&sources, &root, &remote);
+            let allow_separate = options.separate_on_unavailable && project["role"] == "owner";
             let matched = if recovery
-                && !matches!(local, Ok(Some(_)))
+                && !matches!(local, Ok(CheckoutSourceMatch::Existing(_)))
                 && sources.iter().any(|source| {
                     source["removedAt"].is_null() && source["repository"]["id"].is_string()
                 }) {
@@ -1000,8 +1031,8 @@ pub(crate) async fn connect_sources_locked(
                                 && source["repository"]["id"].is_string()
                         }).ok_or("The matching source changed. Refresh the project before connecting.")?),
                         Ok(None) => None,
-                        Err(_) if options.separate_on_unavailable && project["role"] == "owner"
-                            && matches!(local, Ok(None)) => None,
+                        Err(_) if allow_separate && matches!(local,
+                            Ok(CheckoutSourceMatch::New | CheckoutSourceMatch::DifferentNamedRepository(_))) => None,
                         Err(error) => return Err(error),
                     }
                 } else {
@@ -1012,7 +1043,12 @@ pub(crate) async fn connect_sources_locked(
             };
             match matched {
                 Some(index) => Some(index),
-                None => local?,
+                None => match local? {
+                    CheckoutSourceMatch::Existing(index) => Some(index),
+                    CheckoutSourceMatch::New => None,
+                    CheckoutSourceMatch::DifferentNamedRepository(_) if allow_separate => None,
+                    CheckoutSourceMatch::DifferentNamedRepository(message) => return Err(message),
+                },
             }
         };
         let index = if let Some(index) = existing {

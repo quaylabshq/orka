@@ -40,7 +40,7 @@ test("adding local folders keeps the folders that connect when one needs attenti
   await expect(results).toContainText("docs · Connected on this Mac");
   await link.check();
   const separate = dialog.getByRole("switch", {
-    name: "Allow separate sources when GitHub is unavailable",
+    name: "Allow separate sources without a verified match",
   });
   await expect(separate).not.toBeChecked();
   await separate.check();

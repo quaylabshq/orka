@@ -62,10 +62,10 @@ func (g *GitHub) repositoryByRemote(q *Queries, name, token string) (Object, Obj
 	return repo, nil
 }
 
-func (g *GitHub) recoveryLookup(q *Queries, user string) (func(string) (Object, Object), Object) {
+func (g *GitHub) recoveryLookup(q *Queries, user string) func(string) (Object, Object) {
 	connection := q.One("select 1 from orka.github_connections where user_id=$1", user)
 	if q.err != nil {
-		return nil, nil
+		return nil
 	}
 	token := ""
 	var authUnavailable Object
@@ -75,18 +75,15 @@ func (g *GitHub) recoveryLookup(q *Queries, user string) (func(string) (Object, 
 		if auth.err != nil {
 			if _, ok := auth.err.(*HTTPError); !ok {
 				q.Check(auth.err)
-				return nil, nil
+				return nil
 			}
 			authUnavailable = githubRecoveryUnavailable(auth.err, true)
-			if authUnavailable["reason"] == "retry" {
-				return nil, authUnavailable
-			}
 		}
 	}
 	return func(name string) (Object, Object) {
 		repo, unavailable := g.repositoryByRemote(q, name, token)
-		if unavailable == nil || unavailable["reason"] == "retry" {
-			return repo, unavailable
+		if unavailable == nil {
+			return repo, nil
 		}
 		if token != "" {
 			public, failure := g.repositoryByRemote(q, name, "")
@@ -98,7 +95,7 @@ func (g *GitHub) recoveryLookup(q *Queries, user string) (func(string) (Object, 
 			return nil, authUnavailable
 		}
 		return nil, unavailable
-	}, nil
+	}
 }
 
 func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
@@ -112,9 +109,9 @@ func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
 	if q.err != nil || linked == nil {
 		return Object{"state": "no-match"}
 	}
-	lookup, unavailable := g.recoveryLookup(q, user)
-	if q.err != nil || unavailable != nil {
-		return unavailable
+	lookup := g.recoveryLookup(q, user)
+	if q.err != nil {
+		return nil
 	}
 	repo, unavailable := lookup(strings.ToLower(remote))
 	if unavailable != nil {
@@ -180,9 +177,9 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 	} else if id == "" && (!legacyProof || before["role"] != "owner") {
 		return Object{"state": "needs-owner"}
 	}
-	lookup, unavailable := g.recoveryLookup(q, user)
-	if q.err != nil || unavailable != nil {
-		return unavailable
+	lookup := g.recoveryLookup(q, user)
+	if q.err != nil {
+		return nil
 	}
 	repo, unavailable := lookup(remote)
 	if unavailable != nil {

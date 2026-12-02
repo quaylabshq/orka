@@ -28,6 +28,7 @@ pub(crate) async fn matching_source(
     if names.len() > MAX_REMOTE_CHECKS {
         return Err(MATCH_UNAVAILABLE.into());
     }
+    let mut unavailable = None;
     for remote in names {
         let input = json!({"projectId":project,"remote":remote});
         let reply = tokio::time::timeout_at(deadline, context.api("match-source", input))
@@ -42,10 +43,23 @@ pub(crate) async fn matching_source(
                     .ok_or_else(|| MATCH_UNAVAILABLE.into())
             }
             Some("no-match") => {}
+            Some("unavailable") => {
+                let hint = match reply["reason"].as_str() {
+                    Some("github-access") => "Check your GitHub repository access.",
+                    Some("github-sign-in") => "Check your GitHub connection.",
+                    Some("retry") => "",
+                    _ => return Err(MATCH_UNAVAILABLE.into()),
+                };
+                unavailable.get_or_insert(hint);
+            }
             _ => return Err(MATCH_UNAVAILABLE.into()),
         }
     }
-    Ok(None)
+    match unavailable {
+        Some("") => Err(MATCH_UNAVAILABLE.into()),
+        Some(hint) => Err(format!("{MATCH_UNAVAILABLE} {hint}")),
+        None => Ok(None),
+    }
 }
 
 pub(super) fn review_folders(context: &Context, input: Value) -> Result<Value> {
@@ -268,16 +282,13 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
             return Ok(json!({"state":"different","matchingSource":alternate}));
         }
     }
-    if let Err(message) = sources::check_checkout_location(&db, project_id, Some(source_id), &root)
-    {
-        return if repairing {
-            Err(message)
-        } else {
-            Ok(json!({"state":"different","message":message}))
-        };
-    }
+    let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
-    let mut reply = verify(scope, project_id, &selected, &root, previous.as_deref()).await?;
+    let mut reply = match location {
+        Ok(()) => verify(scope, project_id, &selected, &root, previous.as_deref()).await?,
+        Err(message) if repairing => return Err(message),
+        Err(message) => json!({"state":"different","message":message}),
+    };
     if !repairing {
         if reply["state"] == "repairable" {
             reply["expectedRemoteKey"] = reply["remoteKey"].clone();
@@ -292,7 +303,11 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
         {
             reply = json!({"state":"verified"});
         }
-        if lookup_alternate && matches!(reply["state"].as_str(), Some("different" | "needs-owner"))
+        if lookup_alternate
+            && matches!(
+                reply["state"].as_str(),
+                Some("different" | "needs-owner" | "unavailable")
+            )
         {
             if let Some(alternate) = matching_source(scope, project_id, &root)
                 .await
@@ -307,8 +322,9 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
                     return Ok(json!({"state":"different","message":message}));
                 }
                 if let Ok(matched) = source(context, project_id, &alternate) {
-                    reply["state"] = json!("different");
-                    reply["matchingSource"] = json!({"id":matched["id"],"name":matched["name"]});
+                    return Ok(
+                        json!({"state":"different","matchingSource":{"id":matched["id"],"name":matched["name"]}}),
+                    );
                 }
             }
         }

@@ -35,7 +35,8 @@ for (const mode of ["cloud", "self-hosted"] as const)
     const oldRemote = "fixtures/local-repo";
     let oldRemoteReused = false;
     let movedStatus = 200;
-    let denyMovedWithToken = false;
+    let movedTokenStatus = 200;
+    let refreshStatus = 200;
     const json = (value: unknown, status = 200) =>
       new Response(JSON.stringify(value), {
         status,
@@ -56,6 +57,8 @@ for (const mode of ["cloud", "self-hosted"] as const)
           interval: 5,
         });
       if (url.pathname === "/login/oauth/access_token") {
+        if (data.grant_type === "refresh_token" && refreshStatus !== 200)
+          return json({}, refreshStatus);
         if (data.grant_type !== "refresh_token") deviceExchanges++;
         const identity =
           data.grant_type === "refresh_token"
@@ -122,7 +125,9 @@ for (const mode of ["cloud", "self-hosted"] as const)
         url.pathname === `/repos/${moved.full_name}` ||
         url.pathname === "/repositories/5151"
       )
-        return denyMovedWithToken ? json({}, 404) : json(moved, movedStatus);
+        return movedTokenStatus === 200
+          ? json(moved, movedStatus)
+          : json({}, movedTokenStatus);
       if (url.pathname === "/repos/fixtures/private-repo") return json(repo);
       return json({}, 404);
     };
@@ -669,26 +674,49 @@ for (const mode of ["cloud", "self-hosted"] as const)
           `https://github.com/${oldRemote}.git`,
         ),
       );
-      denyMovedWithToken = true;
+      const movedCheckout = { ...legacySource, remote: moved.full_name };
       moved.private = false;
-      const publicLookup = await api(
-        "verify-source",
-        { ...legacySource, remote: moved.full_name },
-        member,
-      );
-      assert.equal(publicLookup.value.state, "verified");
-      assert.equal(publicLookup.value.repository.id, String(moved.id));
+      for (const status of [404, 429]) {
+        movedTokenStatus = status;
+        const publicLookup = await api("verify-source", movedCheckout, member);
+        assert.equal(
+          publicLookup.value.state,
+          "verified",
+          `token status ${status}`,
+        );
+        assert.equal(publicLookup.value.repository.id, String(moved.id));
+      }
       moved.private = true;
-      const privateLookup = await api(
-        "verify-source",
-        { ...legacySource, remote: moved.full_name },
-        member,
+      for (const [status, reason] of [
+        [404, "github-access"],
+        [429, "retry"],
+      ] as const) {
+        movedTokenStatus = status;
+        const privateLookup = await api("verify-source", movedCheckout, member);
+        assert.deepEqual(privateLookup.value, { state: "unavailable", reason });
+      }
+      movedTokenStatus = 200;
+
+      await pool.query(
+        "update orka.github_connections set expires_at=now()-interval '1 second' where user_id=$1",
+        [member],
       );
-      assert.deepEqual(privateLookup.value, {
-        state: "unavailable",
-        reason: "github-access",
-      });
-      denyMovedWithToken = false;
+      refreshStatus = 503;
+      moved.private = false;
+      assert.equal(
+        (await api("verify-source", movedCheckout, member)).value.state,
+        "verified",
+        "a failed refresh can still verify a public repository anonymously",
+      );
+      moved.private = true;
+      assert.deepEqual(
+        (await api("verify-source", movedCheckout, member)).value,
+        {
+          state: "unavailable",
+          reason: "retry",
+        },
+      );
+      refreshStatus = 200;
 
       const originalPin = remoteKey("fixtures/private-repo");
       await sourcePin(originalPin);
@@ -792,7 +820,6 @@ for (const mode of ["cloud", "self-hosted"] as const)
       assert.equal((await webhook(signature)).status, 200);
       assert.equal((await webhook(signature)).status, 200);
       assert.equal((await api("status", {}, member)).value.connected, false);
-      const movedCheckout = { ...legacySource, remote: moved.full_name };
       assert.deepEqual(
         (await api("verify-source", movedCheckout, member)).value,
         {

@@ -52,9 +52,10 @@ Choose **Link new GitHub repositories** if you want to share the repository
 names with the project and keep the connection working after a move. If Orka
 cannot link a repository, you can still attach an eligible local folder and
 link it later from its source menu.
-If GitHub cannot check an unfamiliar folder against linked sources, you can
-retry or allow Orka to add it as a separate source when that is what you intend.
-Orka still reuses a verified match.
+If Orka cannot verify a match, retry or choose **Allow separate sources without
+a verified match** for repositories you intend to add as new sources. This also
+works when different repositories have the same folder name. Orka still reuses
+a verified match.
 
 If a source shows a repository mismatch, choose **Repair connection** and check
 the checkout you want to use. Orka can offer the matching source if it belongs
