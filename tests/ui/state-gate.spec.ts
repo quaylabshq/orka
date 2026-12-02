@@ -46,6 +46,40 @@ const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
 const states: Record<string, State> = {
+  "settings: connect local folders": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "Add local folders" }),
+    open: async (page) => {
+      await settingsFixture(page, { repositoryRecovery: "folder-selection" });
+      await page.getByRole("button", { name: "Add local folders" }).click();
+      return page.getByRole("dialog", { name: "Connect local folders" });
+    },
+  },
+  "settings: repair repository connection": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Repair connection for desktop" }),
+    open: async (page) => {
+      await settingsFixture(page, {
+        repositoryRecovery: "repair",
+        sourceRows: [
+          {
+            id: "desktop",
+            name: "desktop",
+            path: "/Projects/desktop",
+            folderState: "repository-conflict",
+            remoteKey: "a".repeat(64),
+          },
+        ],
+      });
+      await page
+        .getByRole("button", { name: "Repair connection for desktop" })
+        .click();
+      return page.getByRole("dialog", { name: "Connect repository folder" });
+    },
+  },
   "connect repository: GitHub authorization": {
     kind: "dialog",
     trapFocus: true,
@@ -331,6 +365,16 @@ async function behavior(page: Page, state: State, surface: Locator) {
   }
   return found;
 }
+
+test.beforeEach(async ({ page }) => {
+  // The development annotation toolbar can move its shadow-DOM controls into a dialog.
+  await page.route("**/src/components/dev/annotation-tools.tsx*", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export default function AnnotationTools() {return null}",
+    }),
+  );
+});
 
 for (const [name, state] of Object.entries(states))
   for (const [size, viewport] of Object.entries(sizes))
