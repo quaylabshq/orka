@@ -109,6 +109,7 @@ export function ResourceIndex({
   const { notify } = useToasts();
   const discoveryErrors = discoveryResult?.errors ?? [];
   const discoveryFailed = !resources.length && discoveryErrors.length > 0;
+  const firstDiscovery = discovering && (!resources.length || !discoveryResult);
   // A completed refresh can still report items it couldn't read; repeating it
   // won't fix them. Only a refresh that didn't complete is a failed refresh.
   const refreshFailed = Boolean(discoveryResult?.failed);
@@ -405,7 +406,7 @@ export function ResourceIndex({
         className={`resource-index-body${headShown ? " resource-index-body--sticky-toolbar" : ""}`}
       >
         {(!list || (!toolbarShown && !restrictedEmpty)) && accessRequest}
-        {discovering && resources.length > 0 && (
+        {discovering && !firstDiscovery && (
           <span className="sr-only" role="status">
             Refreshing {noun}…
           </span>
@@ -457,7 +458,7 @@ export function ResourceIndex({
           </div>
         )}
         {headShown && toolbar}
-        {discovering && !resources.length ? (
+        {firstDiscovery ? (
           <LoadingRegion
             id={`collection:${kind}`}
             label={`Loading ${noun}…`}

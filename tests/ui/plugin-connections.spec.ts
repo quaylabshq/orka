@@ -1185,3 +1185,34 @@ test("legacy plugin links cannot create approval and Connectors opens without ac
     page.locator('.settings-panel[data-section="connections"]'),
   ).toBeVisible();
 });
+
+test("Connectors keeps its layout while the connection and plugin checks load", async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 1160, height: 800 },
+    { width: 900, height: 640 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const settings = await settingsFixture(page, {
+      pluginStatusDelay: 600,
+      pluginUpdateStatusDelay: 900,
+    });
+    await settings
+      .getByRole("button", { name: "Connectors", exact: true })
+      .click();
+    const panel = page.locator('.settings-panel[data-section="connections"]');
+    const setup = panel.getByRole("heading", {
+      name: "Connect or reconnect",
+      exact: true,
+    });
+    await expect(panel.getByRole("status")).toHaveText("Checking connection…");
+    await expect(panel.getByText("Checking installed plugins…")).toBeVisible();
+    const loading = await setup.boundingBox();
+    await expect(panel.getByRole("status")).toHaveText("Not connected");
+    await expect(
+      panel.getByText("Version 0.3.3 included with Orka", { exact: true }),
+    ).toBeVisible();
+    expect(await setup.boundingBox()).toEqual(loading);
+  }
+});

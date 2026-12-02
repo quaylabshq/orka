@@ -35,6 +35,7 @@ export async function settingsFixture(
     pluginFirstConnection?: boolean;
     pluginRemembered?: boolean;
     pluginStatusDelay?: number;
+    pluginUpdateStatusDelay?: number;
     pluginSessionCount?: number;
     pluginUpdates?: {
       status: PluginUpdateStatus;
@@ -610,6 +611,7 @@ export async function settingsFixture(
             return result;
           }
           if (command === "plugin_update_status") {
+            await wait(options.pluginUpdateStatusDelay ?? 0);
             if (controls.pluginUpdateCheckError) {
               controls.pluginUpdateCheckError = false;
               throw "Plugin status unavailable";

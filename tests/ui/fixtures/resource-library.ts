@@ -12,6 +12,7 @@ export interface LibraryState {
   catalogErrors: string[];
   deferCatalog: boolean;
   finishCatalog?: () => void;
+  finishRestore?: () => void;
   finishTitle?: (title: string) => void;
   finishCatalogs: (() => void)[];
   tail: number;
@@ -36,6 +37,7 @@ export async function resourceLibraryFixture(
     teammateAvatar?: string;
     teammateSessionTitle?: string;
     cachedLocal?: boolean;
+    deferRestore?: boolean;
     extraRows?: number;
     boundaryFork?: boolean;
     nativeForkAfterRefresh?: boolean;
@@ -302,13 +304,22 @@ export async function resourceLibraryFixture(
           if (command === "sync_progress")
             return { user: library.user, progress: null };
           if (command === "local_resource_catalog") {
-            if (args.refresh === false)
-              return {
+            if (args.refresh === false) {
+              const cached = {
                 resources: options.cachedLocal
                   ? local(args.kind as ProjectResource["kind"])
                   : [],
                 errors: [],
               };
+              if (!options.deferRestore) return cached;
+              return new Promise((resolve) => {
+                const finish = library.finishRestore;
+                library.finishRestore = () => {
+                  finish?.();
+                  resolve(cached);
+                };
+              });
+            }
             if (library.busyCatalog)
               return {
                 resources: local(args.kind as ProjectResource["kind"]),

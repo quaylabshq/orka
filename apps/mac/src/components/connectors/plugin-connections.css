@@ -192,6 +192,7 @@
     gap: 12px;
   }
   .connector-plugin-update-status dd {
+    min-height: var(--button-sm-height);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
