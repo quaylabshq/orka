@@ -277,6 +277,7 @@ fn removed_sources_disconnect_without_deleting_files_or_shared_history() {
         Some(source_id.into()),
         None,
         None,
+        sources::FirstSync::AfterDelay,
     ));
     assert!(result.unwrap_err().contains("removed from the project"));
 }
@@ -686,6 +687,43 @@ fn a_newly_connected_folder_waits_before_sync_scans_or_writes_into_it() {
     )
     .unwrap();
     assert_eq!(sources::without_waiting(&f.db, &project).unwrap().1, None);
+}
+
+#[test]
+fn a_folder_reviewed_in_setup_syncs_now_and_others_wait() {
+    use crate::sync_queue::SyncQueue;
+    for first_sync in [sources::FirstSync::Now, sources::FirstSync::AfterDelay] {
+        let f = Fixture::new();
+        let mut project = f.project.clone();
+        let id = project["id"].as_str().unwrap().to_owned();
+        let source_id = Uuid::new_v4().to_string();
+        project["path"] = Value::Null;
+        project["sources"] = json!([{"id":source_id,"name":"project","path":null}]);
+        db::upsert(&f.db, "projects", &id, &id, &project).unwrap();
+
+        let connected = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(sources::connect_sources(
+                id.clone(),
+                vec![f.root.to_string_lossy().into()],
+                Some(source_id.clone()),
+                None,
+                None,
+                first_sync,
+            ))
+            .unwrap();
+        assert!(connected);
+
+        let waiting = sources::sync_after(&f.db, &id, &source_id).unwrap();
+        let state = SyncQueue::states(&f.db, SyncQueue::now()).unwrap()[0]["state"].clone();
+        if first_sync == sources::FirstSync::Now {
+            assert_eq!(waiting, None);
+            assert_eq!(state, "queued");
+        } else {
+            assert!(waiting.is_some());
+            assert_eq!(state, "scheduled");
+        }
+    }
 }
 
 #[test]

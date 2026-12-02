@@ -93,6 +93,12 @@ pub fn scope(project: &Value, resource: &mut Value) {
 
 pub const NEW_FOLDER_DELAY_MS: i64 = 3 * 60 * 1000;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FirstSync {
+    Now,
+    AfterDelay,
+}
+
 fn sync_after_key(project: &str, source: &str) -> String {
     format!("source-sync-after:{project}:{source}")
 }
@@ -646,7 +652,7 @@ pub async fn connect_project_sources(
     paths: Vec<String>,
     source_id: Option<String>,
 ) -> Result<bool> {
-    connect_sources(id, paths, source_id, None, None).await
+    connect_sources(id, paths, source_id, None, None, FirstSync::AfterDelay).await
 }
 pub(crate) async fn connect_sources(
     id: String,
@@ -654,6 +660,7 @@ pub(crate) async fn connect_sources(
     source_id: Option<String>,
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
+    first_sync: FirstSync,
 ) -> Result<bool> {
     if paths.is_empty() || paths.len() > 100 || (source_id.is_some() && paths.len() != 1) {
         return Err("Choose between 1 and 100 source folders".into());
@@ -663,9 +670,13 @@ pub(crate) async fn connect_sources(
     })
     .await
     .map_err(|error| error.to_string())??;
-    connect_sources_locked(id, paths, source_id, context, sharing, None, lock).await
+    connect_sources_locked(
+        id, paths, source_id, context, sharing, None, first_sync, lock,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect_sources_locked(
     id: String,
     paths: Vec<String>,
@@ -673,6 +684,7 @@ pub(crate) async fn connect_sources_locked(
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
     binding: Option<(&str, u64)>,
+    first_sync: FirstSync,
     _lock: fs::File,
 ) -> Result<bool> {
     let mut db = db::open()?;
@@ -875,6 +887,9 @@ pub(crate) async fn connect_sources_locked(
         db::set(&tx, &pending_key, &Value::Null)?;
         if newly_connected.is_empty() {
             SyncQueue::request(&tx, &id, Priority::User, "project")?;
+        } else if first_sync == FirstSync::Now {
+            db::set(&tx, &format!("firstScan:{id}"), &Value::Null)?;
+            SyncQueue::request(&tx, &id, Priority::User, "new folder")?;
         } else {
             let at = chrono::Utc::now().timestamp_millis() + NEW_FOLDER_DELAY_MS;
             db::set(&tx, &format!("firstScan:{id}"), &Value::Null)?;

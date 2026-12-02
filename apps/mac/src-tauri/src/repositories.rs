@@ -376,6 +376,7 @@ async fn attach(context: &Context, job: &Value) -> Result<bool> {
         Some((&context.user, &context.service)),
         None,
         Some((repository_id, revision)),
+        sources::FirstSync::AfterDelay,
         lock,
     )
     .await
