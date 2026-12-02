@@ -1458,6 +1458,7 @@ function WorkspaceApp({
               }}
               busy={busy}
               run={run}
+              onSharingSaved={workspace.acknowledgeProjectSharing}
               onSyncActivity={(id) => {
                 setProject(id);
                 setResource("");

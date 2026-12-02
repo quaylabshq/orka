@@ -4,6 +4,7 @@ import { settled } from "./fixtures/design-measure.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
+import { settingsFixture } from "./fixtures/settings.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -108,6 +109,41 @@ const states: Record<string, State> = {
       await expect(
         surface.getByRole("link", { name: "Open the onboarding preview" }),
       ).toHaveAttribute("href", "/onboarding-preview.html");
+      return surface;
+    },
+  },
+  "settings: plugin install failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "claude",
+                status: "not_installed",
+                installedVersion: null,
+              },
+            ],
+          },
+          installError: true,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connectors", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", { name: /^Install Orka plugin for/ })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText("Couldn’t install");
+      await surface
+        .getByRole("button", { name: /^Retry install for/ })
+        .click({ trial: true });
       return surface;
     },
   },
