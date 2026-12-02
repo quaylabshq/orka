@@ -379,19 +379,24 @@ async fn attach(context: &Context, job: &Value) -> Result<bool> {
     let current_key = current["repository"]["cloneUrl"]
         .as_str()
         .and_then(crate::onboarding::discovery::key_for_remote);
-    let clone_key = job["checkoutRemoteKey"]
+    let clone_proof = job["checkoutRemoteKey"]
         .as_str()
-        .filter(|key| Some(*key) == current_key.as_deref());
+        .filter(|key| Some(*key) == current_key.as_deref())
+        .zip(job["checkoutGitIdentity"].as_str());
     sources::connect_sources_locked(
         project.into(),
         vec![path.into()],
         Some(source_id.into()),
         Some((&context.user, &context.service)),
         None,
-        Some((repository_id, revision, clone_key)),
+        Some(sources::CloneBinding {
+            repository_id,
+            revision,
+            checkout: clone_proof,
+        }),
         sources::FirstSync::AfterDelay,
         lock,
-        false,
+        sources::FolderOptions::default(),
     )
     .await
 }
@@ -431,6 +436,7 @@ async fn clone_job(
         if canceled.load(Ordering::Relaxed) { return Err("Clone canceled".into()); }
         verify_remote(&checkout, url)?;
         job["checkoutRemoteKey"] = json!(crate::onboarding::discovery::key_for_remote(url));
+        job["checkoutGitIdentity"] = json!(crate::onboarding::discovery::github_checkout_identity(&checkout)?);
         let incomplete = checkout_needs_setup(&checkout);
         move_checkout(&checkout, &destination)?;
         cloned = true;
@@ -540,14 +546,17 @@ async fn run_repository_command(
     if action == "connect-source-folder" {
         let project = input["projectId"].as_str().ok_or("Missing project")?;
         let path = input["path"].as_str().ok_or("Choose a folder")?;
-        return sources::connect_sources_with_repository(
+        return sources::connect_sources_with_options(
             project.into(),
             vec![path.into()],
             input["sourceId"].as_str().map(str::to_owned),
             Some((&context.user, &context.service)),
             None,
             sources::FirstSync::AfterDelay,
-            input["rememberGitHub"] == true,
+            sources::FolderOptions {
+                remember_github: input["rememberGitHub"] == true,
+                separate_on_unavailable: input["separateOnUnavailable"] == true,
+            },
         )
         .await
         .map(Value::Bool);

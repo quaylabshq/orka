@@ -39,21 +39,31 @@ test("adding local folders keeps the folders that connect when one needs attenti
   );
   await expect(results).toContainText("docs · Connected on this Mac");
   await link.check();
+  const separate = dialog.getByRole("switch", {
+    name: "Allow separate sources when GitHub is unavailable",
+  });
+  await expect(separate).not.toBeChecked();
+  await separate.check();
   await connect.click();
   await expect(connect).toBeEnabled();
   const attempts = (await settingsCalls(page))
     .filter(({ args }) => args.action === "connect-source-folder")
-    .map(({ args }) => [args.input.path, args.input.rememberGitHub]);
+    .map(({ args }) => [
+      args.input.path,
+      args.input.rememberGitHub,
+      args.input.separateOnUnavailable,
+    ]);
   expect(attempts).toEqual([
-    ["/Projects/desktop", undefined],
-    ["/Projects/docs", undefined],
-    ["/Projects/desktop", true],
+    ["/Projects/desktop", undefined, undefined],
+    ["/Projects/docs", undefined, undefined],
+    ["/Projects/desktop", true, true],
   ]);
 });
 
 test("an owner can retry verification and repair the existing source with queued work", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
   const settings = await settingsFixture(page, {
     sourceRows: [desktop],
     queued: true,
@@ -77,6 +87,12 @@ test("an owner can retry verification and repair the existing source with queued
     .fill("previous/desktop");
   await dialog.getByRole("button", { name: "Check folder" }).click();
   await expect(dialog.getByRole("status")).toContainText("example/desktop");
+  const frame = await dialog.boundingBox();
+  const later = await dialog
+    .getByRole("button", { name: "Do this later" })
+    .boundingBox();
+  expect(later!.x).toBeGreaterThan(frame!.x);
+  expect(later!.x + later!.width).toBeLessThan(frame!.x + frame!.width);
   expect(
     (await settingsCalls(page)).filter(
       ({ args }) => args.action === "repair-source-folder",

@@ -401,10 +401,22 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
         crate::projects::merge_catalog(&db, &catalog)?;
     }
     let project = crate::governance::project(&db, &id)?;
-    let source_id = input["sourceId"]
+    let mut source_id = input["sourceId"]
         .as_str()
         .map(str::to_string)
         .or_else(|| matching_source(&project, &path.to_string_lossy()));
+    if source_id.is_none()
+        && project["sources"].as_array().is_some_and(|sources| {
+            sources.iter().any(|source| {
+                source["removedAt"].is_null() && source["repository"]["id"].is_string()
+            })
+        })
+    {
+        source_id = crate::repositories::recovery::matching_source(scope, &id, &path)
+            .await
+            .ok()
+            .flatten();
+    }
     if project["sources"]
         .as_array()
         .is_some_and(|sources| sources.iter().any(|source| source["removedAt"].is_null()))

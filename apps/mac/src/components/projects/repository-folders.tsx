@@ -26,7 +26,9 @@ export function RepositoryFolders({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [rememberGitHub, setRememberGitHub] = useState(false);
+  const [separateOnUnavailable, setSeparateOnUnavailable] = useState(false);
   const linkHintId = useId();
+  const separateHintId = useId();
   const [review, setReview] = useState<{
     scope: string;
     notes: Record<string, string>;
@@ -92,6 +94,7 @@ export function RepositoryFolders({
             projectId,
             path,
             ...(rememberGitHub && { rememberGitHub: true }),
+            ...(separateOnUnavailable && { separateOnUnavailable: true }),
           })
         ) {
           connected = true;
@@ -172,6 +175,25 @@ export function RepositoryFolders({
             </li>
           ))}
         </ul>
+      )}
+      {pending.some((path) => results[path]?.error) && (
+        <>
+          <label className="flex items-center gap-2 text-label-sm">
+            <Switch
+              checked={separateOnUnavailable}
+              disabled={busy}
+              onChange={(event) =>
+                setSeparateOnUnavailable(event.target.checked)
+              }
+              aria-describedby={separateHintId}
+            />
+            Allow separate sources when GitHub is unavailable
+          </label>
+          <p id={separateHintId}>
+            Turn this on only for folders you intend to add as new sources. Orka
+            still reuses a matching source when it can verify one.
+          </p>
+        </>
       )}
     </Modal>
   );

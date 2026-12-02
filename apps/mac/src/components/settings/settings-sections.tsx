@@ -313,20 +313,28 @@ export function SettingsFolder({
                           icon={FolderIcon}
                           className="settings-folder-icon"
                         />
-                        <span
-                          className="settings-folder-name"
-                          title={source.path ?? undefined}
+                        <div
+                          className={
+                            conflict && onRecover
+                              ? "settings-folder-repair-identity"
+                              : "contents"
+                          }
                         >
-                          {source.name}
-                        </span>
-                        {conflict && (
                           <span
-                            className="settings-folder-hint"
-                            title="This folder needs to be verified against the project's saved repository."
+                            className="settings-folder-name"
+                            title={source.path ?? undefined}
                           >
-                            Sync paused · Git repository mismatch
+                            {source.name}
                           </span>
-                        )}
+                          {conflict && (
+                            <span
+                              className="settings-folder-hint"
+                              title="This folder needs to be verified against the project's saved repository."
+                            >
+                              Sync paused · Git repository mismatch
+                            </span>
+                          )}
+                        </div>
                         {source.path && source.gitRepository === false && (
                           <span
                             className="settings-folder-hint"

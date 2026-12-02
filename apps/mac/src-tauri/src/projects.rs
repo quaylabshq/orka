@@ -497,8 +497,8 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
                         && source["repositoryRevision"] == local["repositoryRevision"]
                         && source["remoteKey"] == local["remoteKey"]
                     {
-                        if let Some(verified) = local.get("verifiedRepositoryRemoteKey") {
-                            source["verifiedRepositoryRemoteKey"] = verified.clone();
+                        if let Some(verified) = local.get("verifiedRepositoryCheckout") {
+                            source["verifiedRepositoryCheckout"] = verified.clone();
                         }
                     }
                     crate::sources::upgrade_identity(source);
@@ -660,7 +660,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             .await?;
             source["remoteKey"] = Value::Null;
             source["verifiedRemoteKey"] = Value::Null;
-            source["verifiedRepositoryRemoteKey"] = Value::Null;
+            source["verifiedRepositoryCheckout"] = Value::Null;
             db::upsert(&db, "projects", id, id, &project)?;
             SyncQueue::request(
                 &db,

@@ -159,15 +159,6 @@ export function RepositoryRecovery({
           <Button size="sm" disabled={busy} onClick={later}>
             Do this later
           </Button>
-          {canCheck && (
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => void run(chooseFolder)}
-            >
-              Choose another folder
-            </Button>
-          )}
           <Button
             size="sm"
             variant="primary"
@@ -192,6 +183,16 @@ export function RepositoryRecovery({
         Source · {source.repository?.fullName ?? source.name}
       </p>
       {path && <p className="break-all">Folder · {path}</p>}
+      {canCheck && (
+        <Button
+          size="sm"
+          className="self-start"
+          disabled={busy}
+          onClick={() => void run(chooseFolder)}
+        >
+          Choose another folder
+        </Button>
+      )}
       <p role="status">
         {state === "verified"
           ? "This folder matches the saved repository."

@@ -423,6 +423,12 @@
   .settings-folder-name {
     @apply min-w-0 truncate;
   }
+  .settings-folder-repair-identity {
+    @apply flex min-w-0 flex-col gap-1;
+  }
+  .settings-folder-repair-identity .settings-folder-hint {
+    @apply truncate;
+  }
   .settings-folder-hint {
     @apply shrink-0 text-xs;
     color: var(--text-secondary);

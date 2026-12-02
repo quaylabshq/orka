@@ -55,6 +55,12 @@ const formerPin = createHash("sha256")
   .update(`orka-remote-v1:github.com/${formerRepository}`)
   .digest("hex");
 const movedRepository = { ...repository, previousCloneUrls: [formerUrl] };
+const movedAgain = {
+  ...repository,
+  fullName: "fixtures/moved-again",
+  cloneUrl: "https://github.com/fixtures/moved-again.git",
+  previousCloneUrls: [formerUrl, repository.cloneUrl],
+};
 let recovery: { linked: boolean; unavailable: boolean } | undefined;
 const server = createServer((req, res) => {
   void (async () => {
@@ -107,24 +113,43 @@ const server = createServer((req, res) => {
       if (input.action === "verify-source") {
         const reply = recovery.unavailable
           ? { state: "unavailable", reason: "github-access" }
-          : input.input?.remote !== repository.fullName
-            ? { state: "different" }
-            : recovery.linked
-              ? {
-                  state: "verified",
-                  repository: movedRepository,
-                  remoteKey: formerPin,
-                  bindingRevision: 1,
-                }
-              : input.input?.previousRemote === formerRepository
+          : recovery.linked && input.input?.remote === movedAgain.fullName
+            ? {
+                state: "verified",
+                repository: movedAgain,
+                remoteKey: formerPin,
+                bindingRevision: 1,
+              }
+            : input.input?.remote !== repository.fullName
+              ? { state: "different" }
+              : recovery.linked
                 ? {
-                    state: "repairable",
-                    repository,
+                    state: "verified",
+                    repository: movedRepository,
                     remoteKey: formerPin,
-                    bindingRevision: 0,
+                    bindingRevision: 1,
                   }
-                : { state: "needs-owner" };
+                : input.input?.previousRemote === formerRepository
+                  ? {
+                      state: "repairable",
+                      repository,
+                      remoteKey: formerPin,
+                      bindingRevision: 0,
+                    }
+                  : { state: "needs-owner" };
         res.end(JSON.stringify(reply));
+        return;
+      }
+      if (input.action === "match-source") {
+        res.end(
+          JSON.stringify(
+            recovery.unavailable
+              ? { state: "unavailable", reason: "retry" }
+              : recovery.linked && input.input?.remote === movedAgain.fullName
+                ? { state: "matched", sourceId }
+                : { state: "no-match" },
+          ),
+        );
         return;
       }
       if (input.action === "repair-source") {
@@ -594,6 +619,43 @@ try {
     await command("connect-source-folder", moved),
     false,
     "GitHub access failure must not detach an unchanged verified checkout",
+  );
+  const discovered = createCheckout("renamed-again", movedAgain.cloneUrl);
+  await assert.rejects(
+    command("connect-source-folder", { projectId, path: discovered }),
+    /already in this project/,
+  );
+  recovery.unavailable = false;
+  assert.equal(
+    await command("connect-source-folder", { projectId, path: discovered }),
+    false,
+  );
+  const matchedDb = database();
+  try {
+    const value = matchedDb
+      .prepare("SELECT value FROM projects WHERE id=?")
+      .get(projectId)?.value;
+    const saved = JSON.parse(String(value)) as {
+      sources: { id: string; path: string }[];
+    };
+    assert.deepEqual(
+      saved.sources.map(({ id, path }) => ({ id, path })),
+      [{ id: sourceId, path: await realpath(discovered) }],
+      "A moved repository must match the existing source despite a stale catalog and folder name",
+    );
+  } finally {
+    matchedDb.close();
+  }
+  recovery.unavailable = true;
+  const separate = createCheckout("another", addedRepository.cloneUrl);
+  assert.equal(
+    await command("connect-source-folder", {
+      projectId,
+      path: separate,
+      separateOnUnavailable: true,
+    }),
+    true,
+    "The project owner can explicitly add a separate local folder while GitHub is unavailable",
   );
   recovery = undefined;
 

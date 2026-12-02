@@ -1,7 +1,7 @@
 use crate::{
     db::{self, Result},
     indexer, native,
-    onboarding::discovery::{key_for_remote, remote_keys},
+    onboarding::discovery::{github_checkout_identity, key_for_remote, remote_keys},
     projects,
     repositories::recovery,
     sync,
@@ -40,7 +40,7 @@ fn source_view(project: &Value, source: &Value) -> Value {
     view["firstSyncWaiting"] = source["firstSyncWaiting"].clone();
     view["sourceRemoteKey"] = source["remoteKey"].clone();
     view["verifiedRemoteKey"] = source["verifiedRemoteKey"].clone();
-    view["verifiedRepositoryRemoteKey"] = source["verifiedRepositoryRemoteKey"].clone();
+    view["verifiedRepositoryCheckout"] = source["verifiedRepositoryCheckout"].clone();
     view
 }
 
@@ -235,13 +235,43 @@ fn check_link(repository: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
     }
 }
 
-fn verified_repository_remote(source: &Value, remotes: &Result<Vec<String>>) -> bool {
-    source["repository"]["id"].is_string()
-        && remotes.as_ref().is_ok_and(|keys| {
-            source["verifiedRepositoryRemoteKey"]
-                .as_str()
-                .is_some_and(|key| keys.iter().any(|remote| remote == key))
-        })
+fn verified_repository_checkout(
+    source: &Value,
+    root: &Path,
+    remotes: &Result<Vec<String>>,
+) -> Option<bool> {
+    let proof = source["verifiedRepositoryCheckout"].as_object()?;
+    Some(
+        source["repository"]["id"].is_string()
+            && proof
+                .get("remoteKey")
+                .and_then(Value::as_str)
+                .is_some_and(|key| {
+                    remotes
+                        .as_ref()
+                        .is_ok_and(|keys| keys.iter().any(|remote| remote == key))
+                })
+            && proof
+                .get("gitIdentity")
+                .and_then(Value::as_str)
+                .is_some_and(|identity| {
+                    github_checkout_identity(root).is_ok_and(|current| current == identity)
+                }),
+    )
+}
+
+pub(crate) fn remember_verified_checkout(
+    source: &mut Value,
+    root: &Path,
+    remote_key: &str,
+    git_identity: &str,
+) -> Result<()> {
+    source["verifiedRepositoryCheckout"] =
+        json!({"remoteKey":remote_key,"gitIdentity":git_identity});
+    if github_checkout_identity(root)? != git_identity {
+        return Err("This Git checkout changed. Choose the folder again.".into());
+    }
+    Ok(())
 }
 
 fn current_repository_remote(source: &Value, remotes: &Result<Vec<String>>) -> bool {
@@ -327,22 +357,9 @@ fn pin_conflict(view: &Value, remotes: &Result<Vec<String>>) -> bool {
     view["sourceRemoteKey"]
         .as_str()
         .is_some_and(|pinned| match remotes {
-            Ok(keys) if !keys.is_empty() => {
-                !verified_repository_remote(view, remotes)
-                    && !matches_pin(pinned, &view["repository"], keys)
-            }
+            Ok(keys) if !keys.is_empty() => !matches_pin(pinned, &view["repository"], keys),
             _ => view["verifiedRemoteKey"] != pinned,
         })
-}
-
-fn check_checkout_link(source: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
-    if source["verifiedRepositoryRemoteKey"].is_string() {
-        if !verified_repository_remote(source, remotes) {
-            return Err(PIN_MISMATCH.into());
-        }
-        return Ok(());
-    }
-    check_link(&source["repository"], remotes)
 }
 
 pub(crate) fn refresh_pin_verification(source: &mut Value, previous: &Value) {
@@ -351,7 +368,7 @@ pub(crate) fn refresh_pin_verification(source: &mut Value, previous: &Value) {
     };
     if checked_root(source).is_ok_and(|root| {
         let remotes = remote_keys(root);
-        verified_repository_remote(source, &remotes)
+        verified_repository_checkout(source, root, &remotes) == Some(true)
             || match remotes {
                 Ok(keys) if !keys.is_empty() => matches_pin(pinned, &source["repository"], &keys),
                 _ => previous == pinned,
@@ -367,10 +384,13 @@ pub fn validate(project: &Value) -> Result<()> {
     let root = checked_root(project)?;
     if project["sourceRemoteKey"].is_string() || project["repository"]["cloneUrl"].is_string() {
         let remotes = remote_keys(root);
-        if pin_conflict(project, &remotes) {
-            return Err(PIN_MISMATCH.into());
+        match verified_repository_checkout(project, root, &remotes) {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(PIN_MISMATCH.into()),
+            None if pin_conflict(project, &remotes) => return Err(PIN_MISMATCH.into()),
+            None => {}
         }
-        check_checkout_link(project, &remotes)?;
+        check_link(&project["repository"], &remotes)?;
     }
     Ok(())
 }
@@ -411,10 +431,13 @@ pub fn folder_state(source: &Value) -> &'static str {
     };
     if source["sourceRemoteKey"].is_string() || source["repository"]["cloneUrl"].is_string() {
         let remotes = remote_keys(root);
-        if pin_conflict(source, &remotes) {
-            return "repository-conflict";
+        match verified_repository_checkout(source, root, &remotes) {
+            Some(true) => return "connected",
+            Some(false) => return "repository-conflict",
+            None if pin_conflict(source, &remotes) => return "repository-conflict",
+            None => {}
         }
-        if check_checkout_link(source, &remotes).is_err() {
+        if check_link(&source["repository"], &remotes).is_err() {
             return "reconnect";
         }
     }
@@ -808,17 +831,32 @@ pub(crate) async fn connect_sources(
     sharing: Option<projects::Sharing>,
     first_sync: FirstSync,
 ) -> Result<bool> {
-    connect_sources_with_repository(id, paths, source_id, context, sharing, first_sync, false).await
+    connect_sources_with_options(
+        id,
+        paths,
+        source_id,
+        context,
+        sharing,
+        first_sync,
+        FolderOptions::default(),
+    )
+    .await
 }
 
-pub(crate) async fn connect_sources_with_repository(
+#[derive(Default)]
+pub(crate) struct FolderOptions {
+    pub remember_github: bool,
+    pub separate_on_unavailable: bool,
+}
+
+pub(crate) async fn connect_sources_with_options(
     id: String,
     paths: Vec<String>,
     source_id: Option<String>,
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
     first_sync: FirstSync,
-    remember_github: bool,
+    options: FolderOptions,
 ) -> Result<bool> {
     if paths.is_empty() || paths.len() > 100 || (source_id.is_some() && paths.len() != 1) {
         return Err("Choose between 1 and 100 source folders".into());
@@ -829,15 +867,7 @@ pub(crate) async fn connect_sources_with_repository(
     .await
     .map_err(|error| error.to_string())??;
     connect_sources_locked(
-        id,
-        paths,
-        source_id,
-        context,
-        sharing,
-        None,
-        first_sync,
-        lock,
-        remember_github,
+        id, paths, source_id, context, sharing, None, first_sync, lock, options,
     )
     .await
 }
@@ -852,6 +882,12 @@ fn check_connection_scope(context: Option<(&str, &str)>) -> Result<()> {
     Ok(())
 }
 
+pub(crate) struct CloneBinding<'a> {
+    pub repository_id: &'a str,
+    pub revision: u64,
+    pub checkout: Option<(&'a str, &'a str)>,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect_sources_locked(
     id: String,
@@ -859,10 +895,10 @@ pub(crate) async fn connect_sources_locked(
     source_id: Option<String>,
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
-    binding: Option<(&str, u64, Option<&str>)>,
+    binding: Option<CloneBinding<'_>>,
     first_sync: FirstSync,
     _lock: fs::File,
-    remember_github: bool,
+    options: FolderOptions,
 ) -> Result<bool> {
     check_connection_scope(context)?;
     let mut db = db::open()?;
@@ -886,10 +922,14 @@ pub(crate) async fn connect_sources_locked(
     }) {
         return Err("This source folder was removed from the project".into());
     }
-    if let Some((repository_id, revision, _)) = binding {
+    if let Some(binding) = &binding {
         let same_link = sources.iter().any(|source| {
             source["id"].as_str() == source_id.as_deref()
-                && crate::repositories::binding_matches(source, repository_id, revision)
+                && crate::repositories::binding_matches(
+                    source,
+                    binding.repository_id,
+                    binding.revision,
+                )
         });
         if !same_link {
             return Err("Repository link changed. Review this source before connecting.".into());
@@ -927,7 +967,34 @@ pub(crate) async fn connect_sources_locked(
                     .ok_or("Repository no longer belongs to this project; refresh and try again")?,
             )
         } else {
-            checkout_source_index(&sources, &root, &remote)?
+            let local = checkout_source_index(&sources, &root, &remote);
+            let matched = if recovery
+                && !matches!(local, Ok(Some(_)))
+                && sources.iter().any(|source| {
+                    source["removedAt"].is_null() && source["repository"]["id"].is_string()
+                }) {
+                if let Some((owner, origin)) = pin_scope.as_ref() {
+                    match recovery::matching_source((owner, origin), &id, &root).await {
+                        Ok(Some(matched)) => Some(sources.iter().position(|source| {
+                            source["removedAt"].is_null()
+                                && source["id"] == matched
+                                && source["repository"]["id"].is_string()
+                        }).ok_or("The matching source changed. Refresh the project before connecting.")?),
+                        Ok(None) => None,
+                        Err(_) if options.separate_on_unavailable && project["role"] == "owner"
+                            && matches!(local, Ok(None)) => None,
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            match matched {
+                Some(index) => Some(index),
+                None => local?,
+            }
         };
         let index = if let Some(index) = existing {
             index
@@ -953,22 +1020,32 @@ pub(crate) async fn connect_sources_locked(
                 || source["folderIdentity"]
                     .as_str()
                     .is_some_and(|old| old != identity)
+                || source["verifiedRepositoryCheckout"]["gitIdentity"]
+                    .as_str()
+                    .is_some_and(|old| {
+                        !github_checkout_identity(&root).is_ok_and(|current| current == old)
+                    })
         });
         if !unchanged {
-            source["verifiedRepositoryRemoteKey"] = Value::Null;
+            source["verifiedRepositoryCheckout"] = Value::Null;
         }
-        let clone_remote = binding.and_then(|(_, _, key)| key).filter(|key| {
-            remote
-                .as_ref()
-                .is_ok_and(|keys| keys.iter().any(|remote| remote == *key))
-        });
+        let clone_checkout = binding
+            .as_ref()
+            .and_then(|binding| binding.checkout)
+            .filter(|(key, identity)| {
+                remote
+                    .as_ref()
+                    .is_ok_and(|keys| keys.iter().any(|remote| remote == *key))
+                    && github_checkout_identity(&root).is_ok_and(|current| current == *identity)
+            });
         if recovery && source["repository"]["id"].is_string() && !unchanged {
-            if let Some(key) = clone_remote {
-                source["verifiedRepositoryRemoteKey"] = json!(key);
+            if let Some((key, identity)) = clone_checkout {
+                remember_verified_checkout(source, &root, key, identity)?;
             } else {
                 let unavailable =
                     "Couldn’t verify this checkout yet. Retry, or choose another folder.";
                 let (owner, origin) = pin_scope.as_ref().ok_or(unavailable)?;
+                let git_identity = github_checkout_identity(&root)?;
                 let verified = recovery::verify((owner, origin), &id, source, &root, None).await?;
                 match verified["state"].as_str() {
                     Some("verified") => {
@@ -977,6 +1054,8 @@ pub(crate) async fn connect_sources_locked(
                             source,
                             &verified,
                             remote.as_ref().map_err(Clone::clone)?,
+                            &root,
+                            &git_identity,
                         )?;
                         if indexer::folder_identity(&root)? != identity {
                             return Err(SOURCE_UNAVAILABLE.into());
@@ -987,7 +1066,7 @@ pub(crate) async fn connect_sources_locked(
                 }
             }
         }
-        let verified = verified_repository_remote(source, &remote);
+        let verified = verified_repository_checkout(source, &root, &remote) == Some(true);
         if !verified && !unchanged {
             check_pin(source, &remote)?;
             if moved && !current_repository_remote(source, &remote) {
@@ -1071,7 +1150,7 @@ pub(crate) async fn connect_sources_locked(
                     index,
                     owner,
                     origin,
-                    remember_github
+                    options.remember_github
                         && recovery
                         && project["role"] == "owner"
                         && additions.iter().any(|source| source["id"] == *source_id),
@@ -1264,7 +1343,7 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
     source["path"] = Value::Null;
     source["folderIdentity"] = Value::Null;
     source["verifiedRemoteKey"] = Value::Null;
-    source["verifiedRepositoryRemoteKey"] = Value::Null;
+    source["verifiedRepositoryCheckout"] = Value::Null;
     db::upsert(&db, "projects", &id, &id, &project)?;
     clear_sync_after(&db, &id, &source_id)?;
     forget_source_bindings(&db, &id, &source_id)?;

@@ -98,7 +98,7 @@ fn moving_a_verified_source_preserves_its_queue_and_prefers_identity_over_folder
 
 #[test]
 fn provider_verified_checkout_stops_sync_when_its_verified_remote_changes() {
-    use crate::onboarding::discovery::{key_for_remote, remote_keys};
+    use crate::onboarding::discovery::{github_checkout_identity, key_for_remote, remote_keys};
     use crate::repositories::recovery;
 
     let temp = tempfile::tempdir().unwrap();
@@ -121,15 +121,23 @@ fn provider_verified_checkout_stops_sync_when_its_verified_remote_changes() {
         "repository":{"id":"84","cloneUrl":"https://github.com/example/repo.git"}
     });
     let keys = remote_keys(root).unwrap();
-    assert!(recovery::apply_verified(&mut source, &reply, &keys).is_err());
+    let git = github_checkout_identity(root).unwrap();
+    assert!(recovery::apply_verified(&mut source, &reply, &keys, root, &git).is_err());
     reply["repository"]["id"] = json!("42");
-    recovery::apply_verified(&mut source, &reply, &keys).unwrap();
+    reply["remoteKey"] = json!("");
+    recovery::apply_verified(&mut source, &reply, &keys, root, &git).unwrap();
+    assert!(source["remoteKey"].is_null());
     assert_eq!(sources::source_folder_state(&source), "connected");
+    let original = fs::read_to_string(&config).unwrap();
     fs::write(
         &config,
         "[remote \"origin\"]\n  url = https://github.com/example/unrelated.git\n",
     )
     .unwrap();
+    assert_eq!(sources::source_folder_state(&source), "repository-conflict");
+    fs::rename(root.join(".git"), root.join(".git-original")).unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(&config, original).unwrap();
     assert_eq!(sources::source_folder_state(&source), "repository-conflict");
 }
 
