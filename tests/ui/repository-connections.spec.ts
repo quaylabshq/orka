@@ -343,6 +343,31 @@ test("the workspace location can only change through the folder picker", async (
   });
 });
 
+test("a chosen workspace works when the default location is unavailable", async ({
+  page,
+}) => {
+  await fixture(page, { defaultDirectoryUnavailable: true });
+  await panel(page)
+    .getByRole("button", { name: "Connect", exact: true })
+    .click();
+  const dialog = picker(page);
+  const connect = dialog.getByRole("button", {
+    name: "Connect repository",
+    exact: true,
+  });
+  await expect(connect).toBeDisabled();
+  await expect(
+    dialog.getByText("Choose a workspace location to clone this repository."),
+  ).toBeVisible();
+  await dialog.getByText("Change location", { exact: true }).click();
+  await dialog.getByRole("button", { name: "Choose folder" }).click();
+  await connect.click();
+  await expect(dialog).toBeHidden();
+  expect(
+    (await calls(page)).find((call) => call.action === "clone")?.input,
+  ).toMatchObject({ directory: "/chosen/workspace" });
+});
+
 test("connected checkouts have no clone form or connect button", async ({
   page,
 }, info) => {

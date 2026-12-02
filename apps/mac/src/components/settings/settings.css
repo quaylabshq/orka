@@ -104,7 +104,8 @@
   .repository-workspace-path > span {
     @apply text-foreground;
   }
-  .repository-location details[open] {
+  .repository-location details[open],
+  .repository-location-fields {
     @apply flex flex-col gap-3;
   }
   .repository-workspace-row {

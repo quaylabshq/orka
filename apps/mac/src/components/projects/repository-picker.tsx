@@ -179,13 +179,13 @@ export function RepositoryPicker({
   }, [call, account, needsAuth, linked, refreshVersion]);
   useEffect(() => {
     let canceled = false;
-    void call<string>("default-directory")
-      .then((value) => {
+    void call<string>("default-directory").then(
+      (value) => {
         if (!canceled) setDirectory((previous) => previous || value);
-      })
-      .catch((e) => {
-        if (!canceled) setLoadError(String(e));
-      });
+      },
+      // The folder picker is still available when there is no default.
+      () => undefined,
+    );
     return () => {
       canceled = true;
     };
@@ -646,34 +646,36 @@ export function RepositoryPicker({
               </p>
               <details>
                 <summary>Change location</summary>
-                <div className="repository-workspace-row">
-                  <p className="repository-workspace-path">
-                    Workspace location
-                    <span>{directory || "No folder selected"}</span>
-                  </p>
-                  <Button
-                    size="sm"
+                <div className="repository-location-fields">
+                  <div className="repository-workspace-row">
+                    <p className="repository-workspace-path">
+                      Workspace location
+                      <span>{directory || "No folder selected"}</span>
+                    </p>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          const value = await open({
+                            directory: true,
+                            multiple: false,
+                            title: "Choose workspace location",
+                          });
+                          if (typeof value === "string") setDirectory(value);
+                        })
+                      }
+                    >
+                      Choose folder
+                    </Button>
+                  </div>
+                  <TextField
+                    label="Checkout folder name"
+                    value={name}
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        const value = await open({
-                          directory: true,
-                          multiple: false,
-                          title: "Choose workspace location",
-                        });
-                        if (typeof value === "string") setDirectory(value);
-                      })
-                    }
-                  >
-                    Choose folder
-                  </Button>
+                    onChange={(event) => setFolderName(event.target.value)}
+                  />
                 </div>
-                <TextField
-                  label="Checkout folder name"
-                  value={name}
-                  disabled={busy}
-                  onChange={(event) => setFolderName(event.target.value)}
-                />
               </details>
             </div>
           )}

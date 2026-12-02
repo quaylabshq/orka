@@ -51,6 +51,7 @@ export async function repositoryConnectionsFixture(
     reconnectSource?: string;
     firstSync?: boolean;
     folderSelections?: (string | null)[];
+    defaultDirectoryUnavailable?: boolean;
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -353,7 +354,11 @@ export async function repositoryConnectionsFixture(
               return options.localMatch ? { sourceId: "source" } : null;
             }
             if (action === "jobs") return structuredClone(jobs);
-            if (action === "default-directory") return "/local/Orka";
+            if (action === "default-directory") {
+              if (options.defaultDirectoryUnavailable)
+                throw new Error("Cannot locate your home folder");
+              return "/local/Orka";
+            }
             if (action === "installations")
               return {
                 items: !accountsInstalled
