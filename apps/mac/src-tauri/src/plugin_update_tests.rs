@@ -539,9 +539,18 @@ fn records_bridge_path_per_profile_without_following_symlinks() {
 }
 
 #[test]
+fn resolver_package_preserves_the_install_location_gate_for_unbundled_binaries() {
+    assert_eq!(
+        packaged_install_blocked(),
+        Some(Status::AppLocationRequired)
+    );
+}
+
+#[test]
 fn records_only_packaged_app_bridges() {
     for path in [
         "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
+        "/Users/me/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
         "/Users/me/Tools/Orka Beta.app/Contents/MacOS/orka-desktop",
         "/Users/me/Previous/Orka.app/Contents/MacOS/portable-workspace-mac",
     ] {

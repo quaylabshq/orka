@@ -521,10 +521,16 @@ fn packaged_install_blocked() -> Option<Status> {
     let Some(path) = command.as_str().map(Path::new) else {
         return Some(Status::Unavailable);
     };
-    // A relative command resolves the bridge from inside the installed package.
-    if path.is_absolute()
-        && !crate::updates::executable().is_ok_and(|running| same_path(command, &running))
-    {
+    // The resolver can locate a packaged app, but it deliberately skips
+    // transient copies such as a mounted installer.
+    let usable_location = crate::updates::executable().is_ok_and(|running| {
+        if path.is_absolute() {
+            same_path(command, &running)
+        } else {
+            running.is_file() && recordable_bridge(&running)
+        }
+    });
+    if !usable_location {
         return Some(Status::AppLocationRequired);
     }
     None
