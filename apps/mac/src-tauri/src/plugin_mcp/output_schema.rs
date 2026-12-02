@@ -162,6 +162,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                 "snapshotHash":{"type":"string"},
                 "automaticSharingChanged":unchanged_sharing(),
                 "note":{"type":"string"},
+                "compactSession":{"type":"boolean","enum":[true],"description":"Present when the preview contains a compact session snapshot."},
                 "piScope":closed(json!({
                     "entries":{"type":"integer","minimum":0},
                     "offBranchEntries":{"type":"integer","minimum":0}

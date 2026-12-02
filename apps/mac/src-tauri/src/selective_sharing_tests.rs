@@ -161,6 +161,7 @@ async fn pi_session_discovery_reads_the_saved_branch_and_queues_only_an_explicit
     let compact = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
     assert_eq!(compact["compactSession"], true);
     assert!(compact["piScope"].is_null());
+    crate::plugin_mcp::check_output("preview_share", &compact).unwrap();
     request["previewToken"] = compact["previewToken"].clone();
     let compact_receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
     assert_eq!(compact_receipt["status"], "queued");
