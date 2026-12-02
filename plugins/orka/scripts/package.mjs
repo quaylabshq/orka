@@ -43,6 +43,7 @@ const checkPublicURL = (label, value, maxLength) => {
   if (
     typeof value !== "string" ||
     value.length > maxLength ||
+    /[\\\p{Cc}]/u.test(value) ||
     !/^https:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/.test(value)
   )
     throw invalid;

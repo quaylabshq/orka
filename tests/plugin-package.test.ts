@@ -186,6 +186,8 @@ await test("plugin packaging rejects missing or unsafe listing URLs", async () =
     const cases: [(m: Manifest) => void, RegExp][] = [
       [(m) => (m.homepage = "http://tryorka.ai"), homepage],
       [(m) => (m.homepage = "https:tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https://\\tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https://tryorka.ai\0"), homepage],
       [(m) => (m.homepage = "https://tryorka.ai\n"), homepage],
       [(m) => (m.homepage = " https://tryorka.ai"), homepage],
       [
