@@ -1,6 +1,9 @@
 use crate::{db::Result, plugin_broker, plugin_connection, plugin_operations, selective_sharing};
 
 mod decision_context;
+mod output_schema;
+#[cfg(test)]
+pub(crate) use output_schema::check as check_output;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
@@ -31,6 +34,10 @@ pub fn tools() -> Value {
         required_fields.extend(required);
         let annotations = tool_annotations(name);
         result.push(json!({"name":name,"title":annotations["title"],"annotations":annotations,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false}}));
+    }
+    for tool in &mut result {
+        let name = tool["name"].as_str().unwrap_or_default().to_owned();
+        tool["outputSchema"] = output_schema::for_tool(&name).expect("Local tool output schema");
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .expect("Bundled connector catalog");
@@ -169,7 +176,8 @@ pub(crate) async fn call_session(
         .ok_or("Unknown Orka tool")?;
     validate(&tool["inputSchema"], arguments)?;
     if name == "get_connection_status" {
-        return plugin_connection::session_status(id, secret).map(envelope);
+        return plugin_connection::session_status(id, secret)
+            .and_then(|status| structured(name, status));
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .map_err(|_| "Invalid connector catalog")?;
@@ -264,7 +272,7 @@ pub(crate) async fn call_session(
             .await
         }?;
         binding.check_current()?;
-        Ok(envelope(result))
+        structured(name, result)
     }
     .await;
     crate::desktop_usage::connector_result(
@@ -291,6 +299,20 @@ async fn remote_tool(
     .await;
     binding.check_current()?;
     result
+}
+
+/// Envelope a result after checking it against the tool's advertised
+/// `outputSchema`, so a non-conforming payload surfaces as a tool error.
+fn structured(name: &str, value: Value) -> Result<Value> {
+    output_schema::check(name, &value)?;
+    Ok(envelope(value))
+}
+
+fn local_status(state: &str, reason: String) -> Value {
+    envelope(json!({
+        "state":state,"account":null,"serviceOrigin":null,
+        "reconnectRequired":false,"reason":reason
+    }))
 }
 
 fn envelope(value: Value) -> Value {
@@ -406,10 +428,7 @@ pub fn run() -> Result<()> {
                     Registration::Unavailable => Err(plugin_broker::UNAVAILABLE.into()),
                     Registration::Busy => {
                         if message["name"] == "get_connection_status" {
-                            Ok(envelope(json!({
-                                "state":"busy","account":null,"serviceOrigin":null,
-                                "reconnectRequired":false,"reason":BUSY
-                            })))
+                            Ok(local_status("busy", BUSY.into()))
                         } else {
                             Err(BUSY.into())
                         }
@@ -421,10 +440,7 @@ pub fn run() -> Result<()> {
                         if error == plugin_broker::UNAVAILABLE
                             && message["name"] == "get_connection_status" =>
                     {
-                        Ok(envelope(json!({
-                            "state":"unavailable","account":null,"serviceOrigin":null,
-                            "reconnectRequired":false,"reason":error
-                        })))
+                        Ok(local_status("unavailable", error))
                     }
                     Err(error) => {
                         Ok(json!({"isError":true,"content":[{"type":"text","text":error}]}))
@@ -487,3 +503,6 @@ fn register(message: &Value) -> Registration {
         Err(error) => Registration::Failed(error),
     }
 }
+
+#[cfg(test)]
+mod output_schema_tests;
