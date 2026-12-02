@@ -3,24 +3,24 @@ import { defineConfig } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
-import orka from "./scripts/webkit-baseline-lint.js";
+import orka from "./scripts/lint-rules.js";
 
 const dialogOwners = [
-  "apps/mac/src/components/modal.tsx",
+  "apps/mac/src/components/ui/modal.tsx",
   "apps/mac/src/components/onboarding/**",
 ];
 const dialogImport = {
   name: "@radix-ui/react-dialog",
   message:
-    "Use Modal or Drawer from components/modal.js so every dialog shares one frame.",
+    "Use Modal or Drawer from components/ui/modal.js so every dialog shares one frame.",
 };
 const bridgeOwners = [
-  "apps/mac/src/components/product-command.ts",
-  "apps/mac/src/components/desktop-usage.tsx",
+  "apps/mac/src/components/platform/product-command.ts",
+  "apps/mac/src/components/platform/desktop-usage.tsx",
   "apps/mac/src/**/*.test.{ts,tsx}",
 ];
 const bridgeMessage =
-  "Use invoke from components/product-command.js so command names are checked and outcomes are recorded once.";
+  "Use invoke from components/platform/product-command.js so command names are checked and outcomes are recorded once.";
 const bridgeImports = [
   {
     name: "@tauri-apps/api/core",
@@ -41,6 +41,126 @@ const bridgeDynamicImports = [
     message: bridgeMessage,
   })),
 ];
+
+const component = (...names) =>
+  names.map((name) => `apps/mac/src/components/${name}`);
+const errorClassifiers = component(
+  "projects/project-invite.ts",
+  "skills/skill-status.ts",
+  "sync/sync-issues.ts",
+  "sync/sync-panel-model.ts",
+  "ui/toast-copy.ts",
+);
+const unclassifiedErrors = component(
+  "access/governance-dialog.tsx",
+  "onboarding/recovery-step.tsx",
+  "onboarding/use-onboarding.ts",
+  "settings/settings-danger.tsx",
+  "settings/settings-members.tsx",
+  "settings/settings-modal.tsx",
+  "settings/settings-permissions.tsx",
+  "account/sign-in-form.tsx",
+  "sharing/reviews-page.tsx",
+  "skills/skill-review-overlay.tsx",
+  "projects/use-repositories.ts",
+);
+const webLinkOwners = component(
+  "updates/desktop-updates.tsx",
+  "account/onboarding-auth-layout.tsx",
+  "reader/resource-content.tsx",
+);
+const overlayOwners = component(
+  "updates/desktop-updates.tsx",
+  "skills/global-skill-import.tsx",
+  "library/index-access.tsx",
+  "library/index-menus.tsx",
+  "ui/item-menu.tsx",
+  "access/permission-select.tsx",
+  "workspace/project-navigation.tsx",
+  "projects/repository-filter.tsx",
+  "library/resource-actions.tsx",
+  "sync/sync-menu.tsx",
+);
+
+const shared = ["root", "hooks", "lib", "platform", "ui"];
+const featureDependencies = {
+  root: [],
+  lib: ["root"],
+  hooks: ["root", "lib"],
+  platform: ["root", "lib"],
+  ui: ["root", "hooks", "lib", "platform"],
+  connectors: shared,
+  dev: shared,
+  "menu-bar": shared,
+  updates: shared,
+  account: [...shared, "projects"],
+  access: [...shared, "library", "projects", "reader", "sharing", "workspace"],
+  env: [...shared, "access", "library", "projects"],
+  library: [
+    ...shared,
+    "access",
+    "projects",
+    "reader",
+    "sessions",
+    "sharing",
+    "skills",
+    "sync",
+  ],
+  onboarding: [...shared, "access", "account", "projects", "sync"],
+  projects: [...shared, "access", "library", "sync", "workspace"],
+  reader: [
+    ...shared,
+    "access",
+    "library",
+    "projects",
+    "sessions",
+    "skills",
+    "sync",
+  ],
+  sessions: [...shared, "access", "library", "projects", "reader", "skills"],
+  settings: [
+    ...shared,
+    "access",
+    "account",
+    "connectors",
+    "library",
+    "onboarding",
+    "projects",
+    "sharing",
+    "sync",
+    "updates",
+    "workspace",
+  ],
+  sharing: [
+    ...shared,
+    "access",
+    "library",
+    "projects",
+    "reader",
+    "skills",
+    "sync",
+  ],
+  skills: [
+    ...shared,
+    "access",
+    "library",
+    "projects",
+    "reader",
+    "sharing",
+    "sync",
+  ],
+  sync: [...shared, "access", "library", "projects", "workspace"],
+  workspace: [...shared, "access", "library", "sessions", "skills", "sync"],
+};
+const appDependencies = Object.keys(featureDependencies);
+const featureImportExceptions = {
+  "components/ui/loading-region.tsx": [
+    "components/settings/settings-permission-model.js",
+  ],
+};
+const featureTypeImportExceptions = {
+  "types.ts": ["components/onboarding/model.js"],
+};
 
 export default defineConfig(
   {
@@ -113,7 +233,35 @@ export default defineConfig(
     files: ["apps/mac/src/**/*.{ts,tsx}"],
     ignores: ["apps/mac/src/**/*.test.{ts,tsx}"],
     plugins: { orka },
-    rules: { "orka/webkit-baseline": "error" },
+    rules: {
+      "orka/no-error-text-match": "error",
+      "orka/no-direct-web-link": "error",
+      "orka/no-new-overlay-primitive": "error",
+      "orka/no-color-literal": "error",
+      "orka/feature-boundaries": [
+        "error",
+        { ...featureDependencies, app: appDependencies },
+        featureImportExceptions,
+        featureTypeImportExceptions,
+      ],
+      "orka/webkit-baseline": "error",
+    },
+  },
+  {
+    files: [...errorClassifiers, ...unclassifiedErrors],
+    rules: { "orka/no-error-text-match": "off" },
+  },
+  {
+    files: webLinkOwners,
+    rules: { "orka/no-direct-web-link": "off" },
+  },
+  {
+    files: overlayOwners,
+    rules: { "orka/no-new-overlay-primitive": "off" },
+  },
+  {
+    files: ["apps/mac/src/components/reader/pierre-diffs-compat.ts"],
+    rules: { "orka/no-color-literal": "off" },
   },
   {
     files: ["tests/ui/**/*.ts", "tests/e2e/**/*.ts"],

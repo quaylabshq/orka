@@ -7,10 +7,10 @@ The native frontend now uses the 24 color tokens in `design-system.css` (mirrore
 - `apps/mac/src/design-system.css`: canonical color, typography, and button dimension tokens; shared control styles.
 - `apps/mac/src/style.css`: app layout, navigation, input, resource, and overlay treatments.
 - `apps/mac/tailwind.config.cjs`: semantic Tailwind colors and typography mapped to the canonical tokens. Existing color aliases remain compatible.
-- `apps/mac/src/components/button.tsx`: text action control.
-- `apps/mac/src/components/icon.tsx`: Lucide glyph and its alignment container.
-- `apps/mac/src/components/icons.tsx`: the `IconGlyph` type plus the few glyphs Lucide does not ship: the GitHub and Markdown marks and the filled status icons.
-- `apps/mac/src/components/icon-button.tsx`: accessible square action control.
+- `apps/mac/src/components/ui/button.tsx`: text action control.
+- `apps/mac/src/components/ui/icon.tsx`: Lucide glyph and its alignment container.
+- `apps/mac/src/components/ui/icons.tsx`: the `IconGlyph` type plus the few glyphs Lucide does not ship: the GitHub and Markdown marks and the filled status icons.
+- `apps/mac/src/components/ui/icon-button.tsx`: accessible square action control.
 
 ## Button
 
@@ -65,7 +65,7 @@ Icon-only controls are square. Inline containers match the label line height. Lu
 
 ## Skill reader
 
-Memory, plan, session, and skill detail pages share one shell (`apps/mac/src/components/detail-layout.tsx`): a reading column capped at 870px beside a 360px info rail, centered together; below an 840px reader width it folds into one column with a meta line, and Files moves into a popover. `memory-detail.tsx`, `session-detail.tsx`, and `skill-detail.tsx` plug their own pieces into it. Styles live in `apps/mac/src/components/detail-layout.css` as un-layered rules so they win over the base `.resource-detail` layout.
+Memory, plan, session, and skill detail pages share one shell (`apps/mac/src/components/reader/detail-layout.tsx`): a reading column capped at 870px beside a 360px info rail, centered together; below an 840px reader width it folds into one column with a meta line, and Files moves into a popover. `memory-detail.tsx`, `session-detail.tsx`, and `skill-detail.tsx` plug their own pieces into it. Styles live in `apps/mac/src/components/reader/detail-layout.css` as un-layered rules so they win over the base `.resource-detail` layout.
 
 - `SkillDetail`: title card from SKILL.md frontmatter, status pill, Formatted/Markdown segmented control for Markdown files, and the Skill info actions as separate `IconButton`s with accessible labels and `SkillActionTooltip` hover/focus descriptions.
 - `SourceCard` and `FileDiffCard` (`file-diff.tsx`): read-only source with line numbers and Markdown tinting. Text comparisons use the actual `@pierre/diffs` React `FileDiff` through `pierre-diff.tsx`, with an Orka header, unified rows, green additions, red deletions, syntax highlighting, word emphasis, and expandable unchanged regions. Shadow-root styles consume Orka semantic tokens and IBM Plex Mono; rendering is read-only and all editing remains external. The bundled Shiki JavaScript engine requires no remote service, worker, or relaxed CSP. Older WebViews that lack Pierre’s CSS/JavaScript capabilities show a clear preview-unavailable message and retain Open in editor; the app’s macOS 12 minimum stays unchanged. Binary files keep their existing summary cards.
@@ -77,7 +77,7 @@ Render the loading region's children as a component, not inline elements: the sk
 
 ## Index pages
 
-Memories, Sessions, Plans, and Skills share one index page (`apps/mac/src/components/resource-index.tsx`). Each page's columns, filter categories, sorts, statuses, and search fields come from its entry in `indexPages` (`index-pages.ts`). Table and toolbar styles live in `index-table.css`.
+Memories, Sessions, Plans, and Skills share one index page (`apps/mac/src/components/library/resource-index.tsx`). Each page's columns, filter categories, sorts, statuses, and search fields come from its entry in `indexPages` (`index-pages.ts`). Table and toolbar styles live in `index-table.css`.
 
 - `IndexTable` (`index-table.tsx`): flat rows that scroll under the toolbar, with no pager. Each row leads with a location icon (**On this Mac** or **Shared with team**), then the title, the page's columns, one status pill, and a more button with the right-click actions. Columns follow the whole collection, so filtering never moves them. Resting the pointer on a row or focusing it opens the row's peek below it, or above it near the bottom of the list. `titleTrailing` places a marker after the title, such as a session's fork.
 - `IndexToolbar` (`index-toolbar.tsx`): search, **Filter**, and **Sort**, then trailing controls such as the refresh button, then page actions. Several options can be ticked in one category. Each active category shows as a chip (`ActiveFilters` in `index-menus.tsx`) with the category name and its picks, and **Clear all** appears with two or more chips. Owner, agent, and repository categories hide when they have fewer than two options. The tools hide when the page has nothing to list; page actions stay.

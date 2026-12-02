@@ -1,5 +1,5 @@
-import { productAction } from "../desktop-usage.js";
-import { activeSources, sourcePath } from "../project-sources.js";
+import { productAction } from "../platform/desktop-usage.js";
+import { activeSources, sourcePath } from "../projects/project-sources.js";
 import { useRef, useState } from "react";
 import type { EnvMember } from "@portable/protocol";
 import type { Project } from "../../types.js";
@@ -11,8 +11,8 @@ import {
 } from "./api.js";
 import { useEnvConnection } from "./use-env-connection.js";
 import { useEnvReveal } from "./use-env-reveal.js";
-import { useToasts } from "../toasts.js";
-import { useMemberLabel } from "../member-names.js";
+import { useToasts } from "../ui/toasts.js";
+import { useMemberLabel } from "../access/member-names.js";
 
 export function useEnvironments(
   project: Project,

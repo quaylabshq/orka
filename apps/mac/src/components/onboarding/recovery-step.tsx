@@ -1,6 +1,6 @@
 import type { RefObject, ReactNode } from "react";
-import { Button } from "../button.js";
-import { syncIssueRecovery } from "../sync-issues.js";
+import { Button } from "../ui/button.js";
+import { syncIssueRecovery } from "../sync/sync-issues.js";
 import type { useOnboarding } from "./use-onboarding.js";
 
 export function RecoveryStep({

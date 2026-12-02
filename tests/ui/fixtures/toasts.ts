@@ -6,9 +6,9 @@ import {
   ToastViewport,
   useToasts,
   useToastNotice,
-} from "../../../apps/mac/src/components/toasts.js";
-import { Modal } from "../../../apps/mac/src/components/modal.js";
-import { Button } from "../../../apps/mac/src/components/button.js";
+} from "../../../apps/mac/src/components/ui/toasts.js";
+import { Modal } from "../../../apps/mac/src/components/ui/modal.js";
+import { Button } from "../../../apps/mac/src/components/ui/button.js";
 import "@fontsource-variable/inter";
 import "../../../apps/mac/src/style.css";
 const h = React.createElement;

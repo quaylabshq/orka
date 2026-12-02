@@ -1,4 +1,4 @@
-import { Button } from "../button.js";
+import { Button } from "../ui/button.js";
 import type { EnvController } from "./use-environments.js";
 export function DeleteEnvDialog({ c }: { c: EnvController }) {
   const {

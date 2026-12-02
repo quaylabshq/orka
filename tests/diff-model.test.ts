@@ -5,8 +5,8 @@ import {
   changedFiles,
   formatRanges,
   splitLines,
-} from "../apps/mac/src/components/diff-model.js";
-import { tokenizeMarkdown } from "../apps/mac/src/components/markdown-tokens.js";
+} from "../apps/mac/src/components/reader/diff-model.js";
+import { tokenizeMarkdown } from "../apps/mac/src/components/reader/markdown-tokens.js";
 
 const lines = (count: number, prefix = "line") =>
   Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`).join("\n") +

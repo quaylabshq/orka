@@ -1,9 +1,9 @@
-import { productAction } from "../desktop-usage.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import type { Project } from "../../types.js";
-import { Button } from "../button.js";
-import { useToastNotice } from "../toasts.js";
+import { Button } from "../ui/button.js";
+import { useToastNotice } from "../ui/toasts.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 
 type TrustState =

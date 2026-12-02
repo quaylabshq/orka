@@ -1,5 +1,5 @@
 import { expect, type Page } from "@playwright/test";
-import type { InstallPreview } from "../../../apps/mac/src/components/project-permissions.js";
+import type { InstallPreview } from "../../../apps/mac/src/components/access/project-permissions.js";
 
 export type SkillFixtureOptions = {
   localFirstApproval?: boolean;

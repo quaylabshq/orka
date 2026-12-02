@@ -77,6 +77,7 @@ export async function settingsFixture(
     noProfile?: boolean;
     profileSupported?: boolean;
     missingPreferences?: boolean;
+    memoryNewestEditWins?: boolean;
     failInitial?: boolean;
     cachedMembers?: boolean;
     olderService?: boolean;
@@ -298,6 +299,7 @@ export async function settingsFixture(
       deviceId: "mac",
       localHardwareFamily: options.localHardwareFamily,
       background: options.missingPreferences ? null : true,
+      memoryNewestEditWins: options.memoryNewestEditWins,
     };
     const catalog = {
       owner: user === "owner",
@@ -650,6 +652,10 @@ export async function settingsFixture(
             return { auth: { password: true, github: true, magicLink: true } };
           }
           if (command === "settings_command") {
+            if (args.action === "memory-newest-edit-wins") {
+              state.memoryNewestEditWins = args.input.enabled;
+              return null;
+            }
             if (args.action === "codex-trust")
               return controls.codexTrust
                 ? {

@@ -1,5 +1,5 @@
 import { createRequestId } from "../../lib/request-id.js";
-import { DesktopUsageScreen } from "../desktop-usage.js";
+import { DesktopUsageScreen } from "../platform/desktop-usage.js";
 import {
   BookOpenIcon,
   ListTodoIcon,
@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import {
   defaultProjectRules,
   type AccessMode,
@@ -27,13 +27,13 @@ import {
   governanceCall,
   memberLabel,
   type GovernanceCatalog,
-} from "../project-permissions.js";
-import { Button } from "../button.js";
-import { resourceDisplayTitle } from "../resource-presentation.js";
-import { PermissionSelect } from "../permission-select.js";
-import { ActivityIndicator } from "../activity-indicator.js";
+} from "../access/project-permissions.js";
+import { Button } from "../ui/button.js";
+import { resourceDisplayTitle } from "../library/resource-presentation.js";
+import { PermissionSelect } from "../access/permission-select.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Skeleton } from "skullet/react";
-import { Modal } from "../modal.js";
+import { Modal } from "../ui/modal.js";
 import {
   SettingsHeading,
   settingsScope,

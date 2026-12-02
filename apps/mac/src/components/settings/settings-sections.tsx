@@ -9,24 +9,24 @@ import {
   XIcon,
 } from "lucide-react";
 import { useCallback, useState } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import {
   ItemContextMenu,
   ItemMenuButton,
   type ItemMenuAction,
-} from "../item-menu.js";
-import { RepositoryConnections } from "../repository-connections.js";
-import { CopyLinkButton } from "../copy-link-button.js";
+} from "../ui/item-menu.js";
+import { RepositoryConnections } from "../projects/repository-connections.js";
+import { CopyLinkButton } from "../ui/copy-link-button.js";
 import type { Project, Snapshot } from "../../types.js";
-import { Button } from "../button.js";
-import { Icon } from "../icon.js";
-import { IconButton } from "../icon-button.js";
-import { TextField } from "../text-field.js";
-import { useConnectProject } from "../use-project-setup.js";
-import { activeSources } from "../project-sources.js";
-import { SourceSyncButton } from "../source-sync-button.js";
+import { Button } from "../ui/button.js";
+import { Icon } from "../ui/icon.js";
+import { IconButton } from "../ui/icon-button.js";
+import { TextField } from "../ui/text-field.js";
+import { useConnectProject } from "../projects/use-project-setup.js";
+import { activeSources } from "../projects/project-sources.js";
+import { SourceSyncButton } from "../projects/source-sync-button.js";
 import { useSettingsQuery } from "./use-settings-query.js";
-import { useToastNotice } from "../toasts.js";
+import { useToastNotice } from "../ui/toasts.js";
 import { CodexTrustNotices } from "./codex-trust-notices.js";
 
 export function SettingsGeneral({

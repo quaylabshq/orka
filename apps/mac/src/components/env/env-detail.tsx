@@ -1,5 +1,5 @@
 import { createRequestId } from "../../lib/request-id.js";
-import { useProductView } from "../desktop-usage.js";
+import { useProductView } from "../platform/desktop-usage.js";
 import {
   ClockIcon,
   GitCommitHorizontalIcon,
@@ -8,16 +8,16 @@ import {
   UserIcon,
   UsersIcon,
 } from "lucide-react";
-import { governanceCall } from "../project-permissions.js";
-import { Button } from "../button.js";
-import { TextField } from "../text-field.js";
-import { ResourceActions } from "../resource-actions.js";
-import { CopyLinkButton } from "../copy-link-button.js";
+import { governanceCall } from "../access/project-permissions.js";
+import { Button } from "../ui/button.js";
+import { TextField } from "../ui/text-field.js";
+import { ResourceActions } from "../library/resource-actions.js";
+import { CopyLinkButton } from "../ui/copy-link-button.js";
 import { Recipients } from "./recipients.js";
 import { EnvKeyList } from "./env-key-list.js";
 import type { EnvController } from "./use-environments.js";
-import { RepositoryLabel } from "../repository-label.js";
-import { repositoryLabel } from "../project-sources.js";
+import { RepositoryLabel } from "../projects/repository-label.js";
+import { repositoryLabel } from "../projects/project-sources.js";
 
 export function EnvDetail({
   c,

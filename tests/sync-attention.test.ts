@@ -10,17 +10,17 @@ import {
   accountIssues,
   projectAttention,
   workspaceAttention,
-} from "../apps/mac/src/components/sync-attention.js";
+} from "../apps/mac/src/components/sync/sync-attention.js";
 import {
   applyPageFilters,
   defaultIndexFilters,
   indexPages,
-} from "../apps/mac/src/components/index-pages.js";
+} from "../apps/mac/src/components/library/index-pages.js";
 import {
   skillBinding,
   skillReviewState,
-} from "../apps/mac/src/components/skill-review-state.js";
-import { skillStatus } from "../apps/mac/src/components/skill-status.js";
+} from "../apps/mac/src/components/skills/skill-review-state.js";
+import { skillStatus } from "../apps/mac/src/components/skills/skill-status.js";
 
 const resource = {
   resourceId: "skill",
