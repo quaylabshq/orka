@@ -697,9 +697,24 @@ fn a_folder_reviewed_in_setup_syncs_now_and_others_wait() {
         let mut project = f.project.clone();
         let id = project["id"].as_str().unwrap().to_owned();
         let source_id = Uuid::new_v4().to_string();
+        let other_source = Uuid::new_v4().to_string();
+        let other_folder = f.root.with_file_name("other");
+        fs::create_dir(&other_folder).unwrap();
         project["path"] = Value::Null;
-        project["sources"] = json!([{"id":source_id,"name":"project","path":null}]);
+        project["sources"] = json!([
+            {"id":source_id,"name":"project","path":null},
+            {"id":other_source,"name":"other","path":other_folder}
+        ]);
         db::upsert(&f.db, "projects", &id, &id, &project).unwrap();
+        let prior_hold = SyncQueue::now() + 60_000;
+        for source in [&source_id, &other_source] {
+            db::set(
+                &f.db,
+                &format!("source-sync-after:{id}:{source}"),
+                &json!(prior_hold),
+            )
+            .unwrap();
+        }
 
         let connected = tokio::runtime::Runtime::new()
             .unwrap()
@@ -715,14 +730,125 @@ fn a_folder_reviewed_in_setup_syncs_now_and_others_wait() {
         assert!(connected);
 
         let waiting = sources::sync_after(&f.db, &id, &source_id).unwrap();
+        assert_eq!(
+            sources::sync_after(&f.db, &id, &other_source).unwrap(),
+            Some(prior_hold)
+        );
         let state = SyncQueue::states(&f.db, SyncQueue::now()).unwrap()[0]["state"].clone();
         if first_sync == sources::FirstSync::Now {
             assert_eq!(waiting, None);
             assert_eq!(state, "queued");
         } else {
-            assert!(waiting.is_some());
+            assert!(waiting.is_some_and(|at| at > prior_hold));
             assert_eq!(state, "scheduled");
         }
+    }
+}
+
+#[tokio::test]
+async fn a_rejected_setup_pin_leaves_linked_worktrees_untouched() {
+    use super::worktree_tests::{git, init, worktree};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let f = Fixture::with_home(tempfile::tempdir_in(dirs::home_dir().unwrap()).unwrap());
+    init(&f.root);
+    git(
+        &f.root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/fixture.git",
+        ],
+    );
+    let linked = f._home.path().join("linked");
+    worktree(&f.root, &linked);
+
+    let project_id = Uuid::new_v4().to_string();
+    let source_id = Uuid::new_v4().to_string();
+    let project = json!({"id":project_id,"name":"Test","role":"owner",
+        "sources":[{"id":source_id,"name":"project"}]});
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
+    crate::env::test_support::install_memory_keychain();
+    let user = db::get(&f.db, "user").unwrap();
+    crate::auth::test_session(&json!({"user":{"id":user},"access_token":"fixture-token",
+        "refresh_token":"fixture-refresh","expires_at":i64::MAX}))
+    .unwrap();
+
+    let server = tokio::spawn(async move {
+        for (expected, status, body) in [
+            (
+                "GET /v2/projects/capabilities",
+                "200 OK",
+                json!({"sourceRemoteKey":1}),
+            ),
+            ("GET /v2/projects?", "200 OK", json!([project])),
+            (
+                "POST /v2/projects/action",
+                "403 Forbidden",
+                json!({"error":"pin rejected"}),
+            ),
+        ] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut request = String::new();
+            stream.read_line(&mut request).await.unwrap();
+            assert!(request.starts_with(expected), "{request}");
+            let mut length = 0;
+            let mut header = String::new();
+            while stream.read_line(&mut header).await.unwrap() > 2 {
+                if let Some((name, value)) = header.split_once(':') {
+                    if name.eq_ignore_ascii_case("content-length") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                header.clear();
+            }
+            let mut request_body = vec![0; length];
+            stream.read_exact(&mut request_body).await.unwrap();
+            if status == "403 Forbidden" {
+                let action: Value = serde_json::from_slice(&request_body).unwrap();
+                assert_eq!(action["action"], "set-source-remote");
+                crate::worktree_integration::reconcile(
+                    &db::open().unwrap(),
+                    Path::new("/fixture/orka"),
+                )
+                .unwrap();
+            }
+            let body = body.to_string();
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(8),
+        sources::connect_sources(
+            project_id.clone(),
+            vec![f.root.to_string_lossy().into()],
+            Some(source_id),
+            None,
+            None,
+            sources::FirstSync::Now,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(error.starts_with("403:"), "{error}");
+    server.await.unwrap();
+    let project = crate::governance::project(&db::open().unwrap(), &project_id).unwrap();
+    assert!(project["sources"][0]["path"].is_null());
+    for (_, path) in native::Hooks::FILES {
+        assert!(
+            !linked.join(path).exists(),
+            "wrote {path} before pin verification"
+        );
     }
 }
 
