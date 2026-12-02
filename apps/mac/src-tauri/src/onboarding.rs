@@ -417,6 +417,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
         source_id,
         Some(scope),
         Some(consent),
+        crate::sources::FirstSync::Now,
     )
     .await?;
     if project["role"] == "owner"

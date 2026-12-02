@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sessionTree } from "../apps/mac/src/components/session-tree.js";
+import { sessionTree } from "../apps/mac/src/components/sessions/session-tree.js";
 import type { ProjectResource } from "../apps/mac/src/types.js";
 
 const resource = (

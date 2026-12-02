@@ -1,6 +1,6 @@
 import type { Draft, ApprovalInfo } from "./api.js";
-import { Button } from "../button.js";
-import { Textarea } from "../textarea.js";
+import { Button } from "../ui/button.js";
+import { Textarea } from "../ui/textarea.js";
 import type { EnvController } from "./use-environments.js";
 export function DeviceApprovalDialog({ c }: { c: EnvController }) {
   const {

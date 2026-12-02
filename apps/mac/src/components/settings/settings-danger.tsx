@@ -1,5 +1,6 @@
+import { createRequestId } from "../../lib/request-id.js";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import {
   ArchiveIcon,
   FolderIcon,
@@ -10,13 +11,13 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import type { Project, Snapshot } from "../../types.js";
-import { ActivityIndicator } from "../activity-indicator.js";
-import { Button } from "../button.js";
-import { Modal } from "../modal.js";
-import { TextField } from "../text-field.js";
-import { Icon } from "../icon.js";
-import { inactiveReason } from "../project-inactive.js";
-import { projectLabel } from "../project-navigation.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
+import { Button } from "../ui/button.js";
+import { Modal } from "../ui/modal.js";
+import { TextField } from "../ui/text-field.js";
+import { Icon } from "../ui/icon.js";
+import { inactiveReason } from "../projects/project-inactive.js";
+import { projectLabel } from "../workspace/project-navigation.js";
 
 const errorText = (error: unknown) => String(error).replace(/^Error:\s*/, "");
 
@@ -88,7 +89,7 @@ export function changeProjectArchive(
     action,
     input: {
       projectId: target.id,
-      requestId: crypto.randomUUID(),
+      requestId: createRequestId(),
       expectedRevision: target.lifecycleRevision ?? 0,
     },
   });
@@ -295,7 +296,7 @@ export function SettingsDanger({
               }
             : {
                 projectId: target.project.id,
-                requestId: crypto.randomUUID(),
+                requestId: createRequestId(),
                 expectedRevision: target.project.lifecycleRevision ?? 0,
                 confirmation: typed.trim(),
               },

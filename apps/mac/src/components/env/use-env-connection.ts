@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { envCommand, type Listing } from "./api.js";
-import { useToastNotice } from "../toasts.js";
+import { useToastNotice } from "../ui/toasts.js";
 
 type Capability = { supported: boolean; enabled: boolean };
 

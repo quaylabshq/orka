@@ -2885,7 +2885,7 @@ impl<'a> SyncPass<'a> {
                     && mode != crate::memory_upload_review::MemoryPush::Legacy
                 {
                     crate::memory_upload_review::preserve_direct(db, &q)?;
-                    return crate::memory_upload_review::push(owner, &origin, &input, mode)
+                    return crate::memory_upload_review::push(db, owner, &origin, &input, mode)
                         .await
                         .map(Some);
                 }

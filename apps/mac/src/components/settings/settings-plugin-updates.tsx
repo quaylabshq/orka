@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator } from "../activity-indicator.js";
-import { Button } from "../button.js";
-import { invoke } from "../product-command.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
+import { Button } from "../ui/button.js";
+import { invoke } from "../platform/product-command.js";
 
 const hostNames = {
   codex: "Codex",

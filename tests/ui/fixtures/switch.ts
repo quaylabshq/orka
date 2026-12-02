@@ -1,7 +1,7 @@
 import React from "react";
 const { useState, useRef } = React;
 import ReactDOM from "react-dom/client";
-import { Switch } from "../../../apps/mac/src/components/switch.js";
+import { Switch } from "../../../apps/mac/src/components/ui/switch.js";
 import "../../../apps/mac/src/style.css";
 const h = React.createElement;
 function Fixture() {

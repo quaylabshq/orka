@@ -10,7 +10,7 @@ import {
   PlugIcon,
 } from "lucide-react";
 import type { Project } from "../../types.js";
-import { projectLabel } from "../project-navigation.js";
+import { projectLabel } from "../workspace/project-navigation.js";
 
 export const settingsSections = {
   account: { label: "Profile", icon: UserIcon },

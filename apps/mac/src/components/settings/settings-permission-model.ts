@@ -52,6 +52,11 @@ export interface PolicyDraft {
   submission?: PolicySubmission;
   needsReview?: boolean;
 }
+export const copyPolicies = (policies: RolePolicies): RolePolicies => ({
+  admin: { ...policies.admin },
+  member: { ...policies.member },
+});
+
 export const permissionDrafts = new Map<string, PolicyDraft>();
 export const clearPermissionDrafts = () => permissionDrafts.clear();
 

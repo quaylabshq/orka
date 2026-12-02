@@ -5,9 +5,9 @@ import {
   ShieldCheckIcon,
 } from "lucide-react";
 import type { Project } from "../../types.js";
-import { Button } from "../button.js";
-import { IconButton } from "../icon-button.js";
-import { TextField } from "../text-field.js";
+import { Button } from "../ui/button.js";
+import { IconButton } from "../ui/icon-button.js";
+import { TextField } from "../ui/text-field.js";
 import { EnvSetList } from "./env-set-list.js";
 import { useEnvironments } from "./use-environments.js";
 import { EnvDetail } from "./env-detail.js";

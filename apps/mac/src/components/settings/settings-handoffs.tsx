@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Snapshot } from "../../types.js";
-import { ActivityIndicator } from "../activity-indicator.js";
+import { ActivityIndicator } from "../ui/activity-indicator.js";
 import {
   formatHandoffDate,
   handoffSourceLabel,
-} from "../browser-handoff-dialog.js";
-import { Button } from "../button.js";
-import { LoadingRegion } from "../loading-region.js";
-import { Modal } from "../modal.js";
-import { invoke } from "../product-command.js";
+} from "../sharing/browser-handoff-dialog.js";
+import { Button } from "../ui/button.js";
+import { LoadingRegion } from "../ui/loading-region.js";
+import { Modal } from "../ui/modal.js";
+import { invoke } from "../platform/product-command.js";
 import { SettingsHeading } from "./settings-shared.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 

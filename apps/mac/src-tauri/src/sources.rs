@@ -93,6 +93,12 @@ pub fn scope(project: &Value, resource: &mut Value) {
 
 pub const NEW_FOLDER_DELAY_MS: i64 = 3 * 60 * 1000;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FirstSync {
+    Now,
+    AfterDelay,
+}
+
 fn sync_after_key(project: &str, source: &str) -> String {
     format!("source-sync-after:{project}:{source}")
 }
@@ -646,7 +652,7 @@ pub async fn connect_project_sources(
     paths: Vec<String>,
     source_id: Option<String>,
 ) -> Result<bool> {
-    connect_sources(id, paths, source_id, None, None).await
+    connect_sources(id, paths, source_id, None, None, FirstSync::AfterDelay).await
 }
 pub(crate) async fn connect_sources(
     id: String,
@@ -654,6 +660,7 @@ pub(crate) async fn connect_sources(
     source_id: Option<String>,
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
+    first_sync: FirstSync,
 ) -> Result<bool> {
     if paths.is_empty() || paths.len() > 100 || (source_id.is_some() && paths.len() != 1) {
         return Err("Choose between 1 and 100 source folders".into());
@@ -663,9 +670,13 @@ pub(crate) async fn connect_sources(
     })
     .await
     .map_err(|error| error.to_string())??;
-    connect_sources_locked(id, paths, source_id, context, sharing, None, lock).await
+    connect_sources_locked(
+        id, paths, source_id, context, sharing, None, first_sync, lock,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect_sources_locked(
     id: String,
     paths: Vec<String>,
@@ -673,6 +684,7 @@ pub(crate) async fn connect_sources_locked(
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
     binding: Option<(&str, u64)>,
+    first_sync: FirstSync,
     _lock: fs::File,
 ) -> Result<bool> {
     let mut db = db::open()?;
@@ -869,12 +881,29 @@ pub(crate) async fn connect_sources_locked(
         .as_object_mut()
         .ok_or("Invalid project")?
         .remove("folderIdentity");
+    let pin = match (&pin_scope, newly_connected.as_slice()) {
+        (Some((owner, origin)), [source_id]) if used.len() == 1 => project["sources"]
+            .as_array()
+            .and_then(|sources| sources.iter().position(|source| source["id"] == *source_id))
+            .map(|index| (index, owner, origin)),
+        _ => None,
+    };
+    if let Some((index, owner, origin)) = pin.filter(|_| first_sync == FirstSync::Now) {
+        // A linked-worktree poll can see the attachment as soon as it is saved.
+        verify_connection_pin(&mut project, index, owner, origin).await?;
+    }
     {
         let tx = db.transaction().map_err(|error| error.to_string())?;
         db::upsert(&tx, "projects", &id, &id, &project)?;
         db::set(&tx, &pending_key, &Value::Null)?;
         if newly_connected.is_empty() {
             SyncQueue::request(&tx, &id, Priority::User, "project")?;
+        } else if first_sync == FirstSync::Now {
+            db::set(&tx, &format!("firstScan:{id}"), &Value::Null)?;
+            for source in &newly_connected {
+                clear_sync_after(&tx, &id, source)?;
+            }
+            SyncQueue::request(&tx, &id, Priority::User, "new folder")?;
         } else {
             let at = chrono::Utc::now().timestamp_millis() + NEW_FOLDER_DELAY_MS;
             db::set(&tx, &format!("firstScan:{id}"), &Value::Null)?;
@@ -894,48 +923,41 @@ pub(crate) async fn connect_sources_locked(
         tx.commit().map_err(|error| error.to_string())?;
     }
 
-    if used.len() == 1 {
-        if let (Some((owner, origin)), [source_id]) = (&pin_scope, newly_connected.as_slice()) {
-            finish_connection_pin(
-                &mut db,
-                &mut project,
-                source_id,
-                previous_sharing,
-                owner,
-                origin,
-            )
-            .await?;
-        }
+    if let Some((index, owner, origin)) = pin.filter(|_| first_sync == FirstSync::AfterDelay) {
+        finish_connection_pin(
+            &mut db,
+            &mut project,
+            index,
+            previous_sharing,
+            owner,
+            origin,
+        )
+        .await?;
     }
     Ok(!newly_connected.is_empty())
 }
 
-async fn finish_connection_pin(
-    db: &mut rusqlite::Connection,
+async fn verify_connection_pin(
     project: &mut Value,
-    source_id: &str,
-    previous_sharing: Value,
+    index: usize,
     owner: &str,
     origin: &str,
-) -> Result<()> {
-    let Some(index) = project["sources"]
-        .as_array()
-        .and_then(|sources| sources.iter().position(|source| source["id"] == source_id))
-    else {
-        return Ok(());
-    };
+) -> Result<bool> {
     let Some((key, keys)) = pin_candidate(project, &project["sources"][index]) else {
-        return Ok(());
+        return Ok(false);
     };
+    let source_id = project["sources"][index]["id"]
+        .as_str()
+        .ok_or("Missing source")?;
     let body = pin_request(&project["id"], source_id, &key);
-    let source = &mut project["sources"][index];
-    let result = match pin_receipt(post_remote_pin(owner, origin, &body).await, source_id) {
+    match pin_receipt(post_remote_pin(owner, origin, &body).await, source_id) {
         Ok(pin) => {
+            let source = &mut project["sources"][index];
             let matches = matches_pin(&pin, &source["repository"], &keys);
             source["remoteKey"] = json!(pin);
             if matches {
                 refresh_pin_verification(source, &Value::Null);
-                Ok(())
+                Ok(true)
             } else {
                 Err(PIN_MISMATCH.into())
             }
@@ -943,9 +965,23 @@ async fn finish_connection_pin(
         Err(error) if error.starts_with("409:") || error.starts_with("403:") => Err(error),
         Err(error) => {
             eprintln!("source repository pin deferred: {error}");
-            return Ok(());
+            Ok(false)
         }
-    };
+    }
+}
+
+async fn finish_connection_pin(
+    db: &mut rusqlite::Connection,
+    project: &mut Value,
+    index: usize,
+    previous_sharing: Value,
+    owner: &str,
+    origin: &str,
+) -> Result<()> {
+    let result = verify_connection_pin(project, index, owner, origin).await;
+    if matches!(result, Ok(false)) {
+        return Ok(());
+    }
     let project_id = project["id"].as_str().ok_or("Missing project")?.to_owned();
     let tx = db.transaction().map_err(|error| error.to_string())?;
     if result.is_err() {
@@ -953,12 +989,16 @@ async fn finish_connection_pin(
         source["path"] = Value::Null;
         source["folderIdentity"] = Value::Null;
         source["verifiedRemoteKey"] = Value::Null;
+        clear_sync_after(
+            &tx,
+            &project_id,
+            source["id"].as_str().ok_or("Missing source")?,
+        )?;
         project["sharing"] = previous_sharing;
-        clear_sync_after(&tx, &project_id, source_id)?;
     }
     db::upsert(&tx, "projects", &project_id, &project_id, project)?;
     tx.commit().map_err(|error| error.to_string())?;
-    result
+    result.map(|_| ())
 }
 
 pub(crate) const OUTBOX_SOURCE: &str = "coalesce(

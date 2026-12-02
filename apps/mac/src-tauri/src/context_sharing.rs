@@ -601,6 +601,9 @@ pub(crate) fn queue_in(
         }
         draft["requestId"] = json!(uuid::Uuid::new_v4().to_string());
         draft["submission"] = json!({"version":2,"id":draft["requestId"],"projectId":project_id,"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
+        if crate::memory_upload::learned(&draft["resource"]) {
+            draft["submissionMemoryEditedAtMs"] = draft["memoryEditedAtMs"].clone();
+        }
         crate::memory_upload::mark_unsent(&mut draft);
     }
     draft["automaticSharing"] = json!(true);
@@ -619,6 +622,11 @@ pub(crate) fn queue_in(
         .map_err(|error| error.to_string())?;
     if !pending {
         indexer::queue(db, project_id, path, &change)?;
+        crate::memory_upload_review::freeze_edit_time(
+            db,
+            &change,
+            draft["submissionMemoryEditedAtMs"].as_i64(),
+        )?;
         SyncQueue::request(db, project_id, Priority::Local, "share")?;
     }
     Ok(json!({"status":"queued"}))
@@ -731,7 +739,8 @@ pub async fn share(
     }
     let change = wire_change(queued)?;
     if queued["value"]["reviewRequired"] != true {
-        match crate::memory_upload_review::push(owner, origin, &change, memory_decisions).await {
+        match crate::memory_upload_review::push(db, owner, origin, &change, memory_decisions).await
+        {
             Ok(receipt) => return Ok(Some(receipt)),
             Err(error) if error.starts_with("403:") && !automatic_merge => {
                 // Persist the route before submitting, so a lost response retries

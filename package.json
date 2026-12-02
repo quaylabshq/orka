@@ -1,6 +1,6 @@
 {
   "name": "orka",
-  "version": "0.3.26",
+  "version": "0.3.27",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -58,7 +58,7 @@
   },
   "license": "GPL-3.0-only",
   "dependencies": {
-    "@portable/protocol": "file:vendor/portable-protocol-0.7.18-evidence-score.21b4091.tgz"
+    "@portable/protocol": "file:vendor/portable-protocol-0.7.19.tgz"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {

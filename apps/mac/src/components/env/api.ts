@@ -1,4 +1,4 @@
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import { ENV_ENABLED } from "../../lib/features.js";
 import type {
   EnvDevice,

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import { ExternalLinkIcon, PlugIcon } from "lucide-react";
 import type { Snapshot } from "../../types.js";
 import {
   PluginAuthorization,
   type PluginAccount,
-} from "../plugin-authorization.js";
-import { Button } from "../button.js";
-import { Icon } from "../icon.js";
+} from "../connectors/plugin-authorization.js";
+import { Button } from "../ui/button.js";
+import { Icon } from "../ui/icon.js";
 import { SettingsPluginUpdates } from "./settings-plugin-updates.js";
 import { SettingsHeading, settingsScope } from "./settings-shared.js";
 

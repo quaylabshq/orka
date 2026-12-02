@@ -72,7 +72,7 @@ npm ci
 npm run dev:profile
 ```
 
-`npm run dev` opens a browser preview; native features require Tauri. Build the app and DMG with `npm run mac`.
+`npm run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `npm run mac`.
 
 [Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/orka/README.md)
 

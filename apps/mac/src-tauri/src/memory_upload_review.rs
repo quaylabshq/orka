@@ -1,6 +1,7 @@
 use crate::{context_sharing, db, memory_upload, selective_sharing, sync};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
+use std::path::Path;
 
 pub(crate) const CONTEXT_LIMIT: &str = "503: Memory consolidation pending: jev_context_limit";
 pub(crate) const LOCAL_REVIEW: &str =
@@ -12,6 +13,68 @@ pub(crate) fn learned(path: &str, resource: &Value) -> bool {
         "/v2/sync/push" | context_sharing::QUEUE_PATH | selective_sharing::QUEUE_PATH
     ) && memory_upload::learned(resource)
         && resource["deleted"] != true
+}
+
+/// Confirm the file timestamp belongs to the exact bytes in the prepared memory.
+pub(crate) fn verified_edit_time(resource: &Value, path: &Path) -> Option<i64> {
+    if !learned("/v2/sync/push", resource)
+        || resource["logicalPath"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("codex/entries/"))
+    {
+        return None;
+    }
+    let [file] = resource["files"].as_array()?.as_slice() else {
+        return None;
+    };
+    if file["path"] != "content.md" {
+        return None;
+    }
+    let stamp =
+        crate::scan_cache::verified_stamp(path, file["hash"].as_str()?, file["size"].as_u64()?)?;
+    i64::try_from(stamp.modified / 1_000_000)
+        .ok()
+        .filter(|time| *time > 0)
+}
+
+pub(crate) fn edit_time_from_paths(resource: &Value, paths: &Value) -> Option<i64> {
+    let [path] = paths.as_array()?.as_slice() else {
+        return None;
+    };
+    verified_edit_time(resource, Path::new(path.as_str()?))
+}
+
+// Keep local-only data outside the frozen v2 payload, including on desktop rollback.
+fn edit_time_key(id: &str) -> String {
+    format!("memory-edit-time:{id}")
+}
+
+pub(crate) fn freeze_edit_time(
+    db: &Connection,
+    change: &Value,
+    time: Option<i64>,
+) -> db::Result<()> {
+    if let Some(time) = time {
+        let id = change["id"].as_str().ok_or("Missing memory request")?;
+        db.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)",
+            params![edit_time_key(id), time.to_string()],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+pub(crate) fn request_edit_time(db: &Connection, id: &str) -> db::Result<Option<i64>> {
+    Ok(db::get(db, &edit_time_key(id))?.as_i64())
+}
+
+pub(crate) fn queued_edit_time(db: &Connection, queued: &Value) -> db::Result<Option<i64>> {
+    let id = queued["id"].as_str().ok_or("Missing memory request")?;
+    if queued["path"] == selective_sharing::QUEUE_PATH {
+        return Ok(db::get(db, &format!("selected-share:{id}"))?["memoryEditedAtMs"].as_i64());
+    }
+    request_edit_time(db, id)
 }
 
 pub(crate) fn held(queued: &Value) -> bool {
@@ -53,11 +116,56 @@ impl MemoryPush {
         }
     }
 
-    pub(crate) fn selected_path(self) -> &'static str {
-        match self {
+    pub(crate) fn selected_path(
+        self,
+        db: &Connection,
+        change: &Value,
+        edited_at: Option<i64>,
+    ) -> db::Result<String> {
+        let path = match self {
             Self::QuietHold => "/v2/sharing/selected?memoryDecision=2",
             _ => "/v2/sharing/selected?memoryDecision=1",
+        };
+        self.with_edit_time(db, path, change, edited_at)
+    }
+
+    fn with_edit_time(
+        self,
+        db: &Connection,
+        path: &str,
+        change: &Value,
+        edited_at: Option<i64>,
+    ) -> db::Result<String> {
+        let mut path = path.to_owned();
+        let Some(edited_at) = edited_at.filter(|time| *time > 0) else {
+            return Ok(path);
+        };
+        if self != Self::QuietHold || !learned("/v2/sync/push", &change["resource"]) {
+            return Ok(path);
         }
+        if crate::settings::memory_newest_edit_wins(db)? {
+            path.push_str("&memoryConflict=newest");
+        }
+        path.push_str(&format!("&memoryEditedAtMs={edited_at}"));
+        Ok(path)
+    }
+
+    pub(crate) fn push_path(self, db: &Connection, change: &Value) -> db::Result<String> {
+        let path = "/v2/sync/push";
+        if !learned(path, &change["resource"]) {
+            return Ok(path.to_owned());
+        }
+        let path = match self {
+            Self::Legacy => path,
+            Self::OwnerReview => "/v2/sync/push?memoryDecision=1",
+            Self::QuietHold => "/v2/sync/push?memoryDecision=2",
+        };
+        if self != Self::QuietHold {
+            return Ok(path.to_owned());
+        }
+        let edited_at =
+            request_edit_time(db, change["id"].as_str().ok_or("Missing memory request")?)?;
+        self.with_edit_time(db, path, change, edited_at)
     }
 }
 
@@ -70,21 +178,14 @@ pub(crate) async fn supported(owner: &str, origin: &str) -> db::Result<MemoryPus
 }
 
 pub(crate) async fn push(
+    db: &Connection,
     owner: &str,
     origin: &str,
     change: &Value,
     mode: MemoryPush,
 ) -> db::Result<Value> {
-    let path = if learned("/v2/sync/push", &change["resource"]) {
-        match mode {
-            MemoryPush::Legacy => "/v2/sync/push",
-            MemoryPush::OwnerReview => "/v2/sync/push?memoryDecision=1",
-            MemoryPush::QuietHold => "/v2/sync/push?memoryDecision=2",
-        }
-    } else {
-        "/v2/sync/push"
-    };
-    sync::api_at(owner, origin, "POST", path, Some(change)).await
+    let path = mode.push_path(db, change)?;
+    sync::api_at(owner, origin, "POST", &path, Some(change)).await
 }
 
 /// A verified held receipt can arrive before the next pull refreshes the full hold list.
@@ -337,7 +438,7 @@ pub(crate) async fn replay(
         return Err("Update the Orka service to recover the original owner decision.".into());
     }
     let change = context_sharing::wire_change(queued)?;
-    push(owner, origin, &change, mode).await
+    push(db, owner, origin, &change, mode).await
 }
 
 /// Preserve the submitted manifests independently of subsequent source-file edits. A
@@ -363,6 +464,9 @@ pub(crate) fn keep_private(db: &Connection, queued: &Value) -> db::Result<String
     };
     let mut draft = existing.unwrap_or_else(|| json!({"id":uuid::Uuid::new_v4().to_string(),"projectId":project,
         "createdAt":db::now(),"baseRevision":queued["value"]["baseRevision"],"resource":resource,"paths":[]}));
+    if let Some(edited_at) = queued_edit_time(db, queued)? {
+        draft["memoryEditedAtMs"] = json!(edited_at);
+    }
     draft["status"] = json!("local");
     draft["automaticSharing"] = json!(false);
     draft["conflictReview"] = json!(true);
