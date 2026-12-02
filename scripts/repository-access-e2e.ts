@@ -49,15 +49,101 @@ const addedRepository = {
   fullName: "fixtures/new-repo",
   cloneUrl: "https://github.com/fixtures/new-repo.git",
 };
+const formerRepository = "fixtures/former-repo";
+const formerUrl = `https://github.com/${formerRepository}.git`;
+const formerPin = createHash("sha256")
+  .update(`orka-remote-v1:github.com/${formerRepository}`)
+  .digest("hex");
+const movedRepository = { ...repository, previousCloneUrls: [formerUrl] };
+let recovery: { linked: boolean; unavailable: boolean } | undefined;
 const server = createServer((req, res) => {
   void (async () => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const input = JSON.parse(Buffer.concat(chunks).toString() || "{}") as {
       action: string;
-      input?: { sourceId?: string };
+      input?: {
+        sourceId?: string;
+        remote?: string;
+        previousRemote?: string;
+        expectedRemoteKey?: string;
+        expectedRevision?: number;
+        expectedRepositoryId?: string;
+      };
     };
     res.setHeader("Content-Type", "application/json");
+    if (recovery) {
+      if (req.url === "/v2/projects/capabilities") {
+        res.end(
+          JSON.stringify({ sourceRemoteKey: 1, sourceRepositoryRecovery: 1 }),
+        );
+        return;
+      }
+      if (req.url?.startsWith("/v2/projects?")) {
+        res.end(
+          JSON.stringify([
+            {
+              id: projectId,
+              name: "Repository test",
+              role: "owner",
+              sources: [
+                {
+                  id: sourceId,
+                  name: "private-repo",
+                  remoteKey: formerPin,
+                  ...(recovery.linked
+                    ? {
+                        repository: { ...movedRepository, revision: 1 },
+                        repositoryRevision: 1,
+                      }
+                    : {}),
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
+      if (input.action === "verify-source") {
+        const reply = recovery.unavailable
+          ? { state: "unavailable", reason: "github-access" }
+          : input.input?.remote !== repository.fullName
+            ? { state: "different" }
+            : recovery.linked
+              ? {
+                  state: "verified",
+                  repository: movedRepository,
+                  remoteKey: formerPin,
+                  bindingRevision: 1,
+                }
+              : input.input?.previousRemote === formerRepository
+                ? {
+                    state: "repairable",
+                    repository,
+                    remoteKey: formerPin,
+                    bindingRevision: 0,
+                  }
+                : { state: "needs-owner" };
+        res.end(JSON.stringify(reply));
+        return;
+      }
+      if (input.action === "repair-source") {
+        assert.equal(input.input?.previousRemote, formerRepository);
+        assert.equal(input.input?.expectedRemoteKey, formerPin);
+        assert.equal(input.input?.expectedRevision, 0);
+        assert.equal(input.input?.expectedRepositoryId, repository.id);
+        recovery.linked = true;
+        res.end(
+          JSON.stringify({
+            state: "verified",
+            repository: movedRepository,
+            remoteKey: formerPin,
+            bindingRevision: 1,
+          }),
+        );
+        return;
+      }
+    }
     if (catalogFailure && req.url?.startsWith("/v2/projects?")) {
       res.statusCode = catalogFailure;
       res.end(JSON.stringify({ error: "Project catalog is unavailable" }));
@@ -446,6 +532,71 @@ try {
   }
   catalogFailure = 0;
 
+  recovery = { linked: false, unavailable: false };
+  await mac.request({
+    action: "setup",
+    user,
+    url: service,
+    projectId,
+    path: home,
+    sources: [{ id: sourceId, name: "private-repo", remoteKey: formerPin }],
+  });
+  const createCheckout = (name: string, url: string) => {
+    const path = join(home, "checkouts", name);
+    execFileSync("/usr/bin/git", ["init", "--quiet", path]);
+    execFileSync("/usr/bin/git", ["-C", path, "remote", "add", "origin", url]);
+    return path;
+  };
+  const moved = {
+    ...input,
+    path: createCheckout("moved", repository.cloneUrl),
+  };
+  const verify = (previousRemote?: string) =>
+    command<{
+      state: string;
+      expectedRemoteKey: string;
+      expectedRevision: number;
+    }>("verify-source-folder", { ...moved, previousRemote });
+  assert.equal((await verify()).state, "needs-owner");
+  const preview = await verify(formerUrl);
+  assert.equal(preview.state, "repairable");
+  assert.equal(preview.expectedRemoteKey, formerPin);
+  assert.equal(preview.expectedRevision, 0);
+  assert.deepEqual(
+    await command("repair-source-folder", {
+      ...moved,
+      previousRemote: formerUrl,
+      expectedRemoteKey: preview.expectedRemoteKey,
+      expectedRevision: preview.expectedRevision,
+      expectedRepositoryId: repository.id,
+    }),
+    { state: "connected" },
+  );
+  assert.equal(recovery.linked, true);
+  const vanishedAlias = {
+    ...input,
+    path: createCheckout("reused-alias", formerUrl),
+  };
+  await assert.rejects(
+    command("connect-source-folder", vanishedAlias),
+    /saved Git repository/,
+  );
+  recovery.unavailable = true;
+  const pending = {
+    ...input,
+    path: createCheckout("verification-pending", repository.cloneUrl),
+  };
+  await assert.rejects(
+    command("connect-source-folder", pending),
+    /verify this checkout yet/,
+  );
+  assert.equal(
+    await command("connect-source-folder", moved),
+    false,
+    "GitHub access failure must not detach an unchanged verified checkout",
+  );
+  recovery = undefined;
+
   await setup();
   const archivedId = randomUUID(),
     archivedSourceId = randomUUID(),
@@ -550,7 +701,7 @@ try {
   );
   connection.close();
   console.log(
-    "Passed native repository access: daily cache, launch refresh, authorization/binding invalidation, account/service isolation, live clone authorization, new-source clone and checkout attachment during a catalog outage, and archived project preservation during source removal.",
+    "Passed native repository access: daily cache, authorization and scope isolation, clone and attachment retry, transfer repair, reused alias rejection, verification outage and archived project preservation.",
   );
 } finally {
   await mac.close();

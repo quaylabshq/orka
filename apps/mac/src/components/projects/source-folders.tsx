@@ -69,10 +69,12 @@ export function SourceFolders({
   selection,
   busy,
   run,
+  folderNotes,
 }: {
   selection: ReturnType<typeof useSourceFolders>;
   busy: boolean;
   run: (action: () => Promise<unknown>) => void;
+  folderNotes?: Record<string, string>;
 }) {
   return (
     <div className="source-folder-selection">
@@ -95,6 +97,11 @@ export function SourceFolders({
             <span className="source-folder-name">
               {candidate.name}
               <span className="source-folder-path">{candidate.path}</span>
+              {folderNotes?.[candidate.path] && (
+                <span className="source-folder-path">
+                  {folderNotes[candidate.path]}
+                </span>
+              )}
             </span>
           </label>
         ))}

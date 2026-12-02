@@ -202,23 +202,24 @@ fn checkpoint(mut input: Value) -> Result<Value> {
     Ok(json!({"ok":true}))
 }
 fn matching_source(project: &Value, path: &str) -> Option<String> {
-    let sources: Vec<_> = project["sources"]
-        .as_array()?
-        .iter()
-        .filter(|source| source["removedAt"].is_null())
-        .collect();
-    let name = std::path::Path::new(path).file_name()?.to_string_lossy();
-    if let Some(source) = sources.iter().find(|source| source["path"] == path) {
-        return source["id"].as_str().map(str::to_string);
-    }
-    let matches: Vec<_> = sources
-        .iter()
-        .filter(|source| source["name"] == name.as_ref())
-        .collect();
-    let source = match matches.as_slice() {
-        [source] => *source,
-        [] if sources.len() == 1 => &sources[0],
-        _ => return None,
+    let sources = project["sources"].as_array()?;
+    let path = Path::new(path);
+    let remotes = discovery::remote_keys(path);
+    let source = match crate::sources::checkout_source_index(sources, path, &remotes).ok()? {
+        Some(index) => &sources[index],
+        None => {
+            let mut active = sources
+                .iter()
+                .filter(|source| source["removedAt"].is_null());
+            let source = active.next()?;
+            if active.next().is_some()
+                || !source["remoteKey"].is_null()
+                || !source["repository"].is_null()
+            {
+                return None;
+            }
+            source
+        }
     };
     source["id"].as_str().map(str::to_string)
 }

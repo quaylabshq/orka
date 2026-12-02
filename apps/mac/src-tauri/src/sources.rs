@@ -2,7 +2,9 @@ use crate::{
     db::{self, Result},
     indexer, native,
     onboarding::discovery::{key_for_remote, remote_keys},
-    projects, sync,
+    projects,
+    repositories::recovery,
+    sync,
     sync_queue::{Priority, SyncQueue},
 };
 use serde_json::{json, Value};
@@ -38,6 +40,7 @@ fn source_view(project: &Value, source: &Value) -> Value {
     view["firstSyncWaiting"] = source["firstSyncWaiting"].clone();
     view["sourceRemoteKey"] = source["remoteKey"].clone();
     view["verifiedRemoteKey"] = source["verifiedRemoteKey"].clone();
+    view["verifiedRepositoryRemoteKey"] = source["verifiedRepositoryRemoteKey"].clone();
     view
 }
 
@@ -232,22 +235,127 @@ fn check_link(repository: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
     }
 }
 
+fn verified_repository_remote(source: &Value, remotes: &Result<Vec<String>>) -> bool {
+    source["repository"]["id"].is_string()
+        && remotes.as_ref().is_ok_and(|keys| {
+            source["verifiedRepositoryRemoteKey"]
+                .as_str()
+                .is_some_and(|key| keys.iter().any(|remote| remote == key))
+        })
+}
+
+fn current_repository_remote(source: &Value, remotes: &Result<Vec<String>>) -> bool {
+    remotes.as_ref().is_ok_and(|keys| {
+        source["repository"]["cloneUrl"]
+            .as_str()
+            .and_then(key_for_remote)
+            .or_else(|| source["remoteKey"].as_str().map(str::to_owned))
+            .is_some_and(|key| keys.contains(&key))
+    })
+}
+
+pub(crate) fn matches_current_remote(source: &Value, root: &Path) -> bool {
+    current_repository_remote(source, &remote_keys(root))
+}
+
+fn has_repository(source: &Value) -> bool {
+    source["remoteKey"].is_string() || source["repository"]["cloneUrl"].is_string()
+}
+
+fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {
+    has_repository(source)
+        && check_pin(source, remotes).is_ok()
+        && check_link(&source["repository"], remotes).is_ok()
+}
+
+pub(crate) fn checkout_source_index(
+    sources: &[Value],
+    root: &Path,
+    remotes: &Result<Vec<String>>,
+) -> Result<Option<usize>> {
+    let name = root
+        .file_name()
+        .ok_or("Choose a named folder")?
+        .to_string_lossy();
+    let active = || {
+        sources
+            .iter()
+            .enumerate()
+            .filter(|(_, source)| source["removedAt"].is_null())
+    };
+    if let Some((index, _)) = active().find(|(_, source)| {
+        source["path"]
+            .as_str()
+            .is_some_and(|path| Path::new(path) == root)
+    }) {
+        return Ok(Some(index));
+    }
+    let mut repository = active().filter(|(_, source)| same_repository(source, remotes));
+    if let Some((index, _)) = repository.next() {
+        return if repository.next().is_some() {
+            Err("Several sources match this repository. Use Choose folder beside the intended source.".into())
+        } else {
+            Ok(Some(index))
+        };
+    }
+    let mut named =
+        active().filter(|(_, source)| source["name"] == name.as_ref() && source["path"].is_null());
+    match named.next() {
+        Some(_) if named.next().is_some() => Err("Several sources have this name. Use Choose folder beside the intended source.".into()),
+        Some((_, source)) if has_repository(source) => Err(format!("“{name}” points to a different Git repository. Choose the intended source in Source folders.")),
+        Some((index, _)) => Ok(Some(index)),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn alternate_checkout_source(
+    project: &Value,
+    source_id: &str,
+    root: &Path,
+) -> Option<Value> {
+    let remotes = remote_keys(root);
+    let mut matches = project["sources"]
+        .as_array()?
+        .iter()
+        .filter(|source| source["removedAt"].is_null() && same_repository(source, &remotes));
+    let matched = matches.next()?;
+    (matched["id"] != source_id && matches.next().is_none())
+        .then(|| json!({"id":matched["id"],"name":matched["name"]}))
+}
+
 fn pin_conflict(view: &Value, remotes: &Result<Vec<String>>) -> bool {
     view["sourceRemoteKey"]
         .as_str()
         .is_some_and(|pinned| match remotes {
-            Ok(keys) if !keys.is_empty() => !matches_pin(pinned, &view["repository"], keys),
+            Ok(keys) if !keys.is_empty() => {
+                !verified_repository_remote(view, remotes)
+                    && !matches_pin(pinned, &view["repository"], keys)
+            }
             _ => view["verifiedRemoteKey"] != pinned,
         })
+}
+
+fn check_checkout_link(source: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
+    if source["verifiedRepositoryRemoteKey"].is_string() {
+        if !verified_repository_remote(source, remotes) {
+            return Err(PIN_MISMATCH.into());
+        }
+        return Ok(());
+    }
+    check_link(&source["repository"], remotes)
 }
 
 pub(crate) fn refresh_pin_verification(source: &mut Value, previous: &Value) {
     let Some(pinned) = source["remoteKey"].as_str() else {
         return;
     };
-    if checked_root(source).is_ok_and(|root| match remote_keys(root) {
-        Ok(keys) if !keys.is_empty() => matches_pin(pinned, &source["repository"], &keys),
-        _ => previous == pinned,
+    if checked_root(source).is_ok_and(|root| {
+        let remotes = remote_keys(root);
+        verified_repository_remote(source, &remotes)
+            || match remotes {
+                Ok(keys) if !keys.is_empty() => matches_pin(pinned, &source["repository"], &keys),
+                _ => previous == pinned,
+            }
     }) {
         source["verifiedRemoteKey"] = json!(pinned);
     } else {
@@ -262,7 +370,7 @@ pub fn validate(project: &Value) -> Result<()> {
         if pin_conflict(project, &remotes) {
             return Err(PIN_MISMATCH.into());
         }
-        check_link(&project["repository"], &remotes)?;
+        check_checkout_link(project, &remotes)?;
     }
     Ok(())
 }
@@ -306,7 +414,7 @@ pub fn folder_state(source: &Value) -> &'static str {
         if pin_conflict(source, &remotes) {
             return "repository-conflict";
         }
-        if check_link(&source["repository"], &remotes).is_err() {
+        if check_checkout_link(source, &remotes).is_err() {
             return "reconnect";
         }
     }
@@ -428,6 +536,40 @@ fn canonical(raw: &str) -> Result<PathBuf> {
         return Err("Choose a folder".into());
     }
     Ok(root)
+}
+
+pub(crate) fn selectable_root(raw: &str) -> Result<PathBuf> {
+    let root = canonical(raw)?;
+    if let Some(reason) = too_broad(&root, home_folder().as_deref()) {
+        return Err(format!(
+            "{} can't be a source folder. {reason} Choose the project's own folder instead.",
+            root.display()
+        ));
+    }
+    Ok(root)
+}
+
+pub(crate) fn check_checkout_location(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    source_id: Option<&str>,
+    root: &Path,
+) -> Result<()> {
+    for project in db::rows(db, "SELECT value FROM projects", &[])? {
+        for view in views(&project) {
+            let Some(path) = view["path"].as_str().map(Path::new) else {
+                continue;
+            };
+            if project["id"] == project_id && path == root {
+                if source_id.is_some_and(|id| view["sourceId"] != id) {
+                    return Err("This folder is already connected to another source. Choose a different checkout.".into());
+                }
+            } else if root.starts_with(path) || path.starts_with(root) {
+                return Err("A connected source folder already covers this location".into());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn registration_id(sources: &[Value], pending: &Value, root: &Path) -> String {
@@ -624,17 +766,21 @@ fn pin_receipt(receipt: Result<Value>, source_id: &str) -> Result<String> {
     Err("Invalid source repository pin response".into())
 }
 
-async fn refresh_pin_catalog(db: &mut rusqlite::Connection) -> Result<Option<(String, String)>> {
+async fn refresh_pin_catalog(
+    db: &mut rusqlite::Connection,
+) -> Result<(Option<(String, String)>, bool)> {
     let owner = db::get(db, "user")?;
     let config = db::get(db, "config")?;
     let (Some(owner), Some(origin)) = (owner.as_str(), config["apiUrl"].as_str()) else {
-        return Ok(None);
+        return Ok((None, false));
     };
-    if !sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None)
-        .await
-        .is_ok_and(|capabilities| capabilities["sourceRemoteKey"] == 1)
-    {
-        return Ok(None);
+    let capabilities = sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await;
+    let Ok(capabilities) = capabilities else {
+        return Ok((None, true));
+    };
+    let recovery = capabilities["sourceRepositoryRecovery"] == 1;
+    if capabilities["sourceRemoteKey"] != 1 {
+        return Ok((None, recovery));
     }
     match sync::api_at(owner, origin, "GET", projects::CATALOG_PATH, None).await {
         Ok(catalog) => projects::merge_catalog(db, &catalog)?,
@@ -643,7 +789,7 @@ async fn refresh_pin_catalog(db: &mut rusqlite::Connection) -> Result<Option<(St
         }
         Err(error) => return Err(error),
     }
-    Ok(Some((owner.to_owned(), origin.to_owned())))
+    Ok((Some((owner.to_owned(), origin.to_owned())), recovery))
 }
 
 #[tauri::command]
@@ -662,6 +808,18 @@ pub(crate) async fn connect_sources(
     sharing: Option<projects::Sharing>,
     first_sync: FirstSync,
 ) -> Result<bool> {
+    connect_sources_with_repository(id, paths, source_id, context, sharing, first_sync, false).await
+}
+
+pub(crate) async fn connect_sources_with_repository(
+    id: String,
+    paths: Vec<String>,
+    source_id: Option<String>,
+    context: Option<(&str, &str)>,
+    sharing: Option<projects::Sharing>,
+    first_sync: FirstSync,
+    remember_github: bool,
+) -> Result<bool> {
     if paths.is_empty() || paths.len() > 100 || (source_id.is_some() && paths.len() != 1) {
         return Err("Choose between 1 and 100 source folders".into());
     }
@@ -671,9 +829,27 @@ pub(crate) async fn connect_sources(
     .await
     .map_err(|error| error.to_string())??;
     connect_sources_locked(
-        id, paths, source_id, context, sharing, None, first_sync, lock,
+        id,
+        paths,
+        source_id,
+        context,
+        sharing,
+        None,
+        first_sync,
+        lock,
+        remember_github,
     )
     .await
+}
+
+fn check_connection_scope(context: Option<(&str, &str)>) -> Result<()> {
+    if let Some((user, service)) = context {
+        let db = db::open()?;
+        if db::get(&db, "user")? != user || db::get(&db, "config")?["apiUrl"] != service {
+            return Err("Account or service changed; reopen repository setup".into());
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -683,30 +859,19 @@ pub(crate) async fn connect_sources_locked(
     source_id: Option<String>,
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
-    binding: Option<(&str, u64)>,
+    binding: Option<(&str, u64, Option<&str>)>,
     first_sync: FirstSync,
     _lock: fs::File,
+    remember_github: bool,
 ) -> Result<bool> {
+    check_connection_scope(context)?;
     let mut db = db::open()?;
-    if let Some((user, service)) = context {
-        if db::get(&db, "user")? != user || db::get(&db, "config")?["apiUrl"] != service {
-            return Err("Account or service changed; reopen repository setup".into());
-        }
-    }
     let roots = paths
         .iter()
-        .map(|path| canonical(path))
+        .map(|path| selectable_root(path))
         .collect::<Result<Vec<_>>>()?;
-    let home = home_folder();
-    for root in &roots {
-        if let Some(reason) = too_broad(root, home.as_deref()) {
-            return Err(format!(
-                "{} can't be a source folder. {reason} Choose the project's own folder instead.",
-                root.display()
-            ));
-        }
-    }
-    let pin_scope = refresh_pin_catalog(&mut db).await?;
+    let (pin_scope, recovery) = refresh_pin_catalog(&mut db).await?;
+    check_connection_scope(context)?;
     let mut project = crate::governance::project(&db, &id)?;
     let pending_key = format!("source-registration:{id}");
     let pending = db::get(&db, &pending_key)?;
@@ -721,7 +886,7 @@ pub(crate) async fn connect_sources_locked(
     }) {
         return Err("This source folder was removed from the project".into());
     }
-    if let Some((repository_id, revision)) = binding {
+    if let Some((repository_id, revision, _)) = binding {
         let same_link = sources.iter().any(|source| {
             source["id"].as_str() == source_id.as_deref()
                 && crate::repositories::binding_matches(source, repository_id, revision)
@@ -735,21 +900,7 @@ pub(crate) async fn connect_sources_locked(
         if !used.insert(root.clone()) {
             return Err("The same folder was selected more than once".into());
         }
-        for other in db::rows(&db, "SELECT value FROM projects", &[])? {
-            for view in views(&other) {
-                if let Some(path) = view["path"].as_str() {
-                    if other["id"] == id && Path::new(path) == root {
-                        if source_id.as_ref().is_some_and(|id| view["sourceId"] != *id) {
-                            return Err("This folder is already connected to another source".into());
-                        }
-                        continue;
-                    }
-                    if root.starts_with(path) || Path::new(path).starts_with(root) {
-                        return Err("A connected source folder already covers this location".into());
-                    }
-                }
-            }
-        }
+        check_checkout_location(&db, &id, source_id.as_deref(), root)?;
         if roots
             .iter()
             .any(|other| other != root && (root.starts_with(other) || other.starts_with(root)))
@@ -759,71 +910,99 @@ pub(crate) async fn connect_sources_locked(
     }
     let mut additions = Vec::new();
     let mut newly_connected = Vec::new();
+    let mut relocated = Vec::new();
+    let mut selected = BTreeSet::new();
     for root in roots {
         let name = root
             .file_name()
             .ok_or("Choose a named folder")?
             .to_string_lossy()
             .to_string();
-        let remote = remote_keys(&root);
-        let mut skipped_pinned = false;
-        let exact = sources.iter().position(|source| {
-            source["path"]
-                .as_str()
-                .is_some_and(|path| Path::new(path) == root)
-        });
-        let candidates: Vec<_> = if let (None, Some(exact)) = (source_id.as_ref(), exact) {
-            vec![exact]
+        let mut remote = remote_keys(&root);
+        let existing = if let Some(source_id) = source_id.as_deref() {
+            Some(
+                sources
+                    .iter()
+                    .position(|source| source["id"] == source_id && source["removedAt"].is_null())
+                    .ok_or("Repository no longer belongs to this project; refresh and try again")?,
+            )
         } else {
-            sources
-                .iter()
-                .enumerate()
-                .filter(|(_, source)| {
-                    if !source["removedAt"].is_null() {
-                        return false;
-                    }
-                    source_id.as_ref().map_or_else(
-                        || {
-                            let named = source["name"] == name
-                                && source["path"]
-                                    .as_str()
-                                    .is_none_or(|path| Path::new(path) == root);
-                            let other_repository = check_pin(source, &remote).is_err();
-                            skipped_pinned |= named && other_repository;
-                            named && !other_repository
-                        },
-                        |id| source["id"] == *id,
-                    )
-                })
-                .map(|(index, _)| index)
-                .collect()
+            checkout_source_index(&sources, &root, &remote)?
         };
-        let index = match candidates.as_slice() {
-            [index] => *index,
-            [] if source_id.is_some() => return Err("Repository no longer belongs to this project; refresh and try again".into()),
-            [] if skipped_pinned => return Err(format!("“{name}” is a different Git repository from the project's “{name}” source. Choose that repository's checkout, or use Locate folder beside the intended source.")),
-            [] => {
-                let source_id = registration_id(&sources, &pending, &root);
-                let source = json!({"id":source_id,"name":name});
-                additions.push(source.clone()); sources.push(source); sources.len()-1
-            },
-            _ => return Err("Several repositories have this name. Use Locate folder beside the intended repository".into()),
+        let index = if let Some(index) = existing {
+            index
+        } else {
+            let source_id = registration_id(&sources, &pending, &root);
+            let source = json!({"id":source_id,"name":name});
+            additions.push(source.clone());
+            sources.push(source);
+            sources.len() - 1
         };
-        if sources[index]["path"]
-            .as_str()
-            .is_some_and(|old| Path::new(old) != root)
-        {
-            return Err("Disconnect this repository before changing its folder".into());
+        if !selected.insert(index) {
+            return Err("Choose one checkout per source on this Mac".into());
         }
-        check_pin(&sources[index], &remote)?;
-
-        if sources[index]["path"].is_null() {
-            if let Some(source) = sources[index]["id"].as_str() {
-                newly_connected.push(source.to_owned());
+        let source = &mut sources[index];
+        let identity = indexer::folder_identity(&root)?;
+        let unchanged = source["path"]
+            .as_str()
+            .is_some_and(|path| Path::new(path) == root)
+            && source["folderIdentity"] == identity
+            && validate(&source_view(&project, source)).is_ok();
+        let moved = source["path"].as_str().is_some_and(|path| {
+            Path::new(path) != root
+                || source["folderIdentity"]
+                    .as_str()
+                    .is_some_and(|old| old != identity)
+        });
+        if !unchanged {
+            source["verifiedRepositoryRemoteKey"] = Value::Null;
+        }
+        let clone_remote = binding.and_then(|(_, _, key)| key).filter(|key| {
+            remote
+                .as_ref()
+                .is_ok_and(|keys| keys.iter().any(|remote| remote == *key))
+        });
+        if recovery && source["repository"]["id"].is_string() && !unchanged {
+            if let Some(key) = clone_remote {
+                source["verifiedRepositoryRemoteKey"] = json!(key);
+            } else {
+                let unavailable =
+                    "Couldn’t verify this checkout yet. Retry, or choose another folder.";
+                let (owner, origin) = pin_scope.as_ref().ok_or(unavailable)?;
+                let verified = recovery::verify((owner, origin), &id, source, &root, None).await?;
+                match verified["state"].as_str() {
+                    Some("verified") => {
+                        remote = remote_keys(&root);
+                        recovery::apply_verified(
+                            source,
+                            &verified,
+                            remote.as_ref().map_err(Clone::clone)?,
+                        )?;
+                        if indexer::folder_identity(&root)? != identity {
+                            return Err(SOURCE_UNAVAILABLE.into());
+                        }
+                    }
+                    Some("different") => return Err(PIN_MISMATCH.into()),
+                    _ => return Err(unavailable.into()),
+                }
             }
         }
-        sources[index]["path"] = json!(root);
-        sources[index]["folderIdentity"] = json!(indexer::folder_identity(&root)?);
+        let verified = verified_repository_remote(source, &remote);
+        if !verified && !unchanged {
+            check_pin(source, &remote)?;
+            if moved && !current_repository_remote(source, &remote) {
+                return Err("Disconnect this folder before moving an unverified source.".into());
+            }
+        }
+        if let Some(source_id) = source["id"].as_str() {
+            if source["path"].is_null() {
+                newly_connected.push(source_id.to_owned());
+            } else if moved {
+                relocated.push(source_id.to_owned());
+            }
+        }
+        source["path"] = json!(root);
+        source["folderIdentity"] = json!(identity);
     }
     for source in &sources {
         if source["path"]
@@ -833,6 +1012,7 @@ pub(crate) async fn connect_sources_locked(
             validate(&source_view(&project, source))?;
         }
     }
+    check_connection_scope(context)?;
     if !additions.is_empty() {
         db::set(
             &db,
@@ -844,12 +1024,13 @@ pub(crate) async fn connect_sources_locked(
                     .any(|addition| addition["id"] == source["id"]))
                 .collect::<Vec<_>>()),
         )?;
-        sync::api(
-            "POST",
-            "/v2/projects/sources",
-            Some(&json!({"projectId":id,"sources":additions})),
-        )
-        .await?;
+        let body = json!({"projectId":id,"sources":additions});
+        if let Some((user, service)) = context {
+            sync::api_at(user, service, "POST", "/v2/projects/sources", Some(&body)).await?;
+        } else {
+            sync::api("POST", "/v2/projects/sources", Some(&body)).await?;
+        }
+        check_connection_scope(context)?;
     }
     for source in &mut sources {
         if source["path"]
@@ -885,17 +1066,31 @@ pub(crate) async fn connect_sources_locked(
         (Some((owner, origin)), [source_id]) if used.len() == 1 => project["sources"]
             .as_array()
             .and_then(|sources| sources.iter().position(|source| source["id"] == *source_id))
-            .map(|index| (index, owner, origin)),
+            .map(|index| {
+                (
+                    index,
+                    owner,
+                    origin,
+                    remember_github
+                        && recovery
+                        && project["role"] == "owner"
+                        && additions.iter().any(|source| source["id"] == *source_id),
+                )
+            }),
         _ => None,
     };
-    if let Some((index, owner, origin)) = pin.filter(|_| first_sync == FirstSync::Now) {
+    if let Some((index, owner, origin, remember)) = pin.filter(|_| first_sync == FirstSync::Now) {
         // A linked-worktree poll can see the attachment as soon as it is saved.
-        verify_connection_pin(&mut project, index, owner, origin).await?;
+        verify_connection_pin(&mut project, index, owner, origin, remember).await?;
+        check_connection_scope(context)?;
     }
     {
         let tx = db.transaction().map_err(|error| error.to_string())?;
         db::upsert(&tx, "projects", &id, &id, &project)?;
         db::set(&tx, &pending_key, &Value::Null)?;
+        for source in &relocated {
+            forget_source_bindings(&tx, &id, source)?;
+        }
         if newly_connected.is_empty() {
             SyncQueue::request(&tx, &id, Priority::User, "project")?;
         } else if first_sync == FirstSync::Now {
@@ -923,7 +1118,9 @@ pub(crate) async fn connect_sources_locked(
         tx.commit().map_err(|error| error.to_string())?;
     }
 
-    if let Some((index, owner, origin)) = pin.filter(|_| first_sync == FirstSync::AfterDelay) {
+    if let Some((index, owner, origin, remember)) =
+        pin.filter(|_| first_sync == FirstSync::AfterDelay)
+    {
         finish_connection_pin(
             &mut db,
             &mut project,
@@ -931,6 +1128,7 @@ pub(crate) async fn connect_sources_locked(
             previous_sharing,
             owner,
             origin,
+            remember,
         )
         .await?;
     }
@@ -942,6 +1140,7 @@ async fn verify_connection_pin(
     index: usize,
     owner: &str,
     origin: &str,
+    remember: bool,
 ) -> Result<bool> {
     let Some((key, keys)) = pin_candidate(project, &project["sources"][index]) else {
         return Ok(false);
@@ -952,10 +1151,21 @@ async fn verify_connection_pin(
     let body = pin_request(&project["id"], source_id, &key);
     match pin_receipt(post_remote_pin(owner, origin, &body).await, source_id) {
         Ok(pin) => {
+            let project_id = project["id"].as_str().ok_or("Missing project")?.to_owned();
             let source = &mut project["sources"][index];
             let matches = matches_pin(&pin, &source["repository"], &keys);
             source["remoteKey"] = json!(pin);
             if matches {
+                if remember && source["repository"].is_null() {
+                    let registered = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        recovery::remember_new_source((owner, origin), &project_id, source),
+                    )
+                    .await;
+                    if !registered.is_ok_and(|result| result.is_ok()) {
+                        eprintln!("GitHub repository identity not yet recorded");
+                    }
+                }
                 refresh_pin_verification(source, &Value::Null);
                 Ok(true)
             } else {
@@ -977,8 +1187,9 @@ async fn finish_connection_pin(
     previous_sharing: Value,
     owner: &str,
     origin: &str,
+    remember: bool,
 ) -> Result<()> {
-    let result = verify_connection_pin(project, index, owner, origin).await;
+    let result = verify_connection_pin(project, index, owner, origin, remember).await;
     if matches!(result, Ok(false)) {
         return Ok(());
     }
@@ -1024,6 +1235,18 @@ pub(crate) fn queued_for_source(
     .map_err(|e| e.to_string())
 }
 
+fn forget_source_bindings(db: &rusqlite::Connection, project: &str, source: &str) -> Result<()> {
+    db.execute(
+        &format!(
+            "DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}",
+            crate::pi_sessions::KEEP_COPY_BINDINGS
+        ),
+        [project, source],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn disconnect_project_source(id: String, source_id: String) -> Result<()> {
     let _lock = projects::wait_for_lock_async(projects::FOREGROUND_LOCK_WAIT).await?;
@@ -1041,16 +1264,10 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
     source["path"] = Value::Null;
     source["folderIdentity"] = Value::Null;
     source["verifiedRemoteKey"] = Value::Null;
+    source["verifiedRepositoryRemoteKey"] = Value::Null;
     db::upsert(&db, "projects", &id, &id, &project)?;
     clear_sync_after(&db, &id, &source_id)?;
-    db.execute(
-        &format!(
-            "DELETE FROM bindings WHERE project=? AND json_extract(value,'$.base.sourceId')=?{}",
-            crate::pi_sessions::KEEP_COPY_BINDINGS
-        ),
-        [id, source_id],
-    )
-    .map_err(|e| e.to_string())?;
+    forget_source_bindings(&db, &id, &source_id)?;
     Ok(())
 }
 

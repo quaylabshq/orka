@@ -26,6 +26,7 @@ export function RepositoryPicker({
   onClose,
   onConnected,
   onLocalFolder,
+  onUseExistingFolder,
   onRequestAccess,
 }: {
   project: Project;
@@ -34,6 +35,7 @@ export function RepositoryPicker({
   onClose: () => void;
   onConnected: () => void;
   onLocalFolder?: () => Promise<unknown>;
+  onUseExistingFolder?: (source: RepositorySource) => void;
   onRequestAccess: (source: RepositorySource) => void;
 }) {
   const connectProject = useConnectProject();
@@ -105,7 +107,8 @@ export function RepositoryPicker({
   const connected = Boolean(
     existing?.path &&
     existing.repository?.id === selected?.id &&
-    existing.folderState !== "reconnect",
+    existing.folderState !== "reconnect" &&
+    existing.folderState !== "repository-conflict",
   );
   useEffect(() => {
     if (needsAuth) return;
@@ -305,8 +308,22 @@ export function RepositoryPicker({
       onClose={close}
       footer={
         ((onLocalFolder && !source && !authorization) ||
+          (onUseExistingFolder && existing && !connected && !authorization) ||
           (status && !needsAuth && !connected)) && (
           <>
+            {onUseExistingFolder &&
+              existing &&
+              !connected &&
+              !authorization && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => onUseExistingFolder(existing)}
+                >
+                  Use existing folder
+                </Button>
+              )}
             {onLocalFolder && !source && !authorization && (
               <Button
                 size="sm"

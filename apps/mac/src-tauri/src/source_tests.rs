@@ -36,6 +36,104 @@ fn folder_identity_preserves_directory_moves_and_rejects_replacements() {
 }
 
 #[test]
+fn moving_a_verified_source_preserves_its_queue_and_prefers_identity_over_folder_name() {
+    use crate::onboarding::discovery::key_for_remote;
+
+    let f = Fixture::new();
+    let origin = "https://github.com/example/repository.git";
+    let other = "https://github.com/example/other.git";
+    let renamed = f.root.parent().unwrap().join("other");
+    for root in [&f.root, &renamed] {
+        fs::create_dir_all(root).unwrap();
+        for args in [vec!["init", "-q"], vec!["remote", "add", "origin", origin]] {
+            assert!(std::process::Command::new("/usr/bin/git")
+                .current_dir(root)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        }
+    }
+    let mut project = f.project.clone();
+    project["path"] = Value::Null;
+    let source = Uuid::new_v4().to_string();
+    project["sources"] = json!([
+        {"id":source,"name":"repository","path":f.root,"remoteKey":key_for_remote(origin).unwrap(),
+         "folderIdentity":indexer::folder_identity(&f.root).unwrap()},
+        {"id":Uuid::new_v4().to_string(),"name":"other","remoteKey":key_for_remote(other).unwrap()}
+    ]);
+    let project_id = project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project_id, project_id, &project).unwrap();
+    let queued = json!({
+        "id":Uuid::new_v4().to_string(),"projectId":project_id,
+        "resource":{"resourceId":Uuid::new_v4().to_string(),"sourceId":source}
+    });
+    f.db.execute(
+        "INSERT INTO outbox VALUES(?,?,?,?,NULL)",
+        rusqlite::params![
+            queued["id"].as_str(),
+            project_id,
+            "/v2/sync/push",
+            queued.to_string()
+        ],
+    )
+    .unwrap();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(sources::connect_project_sources(
+            project_id.into(),
+            vec![renamed.to_string_lossy().into()],
+            None,
+        ))
+        .unwrap();
+    let repaired = crate::governance::project(&f.db, project_id).unwrap();
+    assert_eq!(
+        repaired["sources"][0]["path"],
+        fs::canonicalize(renamed).unwrap().to_str().unwrap()
+    );
+    assert_eq!(repaired["sources"][0]["id"], source);
+    assert!(repaired["sources"][1]["path"].is_null());
+    assert_eq!(f.outbox(), vec![queued]);
+}
+
+#[test]
+fn provider_verified_checkout_stops_sync_when_its_verified_remote_changes() {
+    use crate::onboarding::discovery::{key_for_remote, remote_keys};
+    use crate::repositories::recovery;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let config = root.join(".git/config");
+    fs::create_dir(root.join(".git")).unwrap();
+    fs::write(
+        &config,
+        "[remote \"origin\"]\n  url = https://github.com/example/old.git\n",
+    )
+    .unwrap();
+    let mut source = json!({
+        "path":root,"folderIdentity":indexer::folder_identity(root).unwrap(),
+        "remoteKey":key_for_remote("https://github.com/example/repo.git").unwrap(),
+        "repository":{"id":"42","cloneUrl":"https://github.com/example/repo.git","revision":1},
+        "repositoryRevision":1
+    });
+    let mut reply = json!({
+        "checkoutRemote":"example/old","bindingRevision":1,
+        "repository":{"id":"84","cloneUrl":"https://github.com/example/repo.git"}
+    });
+    let keys = remote_keys(root).unwrap();
+    assert!(recovery::apply_verified(&mut source, &reply, &keys).is_err());
+    reply["repository"]["id"] = json!("42");
+    recovery::apply_verified(&mut source, &reply, &keys).unwrap();
+    assert_eq!(sources::source_folder_state(&source), "connected");
+    fs::write(
+        &config,
+        "[remote \"origin\"]\n  url = https://github.com/example/unrelated.git\n",
+    )
+    .unwrap();
+    assert_eq!(sources::source_folder_state(&source), "repository-conflict");
+}
+
+#[test]
 fn catalog_upgrades_verified_legacy_identities_without_trusting_changed_devices() {
     use std::os::unix::fs::MetadataExt;
     let f = Fixture::new();

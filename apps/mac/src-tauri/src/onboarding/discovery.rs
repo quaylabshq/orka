@@ -1169,6 +1169,13 @@ pub(crate) fn remote_keys(path: &Path) -> Result<Vec<String>> {
 }
 
 fn source_remote_keys(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
+    Ok(source_remote_urls(path, home)?
+        .iter()
+        .filter_map(|url| key_for_remote(url))
+        .collect())
+}
+
+fn source_remote_urls(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
     let path = fs::canonicalize(path).map_err(|_| "Project folder is unavailable")?;
     let Some(root) = path
         .ancestors()
@@ -1178,11 +1185,39 @@ fn source_remote_keys(path: &Path, home: Option<&Path>) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     let (origin, other) = remote_urls(root, None)?;
-    Ok(origin
-        .into_iter()
-        .chain(other)
-        .filter_map(|url| key_for_remote(&url))
-        .collect())
+    Ok(origin.into_iter().chain(other).collect())
+}
+
+pub(crate) fn github_remote_name(url: &str) -> Option<String> {
+    let normalized = normalize_remote(url)?;
+    let name = normalized.strip_prefix("github.com/")?;
+    let (owner, repo) = name.split_once('/')?;
+    (!owner.is_empty()
+        && owner.len() <= 39
+        && owner
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        && !repo.is_empty()
+        && !matches!(repo, "." | "..")
+        && repo.len() <= 100
+        && repo
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
+    .then(|| name.to_owned())
+}
+
+pub(crate) fn github_source_remotes(path: &Path) -> Result<Vec<String>> {
+    let home = dirs::home_dir().map(|home| resolved(&home));
+    let mut names = Vec::new();
+    for name in source_remote_urls(path, home.as_deref())?
+        .iter()
+        .filter_map(|url| github_remote_name(url))
+    {
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 /// Source identity uses only literal URLs in this checkout's config. A display
