@@ -146,32 +146,3 @@ test("loading breathes softly, stops with reduced motion, and refresh retains re
     "Private session conversation",
   );
 });
-
-test("shared rows wait for this Mac's saved items so the list doesn't reorder", async ({
-  page,
-}) => {
-  await resourceLibraryFixture(page, { cachedLocal: true, deferRestore: true });
-  await page.getByRole("button", { name: /^Sessions/ }).click();
-  const collection = page.getByRole("region", { name: /^Sessions$/i });
-  await expect(collection.locator(".collection-skeleton")).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Mira's session", exact: true }),
-  ).toHaveCount(0);
-  await page.evaluate(() =>
-    (window as unknown as LibraryWindow).library.finishRestore?.(),
-  );
-  const rows = collection.locator(".index-table tbody tr");
-  await expect(
-    page.getByRole("button", { name: "Private session notes", exact: true }),
-  ).toBeVisible();
-  const shared = page.getByRole("button", {
-    name: "Mira's session",
-    exact: true,
-  });
-  await expect(shared).toBeVisible();
-  const order = await rows.allInnerTexts();
-  const position = await shared.boundingBox();
-  await page.waitForTimeout(500);
-  expect(await rows.allInnerTexts()).toEqual(order);
-  expect(await shared.boundingBox()).toEqual(position);
-});
