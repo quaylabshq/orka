@@ -117,7 +117,7 @@
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   overflow-x: hidden;
   overflow-y: auto;
   padding: 2px;
@@ -126,7 +126,7 @@
 
 .browser-handoff-attachments {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   align-items: start;
   gap: 16px;
 }
@@ -172,14 +172,6 @@
   gap: 4px;
 }
 
-.browser-handoff-memories-count {
-  margin-right: 4px;
-  color: var(--text-tertiary);
-  font-size: var(--body-xs-font-size);
-  line-height: var(--body-xs-line-height);
-  font-variant-numeric: tabular-nums;
-}
-
 .browser-handoff-bulk-action.ui-button--sm {
   --control-height: 24px;
   --control-padding-y: 2px;
@@ -196,11 +188,17 @@
 }
 
 :is(.browser-handoff-memory-list, .browser-handoff-skill-list) {
-  max-height: 136px;
+  max-height: 150px;
   overflow-y: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-secondary);
+}
+
+@media (max-height: 700px) {
+  :is(.browser-handoff-memory-list, .browser-handoff-skill-list) {
+    max-height: 112px;
+  }
 }
 
 :is(.browser-handoff-memory-row, .browser-handoff-skill-row) {

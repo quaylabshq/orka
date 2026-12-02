@@ -30,7 +30,7 @@ const SNAPSHOT_CHANGED =
 const SKILL_SNAPSHOT_CHANGED =
   "The session or a selected memory or skill changed. Reopen the handoff to review it again.";
 const PUBLIC_ACCESS =
-  "Anyone with the link can view and download this redacted copy without signing in.";
+  "Anyone with the link can view and download this redacted copy.";
 const SECRET_PREFIX = "HANDOFF_SECRET:";
 
 export interface HandoffCandidateMemory {
@@ -180,7 +180,7 @@ function HandoffSkillOptions({
           </div>
           <p id={hintId} className="browser-handoff-status">
             {enabled
-              ? `${selected.size} of ${skills.length} skills selected. The ZIP includes their redacted text files.`
+              ? `${selected.size} of ${skills.length} skills selected · Redacted text files in ZIP`
               : "No project skills will be shared."}
             {enabled &&
               skills.length > SKILL_LIMIT &&
@@ -859,9 +859,6 @@ export function BrowserHandoffDialog({
                   </span>
                   {memories.length > 0 && (
                     <div className="browser-handoff-memories-controls">
-                      <span className="browser-handoff-memories-count">
-                        {orderedMemoryIds.length} of {memories.length} selected
-                      </span>
                       <Button
                         size="sm"
                         variant="tertiary"
@@ -889,13 +886,6 @@ export function BrowserHandoffDialog({
                     </div>
                   )}
                 </div>
-                {memories.length > MEMORY_LIMIT && (
-                  <p className="browser-handoff-status browser-handoff-memory-limit">
-                    {selectionFull
-                      ? "50 memories selected. Uncheck one to choose another."
-                      : "Choose up to 50 memories per handoff."}
-                  </p>
-                )}
                 {memories.length === 0 ? (
                   <p className="browser-handoff-empty">
                     No project memories available to attach.
@@ -948,6 +938,18 @@ export function BrowserHandoffDialog({
                       );
                     })}
                   </div>
+                )}
+                {memories.length > 0 && (
+                  <p className="browser-handoff-status">
+                    {orderedMemoryIds.length} of {memories.length} selected
+                  </p>
+                )}
+                {memories.length > MEMORY_LIMIT && (
+                  <p className="browser-handoff-status">
+                    {selectionFull
+                      ? "50 memories selected. Uncheck one to choose another."
+                      : "Choose up to 50 memories per handoff."}
+                  </p>
                 )}
               </section>
               <HandoffSkillOptions

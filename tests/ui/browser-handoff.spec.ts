@@ -560,6 +560,7 @@ for (const viewport of [
       ["memory", "skill"].map((kind) =>
         dialog.locator(`.browser-handoff-${kind}-list`).evaluate((list) => ({
           left: list.getBoundingClientRect().left,
+          top: list.getBoundingClientRect().top,
           overflowsX: list.scrollWidth > list.clientWidth + 1,
           heights: Array.from(
             list.children,
@@ -569,12 +570,16 @@ for (const viewport of [
       ),
     );
     expect(memories.left).toBeLessThan(skills.left);
+    expect(Math.abs(memories.top - skills.top)).toBeLessThanOrEqual(1);
     expect(memories.heights).toHaveLength(10);
     expect(skills.heights).toHaveLength(8);
     expect(
       Math.max(...memories.heights, ...skills.heights),
     ).toBeLessThanOrEqual(40);
     expect(memories.overflowsX || skills.overflowsX).toBe(false);
+    await expect(
+      dialog.getByRole("switch", { name: "Include tool calls" }),
+    ).toBeInViewport({ ratio: 1 });
 
     const configureHeadingY = (await dialog
       .locator(".ui-modal-header h2")

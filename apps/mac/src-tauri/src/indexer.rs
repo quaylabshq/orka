@@ -2175,7 +2175,10 @@ fn scan_source(
         let mut skills: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         for folder in [".agents/skills", ".claude/skills"] {
             let directory = root.join(folder);
-            if !directory.exists() {
+            if !directory.exists()
+                || (project["catalogOnly"] == true
+                    && packages::check_existing_directory(&root, &directory).is_err())
+            {
                 continue;
             }
             for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {

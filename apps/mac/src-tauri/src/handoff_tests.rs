@@ -861,6 +861,20 @@ fn handoff_skill_selection_exports_redacted_project_text_and_rechecks_local_vers
     fs::write(unsafe_skill.join("SKILL.md"), "Private config guide.").unwrap();
     fs::write(unsafe_skill.join(".env.local"), "PRIVATE=1").unwrap();
 
+    let nonportable = f.root.join(".agents/skills/nonportable");
+    fs::create_dir_all(&nonportable).unwrap();
+    fs::write(nonportable.join("SKILL.md"), "Examples.").unwrap();
+    fs::write(nonportable.join("AUX.md"), "An incompatible archive path.").unwrap();
+
+    let external = f._home.path().join("outside-project/skills/private-copy");
+    fs::create_dir_all(&external).unwrap();
+    fs::write(external.join("SKILL.md"), "Personal instructions.").unwrap();
+    std::os::unix::fs::symlink(
+        f._home.path().join("outside-project"),
+        f.root.join(".claude"),
+    )
+    .unwrap();
+
     let candidates = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
     let skills = candidates["skills"].as_array().unwrap();
     assert_eq!(skills.len(), 2);
@@ -943,8 +957,13 @@ async fn handoff_skill_upload_checks_capability_and_reports_the_attachment_count
     let hidden = uuid::Uuid::new_v4().to_string();
     resource["resourceId"] = json!(hidden);
     db::upsert(&f.db, "resources", &hidden, project, &resource).unwrap();
+    let lock = crate::projects::lock().unwrap();
     let candidates = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    drop(lock);
     assert_eq!(candidates["skills"].as_array().unwrap().len(), 1);
+    fs::rename(&f.root, f.root.with_extension("disconnected")).unwrap();
+    let disconnected = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    assert_eq!(disconnected["skills"], candidates["skills"]);
     let selected = &candidates["skills"][0];
     assert_eq!(selected["id"], skill);
     assert_eq!(selected["scope"], "shared");

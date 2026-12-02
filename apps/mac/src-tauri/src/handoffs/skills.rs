@@ -3,10 +3,14 @@ use crate::{
     db::{self, Result},
     indexer, packages, projects,
     session_redaction::SessionRedactor,
+    sources,
 };
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::{Path, PathBuf},
+};
 
 const MAX_SKILLS: usize = 50;
 const MAX_FILES: usize = 200;
@@ -37,10 +41,11 @@ struct Skill {
     slug: String,
     scope: &'static str,
     files: Vec<Value>,
+    local_copies: Vec<PathBuf>,
 }
 
 impl Skill {
-    fn from_resource(resource: Value, scope: &'static str) -> Option<Self> {
+    fn from_resource(resource: &Value, local_copies: Vec<PathBuf>) -> Option<Self> {
         if resource["deleted"] == true || resource["access"]["mode"] == "hidden" {
             return None;
         }
@@ -57,7 +62,7 @@ impl Skill {
             slug = slugify(&scrubbed, "skill");
         }
         let files = resource["files"].as_array()?;
-        if files.len() > MAX_FILES || !files.iter().all(valid_file) {
+        if files.len() > MAX_FILES || !valid_files(files) {
             return None;
         }
         let guide = files.iter().find(|file| file["path"] == SKILL_GUIDE)?;
@@ -69,8 +74,13 @@ impl Skill {
             id,
             title,
             slug,
-            scope,
+            scope: if local_copies.is_empty() {
+                "shared"
+            } else {
+                "local"
+            },
             files: files.clone(),
+            local_copies,
         })
     }
 
@@ -84,17 +94,72 @@ impl Skill {
     }
 }
 
-fn valid_file(file: &Value) -> bool {
-    let Some(path) = file["path"].as_str() else {
+fn valid_files(files: &[Value]) -> bool {
+    let mut paths = HashSet::new();
+    for file in files {
+        let Some(path) = file["path"].as_str() else {
+            return false;
+        };
+        // Leave room for the generated skills/<slug>/ prefix and collision suffix.
+        if packages::safe_relative(path).is_err()
+            || packages::is_env_path(path)
+            || SessionRedactor::text(path) != path
+            || path.encode_utf16().count() > 1024 - "skills/".len() - 80 - "-50/".len()
+            || path.contains([':', '<', '>', '"', '|', '?', '*'])
+            || !path.split('/').all(portable_component)
+            || file["size"]
+                .as_u64()
+                .is_none_or(|size| size > MAX_FILE_BYTES as u64)
+            || !file["hash"].is_string()
+            || !paths.insert(path.to_lowercase())
+        {
+            return false;
+        }
+    }
+    paths.iter().all(|path| {
+        Path::new(path)
+            .ancestors()
+            .skip(1)
+            .all(|parent| !parent.to_str().is_some_and(|parent| paths.contains(parent)))
+    })
+}
+
+fn portable_component(part: &str) -> bool {
+    if part.is_empty() || matches!(part, "." | "..") || part.ends_with([' ', '.']) {
         return false;
-    };
-    packages::safe_relative(path).is_ok()
-        && !packages::is_env_path(path)
-        && SessionRedactor::text(path) == path
-        && file["size"]
-            .as_u64()
-            .is_some_and(|size| size <= MAX_FILE_BYTES as u64)
-        && file["hash"].is_string()
+    }
+    let stem = part
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return false;
+    }
+    !stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| suffix.chars().count() == 1 && "123456789¹²³".contains(suffix))
+}
+
+fn local_copies(views: &[Value], entry: &Value) -> Option<Vec<PathBuf>> {
+    let view = views
+        .iter()
+        .find(|view| sources::matches(view, &entry["resource"]) && view["path"] == entry["path"])?;
+    let root = Path::new(view["path"].as_str()?);
+    let copies: Vec<_> = entry["paths"]
+        .as_array()?
+        .iter()
+        .filter_map(|path| path.as_str().map(PathBuf::from))
+        .collect();
+    (!copies.is_empty()
+        && copies
+            .iter()
+            .all(|copy| packages::check_existing_directory(root, copy).is_ok()))
+    .then_some(copies)
 }
 
 fn text(bytes: &[u8]) -> Option<&str> {
@@ -106,12 +171,12 @@ fn text(bytes: &[u8]) -> Option<&str> {
 
 fn project_skills(db: &Connection, project: &Value) -> Result<Vec<Skill>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
-    let local = {
-        // Refresh local files for review and submission; the catalog scan does
-        // not queue publication or choose between conflicting local mirrors.
-        let _lock = projects::lock()?;
-        indexer::discover(db, project, "skill")?
-    };
+    let local = db::rows(
+        db,
+        "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')='skill' ORDER BY id",
+        &[&project_id],
+    )?;
+    let views = sources::views(project);
     let shared = db::rows(
         db,
         "SELECT value FROM resources WHERE project=? AND json_extract(value,'$.kind')='skill' ORDER BY id",
@@ -136,7 +201,10 @@ fn project_skills(db: &Connection, project: &Value) -> Result<Vec<Skill>> {
                 continue;
             }
         }
-        if let Some(skill) = Skill::from_resource(resource.clone(), "local") {
+        let Some(copies) = local_copies(&views, &entry) else {
+            continue;
+        };
+        if let Some(skill) = Skill::from_resource(resource, copies) {
             seen.insert(skill.id.clone());
             skills.push(skill);
         }
@@ -148,7 +216,7 @@ fn project_skills(db: &Connection, project: &Value) -> Result<Vec<Skill>> {
         {
             continue;
         }
-        if let Some(skill) = Skill::from_resource(resource, "shared") {
+        if let Some(skill) = Skill::from_resource(&resource, Vec::new()) {
             skills.push(skill);
         }
     }
@@ -157,6 +225,11 @@ fn project_skills(db: &Connection, project: &Value) -> Result<Vec<Skill>> {
 }
 
 pub(super) fn candidates(db: &Connection, project: &Value) -> Result<Vec<Value>> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    if let Some(_lock) = projects::try_lock_scope(Some(project_id))? {
+        // Use the readable catalog's existing fallback for unavailable folders.
+        indexer::discover_library(db, project, "skill")?;
+    }
     Ok(project_skills(db, project)?
         .into_iter()
         .map(|skill| {
@@ -185,7 +258,12 @@ pub(super) fn prepare(
         let Some(version) = selected.get(&skill.id) else {
             continue;
         };
-        if skill.version() != *version {
+        if skill.version() != *version
+            || skill
+                .local_copies
+                .iter()
+                .any(|copy| !packages::directory(copy).is_ok_and(|files| files == skill.files))
+        {
             return Err(REVIEW_CHANGED.into());
         }
         let mut files = Vec::new();
