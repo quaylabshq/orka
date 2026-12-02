@@ -1,10 +1,9 @@
 .modal.toast-host-modal.ui-modal.browser-handoff-dialog {
-  width: min(460px, calc(100vw - 48px));
-  height: min(560px, calc(100vh - 48px));
+  height: min(640px, calc(100vh - 48px));
 }
 
 .browser-handoff-dialog .ui-modal-body {
-  gap: 12px;
+  gap: 16px;
   overflow: hidden;
 }
 
@@ -109,7 +108,7 @@
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 .browser-handoff-form-scroll {
@@ -118,30 +117,50 @@
   min-width: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
   overflow-x: hidden;
   overflow-y: auto;
   padding: 2px;
   margin: -2px;
 }
 
-.browser-handoff-memories {
+.browser-handoff-attachments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+
+@media (max-width: 620px) {
+  .browser-handoff-attachments {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.browser-handoff-memories,
+.browser-handoff-skills {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 8px;
 }
 
-.browser-handoff-memories-header {
+.browser-handoff-memories-header,
+.browser-handoff-skills-header {
   display: flex;
-  flex-wrap: wrap;
+  min-height: 24px;
   align-items: center;
   justify-content: space-between;
   gap: 6px 10px;
 }
 
+.browser-handoff-memories-header {
+  flex-wrap: wrap;
+}
+
 .browser-handoff-section-label {
-  color: var(--text-secondary);
+  margin: 0;
+  color: var(--text-primary);
   font-size: var(--label-xs-font-size);
   font-weight: var(--label-xs-font-weight);
   line-height: var(--label-xs-line-height);
@@ -176,20 +195,15 @@
   color: var(--text-tertiary);
 }
 
-.browser-handoff-memory-list {
-  max-height: 112px;
+:is(.browser-handoff-memory-list, .browser-handoff-skill-list) {
+  max-height: 136px;
   overflow-y: auto;
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   background: var(--surface-secondary);
 }
 
-/* Make room for the limit hint while keeping the tool selection visible. */
-.browser-handoff-memory-limit + .browser-handoff-memory-list {
-  max-height: 76px;
-}
-
-.browser-handoff-memory-row {
+:is(.browser-handoff-memory-row, .browser-handoff-skill-row) {
   display: flex;
   flex-direction: row;
   min-width: 0;
@@ -200,20 +214,24 @@
   cursor: pointer;
 }
 
-.browser-handoff-memory-row + .browser-handoff-memory-row {
+:is(.browser-handoff-memory-row, .browser-handoff-skill-row)
+  + :is(.browser-handoff-memory-row, .browser-handoff-skill-row) {
   border-top: 1px solid var(--border-default);
 }
 
-.browser-handoff-memory-row:hover:not([data-disabled]) {
+:is(.browser-handoff-memory-row, .browser-handoff-skill-row):hover:not(
+    [data-disabled]
+  ) {
   background: var(--state-hover);
 }
 
-.browser-handoff-memory-row[data-disabled] {
+:is(.browser-handoff-memory-row, .browser-handoff-skill-row)[data-disabled] {
   cursor: not-allowed;
   opacity: 0.65;
 }
 
-.browser-handoff-memory-row > input[type="checkbox"] {
+:is(.browser-handoff-memory-row, .browser-handoff-skill-row)
+  > input[type="checkbox"] {
   flex: 0 0 auto;
   width: 15px;
   height: 15px;
@@ -222,12 +240,13 @@
   cursor: inherit;
 }
 
-.browser-handoff-memory-row > input[type="checkbox"]:focus-visible {
+:is(.browser-handoff-memory-row, .browser-handoff-skill-row)
+  > input[type="checkbox"]:focus-visible {
   outline: 1px solid var(--border-focus);
   outline-offset: 2px;
 }
 
-.browser-handoff-memory-title {
+:is(.browser-handoff-memory-title, .browser-handoff-skill-title) {
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -378,7 +397,7 @@
 
 .browser-handoff-summary {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
   gap: 10px 16px;
   margin: 0;
   padding: 12px;

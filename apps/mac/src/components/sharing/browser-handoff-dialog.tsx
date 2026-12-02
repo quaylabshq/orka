@@ -24,8 +24,11 @@ import "./browser-handoff-dialog.css";
 
 const NOTE_LIMIT = 500;
 const MEMORY_LIMIT = 50;
+const SKILL_LIMIT = 50;
 const SNAPSHOT_CHANGED =
   "The session or a selected memory changed. Reopen the handoff to review it again.";
+const SKILL_SNAPSHOT_CHANGED =
+  "The session or a selected memory or skill changed. Reopen the handoff to review it again.";
 const PUBLIC_ACCESS =
   "Anyone with the link can view and download this redacted copy without signing in.";
 const SECRET_PREFIX = "HANDOFF_SECRET:";
@@ -41,6 +44,13 @@ export interface HandoffCandidateMemory {
   redactionCount: number;
 }
 
+export interface HandoffCandidateSkill {
+  id: string;
+  version: string;
+  title: string;
+  scope: "local" | "shared";
+}
+
 export interface HandoffCandidates {
   sessionSnapshot: SessionSnapshotDownload & { title: string };
   session: {
@@ -51,6 +61,7 @@ export interface HandoffCandidates {
     toolCallCount: number;
   };
   memories: HandoffCandidateMemory[];
+  skills?: HandoffCandidateSkill[];
 }
 
 export interface CreateHandoffReceipt {
@@ -63,6 +74,7 @@ export interface CreateHandoffReceipt {
   messageCount: number;
   toolCallCount: number;
   memoryCount: number;
+  skillCount?: number;
 }
 
 export function handoffSourceLabel(source?: string | null) {
@@ -91,6 +103,99 @@ export function formatHandoffDate(iso?: string | null) {
 
 function countLabel(count: number, singular: string, plural: string) {
   return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function HandoffSkillOptions({
+  supported,
+  skills,
+  included,
+  selected,
+  disabled,
+  onToggleIncluded,
+  onToggleSkill,
+}: {
+  supported: boolean;
+  skills: HandoffCandidateSkill[];
+  included: boolean;
+  selected: ReadonlySet<string>;
+  disabled: boolean;
+  onToggleIncluded: (checked: boolean) => void;
+  onToggleSkill: (id: string) => void;
+}) {
+  const switchId = useId();
+  const hintId = useId();
+  const available = skills.length > 0;
+  const enabled = available && included;
+  return (
+    <section className="browser-handoff-skills" aria-label="Project skills">
+      <div className="browser-handoff-skills-header">
+        <label className="browser-handoff-section-label" htmlFor={switchId}>
+          Include project skills
+        </label>
+        <Switch
+          id={switchId}
+          checked={enabled}
+          disabled={disabled || !available}
+          aria-describedby={hintId}
+          onChange={(event) => onToggleIncluded(event.currentTarget.checked)}
+        />
+      </div>
+      {available ? (
+        <>
+          <div
+            className="browser-handoff-skill-list"
+            role="group"
+            aria-label="Project skills to attach"
+          >
+            {skills.map((skill) => {
+              const checked = enabled && selected.has(skill.id);
+              const rowDisabled =
+                disabled ||
+                !enabled ||
+                (!checked && selected.size >= SKILL_LIMIT);
+              return (
+                <label
+                  key={skill.id}
+                  className="browser-handoff-skill-row"
+                  data-disabled={rowDisabled || undefined}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={rowDisabled}
+                    onChange={() => onToggleSkill(skill.id)}
+                  />
+                  <span
+                    className="browser-handoff-skill-title"
+                    title={skill.title}
+                  >
+                    {skill.title}
+                  </span>
+                  <span className="browser-handoff-badge">
+                    {skill.scope === "shared" ? "Shared" : "Local"}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+          <p id={hintId} className="browser-handoff-status">
+            {enabled
+              ? `${selected.size} of ${skills.length} skills selected. The ZIP includes their redacted text files.`
+              : "No project skills will be shared."}
+            {enabled &&
+              skills.length > SKILL_LIMIT &&
+              " Choose up to 50 skills."}
+          </p>
+        </>
+      ) : (
+        <p id={hintId} className="browser-handoff-empty">
+          {supported
+            ? "No project skills available to attach."
+            : "Skill attachments are unavailable on this service."}
+        </p>
+      )}
+    </section>
+  );
 }
 
 function validateReceiptUrl(raw: unknown, linkOrigin: string | null): string {
@@ -193,6 +298,7 @@ export function BrowserHandoffDialog({
   accountId,
   serviceOrigin,
   linkOrigin,
+  supportsSkills = false,
   stale,
   onOpenHandoffs,
   onClose,
@@ -203,6 +309,7 @@ export function BrowserHandoffDialog({
   accountId: string | null;
   serviceOrigin?: string;
   linkOrigin: string | null;
+  supportsSkills?: boolean;
   stale: boolean;
   onOpenHandoffs?: () => void;
   onClose: () => void;
@@ -217,13 +324,15 @@ export function BrowserHandoffDialog({
 
   const [candidates, setCandidates] = useState<HandoffCandidates | null>(null);
   const [loading, setLoading] = useState(!(stale || scopeChanged));
-  const [snapshotChanged, setSnapshotChanged] = useState(false);
+  const [snapshotChanged, setSnapshotChanged] = useState("");
   const [loadError, setLoadError] = useState("");
   const [loadAttempt, setLoadAttempt] = useState(0);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
   const [handoffNote, setHandoffNote] = useState("");
   const [includeToolCalls, setIncludeToolCalls] = useState(false);
+  const [includeSkills, setIncludeSkills] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{
@@ -236,7 +345,8 @@ export function BrowserHandoffDialog({
 
   const showReceipt = Boolean(receipt && !scopeChanged);
   const showStale =
-    !showReceipt && (scopeChanged || snapshotChanged || (stale && !submitting));
+    !showReceipt &&
+    (scopeChanged || Boolean(snapshotChanged) || (stale && !submitting));
 
   const activeRef = useRef(true);
   const scopeRef = useRef({ accountId, serviceOrigin });
@@ -286,6 +396,7 @@ export function BrowserHandoffDialog({
       sessionSnapshot: sessionSelection,
       accountId,
       serviceOrigin,
+      ...(supportsSkills && { includeSkills: true }),
     })
       .then((result) => {
         if (canceled || !activeRef.current) return;
@@ -297,13 +408,18 @@ export function BrowserHandoffDialog({
             .map((memory) => memory.id),
         );
         setIncludeToolCalls(false);
+        setSelectedSkillIds(
+          result.skills?.slice(0, SKILL_LIMIT).map((skill) => skill.id) ?? [],
+        );
+        setIncludeSkills(true);
         pendingRequestRef.current = null;
       })
       .catch((failure: unknown) => {
         if (canceled || !activeRef.current) return;
         setCandidates(null);
         const { message } = parseHandoffFailure(failure);
-        if (message === SNAPSHOT_CHANGED) setSnapshotChanged(true);
+        if (message === SNAPSHOT_CHANGED || message === SKILL_SNAPSHOT_CHANGED)
+          setSnapshotChanged(message);
         else setLoadError(message);
       })
       .finally(() => {
@@ -319,6 +435,7 @@ export function BrowserHandoffDialog({
     accountId,
     serviceOrigin,
     showStale,
+    supportsSkills,
   ]);
 
   const memories = candidates?.memories ?? [];
@@ -327,6 +444,11 @@ export function BrowserHandoffDialog({
     selectedSet.has(memory.id),
   );
   const orderedMemoryIds = selectedMemories.map((memory) => memory.id);
+  const skills = supportsSkills ? (candidates?.skills ?? []) : [];
+  const selectedSkillSet = new Set(selectedSkillIds);
+  const selectedSkills = includeSkills
+    ? skills.filter((skill) => selectedSkillSet.has(skill.id))
+    : [];
   const selectionFull = selectedIds.length >= MEMORY_LIMIT;
   const trimmedNote = handoffNote.trim();
   const noteChars = Array.from(trimmedNote).length;
@@ -339,6 +461,7 @@ export function BrowserHandoffDialog({
     orderedMemoryIds,
     trimmedNote,
     effectiveIncludeTools,
+    selectedSkills.map(({ id, version }) => [id, version]),
   ]);
 
   const toggleMemory = (id: string) => {
@@ -367,6 +490,14 @@ export function BrowserHandoffDialog({
   const clearMemories = () => {
     setSubmitError(null);
     setSelectedIds([]);
+  };
+
+  const toggleSkill = (id: string) => {
+    setSubmitError(null);
+    setSelectedSkillIds((current) => {
+      if (current.includes(id)) return current.filter((item) => item !== id);
+      return current.length < SKILL_LIMIT ? [...current, id] : current;
+    });
   };
 
   const submit = async () => {
@@ -401,6 +532,11 @@ export function BrowserHandoffDialog({
           ),
           handoffNote: trimmedNote || null,
           includeToolCalls: effectiveIncludeTools,
+          ...(selectedSkills.length > 0 && {
+            skillVersions: Object.fromEntries(
+              selectedSkills.map((skill) => [skill.id, skill.version]),
+            ),
+          }),
           requestId,
           accountId: startedAccount,
           serviceOrigin: startedService,
@@ -437,9 +573,12 @@ export function BrowserHandoffDialog({
       )
         return;
       const parsed = parseHandoffFailure(failure);
-      if (parsed.message === SNAPSHOT_CHANGED) {
+      if (
+        parsed.message === SNAPSHOT_CHANGED ||
+        parsed.message === SKILL_SNAPSHOT_CHANGED
+      ) {
         pendingRequestRef.current = null;
-        setSnapshotChanged(true);
+        setSnapshotChanged(parsed.message);
         return;
       }
       if (!parsed.preserveRequestId) {
@@ -543,6 +682,7 @@ export function BrowserHandoffDialog({
   return (
     <Modal
       title={showReceipt ? "Handoff link ready" : "Share handoff link"}
+      size="wide"
       className="browser-handoff-dialog"
       closeDisabled={submitting}
       error={
@@ -648,6 +788,12 @@ export function BrowserHandoffDialog({
               <dt>Memories</dt>
               <dd>{countLabel(receipt.memoryCount, "memory", "memories")}</dd>
             </div>
+            {supportsSkills && receipt.skillCount !== undefined && (
+              <div>
+                <dt>Skills</dt>
+                <dd>{countLabel(receipt.skillCount, "skill", "skills")}</dd>
+              </div>
+            )}
             <div>
               <dt>Redactions</dt>
               <dd>
@@ -674,9 +820,9 @@ export function BrowserHandoffDialog({
           {scopeChanged
             ? "Account or service changed. Open the handoff again."
             : snapshotChanged
-              ? sessionSelection
+              ? sessionSelection && snapshotChanged === SNAPSHOT_CHANGED
                 ? "The content changed. Reopen the session to review it before sharing."
-                : SNAPSHOT_CHANGED
+                : snapshotChanged
               : "This session is no longer available. Close this dialog to continue."}
         </p>
       ) : loading ? (
@@ -702,106 +848,121 @@ export function BrowserHandoffDialog({
                 This session has no readable conversation to hand off.
               </p>
             )}
-            <section
-              className="browser-handoff-memories"
-              aria-label="Project memories"
-            >
-              <div className="browser-handoff-memories-header">
-                <span className="browser-handoff-section-label">
-                  Project memories
-                </span>
-                {memories.length > 0 && (
-                  <div className="browser-handoff-memories-controls">
-                    <span className="browser-handoff-memories-count">
-                      {orderedMemoryIds.length} of {memories.length} selected
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="tertiary"
-                      className="browser-handoff-bulk-action"
-                      disabled={
-                        submitting ||
-                        selectionFull ||
-                        orderedMemoryIds.length === memories.length
-                      }
-                      onClick={selectAllMemories}
-                    >
-                      {memories.length > MEMORY_LIMIT
-                        ? "Select up to 50"
-                        : "Select all"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="tertiary"
-                      className="browser-handoff-bulk-action"
-                      disabled={submitting || orderedMemoryIds.length === 0}
-                      onClick={clearMemories}
-                    >
-                      Clear
-                    </Button>
+            <div className="browser-handoff-attachments">
+              <section
+                className="browser-handoff-memories"
+                aria-label="Project memories"
+              >
+                <div className="browser-handoff-memories-header">
+                  <span className="browser-handoff-section-label">
+                    Project memories
+                  </span>
+                  {memories.length > 0 && (
+                    <div className="browser-handoff-memories-controls">
+                      <span className="browser-handoff-memories-count">
+                        {orderedMemoryIds.length} of {memories.length} selected
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="browser-handoff-bulk-action"
+                        disabled={
+                          submitting ||
+                          selectionFull ||
+                          orderedMemoryIds.length === memories.length
+                        }
+                        onClick={selectAllMemories}
+                      >
+                        {memories.length > MEMORY_LIMIT
+                          ? "Select up to 50"
+                          : "Select all"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="tertiary"
+                        className="browser-handoff-bulk-action"
+                        disabled={submitting || orderedMemoryIds.length === 0}
+                        onClick={clearMemories}
+                      >
+                        Clear
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {memories.length > MEMORY_LIMIT && (
+                  <p className="browser-handoff-status browser-handoff-memory-limit">
+                    {selectionFull
+                      ? "50 memories selected. Uncheck one to choose another."
+                      : "Choose up to 50 memories per handoff."}
+                  </p>
+                )}
+                {memories.length === 0 ? (
+                  <p className="browser-handoff-empty">
+                    No project memories available to attach.
+                  </p>
+                ) : (
+                  <div
+                    className="browser-handoff-memory-list"
+                    role="group"
+                    aria-label="Project memories to attach"
+                  >
+                    {memories.map((memory) => {
+                      const checked = selectedSet.has(memory.id);
+                      const disabled =
+                        submitting || (!checked && selectionFull);
+                      return (
+                        <label
+                          key={memory.id}
+                          className="browser-handoff-memory-row"
+                          data-disabled={disabled || undefined}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={disabled}
+                            onChange={() => toggleMemory(memory.id)}
+                          />
+                          <span
+                            className="browser-handoff-memory-title"
+                            title={memory.title}
+                          >
+                            {memory.title}
+                          </span>
+                          <span className="browser-handoff-memory-meta">
+                            <span className="browser-handoff-badge">
+                              {memory.scope === "shared" ? "Shared" : "Local"}
+                            </span>
+                            <span className="browser-handoff-size">
+                              {fileSize(memory.byteSize)}
+                            </span>
+                            {memory.redactionCount > 0 && (
+                              <span
+                                className="browser-handoff-redactions"
+                                title={`${countLabel(memory.redactionCount, "secret", "secrets")} will be redacted`}
+                              >
+                                {memory.redactionCount} redacted
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    })}
                   </div>
                 )}
-              </div>
-              {memories.length > MEMORY_LIMIT && (
-                <p className="browser-handoff-status browser-handoff-memory-limit">
-                  {selectionFull
-                    ? "50 memories selected. Uncheck one to choose another."
-                    : "Choose up to 50 memories per handoff."}
-                </p>
-              )}
-              {memories.length === 0 ? (
-                <p className="browser-handoff-empty">
-                  No project memories available to attach.
-                </p>
-              ) : (
-                <div
-                  className="browser-handoff-memory-list"
-                  role="group"
-                  aria-label="Project memories to attach"
-                >
-                  {memories.map((memory) => {
-                    const checked = selectedSet.has(memory.id);
-                    const disabled = submitting || (!checked && selectionFull);
-                    return (
-                      <label
-                        key={memory.id}
-                        className="browser-handoff-memory-row"
-                        data-disabled={disabled || undefined}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={disabled}
-                          onChange={() => toggleMemory(memory.id)}
-                        />
-                        <span
-                          className="browser-handoff-memory-title"
-                          title={memory.title}
-                        >
-                          {memory.title}
-                        </span>
-                        <span className="browser-handoff-memory-meta">
-                          <span className="browser-handoff-badge">
-                            {memory.scope === "shared" ? "Shared" : "Local"}
-                          </span>
-                          <span className="browser-handoff-size">
-                            {fileSize(memory.byteSize)}
-                          </span>
-                          {memory.redactionCount > 0 && (
-                            <span
-                              className="browser-handoff-redactions"
-                              title={`${countLabel(memory.redactionCount, "secret", "secrets")} will be redacted`}
-                            >
-                              {memory.redactionCount} redacted
-                            </span>
-                          )}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+              </section>
+              <HandoffSkillOptions
+                supported={supportsSkills}
+                skills={skills}
+                included={includeSkills}
+                selected={selectedSkillSet}
+                disabled={submitting}
+                onToggleIncluded={(checked) => {
+                  setSubmitError(null);
+                  setIncludeSkills(checked);
+                }}
+                onToggleSkill={toggleSkill}
+              />
+            </div>
 
             <TextField
               label="Handoff note (optional)"
@@ -856,7 +1017,9 @@ export function BrowserHandoffDialog({
                   <strong>Secret blocked this handoff</strong>
                   <p>{submitError.message}</p>
                   <p>
-                    Uncheck a memory or turn off tool calls, then try again.
+                    {selectedSkills.length > 0
+                      ? "Uncheck a memory or skill, or turn off tool calls, then try again."
+                      : "Uncheck a memory or turn off tool calls, then try again."}
                   </p>
                 </div>
               </div>

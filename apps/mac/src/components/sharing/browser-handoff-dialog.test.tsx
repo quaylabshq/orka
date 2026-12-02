@@ -100,6 +100,21 @@ const defaultReceipt = (
   ...overrides,
 });
 
+const projectSkills = [
+  {
+    id: "skill-a",
+    version: "webhooks-version",
+    title: "Webhook debugging",
+    scope: "local",
+  },
+  {
+    id: "skill-b",
+    version: "delivery-version",
+    title: "Delivery checks",
+    scope: "shared",
+  },
+] satisfies NonNullable<HandoffCandidates["skills"]>;
+
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   vi.stubGlobal(
@@ -279,6 +294,87 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[0]);
 });
 
+test("shares current skill versions by default and creates a new request after opting out", async () => {
+  const createInputs: Record<string, unknown>[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "handoff_candidates")
+      return { ...defaultCandidates, skills: projectSkills };
+    if (command === "create_handoff") {
+      const input = (args as { input: Record<string, unknown> }).input;
+      createInputs.push(input);
+      if (createInputs.length === 1)
+        throw {
+          message: "Your Orka service didn’t confirm this handoff.",
+          preserveRequestId: true,
+        };
+      return defaultReceipt(String(input.requestId), { skillCount: 0 });
+    }
+    return {};
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      supportsSkills
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const skillSwitch = (await screen.findByRole("switch", {
+    name: "Include project skills",
+  })) as HTMLInputElement;
+  expect(skillSwitch.checked).toBe(true);
+  expect(invoke).toHaveBeenCalledWith(
+    "handoff_candidates",
+    expect.objectContaining({ includeSkills: true }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByText("Your Orka service didn’t confirm this handoff.");
+  expect(createInputs[0].skillVersions).toEqual({
+    "skill-a": "webhooks-version",
+    "skill-b": "delivery-version",
+  });
+
+  fireEvent.click(skillSwitch);
+  expect(skillSwitch.checked).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByRole("dialog", { name: "Handoff link ready" });
+  expect(screen.getByText("0 skills")).toBeTruthy();
+  expect(createInputs[1]).not.toHaveProperty("skillVersions");
+  expect(createInputs[1].requestId).not.toBe(createInputs[0].requestId);
+});
+
+test("asks for a new review when a selected skill changes", async () => {
+  const changed =
+    "The session or a selected memory or skill changed. Reopen the handoff to review it again.";
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === "handoff_candidates")
+      return { ...defaultCandidates, skills: projectSkills };
+    if (command === "create_handoff") throw new Error(changed);
+    return {};
+  });
+  render(
+    <BrowserHandoffDialog
+      resource={sessionResource}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      supportsSkills
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+  await screen.findByRole("switch", { name: "Include project skills" });
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  await screen.findByText(changed);
+  expect(
+    screen.queryByRole("button", { name: /Try again|Create handoff link/ }),
+  ).toBeNull();
+});
+
 test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async () => {
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "handoff_candidates") return defaultCandidates;
@@ -311,7 +407,7 @@ test("renders distinct secret-blocked alert for HANDOFF_SECRET errors", async ()
   expect(alert.textContent).not.toContain("HANDOFF_SECRET:");
 });
 
-test("handles zero messages, zero tool calls, empty memories, and load retry", async () => {
+test("handles an empty handoff after retrying the load", async () => {
   let loadAttempts = 0;
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "handoff_candidates") {
@@ -327,6 +423,7 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
         },
         sessionSnapshot: defaultCandidates.sessionSnapshot,
         memories: [],
+        skills: [],
       } satisfies HandoffCandidates;
     }
     return {};
@@ -338,6 +435,7 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
       accountId="alice"
       serviceOrigin="https://api.example"
       linkOrigin="https://dashboard.example"
+      supportsSkills
       stale={false}
       onClose={vi.fn()}
     />,
@@ -351,6 +449,16 @@ test("handles zero messages, zero tool calls, empty memories, and load retry", a
   expect(
     await screen.findByText("No project memories available to attach."),
   ).toBeTruthy();
+  expect(
+    screen.getByText("No project skills available to attach."),
+  ).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("switch", {
+        name: "Include project skills",
+      }) as HTMLInputElement
+    ).disabled,
+  ).toBe(true);
   expect(screen.getByText("This session has no tool calls.")).toBeTruthy();
   expect(
     (

@@ -191,6 +191,7 @@ export function ResourceMenuProvider({
     service: string;
     publicLinkOrigin: string | null;
     browserHandoffOrigin: string | null;
+    browserHandoffSkills: boolean;
   } | null>(null);
   useEffect(() => {
     if (!account || !service) {
@@ -201,6 +202,7 @@ export function ResourceMenuProvider({
     void invoke<{
       artifactLibrary?: number;
       browserHandoffs?: number;
+      browserHandoffSkills?: number;
       auth?: { browserOrigin?: string };
     }>("auth_capabilities", { apiUrl: service })
       .then((instance) => {
@@ -215,6 +217,7 @@ export function ResourceMenuProvider({
           publicLinkOrigin:
             cloud && instance?.artifactLibrary === 1 ? origin : null,
           browserHandoffOrigin: instance?.browserHandoffs === 1 ? origin : null,
+          browserHandoffSkills: instance?.browserHandoffSkills === 1,
         });
       })
       .catch(() => {});
@@ -393,6 +396,7 @@ export function ResourceMenuProvider({
             serviceOrigin={service}
             sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
+            supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
             stale={!hasHandoffSession(request.resource)}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
