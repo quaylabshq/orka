@@ -41,6 +41,9 @@ export async function settingsFixture(
       results?: PluginUpdateStatus[];
       updateDelay?: number;
       checkError?: boolean;
+      installDelay?: number;
+      installError?: boolean | "unavailable";
+      deferInstall?: boolean;
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -334,6 +337,12 @@ export async function settingsFixture(
       failedSnapshot = false,
       failedRename = false,
       policyFailed = false;
+    let finishPluginInstall = () => {};
+    const pendingPluginInstall = options.pluginUpdates?.deferInstall
+      ? new Promise<void>((resolve) => {
+          finishPluginInstall = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -364,6 +373,8 @@ export async function settingsFixture(
       },
       pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
+      pluginInstallError: options.pluginUpdates?.installError ?? false,
+      finishPluginInstall,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -604,6 +615,34 @@ export async function settingsFixture(
               controls.pluginUpdateResults.shift() ??
               controls.pluginUpdateStatus;
             return clone(controls.pluginUpdateStatus);
+          }
+          if (command === "install_orka_plugin") {
+            await wait(options.pluginUpdates?.installDelay ?? 0);
+            await pendingPluginInstall;
+            if (controls.pluginInstallError) {
+              const failure = controls.pluginInstallError;
+              controls.pluginInstallError = false;
+              if (failure === "unavailable") {
+                return {
+                  host: args.host,
+                  status: "unavailable",
+                  installedVersion: null,
+                };
+              }
+              throw "Plugin installation failed";
+            }
+            const report = controls.pluginUpdateStatus;
+            const installed = {
+              host: args.host,
+              status: "installed" as const,
+              installedVersion: report.bundledVersion,
+            };
+            report.hosts = report.hosts.map((entry) =>
+              entry.host === args.host
+                ? { ...installed, status: "up_to_date" }
+                : entry,
+            );
+            return clone(installed);
           }
           if (command === "update_status") {
             const update = clone(controls.update);
