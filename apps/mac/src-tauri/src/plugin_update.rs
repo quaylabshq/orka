@@ -10,8 +10,11 @@ use serde_json::Value;
 use std::{
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::Cursor,
-    os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+    io::{Cursor, Read},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -44,6 +47,11 @@ enum Status {
     Installed,
     InstallError,
     MarketplaceConflict,
+    AppLocationRequired,
+    DefaultProfileRequired,
+    HostUpdateRequired,
+    PackageUpdateRequired,
+    NewerPackage,
 }
 
 #[derive(Serialize)]
@@ -79,15 +87,19 @@ enum PluginAction {
 }
 
 impl Assistant {
-    fn command(&self, args: &[&str]) -> Result<Value> {
+    fn cli(&self) -> Result<Command> {
         let binary = self.binary.as_ref().ok_or("Assistant CLI unavailable")?;
         let mut command = Command::new(binary);
         session_launcher::native_home(&mut command, self.tool)?;
         command
             .current_dir("/")
-            .env("PATH", native::cli_path(binary))
-            .arg("plugin")
-            .args(args);
+            .env("PATH", native::cli_path(binary));
+        Ok(command)
+    }
+
+    fn command(&self, args: &[&str]) -> Result<Value> {
+        let mut command = self.cli()?;
+        command.arg("plugin").args(args);
         let output = session_launcher::output(&mut command, Duration::from_secs(12))?;
         if !output.status.success() {
             return Err("Assistant could not manage the plugin".into());
@@ -101,12 +113,15 @@ impl Assistant {
             status: Status::Unavailable,
             installed_version: None,
         };
-        let id_key = match self.tool {
-            Tool::Codex => "pluginId",
-            Tool::Claude => "id",
+        let (args, id_key): (&[&str], _) = match self.tool {
+            Tool::Codex => (
+                &["list", "--marketplace", MARKETPLACE, "--json"],
+                "pluginId",
+            ),
+            Tool::Claude => (&["list", "--json"], "id"),
             Tool::Pi => unreachable!(),
         };
-        let Ok(list) = self.command(&["list", "--json"]) else {
+        let Ok(list) = self.command(args) else {
             return result;
         };
         let entries = match self.tool {
@@ -124,18 +139,10 @@ impl Assistant {
             Tool::Pi => unreachable!(),
         };
         let Some(entry) = entry else {
-            result.status = if entries.iter().any(|entry| {
-                entry[id_key]
-                    .as_str()
-                    .is_some_and(|id| id.starts_with("orka@"))
-            }) {
+            result.status = if lists_orka(entries, id_key) {
                 Status::ManagedElsewhere
             } else {
-                match self.marketplace(root) {
-                    Ok(Marketplace::Other) => Status::MarketplaceConflict,
-                    Ok(_) if source.is_some() || path_missing(root) => Status::NotInstalled,
-                    _ => Status::Unavailable,
-                }
+                Status::NotInstalled
             };
             return result;
         };
@@ -163,6 +170,66 @@ impl Assistant {
             result.status = Status::UpdateAvailable;
         }
         result
+    }
+
+    fn inspect_installation(
+        &self,
+        root: &Path,
+        version: &Version,
+        source: Option<&Version>,
+        blocked: Option<Status>,
+    ) -> HostStatus {
+        let mut host = self.inspect(root, version, source);
+        if host.status == Status::NotInstalled {
+            host.status = self
+                .install_status(root, blocked)
+                .unwrap_or(Status::Unavailable);
+        }
+        host
+    }
+
+    fn install_status(&self, root: &Path, blocked: Option<Status>) -> Result<Status> {
+        if matches!(
+            blocked,
+            Some(Status::AppLocationRequired | Status::DefaultProfileRequired)
+        ) {
+            return Ok(blocked.unwrap_or(Status::Unavailable));
+        }
+        if self.marketplace(root)? == Marketplace::Other {
+            return Ok(Status::MarketplaceConflict);
+        }
+        match self.tool {
+            Tool::Codex => {
+                // The unfiltered list can query the remote catalog. Use it only
+                // when checking a possible first install for duplicate plugins.
+                let list = self.command(&["list", "--json"])?;
+                let entries = list["installed"]
+                    .as_array()
+                    .ok_or("Couldn’t read installed plugins.")?;
+                if lists_orka(entries, "pluginId") {
+                    return Ok(Status::ManagedElsewhere);
+                }
+            }
+            Tool::Claude => {
+                let output = session_launcher::output(
+                    self.cli()?.arg("--version"),
+                    Duration::from_secs(12),
+                )?;
+                let version = String::from_utf8_lossy(&output.stdout);
+                let version = version
+                    .split_whitespace()
+                    .next()
+                    .filter(|_| output.status.success())
+                    .and_then(parse_version)
+                    .ok_or("Couldn’t check the plugin CLI version.")?;
+                // Earlier versions cannot report the directory a plugin is loaded from.
+                if version.cmp_precedence(&Version::new(2, 1, 289)).is_lt() {
+                    return Ok(Status::HostUpdateRequired);
+                }
+            }
+            Tool::Pi => unreachable!(),
+        }
+        Ok(blocked.unwrap_or(Status::NotInstalled))
     }
 
     fn marketplace(&self, root: &Path) -> Result<Marketplace> {
@@ -235,6 +302,14 @@ impl Assistant {
         };
         status
     }
+}
+
+fn lists_orka(entries: &[Value], id_key: &str) -> bool {
+    entries.iter().any(|entry| {
+        entry[id_key]
+            .as_str()
+            .is_some_and(|id| id.starts_with("orka@"))
+    })
 }
 
 fn same_path(value: &Value, expected: &Path) -> bool {
@@ -329,6 +404,92 @@ fn local_source_version(root: &Path) -> Option<Version> {
             })
     });
     (standard_bridge && codex == claude).then_some(codex)
+}
+
+fn packaged_install_blocked() -> Option<Status> {
+    if crate::profiles::current() != "default" {
+        return Some(Status::DefaultProfileRequired);
+    }
+    let Ok((mut archive, _)) = bundle() else {
+        return Some(Status::Unavailable);
+    };
+    let Some(manifest) = archive
+        .by_name("orka/.mcp.json")
+        .ok()
+        .and_then(|file| serde_json::from_reader::<_, Value>(file).ok())
+    else {
+        return Some(Status::Unavailable);
+    };
+    let command = &manifest["mcpServers"]["orka"]["command"];
+    let Some(path) = command.as_str().map(Path::new) else {
+        return Some(Status::Unavailable);
+    };
+    // A relative command resolves the bridge from inside the installed package.
+    if path.is_absolute()
+        && !crate::updates::executable().is_ok_and(|running| same_path(command, &running))
+    {
+        return Some(Status::AppLocationRequired);
+    }
+    None
+}
+
+fn package_matches_bundle(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) -> bool {
+    let mut files = 0;
+    for entry in walkdir::WalkDir::new(root.join(PLUGIN_PATH)).follow_root_links(false) {
+        let Ok(entry) = entry else { return false };
+        if entry.file_type().is_file() {
+            files += 1;
+            if files > archive.len() {
+                return false;
+            }
+        } else if !entry.file_type().is_dir() {
+            return false;
+        }
+    }
+    let mut bundled_files = 0;
+    for index in 0..archive.len() {
+        let Ok(mut entry) = archive.by_index(index) else {
+            return false;
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(name) = entry.enclosed_name() else {
+            return false;
+        };
+        let path = root.join("plugins").join(name);
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            return false;
+        };
+        let mut bundled = Vec::new();
+        if !metadata.is_file()
+            || metadata.len() != entry.size()
+            || entry
+                .unix_mode()
+                .is_some_and(|mode| metadata.permissions().mode() & 0o111 != mode & 0o111)
+            || entry.read_to_end(&mut bundled).is_err()
+            || !fs::read(path).is_ok_and(|installed| installed == bundled)
+        {
+            return false;
+        }
+        bundled_files += 1;
+    }
+    files == bundled_files
+}
+
+fn package_install_blocked(
+    root: &Path,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    version: &Version,
+    source: Option<&Version>,
+) -> Option<Status> {
+    match source {
+        None if path_missing(root) => None,
+        None => Some(Status::Unavailable),
+        Some(source) if source.cmp_precedence(version).is_gt() => Some(Status::NewerPackage),
+        Some(_) if package_matches_bundle(root, archive) => None,
+        Some(_) => Some(Status::PackageUpdateRequired),
+    }
 }
 
 fn path_missing(path: &Path) -> bool {
@@ -431,10 +592,16 @@ fn create_marketplace(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) -> R
     }
 }
 
-fn install_plugin(root: &Path, assistant: &Assistant) -> Result<HostStatus> {
+fn install_plugin(
+    root: &Path,
+    assistant: &Assistant,
+    blocked: Option<Status>,
+) -> Result<HostStatus> {
     let (mut archive, version) = bundle()?;
     let source = local_source_version(root);
-    let status = assistant.inspect(root, &version, source.as_ref());
+    let reason =
+        blocked.or_else(|| package_install_blocked(root, &mut archive, &version, source.as_ref()));
+    let status = assistant.inspect_installation(root, &version, source.as_ref(), reason);
     if status.status != Status::NotInstalled {
         return Ok(status);
     }
@@ -443,7 +610,8 @@ fn install_plugin(root: &Path, assistant: &Assistant) -> Result<HostStatus> {
     }
     let _lock = lock_marketplace(root)?;
     let source = local_source_version(root).ok_or("The local Orka marketplace changed.")?;
-    let current = assistant.inspect(root, &version, Some(&source));
+    let reason = package_install_blocked(root, &mut archive, &version, Some(&source));
+    let current = assistant.inspect_installation(root, &version, Some(&source), reason);
     if current.status != Status::NotInstalled {
         return Ok(current);
     }
@@ -470,9 +638,6 @@ fn install_plugin(root: &Path, assistant: &Assistant) -> Result<HostStatus> {
             ..current
         });
     }
-    if source.cmp_precedence(&version).is_lt() {
-        stage_package(root, &mut archive, &version)?;
-    }
     Ok(assistant.apply(root, &version, PluginAction::Install))
 }
 
@@ -480,6 +645,7 @@ fn check_or_update(
     root: &Path,
     assistants: &[Assistant; 2],
     update: bool,
+    blocked: Option<Status>,
 ) -> Result<PluginUpdates> {
     let (mut archive, version) = bundle()?;
     let mut source = local_source_version(root);
@@ -494,16 +660,24 @@ fn check_or_update(
     } else {
         None
     };
+    let reason =
+        blocked.or_else(|| package_install_blocked(root, &mut archive, &version, source.as_ref()));
     let mut hosts = assistants
         .each_ref()
-        .map(|assistant| assistant.inspect(root, &version, source.as_ref()));
+        .map(|assistant| assistant.inspect_installation(root, &version, source.as_ref(), reason));
     if update
-        && hosts
-            .iter()
-            .any(|host| host.status == Status::UpdateAvailable)
+        && hosts.iter().any(|host| {
+            matches!(
+                host.status,
+                Status::UpdateAvailable | Status::PackageUpdateRequired
+            )
+        })
     {
         stage_package(root, &mut archive, &version)?;
         for (assistant, host) in assistants.iter().zip(&mut hosts) {
+            if host.status == Status::PackageUpdateRequired {
+                *host = assistant.inspect_installation(root, &version, Some(&version), blocked);
+            }
             if host.status == Status::UpdateAvailable {
                 let current =
                     assistant.inspect(root, &version, local_source_version(root).as_ref());
@@ -541,7 +715,7 @@ fn plugin_updates(update: bool) -> Result<PluginUpdates> {
             tool,
             binary: native::binary(binary).ok(),
         });
-    check_or_update(&root, &assistants, update)
+    check_or_update(&root, &assistants, update, packaged_install_blocked())
 }
 
 #[tauri::command]
@@ -570,7 +744,7 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
             tool: host,
             binary: native::binary(binary).ok(),
         };
-        install_plugin(&marketplace_root()?, &assistant)
+        install_plugin(&marketplace_root()?, &assistant, packaged_install_blocked())
     })
     .await
     .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?

@@ -14,7 +14,7 @@ The bridge forwards requests over a private, profile-local Unix socket. It does 
 ## Connect
 
 1. Install an updated Orka desktop and sign in normally. The service must advertise `desktopConnector: 1` at `/v2/instance` for shared tools.
-2. In **Settings → Connectors**, select **Install** next to the assistant you want to set up, then reopen it. For Pi, follow the [connection steps](#connect-pi).
+2. In the default Orka profile, open **Settings → Connectors** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. For Pi, follow the [connection steps](#connect-pi).
 3. When a verified assistant connects for the first time, Orka opens the approval dialog. Review the account and service, then approve the access you want to grant. Other setups can open **Settings → Connectors → Review request**.
 
 Orka remembers the selected access for Codex, Claude Code, and Claude when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connectors**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
@@ -25,7 +25,7 @@ Orka remembers the selected access for Codex, Claude Code, and Claude when macOS
 
 ### Update from Orka desktop
 
-Select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. Installing and updating from this screen require the default macOS app location and the assistant’s plugin-management CLI.
+Open **Settings → Connectors** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. This works with the default macOS app location and requires the assistant’s plugin-management CLI to be available.
 
 After the update, reopen the assistants shown as updated to load the new skills. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 

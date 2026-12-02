@@ -43,6 +43,7 @@ export async function settingsFixture(
       checkError?: boolean;
       installDelay?: number;
       installError?: boolean;
+      deferInstall?: boolean;
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -333,6 +334,12 @@ export async function settingsFixture(
       failedSnapshot = false,
       failedRename = false,
       policyFailed = false;
+    let finishPluginInstall = () => {};
+    const pendingPluginInstall = options.pluginUpdates?.deferInstall
+      ? new Promise<void>((resolve) => {
+          finishPluginInstall = resolve;
+        })
+      : undefined;
     const controls = {
       codexTrust: options.codexTrust,
       restoreError: options.restoreError ?? "",
@@ -364,6 +371,7 @@ export async function settingsFixture(
       pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
       pluginUpdateResults: options.pluginUpdates?.results ?? [],
       pluginInstallError: options.pluginUpdates?.installError ?? false,
+      finishPluginInstall,
       handoffs: Array.isArray(options.handoffs)
         ? clone(options.handoffs)
         : options.handoffs === "empty"
@@ -607,6 +615,7 @@ export async function settingsFixture(
           }
           if (command === "install_orka_plugin") {
             await wait(options.pluginUpdates?.installDelay ?? 0);
+            await pendingPluginInstall;
             if (controls.pluginInstallError) {
               controls.pluginInstallError = false;
               throw "Plugin installation failed";
@@ -618,7 +627,9 @@ export async function settingsFixture(
               installedVersion: report.bundledVersion,
             };
             report.hosts = report.hosts.map((entry) =>
-              entry.host === args.host ? installed : entry,
+              entry.host === args.host
+                ? { ...installed, status: "up_to_date" }
+                : entry,
             );
             return clone(installed);
           }
