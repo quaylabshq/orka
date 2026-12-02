@@ -44,6 +44,7 @@ export async function resourceLibraryFixture(
     browserHandoffs?: boolean;
     privateCloud?: boolean;
     teamCompactSessions?: boolean;
+    browserHandoffSkills?: boolean;
     piSession?: boolean;
     localSkill?: boolean;
   } = {},
@@ -307,6 +308,7 @@ export async function resourceLibraryFixture(
                 cloudSessionPreferences: 1,
               }),
               ...(options.teamCompactSessions && { teamCompactSessions: 1 }),
+              ...(options.browserHandoffSkills && { browserHandoffSkills: 1 }),
               auth: { browserOrigin: "https://dashboard.example" },
             };
           if (

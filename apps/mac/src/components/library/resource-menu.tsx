@@ -200,6 +200,7 @@ export function ResourceMenuProvider({
     browserHandoffOrigin: string | null;
     privateCloud: boolean;
     teamCompactSessions: boolean;
+    browserHandoffSkills: boolean;
   } | null>(null);
   useEffect(() => {
     if (!account || !service) {
@@ -212,6 +213,7 @@ export function ResourceMenuProvider({
       browserHandoffs?: number;
       privateCloud?: number;
       teamCompactSessions?: number;
+      browserHandoffSkills?: number;
       auth?: { browserOrigin?: string };
     }>("auth_capabilities", { apiUrl: service })
       .then((instance) => {
@@ -228,6 +230,7 @@ export function ResourceMenuProvider({
           browserHandoffOrigin: instance?.browserHandoffs === 1 ? origin : null,
           privateCloud: instance?.privateCloud === 1,
           teamCompactSessions: instance?.teamCompactSessions === 1,
+          browserHandoffSkills: instance?.browserHandoffSkills === 1,
         });
       })
       .catch(() => {});
@@ -408,6 +411,7 @@ export function ResourceMenuProvider({
             serviceOrigin={service}
             sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
+            supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
             stale={!hasHandoffSession(request.resource)}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
