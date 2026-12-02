@@ -134,7 +134,7 @@ pub fn session_sources(db: &rusqlite::Connection, project: &str, session: &str) 
     Ok(json!(sources))
 }
 /// Local-only record of memories delivered to a non-governed session. It only
-/// preselects Browser Handoff memories; sync, sharing and governance never read it.
+/// orders Browser Handoff memories; sync, sharing and governance never read it.
 const HANDOFF_MEMORIES_INDEX: &str = "handoffSessionMemoriesIndex";
 pub(crate) const HANDOFF_MEMORIES_LIMIT: usize = 500;
 
@@ -1239,9 +1239,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
             }
         }
     }
-    if capture_only
-        || (project["governed"] != true && !crate::projects::sharing_allowed(project, "memory"))
-    {
+    if capture_only {
         transaction.commit().map_err(|e| e.to_string())?;
         return Ok(json!({}));
     }
