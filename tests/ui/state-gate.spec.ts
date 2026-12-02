@@ -10,7 +10,6 @@ import {
   type SkillsScene,
 } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
-import { settingsFixture } from "./fixtures/settings.js";
 
 type Kind = "dialog" | "empty" | "error" | "loading";
 type State = {
