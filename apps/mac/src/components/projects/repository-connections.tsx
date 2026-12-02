@@ -17,6 +17,7 @@ import {
 } from "../ui/icons.js";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "../platform/product-command.js";
+import { fileManagerAction } from "../platform/file-manager.js";
 import type { RepositoryAccessRequest } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -405,7 +406,7 @@ export function RepositoryConnections({
               actions.push(
                 {
                   id: "reveal",
-                  label: "Show in Finder",
+                  label: fileManagerAction(state.platform),
                   icon: FolderIcon,
                   disabled,
                   onSelect: () =>

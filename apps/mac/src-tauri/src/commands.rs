@@ -138,6 +138,7 @@ pub fn snapshot() -> Result<Value> {
     let outbox = snapshot_uploads(&db, &visible, &projects)?;
     Ok(json!({
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
+        "platform":std::env::consts::OS,
         "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
         "projects":projects, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}+{PENDING_ENV_PUBLICATIONS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[&crate::env::enabled()])?,

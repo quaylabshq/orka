@@ -1288,6 +1288,32 @@ test("repository menus support keyboard selection and return focus", async ({
   await expect(repository).toBeFocused();
 });
 
+for (const platform of ["linux", "windows"] as const) {
+  test(`the ${platform} source menu opens the authorized folder in its file manager`, async ({
+    page,
+  }) => {
+    await fixture(page, { connected: true, platform });
+    await panel(page)
+      .locator(".repository-card-row")
+      .click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Open in file manager", exact: true })
+      .click();
+
+    await expect
+      .poll(
+        async () =>
+          (await calls(page)).find(({ action }) => action === "reveal")?.input,
+      )
+      .toEqual({
+        accountId: "user",
+        serviceOrigin: "https://test.orka",
+        projectId: "project",
+        sourceId: "source",
+      });
+  });
+}
+
 test("linked source context and ellipsis menus share actions and open the correct GitHub repository", async ({
   page,
 }) => {

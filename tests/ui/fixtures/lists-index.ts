@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 
 export type ListsScene = {
+  platform?: "macos" | "linux" | "windows";
   solo?: boolean;
   oneRepository?: boolean;
   removedRepository?: boolean;
@@ -528,6 +529,7 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
           if (name === "snapshot")
             return {
               user,
+              platform: scene.platform,
               accountProfile: { displayName: "Alex" },
               config: { apiUrl: "https://test.local", syncMinutes: 15 },
               projects: [

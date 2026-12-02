@@ -8,7 +8,6 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use uuid::Uuid;
@@ -565,14 +564,7 @@ async fn run(action: &str, input: &Value, progress: Option<&Channel<Value>>) -> 
         "paths" | "reveal" => {
             let paths = paths(&db, &project, input)?;
             if action == "reveal" {
-                let status = Command::new("/usr/bin/open")
-                    .arg("-R")
-                    .args(&paths)
-                    .status()
-                    .map_err(|_| "Couldn't show the item in Finder")?;
-                if !status.success() {
-                    return Err("Couldn't show the item in Finder".into());
-                }
+                crate::native::reveal_paths(&paths)?;
             }
             Ok(json!({"paths":paths}))
         }

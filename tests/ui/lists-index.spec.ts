@@ -634,6 +634,23 @@ const visit = async (page: Page, label: string, scene: ListsScene) => {
   await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
 };
 
+for (const platform of ["macos", "linux", "windows"] as const) {
+  test(`Home labels the disconnected project on ${platform}`, async ({
+    page,
+  }) => {
+    await listsIndexFixture(page, { disconnected: true, platform });
+    const title =
+      platform === "macos" ? "Connect this Mac" : "Connect this device";
+    const prompt = page.getByRole("region", { name: title, exact: true });
+    await expect(
+      prompt.getByRole("heading", { name: title, exact: true }),
+    ).toBeVisible();
+    await expect(
+      prompt.getByRole("button", { name: "Connect folder" }),
+    ).toBeEnabled();
+  });
+}
+
 test("a project not on this Mac keeps its rows and explains itself in a pill beside the toolbar", async ({
   page,
 }) => {

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { invoke } from "../platform/product-command.js";
+import { fileManagerAction } from "../platform/file-manager.js";
 import {
   ItemContextMenu,
   ItemMenuButton,
@@ -227,7 +228,7 @@ export function SettingsFolder({
                   actions.push(
                     {
                       id: "reveal",
-                      label: "Show in Finder",
+                      label: fileManagerAction(state.platform),
                       icon: FolderIcon,
                       disabled: busy,
                       onSelect: () =>

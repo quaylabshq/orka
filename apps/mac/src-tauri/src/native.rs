@@ -36,6 +36,37 @@ pub(crate) fn open_default(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
     }
 }
 
+pub(crate) fn reveal_paths(paths: &[PathBuf]) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        const ERROR: &str = "Couldn't show the item in Finder";
+        let status = Command::new("/usr/bin/open")
+            .arg("-R")
+            .args(paths)
+            .status()
+            .map_err(|_| ERROR)?;
+        if !status.success() {
+            return Err(ERROR.into());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        const ERROR: &str = "Couldn't open the folder in the file manager";
+        let mut opened = std::collections::BTreeSet::new();
+        for path in paths {
+            let directory = if path.is_dir() {
+                path.as_path()
+            } else {
+                path.parent().ok_or(ERROR)?
+            };
+            if opened.insert(directory) {
+                open_default(directory).map_err(|_| ERROR)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn binary(tool: &str) -> Result<PathBuf> {
     if !["codex", "claude", "pi"].contains(&tool) {
         return Err("Unknown tool".into());

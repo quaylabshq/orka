@@ -125,6 +125,7 @@ export interface Snapshot {
     };
   }[];
   profile?: string;
+  platform?: string;
   user: string | null;
   config: {
     apiUrl: string;
