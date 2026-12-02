@@ -105,41 +105,82 @@ function countLabel(count: number, singular: string, plural: string) {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+function HandoffAttachmentHeader({
+  title,
+  count,
+  selectedCount,
+  limit,
+  disabled,
+  onSelectAll,
+  onClear,
+}: {
+  title: string;
+  count: number;
+  selectedCount: number;
+  limit: number;
+  disabled: boolean;
+  onSelectAll: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="browser-handoff-attachment-header">
+      <span className="browser-handoff-section-label">{title}</span>
+      {count > 0 && (
+        <div className="browser-handoff-attachment-controls">
+          <Button
+            size="sm"
+            variant="tertiary"
+            className="browser-handoff-bulk-action"
+            disabled={disabled || selectedCount >= Math.min(count, limit)}
+            onClick={onSelectAll}
+          >
+            {count > limit ? `Select up to ${limit}` : "Select all"}
+          </Button>
+          <Button
+            size="sm"
+            variant="tertiary"
+            className="browser-handoff-bulk-action"
+            disabled={disabled || selectedCount === 0}
+            onClick={onClear}
+          >
+            Clear
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function HandoffSkillOptions({
   supported,
   skills,
-  included,
   selected,
   disabled,
-  onToggleIncluded,
+  onSelectAll,
+  onClear,
   onToggleSkill,
 }: {
   supported: boolean;
   skills: HandoffCandidateSkill[];
-  included: boolean;
   selected: ReadonlySet<string>;
   disabled: boolean;
-  onToggleIncluded: (checked: boolean) => void;
+  onSelectAll: () => void;
+  onClear: () => void;
   onToggleSkill: (id: string) => void;
 }) {
-  const switchId = useId();
-  const hintId = useId();
   const available = skills.length > 0;
-  const enabled = available && included;
+  const selectionFull = selected.size >= SKILL_LIMIT;
   return (
     <section className="browser-handoff-skills" aria-label="Project skills">
-      <div className="browser-handoff-skills-header">
-        <label className="browser-handoff-section-label" htmlFor={switchId}>
-          Include project skills
-        </label>
-        <Switch
-          id={switchId}
-          checked={enabled}
-          disabled={disabled || !available}
-          aria-describedby={hintId}
-          onChange={(event) => onToggleIncluded(event.currentTarget.checked)}
-        />
-      </div>
+      <HandoffAttachmentHeader
+        title="Project skills"
+        count={skills.length}
+        selectedCount={selected.size}
+        limit={SKILL_LIMIT}
+        disabled={disabled}
+        onSelectAll={onSelectAll}
+        onClear={onClear}
+      />
       {available ? (
         <>
           <div
@@ -148,11 +189,8 @@ function HandoffSkillOptions({
             aria-label="Project skills to attach"
           >
             {skills.map((skill) => {
-              const checked = enabled && selected.has(skill.id);
-              const rowDisabled =
-                disabled ||
-                !enabled ||
-                (!checked && selected.size >= SKILL_LIMIT);
+              const checked = selected.has(skill.id);
+              const rowDisabled = disabled || (!checked && selectionFull);
               return (
                 <label
                   key={skill.id}
@@ -178,17 +216,20 @@ function HandoffSkillOptions({
               );
             })}
           </div>
-          <p id={hintId} className="browser-handoff-status">
-            {enabled
-              ? `${selected.size} of ${skills.length} selected · Redacted text in ZIP`
-              : "No project skills will be shared."}
-            {enabled &&
-              skills.length > SKILL_LIMIT &&
-              " Choose up to 50 skills."}
+          <p className="browser-handoff-status">
+            {selected.size} of {skills.length} selected
+            {selected.size > 0 && " · Redacted text in ZIP"}
           </p>
+          {skills.length > SKILL_LIMIT && (
+            <p className="browser-handoff-status">
+              {selectionFull
+                ? "50 skills selected. Uncheck one to choose another."
+                : "Choose up to 50 skills per handoff."}
+            </p>
+          )}
         </>
       ) : (
-        <p id={hintId} className="browser-handoff-empty">
+        <p className="browser-handoff-empty">
           {supported
             ? "No project skills available to attach."
             : "Skill attachments are unavailable on this service."}
@@ -196,6 +237,18 @@ function HandoffSkillOptions({
       )}
     </section>
   );
+}
+
+function selectAttachments(
+  current: string[],
+  candidates: { id: string }[],
+  limit: number,
+) {
+  const remaining = candidates.filter(({ id }) => !current.includes(id));
+  return [
+    ...current,
+    ...remaining.slice(0, limit - current.length).map(({ id }) => id),
+  ];
 }
 
 function validateReceiptUrl(raw: unknown, linkOrigin: string | null): string {
@@ -332,7 +385,6 @@ export function BrowserHandoffDialog({
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
   const [handoffNote, setHandoffNote] = useState("");
   const [includeToolCalls, setIncludeToolCalls] = useState(false);
-  const [includeSkills, setIncludeSkills] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{
@@ -411,7 +463,6 @@ export function BrowserHandoffDialog({
         setSelectedSkillIds(
           result.skills?.slice(0, SKILL_LIMIT).map((skill) => skill.id) ?? [],
         );
-        setIncludeSkills(true);
         pendingRequestRef.current = null;
       })
       .catch((failure: unknown) => {
@@ -446,9 +497,9 @@ export function BrowserHandoffDialog({
   const orderedMemoryIds = selectedMemories.map((memory) => memory.id);
   const skills = supportsSkills ? (candidates?.skills ?? []) : [];
   const selectedSkillSet = new Set(selectedSkillIds);
-  const selectedSkills = includeSkills
-    ? skills.filter((skill) => selectedSkillSet.has(skill.id))
-    : [];
+  const selectedSkills = skills.filter((skill) =>
+    selectedSkillSet.has(skill.id),
+  );
   const selectionFull = selectedIds.length >= MEMORY_LIMIT;
   const trimmedNote = handoffNote.trim();
   const noteChars = Array.from(trimmedNote).length;
@@ -474,17 +525,9 @@ export function BrowserHandoffDialog({
 
   const selectAllMemories = () => {
     setSubmitError(null);
-    setSelectedIds((current) => {
-      const remaining = memories.filter(
-        (memory) => !current.includes(memory.id),
-      );
-      return [
-        ...current,
-        ...remaining
-          .slice(0, MEMORY_LIMIT - current.length)
-          .map((memory) => memory.id),
-      ];
-    });
+    setSelectedIds((current) =>
+      selectAttachments(current, memories, MEMORY_LIMIT),
+    );
   };
 
   const clearMemories = () => {
@@ -498,6 +541,18 @@ export function BrowserHandoffDialog({
       if (current.includes(id)) return current.filter((item) => item !== id);
       return current.length < SKILL_LIMIT ? [...current, id] : current;
     });
+  };
+
+  const selectAllSkills = () => {
+    setSubmitError(null);
+    setSelectedSkillIds((current) =>
+      selectAttachments(current, skills, SKILL_LIMIT),
+    );
+  };
+
+  const clearSkills = () => {
+    setSubmitError(null);
+    setSelectedSkillIds([]);
   };
 
   const submit = async () => {
@@ -853,39 +908,15 @@ export function BrowserHandoffDialog({
                 className="browser-handoff-memories"
                 aria-label="Project memories"
               >
-                <div className="browser-handoff-memories-header">
-                  <span className="browser-handoff-section-label">
-                    Project memories
-                  </span>
-                  {memories.length > 0 && (
-                    <div className="browser-handoff-memories-controls">
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        className="browser-handoff-bulk-action"
-                        disabled={
-                          submitting ||
-                          selectionFull ||
-                          orderedMemoryIds.length === memories.length
-                        }
-                        onClick={selectAllMemories}
-                      >
-                        {memories.length > MEMORY_LIMIT
-                          ? "Select up to 50"
-                          : "Select all"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="tertiary"
-                        className="browser-handoff-bulk-action"
-                        disabled={submitting || orderedMemoryIds.length === 0}
-                        onClick={clearMemories}
-                      >
-                        Clear
-                      </Button>
-                    </div>
-                  )}
-                </div>
+                <HandoffAttachmentHeader
+                  title="Project memories"
+                  count={memories.length}
+                  selectedCount={orderedMemoryIds.length}
+                  limit={MEMORY_LIMIT}
+                  disabled={submitting}
+                  onSelectAll={selectAllMemories}
+                  onClear={clearMemories}
+                />
                 {memories.length === 0 ? (
                   <p className="browser-handoff-empty">
                     No project memories available to attach.
@@ -955,13 +986,10 @@ export function BrowserHandoffDialog({
               <HandoffSkillOptions
                 supported={supportsSkills}
                 skills={skills}
-                included={includeSkills}
                 selected={selectedSkillSet}
                 disabled={submitting}
-                onToggleIncluded={(checked) => {
-                  setSubmitError(null);
-                  setIncludeSkills(checked);
-                }}
+                onSelectAll={selectAllSkills}
+                onClear={clearSkills}
                 onToggleSkill={toggleSkill}
               />
             </div>

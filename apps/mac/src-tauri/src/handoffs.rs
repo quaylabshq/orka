@@ -277,7 +277,7 @@ fn create_error(status: u16, body: &Value) -> String {
             .unwrap_or("You reached the limit for new handoffs. Try again later.")
             .to_owned(),
         400 if message == Some("Invalid handoff skill file") =>
-            "A selected skill has a file that can’t go in the ZIP. Uncheck the skill or turn off project skills and try again.".to_owned(),
+            "A selected skill has a file that can’t go in the ZIP. Uncheck the skill or clear the selected skills and try again.".to_owned(),
         400..=499 => message
             .unwrap_or("The Orka service rejected this handoff.")
             .to_owned(),
@@ -1320,7 +1320,7 @@ async fn create_in(
         let message = if earlier {
             UNCONFIRMED
         } else {
-            "This service does not support skills in handoffs. Turn off project skills to continue."
+            "This service does not support skills in handoffs. Clear the selected skills to continue."
         };
         return Err((message.into(), earlier));
     }

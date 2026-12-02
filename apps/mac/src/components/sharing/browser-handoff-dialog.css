@@ -145,17 +145,13 @@
   gap: 8px;
 }
 
-.browser-handoff-memories-header,
-.browser-handoff-skills-header {
+.browser-handoff-attachment-header {
   display: flex;
   min-height: 24px;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px 10px;
-}
-
-.browser-handoff-memories-header {
-  flex-wrap: wrap;
 }
 
 .browser-handoff-section-label {
@@ -166,7 +162,7 @@
   line-height: var(--label-xs-line-height);
 }
 
-.browser-handoff-memories-controls {
+.browser-handoff-attachment-controls {
   display: flex;
   align-items: center;
   gap: 4px;

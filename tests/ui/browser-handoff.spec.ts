@@ -295,23 +295,30 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
     dialog.getByRole("switch", { name: "Include tool calls" }),
   ).not.toBeChecked();
 
-  const projectSkills = dialog.getByRole("switch", {
-    name: "Include project skills",
+  const projectSkills = dialog.getByRole("region", {
+    name: "Project skills",
+    exact: true,
   });
-  const debuggingSkill = dialog.getByRole("checkbox", {
+  const debuggingSkill = projectSkills.getByRole("checkbox", {
     name: /Webhook delivery debugging/,
   });
-  const releaseSkill = dialog.getByRole("checkbox", {
+  const releaseSkill = projectSkills.getByRole("checkbox", {
     name: /Release checklist/,
   });
-  await expect(projectSkills).toBeChecked();
+  const selectAllSkills = projectSkills.getByRole("button", {
+    name: "Select all",
+  });
+  const clearSkills = projectSkills.getByRole("button", { name: "Clear" });
+  await expect(selectAllSkills).toBeDisabled();
   await expect(debuggingSkill).toBeChecked();
   await expect(releaseSkill).toBeChecked();
-  await projectSkills.press("Space");
-  await expect(projectSkills).not.toBeChecked();
-  await expect(debuggingSkill).toBeDisabled();
-  await projectSkills.press("Space");
+  await clearSkills.press("Space");
+  await expect(clearSkills).toBeDisabled();
+  await expect(projectSkills.getByText("0 of 2 selected")).toBeVisible();
+  await expect(debuggingSkill).not.toBeChecked();
+  await selectAllSkills.press("Space");
   await expect(releaseSkill).toBeChecked();
+  await expect(dialog.getByLabel(/CLAUDE\.md/)).toBeChecked();
   await releaseSkill.uncheck();
   await dialog.getByLabel(/Long project memory title/).check();
   await dialog
@@ -697,8 +704,10 @@ test("selects at most 50 memories and sends the reviewed versions", async ({
   await openHandoffFromRow(page, "Private session notes");
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
   await expect(
-    dialog.getByRole("switch", { name: "Include project skills" }),
-  ).toBeDisabled();
+    dialog
+      .getByRole("region", { name: "Project skills", exact: true })
+      .getByRole("button"),
+  ).toHaveCount(0);
   await expect(
     dialog.getByText("Skill attachments are unavailable on this service."),
   ).toBeVisible();

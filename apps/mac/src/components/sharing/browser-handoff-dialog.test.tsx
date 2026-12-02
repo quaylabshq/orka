@@ -294,7 +294,7 @@ test("reuses exact requestId on UNCONFIRMED retry and mints a fresh requestId af
   expect(seenRequestIds[2]).not.toBe(seenRequestIds[0]);
 });
 
-test("shares current skill versions by default and creates a new request after opting out", async () => {
+test("shares current skill versions by default and creates a new request after clearing skills", async () => {
   const createInputs: Record<string, unknown>[] = [];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "handoff_candidates")
@@ -323,10 +323,11 @@ test("shares current skill versions by default and creates a new request after o
     />,
   );
 
-  const skillSwitch = (await screen.findByRole("switch", {
-    name: "Include project skills",
-  })) as HTMLInputElement;
-  expect(skillSwitch.checked).toBe(true);
+  const skills = within(
+    await screen.findByRole("region", { name: "Project skills" }),
+  );
+  const choices = skills.getAllByRole<HTMLInputElement>("checkbox");
+  expect(choices.every((choice) => choice.checked)).toBe(true);
   expect(invoke).toHaveBeenCalledWith(
     "handoff_candidates",
     expect.objectContaining({ includeSkills: true }),
@@ -338,8 +339,8 @@ test("shares current skill versions by default and creates a new request after o
     "skill-b": "delivery-version",
   });
 
-  fireEvent.click(skillSwitch);
-  expect(skillSwitch.checked).toBe(false);
+  fireEvent.click(skills.getByRole("button", { name: "Clear" }));
+  expect(choices.every((choice) => !choice.checked)).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByRole("dialog", { name: "Handoff link ready" });
   expect(screen.getByText("0 skills")).toBeTruthy();
@@ -367,7 +368,7 @@ test("asks for a new review when a selected skill changes", async () => {
       onClose={vi.fn()}
     />,
   );
-  await screen.findByRole("switch", { name: "Include project skills" });
+  await screen.findByRole("group", { name: "Project skills to attach" });
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   await screen.findByText(changed);
   expect(
@@ -453,12 +454,10 @@ test("handles an empty handoff after retrying the load", async () => {
     screen.getByText("No project skills available to attach."),
   ).toBeTruthy();
   expect(
-    (
-      screen.getByRole("switch", {
-        name: "Include project skills",
-      }) as HTMLInputElement
-    ).disabled,
-  ).toBe(true);
+    within(screen.getByRole("region", { name: "Project skills" })).queryByRole(
+      "button",
+    ),
+  ).toBeNull();
   expect(screen.getByText("This session has no tool calls.")).toBeTruthy();
   expect(
     (
@@ -1177,35 +1176,51 @@ test("keeps the incoming reviewed snapshot through creation and blocks another s
   ).toBeNull();
 });
 
-test("preselection, individual choices and bulk selection respect the 50-memory limit", async () => {
-  const memories = Array.from({ length: 52 }, (_, index) => ({
-    ...defaultCandidates.memories[0],
-    id: String(index),
-    title: "Memory " + index,
-    preselected: index < 51,
-  }));
-  vi.mocked(invoke).mockResolvedValue({ ...defaultCandidates, memories });
-  render(
-    <BrowserHandoffDialog
-      resource={sessionResource}
-      accountId="alice"
-      serviceOrigin="https://api.example"
-      linkOrigin="https://dashboard.example"
-      stale={false}
-      onClose={vi.fn()}
-    />,
-  );
-  await screen.findByText("50 of 52 selected");
-  const boxes = screen.getAllByRole<HTMLInputElement>("checkbox");
-  expect(boxes[50].disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-  fireEvent.click(boxes[51]);
-  fireEvent.click(screen.getByRole("button", { name: "Select up to 50" }));
-  expect(boxes.filter((box) => box.checked)).toHaveLength(50);
-  expect(boxes[51].checked).toBe(true);
-  expect(boxes[50].disabled).toBe(true);
-  fireEvent.click(boxes[0]);
-  fireEvent.click(boxes[50]);
-  expect(boxes[50].checked).toBe(true);
-  expect(screen.getByText("50 of 52 selected")).toBeTruthy();
-});
+test.each([
+  { kind: "memory", region: "Project memories", field: "memories" },
+  { kind: "skill", region: "Project skills", field: "skills" },
+])(
+  "preselection, individual choices and bulk selection respect the 50-$kind limit",
+  async ({ kind, region, field }) => {
+    const candidates = Array.from({ length: 52 }, (_, index) => ({
+      ...defaultCandidates.memories[0],
+      id: String(index),
+      title: kind + " " + index,
+      preselected: index < 51,
+    }));
+    vi.mocked(invoke).mockResolvedValue({
+      ...defaultCandidates,
+      [field]: candidates,
+    });
+    render(
+      <BrowserHandoffDialog
+        resource={sessionResource}
+        accountId="alice"
+        serviceOrigin="https://api.example"
+        linkOrigin="https://dashboard.example"
+        supportsSkills={kind === "skill"}
+        stale={false}
+        onClose={vi.fn()}
+      />,
+    );
+    const attachments = within(
+      await screen.findByRole("region", { name: region }),
+    );
+    const boxes = attachments.getAllByRole<HTMLInputElement>("checkbox");
+    expect(boxes.filter((box) => box.checked)).toHaveLength(50);
+    expect(boxes[50].disabled).toBe(true);
+    fireEvent.click(attachments.getByRole("button", { name: "Clear" }));
+    expect(boxes.every((box) => !box.checked)).toBe(true);
+    fireEvent.click(boxes[51]);
+    fireEvent.click(
+      attachments.getByRole("button", { name: "Select up to 50" }),
+    );
+    expect(boxes.filter((box) => box.checked)).toHaveLength(50);
+    expect(boxes[51].checked).toBe(true);
+    expect(boxes[50].disabled).toBe(true);
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[50]);
+    expect(boxes[50].checked).toBe(true);
+    expect(attachments.getByText(/^50 of 52 selected/)).toBeTruthy();
+  },
+);
