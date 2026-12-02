@@ -62,8 +62,78 @@ func (g *GitHub) repositoryByRemote(q *Queries, name, token string) (Object, Obj
 	return repo, nil
 }
 
+func (g *GitHub) recoveryLookup(q *Queries, user string) (func(string) (Object, Object), Object) {
+	connection := q.One("select 1 from orka.github_connections where user_id=$1", user)
+	if q.err != nil {
+		return nil, nil
+	}
+	token := ""
+	var authUnavailable Object
+	if connection != nil {
+		auth := &Queries{ctx: q.ctx}
+		token = text(g.token(auth, user)["accessToken"])
+		if auth.err != nil {
+			if _, ok := auth.err.(*HTTPError); !ok {
+				q.Check(auth.err)
+				return nil, nil
+			}
+			authUnavailable = githubRecoveryUnavailable(auth.err, true)
+			if authUnavailable["reason"] == "retry" {
+				return nil, authUnavailable
+			}
+		}
+	}
+	return func(name string) (Object, Object) {
+		repo, unavailable := g.repositoryByRemote(q, name, token)
+		if unavailable == nil || unavailable["reason"] == "retry" {
+			return repo, unavailable
+		}
+		if token != "" {
+			public, failure := g.repositoryByRemote(q, name, "")
+			if failure == nil {
+				return public, nil
+			}
+		}
+		if authUnavailable != nil {
+			return nil, authUnavailable
+		}
+		return nil, unavailable
+	}, nil
+}
+
+func (g *GitHub) matchSource(q *Queries, user string, raw any) any {
+	input := q.Parse(raw, scopeShape(map[string]Field{"remote": strField(3, 140)}))
+	project, remote := text(input["projectId"]), text(input["remote"])
+	if !q.Require(githubRecoveryRemote(remote), 400, "Enter a GitHub repository as owner/repo") {
+		return nil
+	}
+	g.Store.member(q, user, project)
+	linked := q.One("select 1 from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and r.repository ? 'id' limit 1", project)
+	if q.err != nil || linked == nil {
+		return Object{"state": "no-match"}
+	}
+	lookup, unavailable := g.recoveryLookup(q, user)
+	if q.err != nil || unavailable != nil {
+		return unavailable
+	}
+	repo, unavailable := lookup(strings.ToLower(remote))
+	if unavailable != nil {
+		return unavailable
+	}
+	g.Store.member(q, user, project)
+	match := q.One("select s.id from orka.source_repositories r join orka.project_sources s on s.project_id=r.project_id and s.id=r.source_id where r.project_id=$1 and s.removed_at is null and r.repository->>'id'=$2", project, repo["id"])
+	if match == nil {
+		return Object{"state": "no-match"}
+	}
+	return Object{"state": "matched", "sourceId": match["id"]}
+}
+
 func githubRecoveryResult(state string, repository Object, revision int64, pin string) Object {
-	return Object{"state": state, "repository": repository, "bindingRevision": revision, "remoteKey": pin}
+	var key any
+	if pin != "" {
+		key = pin
+	}
+	return Object{"state": state, "repository": repository, "bindingRevision": revision, "remoteKey": key}
 }
 
 func githubRecoveryAlias(binding Object, url string) Object {
@@ -110,41 +180,9 @@ func (g *GitHub) recoverSource(q *Queries, user string, repair bool, raw any) an
 	} else if id == "" && (!legacyProof || before["role"] != "owner") {
 		return Object{"state": "needs-owner"}
 	}
-	connection := q.One("select 1 from orka.github_connections where user_id=$1", user)
-	if q.err != nil {
-		return nil
-	}
-	token := ""
-	var authUnavailable Object
-	if connection != nil {
-		auth := &Queries{ctx: q.ctx}
-		token = text(g.token(auth, user)["accessToken"])
-		if auth.err != nil {
-			if _, ok := auth.err.(*HTTPError); !ok {
-				q.Check(auth.err)
-				return nil
-			}
-			authUnavailable = githubRecoveryUnavailable(auth.err, true)
-			if authUnavailable["reason"] == "retry" {
-				return authUnavailable
-			}
-		}
-	}
-	lookup := func(name string) (Object, Object) {
-		repo, unavailable := g.repositoryByRemote(q, name, token)
-		if unavailable == nil || unavailable["reason"] == "retry" {
-			return repo, unavailable
-		}
-		if token != "" {
-			public, failure := g.repositoryByRemote(q, name, "")
-			if failure == nil {
-				return public, nil
-			}
-		}
-		if authUnavailable != nil {
-			return nil, authUnavailable
-		}
-		return nil, unavailable
+	lookup, unavailable := g.recoveryLookup(q, user)
+	if q.err != nil || unavailable != nil {
+		return unavailable
 	}
 	repo, unavailable := lookup(remote)
 	if unavailable != nil {

@@ -455,6 +455,8 @@ func githubSourceShape(extra map[string]Field) map[string]Field {
 }
 func (g *GitHub) projectAction(q *Queries, user, action string, raw any) any {
 	switch action {
+	case "match-source":
+		return g.matchSource(q, user, raw)
 	case "verify-source", "repair-source":
 		return g.recoverSource(q, user, action == "repair-source", raw)
 	case "add-source":

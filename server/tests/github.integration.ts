@@ -306,6 +306,12 @@ for (const mode of ["cloud", "self-hosted"] as const)
         "the same repository cannot be bound to another source in the project",
       );
       const source = { projectId, sourceId };
+      const unpinned = await api("verify-source", {
+        ...source,
+        remote: "fixtures/private-repo",
+      });
+      assert.equal(unpinned.value.state, "verified");
+      assert.equal(unpinned.value.remoteKey, null);
       assert.equal(
         (await api("access", source, member)).value.state,
         "access_unavailable",
@@ -623,6 +629,34 @@ for (const mode of ["cloud", "self-hosted"] as const)
         409,
       );
       moved.full_name = "transferred/renamed-again";
+      const matchMoved = await api(
+        "match-source",
+        { projectId, remote: moved.full_name },
+        member,
+      );
+      assert.deepEqual(matchMoved.value, {
+        state: "matched",
+        sourceId: legacySource.sourceId,
+      });
+      assert.deepEqual(
+        (
+          await api(
+            "match-source",
+            { projectId, remote: "fixtures/absent" },
+            member,
+          )
+        ).value,
+        { state: "unavailable", reason: "github-access" },
+      );
+      assert.ok(
+        (
+          await api(
+            "match-source",
+            { projectId, remote: moved.full_name },
+            outsider,
+          )
+        ).status >= 400,
+      );
       const refreshed = await api(
         "verify-source",
         { ...legacySource, remote: moved.full_name },
