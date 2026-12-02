@@ -344,6 +344,7 @@ fn source_merge_keeps_the_original_resource_and_local_checkout() {
     let original = sources::for_resource(&saved, &resource).unwrap();
     assert_eq!(original["sourceId"], legacy);
     assert_eq!(original["path"], json!(f.root));
+    assert_eq!(sources::registered(&saved, Some(legacy)).unwrap(), original);
     assert_eq!(f.resources(), vec![resource]);
     assert_eq!(
         db::rows(
@@ -360,6 +361,16 @@ fn source_merge_keeps_the_original_resource_and_local_checkout() {
     assert!(holds.contains(&json!(legacy)));
     assert!(!holds.contains(&json!(surviving)));
     assert!(!holds.contains(&Value::Null));
+
+    fs::write(f.root.join("AGENTS.md"), "Historical private instructions").unwrap();
+    assert!(indexer::discover(&f.db, &pending, "memory")
+        .unwrap()
+        .is_empty());
+    indexer::discover_library(&f.db, &pending, "memory").unwrap();
+    let local = db::rows(&f.db, "SELECT value FROM local_resources", &[]).unwrap();
+    assert_eq!(local.len(), 1);
+    assert_eq!(local[0]["resource"]["sourceId"], legacy);
+    assert!(f.outbox().is_empty());
 }
 
 #[test]
