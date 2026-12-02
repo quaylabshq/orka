@@ -8,8 +8,10 @@ const hostNames = {
   claude: "Claude Code",
 } as const;
 
+type PluginHost = keyof typeof hostNames;
+
 interface PluginHostUpdate {
-  host: keyof typeof hostNames;
+  host: PluginHost;
   status:
     | "not_installed"
     | "update_available"
@@ -18,7 +20,10 @@ interface PluginHostUpdate {
     | "disabled"
     | "unavailable"
     | "updated"
-    | "error";
+    | "error"
+    | "installed"
+    | "install_error"
+    | "marketplace_conflict";
   installedVersion: string | null;
 }
 
@@ -28,7 +33,7 @@ export interface PluginUpdateStatus {
 }
 
 const statusLabels: Record<PluginHostUpdate["status"], string> = {
-  not_installed: "No installation managed by Orka",
+  not_installed: "Not installed",
   update_available: "Update available",
   up_to_date: "Up to date",
   managed_elsewhere: "Update from its original marketplace",
@@ -36,13 +41,16 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   unavailable: "Plugin controls unavailable",
   updated: "Updated",
   error: "Couldn’t update",
+  installed: "Installed",
+  install_error: "Couldn’t install",
+  marketplace_conflict: "The local Orka marketplace name is already in use",
 };
 
 type Action = "check" | "update";
 
 export function SettingsPluginUpdates() {
   const [report, setReport] = useState<PluginUpdateStatus | null>(null);
-  const [pending, setPending] = useState<Action | null>("check");
+  const [pending, setPending] = useState<Action | PluginHost | null>("check");
   const [failed, setFailed] = useState<Action | null>(null);
 
   const run = useCallback(async (action: Action) => {
@@ -66,13 +74,14 @@ export function SettingsPluginUpdates() {
             ) {
               return { ...host, status: "error" };
             }
-            // An assistant updated on the first attempt can report as current on retry.
             if (
-              host.status === "up_to_date" &&
-              old?.status === "updated" &&
-              old.installedVersion === host.installedVersion
+              (host.status === "up_to_date" &&
+                (old?.status === "updated" || old?.status === "installed") &&
+                old.installedVersion === host.installedVersion) ||
+              (host.status === "not_installed" &&
+                old?.status === "install_error")
             ) {
-              return { ...host, status: "updated" };
+              return old;
             }
             return host;
           }),
@@ -89,12 +98,39 @@ export function SettingsPluginUpdates() {
     void run("check");
   }, [run]);
 
+  const install = async (host: PluginHost) => {
+    setPending(host);
+    try {
+      const result = await invoke<PluginHostUpdate>("install_orka_plugin", {
+        host,
+      }).catch((): PluginHostUpdate => ({
+        host,
+        status: "install_error",
+        installedVersion: null,
+      }));
+      setReport(
+        (previous) =>
+          previous && {
+            ...previous,
+            hosts: previous.hosts.map((entry) =>
+              entry.host === host ? result : entry,
+            ),
+          },
+      );
+    } finally {
+      setPending(null);
+    }
+  };
+
   const hasUpdate = report?.hosts.some(
     ({ status }) => status === "update_available",
   );
   const hasFailure = report?.hosts.some(({ status }) => status === "error");
   const reopen = report?.hosts
     .filter(({ status }) => status === "updated")
+    .map(({ host }) => hostNames[host]);
+  const installed = report?.hosts
+    .filter(({ status }) => status === "installed")
     .map(({ host }) => hostNames[host]);
   let buttonText = "Update Orka Plugin";
   if (pending === "update") buttonText = "Updating…";
@@ -140,8 +176,32 @@ export function SettingsPluginUpdates() {
             <div key={host}>
               <dt>{hostNames[host]}</dt>
               <dd>
-                {installedVersion ? `${installedVersion} · ` : ""}
-                {statusLabels[status]}
+                <span role={status === "install_error" ? "alert" : undefined}>
+                  {installedVersion ? `${installedVersion} · ` : ""}
+                  {statusLabels[status]}
+                </span>
+                {(status === "not_installed" || status === "install_error") && (
+                  <Button
+                    className="connector-action-button"
+                    size="sm"
+                    disabled={pending !== null}
+                    aria-label={
+                      pending === host
+                        ? `Installing Orka plugin for ${hostNames[host]}`
+                        : status === "install_error"
+                          ? `Retry install for ${hostNames[host]}`
+                          : `Install Orka plugin for ${hostNames[host]}`
+                    }
+                    onClick={() => void install(host)}
+                  >
+                    {pending === host && <ActivityIndicator />}
+                    {pending === host
+                      ? "Installing…"
+                      : status === "install_error"
+                        ? "Retry install"
+                        : "Install"}
+                  </Button>
+                )}
               </dd>
             </div>
           ))}
@@ -151,6 +211,13 @@ export function SettingsPluginUpdates() {
         <div className="connector-card-section">
           <p aria-live="polite">
             Reopen {reopen.join(" and ")} to use the update.
+          </p>
+        </div>
+      ) : null}
+      {installed?.length ? (
+        <div className="connector-card-section">
+          <p aria-live="polite">
+            Reopen {installed.join(" and ")} to use the plugin.
           </p>
         </div>
       ) : null}

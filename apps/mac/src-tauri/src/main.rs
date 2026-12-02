@@ -372,6 +372,7 @@ fn main() {
                 plugin_connection::plugin_connection_attention,
                 plugin_update::plugin_update_status,
                 plugin_update::update_orka_plugins,
+                plugin_update::install_orka_plugin,
                 commands::snapshot,
                 desktop_usage::record_desktop_usage,
                 local_resources::local_resource_catalog,

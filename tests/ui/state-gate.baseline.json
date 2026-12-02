@@ -1,4 +1,12 @@
 {
+  "settings: plugin install failed @ regular": [
+    "radius: 8px",
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: plugin install failed @ compact": [
+    "radius: 8px",
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
   "memories: empty @ regular": [
     "radius: 8px"
   ],

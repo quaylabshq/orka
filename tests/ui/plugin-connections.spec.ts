@@ -424,6 +424,68 @@ const outdatedPlugins = pluginReport(
   { host: "claude", status: "update_available", installedVersion: "0.3.2" },
 );
 
+test("can install a missing plugin and still update the other host", async ({
+  page,
+}) => {
+  const [first, second] = outdatedPlugins.hosts;
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { ...first, status: "not_installed", installedVersion: null },
+        second,
+      ),
+      installDelay: 600,
+      installError: true,
+      results: [
+        pluginReport(
+          { ...first, status: "up_to_date", installedVersion: "0.3.3" },
+          { ...second, status: "updated", installedVersion: "0.3.3" },
+        ),
+      ],
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connectors", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  const update = plugins.getByRole("button", { name: "Update Orka Plugin" });
+  await expect(update).toBeEnabled();
+  await plugins
+    .getByRole("button", { name: /^Install Orka plugin for/ })
+    .press("Enter");
+  await expect(
+    plugins.getByRole("button", { name: /^Installing Orka plugin for/ }),
+  ).toBeDisabled();
+  await expect(update).toBeDisabled();
+  await expect(plugins.getByRole("alert")).toHaveText("Couldn’t install");
+  await plugins.getByRole("button", { name: /^Retry install for/ }).click();
+  await expect(plugins).toContainText("0.3.3 · Installed");
+  await expect(plugins).toContainText(/Reopen .+ to use the plugin\./);
+  await expect(
+    plugins.getByRole("button", { name: /^Install Orka plugin for/ }),
+  ).toHaveCount(0);
+  await update.click();
+  await expect(plugins).toContainText("0.3.3 · Updated");
+  await expect(plugins).toContainText("0.3.3 · Installed");
+  expect(
+    (await settingsCalls(page)).filter(({ command }) =>
+      [
+        "install_orka_plugin",
+        "update_orka_plugins",
+        "plugin_authorization",
+      ].includes(command),
+    ),
+  ).toEqual([
+    { command: "install_orka_plugin", args: { host: first.host } },
+    { command: "install_orka_plugin", args: { host: first.host } },
+    { command: "update_orka_plugins", args: {} },
+  ]);
+});
+
 test("updates both installed Orka plugins with one action", async ({
   page,
 }) => {
@@ -557,6 +619,9 @@ test("rechecks plugin status without changing disabled or unavailable installs",
     "Enable the plugin in Codex to update it here",
   );
   await expect(plugins).toContainText("Plugin controls unavailable");
+  await expect(
+    plugins.getByRole("button", { name: /^Install Orka plugin for/ }),
+  ).toHaveCount(0);
   await expect(
     plugins.getByRole("button", { name: "Update Orka Plugin" }),
   ).toBeDisabled();

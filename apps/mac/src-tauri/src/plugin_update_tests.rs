@@ -60,19 +60,31 @@ fn cli(directory: &Path, root: &Path, tool: Tool, enabled: bool, bundled: &Versi
         Tool::Pi => unreachable!(),
     };
     put(&directory.join("marketplace"), marketplace);
+    fs::copy(
+        directory.join("marketplace"),
+        directory.join("local-marketplace"),
+    )
+    .unwrap();
     fs::copy(directory.join("old"), directory.join("installed")).unwrap();
-    let update = match tool {
-        Tool::Codex => "plugin add orka@orka-production --json",
-        Tool::Claude => "plugin update orka@orka-production --scope user --json",
+    let apply = match tool {
+        Tool::Codex => r#""plugin add orka@orka-production --json""#,
+        Tool::Claude => {
+            r#""plugin install orka@orka-production --scope user --json"|"plugin update orka@orka-production --scope user --json""#
+        }
         Tool::Pi => unreachable!(),
     };
     let script = format!(
         r#"#!/bin/sh
 cd "$(/usr/bin/dirname "$0")" || exit 1
 case "$*" in
-  "plugin list --marketplace orka-production --json"|"plugin list --json") /bin/cat installed ;;
+  "plugin list --json") /bin/cat installed ;;
   "plugin marketplace list --json") /bin/cat marketplace ;;
-  "{update}")
+  "plugin marketplace add "*)
+    printf '%s\n' "$*" >> marketplace-calls
+    /bin/cp local-marketplace marketplace
+    printf '{{}}\n'
+    ;;
+  {apply})
     printf '%s\n' "$*" >> calls
     if [ ! -f fail ]; then /bin/cp new installed; fi
     printf '{{}}\n'
@@ -87,6 +99,108 @@ esac
     Assistant {
         tool,
         binary: Some(path),
+    }
+}
+
+#[test]
+fn creates_the_marketplace_and_installs_only_the_selected_host() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("local share").join("marketplace");
+    let (_, version) = bundle().unwrap();
+    let first = tmp.path().join("first");
+    let second = tmp.path().join("second");
+    let assistants = [
+        cli(&first, &root, Tool::Codex, true, &version),
+        cli(&second, &root, Tool::Claude, true, &version),
+    ];
+    put(&first.join("marketplace"), json!({"marketplaces": []}));
+    put(&first.join("installed"), json!({"installed": []}));
+    put(&second.join("marketplace"), json!([]));
+    put(&second.join("installed"), json!([]));
+    let status = check_or_update(&root, &assistants, false).unwrap();
+    assert_eq!(
+        status.hosts.each_ref().map(|host| host.status),
+        [Status::NotInstalled; 2]
+    );
+    assert!(!root.exists());
+    assert_eq!(
+        install_plugin(&root, &assistants[0]).unwrap().status,
+        Status::Installed
+    );
+    assert_eq!(local_source_version(&root), Some(version));
+    assert!(root
+        .join(PLUGIN_PATH)
+        .join("skills/orka-project-context/SKILL.md")
+        .is_file());
+    assert!(first.join("marketplace-calls").is_file());
+    assert!(!second.join("marketplace-calls").exists());
+    assert!(!second.join("calls").exists());
+    assert_eq!(
+        install_plugin(&root, &assistants[0]).unwrap().status,
+        Status::UpToDate
+    );
+    assert_eq!(
+        fs::read_to_string(first.join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    fs::write(second.join("fail"), "").unwrap();
+    assert_eq!(
+        install_plugin(&root, &assistants[1]).unwrap().status,
+        Status::InstallError
+    );
+    fs::remove_file(second.join("fail")).unwrap();
+    assert_eq!(
+        install_plugin(&root, &assistants[1]).unwrap().status,
+        Status::Installed
+    );
+    assert_eq!(
+        fs::read_to_string(second.join("marketplace-calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+    let calls = fs::read_to_string(second.join("calls")).unwrap();
+    assert_eq!(calls.lines().count(), 2);
+    assert!(calls.lines().all(|call| call.contains(" install ")));
+}
+
+#[test]
+fn installation_leaves_external_plugins_and_marketplaces_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("marketplace");
+    let (_, version) = bundle().unwrap();
+    let first = tmp.path().join("first");
+    let second = tmp.path().join("second");
+    let assistants = [
+        cli(&first, &root, Tool::Codex, true, &version),
+        cli(&second, &root, Tool::Claude, true, &version),
+    ];
+    put(
+        &first.join("installed"),
+        json!({"installed": [{"pluginId": "orka@another-marketplace"}]}),
+    );
+    put(&second.join("installed"), json!([]));
+    put(
+        &second.join("marketplace"),
+        json!([{"name": MARKETPLACE, "source": "github"}]),
+    );
+    assert_eq!(
+        install_plugin(&root, &assistants[0]).unwrap().status,
+        Status::ManagedElsewhere
+    );
+    assert_eq!(
+        install_plugin(&root, &assistants[1]).unwrap().status,
+        Status::MarketplaceConflict
+    );
+    assert!(!root.exists());
+    for host in [first, second] {
+        assert!(!host.join("marketplace-calls").exists());
+        assert!(!host.join("calls").exists());
     }
 }
 
