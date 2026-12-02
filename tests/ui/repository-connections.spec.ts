@@ -34,6 +34,36 @@ async function choose(page: Page, control: Locator, value: string) {
   await page.getByRole("option", { name: labels[value], exact: true }).click();
 }
 
+test("the GitHub picker opens recovery for a conflicting connected checkout", async ({
+  page,
+}) => {
+  await fixture(page, { repositoryConflict: true });
+  await panel(page)
+    .getByRole("button", { name: "Connect repository", exact: true })
+    .click();
+  await picker(page)
+    .getByRole("combobox", { name: "Repository", exact: true })
+    .click();
+  await page
+    .getByRole("option", {
+      name: "fixtures/private-repo · Private",
+      exact: true,
+    })
+    .click();
+  await picker(page)
+    .getByRole("button", { name: "Repair connection", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await expect(dialog).toContainText("/Projects/private-repo");
+  expect(
+    (await calls(page)).filter(
+      ({ action }) => action === "clone" || action === "add-source",
+    ),
+  ).toHaveLength(0);
+});
+
 test("General keeps local folder actions available and waits for confirmed GitHub status", async ({
   page,
 }) => {
