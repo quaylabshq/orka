@@ -20,6 +20,10 @@ test("adding local folders keeps the folders that connect when one needs attenti
   await settings.getByRole("button", { name: "Add local folders" }).click();
   const dialog = page.getByRole("dialog", { name: "Connect local folders" });
   await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+  await expect(dialog.getByText("2 repositories found.")).toHaveAttribute(
+    "role",
+    "status",
+  );
   await dialog.getByRole("checkbox", { name: /^desktop/ }).check();
   await dialog.getByRole("checkbox", { name: /^docs/ }).check();
   await expect(
