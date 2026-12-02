@@ -257,6 +257,25 @@ delivery open directly on **Copy joining link**. Delivery errors preserve the
 entered email and allow switching to a link. Invites retain your service's signup
 policy; an instance with signup disabled still needs operator-provisioned accounts.
 
+## Private Cloud
+
+On a service that offers Private Cloud, right-click one of your items and choose
+**Save to Private Cloud**. Review the snapshot and confirm the save. In the
+signed-in Dashboard, open **Account → Private Cloud** to find and remove your
+copies. A private save does not publish to any team project. You can still
+choose **Share with team** and follow the project's sharing policy separately.
+
+A new private session copy stores the readable conversation in a compressed
+format. To include tool calls and results for a specific session, turn on the
+option in its preview. Under **Settings → Account**, change the default for
+future cloud copies on your account. This preference also applies to team shares
+on services that offer compact team sessions. Existing copies keep their saved
+contents until you explicitly update or remove them.
+
+Cloud connections need separate authorization to read Private Cloud. A saved
+transcript can give a cloud agent context in a new session. Original native
+sessions remain available through the existing desktop open and resume flows.
+
 ## Right-click item actions
 
 Right-click a resource, project option, member or source folder to see actions
