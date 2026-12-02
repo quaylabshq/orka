@@ -55,6 +55,9 @@ keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["linux-native"] }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+png = "0.18"
+
 [dev-dependencies]
 toml = "0.8"
 

@@ -341,14 +341,7 @@ fn legal_link_url(document: &str) -> Option<&'static str> {
 #[tauri::command]
 pub fn open_legal_link(document: String) -> Result<()> {
     let url = legal_link_url(&document).ok_or("Unknown legal document")?;
-    let status = Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err("Cannot open your browser".into());
-    }
-    Ok(())
+    native::open_default(url).map_err(|_| "Cannot open your browser".into())
 }
 
 #[tauri::command]
@@ -357,15 +350,10 @@ pub async fn open_web_link(url: String) -> Result<()> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("Only HTTP and HTTPS links can be opened".into());
     }
-    let status = tokio::process::Command::new("/usr/bin/open")
-        .arg(url.as_str())
-        .status()
+    tauri::async_runtime::spawn_blocking(move || native::open_default(url.as_str()))
         .await
-        .map_err(|_| "Cannot open your browser")?;
-    if !status.success() {
-        return Err("Cannot open your browser".into());
-    }
-    Ok(())
+        .map_err(|_| "Cannot open your browser")?
+        .map_err(|_| "Cannot open your browser".into())
 }
 
 #[tauri::command]
@@ -1187,12 +1175,17 @@ pub fn open_editor(id: String, file: String) -> Result<()> {
     if !path.is_file() {
         return Err("File unavailable".into());
     }
-    Command::new("/usr/bin/open")
-        .arg("-t")
-        .arg(path)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg("-t")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    native::open_default(path.as_os_str())
 }
 #[tauri::command]
 pub fn session_action(
@@ -1659,6 +1652,19 @@ pub fn background_agent(enabled: bool) -> Result<()> {
         }
         return db::set(&db::open()?, "background", &json!(false));
     }
+    configure_background_agent(enabled)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn configure_background_agent(enabled: bool) -> Result<()> {
+    if enabled {
+        return Err("Background sync is unavailable on this platform".into());
+    }
+    db::set(&db::open()?, "background", &json!(false))
+}
+
+#[cfg(target_os = "macos")]
+fn configure_background_agent(enabled: bool) -> Result<()> {
     let home = db::home()?;
     let directory = home.join("Library/LaunchAgents");
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;

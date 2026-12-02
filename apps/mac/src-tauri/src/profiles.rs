@@ -101,7 +101,7 @@ pub fn credential_service() -> Result<String> {
 }
 
 pub fn background_default() -> bool {
-    current() == "default"
+    cfg!(target_os = "macos") && current() == "default"
 }
 
 pub fn instance_lock(name: &str) -> Result<fs::File> {
@@ -218,9 +218,19 @@ fn queue_callback_for(name: &str, callback: &str) -> Result<()> {
     if !root.is_dir() {
         return Err("The window that requested this sign-in is unavailable".into());
     }
-    let _lock = callback_lock(&root)?;
+    write_opened_link(&root, "auth-callback.json", callback)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn queue_navigation_link(link: &tauri::Url) -> Result<()> {
+    let root = prepare(current())?;
+    write_opened_link(&root, "navigation-link.json", link.as_str())
+}
+
+fn write_opened_link(root: &Path, name: &str, callback: &str) -> Result<()> {
+    let _lock = callback_lock(root)?;
     db::atomic(
-        &root.join("auth-callback.json"),
+        &root.join(name),
         &serde_json::to_vec(
             &json!({"url":callback,"expiresAt":chrono::Utc::now().timestamp()+600}),
         )
@@ -231,8 +241,17 @@ fn queue_callback_for(name: &str, callback: &str) -> Result<()> {
 pub fn take_callback() -> Result<Option<String>> {
     let root = db::root()?;
     let _lock = callback_lock(&root)?;
-    let path = root.join("auth-callback.json");
-    let raw = match fs::read(&path) {
+    if let Some(callback) = read_opened_link(&root.join("auth-callback.json"))? {
+        return Ok(Some(callback));
+    }
+    #[cfg(not(target_os = "macos"))]
+    return read_opened_link(&root.join("navigation-link.json"));
+    #[cfg(target_os = "macos")]
+    Ok(None)
+}
+
+fn read_opened_link(path: &Path) -> Result<Option<String>> {
+    let raw = match fs::read(path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),

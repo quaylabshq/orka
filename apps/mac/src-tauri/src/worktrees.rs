@@ -286,15 +286,15 @@ pub(crate) struct SessionCheckout {
 }
 
 impl SessionCheckout {
-    pub(crate) fn plan_key(&self, tool: &str, relative: &Path) -> String {
-        match &self.observed {
+    pub(crate) fn plan_key(&self, tool: &str, relative: &Path) -> Result<String> {
+        let relative = crate::packages::portable_relative(relative)?;
+        Ok(match &self.observed {
             Some(route) => format!(
-                "{tool}/worktrees/{}/files/{}",
-                db::digest(route.admin.as_os_str().as_encoded_bytes()),
-                relative.display()
+                "{tool}/worktrees/{}/files/{relative}",
+                db::digest(route.admin.as_os_str().as_encoded_bytes())
             ),
-            None => format!("{tool}/files/{}", relative.display()),
-        }
+            None => format!("{tool}/files/{relative}"),
+        })
     }
 }
 

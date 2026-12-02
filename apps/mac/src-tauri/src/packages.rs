@@ -55,6 +55,19 @@ pub fn safe_relative(raw: &str) -> Result<PathBuf> {
     }
     Ok(p.into())
 }
+pub(crate) fn portable_relative(path: &Path) -> Result<String> {
+    let mut names = Vec::new();
+    for component in path.components() {
+        let Component::Normal(name) = component else {
+            return Err("Unsafe relative path".into());
+        };
+        names.push(name.to_str().ok_or("Unsupported file name encoding")?);
+    }
+    let relative = names.join("/");
+    safe_relative(&relative)?;
+    Ok(relative)
+}
+
 pub fn check_existing_directory(base: &Path, target: &Path) -> Result<()> {
     if fs::symlink_metadata(base).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err("Root is a symlink".into());
@@ -168,13 +181,8 @@ pub fn directory(path: &Path) -> Result<Vec<Value>> {
         if !e.file_type().is_file() {
             continue;
         }
-        let rel = e
-            .path()
-            .strip_prefix(path)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .to_string();
-        safe_relative(&rel)?;
+        let relative = e.path().strip_prefix(path).map_err(|e| e.to_string())?;
+        let rel = portable_relative(relative)?;
         let f = capture_file(e.path(), &rel, true)?;
         total += f["size"].as_u64().unwrap_or(0);
         if files.len() >= 200 || total > 4_000_000 || f["size"].as_u64().unwrap_or(0) > 1_000_000 {
@@ -379,4 +387,22 @@ pub(crate) fn recover_project_installations(
         crate::sync::record_result(db, &format!("{id}:{key}"), result)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod relative_path_tests {
+    use super::*;
+
+    #[test]
+    fn local_components_use_portable_separators() {
+        let nested = Path::new("folder with space")
+            .join("nested")
+            .join("résumé.md");
+        assert_eq!(
+            portable_relative(&nested).unwrap(),
+            "folder with space/nested/résumé.md"
+        );
+        assert!(portable_relative(Path::new("")).is_err());
+        assert!(portable_relative(Path::new("../outside")).is_err());
+    }
 }

@@ -14,6 +14,29 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+pub(crate) fn open_default(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let program = "/usr/bin/open";
+    #[cfg(target_os = "linux")]
+    let program = "xdg-open";
+    #[cfg(unix)]
+    {
+        let status = Command::new(program)
+            .arg(target)
+            .status()
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err("The default application could not open the item".into());
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        Err("Opening the default application is unavailable on this platform".into())
+    }
+}
+
 pub fn binary(tool: &str) -> Result<PathBuf> {
     if !["codex", "claude", "pi"].contains(&tool) {
         return Err("Unknown tool".into());

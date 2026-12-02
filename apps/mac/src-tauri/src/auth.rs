@@ -328,11 +328,7 @@ pub async fn begin(method: String, email: Option<String>) -> Result<Value> {
             ("code_challenge_method", "s256"),
             ("code_challenge", &challenge),
         ]);
-        let opened = std::process::Command::new("/usr/bin/open")
-            .arg(url.as_str())
-            .status()
-            .map_err(|e| e.to_string())?;
-        if !opened.success() {
+        if crate::native::open_default(url.as_str()).is_err() {
             cancel()?;
             return Err("Could not open the browser".into());
         }

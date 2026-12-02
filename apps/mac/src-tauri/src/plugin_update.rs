@@ -599,11 +599,38 @@ fn path_missing(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
-#[cfg(target_os = "macos")]
-fn rename_directory(left: &Path, right: &Path, flags: libc::c_uint) -> std::io::Result<()> {
+#[derive(Clone, Copy)]
+enum DirectoryRename {
+    ReplaceAtomically,
+    RequireNew,
+}
+
+fn rename_directory(left: &Path, right: &Path, operation: DirectoryRename) -> std::io::Result<()> {
     let left = CString::new(left.as_os_str().as_bytes())?;
     let right = CString::new(right.as_os_str().as_bytes())?;
-    if unsafe { libc::renamex_np(left.as_ptr(), right.as_ptr(), flags) } != 0 {
+    #[cfg(target_os = "macos")]
+    let result = unsafe {
+        let flags = match operation {
+            DirectoryRename::ReplaceAtomically => libc::RENAME_SWAP,
+            DirectoryRename::RequireNew => libc::RENAME_EXCL,
+        };
+        libc::renamex_np(left.as_ptr(), right.as_ptr(), flags)
+    };
+    #[cfg(target_os = "linux")]
+    let result = unsafe {
+        let flags = match operation {
+            DirectoryRename::ReplaceAtomically => libc::RENAME_EXCHANGE,
+            DirectoryRename::RequireNew => libc::RENAME_NOREPLACE,
+        };
+        libc::renameat2(
+            libc::AT_FDCWD,
+            left.as_ptr(),
+            libc::AT_FDCWD,
+            right.as_ptr(),
+            flags,
+        )
+    };
+    if result != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
@@ -624,7 +651,7 @@ fn stage_package(
     rename_directory(
         &staged.path().join("orka"),
         &root.join(PLUGIN_PATH),
-        libc::RENAME_SWAP,
+        DirectoryRename::ReplaceAtomically,
     )
     .map_err(|_| ERROR)?;
     Ok(())
@@ -688,7 +715,7 @@ fn create_marketplace(root: &Path, archive: &mut ZipArchive<Cursor<&[u8]>>) -> R
     fs::create_dir_all(&plugins).map_err(|_| ERROR)?;
     archive.extract(&plugins).map_err(|_| ERROR)?;
     ensure_legacy_catalog(&staged_root)?;
-    match rename_directory(&staged_root, root, libc::RENAME_EXCL) {
+    match rename_directory(&staged_root, root, DirectoryRename::RequireNew) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(_) => Err(ERROR.into()),

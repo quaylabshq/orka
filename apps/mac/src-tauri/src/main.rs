@@ -37,6 +37,7 @@ mod plugin_connection;
 mod plugin_mcp;
 mod plugin_operations;
 mod plugin_process;
+#[cfg_attr(not(unix), path = "plugin_update_unavailable.rs")]
 mod plugin_update;
 mod private_cloud;
 mod profiles;
@@ -124,6 +125,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-plugin") {
+        #[cfg(unix)]
         plugin_update::record_bridge();
         if let Err(error) = plugin_mcp::run() {
             eprintln!("{error}");
@@ -309,6 +311,25 @@ fn main() {
         }
         return;
     }
+    #[cfg(not(target_os = "macos"))]
+    if let Some(link) = main_window::startup_link(&args) {
+        let routed = if link.host_str() == Some("auth") {
+            auth::callback_profile(link.as_str()).and_then(|owner| {
+                profiles::deliver_auth_callback(&owner, link.as_str(), profiles::current())?;
+                Ok(owner == profiles::current())
+            })
+        } else {
+            profiles::queue_navigation_link(&link).map(|()| true)
+        };
+        match routed {
+            Ok(true) => (),
+            Ok(false) => return,
+            Err(error) => {
+                eprintln!("Orka could not open the link: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     let _instance = match profiles::acquire_instance() {
         Ok(Some(lock)) => lock,
         Ok(None) => {
@@ -320,6 +341,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    #[cfg(unix)]
     plugin_update::record_bridge();
     let mut context = tauri::generate_context!();
     if profiles::current() != "default" {
@@ -327,10 +349,12 @@ fn main() {
             window.incognito = true;
         }
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(settings_lifecycle::SettingsCloseGuard::default())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
+    builder
         .setup(|_app| {
             #[cfg(target_os = "macos")]
             settings_lifecycle::install_quit_menu(_app.handle())?;

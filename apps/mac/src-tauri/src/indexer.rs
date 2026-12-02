@@ -1505,13 +1505,15 @@ fn collect_session_plan_refs(
     let mut validated = Vec::with_capacity(plan_refs.len());
     for path in plan_refs {
         let checked = if let Ok(relative) = path.strip_prefix(plans_dir) {
-            plans::check_path(&checkout.scope, path).map(|()| checkout.plan_key(tool, relative))
+            plans::check_path(&checkout.scope, path)
+                .and_then(|()| checkout.plan_key(tool, relative))
         } else {
             path.strip_prefix(&native_dir)
                 .map_err(|e| e.to_string())
                 .and_then(|relative| {
-                    plans::check_path(native_parent, path)
-                        .map(|()| format!("{tool}/native/{}", relative.to_string_lossy()))
+                    plans::check_path(native_parent, path)?;
+                    let relative = packages::portable_relative(relative)?;
+                    Ok(format!("{tool}/native/{relative}"))
                 })
         };
         match checked {
@@ -1859,7 +1861,7 @@ fn scan_source(
         let result = (|| {
             for relative in &instructions {
                 let path = root.join(relative);
-                let rel = relative.to_string_lossy().to_string();
+                let rel = packages::portable_relative(relative)?;
                 let logical = format!("instructions/{rel}");
                 packages::check_existing_directory(
                     &root,
@@ -1931,12 +1933,11 @@ fn scan_source(
                         if e.file_type().is_file()
                             && e.path().extension().is_some_and(|s| s == "md")
                         {
-                            let rel = e
+                            let relative = e
                                 .path()
                                 .strip_prefix(directory)
-                                .map_err(|e| e.to_string())?
-                                .to_string_lossy()
-                                .to_string();
+                                .map_err(|e| e.to_string())?;
+                            let rel = packages::portable_relative(relative)?;
                             let logical = format!("claude/{rel}");
                             if let Some(path) = claimed_names.get(logical.as_str()) {
                                 if *path != e.path() {
@@ -2449,8 +2450,8 @@ fn scan_source(
                 let relative = entry
                     .path()
                     .strip_prefix(&directory)
-                    .map_err(|e| e.to_string())?
-                    .to_string_lossy();
+                    .map_err(|e| e.to_string())?;
+                let relative = packages::portable_relative(relative)?;
                 let logical = format!("{source}/files/{relative}");
                 report_file(entry.path())?;
                 if let Err(err) = collect_plan_file(

@@ -587,15 +587,11 @@ async fn run_repository_command(
         {
             return Err("Choose a GitHub.com URL".into());
         }
-        let status = std::process::Command::new("/usr/bin/open")
-            .arg(url.as_str())
-            .status()
+        tauri::async_runtime::spawn_blocking(move || crate::native::open_default(url.as_str()))
+            .await
+            .map_err(|_| "Cannot open GitHub in your browser")?
             .map_err(|_| "Cannot open GitHub in your browser")?;
-        return if status.success() {
-            Ok(json!({"ok":true}))
-        } else {
-            Err("Cannot open GitHub in your browser".into())
-        };
+        return Ok(json!({"ok":true}));
     }
     if action == "cancel-clone" || action == "retry-connect" {
         let id = Uuid::parse_str(input["id"].as_str().ok_or("Missing clone job")?)
