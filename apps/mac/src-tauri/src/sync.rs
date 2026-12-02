@@ -886,7 +886,7 @@ pub(crate) fn replace_unavailable_session_copy(
 const OUTBOX_REDACTION_KEY: &str = "sessionOutboxRedactionPrepared";
 
 fn redact_session_snapshot(snapshot: &mut Value) -> Result<()> {
-    if snapshot["kind"] != "session" {
+    if snapshot["kind"] != "session" || crate::team_compact_session::compact(snapshot) {
         return Ok(());
     }
     if let Some(title) = snapshot["title"].as_str() {
@@ -1052,6 +1052,65 @@ pub(crate) fn replace_redacted_outbox(
     queued["value"] = value;
     queued["error"] = Value::Null;
     Ok(true)
+}
+
+fn automatic_team_session(queued: &Value) -> bool {
+    queued["path"] == "/v2/sync/push"
+        && queued["value"]["resource"]["kind"] == "session"
+        && queued["value"]["resource"]["deleted"] != true
+}
+
+async fn prepare_automatic_team_session(
+    db: &rusqlite::Connection,
+    owner: &str,
+    origin: &str,
+    queued: &mut Value,
+    caps: &Value,
+) -> Result<Option<Value>> {
+    if caps["teamCompactSessions"] != 1 {
+        if crate::team_compact_session::compact(&queued["value"]["resource"]) {
+            return Err("409: The service does not accept compact team sessions.".into());
+        }
+        return Ok(None);
+    }
+    let preference =
+        crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await?;
+    let include_tools = preference["includeToolCalls"] == true;
+    if !crate::team_compact_session::needs_replacement(&queued["value"]["resource"], include_tools)?
+    {
+        return Ok(None);
+    }
+    if caps["sessionUploadReconcile"] != 1 {
+        return Err("409: The service cannot reconcile queued team sessions.".into());
+    }
+    let value = &queued["value"];
+    let id = value["id"].as_str().ok_or("Missing request ID")?;
+    let mut replacement = value.clone();
+    let records = crate::history::resource_records(&replacement["resource"])?;
+    crate::team_compact_session::prepare(&mut replacement["resource"], &records, include_tools)?;
+
+    // Reconcile the old bytes before replacing their immutable request ID.
+    // A lost response to the reconcile call can be retried with the same ID.
+    let outcome = api_at(
+        owner,
+        origin,
+        "POST",
+        "/v2/sessions/reconcile",
+        Some(&json!({"projectId":value["projectId"],"deviceId":value["deviceId"],"id":id})),
+    )
+    .await?;
+    match outcome["status"].as_str() {
+        Some("accepted") => Ok(Some(outcome["receipt"].clone())),
+        Some("cancelled") => {
+            db::set(db, &outbox_redaction_key(id), &json!({"value":replacement}))?;
+            if replace_redacted_outbox(db, queued)? {
+                Ok(None)
+            } else {
+                Err("The queued team session changed; retry was preserved.".into())
+            }
+        }
+        _ => Err("The service returned an invalid session reconciliation".into()),
+    }
 }
 
 pub(crate) fn acknowledge_session(
@@ -2762,6 +2821,7 @@ impl<'a> SyncPass<'a> {
                 .map(|q| q["id"].clone()),
         );
         let uploads = outbox.batch(&queued);
+        let mut team_session_capabilities = None;
         if !uploads.is_empty() {
             self.preflight_at.remove(project);
         }
@@ -2831,6 +2891,32 @@ impl<'a> SyncPass<'a> {
                         }
                     }
                 }
+                if automatic_team_session(&q) {
+                    if team_session_capabilities.is_none() {
+                        team_session_capabilities = Some(
+                            api_at(owner, &origin, "GET", "/v2/projects/capabilities", None)
+                                .await?,
+                        );
+                    }
+                    let old_id = q["id"].clone();
+                    if let Some(receipt) = prepare_automatic_team_session(
+                        db,
+                        owner,
+                        &origin,
+                        &mut q,
+                        team_session_capabilities
+                            .as_ref()
+                            .expect("loaded capabilities"),
+                    )
+                    .await?
+                    {
+                        return Ok(Some(receipt));
+                    }
+                    if q["id"] != old_id {
+                        deferred.remove(&old_id);
+                        input = q["value"].clone();
+                    }
+                }
                 if q["path"] == "/v2/sessions/copy" {
                     let id = input["id"].as_str().ok_or("Missing request ID")?;
                     if db::get(db, &copy_state_key(id))?["negotiate"] == true {
@@ -2878,6 +2964,10 @@ impl<'a> SyncPass<'a> {
                         return Ok(Some(receipt));
                     }
                     crate::context_sharing::upload(db, owner, &q).await?;
+                } else if automatic_team_session(&q)
+                    && crate::team_compact_session::compact(&input["resource"])
+                {
+                    crate::team_compact_session::stage(owner, &origin, &input, false).await?;
                 } else if input["resource"]["files"].is_array() {
                     crate::repair::upload(
                         owner,
@@ -3807,6 +3897,10 @@ impl<'a> SyncError<'a> {
 
     fn message(status: u16, body: &Value, fallback: &str) -> String {
         let message = body["error"].as_str().unwrap_or(fallback);
+        if status == 409 && body["code"] == "session_tools_disabled" {
+            return "503: The session tool preference changed. Sync will rebuild the upload."
+                .into();
+        }
         if status == 503
             && body["code"] == "owner_decision_pending"
             && message == "Memory consolidation pending: jev_uncertain"

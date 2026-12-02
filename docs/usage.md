@@ -131,6 +131,8 @@ Choose `codex` or `claude` and optionally `desktop`, `terminal`, `warp`, or `ite
 
 Same-tool resume uses native history. A cross-tool handoff exports a Markdown transcript and opens the target app's new-session composer with the prompt and project folder: `codex://threads/new` for Codex and the documented `claude://code/new` link for Claude. Confirm the folder and send the prefilled prompt to start the new conversation. Orka does not create or name an empty Codex rollout before the first message, or convert internal conversation state. A teammate's continuation is promoted durably to a new Orka identity with an owner activity notice. On latest-only services, promotion uses the exact cached source snapshot even if the teammate has since published an update. Hooks detect continuation immediately; scans also catch modified teammate snapshots.
 
+Use **Share handoff link** from a session’s menu to give someone a browser link. On services that support attachments, Orka selects up to 50 eligible project skills by default. Use **Select all** or **Clear** in **Project skills**, or change individual selections before creating the link. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`. The archive is reference material. Anyone with the link can view the handoff and download its contents until it expires or you revoke it.
+
 Project/resource links require project membership after sign-in. Invites are owner-issued, single-use, and expire after 24 hours. ZIP bundles contain a manifest, hashed file blobs, and an exported transcript for sessions. Import verifies paths, hashes, sizes, and modes before queuing changes.
 
 On an upgraded server with a public service URL, **Invite member** copies a browser link. Open it and click **Open Orka**, or paste it into **Join project** in the app. The app keeps the invite through sign-in and asks you to review sharing before joining. If it belongs to another service, explicitly switch and sign in there first. Previewing the link does not consume it. Older servers retain desktop links and raw tokens. See [browser project join](browser-project-join.md) for implementation and release checks.
@@ -256,6 +258,25 @@ Choose **Link** in the invitation method control to create a joining link. Serve
 delivery open directly on **Copy joining link**. Delivery errors preserve the
 entered email and allow switching to a link. Invites retain your service's signup
 policy; an instance with signup disabled still needs operator-provisioned accounts.
+
+## Private Cloud
+
+On a service that offers Private Cloud, right-click one of your items and choose
+**Save to Private Cloud**. Review the snapshot and confirm the save. In the
+signed-in Dashboard, open **Account → Private Cloud** to find and remove your
+copies. A private save does not publish to any team project. You can still
+choose **Share with team** and follow the project's sharing policy separately.
+
+A new private session copy stores the readable conversation in a compressed
+format. To include tool calls and results for a specific session, turn on the
+option in its preview. Under **Settings → Profile**, change the default for
+future cloud copies on your account. This preference also applies to team shares
+on services that offer compact team sessions. Existing copies keep their saved
+contents until you explicitly update or remove them.
+
+Cloud connections need separate authorization to read Private Cloud. A saved
+transcript can give a cloud agent context in a new session. Original native
+sessions remain available through the existing desktop open and resume flows.
 
 ## Right-click item actions
 
