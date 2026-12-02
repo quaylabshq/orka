@@ -3,6 +3,7 @@ import { test, expect, type Locator, type Page } from "@playwright/test";
 import { settled } from "./fixtures/design-measure.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
+import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -38,8 +39,61 @@ const syncStatus = (page: Page) =>
   page.getByRole("button", { name: /^Needs you/ });
 const projectPicker = (page: Page) =>
   page.getByRole("combobox", { name: "Select project" });
+const repositoryPanel = (page: Page) =>
+  page.getByRole("region", { name: "Project repositories" });
+const repositoryDialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Connect repository", exact: true });
 
 const states: Record<string, State> = {
+  "connect repository: GitHub authorization": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      repositoryPanel(page).getByRole("button", {
+        name: "Connect GitHub",
+        exact: true,
+      }),
+    open: async (page) => {
+      await repositoryConnectionsFixture(page, { github: false });
+      await repositoryPanel(page)
+        .getByRole("button", { name: "Connect GitHub", exact: true })
+        .click();
+      const dialog = repositoryDialog(page);
+      await dialog
+        .getByRole("button", { name: "Connect GitHub", exact: true })
+        .click();
+      await expect(
+        dialog.getByText("ABCD-EFGH", { exact: true }),
+      ).toBeVisible();
+      return dialog;
+    },
+  },
+  "connect repository: workspace location": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      repositoryPanel(page).getByRole("button", {
+        name: "Connect",
+        exact: true,
+      }),
+    open: async (page) => {
+      await repositoryConnectionsFixture(page, {
+        folderSelections: [`/Projects/${"long-workspace-".repeat(8)}`],
+      });
+      await repositoryPanel(page)
+        .getByRole("button", { name: "Connect", exact: true })
+        .click();
+      const dialog = repositoryDialog(page);
+      await dialog.getByText("Change location", { exact: true }).click();
+      await dialog
+        .getByRole("button", { name: "Choose folder", exact: true })
+        .click();
+      await expect(
+        dialog.getByText("Clone to", { exact: false }),
+      ).toContainText("long-workspace-");
+      return dialog;
+    },
+  },
   "startup: browser needs desktop": {
     kind: "error",
     open: async (page) => {

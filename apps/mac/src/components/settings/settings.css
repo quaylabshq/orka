@@ -100,11 +100,24 @@
   .repository-location {
     @apply flex flex-col gap-2;
   }
-  .repository-location span {
+  .repository-location > p > span,
+  .repository-workspace-path > span {
     @apply text-foreground;
   }
   .repository-location details[open] {
     @apply flex flex-col gap-3;
+  }
+  .repository-workspace-row {
+    @apply flex items-start justify-between gap-3;
+  }
+  .repository-workspace-path {
+    @apply min-w-0;
+  }
+  .repository-workspace-path > span {
+    @apply block select-text;
+  }
+  .repository-workspace-row > button {
+    @apply shrink-0;
   }
   .repository-dialog summary {
     @apply cursor-pointer text-label-caption text-muted;
@@ -115,7 +128,10 @@
   .repository-authorization {
     @apply flex flex-col gap-3;
   }
-  .repository-authorization > strong {
+  .repository-authorization-code {
+    @apply flex flex-wrap items-center gap-3;
+  }
+  .repository-authorization-code > strong {
     @apply text-heading-md tracking-widest;
   }
   .repository-local-option {
