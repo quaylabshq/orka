@@ -367,10 +367,14 @@ func (r Reader) priorOperation(q *Queries, input Object, name string) any {
 			return nil
 		}
 	}
-	if result["status"] == "approval_required" {
+	if (result["status"] == "approval_required" || result["status"] == "held") && result["request"] != nil {
 		request := object(result["request"])
-		content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", input["projectId"], request["id"])["content"])
-		if !q.Require(r.Store.requestReadable(q, r.User, text(input["projectId"]), request, object(content["resource"])), 403, "Request access denied") {
+		row := q.One("select payload,content from orka.review_requests where project_id=$1 and id=$2", input["projectId"], request["id"])
+		content := object(row["content"])
+		if passiveMemory(object(row["payload"])) {
+			result = merge(result, Object{"status": "held", "request": heldSummary(object(row["payload"]))})
+		}
+		if !q.Require(r.Store.requestReadable(q, r.User, text(input["projectId"]), request, content), 403, "Request access denied") {
 			return nil
 		}
 	}
@@ -401,6 +405,9 @@ func (r Reader) writeText(q *Queries, name string, input Object) any {
 		incoming = Object{"resourceId": id, "source": "shared", "kind": "memory", "title": input["title"], "logicalPath": "knowledge/" + id + ".md", "deleted": false, "memory": Object{"topic": input["title"], "scope": text(input["scope"]), "provider": "manual", "supersedes": []any{}}}
 		if input["sourceId"] != nil {
 			incoming["sourceId"] = input["sourceId"]
+		}
+		if input["mirrorOf"] != nil {
+			object(incoming["memory"])["mirrorOf"] = input["mirrorOf"]
 		}
 		if input["contextSources"] != nil {
 			incoming["contextSources"] = input["contextSources"]
@@ -442,9 +449,15 @@ func (r Reader) writeText(q *Queries, name string, input Object) any {
 	change := Object{"version": 2, "id": id, "projectId": project, "deviceId": device, "baseRevision": number(input["expectedRevision"]), "resource": incoming}
 	if mode == "suggest" {
 		request := r.Store.governance(q, r.User, "submit", Object{"projectId": project, "change": change})
+		if flag(field(request, "retained")) {
+			return r.saveOperation(q, input, name, Object{"status": "held", "request": request})
+		}
 		return r.saveOperation(q, input, name, Object{"status": "approval_required", "request": request})
 	}
 	receipt := r.Store.change(q, r.User, change, ChangeOptions{})
+	if heldMemoryReceipt(receipt) {
+		return r.saveOperation(q, input, name, Object{"status": "held", "receipt": receipt})
+	}
 	return r.saveOperation(q, input, name, Object{"status": "published", "receipt": receipt})
 }
 func (r Reader) permissions(q *Queries, input Object) any {

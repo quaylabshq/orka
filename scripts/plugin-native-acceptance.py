@@ -31,22 +31,24 @@ blobs = {}
 installation_mode = "allow"
 skill = None
 desktop_connector_capability = 1
+decision_source, unrelated_source, root_decision, folder_decision, selected_memory = (
+    str(uuid.uuid4()) for _ in range(5)
+)
+handoff_mode = "available"
+handoff_prepared = False
 if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
 active_user = uid
-scopes = ["orka.read", "orka.write", "orka.manage"]
-
+scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session"]
 
 def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
 
 def blob(data, path, executable=False):
     digest = hashlib.sha256(data).hexdigest()
     blobs[digest] = data
     return {"path": path, "hash": digest, "size": len(data), "executable": executable}
-
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -63,6 +65,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def handle_call(self):
+        global handoff_prepared
         data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         body = (
             json.loads(data)
@@ -71,7 +74,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else data
         )
         requests.append((self.command, self.path, body))
-        assert self.headers.get("Authorization") == "Bearer native-fixture-token"
+        # Instance discovery also runs before sign-in. Every other tested
+        # service route must use the native fixture credential.
+        if (self.command, self.path) != ("GET", "/v2/instance"):
+            assert self.headers.get("Authorization") == "Bearer native-fixture-token"
         if self.path == "/v2/connector/tools":
             name = body["name"]
             if name == "get_profile":
@@ -82,6 +88,66 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 }
             elif name == "list_skills":
                 result = {"items": []}
+            elif name == "get_project_context":
+                args = body["arguments"]
+                assert args["projectId"] == pid and args["sourceId"] == decision_source
+                assert args["query"] == "orka_type: decision"
+                if handoff_mode == "context_unavailable":
+                    self.respond({"error": "Context unavailable"}, 503)
+                    return
+                if handoff_mode == "context_forbidden":
+                    self.respond({"error": "Project access denied"}, 403)
+                    return
+
+                def decision(ident, scope="", source=decision_source, truncated=False):
+                    return {
+                        "id": ident, "kind": "memory", "projectId": pid,
+                        "sourceId": source, "scope": scope, "revision": 3,
+                        "excerpt": "---\norka_type: decision\n---\nDecision: Preserve a bounded queue.\nReason: An unbounded queue exhausted the worker pool.\n",
+                        "truncated": truncated,
+                    }
+                if handoff_mode == "decision_superseded" and handoff_prepared:
+                    result = {"items": [decision(selected_memory)], "nextCursor": None}
+                elif "cursor" not in args:
+                    result = {
+                        "items": [
+                            decision(str(uuid.uuid4()), source=unrelated_source),
+                            decision(str(uuid.uuid4()), "ingestion-old"),
+                            decision(str(uuid.uuid4()), truncated=True),
+                            decision(selected_memory),
+                            decision(root_decision),
+                        ],
+                        "nextCursor": {"revision": 3, "resourceId": root_decision},
+                    }
+                else:
+                    assert args["cursor"] == {"revision": 3, "resourceId": root_decision}
+                    result = {
+                        "items": [decision(folder_decision, "ingestion")],
+                        "nextCursor": None,
+                    }
+            elif name == "prepare_claude_handoff":
+                args = body["arguments"]
+                assert args["projectId"] == pid and args["goal"] == "Resume ingestion"
+                assert "decisionSourceId" not in args and "decisionScope" not in args
+                ids = args.get("resourceIds", [])
+                if handoff_mode == "decision_revoked" and root_decision in ids:
+                    self.respond({"error": "Source unavailable"}, 404)
+                    return
+                if handoff_mode == "decision_superseded" and root_decision in ids:
+                    handoff_prepared = True
+                sources = [
+                    {
+                        "id": ident, "kind": "memory", "projectId": pid,
+                        "sourceId": decision_source,
+                        "revision": 4 if handoff_mode == "decision_changed" and ident == root_decision else 3,
+                    }
+                    for ident in ids
+                ]
+                result = {
+                    "markdown": "Fixture rationale: an unbounded queue exhausted the worker pool"
+                    if root_decision in ids else "Fixture handoff with caller-selected sources",
+                    "sources": sources,
+                }
             elif name == "review_request":
                 content = base64.b64encode(b"x" * 1_000_000).decode()
                 result = {
@@ -170,7 +236,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.respond({"error": "Unexpected fixture route: " + self.path}, 500)
 
     do_GET = do_POST = do_PUT = handle_call
-
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -504,7 +569,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert "list_projects" in compact(servers), servers
             print("Pi installed the Orka package and discovered the native bridge tools")
 
-        # Framing and local credentials cannot invoke native approval or access content.
         def ipc(value=None, raw=None):
             with socket.socket(socket.AF_UNIX) as channel:
                 channel.settimeout(5)
@@ -533,8 +597,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
                 "operation": "approve",
             }
         )
-        # One host starts several helpers during discovery, chats and parallel work.
-        # Consent belongs to that kernel-verified assistant, not each child or its label.
         worker = Bridge("Concurrent assistant")
         sibling = Bridge("Concurrent assistant")
         connection = worker.tool("get_connection_status")["connection"]["id"]
@@ -552,7 +614,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         worker.close()
         assert sibling.tool("get_profile")["accountId"] == uid
 
-        # A matching client name or spoofed transport metadata is not an identity.
         independent = Bridge("Concurrent assistant", separate_parent=True)
         assert independent.tool("get_connection_status")["connection"]["id"] != connection
         independent.tool("get_profile", error="Approve")
@@ -596,7 +657,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert native({"action": "plugin-requests"})["value"] == []
         native({"action": "plugin-authorization", "operation": "revoke", "input": {"connectionId": connection}})
 
-        # Killing the assistant invalidates its approval even if its child survives.
         parent = Bridge("Exited assistant parent", separate_parent=True)
         approve(parent)
         helper_pid = int(subprocess.check_output(["pgrep", "-P", str(parent.proc.pid)], text=True).strip())
@@ -616,7 +676,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         listed = bridge.rpc("tools/list")
         assert "error" not in listed, listed
         catalog = listed["result"]["tools"]
-        assert len(catalog) == 27 and len({t["name"] for t in catalog}) == 27
+        assert len(catalog) == 28 and len({t["name"] for t in catalog}) == 28
         assert all(
             "connectionProof" not in compact(t)
             and "accountId" not in t["inputSchema"]["properties"]
@@ -633,6 +693,12 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert readonly.tool("get_profile")["accountId"] == uid
         before = len(requests)
         readonly.tool("retry_sync", {"projectId": pid}, error="orka.write")
+        open_session = {
+            "projectId": pid,
+            "resourceId": str(uuid.uuid4()),
+            "tool": "codex",
+        }
+        readonly.tool("open_session", open_session, error="orka.open_session")
         readonly.tool(
             "update_permissions",
             {
@@ -644,10 +710,93 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             error="orka.manage",
         )
         assert len(requests) == before
+        writer_without_launch = Bridge("Write access only")
+        approve(writer_without_launch, ["orka.read", "orka.write"])
+        writer_without_launch.tool("open_session", open_session, error="orka.open_session")
+        writer_without_launch.close()
         approve(bridge)
+        bridge.tool("open_session", open_session, error="Resource unavailable")
         assert bridge.tool("get_profile")["accountId"] == uid
         assert bridge.tool("list_projects")["items"][0]["id"] == pid
         bridge.tool("list_skills", {"projectId": pid})
+        handoff_schema = next(
+            tool["inputSchema"] for tool in readonly.rpc("tools/list")["result"]["tools"]
+            if tool["name"] == "prepare_claude_handoff"
+        )
+        assert handoff_schema["properties"]["decisionSourceId"]["format"] == "uuid"
+        assert "decisionSourceId" not in handoff_schema["required"]
+
+        def handoff_calls(start):
+            return [payload for _, path, payload in requests[start:] if path == "/v2/connector/tools"]
+
+        original = {
+            "projectId": pid, "goal": "Resume ingestion",
+            "sessionIds": [], "resourceIds": [selected_memory],
+        }
+        start = len(requests)
+        original_handoff = readonly.tool("prepare_claude_handoff", original)
+        assert handoff_calls(start) == [{"name": "prepare_claude_handoff", "arguments": original}]
+        scoped = dict(original, decisionSourceId=decision_source, decisionScope="ingestion/jobs")
+        start = len(requests)
+        result = readonly.tool("prepare_claude_handoff", scoped)
+        calls = handoff_calls(start)
+        assert [c["name"] for c in calls] == [
+            "get_project_context", "get_project_context", "prepare_claude_handoff",
+            "get_project_context", "get_project_context",
+        ], calls
+        assert calls[0]["arguments"]["scope"] == "ingestion/jobs"
+        assert calls[2]["arguments"]["resourceIds"] == [root_decision, folder_decision, selected_memory]
+        assert [source["id"] for source in result["sources"]] == [root_decision, folder_decision, selected_memory]
+        assert "worker pool" in result["markdown"]
+
+        start = len(requests)
+        result = readonly.tool("prepare_claude_handoff", dict(original, decisionSourceId=decision_source))
+        assert [source["id"] for source in result["sources"]] == [root_decision, selected_memory]
+        assert handoff_calls(start)[0]["arguments"]["scope"] == ""
+
+        for mode, expected in [
+            ("context_unavailable", ["get_project_context", "prepare_claude_handoff"]),
+            ("decision_revoked", ["get_project_context", "get_project_context", "prepare_claude_handoff", "prepare_claude_handoff"]),
+            ("decision_changed", ["get_project_context", "get_project_context", "prepare_claude_handoff", "prepare_claude_handoff"]),
+            ("decision_superseded", [
+                "get_project_context", "get_project_context", "prepare_claude_handoff",
+                "get_project_context", "prepare_claude_handoff",
+            ]),
+        ]:
+            handoff_mode = mode
+            start = len(requests)
+            assert readonly.tool("prepare_claude_handoff", scoped) == original_handoff
+            calls = handoff_calls(start)
+            assert [c["name"] for c in calls] == expected, calls
+            assert calls[-1]["arguments"] == original
+
+        handoff_mode = "context_forbidden"
+        start = len(requests)
+        readonly.tool("prepare_claude_handoff", scoped, error="Project access denied")
+        assert [c["name"] for c in handoff_calls(start)] == ["get_project_context"]
+        handoff_mode = "available"
+        start = len(requests)
+        readonly.tool(
+            "prepare_claude_handoff", dict(original, decisionScope="ingestion"),
+            error="Choose a repository",
+        )
+        readonly.tool(
+            "prepare_claude_handoff", dict(scoped, decisionScope="../other"),
+            error="Unsafe relative path",
+        )
+        readonly.tool(
+            "prepare_claude_handoff", dict(scoped, decisionScope="ingestion/."),
+            error="Use a repository-relative decision scope",
+        )
+        assert handoff_calls(start) == []
+
+        start = len(requests)
+        capacity = dict(scoped, resourceIds=[str(uuid.uuid4()) for _ in range(10)])
+        result = readonly.tool("prepare_claude_handoff", capacity)
+        assert [source["id"] for source in result["sources"]] == capacity["resourceIds"]
+        assert [c["name"] for c in handoff_calls(start)] == ["prepare_claude_handoff"]
+        print("connector handoff decision lookup, source scope, provenance and fallback passed")
+
         bridge.tool("list_local_skills", {"projectId": pid})
         bridge.tool("list_local_resources", {"projectId": pid, "kind": "memory"})
         bridge.tool(
@@ -675,7 +824,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
                 "action": "policy",
             },
         )
-        # Broker restart retains this exact session for the same unchanged account.
         native({"action": "plugin-stop"})
         bridge.tool("get_profile", error="unavailable")
         assert not (pathlib.Path(location) / "broker.sock").exists()
@@ -745,7 +893,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             ).fetchone()
             is None
         )
-        # The accepted package is intentionally absent from the local resource cache.
         files = [
             blob(
                 b"---\nname: installed-example\ndescription: Native fixture\n---\nComplete skill.\n",
@@ -821,7 +968,6 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             == 3
         )
 
-        # An account switch cannot redirect an old approved session or a displayed pending preview.
         pending_bridge = Bridge("Pending before account switch")
         assert pending_bridge.tool("get_connection_status")["state"] == "pending"
         pending = native({"action": "plugin-requests"})["value"][0]
@@ -879,19 +1025,16 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert old_service.tool("get_profile")["accountId"] == uid
         state = (home / "orka/plugin-connection.json").read_text()
         assert "native-fixture-token" not in state and "access_token" not in state
-        # Explicit Quit / unavailable app never triggers an idle bridge relaunch.
         native({"action": "plugin-stop"})
         revoked.tool("get_profile", error="unavailable")
         time.sleep(0.3)
         assert not (pathlib.Path(location) / "broker.sock").exists()
-        # Discovery succeeds with Orka closed and never launches it.
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
-        assert len(listed["result"]["tools"]) == 27, listed
+        assert len(listed["result"]["tools"]) == 28, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
-        # The idle helper retries when Orka returns, without needing a tool call.
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:
             assert time.monotonic() < deadline, "startup registration did not recover"
@@ -903,7 +1046,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         with (home / "orka/workspace.lock").open("rb") as workspace_lock:
             fcntl.flock(workspace_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             busy = Bridge("Busy desktop")
-            assert len(busy.rpc("tools/list")["result"]["tools"]) == 27
+            assert len(busy.rpc("tools/list")["result"]["tools"]) == 28
             assert busy.tool("get_connection_status")["state"] == "busy"
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:

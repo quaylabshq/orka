@@ -65,7 +65,7 @@ func (s *Store) rolePolicyAction(q *Queries, user, action string, input Object) 
 			}
 			q.Exec("insert into orka.policy_migrations(project_id,author,previous) values($1,$2,$3)", project, user, previous)
 			q.Exec("delete from orka.member_policy where project_id=$1 and class <> 'env'", project)
-			q.Exec("update orka.review_requests set payload=jsonb_set(payload,'{policyRevision}',to_jsonb($2::bigint)) where project_id=$1 and payload->>'status'='pending' and payload->>'type'='change' and (payload->>'policyRevision')::bigint=$3", project, number(p["policyRevision"])+1, p["policyRevision"])
+			q.Exec("update orka.review_requests set payload=jsonb_set(payload,'{policyRevision}',to_jsonb($2::bigint)) where project_id=$1 and payload->>'status'='pending' and payload->>'type'='change' and payload->>'decisionKind' is distinct from 'memory_conflict' and (payload->>'policyRevision')::bigint=$3", project, number(p["policyRevision"])+1, p["policyRevision"])
 		} else if !q.Require(v["migrationHash"] == nil, 409, "Migration already completed; refresh permissions") {
 			return nil
 		}

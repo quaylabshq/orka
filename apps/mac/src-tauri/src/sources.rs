@@ -91,15 +91,18 @@ pub fn scope(project: &Value, resource: &mut Value) {
     }
 }
 
-/// How long a folder newly connected on this Mac waits before its first sync,
-/// so a folder chosen by mistake can be disconnected before a long scan starts.
 pub const NEW_FOLDER_DELAY_MS: i64 = 3 * 60 * 1000;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FirstSync {
+    Now,
+    AfterDelay,
+}
 
 fn sync_after_key(project: &str, source: &str) -> String {
     format!("source-sync-after:{project}:{source}")
 }
 
-/// When a newly connected folder's first sync may start, if that is still ahead.
 pub fn sync_after(db: &rusqlite::Connection, project: &str, source: &str) -> Result<Option<i64>> {
     let key = sync_after_key(project, source);
     Ok(db::get(db, &key)?
@@ -107,7 +110,6 @@ pub fn sync_after(db: &rusqlite::Connection, project: &str, source: &str) -> Res
         .filter(|at| *at > chrono::Utc::now().timestamp_millis()))
 }
 
-/// Starts a waiting folder's first sync now.
 pub(crate) fn clear_sync_after(
     db: &rusqlite::Connection,
     project: &str,
@@ -116,9 +118,6 @@ pub(crate) fn clear_sync_after(
     db::set(db, &sync_after_key(project, source), &Value::Null)
 }
 
-/// The project as sync should see it: folders still waiting for their first
-/// sync are treated as not yet connected on this Mac, so nothing scans them or
-/// writes into them. Also returns when the earliest of them may start.
 pub(crate) fn without_waiting(
     db: &rusqlite::Connection,
     project: &Value,
@@ -134,8 +133,6 @@ pub(crate) fn without_waiting(
             if source["path"].is_string() && source["removedAt"].is_null() {
                 if let Some(at) = sync_after(db, id, source_id)? {
                     source["path"] = Value::Null;
-                    // The rest of this pass must agree with the masked view,
-                    // even if the deadline expires or Sync now clears it.
                     source["firstSyncWaiting"] = json!(true);
                     earliest = Some(earliest.map_or(at, |e| e.min(at)));
                 }
@@ -161,8 +158,6 @@ pub fn start_source_sync(id: String, source_id: String) -> Result<()> {
 
 const PIN_MISMATCH: &str = "This folder does not match the source's saved Git repository. Choose the matching checkout, or ask a project owner to use Reset Git repository in Settings → Source folders.";
 
-// The first key is authoritative for new pins; older URLs are aliases for
-// validating older checkouts and pins after a rename.
 fn linked_keys(repository: &Value) -> Vec<String> {
     repository["cloneUrl"]
         .as_str()
@@ -178,7 +173,6 @@ fn linked_keys(repository: &Value) -> Vec<String> {
         .collect()
 }
 
-// Any matching remote guards against mistakes, not tampering: Git config is editable.
 fn matches_pin(pinned: &str, repository: &Value, keys: &[String]) -> bool {
     if repository["cloneUrl"].is_string() {
         let linked = linked_keys(repository);
@@ -188,7 +182,6 @@ fn matches_pin(pinned: &str, repository: &Value, keys: &[String]) -> bool {
     }
 }
 
-/// A new connection must prove its identity when a pin exists.
 fn check_pin(source: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
     let Some(pinned) = source["remoteKey"].as_str() else {
         return Ok(());
@@ -240,17 +233,14 @@ fn check_link(repository: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
 }
 
 fn pin_conflict(view: &Value, remotes: &Result<Vec<String>>) -> bool {
-    view["sourceRemoteKey"].as_str().is_some_and(|pinned| {
-        match remotes {
+    view["sourceRemoteKey"]
+        .as_str()
+        .is_some_and(|pinned| match remotes {
             Ok(keys) if !keys.is_empty() => !matches_pin(pinned, &view["repository"], keys),
-            // A missing or unreadable remote can only be tolerated for a
-            // checkout that previously proved it matched this pin.
             _ => view["verifiedRemoteKey"] != pinned,
-        }
-    })
+        })
 }
 
-/// Keep local verification bound to this checkout and to the current pin.
 pub(crate) fn refresh_pin_verification(source: &mut Value, previous: &Value) {
     let Some(pinned) = source["remoteKey"].as_str() else {
         return;
@@ -277,8 +267,6 @@ pub fn validate(project: &Value) -> Result<()> {
     Ok(())
 }
 
-/// Sources this pass must leave untouched, including those whose wait expires
-/// while it is running.
 pub(crate) fn paused_upload_sources(project: &Value) -> BTreeSet<String> {
     views(project)
         .into_iter()
@@ -300,15 +288,12 @@ pub(crate) fn upload_paused(paused_sources: &BTreeSet<String>, source_id: &Value
             .is_none_or(|id| paused_sources.contains(id))
 }
 
-/// [`folder_state`] for an entry of a project's `sources`, which keeps its pin
-/// as `remoteKey`; views and legacy projects use other fields.
 pub fn source_folder_state(source: &Value) -> &'static str {
     let mut view = source.clone();
     view["sourceRemoteKey"] = source["remoteKey"].clone();
     folder_state(&view)
 }
 
-/// Presentation-only local state; paths and identity checks remain native.
 pub fn folder_state(source: &Value) -> &'static str {
     if !source["path"].is_string() {
         return "locate";
@@ -353,8 +338,6 @@ pub fn resource_id(project: &Value, kind: &str, path: &str) -> Result<String> {
     Ok(indexer::resource_id(&namespace, kind, path))
 }
 
-/// Why a folder is too broad to be one project's source, if it is: syncing it
-/// would scan a whole disk, account or system area. `root` is canonical.
 pub(crate) fn too_broad(root: &Path, home: Option<&Path>) -> Option<&'static str> {
     if root.parent().is_none() {
         return Some("It is the top of the disk.");
@@ -407,8 +390,6 @@ fn is_mount_root(path: &Path) -> bool {
         return false;
     };
     let mut stats = MaybeUninit::<libc::statfs>::uninit();
-    // statfs initializes the structure on success and reports the mount point
-    // even when it is outside /Volumes or shares a device with its parent.
     if unsafe { libc::statfs(name.as_ptr(), stats.as_mut_ptr()) } != 0 {
         return false;
     }
@@ -538,7 +519,6 @@ pub fn scan_project_folders(path: String) -> Result<Vec<Value>> {
             continue;
         }
         let root = entry.path();
-        // .git can be a directory or a file (worktrees and submodules).
         if !root.join(".git").exists() {
             continue;
         }
@@ -567,8 +547,6 @@ fn pin_candidate(project: &Value, source: &Value) -> Option<(String, Vec<String>
     Some((key, keys))
 }
 
-/// Try again after every catalog refresh. Nothing records a failed attempt as
-/// complete, and the server returns the winner even if another Mac wrote first.
 pub(crate) async fn backfill_remote_pins<F: std::future::Future<Output = Result<Value>> + Send>(
     db: &mut rusqlite::Connection,
     capabilities: &Value,
@@ -599,8 +577,6 @@ pub(crate) async fn backfill_remote_pins<F: std::future::Future<Output = Result<
                 continue;
             };
             let body = pin_request(&project["id"], id, &key);
-            // The workspace lock is held for this pass. Leave enough of the
-            // foreground wait budget for a pending connect or disconnect.
             let response =
                 tokio::time::timeout(std::time::Duration::from_secs(5), post_pin(body)).await;
             match response {
@@ -648,8 +624,6 @@ fn pin_receipt(receipt: Result<Value>, source_id: &str) -> Result<String> {
     Err("Invalid source repository pin response".into())
 }
 
-/// Refresh before matching by name, including folders without any Git remote.
-/// An unavailable or older service leaves the saved catalog usable offline.
 async fn refresh_pin_catalog(db: &mut rusqlite::Connection) -> Result<Option<(String, String)>> {
     let owner = db::get(db, "user")?;
     let config = db::get(db, "config")?;
@@ -678,7 +652,7 @@ pub async fn connect_project_sources(
     paths: Vec<String>,
     source_id: Option<String>,
 ) -> Result<bool> {
-    connect_sources(id, paths, source_id, None, None).await
+    connect_sources(id, paths, source_id, None, None, FirstSync::AfterDelay).await
 }
 pub(crate) async fn connect_sources(
     id: String,
@@ -686,22 +660,23 @@ pub(crate) async fn connect_sources(
     source_id: Option<String>,
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
+    first_sync: FirstSync,
 ) -> Result<bool> {
     if paths.is_empty() || paths.len() > 100 || (source_id.is_some() && paths.len() != 1) {
         return Err("Choose between 1 and 100 source folders".into());
     }
-    // Connecting is a foreground action, often right after creating the project
-    // whose first sync is already queued; ask sync to pause instead of failing.
     let lock = tauri::async_runtime::spawn_blocking(|| {
         projects::wait_for_lock(std::time::Duration::from_secs(30))
     })
     .await
     .map_err(|error| error.to_string())??;
-    connect_sources_locked(id, paths, source_id, context, sharing, None, lock).await
+    connect_sources_locked(
+        id, paths, source_id, context, sharing, None, first_sync, lock,
+    )
+    .await
 }
 
-/// Keep the clone's verified repository binding and the attachment under one
-/// workspace lock. Cloning supplies exactly one finished checkout and source.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn connect_sources_locked(
     id: String,
     paths: Vec<String>,
@@ -709,6 +684,7 @@ pub(crate) async fn connect_sources_locked(
     context: Option<(&str, &str)>,
     sharing: Option<projects::Sharing>,
     binding: Option<(&str, u64)>,
+    first_sync: FirstSync,
     _lock: fs::File,
 ) -> Result<bool> {
     let mut db = db::open()?;
@@ -812,7 +788,6 @@ pub(crate) async fn connect_sources_locked(
                                 && source["path"]
                                     .as_str()
                                     .is_none_or(|path| Path::new(path) == root);
-                            // A same-named folder of another repository is not this source.
                             let other_repository = check_pin(source, &remote).is_err();
                             skipped_pinned |= named && other_repository;
                             named && !other_repository
@@ -850,7 +825,6 @@ pub(crate) async fn connect_sources_locked(
         sources[index]["path"] = json!(root);
         sources[index]["folderIdentity"] = json!(indexer::folder_identity(&root)?);
     }
-    // Validate every selected folder before registration, hooks, or pinning.
     for source in &sources {
         if source["path"]
             .as_str()
@@ -907,12 +881,29 @@ pub(crate) async fn connect_sources_locked(
         .as_object_mut()
         .ok_or("Invalid project")?
         .remove("folderIdentity");
+    let pin = match (&pin_scope, newly_connected.as_slice()) {
+        (Some((owner, origin)), [source_id]) if used.len() == 1 => project["sources"]
+            .as_array()
+            .and_then(|sources| sources.iter().position(|source| source["id"] == *source_id))
+            .map(|index| (index, owner, origin)),
+        _ => None,
+    };
+    if let Some((index, owner, origin)) = pin.filter(|_| first_sync == FirstSync::Now) {
+        // A linked-worktree poll can see the attachment as soon as it is saved.
+        verify_connection_pin(&mut project, index, owner, origin).await?;
+    }
     {
         let tx = db.transaction().map_err(|error| error.to_string())?;
         db::upsert(&tx, "projects", &id, &id, &project)?;
         db::set(&tx, &pending_key, &Value::Null)?;
         if newly_connected.is_empty() {
             SyncQueue::request(&tx, &id, Priority::User, "project")?;
+        } else if first_sync == FirstSync::Now {
+            db::set(&tx, &format!("firstScan:{id}"), &Value::Null)?;
+            for source in &newly_connected {
+                clear_sync_after(&tx, &id, source)?;
+            }
+            SyncQueue::request(&tx, &id, Priority::User, "new folder")?;
         } else {
             let at = chrono::Utc::now().timestamp_millis() + NEW_FOLDER_DELAY_MS;
             db::set(&tx, &format!("firstScan:{id}"), &Value::Null)?;
@@ -922,8 +913,6 @@ pub(crate) async fn connect_sources_locked(
             SyncQueue::request_at(&tx, &id, Priority::User, "new folder", at)?;
         }
         if pin_scope.is_some() && !newly_connected.is_empty() {
-            // Reconcile before the delayed scan, including plain folders that
-            // could not submit a candidate if another Mac pinned concurrently.
             SyncQueue::request(
                 &tx,
                 crate::sync_queue::WORKSPACE,
@@ -934,51 +923,41 @@ pub(crate) async fn connect_sources_locked(
         tx.commit().map_err(|error| error.to_string())?;
     }
 
-    // Claim the pin only after the checkout, hooks and local binding have
-    // passed validation and saved. A batch is already saved as one unit and
-    // workspace sync backfills it, keeping any later conflicting path paused.
-    if used.len() == 1 {
-        if let (Some((owner, origin)), [source_id]) = (&pin_scope, newly_connected.as_slice()) {
-            finish_connection_pin(
-                &mut db,
-                &mut project,
-                source_id,
-                previous_sharing,
-                owner,
-                origin,
-            )
-            .await?;
-        }
+    if let Some((index, owner, origin)) = pin.filter(|_| first_sync == FirstSync::AfterDelay) {
+        finish_connection_pin(
+            &mut db,
+            &mut project,
+            index,
+            previous_sharing,
+            owner,
+            origin,
+        )
+        .await?;
     }
     Ok(!newly_connected.is_empty())
 }
 
-async fn finish_connection_pin(
-    db: &mut rusqlite::Connection,
+async fn verify_connection_pin(
     project: &mut Value,
-    source_id: &str,
-    previous_sharing: Value,
+    index: usize,
     owner: &str,
     origin: &str,
-) -> Result<()> {
-    let Some(index) = project["sources"]
-        .as_array()
-        .and_then(|sources| sources.iter().position(|source| source["id"] == source_id))
-    else {
-        return Ok(());
-    };
+) -> Result<bool> {
     let Some((key, keys)) = pin_candidate(project, &project["sources"][index]) else {
-        return Ok(());
+        return Ok(false);
     };
+    let source_id = project["sources"][index]["id"]
+        .as_str()
+        .ok_or("Missing source")?;
     let body = pin_request(&project["id"], source_id, &key);
-    let source = &mut project["sources"][index];
-    let result = match pin_receipt(post_remote_pin(owner, origin, &body).await, source_id) {
+    match pin_receipt(post_remote_pin(owner, origin, &body).await, source_id) {
         Ok(pin) => {
+            let source = &mut project["sources"][index];
             let matches = matches_pin(&pin, &source["repository"], &keys);
             source["remoteKey"] = json!(pin);
             if matches {
                 refresh_pin_verification(source, &Value::Null);
-                Ok(())
+                Ok(true)
             } else {
                 Err(PIN_MISMATCH.into())
             }
@@ -986,9 +965,23 @@ async fn finish_connection_pin(
         Err(error) if error.starts_with("409:") || error.starts_with("403:") => Err(error),
         Err(error) => {
             eprintln!("source repository pin deferred: {error}");
-            return Ok(());
+            Ok(false)
         }
-    };
+    }
+}
+
+async fn finish_connection_pin(
+    db: &mut rusqlite::Connection,
+    project: &mut Value,
+    index: usize,
+    previous_sharing: Value,
+    owner: &str,
+    origin: &str,
+) -> Result<()> {
+    let result = verify_connection_pin(project, index, owner, origin).await;
+    if matches!(result, Ok(false)) {
+        return Ok(());
+    }
     let project_id = project["id"].as_str().ok_or("Missing project")?.to_owned();
     let tx = db.transaction().map_err(|error| error.to_string())?;
     if result.is_err() {
@@ -996,16 +989,18 @@ async fn finish_connection_pin(
         source["path"] = Value::Null;
         source["folderIdentity"] = Value::Null;
         source["verifiedRemoteKey"] = Value::Null;
+        clear_sync_after(
+            &tx,
+            &project_id,
+            source["id"].as_str().ok_or("Missing source")?,
+        )?;
         project["sharing"] = previous_sharing;
-        clear_sync_after(&tx, &project_id, source_id)?;
     }
     db::upsert(&tx, "projects", &project_id, &project_id, project)?;
     tx.commit().map_err(|error| error.to_string())?;
-    result
+    result.map(|_| ())
 }
 
-// Use the requested snapshot first. Older queued requests can be attributed
-// through their indexed resource or saved binding.
 pub(crate) const OUTBOX_SOURCE: &str = "coalesce(
     json_extract(o.value,'$.resource.sourceId'),
     json_extract(o.value,'$.sourceId'),
@@ -1014,8 +1009,6 @@ pub(crate) const OUTBOX_SOURCE: &str = "coalesce(
     (SELECT json_extract(b.value,'$.base.sourceId') FROM bindings b WHERE b.project=o.project AND b.id=json_extract(o.value,'$.resourceId'))
 )";
 
-/// Queued uploads that may belong to `source`. A change whose source cannot be
-/// determined counts too, so disconnecting never strands unsent work.
 pub(crate) fn queued_for_source(
     db: &rusqlite::Connection,
     project: &str,
@@ -1033,7 +1026,6 @@ pub(crate) fn queued_for_source(
 
 #[tauri::command]
 pub async fn disconnect_project_source(id: String, source_id: String) -> Result<()> {
-    // A running sync pauses for this instead of failing it.
     let _lock = projects::wait_for_lock_async(projects::FOREGROUND_LOCK_WAIT).await?;
     let db = db::open()?;
     let mut project = crate::governance::project(&db, &id)?;
@@ -1041,7 +1033,6 @@ pub async fn disconnect_project_source(id: String, source_id: String) -> Result<
         .as_array_mut()
         .and_then(|sources| sources.iter_mut().find(|source| source["id"] == source_id))
         .ok_or("Repository not found")?;
-    // Only this folder's unsent changes matter; other folders keep syncing.
     match queued_for_source(&db, &id, &source_id)? {
         0 => {}
         1 => return Err("This folder has 1 change waiting to upload. Let it sync, then disconnect the folder.".into()),

@@ -1,4 +1,4 @@
-# Orka plugin 0.3.2
+# Orka plugin 0.3.3
 
 The plugin uses **one login: the account signed in to Orka desktop**. It has one stdio server and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and resource operations.
 
@@ -23,7 +23,13 @@ Orka remembers the selected access for Codex, Claude Code, and Claude when macOS
 
 `get_connection_status` works before approval and reports if Orka is closed, without exposing project content. The connector retries registration when Orka opens.
 
-When upgrading from plugin 0.2.0, update the installed plugin as well as Orka desktop. A local plugin marketplace must also contain the new 0.3.2 package; publishing a desktop release does not refresh a local marketplace. The new package has one stdio `orka` connector. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
+### Update from Orka desktop
+
+Open **Settings → Connectors** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. This works with the default macOS app location and requires the assistant’s plugin-management CLI to be available.
+
+After the update, reopen the assistants shown as updated to load the new skills. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
+
+If you still have plugin 0.2.0, replace it through your assistant using the current desktop-only package. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
 
 Closing the main window keeps Orka available through its menu bar. Explicit Quit stops the broker. Open Orka to use the connector after Quit.
 
@@ -45,7 +51,7 @@ Pi can fetch existing shared memories, skills, and sessions. It can load install
 
 ## Access and tools
 
-The single server exposes 27 unique tools. Reads require `orka.read`. Mutations require `orka.write`; permission changes and request decisions require `orka.manage`, in addition to read access and existing project permissions. Approval cannot bypass service permissions, owner review, source restrictions or revision checks. ENV content is excluded.
+The single server exposes 28 unique tools. Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
 
 | Area | Tools |
 | --- | --- |
@@ -55,6 +61,7 @@ The single server exposes 27 unique tools. Reads require `orka.read`. Mutations 
 | Shared writes and reviews | `create_memory`, `update_plan`, `resolve_conflict`, `get_permissions`, `update_permissions`, `list_requests`, `review_request` |
 | Private local snapshots | `list_local_resources`, `preview_share`, `share_selected` |
 | Local installation | `list_local_skills`, `install_skill` |
+| Session opening | `open_session` |
 | This Mac's sync | `get_sync_status`, `retry_sync`, `repair_sync` |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
@@ -71,12 +78,14 @@ Keep operation IDs when retrying uncertain writes. Reread stale revisions before
 
 Only an explicit request authorizes publishing one selected frozen snapshot. Use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.
 
-`prepare_claude_handoff` returns selected shared excerpts, source revisions and URLs plus supplied current-chat context as Markdown and a starter prompt. It does not transfer unseen history, credentials, local changes or executable agent state, and does not publish a resource.
+`prepare_claude_handoff` returns selected shared excerpts, source revisions and URLs plus supplied current-chat context as Markdown and a starter prompt. When preparing a handoff for one confirmed repository, pass `decisionSourceId` and, for a confirmed folder, `decisionScope`. The desktop connector can add up to two accepted decision memories whose full decision and rationale fit in the service's context preview. The handoff includes their source revisions alongside the sources you selected. It does not transfer unseen history, credentials, local changes or executable agent state, and does not publish a resource.
+
+Use `open_session` only when the user explicitly asks to open a specific session in Codex or Claude. Pass the exact `projectId` and session `resourceId` from `list_sessions` or `list_local_resources`, the target `tool`, and the listed `expectedRevision` for a shared session. The session must be available in this Mac's Orka library and its repository must be connected. Shared snapshots reflect the Mac's latest authorized sync. Opening in the original provider resumes existing history or creates one local copy on first open. Opening in the other provider starts a separate handoff. The default desktop destination opens a prefilled composer for review. A terminal destination can send the initial prompt immediately. Check the destination before repeating an unconfirmed launch.
 
 ## Package locally
 
 ```sh
-node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.2.zip
+node plugins/orka/scripts/package.mjs artifacts/orka-plugin-0.3.3.zip
 ```
 
 This creates one ZIP containing Codex and Claude manifests, a Pi skills package manifest, the shared desktop bridge configuration, skills, and assets. Packaging works offline and contains no account credentials. The default executable is `/Applications/Orka.app/Contents/MacOS/portable-workspace-mac`. For an isolated development app/profile:
@@ -90,7 +99,7 @@ A profile only selects the desktop instance; it never supplies account authority
 For Claude Code:
 
 ```sh
-unzip artifacts/orka-plugin-0.3.2.zip -d artifacts/orka-plugin
+unzip artifacts/orka-plugin-0.3.3.zip -d artifacts/orka-plugin
 claude plugin validate artifacts/orka-plugin/orka --strict
 claude --plugin-dir artifacts/orka-plugin/orka
 ```

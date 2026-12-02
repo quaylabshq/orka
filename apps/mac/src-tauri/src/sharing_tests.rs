@@ -140,6 +140,41 @@ fn sharing_off_preserves_files_and_bindings_without_uploads_or_tombstones() {
 }
 
 #[tokio::test]
+async fn memory_conflict_preference_defaults_on_and_persists_locally() {
+    let f = Fixture::new();
+    let context = json!({
+        "user": db::get(&f.db, "user").unwrap(),
+        "service": db::get(&f.db, "config").unwrap()["apiUrl"],
+    });
+    assert!(crate::settings::memory_newest_edit_wins(&f.db).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["memoryNewestEditWins"],
+        true
+    );
+    crate::settings::settings_command(
+        "memory-newest-edit-wins".into(),
+        context.clone(),
+        Some(json!({"enabled":false})),
+    )
+    .await
+    .unwrap();
+    assert!(!crate::settings::memory_newest_edit_wins(&db::open().unwrap()).unwrap());
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["memoryNewestEditWins"],
+        false
+    );
+    assert!(crate::settings::settings_command(
+        "memory-newest-edit-wins".into(),
+        json!({"user":context["user"],"service":"https://different.example"}),
+        Some(json!({"enabled":true})),
+    )
+    .await
+    .unwrap_err()
+    .contains("Account or service changed"));
+    assert!(!crate::settings::memory_newest_edit_wins(&f.db).unwrap());
+}
+
+#[tokio::test]
 async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     let mut f = Fixture::new();
     set_sharing(&mut f, &[]);
@@ -182,4 +217,28 @@ async fn sharing_settings_persist_and_native_queue_rejects_unselected_kinds() {
     )
     .await
     .is_err());
+}
+
+#[test]
+fn a_codex_thread_name_alone_does_not_requeue_a_shared_session() {
+    let mut f = Fixture::new();
+    seed(&f);
+    set_sharing(&mut f, &["session"]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = f.outbox();
+    assert_eq!(queued.len(), 1);
+    f.accept(&queued[0]["resource"]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+    let binding = &db::rows(&f.db, "SELECT value FROM bindings", &[]).unwrap()[0];
+    fs::write(
+        native::codex_home().unwrap().join("session_index.jsonl"),
+        format!(
+            "{}\n",
+            json!({"id":binding["nativeId"],"thread_name":"Review held uploads"})
+        ),
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
 }

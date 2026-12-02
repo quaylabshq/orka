@@ -40,8 +40,6 @@ fn refresh_scoped(db: &Connection, project: Option<&str>) -> Result<()> {
         return Ok(());
     }
     let paths: Vec<_> = pending.iter().map(|item| item["path"].clone()).collect();
-    // Prefer the running app-server through Rpc::connect, so its catalogue is
-    // invalidated too. Older servers rely on their normal filesystem discovery.
     native::Rpc::connect()?
         .call_optional("skills/list", json!({"cwds":paths,"forceReload":true}))?;
     for item in pending {

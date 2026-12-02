@@ -17,14 +17,12 @@ import threading
 import time
 import uuid
 
-
 MODEL = "claude-sonnet-4-6"
 PROMPT = "Inspect the quartz routing marker in this checkout."
 MEMORY_MARKER = "ORKA_T3_SHARED_QUARTZ_786"
 USER_MARKER = "USER_LOCAL_CONTEXT_FIXTURE_534"
 REPLY = "T3 first prompt fixture reply."
 REPO_ROOT = Path(__file__).resolve().parents[1]
-
 
 class AnthropicFixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_args):
@@ -109,7 +107,6 @@ class AnthropicFixture(http.server.BaseHTTPRequestHandler):
         ).encode()
         self.send(payload, "text/event-stream")
 
-
 def run(command, env, *, cwd=None, input_text=None, timeout=30):
     process = subprocess.run(
         command,
@@ -126,7 +123,6 @@ def run(command, env, *, cwd=None, input_text=None, timeout=30):
     )
     return process.stdout.strip()
 
-
 def orka_test(binary, env, action, **values):
     result = json.loads(
         run(
@@ -138,12 +134,10 @@ def orka_test(binary, env, action, **values):
     assert "error" not in result, result
     return result
 
-
 def seed_cached_projects(binary, env, sources, origin):
     root = Path(orka_test(binary, env, "profile-info")["root"])
     assert root == Path(env["ORKA_TEST_HOME"]) / "orka", root
     user = str(uuid.uuid4())
-    # The first prompt uses Orka's cached resources. Seed that cache without creating a Keychain session.
     (root / "account").write_text(user)
     orka_test(binary, env, "snapshot")
     service_root = root / "services" / hashlib.sha256(origin.encode()).hexdigest()
@@ -190,11 +184,9 @@ def seed_cached_projects(binary, env, sources, origin):
                 (resource["resourceId"], project["id"], json.dumps(resource)),
             )
 
-
 def init_project(path, env, existing_orka_binary=None, *, disable_hooks=False):
     config = path / ".claude/settings.local.json"
     config.parent.mkdir(parents=True)
-    # Keep the fixture's user settings in Git so T3 checks them out before Claude starts.
     payload = json.dumps(
         {
             "hookSpecificOutput": {
@@ -205,7 +197,6 @@ def init_project(path, env, existing_orka_binary=None, *, disable_hooks=False):
     )
     hooks = [{"type": "command", "command": f"printf '%s\\n' {shlex.quote(payload)}"}]
     if existing_orka_binary is not None:
-        # Simulate a previously installed worktree file hook running alongside the launch plugin.
         existing_command = shlex.join(
             [existing_orka_binary, "--profile", "default", "--orka-hook", "claude"]
         )
@@ -219,7 +210,6 @@ def init_project(path, env, existing_orka_binary=None, *, disable_hooks=False):
     run(["git", "add", "--", ".claude/settings.local.json"], env, cwd=path)
     run(["git", "commit", "-m", "Fixture user settings"], env, cwd=path)
     return original
-
 
 def test_thread(
     binary,
@@ -280,7 +270,6 @@ def test_thread(
         ).read_bytes() == original, checkout
     assert run(["git", "status", "--porcelain"], env, cwd=actual_worktree) == ""
 
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -304,7 +293,6 @@ def main():
             parser.error(f"--{name} must point to an executable")
         setattr(args, name, str(path))
     with open(args.t3, "rb") as binary:
-        # The npm launcher downloads its runtime into a fresh T3 home. This fixture uses the release executable.
         if binary.read(2) == b"#!":
             parser.error(
                 "--t3 must point to the extracted release executable, not the npm launcher"
@@ -315,7 +303,6 @@ def main():
         if binary_bytes.find(b"--orka-test") < 0:
             parser.error("--binary must point to an Orka debug executable")
 
-    # A space in the fixture path also checks the launch argument's quoting.
     with tempfile.TemporaryDirectory(
         prefix="orka t3 worktree "
     ) as directory, http.server.ThreadingHTTPServer(
@@ -492,7 +479,6 @@ def main():
                     child.wait()
             fixture.shutdown()
             fixture_thread.join()
-
 
 if __name__ == "__main__":
     main()

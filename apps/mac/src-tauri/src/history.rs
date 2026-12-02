@@ -24,7 +24,7 @@ pub(crate) const SESSION_SIZE_ERROR: &str = "Session exceeds 128 MB; source pres
 pub(crate) const UNATTRIBUTED_SESSION_PREFIX: &str = "history:unattributed:";
 pub(crate) const UNATTRIBUTED_SESSION_ERROR: &str =
     "Session exceeds 128 MB; Orka could not identify its project. Source preserved.";
-const MAX_ATTRIBUTION_PREFIX: u64 = 1024 * 1024;
+pub(crate) const MAX_ATTRIBUTION_PREFIX: u64 = 1024 * 1024;
 const MAX_TOTAL: usize = 256 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -181,8 +181,6 @@ pub struct Rollout {
     pub records: Vec<Value>,
 }
 
-// Oldest ancestor first, followed by the complete leaf. Ancestors contain only
-// the prefix inherited by their child, never later messages from another fork.
 pub struct History {
     pub rollouts: Vec<Rollout>,
 }
@@ -247,7 +245,10 @@ pub(crate) fn session_file(path: &Path) -> Result<fs::File> {
 }
 
 pub(crate) fn reader(path: &Path) -> Result<Box<dyn Read>> {
-    let file = session_file(path)?;
+    decoded_reader(path, session_file(path)?)
+}
+
+pub(crate) fn decoded_reader<'a>(path: &Path, file: impl Read + 'a) -> Result<Box<dyn Read + 'a>> {
     if path.to_string_lossy().ends_with(".jsonl.zst") {
         let mut decoder = zstd::stream::read::Decoder::new(file).map_err(native_read_error)?;
         decoder.window_log_max(27).map_err(|e| e.to_string())?;
@@ -262,7 +263,6 @@ fn read(path: &Path, prefix: Option<u64>) -> Result<Vec<u8>> {
         return Err("History exceeds its file or size boundary".into());
     }
     let mut bytes = Vec::new();
-    // Codex's inherited offsets address decoded JSONL bytes, not compressed bytes.
     reader(path)?
         .take(prefix.unwrap_or(MAX_FILE + 1))
         .read_to_end(&mut bytes)
@@ -402,9 +402,6 @@ fn candidate_uuids(name: &str) -> Vec<&str> {
     ids
 }
 
-/// Indexes Codex rollout filenames once per scan so resolving current segments
-/// and paginated ancestors does not re-walk `sessions/` and `archived_sessions/`
-/// for every transcript.
 pub(crate) struct CodexSegmentIndex {
     home: PathBuf,
     by_id: HashMap<String, Vec<PathBuf>>,
@@ -528,9 +525,6 @@ impl CodexSegmentIndex {
         resolve_current_path(&self.home, path, id, &candidates)
     }
 
-    /// Use collected ancestry candidates when an interrupted traversal cannot
-    /// prove the current generation. The caller must verify the entire catalog
-    /// manifest before using the reconstructed snapshot.
     pub(crate) fn catalog_read_path(&mut self, path: &Path, id: &str) -> Result<(PathBuf, bool)> {
         if self.error.as_deref() == Some(NATIVE_READ_UNAVAILABLE) {
             self.error = None;
@@ -592,6 +586,27 @@ fn segments(home: &Path, id: &str) -> Result<Vec<Segment>> {
     Ok(candidates)
 }
 
+// Codex compresses a rollout in place after recording its path, so the index can
+// name a `.jsonl` file that now exists only as its `.jsonl.zst` sibling. Accept
+// that sibling only when the recorded file is gone; the caller still verifies it.
+fn indexed_rollout_file(indexed: &Path) -> Option<PathBuf> {
+    match fs::symlink_metadata(indexed) {
+        Ok(metadata) => metadata.is_file().then(|| indexed.to_path_buf()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let name = indexed.file_name()?.to_str()?;
+            if !name.ends_with(".jsonl") {
+                return None;
+            }
+            let compressed = indexed.with_file_name(format!("{name}.zst"));
+            fs::symlink_metadata(&compressed)
+                .ok()?
+                .is_file()
+                .then_some(compressed)
+        }
+        Err(_) => None,
+    }
+}
+
 // Codex can replace a rollout when entering multi-agent v2, keeping the thread
 // ID but restarting ordinals. Its state index identifies the current generation.
 // This optional lookup never starts an app server, repairs its index, or creates
@@ -638,11 +653,10 @@ fn indexed_v2_segment<'a>(home: &Path, id: &str, candidates: &'a [Segment]) -> O
         || indexed
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
-        || !fs::symlink_metadata(indexed).ok()?.is_file()
     {
         return None;
     }
-    let indexed = indexed.canonicalize().ok()?;
+    let indexed = indexed_rollout_file(indexed)?.canonicalize().ok()?;
     let selected = candidates
         .iter()
         .find(|candidate| candidate.path.canonicalize().ok().as_ref() == Some(&indexed))?;
@@ -669,8 +683,6 @@ fn indexed_v2_segment<'a>(home: &Path, id: &str, candidates: &'a [Segment]) -> O
     {
         return None;
     }
-    // A valid index can lag behind an appended segment. Do not mistake an
-    // indexed ancestor for the current generation and silently omit its child.
     for child in candidates
         .iter()
         .filter(|child| child.ordinal > selected.ordinal)
@@ -775,7 +787,7 @@ fn parent_prefix(home: &Path, id: &str, end: u64, offset: u64) -> Result<Vec<u8>
     parent_prefix_in(segments(home, id)?, end, offset).map(|(bytes, _, _)| bytes)
 }
 
-fn codex_record_shape(record: &Value) -> bool {
+pub(crate) fn codex_record_shape(record: &Value) -> bool {
     record["type"].is_string()
         && record["payload"].is_object()
         && (record["payload"]["type"] != "thread_settings_applied"
@@ -871,8 +883,6 @@ fn visit_stored_lines(
     if length != size {
         return Err("History size does not match the manifest".into());
     }
-    // Keep parser and formatter memory bounded for a single exceptional
-    // record as well as for a history with many ordinary records.
     const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
     let mut reader = BufReader::with_capacity(64 * 1024, blob.take(size + 1));
     let mut digest = Sha256::new();
@@ -921,8 +931,6 @@ fn visit_stored_jsonl(
     })
 }
 
-/// A prior successful stored Conversation decoded these exact content hashes.
-/// Recheck the bytes, lengths and transcript record limit before exposing its prefix.
 pub(crate) fn authenticate_transcript_prefix(
     scope: &db::CacheScope,
     resource: &Value,
@@ -934,9 +942,6 @@ pub(crate) fn authenticate_transcript_prefix(
     Ok(())
 }
 
-/// Visit immutable snapshot records in manifest lineage order (leaf first).
-/// The reader stores each segment separately, then presents oldest ancestors
-/// first. It publishes pages only after all blob checks have succeeded.
 pub(crate) fn visit_stored_transcript(
     scope: &db::CacheScope,
     resource: &Value,
@@ -1306,8 +1311,6 @@ impl History {
         if meta.get("history_mode") != Some(&json!("paginated")) {
             return Err("Expected paginated history".into());
         }
-        // A portable copy gets a new native identity and fresh pagination
-        // ordinals; retained items, turn IDs, and conversation text stay intact.
         for key in [
             "history_base",
             "forked_from_id",
@@ -1367,8 +1370,6 @@ impl History {
     }
 }
 
-/// Redacted snapshot bytes held for one operation. A manifest does not imply
-/// those bytes were written to the blob store.
 #[derive(Default)]
 pub(crate) struct SessionContent {
     files: Vec<(Value, Vec<u8>)>,
@@ -1407,8 +1408,6 @@ impl SessionContent {
     }
 }
 
-/// One read or export can use native bytes together with the ordinary frozen
-/// snapshot format. Native bytes leave memory only if explicitly persisted.
 pub(crate) struct SessionRead {
     pub(crate) resource: Value,
     content: Option<SessionContent>,
@@ -1478,9 +1477,6 @@ pub(crate) struct SessionSnapshot {
     pub(crate) ancestor_cwds: Vec<PathBuf>,
 }
 
-/// Builds a redacted session manifest from already-parsed leaf records without
-/// re-reading or re-parsing the transcript, returning the redacted records and
-/// file stamps of every input segment for scan caching.
 pub(crate) fn session_snapshot(
     tool: &str,
     path: &Path,
@@ -1636,8 +1632,6 @@ pub(crate) fn session_content(
     Ok(SessionContent::single(native::encode(&records)))
 }
 
-/// Rebuild a stored session snapshot through the same record redaction used
-/// for new snapshots, preserving the frozen revision rather than the live file.
 pub fn redacted_files(source: &Value, files: &Value) -> Result<Vec<Value>> {
     let resource = json!({"source":source,"files":files});
     if source == "codex" {

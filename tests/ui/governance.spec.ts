@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import type { FileManifestEntry } from "../../apps/mac/src/components/diff-model.js";
+import type { FileManifestEntry } from "../../apps/mac/src/components/reader/diff-model.js";
 import {
   defaultProjectRules,
   defaultRolePolicies,
@@ -7,7 +7,6 @@ import {
   type ProjectRules,
 } from "@portable/protocol";
 
-// Saved policies are independent of the defaults for newly created projects.
 const savedProjectRules: ProjectRules = {
   instructions: { mode: "suggest", create: "suggest", canShare: false },
   memory: { mode: "suggest", create: "suggest", canShare: false },
@@ -57,8 +56,6 @@ async function fixture(
         projectId: "project",
         resource: {
           ...resource,
-          // A draft is its own row unless the test wants it on the resource
-          // that also has a shared update waiting.
           resourceId:
             mode === "draft-blocked" ? resource.resourceId : "saved-learning",
           kind: "memory",
@@ -533,12 +530,10 @@ const requestInfo = (page: Page) =>
   page.getByRole("complementary", { name: "Review information" });
 const reviews = (page: Page) =>
   page.getByRole("region", { name: "Reviews", exact: true });
-/** A titled table on the Open view; its name is the heading plus a count. */
 const section = (
   page: Page,
   title: "To decide" | "Sent by you" | "On this Mac",
 ) => reviews(page).getByRole("region", { name: new RegExp(`^${title} \\d+$`) });
-/** The button that names a row; the row and the button both open the review. */
 const rowButton = (scope: Locator, title: string) =>
   scope.getByRole("button", { name: title, exact: true });
 const toMembers = async (page: Page) => {
@@ -596,7 +591,6 @@ test("Reviews stays reachable from Settings and lists every request without pagi
   await expect(screen).toBeVisible();
   const requests = section(page, "To decide");
   await expect(requests).toHaveAccessibleName("To decide 12");
-  // Every request renders at once; there is no paging.
   await expect(
     requests.getByRole("button", { name: /^Request \d+$/ }),
   ).toHaveCount(12);
@@ -774,7 +768,7 @@ test("local review keeps a readable diff when modern renderer features are unava
 }) => {
   const adapterRequests: string[] = [];
   page.on("request", (request) => {
-    if (request.url().includes("/src/components/pierre-diff.tsx"))
+    if (request.url().includes("/src/components/reader/pierre-diff.tsx"))
       adapterRequests.push(request.url());
   });
   await page.addInitScript(() => {
@@ -962,7 +956,6 @@ test("an in-flight local publication keeps the review open and prevents duplicat
   await expect(dialog).toHaveCount(0);
 });
 
-// An item with both a shared update and local edits gets a row for each.
 test("local edits stay reviewable when a shared update is waiting on the same item", async ({
   page,
 }) => {
@@ -1036,7 +1029,6 @@ test("request approval sends the exact reviewed hash and reports stale proposals
   await expect(
     page.locator("[data-orka-toast]").getByRole("status"),
   ).toHaveText("Suggestion needs a fresh review");
-  // A stale decision keeps its page, with the new status and no buttons.
   await expect(requestInfo(page)).toContainText("Needs refresh");
   await expect(
     review.getByRole("button", { name: "Approve", exact: true }),
@@ -1289,7 +1281,6 @@ for (const viewport of [
       });
       await expect(approve).toBeInViewport();
       await expect(approve).toBeEnabled();
-      // Focus moves onto the page, so the keyboard does not stay on a hidden row.
       await expect(reviews(page)).toBeFocused();
       await expect(
         page.getByRole("navigation", { name: "Requests", exact: true }),
@@ -1321,7 +1312,6 @@ test("request review loads in place, retries failed reads, and respects review p
   });
   await rowButton(section(page, "Sent by you"), "Sample skill").click();
   const review = requestPage(page);
-  // The name comes from the list, so it is there while the rest loads.
   await expect(
     review.getByRole("heading", { name: "Sample skill", exact: true }),
   ).toBeVisible();

@@ -1,4 +1,3 @@
-//! Native session-storage measurements, driven by scripts/benchmark-session-storage.py.
 use super::*;
 use crate::{commands, local_resources, selective_sharing};
 use std::{
@@ -145,7 +144,6 @@ impl Storage {
 fn counters() -> (u64, u64) {
     let mut io = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
     let mut mem = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-    // Both calls initialize the correctly sized macOS SDK structures on success.
     unsafe {
         assert_eq!(
             libc::proc_pid_rusage(libc::getpid(), libc::RUSAGE_INFO_V2, io.as_mut_ptr().cast()),
@@ -424,7 +422,6 @@ async fn share_first() {
     assert!(String::from_utf8_lossy(&original).contains("Approved fixture"));
     request["previewToken"] = preview["previewToken"].clone();
 
-    // The edit and archive move occur after approval and before the initial network attempt.
     append(
         &path,
         "codex",

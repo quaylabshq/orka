@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -14,13 +14,17 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
   const directory = await mkdtemp(join(tmpdir(), "orka-plugin-test-"));
   const script = resolve("plugins/orka/scripts/package.mjs");
   try {
-    const output = join(directory, "orka.zip");
-    await run(process.execPath, [script, output]);
-    const entry = async (path: string) =>
-      JSON.parse((await run("unzip", ["-p", output, `orka/${path}`])).stdout);
     const manifest = JSON.parse(
       await readFile("plugins/orka/plugin.json", "utf8"),
     );
+    const output = join(
+      directory,
+      "artifacts",
+      `orka-plugin-${manifest.version}.zip`,
+    );
+    await run(process.execPath, [script], { cwd: directory });
+    const entry = async (path: string) =>
+      JSON.parse((await run("unzip", ["-p", output, `orka/${path}`])).stdout);
     assert.deepEqual(await entry(".mcp.json"), {
       mcpServers: {
         orka: {
@@ -111,6 +115,24 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
         /connectionProof|desktopLinked|Use account in Orka|remote `get_profile`/,
       );
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+await test("plugin packaging rejects symlinks inside the package", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "orka-plugin-test-"));
+  try {
+    const fixture = join(directory, "orka");
+    await cp("plugins/orka", fixture, { recursive: true });
+    await symlink(resolve("README.md"), join(fixture, "skills", "linked-file"));
+    await assert.rejects(
+      run(process.execPath, [
+        join(fixture, "scripts/package.mjs"),
+        join(directory, "orka.zip"),
+      ]),
+      /Invalid plugin package entry/,
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

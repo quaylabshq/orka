@@ -7,30 +7,49 @@ import (
 	"unicode/utf8"
 )
 
-type ChangeOptions struct{ Preview, Review, Exact, LegacyReview bool }
+type ChangeOptions struct {
+	Preview, Review, Exact, LegacyReview bool
+	memoryEdit                           memoryEditTime
+	// A reviewed decision commits the selected bytes against the immutable original upload.
+	Original Object
+}
 
-func (s *Store) beginChange(q *Queries, user string, input Object) (int64, Object) {
+func (s *Store) beginChange(q *Queries, user string, input Object) (int64, Object, Object) {
 	project := text(input["projectId"])
 	locked := q.One("select revision from orka.projects where id=$1 for update", project)
 	s.member(q, user, project)
 	s.checkDevice(q, user, text(input["deviceId"]))
-	prior := q.One("select request_hash,payload from orka.receipts where project_id=$1 and author=$2 and id=$3", project, user, input["id"])
-	if prior != nil {
+	prior := q.One(`select r.request_hash,r.payload,m.author as decision_author,m.request_hash as decision_hash,m.payload as decision
+		from (select 1) guard left join orka.receipts r on r.project_id=$1 and r.author=$2 and r.id=$3
+		left join orka.review_requests m on m.project_id=$1 and m.id=$3 and m.payload->>'decisionKind'=$4`, project, user, input["id"], memoryConflict)
+	if prior["payload"] != nil {
 		if !q.Require(!flag(field(prior["payload"], "sessionUploadCancelled")), 409, "Session upload request was cancelled") {
-			return 0, nil
+			return 0, nil, nil
 		}
 		if !q.Require(text(prior["request_hash"]) == Hash(input), 409, "Retry ID reused with different content") {
-			return 0, nil
+			return 0, nil, nil
 		}
 		receipt := clone(object(prior["payload"]))
 		event := s.visibleEvent(q, user, project, object(receipt["event"]))
 		if !q.Require(event != nil, 403, "Receipt access denied") {
-			return 0, nil
+			return 0, nil, nil
 		}
 		receipt["event"] = event
-		return number(locked["revision"]), receipt
+		if decision := object(prior["decision"]); heldMemoryReceipt(receipt) && passiveMemory(decision) {
+			content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", project, input["id"])["content"])
+			// This receipt contains only the visible accepted version. Losing
+			// access to a frozen alternative limits inspection, not replay.
+			if s.requestReadable(q, user, project, decision, content) {
+				s.inspectMemoryHold(q, project, decision, content)
+			}
+		}
+		return number(locked["revision"]), receipt, nil
 	}
-	return number(locked["revision"]) + 1, nil
+	pending := object(prior["decision"])
+	if pending != nil && !q.Require(prior["decision_author"] == user && prior["decision_hash"] == memoryRequestHash(input), 409, "Retry ID reused with different content") {
+		return 0, nil, nil
+	}
+	return number(locked["revision"]) + 1, nil, pending
 }
 
 // Recover the immutable ACK without resending an old snapshot. Cancellation
@@ -56,6 +75,9 @@ func (s *Store) reconcileSessionUpload(q *Queries, user string, input Object) Ob
 		}
 		receipt["event"] = event
 		return Object{"status": "accepted", "receipt": receipt}
+	}
+	if !q.Require(q.One("select 1 from orka.review_requests where project_id=$1 and id=$2 and payload->>'decisionKind'=$3", project, input["id"], memoryConflict) == nil, 409, "Request is not a session upload") {
+		return nil
 	}
 	tombstone := Object{"sessionUploadCancelled": true}
 	q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", project, user, input["id"], Hash(tombstone), tombstone)
@@ -91,12 +113,18 @@ func (s *Store) saveChange(q *Queries, user string, input Object, revision int64
 	q.Exec("insert into orka.resources values($1,$2,$3,$4) on conflict(project_id,id) do update set revision=excluded.revision,payload=excluded.payload", project, resource["resourceId"], resource["revision"], resource)
 	s.saveSnapshot(q, project, resource)
 	event := Object{"revision": revision, "resource": resource, "conflicts": conflicts, "activity": activity}
+	if proof := object(resource["memorySource"]); !flag(resource[memoryTimeDerived]) && proof["resourceId"] != nil && number(proof["revision"]) > 0 {
+		event["evidenceScore"], event["evidenceReason"] = 2, "verified_source_revision"
+	}
 	if len(resolutions) > 0 {
 		event["memoryResolutions"] = resolutions
 	}
 	receipt := Object{"event": event, "conflict": len(conflicts) > 0}
 	q.Exec("update orka.projects set revision=$2 where id=$1", project, revision)
 	q.Exec("insert into orka.events values($1,$2,$3)", project, revision, event)
+	if policyClass(resource) == "memory" {
+		q.memoryChanges = append(q.memoryChanges, resource)
+	}
 	q.Exec("insert into orka.receipts values($1,$2,$3,$4,$5)", project, user, input["id"], Hash(input), receipt)
 	return receipt
 }
@@ -157,12 +185,19 @@ func (s *Store) mergeFiles(q *Queries, project string, base, current, incoming O
 	return result
 }
 func (s *Store) change(q *Queries, user string, input Object, options ChangeOptions) Object {
-	revision, prior := s.beginChange(q, user, input)
+	identity := input
+	if options.Original != nil {
+		identity = options.Original
+	}
+	revision, prior, previous := s.beginChange(q, user, identity)
 	if prior != nil || q.err != nil {
 		return prior
 	}
 	project := text(input["projectId"])
-	incoming := object(input["resource"])
+	incoming := clone(object(input["resource"]))
+	delete(incoming, "memorySource") // Proof is computed at admission from the locked project.
+	delete(incoming, memoryEditedAtField)
+	delete(incoming, memoryTimeDerived)
 	id := text(incoming["resourceId"])
 	if !s.requireActiveSource(q, project, incoming["sourceId"]) {
 		return nil
@@ -196,7 +231,22 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	}
 	s.verifyFiles(q, project, user, array(incoming["files"]))
 	s.sourcePermissions(q, user, project, incoming, existing, options.Preview)
-	exactVersion := flag(incoming["deleted"]) && text(incoming["kind"]) != "session" || flag(access["governed"]) && includes([]string{"instructions", "skill", "plan"}, policyClass(existing))
+	var timeDerivedSource bool
+	if !flag(incoming["deleted"]) && text(field(incoming["memory"], "mirrorOf")) != "" {
+		source := s.memoryMirrorSource(q, user, project, existing, incoming)
+		if source != nil && memoryFileHash(source) == memoryFileHash(incoming) {
+			incoming["memorySource"] = Object{"resourceId": source["resourceId"], "revision": source["revision"]}
+			timeDerivedSource = flag(source[memoryTimeDerived])
+		} else if options.Exact {
+			q.Require(false, 409, "The source of record changed; refresh the memory")
+			return nil
+		}
+	}
+	// A composed skill must come from a client that verified the package
+	// against the current revision. Generic text merging can break its steps.
+	exactVersion := text(existing["kind"]) == "skill" ||
+		flag(incoming["deleted"]) && text(incoming["kind"]) != "session" ||
+		flag(access["governed"]) && includes([]string{"instructions", "plan"}, policyClass(existing))
 	if existing != nil && exactVersion && !q.Require(number(input["baseRevision"]) == number(existing["revision"]), 409, "Resource changed; refresh and review the exact version again") {
 		return nil
 	}
@@ -213,6 +263,10 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		return nil
 	}
 	if current == nil && !q.Require(number(input["baseRevision"]) == 0, 409, "Unknown base revision") {
+		return nil
+	}
+	s.checkSkillLinks(q, project, current, incoming)
+	if q.err != nil {
 		return nil
 	}
 	var base Object
@@ -236,7 +290,8 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	if current != nil {
 		owner = text(current["owner"])
 	}
-	resource := merge(incoming, Object{"hash": Hash(Object{"files": incoming["files"], "deleted": incoming["deleted"]}), "projectId": project, "revision": revision, "owner": owner, "updatedBy": user, "updatedAt": stamp()})
+	revisionFields := Object{"projectId": project, "revision": revision, "owner": owner, "updatedBy": user, "updatedAt": stamp()}
+	resource := merge(incoming, merge(revisionFields, Object{"hash": Hash(Object{"files": incoming["files"], "deleted": incoming["deleted"]})}))
 	if text(current["kind"]) == "session" && user != text(current["owner"]) {
 		if !q.Require(p["rolePolicies"] != nil && flag(incoming["deleted"]) && (len(array(incoming["files"])) == 0 || Hash(incoming["files"]) == Hash(current["files"])), 403, "Copy a teammate session before editing it") {
 			return nil
@@ -248,6 +303,7 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 	}
 	differs := current != nil && (Hash(current["files"]) != Hash(resource["files"]) || current["deleted"] != resource["deleted"])
 	resolutions := []any{}
+	var winnerTime int64
 	if text(resource["kind"]) == "memory" && !flag(resource["deleted"]) && !options.Exact && !(flag(access["governed"]) && policyClass(resource) == "instructions") {
 		read := func(r Object) string {
 			if r == nil || flag(r["deleted"]) || len(array(r["files"])) == 0 {
@@ -265,23 +321,42 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 		if current != nil {
 			details["currentAuthor"] = current["updatedBy"]
 		}
-		merged, answers, err := ConsolidateMemory(q.ctx, original, accepted, proposed, details, s.Resolver)
+		planner := ConsolidateMemory
+		if policyClass(resource) == "memory" {
+			planner = ConsolidateLearnedMemory
+			details["sharedBaseKnown"] = base != nil
+			if text(field(resource["memory"], "mirrorOf")) != "" {
+				details["verifiedMirror"] = verifiedMemoryMirror{sourceID: text(field(resource["memorySource"], "resourceId")), revision: number(field(resource["memorySource"], "revision"))}
+			}
+			if passiveMemory(previous) {
+				// The older owner-review path already retained both versions on disk.
+				content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", project, identity["id"])["content"])
+				return s.acknowledgeMemoryHold(q, user, identity, current, s.inspectMemoryHold(q, project, previous, content))
+			}
+		}
+		resolver := s.Resolver
+		if jev, ok := resolver.(*JevResolver); ok && policyClass(resource) == "memory" {
+			resolver = jev.OwnerDecisions()
+		}
+		merged, answers, err := planner(q.ctx, original, accepted, proposed, details, resolver)
+		var keepCurrent bool
+		if choice, ok := err.(*MemoryOwnerDecision); ok && policyClass(resource) == "memory" {
+			if !options.Preview && !options.Review && !options.LegacyReview {
+				merged, winnerTime, keepCurrent = options.memoryEdit.resolve(base, current, incoming, choice)
+			}
+			if winnerTime == 0 {
+				return s.queueMemoryDecision(q, user, identity, p, base, current, resource, choice, options.Preview)
+			}
+			err = nil
+		}
 		if !q.Check(err) {
 			return nil
 		}
-		data := []byte(merged)
-		if !q.Require(len(data) <= 1000000, 413, "Merged resource exceeds size limit") {
-			return nil
+		if _, mirror := details["verifiedMirror"].(verifiedMemoryMirror); keepCurrent {
+			resource = merge(s.keepMemoryVersion(q, project, base, current, resource, merged), revisionFields)
+		} else if !mirror {
+			resource = s.memoryVersion(q, project, base, current, resource, merged)
 		}
-		hash := s.putBlob(q, project, data)
-		q.Exec("insert into orka.blobs(project_id,hash,size) values($1,$2,$3) on conflict(project_id,hash) do update set created_at=now()", project, hash, len(data))
-		first := object(array(resource["files"])[0])
-		executable := first["executable"]
-		currentFiles, baseFiles := array(current["files"]), array(base["files"])
-		if len(currentFiles) > 0 && len(baseFiles) > 0 && field(baseFiles[0], "executable") == executable {
-			executable = field(currentFiles[0], "executable")
-		}
-		resource["files"] = []any{merge(first, Object{"hash": hash, "size": len(data), "executable": executable})}
 		resolutions = answers
 	} else if text(current["kind"]) == "session" && differs && (number(input["baseRevision"]) != number(current["revision"]) || len(conflicts) > 0) {
 		candidate := Object{"id": input["id"], "resourceId": id, "author": user, "deviceId": input["deviceId"], "candidate": resource, "revision": revision}
@@ -293,29 +368,23 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 			base = merge(current, Object{"files": []any{}})
 		}
 		resource["files"] = s.mergeFiles(q, project, base, current, resource)
-		size, hasSkill := int64(0), false
+		var size int64
 		for _, raw := range array(resource["files"]) {
 			size += number(field(raw, "size"))
-			hasSkill = hasSkill || text(field(raw, "path")) == "SKILL.md"
 		}
-		if text(resource["kind"]) == "skill" && !q.Require(hasSkill, 409, "Merged skill must contain SKILL.md") {
-			return nil
-		}
-		limit := int64(1000000)
-		if text(resource["kind"]) == "skill" {
-			limit = 4000000
-		}
-		if !q.Require(size <= limit, 413, "Merged resource exceeds size limit") {
+		if !q.Require(size <= 1000000, 413, "Merged resource exceeds size limit") {
 			return nil
 		}
 	}
 	if options.Preview {
 		return Object{"event": Object{"revision": revision, "resource": resource, "conflicts": conflicts, "activity": nil, "memoryResolutions": resolutions}, "conflict": len(conflicts) > 0}
 	}
-	return s.saveChange(q, user, input, revision, resource, conflicts, nil, resolutions)
+	options.memoryEdit.record(resource, current, incoming, winnerTime)
+	recordMemoryTimeProvenance(resource, current, identity, winnerTime != 0 || timeDerivedSource)
+	return s.saveChange(q, user, identity, revision, resource, conflicts, nil, resolutions)
 }
 func (s *Store) resolve(q *Queries, user string, input Object) Object {
-	revision, prior := s.beginChange(q, user, input)
+	revision, prior, _ := s.beginChange(q, user, input)
 	if prior != nil || q.err != nil {
 		return prior
 	}
@@ -375,7 +444,7 @@ func (s *Store) resolve(q *Queries, user string, input Object) Object {
 	return s.saveChange(q, user, input, revision, merge(selected, Object{"revision": revision, "updatedBy": user, "updatedAt": stamp()}), []any{}, nil, nil)
 }
 func (s *Store) copySession(q *Queries, user string, input Object) Object {
-	revision, prior := s.beginChange(q, user, input)
+	revision, prior, _ := s.beginChange(q, user, input)
 	if prior != nil || q.err != nil {
 		return prior
 	}

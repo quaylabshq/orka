@@ -137,7 +137,6 @@ fn install_preview_identifies_binary_only_updates_without_confusing_literal_text
     persist(&f, &r);
 
     let preview = command(&f, "preview-install", json!({"resourceId":r["resourceId"]})).unwrap();
-    // Text-only consumers previously saw an empty diff for these different bytes.
     assert_eq!(preview["before"], preview["after"]);
     let entry = |manifest: &Value, path: &str| {
         manifest
@@ -187,7 +186,6 @@ fn install_preview_uses_the_first_existing_copy_and_empty_manifest_for_removal()
     assert_eq!(preview["before"]["SKILL.md"], "Installed instructions\n");
     assert_eq!(preview["beforeManifest"], preview["copies"][1]["manifest"]);
 
-    // A tombstone can retain its old files; removal still has no proposed content.
     r["deleted"] = json!(true);
     r["revision"] = json!(2);
     persist(&f, &r);
@@ -382,7 +380,6 @@ fn governed_skill_auto_install_respects_sharing_access_and_folder_identity() {
         .contains("folder changed"));
     assert!(!path.exists());
     f.project["folderIdentity"] = json!(indexer::folder_identity(&f.root).unwrap());
-    // Upgrade an old pending installation without another user action.
     db::upsert(
         &f.db,
         "bindings",
@@ -601,7 +598,6 @@ fn known_base_skill_edits_merge_into_one_private_draft_without_changing_active_f
         b"First line\n\nMiddle line\n\nConflicting last line\n",
     )
     .unwrap();
-    // A preview opened before the scanner sees a second edit is stale too.
     assert!(command(
         &f,
         "submit-draft",
@@ -618,8 +614,6 @@ fn known_base_skill_edits_merge_into_one_private_draft_without_changing_active_f
     assert_eq!(retired[0]["dismissalReason"], "superseded");
     assert_eq!(retired[0]["resource"]["files"], draft["resource"]["files"]);
 
-    // When the original clean combination becomes valid again, its private
-    // draft returns without losing its saved bytes or duplicating the row.
     fs::write(&claude, local).unwrap();
     assert!(sync::materialize(&f.db, &f.project, &r).is_err());
     let active = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
@@ -1182,6 +1176,50 @@ fn reviewed_skill_removal_preserves_local_edits_and_legacy_cache_detaches() {
 }
 
 #[test]
+fn quiet_memory_hold_is_hidden_from_agent_context_until_pull_clears_it() {
+    let f = governed_fixture();
+    let memory = shared(
+        &f,
+        "memory",
+        "claude/runtime.md",
+        "Reports use runtime 24.\n",
+    );
+    persist(&f, &memory);
+    let mut derived = shared(&f, "memory", "claude/derived.md", "Derived usage hint.\n");
+    derived["contextSources"] = json!([memory["resourceId"]]);
+    persist(&f, &derived);
+    let queued = json!({"id":"attempt","project":f.project["id"],"value":{"resource":memory}});
+    let mut receipt = json!({"event":{"resource":memory,"conflicts":[]},"memoryDecision":{"requestId":"another","status":"held","withholdContext":false}});
+    assert!(crate::context_sharing::memory_outcome(&queued, &receipt).is_err());
+    receipt["memoryDecision"]["requestId"] = queued["id"].clone();
+    let outcome = crate::context_sharing::memory_outcome(&queued, &receipt).unwrap();
+    assert_eq!(outcome, Some("held"));
+    let context = || governance::context(&f.db, &f.project, &f.root).unwrap().0;
+    crate::memory_upload_review::apply_memory_event(&f.db, &receipt, outcome).unwrap();
+    assert!(context().contains("Reports use runtime 24"));
+    receipt["memoryDecision"]["withholdContext"] = json!(true);
+    crate::memory_upload_review::apply_memory_event(&f.db, &receipt, outcome).unwrap();
+    assert!(!context().contains("Reports use runtime 24"));
+    assert!(!context().contains("Derived usage hint"));
+    assert!(governance::resource(&f.db, memory["resourceId"].as_str().unwrap()).is_ok());
+    db::set(
+        &f.db,
+        &format!("held-memory-ids:{}", f.project["id"].as_str().unwrap()),
+        &json!([]),
+    )
+    .unwrap();
+    assert!(context().contains("Reports use runtime 24"));
+    crate::memory_upload_review::apply_memory_event(&f.db, &receipt, outcome).unwrap();
+    assert!(context().contains("Reports use runtime 24"));
+    let mut newer = memory.clone();
+    newer["revision"] = json!(memory["revision"].as_i64().unwrap() + 1);
+    persist(&f, &newer);
+    receipt["memoryDecision"]["requestId"] = json!("earlier-unseen-request");
+    crate::memory_upload_review::apply_memory_event(&f.db, &receipt, outcome).unwrap();
+    assert!(context().contains("Reports use runtime 24"));
+}
+
+#[test]
 fn private_candidates_deduplicate_and_scoped_supersession_keeps_other_contexts() {
     let f = governed_fixture();
     let mut old = shared(
@@ -1266,7 +1304,7 @@ fn governed_bundles_remain_private_and_handoffs_keep_source_audiences() {
         .join(format!("{}.md", r["resourceId"].as_str().unwrap()));
     fs::create_dir_all(handoff.parent().unwrap()).unwrap();
     fs::write(&handoff, "Synthetic exported source\n").unwrap();
-    native::record_handoff(&f.db, &f.project, &r, &handoff).unwrap();
+    native::record_handoff(&f.db, &f.project, &r, &handoff, &[]).unwrap();
     let id = uuid::Uuid::new_v4().to_string();
     native::hook(
         "claude",
@@ -1318,3 +1356,73 @@ fn governed_read_operations_remain_available_during_workspace_sync() {
     .unwrap_err();
     assert!(error.contains("operation is in progress"));
 }
+
+#[test]
+fn save_candidate_records_decisions_with_reason_and_rejects_partial_input() {
+    let f = governed_fixture();
+
+    let only_decision = command(
+        &f,
+        "save-candidate",
+        json!({"topic":"Missing reason", "decision":"Use semaphore", "provider":"claude"}),
+    )
+    .unwrap_err();
+    assert!(only_decision.contains("both decision and reason"));
+
+    let only_reason = command(
+        &f,
+        "save-candidate",
+        json!({"topic":"Missing decision", "reason":"Avoids thread exhaustion", "provider":"claude"}),
+    )
+    .unwrap_err();
+    assert!(only_reason.contains("both decision and reason"));
+
+    let saved = command(
+        &f,
+        "save-candidate",
+        json!({
+            "topic": "Crawler concurrency",
+            "decision": "Use asyncio.Semaphore",
+            "reason": "Avoids thread exhaustion under load",
+            "provider": "claude"
+        }),
+    )
+    .unwrap();
+    let draft = command(&f, "draft", json!({"id": saved["id"]})).unwrap();
+    assert_eq!(
+        draft["files"]["content.md"],
+        "---\norka_type: decision\n---\nDecision: Use asyncio.Semaphore\nReason: Avoids thread exhaustion under load\n"
+    );
+
+    let legacy = command(
+        &f,
+        "save-candidate",
+        json!({"topic":"Legacy note", "content":"Plain memory", "provider":"codex"}),
+    )
+    .unwrap();
+    let legacy_draft = command(&f, "draft", json!({"id": legacy["id"]})).unwrap();
+    assert_eq!(legacy_draft["files"]["content.md"], "Plain memory");
+
+    let pickup = || {
+        command(&f, "context", json!({"query":"Pick up where I left off"})).unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(f.outbox().is_empty());
+    assert!(!pickup().contains("Avoids thread exhaustion"));
+    let queued = command(
+        &f,
+        "submit-draft",
+        json!({"id":saved["id"],"publishIfAllowed":true}),
+    )
+    .unwrap();
+    assert_eq!(queued["status"], "queued");
+    assert!(!pickup().contains("Avoids thread exhaustion"));
+    f.accept(&f.outbox()[0]["resource"]);
+    assert!(pickup().contains("Use asyncio.Semaphore"));
+    assert!(pickup().contains("Avoids thread exhaustion under load"));
+}
+
+#[path = "skill_decision_tests.rs"]
+mod skill_decision_tests;

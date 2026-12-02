@@ -8,7 +8,6 @@ export interface StartupControls {
 }
 export type StartupWindow = Window & { startup: StartupControls };
 
-/** Hold or fail the initial native snapshot before the real App mounts. */
 export async function startupFixture(
   page: Page,
   options: { pending?: boolean; error?: string } = {},
@@ -54,7 +53,7 @@ export async function startupFixture(
           }
           if (command === "plugin:deep-link|get_current") return [];
           if (command === "auth_capabilities")
-            return { version: 1, auth: { password: true } };
+            return { version: 1, auth: { password: true, magicLink: true } };
           return null;
         },
       },

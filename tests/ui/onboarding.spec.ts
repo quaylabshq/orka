@@ -25,7 +25,6 @@ test.describe("Retina artwork", () => {
       path: info.outputPath("retina-folder.png"),
     });
     for (const tool of ["Claude Code", "Codex"]) {
-      // Single-tool rows leave the complete badge visible for the reference crop.
       const image = page
         .getByRole("img", { name: tool, exact: true })
         .nth(tool === "Codex" ? 2 : 1);
@@ -92,6 +91,11 @@ async function fixture(
     legacyMatch?: boolean;
     pauseDiscovery?: boolean;
     reverseRank?: boolean;
+    repositories?: Record<string, string>;
+    activity?: Record<
+      string,
+      { lastActiveAt?: number; sessions?: number; sessionsPartial?: boolean }
+    >;
     staleRows?: string[];
     unselectedStaleRows?: string[];
     unknownFolderPaths?: string[];
@@ -165,7 +169,13 @@ async function fixture(
       const projects = (options.sample ? names.slice(0, 3) : names).map(
         (name, index) => ({
           name,
-          lastActiveAt: names.length - index,
+          // The first name was used an hour ago, each next one a day earlier.
+          ...(options.activity?.[name] ?? {
+            lastActiveAt: Date.now() - (1 + 24 * index) * 3_600_000,
+            sessions: Math.max(1, 48 - 5 * index),
+            sessionsPartial: false,
+          }),
+          repository: options.repositories?.[name],
           relevance: options.reverseRank ? index : names.length - index,
           worktreePaths: options.worktreePaths?.[name],
           linkedWorktreePaths: options.linkedWorktreePaths?.[name],
@@ -940,8 +950,6 @@ test("profile matches Figma and saves a job role and a bounded uploaded photo", 
     path: info.outputPath("profile-1440.png"),
   });
   const audit = (await new AxeBuilder({ page }).analyze()).violations;
-  // Match the requested Figma palette. Track this known placeholder contrast gap
-  // explicitly so unrelated accessibility regressions still fail the check.
   expect(audit.map((violation) => violation.id)).toEqual(["color-contrast"]);
   expect(audit[0].nodes).toHaveLength(1);
   expect(audit[0].nodes[0].html).toContain("Select your role");
@@ -1293,7 +1301,6 @@ for (const width of [1440, 900])
       const shortListContainer = shortList.locator(
         ".onboarding-flow__project-list",
       );
-      // Rows retain their natural height, with just the container's two borders.
       expect((await shortListContainer.boundingBox())?.height).toBe(
         66 * projectNames.length + 1,
       );
@@ -2027,7 +2034,6 @@ for (const multiFolder of [false, true]) {
       unselected: [0],
       folder,
       legacyPicks: multiFolder ? [child, second] : [child],
-      // A legacy Add more could leave earlier history rows in the same draft.
       staleRows: multiFolder ? [stale] : [second, stale],
     });
     await expect(page.getByText(stale, { exact: true })).toHaveCount(0);
@@ -2343,17 +2349,143 @@ test("an acknowledged access issue stays on the restored selection step", async 
   await expect(page.getByRole("checkbox").nth(2)).toBeDisabled();
 });
 
-test("finding projects ranks them by relevance, not only by recency", async ({
+test("finding projects lists them newest first with their activity", async ({
   page,
-}) => {
-  await fixture(page, { step: "discover", reverseRank: true });
+}, info) => {
+  await fixture(page, {
+    step: "discover",
+    reverseRank: true,
+    repositories: { Orka: "quaylabshq/orka" },
+  });
   await page
     .getByRole("button", { name: "Find my projects", exact: true })
     .click();
-  await expect(
-    page.locator(".onboarding-flow__project-details strong").first(),
-  ).toHaveText("Aether");
+  const rows = page.locator(".onboarding-flow__project");
+  // Aether has the highest relevance but the oldest activity.
+  await expect(rows.locator("strong").first()).toHaveText("quaylabshq/orka");
+  await expect(rows.locator("strong").last()).toHaveText("Aether");
+  await expect(rows.first().locator("small")).toHaveText("~/Developer/orka");
+  await expect(rows.first().locator(".onboarding-flow__activity")).toHaveText(
+    "48 sessions1h ago",
+  );
+  await expect(rows.nth(1).locator(".onboarding-flow__activity")).toHaveText(
+    "43 sessions1d ago",
+  );
+  await expect(rows.first().locator("time")).toHaveAttribute(
+    "title",
+    /^Last active /,
+  );
+  await page
+    .getByRole("searchbox", { name: "Search projects" })
+    .fill("quaylabs");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("searchbox", { name: "Search projects" }).fill("");
+  await page.screenshot({ path: info.outputPath("recent-projects.png") });
 });
+
+test("an invalid activity date leaves the project selectable after dated rows", async ({
+  page,
+}) => {
+  await fixture(page, {
+    step: "discover",
+    sample: true,
+    activity: {
+      Orka: {
+        lastActiveAt: 1_795_000_000_000_000_000,
+        sessions: 48,
+        sessionsPartial: false,
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Find my projects" }).click();
+  const rows = page.locator(".onboarding-flow__project");
+  await expect(rows.locator("strong")).toHaveText(["Nimbus", "Zephyr", "Orka"]);
+  const undated = rows.last();
+  await expect(undated.locator("time")).toHaveCount(0);
+  await expect(undated.getByText("48 sessions", { exact: true })).toBeVisible();
+  await undated.getByRole("checkbox").check();
+  await expect(page.getByRole("button", { name: "Proceed" })).toBeEnabled();
+});
+
+test("returning from a saved review sorts rows by activity and preserves choices", async ({
+  page,
+}) => {
+  await fixture(page, {
+    step: "review",
+    sample: true,
+    unselected: [1],
+    activity: { Orka: { lastActiveAt: 1 } },
+  });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  const rows = page.locator(".onboarding-flow__project");
+  await expect(rows.locator("strong")).toHaveText(["Nimbus", "Zephyr", "Orka"]);
+  await expect(rows.first().getByRole("checkbox")).not.toBeChecked();
+  await expect(rows.last().getByRole("checkbox")).toBeChecked();
+});
+
+test("bounded session counts are labeled as lower bounds", async ({ page }) => {
+  await fixture(page, {
+    step: "discover",
+    sample: true,
+    historyTruncated: true,
+    activity: { Orka: { sessions: 1000, sessionsPartial: true } },
+  });
+  await page.getByRole("button", { name: "Find my projects" }).click();
+  await expect(page.getByText("1000+ sessions", { exact: true })).toBeVisible();
+});
+
+test("a saved review with legacy activity distinguishes absent counts from unverified counts", async ({
+  page,
+}) => {
+  await fixture(page, {
+    step: "review",
+    projectNames: ["Orka", "Nimbus"],
+    activity: { Orka: {}, Nimbus: { sessions: 9 } },
+  });
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  const rows = page.locator(".onboarding-flow__project");
+  await expect(rows.locator("strong")).toHaveText(["Orka", "Nimbus"]);
+  await expect(rows.first().locator(".onboarding-flow__activity")).toHaveCount(
+    0,
+  );
+  await expect(rows.first().getByRole("checkbox")).toBeChecked();
+  await expect(
+    rows.last().getByText("9+ sessions", { exact: true }),
+  ).toBeVisible();
+});
+
+for (const width of [900, 1160]) {
+  test(`long repository names leave room for source badges and activity at ${width}px`, async ({
+    page,
+  }) => {
+    const repository =
+      "payments-infrastructure/documentation_management_portal_service";
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await fixture(page, { step: "select", repositories: { Orka: repository } });
+    const row = page.locator(".onboarding-flow__project").first();
+    const name = row.locator("strong");
+    await expect(name).toHaveText(repository);
+    await expect(name).toHaveAttribute("title", repository);
+    await page.evaluate(() => document.fonts.ready);
+    const clipped = await name.evaluate((el) => ({
+      overflow: getComputedStyle(el).overflowX,
+      textOverflow: getComputedStyle(el).textOverflow,
+      truncated: el.scrollWidth > el.clientWidth,
+    }));
+    expect(clipped).toEqual({
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      truncated: true,
+    });
+    const bounds = await name.boundingBox();
+    const badges = await row.locator(".onboarding-flow__tools").boundingBox();
+    const activity = await row
+      .locator(".onboarding-flow__activity")
+      .boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(badges!.x);
+    expect(badges!.x + badges!.width).toBeLessThanOrEqual(activity!.x);
+  });
+}
 
 test("ambiguous cloud matches require a project choice before sync", async ({
   page,
@@ -2745,8 +2877,6 @@ test("the sync overlay exposes completion count and continues into the workspace
   );
   await dialog.getByRole("button", { name: "Open Orka" }).click();
   await expect(dialog).toHaveCount(0);
-  // A setup that is still syncing needs nothing from you, so the sync panel
-  // reports sync once and lists no setup row.
   await page.locator(".workspace-header .sync-status").click();
   const panel = page.getByRole("dialog", {
     name: "Sync status and notifications",

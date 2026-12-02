@@ -11,6 +11,48 @@ fn header(zip: &mut zip::ZipArchive<fs::File>) -> Value {
 }
 
 #[test]
+fn project_export_keeps_oversized_session_metadata_without_copying_the_transcript() {
+    let mut f = Fixture::new();
+    local_resource_tests::prepare(&mut f);
+    let directory = native::codex_home().unwrap().join("sessions");
+    let original = fs::read_dir(directory)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let length = crate::history::MAX_FILE + 1;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&original)
+        .unwrap()
+        .set_len(length)
+        .unwrap();
+    let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    let output = f.root.join("project.zip");
+    bundles::export_project(
+        &db::CacheScope::current().unwrap(),
+        f.project["id"].as_str().unwrap(),
+        &output,
+    )
+    .unwrap();
+    let mut zip = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
+    let exported: Value = serde_json::from_slice(&blob(
+        &mut zip,
+        &format!("local-resources/{id}/resource.json"),
+    ))
+    .unwrap();
+    assert_eq!(exported["oversizedLocalSession"]["sizeBytes"], length);
+    assert_eq!(exported["contentUnavailable"], true);
+    assert_eq!(exported["files"], json!([]));
+    assert!(!zip
+        .file_names()
+        .any(|name| name.unwrap().contains("blobs/")));
+    assert_eq!(fs::metadata(original).unwrap().len(), length);
+}
+
+#[test]
 fn project_export_preserves_held_edits_before_local_removal() {
     for deleted in [false, true] {
         let f = Fixture::new();
@@ -195,8 +237,6 @@ fn project_export_reads_native_sessions_from_paused_project_sources() {
         assert_eq!(db::digest(&bytes), hash);
         assert!(String::from_utf8_lossy(&bytes).contains("Private conversation"));
         assert!(!stored.exists());
-        // A backed-up frozen share can still be exported when its source
-        // checkout is offline. The unavailable checkout is never reread.
         assert_eq!(db::blob(&bytes).unwrap(), hash);
         fs::rename(&f.root, f._home.path().join("unplugged")).unwrap();
         bundles::export_project(&cache, &project_id, &archive).unwrap();

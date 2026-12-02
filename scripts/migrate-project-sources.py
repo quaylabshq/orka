@@ -7,7 +7,6 @@ from pathlib import Path
 import sqlite3
 import uuid
 
-
 def scope_resources(value, source_id):
     if isinstance(value, list):
         return [scope_resources(item, source_id) for item in value]
@@ -17,7 +16,6 @@ def scope_resources(value, source_id):
     if {"resourceId", "kind", "logicalPath"}.issubset(result):
         result.setdefault("sourceId", source_id)
     return result
-
 
 def migrate(database, apply=False):
     database = Path(database).resolve(strict=True)
@@ -45,7 +43,6 @@ def migrate(database, apply=False):
                     if table == "drafts" and value.get("status") in ("local", "proposed"):
                         value.update(status="local", requestId=None, submission=None, request=None)
                     if table == "outbox" and isinstance(value, dict) and "resource" in value:
-                        # A changed request body needs a fresh retry identity.
                         next_id = str(uuid.uuid4())
                         value["id"] = next_id
                         db.execute("UPDATE outbox SET id=?,value=?,error=NULL WHERE id=?", (next_id, json.dumps(value), row_id))
@@ -55,7 +52,6 @@ def migrate(database, apply=False):
             db.execute("DELETE FROM meta WHERE key IN (?,?,?,?)", (f"governance:{project_id}", f"requests:{project_id}", f"contextToken:{project_id}", f"exposedSources:{project_id}"))
         db.commit()
         return len(pending), backup
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)

@@ -58,3 +58,22 @@ for (const viewport of [
     ).toBeVisible();
   });
 }
+
+test("startup restores Object.hasOwn when WebKit lacks it", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(Object, "hasOwn");
+    Reflect.set(window, "hasOwnAtDocumentStart", typeof Object.hasOwn);
+  });
+  await startupFixture(page);
+  expect(
+    await page.evaluate(() => [
+      Reflect.get(window, "hasOwnAtDocumentStart"),
+      typeof Object.hasOwn,
+    ]),
+  ).toEqual(["undefined", "function"]);
+  await expect(
+    page.getByRole("heading", { name: "Get started with Orka" }),
+  ).toBeVisible();
+});

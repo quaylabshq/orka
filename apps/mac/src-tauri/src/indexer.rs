@@ -32,7 +32,6 @@ fn volume_identity(path: &Path) -> Option<String> {
     objc2::rc::autoreleasepool(|_| {
         let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
         let mut value = None;
-        // This resource key returns an NSString when the volume has a persistent UUID.
         unsafe { url.getResourceValue_forKey_error(&mut value, NSURLVolumeUUIDStringKey) }.ok()?;
         let volume = value?.downcast::<NSString>().ok()?.to_string();
         (!volume.is_empty()).then_some(volume)
@@ -71,8 +70,6 @@ pub fn claude_memory_base(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(base)
 }
 
-// Check from the config directory, not just the memory leaf: a symlink in
-// projects/<key> can otherwise redirect a write or delete outside Claude home.
 fn check_memory_directory(base: &Path) -> Result<()> {
     let home = native::claude_home()?;
     if fs::symlink_metadata(&home).is_ok_and(|meta| !meta.is_dir()) {
@@ -98,7 +95,6 @@ fn check_memory_directory(base: &Path) -> Result<()> {
 
 fn legacy_claude_memory(root: &Path) -> Result<PathBuf> {
     if root.to_string_lossy().chars().count() > 255 {
-        // The old key could not be created on APFS.
         return claude_memory_for(root, true);
     }
     claude_memory_for(root, false)
@@ -240,8 +236,6 @@ pub(crate) fn claude_memory_root(root: &Path) -> PathBuf {
     if !gitdir.join("HEAD").is_file() {
         return root.to_path_buf();
     }
-    // Submodules and separate Git directories do not have a common-dir link.
-    // Linked worktrees of a bare repository have no main checkout to use.
     if let Some(common) = small_git_file(&gitdir.join("commondir"))
         .and_then(|text| gitdir.join(text.trim()).canonicalize().ok())
     {
@@ -353,8 +347,6 @@ impl ClaudeMemoryScan {
             let id = source["sourceId"].as_str().unwrap_or("").to_owned();
             let memory = ClaudeMemory::resolve(Path::new(path));
             if let Ok(memory) = &memory {
-                // Registered repository identity is shared by Macs even when
-                // their connected folders differ. Include disconnected pins.
                 let pinned = source["repository"]["id"].as_str().and_then(|repository| {
                     project["sources"]
                         .as_array()?
@@ -406,8 +398,6 @@ impl ClaudeMemoryScan {
         if candidate != id {
             return Ok(false);
         }
-        // Do not hand off a shared directory when its collector disappears.
-        // The source ID is part of the server resource identity.
         db::set(db, &key, &json!(id))?;
         Ok(true)
     }
@@ -579,18 +569,17 @@ pub fn queue(db: &rusqlite::Connection, project: &str, path: &str, value: &Value
 
 const HELD_CAPTURE: &str = "heldCapture:";
 
-/// The sidecar that marks an outbox row as captured while its project was
-/// deleted and not yet sent. It lives in `meta`, not in the request: the push
-/// contract rejects unknown fields and hashes the body for retries, and older
-/// clients send queued values unchanged, so a field in the row would break a
-/// downgrade. A row without it is an ordinary outbox row.
 pub(crate) fn held_capture_key(id: &str) -> String {
     format!("{HELD_CAPTURE}{id}")
 }
 
-/// Returns whether the scan recorded a sendable request. When an earlier request
-/// must stay intact, back up the new bytes as a draft and leave the scanner's
-/// upload guards alone so a later active scan can pick up the live edit.
+fn scanned_memory_time(resource: &Value, paths: &[PathBuf]) -> Option<i64> {
+    let [path] = paths else {
+        return None;
+    };
+    crate::memory_upload_review::verified_edit_time(resource, path)
+}
+
 fn queue_scanned(
     db: &rusqlite::Connection,
     project: &Value,
@@ -604,6 +593,13 @@ fn queue_scanned(
     if project["captureOnly"] != true {
         if resource["kind"] == "session" && resource["deleted"] != true {
             crate::sync::queue_automatic_session(db, project_id, value, replaces)?;
+        } else if let Some(edited_at) = scanned_memory_time(resource, paths) {
+            let tx = db
+                .unchecked_transaction()
+                .map_err(|error| error.to_string())?;
+            queue(&tx, project_id, path, value)?;
+            crate::memory_upload_review::freeze_edit_time(&tx, value, Some(edited_at))?;
+            tx.commit().map_err(|error| error.to_string())?;
         } else {
             queue(db, project_id, path, value)?;
         }
@@ -612,8 +608,6 @@ fn queue_scanned(
     crate::projects::require_capture(db, project_id, crate::projects::queued_kind(path, value))?;
     let id = value["id"].as_str().ok_or("Missing request ID")?;
     let resource_id = resource["resourceId"].as_str().ok_or("Missing resource")?;
-    // Each skill mirror can change independently. A resource deletion has no
-    // origin path and supersedes every unsent variant of that resource.
     let mirror = if resource["kind"] == "skill" {
         json!(paths.first())
     } else {
@@ -646,8 +640,6 @@ fn queue_scanned(
             || row["resource"] == *resource
     });
     if let Some(first) = matching.next() {
-        // Preserve queue order and the original base. Mint a fresh ID for the
-        // changed body. The marker check prevents rewriting a released row.
         let mut value = value.clone();
         value["baseRevision"] = first["base"].clone();
         let first = first["id"].as_str().ok_or("Missing held request ID")?;
@@ -674,13 +666,16 @@ fn queue_scanned(
         )
         .map_err(|e| e.to_string())?;
     }
+    crate::memory_upload_review::freeze_edit_time(
+        &tx,
+        value,
+        scanned_memory_time(resource, paths),
+    )?;
     db::set(&tx, &held_capture_key(id), &marker)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(true)
 }
 
-/// Returns the current deletion's replaceable requests in queue order, or
-/// None if any older, attempted, failed or rebuilding request blocks the item.
 fn replaceable_held(
     db: &rusqlite::Connection,
     project: &Value,
@@ -736,16 +731,12 @@ fn discard_held(db: &rusqlite::Connection, id: &str) -> Result<()> {
     crate::sync::clear_session_copy(db, id)
 }
 
-/// A held row is about to be sent, so it may already have reached the service
-/// and must never be rewritten again.
 pub(crate) fn release_held_capture(db: &rusqlite::Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM meta WHERE key=?", [held_capture_key(id)])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-/// Drops markers whose row was sent, removed or turned into a draft elsewhere,
-/// including by an older client that does not know them.
 pub(crate) fn clear_orphan_held_captures(db: &rusqlite::Connection) -> Result<()> {
     db.execute(
         "DELETE FROM meta WHERE key GLOB ?1||'*' AND substr(key,length(?1)+1) NOT IN (SELECT id FROM outbox)",
@@ -755,7 +746,6 @@ pub(crate) fn clear_orphan_held_captures(db: &rusqlite::Connection) -> Result<()
     Ok(())
 }
 
-/// Outbox rows eligible to send after a restore clears the project's 403s.
 pub(crate) fn held_count(db: &rusqlite::Connection, project: &str) -> Result<i64> {
     db.query_row(
         "SELECT count(*) FROM outbox WHERE project=? AND (error IS NULL OR error LIKE '403:%')",
@@ -791,6 +781,15 @@ struct Scanned<'a> {
     native_id: Option<&'a str>,
     native_parent: Option<&'a str>,
 }
+
+enum ScannedSession<'a> {
+    Snapshot(&'a history::SessionContent),
+    Oversized {
+        stamp: &'a scan_cache::FileStamp,
+        cwd: &'a Path,
+    },
+}
+
 fn collect(
     db: &rusqlite::Connection,
     project: &Value,
@@ -805,7 +804,7 @@ fn collect_with_session(
     project: &Value,
     scanned: Scanned<'_>,
     seen: &mut BTreeSet<String>,
-    content: Option<&history::SessionContent>,
+    session: Option<ScannedSession<'_>>,
 ) -> Result<()> {
     let Scanned {
         kind,
@@ -825,7 +824,6 @@ fn collect_with_session(
     if let Some(native_id) = native_id {
         if let Some(b) = db::rows(
             db,
-            // Legacy bindings predate the provider field and must keep matching.
             "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? != 'pi' AND json_extract(value,'$.base.source') IS NULL))",
             &[&project_id, &native_id, &project["sourceId"].as_str().unwrap_or(""), &source, &source],
         )?
@@ -859,7 +857,19 @@ fn collect_with_session(
         if kind == "session" {
             resource["nativeSession"] = json!(true);
         }
-        resource["contextSources"] = if source == "pi" {
+        let oversized = if let Some(ScannedSession::Oversized { stamp, cwd }) = session {
+            resource["oversizedLocalSession"] = json!({"sizeBytes":stamp.length});
+            if paths[0].extension().is_some_and(|ext| ext == "zst") {
+                // Session limits apply to decoded JSONL. The existing
+                // capped read only proves the decoded size exceeded the cap.
+                resource["oversizedLocalSession"] =
+                    json!({"sizeBytes":history::MAX_FILE + 1,"sizeIsLowerBound":true});
+            }
+            Some(json!({"stamp":stamp,"cwd":cwd}))
+        } else {
+            None
+        };
+        resource["contextSources"] = if source == "pi" || oversized.is_some() {
             json!([])
         } else {
             scanned_sources(db, project, logical, native_id)?
@@ -904,14 +914,17 @@ fn collect_with_session(
                 &json!({"nativeId":native_id,"paths":paths}),
             )?;
         }
-        return db::upsert(
-            db,
-            "local_resources",
-            &id,
-            project_id,
-            &json!({"resource":resource,"paths":paths,"nativeId":native_id,"nativeParentId":native_parent,"discoveredAt":db::now(),"updatedAt":updated,"path":project["path"],"folderIdentity":project["folderIdentity"],"owner":owner,"generation":project["catalogGeneration"]}),
-        );
+        let mut entry = json!({"resource":resource,"paths":paths,"nativeId":native_id,"nativeParentId":native_parent,"discoveredAt":db::now(),"updatedAt":updated,"path":project["path"],"folderIdentity":project["folderIdentity"],"owner":owner,"generation":project["catalogGeneration"]});
+        if let Some(oversized) = oversized {
+            entry["oversizedSessionSource"] = oversized;
+        }
+        return db::upsert(db, "local_resources", &id, project_id, &entry);
     }
+    let content = match session {
+        Some(ScannedSession::Snapshot(content)) => Some(content),
+        Some(ScannedSession::Oversized { .. }) => return Err(history::SESSION_SIZE_ERROR.into()),
+        None => None,
+    };
     if kind == "session" {
         let fork = crate::session_forks::info(db, &id)?;
         if let (Some(parent), Some(destination), Some(native_id)) = (
@@ -939,8 +952,6 @@ fn collect_with_session(
                 .as_str()
                 .is_some_and(|m| m != "publish"))
         {
-            // Acknowledged deletions reach the cache before native materialization.
-            // The unchanged installed base is not a new private edit during that scan.
             if existing["deleted"] == true
                 && b["base"]["deleted"] != true
                 && b["base"]["revision"]
@@ -982,7 +993,6 @@ fn collect_with_session(
     if b["needsCopy"] == true {
         return Ok(());
     }
-    // Archiving a teammate's local copy does not edit or delete their shared session.
     if kind == "session"
         && files.is_empty()
         && b["base"]["owner"].is_string()
@@ -1072,7 +1082,6 @@ fn collect_with_session(
             let base = manifest_hash(&b["base"]["files"]);
             for (index, guard) in guards.iter_mut().enumerate() {
                 if index != origin_index && *guard != hash {
-                    // A differing mirror has its own capture and write guard.
                     *guard = b["guards"][index].as_str().unwrap_or(&base).to_owned();
                 }
             }
@@ -1240,8 +1249,6 @@ fn collect_embedded_plan(
         seen,
     )?;
     let mut b = binding(db, &id)?;
-    // A draft made behind a blocked request leaves the original plan eligible
-    // for a later active scan, even when its materialized file is stale.
     if !pending || project["captureOnly"] != true || b["lastSeenHash"] == hash {
         b["planOriginHash"] = json!(plan.origin_hash);
         db::upsert(db, "bindings", &id, project_id, &b)?;
@@ -1271,9 +1278,9 @@ pub(crate) fn discover_with_progress(
         !project["sources"].is_array(),
         progress,
     )?;
-    // Sharing may use fresh discoveries only; incomplete scans retain older
-    // entries exclusively for the desktop's private reading catalog.
-    db::rows(db, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND json_extract(value,'$.generation')=? ORDER BY json_extract(value,'$.resource.title'),id", &[&id,&kind,&generation])
+    // Sharing may use only fresh, publishable discoveries. Oversized rows and
+    // older entries retained after incomplete scans are for local reading.
+    db::rows(db, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND json_extract(value,'$.generation')=? AND json_extract(value,'$.resource.oversizedLocalSession') IS NULL ORDER BY json_extract(value,'$.resource.title'),id", &[&id,&kind,&generation])
 }
 
 fn restore_catalog_metadata(
@@ -1295,7 +1302,9 @@ fn restore_catalog_metadata(
         if old["owner"].is_string() && !current["owner"].is_string() {
             current["owner"] = old["owner"].clone();
         }
-        if old["resource"]["files"] == current["resource"]["files"] && old["updatedAt"].is_string()
+        if old["resource"]["files"] == current["resource"]["files"]
+            && old["oversizedSessionSource"] == current["oversizedSessionSource"]
+            && old["updatedAt"].is_string()
         {
             current["updatedAt"] = old["updatedAt"].clone();
         }
@@ -1304,8 +1313,6 @@ fn restore_catalog_metadata(
     Ok(())
 }
 
-/// Refresh each source independently. Incomplete histories keep cached entries
-/// while healthy discoveries become available; fatal source errors roll back.
 pub fn discover_library(
     db: &rusqlite::Connection,
     project: &Value,
@@ -1391,8 +1398,6 @@ fn refresh_catalog(
                 if messages.is_empty() {
                     tx.execute("DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=?",params![id,kind,source_id,generation]).map_err(|e|e.to_string())?;
                 }
-                // Embedded content has no physical timestamp. Preserve its timestamp
-                // across unchanged scans rather than making every refresh look new.
                 restore_catalog_metadata(&tx, id, previous)?;
                 tx.commit().map_err(|e| e.to_string())?;
             }
@@ -1587,6 +1592,73 @@ fn session_directories(
     Ok(directories)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn collect_oversized_session(
+    db: &rusqlite::Connection,
+    project: &Value,
+    scope: &crate::worktrees::SessionScope<'_>,
+    codex: &history::CodexSegmentIndex,
+    tool: &str,
+    path: &Path,
+    stamp: &scan_cache::FileStamp,
+    seen: &mut BTreeSet<String>,
+) -> Result<bool> {
+    let Ok((_, records)) = crate::local_resources::oversized_transcript_prefix(path, stamp, tool)
+    else {
+        return Ok(false);
+    };
+    let Ok((id, cwd, native_title)) = native::session_info(tool, &records) else {
+        return Ok(false);
+    };
+    let Some(checkout) = scope.for_session(tool, &id, &cwd)? else {
+        // Attribution succeeded for a different source. Do not fall back to
+        // a shorter prefix that may contain an unrelated tool record's cwd.
+        return Ok(true);
+    };
+    if tool == "codex"
+        && (codex.current_path(path, &id)? != path
+            || !history::eligible_codex_session(db, &id, &records)?)
+        || tool == "claude" && path.file_stem().and_then(|name| name.to_str()) != Some(&id)
+    {
+        return Ok(false);
+    }
+    scope.pin(&checkout, tool, &id)?;
+    let handoff = crate::session_forks::handoff_origin(db, project, tool, &records)?;
+    let logical = match handoff {
+        Some(origin) => format!(
+            "{tool}/forks/{}/{}/{id}",
+            origin["parentId"].as_str().ok_or("Missing parent")?,
+            origin["destination"]
+                .as_str()
+                .ok_or("Missing destination")?,
+        ),
+        None => format!("{tool}/{id}"),
+    };
+    let title = match tool {
+        "codex" => native::codex_thread_title(&id).unwrap_or(native_title),
+        // Later records can select a different branch from this prefix.
+        "pi" => format!("Pi session {}", id.get(..8).unwrap_or(&id)),
+        _ => native_title,
+    };
+    collect_with_session(
+        db,
+        project,
+        Scanned {
+            kind: "session",
+            source: tool,
+            logical: &logical,
+            title: &title,
+            files: vec![],
+            paths: vec![path.into()],
+            native_id: Some(&id),
+            native_parent: crate::session_forks::native_parent(tool, &id, &records),
+        },
+        seen,
+        Some(ScannedSession::Oversized { stamp, cwd: &cwd }),
+    )?;
+    Ok(true)
+}
+
 pub fn scan(db: &rusqlite::Connection, project: &Value) -> Result<()> {
     scan_with_status(db, project, false).map(|_| ())
 }
@@ -1595,7 +1667,6 @@ pub(crate) fn scan_with_progress(db: &rusqlite::Connection, project: &Value) -> 
     scan_with_status(db, project, true).map(|_| ())
 }
 
-/// Records per-source errors and reports whether all attached content was captured.
 pub(crate) fn scan_with_status(
     db: &rusqlite::Connection,
     project: &Value,
@@ -1622,7 +1693,6 @@ pub(crate) fn scan_with_status(
                 Some(source_id) => format!("{id}:{source_id}:scan:*"),
                 None => format!("{id}:scan:*"),
             };
-            // Individual files can fail independently of a source scan.
             let has_errors: bool = db
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM errors WHERE source GLOB ?)",
@@ -1633,8 +1703,6 @@ pub(crate) fn scan_with_status(
             complete &= !has_errors;
         }
     }
-    // Other repositories still scan when one checkout is missing. Filesystem
-    // application validates each source independently after the project pull.
     if !project["sources"].is_array() && !failures.is_empty() {
         return Err(failures.join("; "));
     }
@@ -1719,7 +1787,6 @@ fn scan_source(
     .map_err(|e| e.to_string())?;
     let mut seen = BTreeSet::new();
     let drafts: Vec<_> = db::rows(db, "SELECT value FROM drafts WHERE project=?1 AND json_extract(value,'$.resource.kind')='memory' AND (json_extract(value,'$.status')='local' OR EXISTS (SELECT 1 FROM outbox WHERE path=?2 AND json_extract(outbox.value,'$.contextDraft')=drafts.id))", &[&project_id,&crate::context_sharing::QUEUE_PATH])?.into_iter().filter(|_| project["catalogOnly"] != true).collect();
-    // Finish ignore discovery before retiring drafts or inferring deletions.
     let instructions = if crate::projects::sharing_allowed(project, "memory") || !drafts.is_empty()
     {
         instruction_files(&root)?
@@ -1742,7 +1809,6 @@ fn scan_source(
             ignored_drafts.push(draft);
         }
     }
-    // Keep ignored source drafts recoverable without leaving fixture copies in review.
     for mut draft in ignored_drafts {
         draft["status"] = json!("dismissed");
         draft["dismissalReason"] = json!("ignored_source");
@@ -1918,8 +1984,6 @@ fn scan_source(
             let [legacy, current] = native::codex_memory_stores(&codex);
             let mut legacy_summaries = BTreeMap::new();
             let mut summary_files: BTreeMap<String, CodexSummary> = BTreeMap::new();
-            // Dual-write can give one thread different filenames. Keep the legacy
-            // file for equal timestamps so existing shared content doesn't churn.
             for store in [&legacy, &current] {
                 let result = (|| {
                     let summaries = store.join("rollout_summaries");
@@ -1944,7 +2008,6 @@ fn scan_source(
                         let meta = match scan_cache::codex_summary_meta(db, &path) {
                             Ok(meta) => meta,
                             Err(error) => {
-                                // Codex may rewrite or remove a summary during consolidation.
                                 crate::sync::record_result(
                                     db,
                                     &format!("{scan_id}:scan:{}", path.display()),
@@ -1996,8 +2059,6 @@ fn scan_source(
                     result,
                 )?;
             }
-            // V2's memory_summary.md is a cross-project index. The v1 digest
-            // must resolve its references only against files in its own store.
             let durable = legacy.join("MEMORY.md");
             let mut covered = BTreeSet::new();
             let durable_result = (|| {
@@ -2217,8 +2278,6 @@ fn scan_source(
                     } else {
                         None
                     };
-                    // A pending row already protected by a deleted-project
-                    // mirror review must also survive the first active scan.
                     if (project["captureOnly"] != true && b["mirrorReview"] != true)
                         || held.is_some()
                     {
@@ -2530,8 +2589,6 @@ fn scan_source(
                                                 } else {
                                                     false
                                                 };
-                                            // Claude snapshots omit inline plans when a referenced plan
-                                            // succeeded. Reparse if collection can no longer use a reference.
                                             if !need_plans
                                                 || tool != "claude"
                                                 || !cached.had_plan_file
@@ -2550,6 +2607,11 @@ fn scan_source(
                                                         &mut seen,
                                                     )?;
                                                 }
+                                                // Codex renames a thread without changing its rollout.
+                                                let title = (tool == "codex")
+                                                    .then(|| native::codex_thread_title(&cached.id))
+                                                    .flatten()
+                                                    .unwrap_or_else(|| cached.title.clone());
                                                 let result = collect(
                                                     db,
                                                     project,
@@ -2557,7 +2619,7 @@ fn scan_source(
                                                         kind: "session",
                                                         source: tool,
                                                         logical: &cached.logical,
-                                                        title: &cached.title,
+                                                        title: &title,
                                                         files: cached.files,
                                                         paths: vec![e.path().into()],
                                                         native_id: Some(&cached.id),
@@ -2591,7 +2653,6 @@ fn scan_source(
                         }
                     }
                 }
-                // Codex and Pi put the working directory in the first record.
                 let unrelated_prefix = if matches!(tool, "codex" | "pi") {
                     match history::session_route_prefix(e.path(), tool) {
                         Some((Some(id), cwd)) => {
@@ -2623,9 +2684,40 @@ fn scan_source(
                     }
                     Err(err) => {
                         if err == history::SESSION_SIZE_ERROR {
+                            let oversized_stamp = leaf_stamp.as_ref().filter(|_| {
+                                project["catalogOnly"] == true
+                                    && crate::projects::sharing_allowed(project, "session")
+                            });
+                            if let Some(stamp) = oversized_stamp {
+                                let result = collect_oversized_session(
+                                    db,
+                                    project,
+                                    &session_scope,
+                                    &codex_index,
+                                    tool,
+                                    e.path(),
+                                    stamp,
+                                    &mut seen,
+                                );
+                                if !matches!(result, Ok(false)) {
+                                    if unattributed_paths.contains(&unattributed) {
+                                        db.execute(
+                                            "DELETE FROM errors WHERE source=?",
+                                            [&unattributed],
+                                        )
+                                        .map_err(|e| e.to_string())?;
+                                    }
+                                    sessions_complete &= result.is_ok();
+                                    crate::sync::record_result(
+                                        db,
+                                        &format!("{scan_id}:scan:{}", e.path().display()),
+                                        result.map(|_| ()),
+                                    )?;
+                                    continue;
+                                }
+                            }
                             match history::session_cwd_prefix(e.path(), tool) {
                                 None => {
-                                    // An unattributed transcript must never imply a local deletion.
                                     error(db, &unattributed, history::UNATTRIBUTED_SESSION_ERROR)?;
                                     sessions_complete = false;
                                     continue;
@@ -2883,7 +2975,7 @@ fn scan_source(
                         },
                     },
                     &mut seen,
-                    Some(&snapshot.content),
+                    Some(ScannedSession::Snapshot(&snapshot.content)),
                 );
                 if result.is_ok() && can_cache {
                     scan_cache::save_session(
@@ -2929,8 +3021,6 @@ fn scan_source(
         return Ok(());
     }
     if project["governed"] == true {
-        // A plan file can be seen before its transcript references. Reconcile all
-        // discovered sources before any queued version is sent to the service.
         for queued in db::rows(db,"SELECT json_object('id',id,'value',json(value),'error',error) FROM outbox WHERE project=? AND json_extract(value,'$.resource.kind')='plan'",&[&project_id])? {
             let mut change=queued["value"].clone();
             if !crate::sources::matches(project, &change["resource"]) { continue; }
@@ -2939,8 +3029,6 @@ fn scan_source(
             if change["resource"]["contextSources"]!=json!(known) {
                 let old_id=queued["id"].as_str().ok_or("Missing request ID")?;
                 let held=held_capture_key(old_id);
-                // While deleted, only never-sent captures are rewritten; a row
-                // queued before the deletion stays exactly as it was.
                 let tx=db.unchecked_transaction().map_err(|e|e.to_string())?;
                 if earlier_plans.contains(old_id)
                     || (project["captureOnly"] == true
@@ -2949,7 +3037,6 @@ fn scan_source(
                 }
                 let new_id=Uuid::new_v4().to_string();change["id"]=json!(new_id);change["resource"]["contextSources"]=json!(known);
                 tx.execute("UPDATE outbox SET id=?,value=?,error=NULL WHERE id=?",params![new_id,change.to_string(),old_id]).map_err(|e|e.to_string())?;
-                // The held marker follows the row to its new request ID.
                 tx.execute("UPDATE meta SET key=? WHERE key=?",params![held_capture_key(&new_id),held]).map_err(|e|e.to_string())?;
                 tx.commit().map_err(|e|e.to_string())?;
             }
@@ -3020,8 +3107,6 @@ fn scan_source(
             if kind == "session" && !sessions_complete {
                 return Ok(());
             }
-            // Claude's directory, settings and mounts can change independently
-            // of the connected folder. Absence is not an explicit shared delete.
             if kind == "memory"
                 && (!memory_complete || base["source"] == "codex" || base["source"] == "claude")
             {

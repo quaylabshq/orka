@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "../product-command.js";
+import { invoke } from "../platform/product-command.js";
 import { ExternalLinkIcon, PlugIcon } from "lucide-react";
 import type { Snapshot } from "../../types.js";
 import {
   PluginAuthorization,
   type PluginAccount,
-} from "../plugin-authorization.js";
-import { Button } from "../button.js";
-import { Icon } from "../icon.js";
+} from "../connectors/plugin-authorization.js";
+import { Button } from "../ui/button.js";
+import { Icon } from "../ui/icon.js";
+import { SettingsPluginUpdates } from "./settings-plugin-updates.js";
 import { SettingsHeading, settingsScope } from "./settings-shared.js";
 
 interface ConnectionStatus {
@@ -89,8 +90,6 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
       pending = true;
       let request: Promise<ConnectionStatus> | null = null;
       try {
-        // A response from an old account/service must finish before starting a
-        // fresh check, but must never be displayed in the new scope.
         while (inFlight.current) {
           await inFlight.current.catch(() => {});
           if (stopped) return;
@@ -232,6 +231,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
                               "orka.read": "Read",
                               "orka.write": "Write",
                               "orka.manage": "Manage",
+                              "orka.open_session": "Open sessions",
                             })[value] ?? value,
                         )
                         .join(" · ")
@@ -279,6 +279,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
           )}
         </section>
       )}
+      <SettingsPluginUpdates />
       <section
         className="settings-group connector-setup"
         aria-labelledby="connector-setup-title"

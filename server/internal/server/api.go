@@ -277,7 +277,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		return tx(func(q *Queries) any { return s.putProfile(q, user, input) })
 	case path == "/v2/projects/capabilities" && method == http.MethodGet:
 		return read(func(q *Queries) any {
-			return Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": projectRestoreWindowDays(q), "governance": 1, "sources": 1, "sourcesRemoval": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "selectedSharing": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1}
+			return Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": projectRestoreWindowDays(q), "governance": 1, "sources": 1, "sourcesRemoval": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "selectedSharing": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1, "memoryDecisionPush": 1, "memoryHold": 1}
 		})
 	case path == "/v2/projects/sources/remove" && method == http.MethodPost:
 		input, err := contract("removeProjectSource")
@@ -429,7 +429,14 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		return tx(func(q *Queries) any { return s.change(q, user, input, ChangeOptions{}) })
+		query := r.URL.Query()
+		receipt, err := s.transaction(r.Context(), func(q *Queries) any {
+			return s.change(q, user, input, ChangeOptions{memoryEdit: memoryEditFromQuery(query)})
+		})
+		if err != nil {
+			return nil, false, err
+		}
+		return compatibleMemoryReceipt(object(receipt), query.Get("memoryDecision")), false, nil
 	case path == "/v2/sessions/resolve" && method == http.MethodPost:
 		input, err := contract("resolution")
 		if err != nil {
@@ -453,7 +460,8 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		result, err := s.shareSelected(r.Context(), user, input)
+		query := r.URL.Query()
+		result, err := s.shareSelected(r.Context(), user, input, query.Get("memoryDecision"), memoryEditFromQuery(query))
 		return result, false, err
 	case path == "/v2/sync/pull" && method == http.MethodGet:
 		project := r.URL.Query().Get("projectId")
@@ -713,23 +721,36 @@ func (s *Store) joinProject(q *Queries, user, token string, supported bool, veri
 	q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1 and governed", project)
 	return Object{"id": project}
 }
-func (s *Store) shareSelected(ctx context.Context, user string, input Object) (any, error) {
+func (s *Store) shareSelected(ctx context.Context, user string, input Object, version string, edit memoryEditTime) (any, error) {
 	if flag(field(input["resource"], "deleted")) {
 		return nil, bad("Select a snapshot to share, not a deletion")
 	}
 	var pending bool
 	_, err := s.read(ctx, func(q *Queries) any {
-		pending = q.One("select 1 from orka.review_requests where project_id=$1 and id=$2", input["projectId"], input["id"]) != nil
+		pending = q.One("select 1 from orka.review_requests where project_id=$1 and id=$2 and payload->>'decisionKind' is distinct from $3", input["projectId"], input["id"], memoryConflict) != nil
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	if !pending {
-		receipt, err := s.transaction(ctx, func(q *Queries) any { return s.change(q, user, input, ChangeOptions{}) })
+		receipt, err := s.transaction(ctx, func(q *Queries) any {
+			return s.change(q, user, input, ChangeOptions{memoryEdit: edit})
+		})
 		if err == nil {
+			if heldMemoryReceipt(receipt) && version == "2" {
+				return Object{"status": "held", "receipt": receipt}, nil
+			}
+			receipt = compatibleMemoryReceipt(object(receipt), version)
 			status := "published"
-			if flag(field(receipt, "conflict")) {
+			if field(field(receipt, "memoryDecision"), "status") == "rejected" {
+				if version != "1" && version != "2" {
+					// Older clients can acknowledge a reviewed request, but cannot decode a rejected share receipt.
+					request := Object{"id": input["id"], "projectId": input["projectId"], "resourceId": field(input["resource"], "resourceId"), "type": "change", "decisionKind": memoryConflict, "status": "rejected"}
+					return Object{"status": "approval_required", "request": request, "receipt": receipt}, nil
+				}
+				status = "rejected"
+			} else if flag(field(receipt, "conflict")) {
 				status = "conflict"
 			}
 			return Object{"status": status, "receipt": receipt}, nil
@@ -742,6 +763,13 @@ func (s *Store) shareSelected(ctx context.Context, user string, input Object) (a
 	request, err := s.transaction(ctx, func(q *Queries) any {
 		return s.governance(q, user, "submit", Object{"projectId": input["projectId"], "change": input})
 	})
+	if err == nil && flag(field(request, "retained")) && version == "2" {
+		receipt, err := s.transaction(ctx, func(q *Queries) any { return s.change(q, user, input, ChangeOptions{Preview: true}) })
+		if err != nil {
+			return nil, err
+		}
+		return Object{"status": "held", "receipt": receipt}, nil
+	}
 	return Object{"status": "approval_required", "request": request}, err
 }
 func isMCPPath(path string) bool {

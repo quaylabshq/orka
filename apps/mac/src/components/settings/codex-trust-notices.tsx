@@ -1,9 +1,9 @@
-import { productAction } from "../desktop-usage.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../platform/product-command.js";
 import type { Project } from "../../types.js";
-import { Button } from "../button.js";
-import { useToastNotice } from "../toasts.js";
+import { Button } from "../ui/button.js";
+import { useToastNotice } from "../ui/toasts.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 
 type TrustState =
@@ -51,7 +51,6 @@ function message(state: TrustState, name: string) {
   }
 }
 
-/** Helps users trust the folder in Codex and approve Orka hooks in Settings. */
 export function CodexTrustNotices({
   project,
   user,
@@ -110,12 +109,11 @@ export function CodexTrustNotices({
   }, [loading, recheckOnReturn, refresh]);
   const name = (sourceId: string | null, path: string) =>
     project.sources?.find((source) => source.id === sourceId)?.name ??
-    path.split("/").filter(Boolean).at(-1) ??
+    path.split("/").filter(Boolean).pop() ??
     path;
   const folders = (status.data?.folders ?? []).filter(
     (folder) => message(folder.state, "") !== null,
   );
-  // Group folders with disabled hooks into one notice.
   const shown = folders.filter(
     (folder, index) =>
       folder.state !== "hooks-disabled" ||

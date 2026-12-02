@@ -1,8 +1,8 @@
-import { productAction } from "../desktop-usage.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { useEffect, useRef } from "react";
 import type { Preview } from "./api.js";
-import { Button } from "../button.js";
-import { TextField } from "../text-field.js";
+import { Button } from "../ui/button.js";
+import { TextField } from "../ui/text-field.js";
 import type { EnvController } from "./use-environments.js";
 export function ApplyEnvDialog({ c }: { c: EnvController }) {
   const {

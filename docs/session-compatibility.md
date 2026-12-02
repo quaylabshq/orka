@@ -74,12 +74,19 @@ candidate with the same session and folder identity. It never starts Codex's app
 server or changes an existing rollout.
 
 Compressed histories and archived current rollouts retain their native state.
+Codex can compress a rollout after recording its path, so the index may still
+name the original `.jsonl` file. When that file is gone, discovery uses its
+`.jsonl.zst` copy and applies the same identity checks.
 Normal segmented histories, including legacy segments inherited by a v2
 continuation, still use exact inherited byte and ordinal boundaries. If the
 index is unavailable, unfamiliar, or cannot identify a safe replacement,
 conflicting histories remain preserved and discovery reports the problem.
 Repeated identical discovery warnings appear once; distinct failures remain
-visible, and a successful local refresh clears resolved warnings.
+visible, and a successful local refresh clears resolved warnings. When earlier
+items are still listed, the warning above them says **Couldn’t refresh** with
+**Try again** only when the latest refresh failed. A refresh that completes but
+cannot read some items shows **Some local … couldn’t be checked** with **Check
+again**.
 
 ## Native import strategies
 
@@ -113,17 +120,19 @@ the desktop and enable storage cleanup only after the compatible server/client
 paths have been validated. Existing native conversations, local drafts, resume,
 handoff, forks, and full-session ZIP exports remain available.
 
-Incoming Codex session snapshots are stored in Orka's cache without creating native
-rollouts, registering projects or threads, or starting Codex's app server. Synced
-sessions remain readable and exportable in Orka. An explicit Open or Fork and open
-action creates a local native copy from the cached history; later opens reuse that
-copy. Forks received from another Mac remain cached until opened locally.
+Incoming Codex and Claude session snapshots are stored in Orka's cache. Sync
+leaves native project and session history alone when receiving new or updated
+snapshots. Synced sessions remain readable and exportable in Orka. An explicit
+same-provider Open creates a local native copy from the cached history when
+needed. Later opens reuse that copy. Forks received from another Mac remain
+cached until opened locally.
 
 Existing native sessions are preserved. Incoming revisions remain available in
 Orka without replacing those sessions or creating additional native conversations.
-This change does not remove copies imported by earlier versions. Claude's native
-sync behavior is unchanged. No backend, protocol, or database migration is needed
-in either hosting mode.
+Copies imported by earlier versions remain in place. Desktop, the
+`--orka-open-session` CLI command, and the desktop connector's `open_session`
+tool use the same launch flow. No backend, protocol, or database migration is
+needed in either hosting mode.
 
 | Source          | Receiver                                      | Translation                                                                                                                                                  |
 | --------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -148,9 +157,9 @@ Both importers persist identities before writing. Retrying reuses the same ident
 
 ## Open session destinations
 
-The session reader has one split button and four destination choices: Codex Desktop, Claude Desktop's Code tab, Codex CLI, and Claude Code CLI. A shared terminal selector offers installed Terminal, Warp, and iTerm2 hosts in that priority order. Uninstalled apps and CLIs are hidden; installed destinations with missing prerequisites remain disabled with a reason. Local AppKit icons have source/terminal fallbacks.
+The session reader has one split button and four destination choices: Codex Desktop, Claude Desktop's Code tab, Codex CLI, and Claude Code CLI. A shared terminal selector offers installed Terminal, Warp, and iTerm2 hosts in that priority order. Choosing a terminal there saves it for the account on this Mac (`set_session_terminal`); the saved terminal is listed first and becomes the default for every session. Uninstalled apps and CLIs are hidden; installed destinations with missing prerequisites remain disabled with a reason. Local AppKit icons have source/terminal fallbacks.
 
-Read-only `session_launch_options` returns `isDefault` and `mode` (`fork`, `resume`, or `handoff`) alongside the existing tool/destination fields. The native layer reads original surface metadata from the shared snapshot rather than the imported native copy. Codex desktop originators take precedence over generic `source` values; CLI source metadata and Claude's `cli`/`local-agent` entrypoints distinguish the original surface. Unknown origins prefer the provider's desktop. Fallback order is original surface, same provider's other surface, other provider's equivalent surface, then its remaining surface. Explicit choices do not persist a new default.
+Read-only `session_launch_options` returns `isDefault` and `mode` (`fork`, `resume`, or `handoff`) alongside the existing tool/destination fields. The native layer reads original surface metadata from the shared snapshot rather than the imported native copy. Codex desktop originators take precedence over generic `source` values; CLI source metadata and Claude's `cli`/`local-agent` entrypoints distinguish the original surface. Unknown origins prefer the provider's desktop. Fallback order is original surface, same provider's other surface, other provider's equivalent surface, then its remaining surface. Explicit destination choices do not persist a new default; only the terminal selector's choice is saved.
 
 `resume_session` retains its optional `destination` enum (`desktop`, `terminal`, `warp`, `iterm2`) and legacy desktop default. A first same-provider continuation creates a retained local native fork from complete cached history. Later opens of the source reuse its latest local fork, and opening a fork resumes that exact native session. The separate Fork and open menu action (`resume_session` with optional `fork: true`) creates another child. Missing native fork files produce an explicit recovery choice; failed or uncertain launch attempts preserve the prepared fork and never create another implicitly. Teammate sessions retain the private-copy safeguard.
 
@@ -163,15 +172,23 @@ identify the closest recorded ancestor through its fork marker or request origin
 
 Forks appear immediately in the session table before publication, as flat rows with a fork marker after the title. A fork's preview names its parent and a parent's preview counts its forks; the **Type** filter shows forks or originals. Returning from the reader restores focus to the row. The existing logical-path namespace carries lineage as `<tool>/forks/<parent-resource-id>/<surface>/<native-id>`, so grouping survives sharing and ZIP export without changing the protocol or backend schema. Each Mac resolves its own native binding; the path's native ID is never used to launch another Mac's session. Cross-provider continuations join their source group once the destination records the first prompt and ordinary indexing discovers the new session. Draft desktop composers are not represented as confirmed sessions. Older forks are linked when an import receipt identifies exactly one parent snapshot. Ambiguous or missing legacy lineage remains available as ordinary rows; matching titles alone never create relationships.
 
-Launching uses a separate session-launch lock for duplicate protection and never acquires the workspace sync lock or waits for the Orka service. Failed/offline sync and queued changes do not block a cached launch. Account, service, resource revision, repository access, and destination prerequisites are revalidated before opening. Missing/corrupt cached history and unavailable local prerequisites remain explicit errors. A prepared copy is preserved if validation or launching fails; uncertain attempts are never automatically resubmitted.
+Launching uses a separate session-launch lock for duplicate protection. Cached launches work offline and while sync is busy. Adding decision memories to a cross-provider handoff uses a short project lock. When a permission refresh owns that lock, the handoff uses the cached transcript alone. Account, service, resource revision, repository access, and destination prerequisites are revalidated before opening. Missing/corrupt cached history and unavailable local prerequisites remain explicit errors. A prepared copy is preserved if validation or launching fails; uncertain attempts are never automatically resubmitted.
 
 Claude Desktop additionally requires supported CLI flags, a Claude subscription login verified through `claude auth status`, an inactive target copy, and an explicit exact-session confirmation from the CLI. A successful app launch alone is insufficient. Native desktop continuation is disabled for custom native homes that the independently running GUI app cannot be proven to use. CLI discovery handles executable symlinks, PATH, native/Homebrew/npm-user and version-manager locations, and bundled Codex binaries without executing shell startup files.
 
-Terminal runs a private generated command file. Warp uses its supported launch-configuration format; when startup is unconfirmed, Orka offers a manual command without claiming the session opened. iTerm2 opens its documented command-review URL and asks the user to run the command in a tab/window. Launchers preserve literal arguments, the resolved executable, working directory, PATH, and configured native home. Consumed startup files remove themselves; failures clean up this attempt's files. An unconsumed iTerm2 review can retain its private launcher. There is no automatic retry or destination switch after a launch request.
+Terminal runs a private generated command file. Warp uses its supported launch-configuration format; when startup is unconfirmed, Orka offers a manual command without claiming the session opened. iTerm2 opens its documented command-review URL and asks the user to run the command in a tab/window. Launchers preserve literal arguments, the resolved executable, working directory, and PATH. Your own session starts in the folder its CLI resumes from: Codex's latest turn folder, or the folder Claude Code started in or recorded as a relocation. That folder must still belong to the session's repository, as the connected folder, a folder inside it, or a registered Git worktree; otherwise the session starts in its own checkout, then the connected folder. Copies and teammate sessions start in the connected folder. A cross-provider continuation starts in the connected folder, where Orka writes its context file. The launcher exports a native home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`) only when it is configured or not the tool's default, and otherwise clears it: Claude Code moves its global settings, MCP servers, and sign-in whenever `CLAUDE_CONFIG_DIR` is set, even to `~/.claude`. Consumed startup files remove themselves; failures clean up this attempt's files. An unconsumed iTerm2 review can retain its private launcher. There is no automatic retry or destination switch after a launch request.
 
 Cross-provider launches create a new conversation using an immutable, private context file per source revision. Desktop opens a prefilled composer without sending. CLI starts a fresh interactive process with the continuation instruction as its initial prompt, immediately beginning model work once the destination's own sign-in/trust requirements allow it. Cross-provider commands never receive the source native ID or a resume flag. Existing handoff attribution remains attached to every retained context file.
 
 `session_handoff_prompt` returns a self-contained continuation instruction plus the complete readable conversation and its revision. Copy session prompt works from cached snapshots without an app or repository connection, confirms clipboard success inline, and reports errors inside the menu. It includes inherited Codex history and meaningful repeated turns while omitting injected setup, analysis, and raw tool records. Empty/corrupt history fails visibly; there is no model summary or silent truncation. Async copy/launch responses are discarded when the selection or account/service scope changes.
+
+### Project decisions during pickup
+
+A decision memory records what the project chose and why. Include a failed approach in the rationale when it explains the decision. Use the existing project-memory publication flow to make an accepted decision available on another Mac. A saved candidate stays a private draft until publication.
+
+With Orka's hooks enabled, resuming in Codex or Claude Code can deliver up to two applicable decisions with their rationale. A generic prompt such as “Pick up where I left off” can also retrieve them. Orka uses the current repository and folder, and excludes superseded, withheld, and inaccessible memories. Specific task prompts continue to match memories by relevance.
+
+When opening a session in the other provider, Orka adds applicable decisions from the connected destination folder to the private handoff file and tracks each included source in governed projects. Copy session prompt uses the confirmed folder for your local session when available. In a governed project it supplies memory IDs and revisions so the receiving assistant can fetch the rationale through its own authorized connection.
 
 Download retains the existing ZIP format with original blobs and the full transcript. Native import formats, sync protocols, server packages, and database schemas are unchanged in both hosting modes.
 

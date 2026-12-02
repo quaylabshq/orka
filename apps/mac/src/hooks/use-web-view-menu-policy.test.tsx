@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { BookOpenIcon } from "lucide-react";
-import { ItemContextMenu } from "../components/item-menu.js";
-import { Switch } from "../components/switch.js";
+import { ItemContextMenu } from "../components/ui/item-menu.js";
+import { Switch } from "../components/ui/switch.js";
 import { useWebViewMenuPolicy } from "./use-web-view-menu-policy.js";
 
 afterEach(() => {
@@ -15,7 +15,6 @@ function Policy({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-/** fireEvent returns false when a listener cancelled the WebView menu. */
 const keepsNativeMenu = (element: Element) => fireEvent.contextMenu(element);
 
 test("keeps the native menu for text fields, links and selected text", () => {

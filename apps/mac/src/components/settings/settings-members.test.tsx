@@ -3,8 +3,11 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { Project, ProjectMember, Snapshot } from "../../types.js";
-import { LoadingProvider } from "../loading-region.js";
-import { WorkspaceCache, WorkspaceCacheProvider } from "../workspace-cache.js";
+import { LoadingProvider } from "../ui/loading-region.js";
+import {
+  WorkspaceCache,
+  WorkspaceCacheProvider,
+} from "../platform/workspace-cache.js";
 import { SettingsMembers } from "./settings-members.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -170,8 +173,6 @@ test("after a restart, members show from the catalog with no loading state", asy
     await screen.findByRole("button", { name: "Invite member" }),
   ).toBeTruthy();
 
-  // Reopening the tab keeps the confirmed list and owner controls on screen
-  // while the service is asked again.
   rerender(tree(false));
   rerender(tree(true));
   expect(screen.getByText("Bob")).toBeTruthy();

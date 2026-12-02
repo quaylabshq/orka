@@ -45,7 +45,7 @@ test("opening Settings starts on Profile each time", async ({ page }) => {
   );
 });
 
-test("all nine destinations and no-project account and Mac settings stay usable", async ({
+test("all ten destinations and no-project account and Mac settings stay usable", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, { noProjects: true });
@@ -53,7 +53,7 @@ test("all nine destinations and no-project account and Mac settings stay usable"
     settings
       .getByRole("navigation", { name: "Settings sections" })
       .getByRole("button"),
-  ).toHaveCount(9);
+  ).toHaveCount(10);
   await expect(button(settings, "General")).toBeDisabled();
   await expect(button(settings, "Projects")).toBeEnabled();
   await button(settings, "Projects").click();
@@ -746,6 +746,97 @@ test("sync offers exactly three single-select presets with revert and partial fa
   ).toHaveLength(1);
 });
 
+test("newer memory edits are preferred by default and the saved choice survives reopening Settings", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { noProjects: true });
+  const save = button(settings, "Save changes");
+  const newest = settings.getByRole("switch", {
+    name: "Prefer newer memory edits",
+    exact: true,
+  });
+  await button(settings, "Sync & startup").click();
+  await expect(newest).toBeChecked();
+  await expect(newest).toHaveAccessibleDescription(
+    /this Mac uploads a memory edit.*otherwise hold.*edit made later/,
+  );
+  await expect(save).toBeDisabled();
+  await newest.focus();
+  await newest.press("Space");
+  await expect(newest).not.toBeChecked();
+  await button(settings, "Devices").click();
+  await button(
+    page.getByRole("dialog", { name: "Save your changes?" }),
+    "Discard",
+  ).click();
+  await button(settings, "Sync & startup").click();
+  await expect(newest).toBeChecked();
+
+  await newest.uncheck();
+  await save.click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await button(settings, "Sync & startup").click();
+  await expect(newest).not.toBeChecked();
+  await expect(save).toBeDisabled();
+  expect(
+    (await settingsCalls(page))
+      .filter(
+        ({ command, args }) =>
+          command === "settings_command" &&
+          args.action === "memory-newest-edit-wins",
+      )
+      .map(({ args }) => args.input),
+  ).toEqual([{ enabled: false }]);
+  expect(
+    (await settingsCalls(page)).some(({ command }) => command === "configure"),
+  ).toBe(false);
+});
+
+test("the saved memory conflict preference and both sync controls can change together at the compact viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  const settings = await settingsFixture(page, { memoryNewestEditWins: false });
+  await button(settings, "Sync & startup").click();
+  const newest = settings.getByRole("switch", {
+    name: "Prefer newer memory edits",
+    exact: true,
+  });
+  const background = settings.getByRole("switch", {
+    name: "Background sync",
+    exact: true,
+  });
+  const interval = button(settings, "5 min");
+  const save = button(settings, "Save changes");
+  await expect(newest).not.toBeChecked();
+  await newest.check();
+  await background.uncheck();
+  await interval.click();
+  await save.click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await expect(newest).toBeChecked();
+  await expect(background).not.toBeChecked();
+  await expect(interval).toHaveAttribute("aria-pressed", "true");
+  await expect(save).toBeDisabled();
+  const calls = await settingsCalls(page);
+  expect(calls.filter(({ command }) => command === "configure")).toHaveLength(
+    1,
+  );
+  expect(
+    calls.filter(({ command }) => command === "background_agent"),
+  ).toHaveLength(1);
+  expect(
+    calls.filter(({ args }) => args.action === "memory-newest-edit-wins"),
+  ).toHaveLength(1);
+});
+
 test("changing only background sync preserves a legacy interval", async ({
   page,
 }) => {
@@ -906,7 +997,6 @@ test("a late permission refresh cannot replace a confirmed save or its revision"
   await expect(settings.getByText("Permissions saved.")).toBeVisible();
   await page.evaluate(async () => {
     (window as any).releasePermissionRefresh();
-    // Let the released response and the resulting React render finish.
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
   });
@@ -1496,7 +1586,6 @@ for (const viewport of [
         exact: true,
       });
       const bounds = await review.boundingBox();
-      // The wide Modal frame: 640px, never taller than the window allows.
       expect(bounds!.width).toBeCloseTo(640, 0);
       expect(bounds!.height).toBeLessThanOrEqual(viewport.height - 48 + 1);
       await expect(action).toBeInViewport({ ratio: 1 });
@@ -1736,6 +1825,23 @@ test("unknown background preference stays unavailable until the local snapshot c
     "true",
   );
   await expect(button(settings, "Save changes")).toBeDisabled();
+  await settings
+    .getByRole("switch", { name: "Prefer newer memory edits", exact: true })
+    .uncheck();
+  await button(settings, "Save changes").click();
+  await expect(
+    settings.getByRole("status").filter({ hasText: "Sync preferences saved." }),
+  ).toBeVisible();
+  const calls = await settingsCalls(page);
+  expect(
+    calls.filter(
+      ({ command }) =>
+        command === "configure" || command === "background_agent",
+    ),
+  ).toHaveLength(0);
+  expect(
+    calls.filter(({ args }) => args.action === "memory-newest-edit-wins"),
+  ).toHaveLength(1);
   await page.evaluate(() => {
     (window as any).settingsState.background = false;
   });

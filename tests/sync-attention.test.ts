@@ -10,17 +10,17 @@ import {
   accountIssues,
   projectAttention,
   workspaceAttention,
-} from "../apps/mac/src/components/sync-attention.js";
+} from "../apps/mac/src/components/sync/sync-attention.js";
 import {
   applyPageFilters,
   defaultIndexFilters,
   indexPages,
-} from "../apps/mac/src/components/index-pages.js";
+} from "../apps/mac/src/components/library/index-pages.js";
 import {
   skillBinding,
   skillReviewState,
-} from "../apps/mac/src/components/skill-review-state.js";
-import { skillStatus } from "../apps/mac/src/components/skill-status.js";
+} from "../apps/mac/src/components/skills/skill-review-state.js";
+import { skillStatus } from "../apps/mac/src/components/skills/skill-status.js";
 
 const resource = {
   resourceId: "skill",
@@ -806,8 +806,17 @@ await test("workspace attention preserves per-project associations across native
     ],
   });
   const all = workspaceAttention(state);
-  for (const { project, ...attention } of all)
+  for (const { project, resources, outbox, ...attention } of all) {
     assert.deepEqual(attention, projectAttention(state, project.id));
+    assert.deepEqual(
+      resources,
+      state.resources.filter((resource) => resource.projectId === project.id),
+    );
+    assert.deepEqual(
+      outbox,
+      state.outbox.filter((upload) => upload.project === project.id),
+    );
+  }
   assert.equal(all.length, 3);
   assert.deepEqual(
     all[0].items.map((item) => item.key),
@@ -815,7 +824,6 @@ await test("workspace attention preserves per-project associations across native
   );
   assert.deepEqual(
     all[1].items.map((item) => item.key),
-    // Both candidates share the same scoped scan target. Keep that ambiguity.
     ["other-skill", "draft-skill", "issue:two:repo:scan:skills/writing"],
   );
   assert.equal(all[2].items.length, 0);
@@ -861,4 +869,30 @@ await test("absolute scan errors index binding paths once and keep ambiguous res
     [undefined, "id-119", undefined],
   );
   assert.equal(pathReads, bindings.length);
+});
+
+await test("quiet skill alternatives stay outside attention without hiding an explicit proposal", () => {
+  const retained = draft("retain", "retained", "2026-12-01T10:00:00Z");
+  const state = snapshot({
+    bindings: [
+      {
+        resourceId: resource.resourceId,
+        projectId: "one",
+        installationState: "retained",
+        skillReviewFingerprint: "fingerprint",
+      },
+    ],
+    drafts: [retained],
+  });
+  assert.deepEqual(projectAttention(state, "one").items, []);
+  const review = skillReviewState(resource, state, { governed: true });
+  assert.equal(review.incoming, false);
+  assert.equal(review.outgoing, false);
+  state.drafts!.push(draft("explicit", "proposed", "2026-11-30T10:00:00Z"));
+  assert.equal(
+    skillReviewState(resource, state, { governed: true }).pending,
+    true,
+  );
+  state.reviewRequests = [request("explicit", "pending", true)];
+  assert.equal(projectAttention(state, "one").items.length, 1);
 });

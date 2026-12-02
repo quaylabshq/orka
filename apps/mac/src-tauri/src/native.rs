@@ -5,6 +5,7 @@ use crate::{
 use rusqlite::params;
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -132,11 +133,81 @@ pub fn session_sources(db: &rusqlite::Connection, project: &str, session: &str) 
     }
     Ok(json!(sources))
 }
+/// Local-only record of memories delivered to a non-governed session. It only
+/// orders Browser Handoff memories; sync, sharing and governance never read it.
+const HANDOFF_MEMORIES_INDEX: &str = "handoffSessionMemoriesIndex";
+pub(crate) const HANDOFF_MEMORIES_LIMIT: usize = 500;
+
+pub(crate) fn handoff_memories_key(project: &str, session: &str) -> String {
+    format!("handoffSessionMemories:{project}:{session}")
+}
+
+fn record_handoff_memories(
+    db: &rusqlite::Connection,
+    project: &str,
+    session: &str,
+    delivered: &[Value],
+) -> Result<()> {
+    let key = handoff_memories_key(project, session);
+    let mut known = db::get(db, &key)?.as_array().cloned().unwrap_or_default();
+    let before = known.len();
+    for source in delivered.iter().filter(|source| source.is_string()) {
+        if !known.contains(source) {
+            known.push(source.clone());
+        }
+    }
+    let mut index = db::get(db, HANDOFF_MEMORIES_INDEX)?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let indexed = json!(key);
+    if known.len() == before && index.last() == Some(&indexed) {
+        return Ok(());
+    }
+    db::set(db, &key, &json!(known))?;
+    index.retain(|entry| entry != &indexed);
+    index.push(indexed);
+    // Keep the most recently updated sessions; this state is a convenience only.
+    let excess = index.len().saturating_sub(HANDOFF_MEMORIES_LIMIT);
+    for stale in index.drain(..excess) {
+        if let Some(stale) = stale.as_str() {
+            db.execute("DELETE FROM meta WHERE key=?", [stale])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    db::set(db, HANDOFF_MEMORIES_INDEX, &json!(index))
+}
+
+/// Memories a session received: governed provenance plus the local-only
+/// non-governed record, deduplicated in delivery order.
+pub(crate) fn handoff_session_memories(
+    db: &rusqlite::Connection,
+    project: &str,
+    session: &str,
+) -> Result<Vec<String>> {
+    let governed = session_sources(db, project, session)?;
+    let local = db::get(db, &handoff_memories_key(project, session))?;
+    let mut memories = Vec::new();
+    for id in governed
+        .as_array()
+        .into_iter()
+        .chain(local.as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !memories.iter().any(|known| known == id) {
+            memories.push(id.to_owned());
+        }
+    }
+    Ok(memories)
+}
+
 pub fn record_handoff(
     db: &rusqlite::Connection,
     project: &Value,
     resource: &Value,
     path: &Path,
+    decision_sources: &[Value],
 ) -> Result<()> {
     if project["governed"] != true {
         return Ok(());
@@ -147,8 +218,10 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    if !sources.contains(&resource["resourceId"]) {
-        sources.push(resource["resourceId"].clone());
+    for source in std::iter::once(&resource["resourceId"]).chain(decision_sources) {
+        if !sources.contains(source) {
+            sources.push(source.clone());
+        }
     }
     db::set(
         db,
@@ -226,6 +299,55 @@ pub fn codex_home() -> Result<PathBuf> {
     Ok(std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or(db::home()?.join(".codex")))
+}
+
+/// Codex keeps thread names in its append-only session index, not the rollout,
+/// so the last entry for a thread is its current name.
+pub fn codex_thread_name(id: &str) -> Option<String> {
+    type Index = (PathBuf, std::time::SystemTime, u64, HashMap<String, String>);
+    static INDEX: std::sync::Mutex<Option<Index>> = std::sync::Mutex::new(None);
+    let path = codex_home().ok()?.join("session_index.jsonl");
+    let meta = fs::metadata(&path).ok()?;
+    let (modified, len) = (meta.modified().ok()?, meta.len());
+    let mut index = INDEX.lock().unwrap_or_else(|error| error.into_inner());
+    if !index
+        .as_ref()
+        .is_some_and(|(cached, at, size, _)| *cached == path && *at == modified && *size == len)
+    {
+        let names = String::from_utf8_lossy(&fs::read(&path).ok()?)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter_map(|entry| {
+                Some((
+                    entry["id"].as_str()?.to_owned(),
+                    entry["thread_name"].as_str()?.trim().to_owned(),
+                ))
+            })
+            .collect();
+        *index = Some((path, modified, len, names));
+    }
+    index
+        .as_ref()?
+        .3
+        .get(id)
+        .filter(|name| !name.is_empty())
+        .cloned()
+}
+
+/// Redacted once the line is plain text, since escaped Markdown can hide a secret
+/// from recognition, and before clipping, which can cut one short of it.
+fn redacted_title(text: &str, line: fn(&str) -> Option<String>) -> Option<String> {
+    let line = crate::session_redaction::SessionRedactor::text(&line(text)?);
+    crate::session_presentation::title_line(&line)
+}
+
+/// A native session name prepared like any other uploaded session title.
+fn native_title(name: &str) -> Option<String> {
+    redacted_title(name, crate::session_presentation::name_line)
+}
+
+pub fn codex_thread_title(id: &str) -> Option<String> {
+    native_title(&codex_thread_name(id)?)
 }
 
 pub(crate) fn codex_memory_stores(home: &Path) -> [PathBuf; 2] {
@@ -315,8 +437,6 @@ impl Rpc {
             };
             let expected = codex_home()?;
             let actual = initialized["codexHome"].as_str().map(PathBuf::from);
-            // Older direct servers omit codexHome. Only a child explicitly
-            // started in our configured home may omit this identity check.
             if actual.as_ref().map_or(proxy, |home| {
                 match (home.canonicalize(), expected.canonicalize()) {
                     (Ok(actual), Ok(expected)) => actual != expected,
@@ -357,8 +477,6 @@ impl Rpc {
         self.call_optional(method, params)?
             .ok_or_else(|| format!("Installed Codex does not support {method}"))
     }
-    /// Only an explicit unknown-method response permits a compatibility fallback.
-    /// Timeouts and ordinary RPC failures must remain retryable errors.
     pub fn call_optional(&mut self, method: &str, params: Value) -> Result<Option<Value>> {
         let response = self.request(method, params)?;
         if unsupported_method(&response["error"], method) {
@@ -383,8 +501,6 @@ impl Rpc {
         if unsupported_method(&response["error"], method) {
             return Ok(false);
         }
-        // A recognized method may reject the deliberately absent thread. Other
-        // failures do not establish that the receiving server can read it.
         if response["error"].is_null() {
             return Ok(true);
         }
@@ -431,8 +547,6 @@ impl Drop for Rpc {
         let _ = self.child.wait();
     }
 }
-/// Complete records and their exclusive byte offsets. Native writers can
-/// leave a partial final record while an active session is being captured.
 pub(crate) fn complete_record_iter(
     bytes: &[u8],
 ) -> impl Iterator<Item = (usize, Result<Value>)> + '_ {
@@ -500,15 +614,14 @@ pub fn validate_session_import(tool: &str, records: &[Value]) -> Result<()> {
     Ok(())
 }
 fn transcript_title(records: &[Value]) -> String {
-    records
-        .iter()
-        .find_map(title_from_record)
-        .unwrap_or_else(|| "Imported session".into())
+    crate::session_presentation::native_name(records)
+        .and_then(|name| native_title(&name))
+        .or_else(|| records.iter().find_map(title_from_record))
+        .unwrap_or_else(|| crate::session_presentation::UNTITLED.into())
 }
 fn title_from_record(record: &Value) -> Option<String> {
     let text = session_translation::user_text(record)?;
-    let redacted = crate::session_redaction::SessionRedactor::text(&text);
-    crate::session_presentation::request_text(&redacted)
+    redacted_title(&text, crate::session_presentation::request_line)
 }
 pub fn transcript_messages(records: &[Value]) -> Vec<Value> {
     session_translation::messages(records)
@@ -582,7 +695,6 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
             Err(_) => true,
         };
     }
-    // A native process holding the transcript also protects sessions without hooks.
     let home = claude_home().ok();
     if let Some(home) = home {
         let root = home.join("projects");
@@ -634,7 +746,6 @@ pub fn fork_session(db: &rusqlite::Connection, project: &Value, resource: &Value
     let mut fork = resource.clone();
     fork["resourceId"] = json!(Uuid::new_v4().to_string());
     fork["owner"] = db::get(db, "user")?;
-    // A fresh import identity and no old binding keep every source file untouched.
     materialize(db, project, &fork, &Value::Null)
 }
 
@@ -700,8 +811,12 @@ impl Hooks {
         let contents = json!({
             "name":"orka-worktree-context",
             "version":env!("CARGO_PKG_VERSION"),
-            "description":"Load shared Orka context on the first prompt in a connected Git worktree.",
-            "hooks":{"UserPromptSubmit":handler,"SessionEnd":handler}
+            "description":"Load shared Orka context when resuming or prompting in a connected Git worktree.",
+            "hooks":{
+                "SessionStart":[{"matcher":"resume","hooks":handler[0]["hooks"]}],
+                "UserPromptSubmit":handler,
+                "SessionEnd":handler
+            }
         });
         let bytes = serde_json::to_vec_pretty(&contents).map_err(|e| e.to_string())?;
         db::atomic(&manifest.join("plugin.json"), &bytes)?;
@@ -720,12 +835,9 @@ impl Hooks {
         let literal = executable.strip_prefix("'/")?.strip_suffix('\'')?;
         (!literal.replace("'\\''", "").contains('\'')).then_some((executable, profile))
     }
-    /// The exact command this Orka build writes for `tool`.
     pub fn current_command(executable: &Path, tool: &str) -> String {
         Self::command(executable, tool)
     }
-    /// Whether a hook command string is one Orka wrote for `tool`, under any
-    /// profile or executable.
     pub fn owns(command: &Value, tool: &str) -> bool {
         Self::parts(&json!({"type":"command","command":command}), tool).is_some()
     }
@@ -839,7 +951,6 @@ impl Hooks {
                     if Self::state(&cfg, &executable, tool) == HookState::Configured {
                         return Ok((old, None));
                     }
-                    // The explicit source installer has always repaired malformed event values.
                     if let Some(events) = cfg.get_mut("hooks").and_then(Value::as_object_mut) {
                         for event in Self::EVENTS {
                             if events.get(event).is_some_and(|value| !value.is_array()) {
@@ -853,7 +964,6 @@ impl Hooks {
                     Ok((old, Some(bytes)))
                 })();
                 if let Some((checkout, excludes)) = &mut git {
-                    // Tracked and explicitly re-included files are user-owned even when malformed.
                     let relative = path
                         .strip_prefix(checkout.as_path())
                         .map_err(|e| e.to_string())?;
@@ -981,10 +1091,6 @@ impl Hooks {
 #[cfg(test)]
 #[path = "hook_tests.rs"]
 mod hook_tests;
-/// The project folder that contains `cwd`. An active project wins; otherwise a
-/// deleted project that can still be restored is returned to track the
-/// session, flagged as capture-only. An active parent folder still wins over
-/// a deleted nested project.
 fn hook_project(
     db: &rusqlite::Connection,
     cwd: &str,
@@ -1007,7 +1113,6 @@ fn hook_project(
             if worktree_only && (route.observed.is_none() || capture_only) {
                 return Ok(None);
             }
-            // A cwd change must not inject another source's context into a pinned session.
             if pinned
                 .as_ref()
                 .is_some_and(|pin| !pin.matches(route.source))
@@ -1015,8 +1120,6 @@ fn hook_project(
                 return Ok(None);
             }
             if let Some(observed) = route.observed {
-                // The launch plugin pins this native session only. A later,
-                // unrelated session cannot inherit its path from this callback.
                 if !worktree_only {
                     observed.remember(db)?;
                 }
@@ -1028,8 +1131,6 @@ fn hook_project(
     Ok(None)
 }
 
-/// Where hook activity for one connected source folder is recorded. A
-/// single-folder project without source records is keyed by its project id.
 pub fn hook_seen_key(tool: &str, source: &Value) -> Option<String> {
     let id = source["sourceId"].as_str().or(source["id"].as_str())?;
     Some(format!("hookSeen:{tool}:{id}"))
@@ -1040,12 +1141,12 @@ pub fn hook(tool: &str, input: Value) -> Result<Value> {
 }
 
 pub(crate) fn claude_worktree_hook(scope: &str, input: Value) -> Result<Value> {
-    if !matches!(
-        input["hook_event_name"].as_str(),
-        Some("UserPromptSubmit" | "SessionEnd")
-    ) || !input["session_id"]
-        .as_str()
-        .is_some_and(|id| !id.is_empty() && id != "unknown")
+    let event = input["hook_event_name"].as_str();
+    let resume = event == Some("SessionStart") && input["source"] == "resume";
+    if !(resume || matches!(event, Some("UserPromptSubmit" | "SessionEnd")))
+        || !input["session_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty() && id != "unknown")
     {
         return Ok(json!({}));
     }
@@ -1096,14 +1197,11 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     if matches!(tool, "claude" | "codex") {
         let now = json!(db::now());
-        // The tool-wide key stays for older Orka versions and setup status.
         db::set(db, &format!("hookSeen:{tool}"), &now)?;
         if let Some(key) = hook_seen_key(tool, project) {
             db::set(db, &key, &now)?;
         }
     }
-    // Launch hooks deliver context and record provenance. File hooks own
-    // live-session tracking, even when both hook sources are present.
     if !worktree_only {
         if event == "SessionEnd" {
             if !capture_only || id != "unknown" {
@@ -1119,7 +1217,6 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
             let known = session_sources(db, project_id, id)?;
             let value = json!({"contextSources":known,"nativeId":id,"project":project["id"],"source":tool,"pid":pid,"ended":false,"updatedAt":db::now(),"transcriptPath":input["transcript_path"]});
             db.execute("INSERT INTO active VALUES(?,?) ON CONFLICT(native_id) DO UPDATE SET value=excluded.value",params![id,value.to_string()]).map_err(|e|e.to_string())?;
-            // Promotion is local and durable; the daemon creates the server copy before uploads.
             for mut binding in db::rows(
                 db,
                 "SELECT value FROM bindings WHERE json_extract(value,'$.nativeId')=?",
@@ -1142,8 +1239,6 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
             }
         }
     }
-    // A deleted project that can still be restored tracks the session, but its
-    // shared context is frozen: inject nothing until it is restored.
     if capture_only
         || (project["governed"] != true && !crate::projects::sharing_allowed(project, "memory"))
     {
@@ -1193,13 +1288,11 @@ fn deliver_hook_context(
             equivalent_cwd,
             Some(input["prompt"].as_str().unwrap_or("")),
             (id != "unknown").then_some(&delivered),
+            event == "SessionStart" && input["source"] == "resume",
         )?;
         let transaction = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        // Claude may call the file hook and the launch plugin concurrently.
-        // Compare after reading the context so only the short commit holds
-        // the writer lock. Replay with fresh fingerprints if another hook won.
         if id != "unknown" && db::get(&transaction, &delivery_key)? != delivered {
             continue;
         }
@@ -1250,6 +1343,8 @@ fn deliver_hook_context(
                     )
                     .map_err(|e| e.to_string())?;
             }
+        } else if id != "unknown" && !sources.is_empty() {
+            record_handoff_memories(&transaction, project_id, id, &sources)?;
         }
         if id != "unknown" {
             db::set(&transaction, &delivery_key, &fingerprints)?;

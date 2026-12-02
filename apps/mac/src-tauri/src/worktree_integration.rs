@@ -38,7 +38,6 @@ impl Poll {
                         .write(true)
                         .open(db::root()?.join("worktree-poll.lock"))
                         .map_err(|e| e.to_string())?;
-                    // A previous daemon's blocking pass can outlive foreground handoff.
                     if lock.try_lock_exclusive().is_err() {
                         return Ok(());
                     }
@@ -57,7 +56,6 @@ impl Poll {
                         Some(watches),
                         repos,
                     );
-                    // Only a full pass can replace the aggregate diagnostic.
                     if repos.is_none() {
                         crate::sync::record_result(&db, LEDGER, result)
                     } else {
@@ -223,8 +221,6 @@ impl File {
     }
 
     fn matches(&self, fingerprint: &str) -> bool {
-        // Existing entries use the content hash alone. New skill entries also
-        // track the executable mode so a local chmod is treated as an edit.
         fingerprint == self.hash
             || (self.mode & 0o011 == 0
                 && fingerprint.strip_prefix(skill_fingerprint_prefix(self.mode))
@@ -247,7 +243,6 @@ fn read_file(path: &Path) -> io::Result<Option<File>> {
         Err(error) => return Err(error),
     };
     let (bytes, hash) = if metadata.file_type().is_symlink() {
-        // Match only legacy ledger entries; never deliver or read through a link.
         (
             Vec::new(),
             format!("link:{}", fs::read_link(path)?.display()),
@@ -659,7 +654,6 @@ fn reconcile_entry(
         && registered
         && !entry.fingerprint.is_empty()
     {
-        // The user's edit survives disconnect. Do not turn a formerly ignored file into a stageable one.
         let mut excludes = Excludes::open(entry.common()?)?;
         excludes.protect(&entry.checkout, &entry.relative, true)?;
     }
@@ -675,7 +669,6 @@ fn reconcile_with(
 ) -> Result<()> {
     migrate_ledger(db)?;
     if let Some(repos) = repos {
-        // A registration seen mid-creation may have been incomplete last pass.
         backoff.registration_changed(repos);
     }
     let home = worktrees::home()?;

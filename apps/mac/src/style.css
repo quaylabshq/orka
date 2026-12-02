@@ -1,10 +1,10 @@
 @import "./design-system.css";
 @import "./components/env/env.css";
 @import "./components/settings/settings.css";
-@import "./components/plugin-connections.css";
+@import "./components/connectors/plugin-connections.css";
 
-@import "./components/toasts.css";
-@import "./components/detail-layout.css";
+@import "./components/ui/toasts.css";
+@import "./components/reader/detail-layout.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -101,8 +101,6 @@
   }
 }
 
-/* Keep measurement geometry without painting samples on Safari 15, which
-   ignores Skullet's @scope masking. The skeleton layer remains visible. */
 .loading-region [skullet-ghost],
 .loading-region [skullet-ghost] *,
 .loading-region [skullet-snapshot],
@@ -295,7 +293,6 @@
   }
   .sidebar {
     overflow: hidden;
-    /* Motion owns the deliberate width reflow; labels fade independently. */
   }
   .sidebar .project-section,
   .sidebar .navigation-action {
@@ -375,8 +372,6 @@
   .sidebar[data-motion="instant"] *:not(.project-section-highlight) {
     transition: none !important;
   }
-  /* Clears the macOS window buttons; navigation starts level with the
-     workspace content below the header. */
   .sidebar-window-controls {
     @apply shrink-0;
     height: 24px;
@@ -662,7 +657,6 @@
   .ui-button--primary .resume-source-icon--codex {
     filter: invert(1);
   }
-  /* Resource reading view; the shared shell lives in detail-layout.css. */
   .resource-detail {
     @apply min-h-0 min-w-0 flex-1 overflow-y-auto px-7 pb-7;
     width: 100%;
@@ -688,7 +682,6 @@
   .session-preview-status {
     @apply flex items-center justify-between gap-2 px-7 py-2 text-xs text-muted;
   }
-  /* Every index: the shared toolbar over a table, then the reading view. */
   .resource-index {
     @apply relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden;
   }
@@ -697,7 +690,6 @@
     @apply min-h-0 flex-1 overflow-y-auto px-7 pb-7;
     padding-top: var(--index-top-inset);
   }
-  /* Cover the scroll area's top padding even when a notice precedes the toolbar. */
   .resource-index-body--sticky-toolbar::before {
     content: "";
     position: sticky;
@@ -737,7 +729,6 @@
   .resource-discovery-message {
     @apply m-0 mt-1;
   }
-  /* Shared index toolbar: Search, Filter, Sort, then trailing controls. */
   .index-toolbar {
     @apply mb-4 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2;
   }
@@ -749,7 +740,6 @@
   .index-toolbar-actions {
     @apply ml-auto flex shrink-0 items-center gap-3;
   }
-  /* The Reviews tables. */
   .resource-table {
     --resource-cell-padding: 16px;
     @apply w-full border-separate border-spacing-0 rounded-xl border border-line text-left;
@@ -803,7 +793,6 @@
     gap: 8px;
     min-width: 0;
   }
-  /* Session reader: a speaker column beside each turn. */
   .session-conversation {
     @apply mt-1 min-w-0;
   }
@@ -822,7 +811,6 @@
   }
   .session-turn-speaker {
     @apply flex min-w-0 items-center gap-1.5 self-start text-label-xs text-muted;
-    /* Center the 18px label on the first 24px body line. */
     padding-top: 3px;
   }
   .session-turn-speaker .source-label {
@@ -850,7 +838,6 @@
       var(--motion-control-ease);
   }
   .resource-actions-popover[data-state="closed"][data-motion="pointer"] {
-    /* Radix Presence keeps the menu mounted until this exit finishes. */
     animation: popover-disappear var(--motion-popover-exit-duration) ease-in;
     pointer-events: none;
   }
@@ -1463,7 +1450,6 @@
   max-height: 360px;
   overflow: auto;
 }
-/* The review body keeps its own padding and scrolls between header and footer. */
 .changes-review-modal .ui-modal-body {
   padding: 0;
 }
@@ -1605,7 +1591,6 @@
   }
 }
 
-/* Compact project management controls. */
 .permission-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1652,7 +1637,6 @@
 }
 .permission-select-menu {
   min-width: var(--radix-select-trigger-width);
-  /* .project-menu caps height with the popover variable; Select sets its own. */
   max-height: min(320px, var(--radix-select-content-available-height));
   z-index: 100;
 }
@@ -1731,7 +1715,6 @@
   margin-bottom: 16px;
 }
 
-/* Shared Motion overlays preserve one measured hover fill per navigation list. */
 .fluid-hover-highlight {
   position: absolute;
   top: 0;

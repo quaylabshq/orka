@@ -4,6 +4,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs,
     os::unix::fs::PermissionsExt,
@@ -66,10 +67,8 @@ pub(crate) fn is_private_copy(binding: &Value) -> bool {
     binding.get("piCopyOrigin").is_some() && binding["base"]["source"] == "pi"
 }
 
-/// SQL condition for a private Pi copy's binding, which is its only record.
 pub(crate) const COPY_BINDING: &str = " AND json_type(value,'$.piCopyOrigin') IS NOT NULL";
 
-/// Folder disconnects keep private Pi copies so they reappear on reconnect.
 pub(crate) const KEEP_COPY_BINDINGS: &str = " AND NOT (json_extract(value,'$.base.source')='pi' AND json_type(value,'$.piCopyOrigin') IS NOT NULL)";
 
 pub(crate) fn copy_location(binding: &Value) -> Result<PathBuf> {
@@ -90,8 +89,6 @@ pub(crate) fn copy_location(binding: &Value) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The redacted bytes of a private copy as its file now reads, independent of
-/// the checkout path. Unreadable or invalid files fall back to the stored snapshot.
 pub(crate) fn live_copy_bytes(binding: &Value) -> Option<Vec<u8>> {
     let path = copy_location(binding).ok()?;
     let mut records = valid_records(&path)?;
@@ -137,8 +134,6 @@ pub(crate) fn copy_path(binding: &Value, root: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The Pi file a launch opens: a private copy, or the user's own native session
-/// that `local_resources::native_binding` already validated.
 pub(crate) fn launch_path(binding: &Value, root: &Path) -> Result<PathBuf> {
     if is_private_copy(binding) {
         return copy_path(binding, root);
@@ -159,11 +154,7 @@ pub(crate) fn launch_path(binding: &Value, root: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Fork from the session's own local file when there is one, so a copy keeps
-/// every turn and unredacted content. Shared or unreadable sessions fall back to
-/// the stored snapshot.
 fn fork_records(db: &rusqlite::Connection, resource: &Value) -> Result<Vec<Value>> {
-    // An unusable own file falls back to the snapshot like a missing copy does.
     let (path, binding) =
         if let Ok(Some(binding)) = crate::local_resources::native_binding(db, resource) {
             (binding["paths"][0].as_str().map(PathBuf::from), binding)
@@ -189,8 +180,6 @@ fn fork_records(db: &rusqlite::Connection, resource: &Value) -> Result<Vec<Value
     Ok(records)
 }
 
-/// The raw records of a local Pi file under Pi's or Orka's session directory.
-/// None means the file has no valid session, so the fork uses the snapshot.
 fn local_records(path: &Path) -> Result<Option<Vec<Value>>> {
     let allowed = [directory()?, copy_directory()?];
     let Ok(actual) = path.canonicalize() else {
@@ -213,7 +202,6 @@ fn valid_records(path: &Path) -> Option<Vec<Value>> {
     Some(records)
 }
 
-/// Keep copies of a deleted or inaccessible shared session as local-only work.
 pub(crate) fn detach_copies(db: &rusqlite::Connection, project: &str, origin: &str) -> Result<()> {
     db.execute(
         "UPDATE bindings SET value=json_set(value,'$.piCopyOrigin',json('null')) WHERE project=?1 AND json_extract(value,'$.base.source')='pi' AND json_extract(value,'$.piCopyOrigin')=?2",
@@ -223,7 +211,6 @@ pub(crate) fn detach_copies(db: &rusqlite::Connection, project: &str, origin: &s
     Ok(())
 }
 
-/// Orka-owned lock for a Pi session file, kept outside Pi's own directories.
 pub(crate) fn lock_file(path: &Path) -> Result<PathBuf> {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     Ok(db::root()?.join("pi-session-locks").join(format!(
@@ -246,10 +233,7 @@ pub(crate) fn launch_in_use(path: &Path) -> bool {
         return true;
     };
     match fs::File::open(lock) {
-        Ok(file) => {
-            // The terminal's lockf process holds this same lock until Pi exits.
-            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) != 0 }
-        }
+        Ok(file) => unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) != 0 },
         Err(error) => error.kind() != std::io::ErrorKind::NotFound,
     }
 }
@@ -271,7 +255,6 @@ pub(crate) fn fork(db: &rusqlite::Connection, project: &Value, resource: &Value)
         .map_err(|e| e.to_string())?;
     let path = directory.join(format!("{id}.jsonl"));
     db::atomic(&path, &native::encode(&records))?;
-    // The stored snapshot, like every other cached session, is redacted.
     records
         .iter_mut()
         .for_each(crate::session_redaction::SessionRedactor::redact);
@@ -297,42 +280,82 @@ pub(crate) fn fork(db: &rusqlite::Connection, project: &Value, resource: &Value)
     Ok(json!({"base":base,"nativeId":id,"paths":[path]}))
 }
 
-pub(crate) fn branch(records: &[Value]) -> Result<Vec<&Value>> {
-    let header = records.first().ok_or("Missing Pi session header")?;
+pub(crate) fn validate_branch_header(header: &Value) -> Result<()> {
     if header["type"] != "session" || !matches!(header["version"].as_u64(), Some(2 | 3)) {
         return Err("Unsupported Pi session format; original preserved".into());
     }
-    let mut entries = HashMap::with_capacity(records.len() - 1);
-    let mut leaf = None;
-    for record in &records[1..] {
-        let id = record["id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or("Missing Pi entry ID")?;
-        let parent = match record.get("parentId") {
-            Some(Value::Null) => None,
-            Some(Value::String(parent)) if entries.contains_key(parent.as_str()) => {
-                Some(parent.as_str())
-            }
-            _ => return Err("Invalid Pi entry parent".into()),
-        };
-        if !record["type"]
-            .as_str()
-            .is_some_and(|kind| !kind.is_empty() && kind != "session")
-            || entries.insert(id, (record, parent)).is_some()
-        {
-            return Err("Invalid Pi session tree".into());
+    Ok(())
+}
+
+pub(crate) fn branch_entry(record: &Value) -> Result<(&str, Option<&str>)> {
+    let id = record["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or("Missing Pi entry ID")?;
+    let parent = match record.get("parentId") {
+        Some(Value::Null) => None,
+        Some(Value::String(parent)) => Some(parent.as_str()),
+        _ => return Err("Invalid Pi entry parent".into()),
+    };
+    if !record["type"]
+        .as_str()
+        .is_some_and(|kind| !kind.is_empty() && kind != "session")
+    {
+        return Err("Invalid Pi session tree".into());
+    }
+    Ok((id, parent))
+}
+
+/// Validate parents in persistence order and retain only metadata needed by
+/// the caller for the last branch. The oversized reader stores source offsets.
+pub(crate) struct BranchIndex<'a, T> {
+    ids: HashMap<Cow<'a, str>, usize>,
+    entries: Vec<(T, Option<usize>)>,
+}
+
+impl<'a, T: Copy> BranchIndex<'a, T> {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self {
+            ids: HashMap::with_capacity(capacity),
+            entries: Vec::with_capacity(capacity),
         }
-        leaf = Some(id);
     }
 
-    // Pi reopens at the last persisted entry, not at the last message.
-    let mut branch = Vec::new();
-    while let Some(id) = leaf {
-        let (record, parent) = entries[id];
-        branch.push(record);
-        leaf = parent;
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
     }
-    branch.reverse();
-    Ok(branch)
+
+    pub(crate) fn add(&mut self, id: Cow<'a, str>, parent: Option<&str>, entry: T) -> Result<()> {
+        let parent = parent
+            .map(|id| self.ids.get(id).copied().ok_or("Invalid Pi entry parent"))
+            .transpose()?;
+        if self.ids.insert(id, self.entries.len()).is_some() {
+            return Err("Invalid Pi session tree".into());
+        }
+        self.entries.push((entry, parent));
+        Ok(())
+    }
+
+    pub(crate) fn active_branch(self) -> Vec<T> {
+        let mut leaf = self.entries.len().checked_sub(1);
+        let mut branch = Vec::new();
+        while let Some(index) = leaf {
+            let (entry, parent) = self.entries[index];
+            branch.push(entry);
+            leaf = parent;
+        }
+        branch.reverse();
+        branch
+    }
+}
+
+pub(crate) fn branch(records: &[Value]) -> Result<Vec<&Value>> {
+    let header = records.first().ok_or("Missing Pi session header")?;
+    validate_branch_header(header)?;
+    let mut index = BranchIndex::new(records.len() - 1);
+    for record in &records[1..] {
+        let (id, parent) = branch_entry(record)?;
+        index.add(Cow::Borrowed(id), parent, record)?;
+    }
+    Ok(index.active_branch())
 }

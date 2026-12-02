@@ -15,7 +15,7 @@ import {
   hasConnectedSource,
   repositoryLabel,
   repositoryLabelSuffix,
-} from "./components/project-sources.js";
+} from "./components/projects/project-sources.js";
 import React, {
   lazy,
   Suspense,
@@ -27,21 +27,21 @@ import React, {
 } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { spring } from "./lib/springs.js";
-import { ResourceMenuProvider } from "./components/resource-menu.js";
+import { ResourceMenuProvider } from "./components/library/resource-menu.js";
 import {
   productAction,
   DesktopUsageProvider,
   DesktopUsageScreen,
   type ProductScreen,
-} from "./components/desktop-usage.js";
-import type { ItemMenuAction } from "./components/item-menu.js";
-import type { IconGlyph } from "./components/icons.js";
+} from "./components/platform/desktop-usage.js";
+import type { ItemMenuAction } from "./components/ui/item-menu.js";
+import type { IconGlyph } from "./components/ui/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
-import { ENV_ENABLED } from "./lib/features.js";
+import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
-import { invoke } from "./components/product-command.js";
+import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
-import { Modal } from "./components/modal.js";
+import { Modal } from "./components/ui/modal.js";
 import { SettingsUpdates } from "./components/settings/settings-updates.js";
 import { SettingsPluginConnections } from "./components/settings/settings-plugin-connections.js";
 import type { WorkspaceResource as Resource } from "./types.js";
@@ -49,19 +49,19 @@ import type { ProjectPage, ProjectResource, Snapshot } from "./types.js";
 import {
   MembersPage,
   type ManagementSection,
-} from "./components/members-page.js";
-import { RequestAccess } from "./components/request-access.js";
-import { GovernanceDialog } from "./components/governance-dialog.js";
-import { SkillReviewOverlay } from "./components/skill-review-overlay.js";
-import { Icon } from "./components/icon.js";
-import { Button } from "./components/button.js";
-import { ProjectHome } from "./components/project-home.js";
+} from "./components/access/members-page.js";
+import { RequestAccess } from "./components/access/request-access.js";
+import { GovernanceDialog } from "./components/access/governance-dialog.js";
+import { SkillReviewOverlay } from "./components/skills/skill-review-overlay.js";
+import { Icon } from "./components/ui/icon.js";
+import { Button } from "./components/ui/button.js";
+import { ProjectHome } from "./components/workspace/project-home.js";
 import {
   ProjectNavigation,
   ProjectPicker,
   projectLabel,
-} from "./components/project-navigation.js";
-import { InactiveProject } from "./components/inactive-project.js";
+} from "./components/workspace/project-navigation.js";
+import { InactiveProject } from "./components/projects/inactive-project.js";
 import {
   changeProjectArchive,
   SettingsDanger,
@@ -70,86 +70,89 @@ import {
   FolderConnectionPrompt,
   ProjectEmptyState,
   ProjectSetupDialog,
-} from "./components/project-setup.js";
-import { ResourceIndex } from "./components/resource-index.js";
+} from "./components/projects/project-setup.js";
+import { ResourceIndex } from "./components/library/resource-index.js";
 import {
   ReviewsPage,
   type ReviewSelection,
   type ReviewsView,
-} from "./components/reviews-page.js";
-import { ReviewStepper } from "./components/review-stepper.js";
-import { RepositoryConnections } from "./components/repository-connections.js";
-import { useBackgroundRepositoryAccess } from "./components/use-repositories.js";
-import { RepositoryFilter } from "./components/repository-filter.js";
-import { GlobalSkillImport } from "./components/global-skill-import.js";
+} from "./components/sharing/reviews-page.js";
+import { ReviewStepper } from "./components/sharing/review-stepper.js";
+import { RepositoryConnections } from "./components/projects/repository-connections.js";
+import { useBackgroundRepositoryAccess } from "./components/projects/use-repositories.js";
+import { RepositoryFilter } from "./components/projects/repository-filter.js";
+import { GlobalSkillImport } from "./components/skills/global-skill-import.js";
 import {
   resourceDisplayTitle,
   displayText,
   sessionFallbackTitle,
-} from "./components/resource-presentation.js";
+} from "./components/library/resource-presentation.js";
 import {
   SettingsModal,
   type SettingsNavigationHandle,
 } from "./components/settings/settings-modal.js";
 import type { SettingsSection } from "./components/settings/settings-navigation.js";
-import { SidebarQuickAccess } from "./components/sidebar-quick-access.js";
+import { SidebarQuickAccess } from "./components/workspace/sidebar-quick-access.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
-import { SignInForm } from "./components/sign-in-form.js";
-import { SyncMenu } from "./components/sync-menu.js";
+import { SignInForm } from "./components/account/sign-in-form.js";
+import { SyncMenu } from "./components/sync/sync-menu.js";
 import {
   SidebarUpdate,
   useDesktopUpdates,
-} from "./components/desktop-updates.js";
-import { WorkspaceHeader } from "./components/workspace-header.js";
+} from "./components/updates/desktop-updates.js";
+import { WorkspaceHeader } from "./components/workspace/workspace-header.js";
 import {
   bindingProjectId,
   bindingResourceId,
   projectAttention,
   type AttentionItem,
-} from "./components/sync-attention.js";
-import type { SyncPanelAction } from "./components/sync-panel-model.js";
-import { skillReviewState } from "./components/skill-review-state.js";
-import { skillStatus, type IndexStatus } from "./components/skill-status.js";
-import { listStatus } from "./components/list-status.js";
-import { useDeepLinks } from "./components/use-deep-links.js";
-import { PluginAuthorization } from "./components/plugin-authorization.js";
-import { parseProjectInvite } from "./components/project-invite.js";
-import { useIndexFilters } from "./components/use-index-filters.js";
-import { defaultIndexFilters } from "./components/index-pages.js";
+} from "./components/sync/sync-attention.js";
+import type { SyncPanelAction } from "./components/sync/sync-panel-model.js";
+import { skillReviewState } from "./components/skills/skill-review-state.js";
+import {
+  skillStatus,
+  type IndexStatus,
+} from "./components/skills/skill-status.js";
+import { listStatus } from "./components/library/list-status.js";
+import { useDeepLinks } from "./components/platform/use-deep-links.js";
+import { PluginAuthorization } from "./components/connectors/plugin-authorization.js";
+import { parseProjectInvite } from "./components/projects/project-invite.js";
+import { useIndexFilters } from "./components/library/use-index-filters.js";
+import { defaultIndexFilters } from "./components/library/index-pages.js";
 import {
   useResourceView,
   type ResourceComparison,
-} from "./components/use-resource-view.js";
+} from "./components/reader/use-resource-view.js";
 import {
   useSkillSummaries,
   skillSummaryKey,
-} from "./components/use-skill-summaries.js";
+} from "./components/skills/use-skill-summaries.js";
 import {
   useSessionTitleCache,
   useSessionTitles,
-} from "./components/use-session-titles.js";
-import { useLocalResources } from "./components/use-local-resources.js";
-import { resourceCatalog } from "./components/resource-catalog.js";
-import { useWorkspace } from "./components/use-workspace.js";
+} from "./components/sessions/use-session-titles.js";
+import { useLocalResources } from "./components/library/use-local-resources.js";
+import { resourceCatalog } from "./components/library/resource-catalog.js";
+import { useWorkspace } from "./components/workspace/use-workspace.js";
 import {
   WorkspaceCache,
   WorkspaceCacheProvider,
-} from "./components/workspace-cache.js";
-import { useAccount } from "./components/use-account.js";
-import { MemberNamesProvider } from "./components/member-names.js";
-import { LoadingProvider } from "./components/loading-region.js";
+} from "./components/platform/workspace-cache.js";
+import { useAccount } from "./components/account/use-account.js";
+import { MemberNamesProvider } from "./components/access/member-names.js";
+import { LoadingProvider } from "./components/ui/loading-region.js";
 import {
   useConnectProject,
   useProjectSetup,
-} from "./components/use-project-setup.js";
+} from "./components/projects/use-project-setup.js";
 import {
   ToastProvider,
   ToastViewport,
   useToastNavigation,
   useToastNotice,
   useToasts,
-} from "./components/toasts.js";
+} from "./components/ui/toasts.js";
 
 const EnvPage = lazy(() =>
   import("./components/env/env-page.js").then(({ EnvPage }) => ({
@@ -157,9 +160,11 @@ const EnvPage = lazy(() =>
   })),
 );
 const ResourceDetail = lazy(() =>
-  import("./components/resource-detail.js").then(({ ResourceDetail }) => ({
-    default: ResourceDetail,
-  })),
+  import("./components/reader/resource-detail.js").then(
+    ({ ResourceDetail }) => ({
+      default: ResourceDetail,
+    }),
+  ),
 );
 
 const pageLabels: Record<ProjectPage, string> = {
@@ -191,7 +196,31 @@ export function App() {
     return (
       <main className="app-startup" data-tauri-drag-region>
         <div className="app-startup__content">
-          {workspace.refreshError ? (
+          {workspace.refreshError && !isTauri() ? (
+            <>
+              <p className="content-message" role="alert">
+                Orka loads your workspace in the desktop app.
+                {import.meta.env.DEV && (
+                  <>
+                    {" "}
+                    On macOS, run{" "}
+                    <code className="whitespace-nowrap">
+                      npm run dev:profile
+                    </code>{" "}
+                    from this repository.
+                  </>
+                )}
+              </p>
+              {import.meta.env.DEV && (
+                <a
+                  className="content-message underline"
+                  href="/onboarding-preview.html"
+                >
+                  Open the onboarding preview
+                </a>
+              )}
+            </>
+          ) : workspace.refreshError ? (
             <>
               <p className="content-message" role="alert">
                 Could not load Orka: {workspace.refreshError}
@@ -286,7 +315,6 @@ function WorkspaceApp({
     resourceId: string;
     target: ResourceComparison;
   } | null>(null);
-  // The resource whose reading view Back just closed; its index row takes focus.
   const [returnFocus, setReturnFocus] = useState("");
   const clearReturnFocus = useCallback(() => setReturnFocus(""), []);
   const [settings, setSettings] = useState<SettingsSection | null>(null);
@@ -332,7 +360,6 @@ function WorkspaceApp({
     const { action } = projectLifecycle;
     if (action === "delete") return;
     setProjectLifecycle(null);
-    // A settings save can advance the revision before the requested action.
     void act(() => changeProjectArchive(lifecycleTarget, action), {
       successTitle: "Project archived",
       errorTitle: "Couldn’t archive project",
@@ -467,7 +494,6 @@ function WorkspaceApp({
   const [syncOpen, setSyncOpen] = useState(false);
   const [syncDetailsRequest, setSyncDetailsRequest] = useState(0);
   const showSyncDetails = useCallback(() => {
-    // An explicit destination opens on the current issue, even from another sync tab.
     setSyncDetailsRequest((request) => request + 1);
     setSyncOpen(true);
   }, []);
@@ -551,7 +577,6 @@ function WorkspaceApp({
   const inactiveProject = state.inactive?.find((item) => item.id === project);
   const selectedProject =
     state.projects.find((p) => p.id === project) ?? inactiveProject;
-  // A review belongs to the project and tab it was opened in.
   const review =
     !settings &&
     !inactiveProject &&
@@ -671,16 +696,22 @@ function WorkspaceApp({
     : undefined;
   // Item actions use the catalog identity. Conflict reads use the preserved
   // versions, including a shared deletion with a still-pending candidate.
-  const selected =
-    catalogResources.find(
-      (r) => r.resourceId === resource && r.projectId === project && !r.deleted,
-    ) ?? sharedConflict;
+  const selected = sharedConflict?.deleted
+    ? sharedConflict
+    : (catalogResources.find(
+        (r) =>
+          r.resourceId === resource && r.projectId === project && !r.deleted,
+      ) ?? sharedConflict);
+  const readingResource = selected?.oversizedLocalSession
+    ? selected
+    : (sharedConflict ?? selected);
   const view = useResourceView(
     resource,
-    state.user ? (sharedConflict ?? selected) : undefined,
+    state.user ? readingResource : undefined,
     state.conflicts,
     workspaceScope,
     state.deviceId,
+    selected?.oversizedLocalSession ? sharedConflict : undefined,
   );
   useEffect(() => {
     if (comparison && selected?.resourceId === comparison.resourceId) {
@@ -723,7 +754,6 @@ function WorkspaceApp({
         setProject(id);
         if (resourceId) setResource(resourceId);
         else {
-          // A project-only link must not re-open a detail from the previous project.
           setResource("");
           view.setPreview("");
         }
@@ -770,7 +800,6 @@ function WorkspaceApp({
     const items = new Map(
       attention.items.map((item) => [item.resourceId ?? item.key, item]),
     );
-    // Waiting to sync reads every queued upload; attention drops error-free ones.
     const uploads = new Map<string, Snapshot["outbox"]>();
     for (const upload of state.outbox)
       if (upload.project === project && upload.resourceId)
@@ -784,12 +813,12 @@ function WorkspaceApp({
       if (id && bindingProjectId(binding) === project)
         files.set(id, binding.paths ?? []);
     }
-    const cache = new Map<string, IndexStatus | null>();
+    const cache = new WeakMap<ProjectResource, IndexStatus | null>();
     return (resource: ProjectResource) => {
       const id = resource.resourceId;
-      if (!cache.has(id))
+      if (!cache.has(resource))
         cache.set(
-          id,
+          resource,
           resource.kind === "skill"
             ? skillStatus({
                 resource,
@@ -808,7 +837,7 @@ function WorkspaceApp({
                 files: files.get(id) ?? [],
               }),
         );
-      return cache.get(id) ?? null;
+      return cache.get(resource) ?? null;
     };
   }, [attention, conflicted, state, project, selectedProject?.governed]);
   const updatesDialog =
@@ -1009,7 +1038,6 @@ function WorkspaceApp({
       case "dismissError":
         return setError("");
       case "refresh":
-        // A failed read already keeps its row in Needs you.
         return refresh().catch(() => {});
     }
   };
@@ -1106,6 +1134,7 @@ function WorkspaceApp({
         setProject(projectId);
         openManagement("requests", view, projectId);
       }}
+      onOpenHandoffs={() => openSettings("handoffs")}
       onRefresh={async () => {
         const next = await workspace.refreshSnapshot();
         localCatalog.refresh();
@@ -1144,7 +1173,12 @@ function WorkspaceApp({
             resources={catalogResources}
             pendingCounts={localCatalog.pendingCounts}
             reviewCount={
-              selectedProject?.governed && !inactiveProject
+              !inactiveProject &&
+              (selectedProject?.governed ||
+                state.reviewRequests?.some(
+                  (item) =>
+                    item.projectId === project && isMemoryConflict(item),
+                ))
                 ? attention.items.reduce(
                     (count, item) => count + item.requests.length,
                     0,
@@ -1358,7 +1392,6 @@ function WorkspaceApp({
               selectedProject &&
               !inactiveProject &&
               repositories.length > 1 &&
-              // Collections filter by repository in their own Filter menu.
               tab === "env" ? (
                 <RepositoryFilter
                   key={`${workspaceScope}:${project}`}
@@ -1373,7 +1406,7 @@ function WorkspaceApp({
             }
             status={
               <SyncMenu
-                key={syncDetailsRequest}
+                key={`${workspaceScope}:${syncDetailsRequest}`}
                 projectId={project}
                 triggerRef={syncStatusTrigger}
                 open={syncOpen}
@@ -1460,7 +1493,6 @@ function WorkspaceApp({
             <>
               {!hasConnectedSource(selectedProject) &&
                 selected?.kind !== "skill" &&
-                // Lists say so in a pill beside their toolbar.
                 !(listPage && !selected) && (
                   <FolderConnectionPrompt
                     projectName={projectLabel(selectedProject)}

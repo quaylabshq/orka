@@ -237,7 +237,6 @@ for (const outcome of ["success", "failure"] as const)
 test("session deep links reset memory diff mode and keep the segmented modes", async ({
   page,
 }) => {
-  // Orka supports the macOS 12.0 WebView, which predates Array.prototype.at.
   await page.addInitScript(() => Reflect.deleteProperty(Array.prototype, "at"));
   await resourceFixture(page);
   await page.getByRole("button", { name: /^Memories/ }).click();
@@ -275,7 +274,6 @@ test("session deep links reset memory diff mode and keep the segmented modes", a
   const conversation = page.getByLabel("Conversation", { exact: true });
   await expect(conversation).toContainText("Session conversation");
   await expect(conversation.locator(".session-turn")).not.toHaveCount(90);
-  // The segmented control switches between the reader and the transcript.
   const modes = page.getByRole("group", { name: "Session view" });
   await modes.getByRole("button", { name: "Transcript", exact: true }).click();
   await expect(
@@ -292,7 +290,6 @@ test("session deep links reset memory diff mode and keep the segmented modes", a
     .getByRole("button", { name: "Conversation", exact: true })
     .click();
   await expect(conversation).toContainText("Session conversation");
-  // The raw toggle now lives in the ⋯ menu.
   await page
     .getByRole("button", { name: "More resource actions", exact: true })
     .click();
@@ -323,7 +320,6 @@ test("memories list in a table and open the full-width reading view", async ({
   await expect(view.locator("h2").first()).toHaveText("Design decisions");
   const info = view.getByRole("complementary", { name: "Memory information" });
   await expect(info.locator(".detail-facts")).toContainText("Version1");
-  // A single-file memory has no file switcher.
   await expect(info.locator(".detail-files")).toHaveCount(0);
   await expect(view).not.toContainText("Stored as");
   await expect(view).toContainText("Some content");
@@ -357,7 +353,6 @@ test("sessions list in a table, open a reading view, and page turns on demand", 
   await expect(page.getByLabel("Conversation", { exact: true })).toContainText(
     "Session conversation",
   );
-  // Only the first page crossed the bridge; the transcript was not read.
   const firstCalls = await page.evaluate(
     () => (window as any).sessionMessageCalls.length,
   );
@@ -397,7 +392,6 @@ test("skills switch files from the rail or the compact selector", async ({
   await page.getByRole("button", { name: /^Skills/ }).click();
   const grid = page.locator(".index-table");
   await expect(grid.locator("tbody tr")).toHaveCount(2);
-  // Rows carry the name only; the description waits in the hover peek.
   await expect(grid).not.toContainText("How we write.");
   await expect(grid).not.toContainText("1 file");
   await expect(grid).not.toContainText("2 files");
@@ -412,7 +406,6 @@ test("skills switch files from the rail or the compact selector", async ({
   await expect(view).toContainText("Some content");
   await expect(page.locator(".index-table")).toHaveCount(0);
   await expect(view).toHaveAttribute("data-layout", "wide");
-  // The Files card switches the inspected file; the title card stays put.
   const rail = view.getByRole("complementary", { name: "Skill information" });
   await rail
     .getByRole("button", { name: "references/tokens.md", exact: true })
@@ -421,7 +414,6 @@ test("skills switch files from the rail or the compact selector", async ({
   await expect(view.locator(".skill-description")).toHaveText("How we write.");
   await rail.getByRole("button", { name: "SKILL.md", exact: true }).click();
   await expect(view).toContainText("Some content");
-  // At the minimum window the rail folds away and a Files popover switches.
   await page.setViewportSize({ width: 900, height: 640 });
   await expect(view).toHaveAttribute("data-layout", "compact");
   await expect(rail).toHaveCount(0);
@@ -472,8 +464,6 @@ test("a failed file read clears old content and retries only on request", async 
     "aria-busy",
     "true",
   );
-  // Skullet keeps an inert, aria-hidden copy to measure the previous layout.
-  // It must not expose that copy as the current document.
   await expect(
     view.getByRole("article", { name: "Rendered Markdown" }),
   ).toHaveCount(0);
@@ -568,7 +558,6 @@ test("index toolbar searches title, path, and agent, filters by agent, sorts, an
   await page.getByRole("button", { name: /^Memories/ }).click();
   const titles = () => page.locator(".index-table-open").allTextContents();
   await expect.poll(titles).toEqual(["Design decisions", "Architecture notes"]);
-  // The toolbar never counts items.
   await expect(page.getByText(/^\d+ memor(y|ies)$/)).toHaveCount(0);
   const search = page.getByRole("searchbox", { name: "Search memories" });
   await search.fill("archi");
@@ -598,7 +587,6 @@ test("index toolbar searches title, path, and agent, filters by agent, sorts, an
   await expect(page.getByRole("button", { name: /^Sort/ })).toContainText(
     "Name",
   );
-  // Clearing the search keeps focus in the field.
   await search.fill("design");
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await expect(search).toBeFocused();
@@ -614,7 +602,6 @@ test("skill title sorting follows frontmatter names instead of folder titles", a
   await resourceFixture(page, true);
   await page.getByRole("button", { name: /^Skills/ }).click();
   const titles = page.locator(".index-table-open");
-  // Name A to Z is the default order.
   await expect(titles).toHaveText(["Alpha writing", "Zebra review"]);
   await page.getByRole("button", { name: "Sort Name", exact: true }).click();
   await page
@@ -662,8 +649,6 @@ test("empty collections omit tools, and an agent filter stops filtering once its
     };
   });
   await page.clock.runFor(3100);
-  // With one agent left there is nothing to choose, so the pick lapses
-  // instead of hiding every row from out of sight.
   await expect(
     page.getByRole("button", { name: "Design decisions", exact: true }),
   ).toBeVisible();

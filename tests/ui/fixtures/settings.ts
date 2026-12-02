@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import type { PluginUpdateStatus } from "../../../apps/mac/src/components/settings/settings-plugin-updates.js";
 import type { Project } from "../../../apps/mac/src/types.js";
 
 interface UpdateStatus {
@@ -20,9 +21,7 @@ export async function settingsFixture(
     emailInvites?: boolean;
     pendingInvites?: { email: string; expiresAt: string }[];
     failEmailInvite?: boolean;
-    /** Rejection for email invites, as the Tauri command reports it ("429: ..."). */
     emailInviteError?: string;
-    /** Simulates a service without POST /v2/invites/revoke. */
     revokeMissing?: boolean;
     update?: UpdateStatus;
     updateError?: string;
@@ -37,11 +36,36 @@ export async function settingsFixture(
     pluginRemembered?: boolean;
     pluginStatusDelay?: number;
     pluginSessionCount?: number;
+    pluginUpdates?: {
+      status: PluginUpdateStatus;
+      results?: PluginUpdateStatus[];
+      updateDelay?: number;
+      checkError?: boolean;
+    };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
     pendingRequests?: boolean;
     interval?: number;
     devices?: "empty" | "unavailable";
+    handoffs?:
+      | "empty"
+      | "unsupported"
+      | "unavailable"
+      | {
+          id: string;
+          title?: string;
+          source?: string;
+          createdAt?: string;
+          expiresAt?: string;
+          includeToolCalls?: boolean;
+          messageCount?: number;
+          toolCallCount?: number;
+          memoryCount?: number;
+          url: string | null;
+        }[];
+    handoffsDelay?: number;
+    revokeHandoffError?: string;
+    loseRevokeResponse?: boolean;
     deviceRows?: {
       id: string;
       name: string;
@@ -53,6 +77,7 @@ export async function settingsFixture(
     noProfile?: boolean;
     profileSupported?: boolean;
     missingPreferences?: boolean;
+    memoryNewestEditWins?: boolean;
     failInitial?: boolean;
     cachedMembers?: boolean;
     olderService?: boolean;
@@ -96,6 +121,7 @@ export async function settingsFixture(
     restoreError?: string;
     failDeletionCapabilities?: boolean;
     policyFailure?: "drop" | "offline" | "conflict";
+    withoutStructuredClone?: boolean;
     legacy?: boolean;
     long?: boolean;
     codexTrust?: {
@@ -107,6 +133,12 @@ export async function settingsFixture(
   } = {},
 ) {
   await page.addInitScript((options) => {
+    // Keep the simulated bridge's copy operation available on older renderers.
+    const clone = globalThis.structuredClone;
+    if (options.withoutStructuredClone) {
+      Reflect.deleteProperty(globalThis, "structuredClone");
+    }
+
     const policies = {
       admin: {
         memory: "write",
@@ -267,16 +299,17 @@ export async function settingsFixture(
       deviceId: "mac",
       localHardwareFamily: options.localHardwareFamily,
       background: options.missingPreferences ? null : true,
+      memoryNewestEditWins: options.memoryNewestEditWins,
     };
     const catalog = {
       owner: user === "owner",
       role: user,
       governed: true,
       policyRevision: 1,
-      rolePolicies: options.legacy ? null : structuredClone(policies),
+      rolePolicies: options.legacy ? null : clone(policies),
       members,
       ...(options.pendingInvites
-        ? { pendingInvites: structuredClone(options.pendingInvites) }
+        ? { pendingInvites: clone(options.pendingInvites) }
         : {}),
       policy: {
         instructions: { mode: "suggest", create: "suggest", canShare: false },
@@ -319,6 +352,49 @@ export async function settingsFixture(
       pluginStatusDelay: options.pluginStatusDelay ?? 0,
       pluginSessionCount: options.pluginSessionCount ?? 1,
       pluginStatusError: "",
+      pluginUpdateStatus: options.pluginUpdates?.status ?? {
+        bundledVersion: "0.3.3",
+        hosts: [
+          { host: "codex", status: "not_installed", installedVersion: null },
+          { host: "claude", status: "not_installed", installedVersion: null },
+        ],
+      },
+      pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
+      pluginUpdateResults: options.pluginUpdates?.results ?? [],
+      handoffs: Array.isArray(options.handoffs)
+        ? clone(options.handoffs)
+        : options.handoffs === "empty"
+          ? []
+          : [
+              {
+                id: "11111111-1111-4111-8111-111111111111",
+                title: "Investigate webhook retry backoff",
+                source: "claude",
+                createdAt: "2026-11-24T09:30:00Z",
+                expiresAt: "2026-12-01T09:30:00Z",
+                includeToolCalls: true,
+                messageCount: 14,
+                toolCallCount: 5,
+                memoryCount: 2,
+                url: null,
+              },
+              {
+                id: "22222222-2222-4222-8222-222222222222",
+                title: "Refactor session pagination",
+                source: "codex",
+                createdAt: "2026-11-25T14:00:00Z",
+                expiresAt: "2026-12-02T14:00:00Z",
+                includeToolCalls: false,
+                messageCount: 8,
+                toolCallCount: 0,
+                memoryCount: 1,
+                url: null,
+              },
+            ],
+      handoffsSupported: options.handoffs !== "unsupported",
+      handoffsError: options.handoffs === "unavailable",
+      handoffsDelay: options.handoffsDelay ?? 0,
+      revokeHandoffError: options.revokeHandoffError ?? "",
     };
     const wait = (ms: number) =>
       new Promise((resolve) => setTimeout(resolve, ms));
@@ -353,7 +429,7 @@ export async function settingsFixture(
               failedSnapshot = true;
               throw new Error("Workspace refresh unavailable");
             }
-            return structuredClone({
+            return clone({
               ...state,
               inactive: [...archivedProjects, ...deletedProjects],
               managedProjects: [
@@ -366,7 +442,7 @@ export async function settingsFixture(
           }
           if (command === "sync_progress")
             return { user: state.user, progress: null };
-          calls.push({ command, args: structuredClone(args) });
+          calls.push({ command, args: clone(args) });
           if (command === "profile_events") {
             const callback = controls.pluginCallback;
             controls.pluginCallback = "";
@@ -419,11 +495,17 @@ export async function settingsFixture(
                   id: "fixture-assistant",
                   name: options.pluginClientName ?? "Fixture Assistant",
                 },
-                scopes: ["orka.read", "orka.write", "orka.manage"],
+                scopes: [
+                  "orka.read",
+                  "orka.write",
+                  "orka.manage",
+                  "orka.open_session",
+                ],
                 permissionDescriptions: [
                   "Read local and shared project context.",
-                  "Share selected content, install skills, update memories and plans, and retry or repair synchronization.",
-                  "Manage project permissions and review requests within your existing authority.",
+                  "Share content, install skills, edit memories and plans, and retry or repair sync.",
+                  "Manage project permissions and review requests.",
+                  "Open selected sessions in Codex or Claude.",
                 ],
                 expiresAt: new Date(Date.now() + 60000).toISOString(),
                 verified: options.pluginRemembered,
@@ -474,7 +556,12 @@ export async function settingsFixture(
                           id: "fixture-assistant",
                           name: options.pluginClientName ?? "Fixture Assistant",
                         },
-                        scopes: ["orka.read", "orka.write", "orka.manage"],
+                        scopes: [
+                          "orka.read",
+                          "orka.write",
+                          "orka.manage",
+                          "orka.open_session",
+                        ],
                         state:
                           controls.pluginState === "linked"
                             ? "approved"
@@ -501,8 +588,22 @@ export async function settingsFixture(
               throw new Error(controls.pluginStatusError);
             return result;
           }
+          if (command === "plugin_update_status") {
+            if (controls.pluginUpdateCheckError) {
+              controls.pluginUpdateCheckError = false;
+              throw "Plugin status unavailable";
+            }
+            return clone(controls.pluginUpdateStatus);
+          }
+          if (command === "update_orka_plugins") {
+            await wait(options.pluginUpdates?.updateDelay ?? 0);
+            controls.pluginUpdateStatus =
+              controls.pluginUpdateResults.shift() ??
+              controls.pluginUpdateStatus;
+            return clone(controls.pluginUpdateStatus);
+          }
           if (command === "update_status") {
-            const update = structuredClone(controls.update);
+            const update = clone(controls.update);
             const error = controls.updateError;
             await wait(controls.updateDelay);
             if (error) throw error;
@@ -519,12 +620,42 @@ export async function settingsFixture(
           if (command === "plugin:dialog|open")
             return options.cancelPicker ? null : "/Projects/website";
           if (command.startsWith("plugin:")) return null;
+          if (command === "list_handoffs") {
+            await wait(controls.handoffsDelay);
+            if (controls.handoffsError) {
+              controls.handoffsError = false;
+              throw new Error("Couldn’t reach your Orka service.");
+            }
+            if (!controls.handoffsSupported)
+              return { supported: false, handoffs: [] };
+            return {
+              supported: true,
+              handoffs: clone(controls.handoffs),
+            };
+          }
+          if (command === "revoke_handoff") {
+            if (controls.revokeHandoffError) {
+              const message = controls.revokeHandoffError;
+              controls.revokeHandoffError = "";
+              throw new Error(message);
+            }
+            controls.handoffs = controls.handoffs.filter(
+              (item: { id: string }) => item.id !== args.id,
+            );
+            if (options.loseRevokeResponse)
+              throw new Error("Connection interrupted");
+            return { id: args.id, revoked: true };
+          }
           if (command === "auth_capabilities") {
             if (controls.failService)
               throw new Error("This service is unavailable. Try again.");
             return { auth: { password: true, github: true, magicLink: true } };
           }
           if (command === "settings_command") {
+            if (args.action === "memory-newest-edit-wins") {
+              state.memoryNewestEditWins = args.input.enabled;
+              return null;
+            }
             if (args.action === "codex-trust")
               return controls.codexTrust
                 ? {
@@ -558,7 +689,7 @@ export async function settingsFixture(
             await wait(controls.delay);
             if (options.devices === "unavailable" || controls.failRefresh)
               throw new Error("Service unavailable");
-            return structuredClone(
+            return clone(
               options.noCachedDevices
                 ? (options.deviceRows ?? [])
                 : state.devices,
@@ -587,11 +718,11 @@ export async function settingsFixture(
           }
           if (command === "governance_command") {
             if (args.action === "catalog") {
-              const result = structuredClone(catalog);
+              const result = clone(catalog);
               if (args.input.projectId === "two") {
                 result.owner = false;
                 result.role = "member";
-                result.rolePolicies = structuredClone(policies);
+                result.rolePolicies = clone(policies);
                 result.rolePolicies.member.memory = "none";
               }
               await wait(controls.delay);
@@ -600,7 +731,7 @@ export async function settingsFixture(
             }
             if (args.action === "role-policy")
               return {
-                policies: structuredClone(catalog.rolePolicies),
+                policies: clone(catalog.rolePolicies),
                 policyRevision: catalog.policyRevision,
               };
             if (args.action === "policy-operation")
@@ -628,7 +759,7 @@ export async function settingsFixture(
                 throw new Error("403: Only the Owner can change role policies");
               const result = {
                 operationId: args.input.operationId,
-                policies: structuredClone(args.input.policies),
+                policies: clone(args.input.policies),
                 policyRevision: catalog.policyRevision + 1,
               };
               if (!operations.has(args.input.operationId)) {
@@ -718,7 +849,7 @@ export async function settingsFixture(
               };
             }
             if (args.action === "list")
-              return { supported: true, projects: structuredClone(projects) };
+              return { supported: true, projects: clone(projects) };
             if (args.action === "show") {
               const index = disabledProjects.findIndex(
                 (item) => item.id === args.input.projectId,
@@ -907,7 +1038,6 @@ export async function settingsFixture(
   if (options.openSettings === false) return settings;
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(settings).toBeVisible();
-  // Project settings specs use General as their starting point.
   if (!options.noProjects)
     await settings
       .getByRole("button", { name: "General", exact: true })

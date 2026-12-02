@@ -157,7 +157,6 @@ impl CacheScope {
     }
 
     pub(crate) fn open(&self) -> Result<Connection> {
-        // Bind pre-mode caches to their original service once, before any switch.
         let legacy = self.root.join("legacy-service.json");
         if !self.origin.is_empty() && !legacy.exists() {
             fs::create_dir_all(&self.root).map_err(|e| e.to_string())?;
@@ -215,7 +214,17 @@ pub fn open_at(root: &Path) -> Result<Connection> {
         .map_err(|e| e.to_string())?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,project TEXT NOT NULL,path TEXT NOT NULL,value TEXT NOT NULL,error TEXT); CREATE TABLE IF NOT EXISTS cursors(project TEXT PRIMARY KEY,cursor INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS conflicts(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS activity(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active(native_id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS errors(source TEXT PRIMARY KEY,error TEXT NOT NULL); CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS prune_hook_activity AFTER UPDATE OF value ON projects BEGIN
+        "CREATE TRIGGER IF NOT EXISTS clear_reviewed_memory_push AFTER DELETE ON outbox BEGIN
+           DELETE FROM meta WHERE key='reviewed-memory-push:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clear_memory_edit_time AFTER DELETE ON outbox BEGIN
+           DELETE FROM meta WHERE key='memory-edit-time:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clear_replaced_memory_edit_time AFTER UPDATE OF id ON outbox
+         WHEN OLD.id<>NEW.id BEGIN
+           DELETE FROM meta WHERE key='memory-edit-time:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS prune_hook_activity AFTER UPDATE OF value ON projects BEGIN
             DELETE FROM meta WHERE key IN (
                 SELECT tool.prefix || source.id FROM
                 (SELECT 'hookSeen:claude:' AS prefix UNION ALL SELECT 'hookSeen:codex:') tool,
@@ -232,7 +241,6 @@ pub fn open_at(root: &Path) -> Result<Connection> {
     ).map_err(|e| e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS local_resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS worktree_routes(scope TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS worktree_sessions(tool TEXT NOT NULL,native_id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tool,native_id));").map_err(|e| e.to_string())?;
-    // One pending sync job per project; '*' is the workspace-wide steps. Times are Unix milliseconds.
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_queue(project TEXT PRIMARY KEY,priority INTEGER NOT NULL,reason TEXT NOT NULL,requested_at INTEGER NOT NULL,not_before INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);").map_err(|e|e.to_string())?;
     crate::selective_sharing::migrate_share_destinations(&db)?;
     Ok(db)
@@ -254,14 +262,13 @@ pub(crate) fn matches_cloud_account(account: &str, origin: &str) -> Result<bool>
         return Ok(false);
     }
     let config = service_config()?;
-    // A pre-mode profile can still connect to Cloud, subject to its live capability.
     Ok(config["apiUrl"] == origin
         && (config["mode"].is_null() || config["mode"] == "cloud")
         && fs::read_to_string(root()?.join("account")).is_ok_and(|selected| selected == account))
 }
 
 pub fn get(db: &Connection, key: &str) -> Result<Value> {
-    if key == "config" || key == "background" {
+    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
         return global_setting(key);
     }
     let raw = db.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
@@ -274,7 +281,7 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
     }
 }
 pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
-    if key == "config" || key == "background" {
+    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
@@ -327,8 +334,6 @@ pub fn upsert(db: &Connection, table: &str, id: &str, project: &str, value: &Val
         return Err("Invalid table".into());
     }
     let sql = if table == "projects" {
-        // Only the local-name command changes this preference. Preserve it even
-        // when a folder operation saves a project read before that command ran.
         format!(
             "INSERT INTO {table} VALUES(?1,?3) ON CONFLICT(id) DO UPDATE SET value=json_set(excluded.value,'$.localName',json_extract(projects.value,'$.localName'))"
         )
@@ -344,8 +349,6 @@ pub fn device(db: &Connection) -> Result<String> {
     if let Some(s) = v.as_str() {
         return Ok(s.into());
     }
-    // An account store lives in a folder named for its account. Guest and
-    // standalone stores, or a Mac that cannot be identified, stay random.
     let account = db
         .path()
         .and_then(|path| Path::new(path).parent()?.file_name()?.to_str())
@@ -413,8 +416,6 @@ impl BlobStore {
             sync::{LazyLock, Mutex},
         };
 
-        // Memoize successful digest checks in the worker process.
-        // The service-scoped path includes the expected digest in its filename.
         static VERIFIED: LazyLock<Mutex<HashMap<PathBuf, FileStamp>>> =
             LazyLock::new(|| Mutex::new(HashMap::new()));
 

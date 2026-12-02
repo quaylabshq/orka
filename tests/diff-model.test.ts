@@ -5,8 +5,8 @@ import {
   changedFiles,
   formatRanges,
   splitLines,
-} from "../apps/mac/src/components/diff-model.js";
-import { tokenizeMarkdown } from "../apps/mac/src/components/markdown-tokens.js";
+} from "../apps/mac/src/components/reader/diff-model.js";
+import { tokenizeMarkdown } from "../apps/mac/src/components/reader/markdown-tokens.js";
 
 const lines = (count: number, prefix = "line") =>
   Array.from({ length: count }, (_, i) => `${prefix} ${i + 1}`).join("\n") +
@@ -53,7 +53,6 @@ await test("deletion summaries point to surviving new-file lines", () => {
     deletions: 1,
     ranges: "Line 2",
   });
-  // An independent later insertion must not hide an earlier deletion's position.
   assert.deepEqual(summarizeDiff("a\nb\nc\nd\n", "a\nc\nd\ne\n"), {
     additions: 1,
     deletions: 1,

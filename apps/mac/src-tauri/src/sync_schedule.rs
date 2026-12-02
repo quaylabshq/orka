@@ -19,19 +19,15 @@ impl Interval {
     }
 
     pub(crate) fn stale_after(&self) -> Duration {
-        // Keep the existing two-interval allowance and add at most one jitter window.
         (2 * self.0 + self.0 / Self::JITTER_DIVISOR).max(Duration::from_secs(300))
     }
 
-    /// The wait after `attempts` failures in a row: 30 seconds, doubling, at most one interval.
     pub(crate) fn retry(&self, attempts: u32) -> Duration {
         let doublings = attempts.saturating_sub(1).min(16);
         (Self::FIRST_RETRY * 2u32.pow(doublings)).min(self.0)
     }
 }
 
-/// A stable offset of up to a fifth of `base` for one project on one Mac, so
-/// projects and Macs that share a schedule do not all sync at the same moment.
 pub(crate) fn jitter(device: &str, project: &str, base: Duration) -> Duration {
     let digest = Sha256::digest(format!("{device}:{project}"));
     let hash = u32::from_be_bytes(digest[..4].try_into().unwrap());

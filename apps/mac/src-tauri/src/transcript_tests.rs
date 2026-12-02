@@ -26,8 +26,10 @@ fn store_resource(f: &Fixture, resource: &Value) {
 
 fn open(resource: &Value, conflict: Option<String>) -> Value {
     let id = resource["resourceId"].as_str().unwrap().to_owned();
-    serde_json::to_value(tauri::async_runtime::block_on(open_transcript(id, conflict)).unwrap())
-        .unwrap()
+    serde_json::to_value(
+        tauri::async_runtime::block_on(open_transcript(id, conflict, None)).unwrap(),
+    )
+    .unwrap()
 }
 
 fn page(id: &str, offset: Option<u64>, budget: usize, before: bool) -> Value {
@@ -291,8 +293,6 @@ fn transcript_ranges_use_the_authorized_conflict_manifest_for_reading_and_downlo
         &json!({"id":id,"resourceId":resource["resourceId"],"candidate":candidate}),
     )
     .unwrap();
-    // Opening a conflict changes which source authorizes the default side,
-    // even when the visible catalog manifest still has exactly the same hash.
     let previous_reader = previous["readerId"].as_str().unwrap();
     let error =
         tauri::async_runtime::block_on(read_transcript(previous_reader.into(), Some(0), 128, None))
@@ -324,8 +324,6 @@ fn private_transcript_range_and_download_use_the_same_native_snapshot_without_bl
     let resource = local_resources::resource(&fixture.db, id).unwrap();
     assert_eq!(resource["nativeSession"], true);
     let path = PathBuf::from(resource["paths"][0].as_str().unwrap());
-    // The native source can grow since the last catalog scan. Opening and
-    // download must use the fresh redacted manifest in both cases.
     let original = fs::read(&path).unwrap();
     let mut bytes = original.clone();
     bytes.extend(native::encode(&[json!({"type":"event_msg","payload":{"type":"user_message","message":"A private turn after the catalog scan 🧪"}})]));
@@ -371,8 +369,6 @@ fn private_transcript_range_and_download_use_the_same_native_snapshot_without_bl
     );
     assert_eq!(page(reader, Some(0), 16 * 1024, false)["text"], expected);
 
-    // Rolling back to the first catalog manifest must invalidate the reader
-    // once discovery has observed the live version that the user opened.
     fs::write(&path, original).unwrap();
     local_resources::catalog(&fixture.db, &fixture.project, "session").unwrap();
     let result = tauri::async_runtime::block_on(read_transcript(reader.into(), None, 32, None));
@@ -432,8 +428,6 @@ fn unchanged_private_codex_reads_a_redacted_prefix_and_pins_the_remaining_native
         .unwrap();
     assert_eq!(transcript, expected);
 
-    // Even a same-length edit before the first page must leave the existing
-    // reader immutable and force a fresh capture on the next open.
     let changed = native::encode(&edited);
     assert_eq!(changed.len() as u64, fs::metadata(&path).unwrap().len());
     fs::write(&path, changed).unwrap();
@@ -446,8 +440,6 @@ fn unchanged_private_codex_reads_a_redacted_prefix_and_pins_the_remaining_native
     assert!(head["text"].as_str().unwrap().contains("[REDACTED]"));
     assert!(!head["text"].as_str().unwrap().contains(&secret));
     let mut next = head["nextOffset"].as_u64().unwrap();
-    // Scrolling beyond the first 32 KiB should serve another exact page
-    // while the unread tail is still unformatted.
     for _ in 0..2 {
         let forward = page(reader, Some(next), 16 * 1024, false);
         let offset = next as usize;
@@ -481,7 +473,6 @@ fn missing_or_mismatched_raw_hash_uses_the_full_private_snapshot() {
     let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
     let resource = crate::local_resources::resource(&f.db, id).unwrap();
     for raw_hash in [Some("different bytes with the same stamps"), None] {
-        // Simulate a coarse-timestamp filesystem or a cache from an earlier build.
         let changed = f.db.execute(
             "UPDATE meta SET value=json_set(value,'$.raw_hash',?1) WHERE key LIKE 'scanCache:%:session:%' AND json_extract(value,'$.files[0].hash')=?2",
             rusqlite::params![raw_hash,resource["files"][0]["hash"].as_str().unwrap()],
@@ -649,8 +640,6 @@ fn transcript_ranges_reuse_a_verified_head_for_initial_forward_lookahead() {
     assert_eq!(head["eof"], false);
     let blob = db::blob_path(resource["files"][0]["hash"].as_str().unwrap()).unwrap();
     fs::remove_file(blob).unwrap();
-    // The second 16 KiB was already verified by the bounded head harvest.
-    // A full re-prepare would try to reopen the now-missing source file.
     let cached = page(reader, head["nextOffset"].as_u64(), 16 * 1024, false);
     assert_eq!(cached["nextOffset"], 32 * 1024);
     assert_eq!(cached["eof"], false);
@@ -799,4 +788,66 @@ fn live_format_limit_keeps_the_exact_snapshot_download_and_rejects_a_later_edit(
     .unwrap();
     let result = tauri::async_runtime::block_on(read_transcript(reader.into(), Some(0), 32, None));
     assert_eq!(result.unwrap_err(), crate::transcript::SNAPSHOT_INVALIDATED);
+}
+
+#[test]
+fn explicitly_selected_oversized_original_keeps_conflict_versions_pinned() {
+    let mut fixture = Fixture::new();
+    local_resource_tests::prepare(&mut fixture);
+    let catalog =
+        crate::local_resources::catalog(&fixture.db, &fixture.project, "session").unwrap();
+    let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
+    let local = crate::local_resources::resource(&fixture.db, id).unwrap();
+    let path = Path::new(local["paths"][0].as_str().unwrap());
+    let original = fs::read_to_string(path).unwrap();
+    let version = |message: &str| {
+        let bytes = original.replace("Private conversation", message);
+        let mut resource = local.clone();
+        let fields = resource.as_object_mut().unwrap();
+        for name in ["local", "nativeSession", "paths", "nativeId"] {
+            fields.remove(name);
+        }
+        resource["revision"] = json!(1);
+        resource["files"][0] = json!({
+            "path":"session.jsonl","hash":db::blob(bytes.as_bytes()).unwrap(),"size":bytes.len()
+        });
+        resource
+    };
+    let shared = version("Published conversation");
+    store_resource(&fixture, &shared);
+    let conflict = uuid::Uuid::new_v4().to_string();
+    db::upsert(
+        &fixture.db,
+        "conflicts",
+        &conflict,
+        fixture.project["id"].as_str().unwrap(),
+        &json!({"id":conflict,"resourceId":id,"candidate":version("Incoming conversation")}),
+    )
+    .unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_len(crate::history::MAX_FILE + 1)
+        .unwrap();
+    let grown = crate::local_resources::catalog(&fixture.db, &fixture.project, "session").unwrap();
+    assert!(grown["resources"][0]["oversizedLocalSession"].is_object());
+
+    for (preview, original, expected, snapshot) in [
+        (None, None, "Published conversation", true),
+        (Some(conflict), Some(true), "Incoming conversation", true),
+        (None, Some(true), "Private conversation", false),
+    ] {
+        let opened =
+            tauri::async_runtime::block_on(open_transcript(id.into(), preview, original)).unwrap();
+        let opened = serde_json::to_value(opened).unwrap();
+        assert_eq!(opened["sessionSnapshot"].is_object(), snapshot);
+        assert_eq!(opened["localContentRevision"].is_string(), !snapshot);
+        let reader = opened["readerId"].as_str().unwrap();
+        assert!(page(reader, Some(0), 32, false)["text"]
+            .as_str()
+            .unwrap()
+            .contains(expected));
+        close_transcript(reader.into()).unwrap();
+    }
 }

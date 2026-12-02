@@ -4,7 +4,7 @@ import {
   joinErrorMessage,
   parseProjectInvite,
   sameServiceUrl,
-} from "../apps/mac/src/components/project-invite.js";
+} from "../apps/mac/src/components/projects/project-invite.js";
 
 const token = "ab".repeat(24);
 

@@ -6,7 +6,6 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 
-/** Scrolls the list, as a person would, until a row not drawn yet is in view. */
 async function reveal(page: Page, target: Locator) {
   const body = page.locator(".resource-index-body");
   while (!(await target.count()))
@@ -308,7 +307,6 @@ for (const { kind, label } of kinds)
     ).toBeVisible();
     await expect(table.locator("tbody tr")).toHaveCount(4);
     const person = personLabel(kind);
-    // Memories credit whoever last updated them, other lists their owner.
     const teammate = kind === "memory" ? `My shared ${kind}` : `Mira's ${kind}`;
     await pick(page, person, "Mira");
     await expect(table.locator("tbody tr")).toHaveCount(1);
@@ -613,6 +611,126 @@ for (const { kind, label } of kinds) {
   }
 }
 
+for (const width of [1160, 900]) {
+  test(`a completed refresh with unreadable items stays a partial warning at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: width === 900 ? 640 : 800 });
+    await resourceLibraryFixture(page);
+    await page.getByRole("button", { name: /^Sessions/ }).click();
+    const item = page.getByRole("button", {
+      name: "Private session notes",
+      exact: true,
+    });
+    await expect(item).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as LibraryWindow).library.catalogErrors = [
+        "Sample project: Ambiguous native history segments; source preserved",
+      ];
+    });
+    await page
+      .getByRole("button", { name: "Refresh local items", exact: true })
+      .click();
+    const banner = page.locator(".resource-discovery-status");
+    const alert = banner.getByRole("alert");
+    await expect(alert).toContainText(
+      "Some local sessions couldn’t be checked",
+    );
+    await expect(alert).toContainText("Ambiguous native history segments");
+    await expect(banner).not.toContainText("Couldn’t refresh");
+    const action = banner.getByRole("button", {
+      name: "Check again",
+      exact: true,
+    });
+    await expect(action).toBeEnabled();
+    await expect(banner.getByRole("button", { name: "Try again" })).toHaveCount(
+      0,
+    );
+
+    await page.evaluate(() => {
+      (window as unknown as LibraryWindow).library.deferCatalog = true;
+    });
+    await action.click();
+    await expect(
+      banner.getByRole("button", { name: "Checking…", exact: true }),
+    ).toBeDisabled();
+    await page.evaluate(() =>
+      (window as unknown as LibraryWindow).library.finishCatalog?.(),
+    );
+    await expect(action).toBeEnabled();
+    await expect(alert).toContainText(
+      "Some local sessions couldn’t be checked",
+    );
+    await expect(banner).not.toContainText("Couldn’t refresh");
+    await expect(item).toBeVisible();
+    expect(
+      await banner.evaluate(
+        (element) => element.scrollWidth <= element.clientWidth,
+      ),
+    ).toBe(true);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+    await page.evaluate(() => {
+      (window as unknown as LibraryWindow).library.catalogErrors = [];
+    });
+    await action.click();
+    await page.evaluate(() =>
+      (window as unknown as LibraryWindow).library.finishCatalog?.(),
+    );
+    await expect(banner).toHaveCount(0);
+    await expect(
+      page.getByText("Local sessions refreshed", { exact: true }),
+    ).toBeVisible();
+  });
+}
+
+test("the discovery warning follows the latest refresh, manual or automatic", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await resourceLibraryFixture(page);
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Private session notes", exact: true }),
+  ).toBeVisible();
+  const banner = page.locator(".resource-discovery-status");
+  const title = banner.locator(".resource-discovery-title");
+  const action = banner.getByRole("button");
+  const library = (update: Partial<LibraryWindow["library"]>) =>
+    page.evaluate(
+      (update) =>
+        Object.assign((window as unknown as LibraryWindow).library, update),
+      update,
+    );
+
+  await library({ failCatalog: true });
+  await page.clock.runFor(70_000);
+  await expect(title).toHaveText("Couldn’t refresh local sessions");
+  await expect(action).toHaveText("Try again");
+
+  await library({
+    failCatalog: false,
+    catalogErrors: [
+      "Sample project: Ambiguous native history segments; source preserved",
+    ],
+  });
+  await page.clock.runFor(70_000);
+  await expect(banner).toContainText("Ambiguous native history segments");
+  await expect(title).toHaveText("Some local sessions couldn’t be checked");
+  await expect(action).toHaveText("Check again");
+
+  await library({ failCatalog: true });
+  await page
+    .getByRole("button", { name: "Refresh local items", exact: true })
+    .click();
+  await expect(title).toHaveText("Couldn’t refresh local sessions");
+  await expect(action).toHaveText("Try again");
+  await library({ failCatalog: false });
+  await page.clock.runFor(70_000);
+  await expect(title).toHaveText("Some local sessions couldn’t be checked");
+  await expect(action).toHaveText("Check again");
+});
+
 test("empty discovery failures explain the error and offer a retry", async ({
   page,
 }) => {
@@ -833,6 +951,53 @@ for (const { kind, label } of kinds)
     await search.clear();
     await expect(table).toHaveAttribute("aria-rowcount", "53");
   });
+
+for (const { label, total } of [
+  { label: "Sessions", total: 89 },
+  { label: "Memories", total: 148 },
+  { label: "Sessions", total: 2000 },
+]) {
+  test(`${label} show rows on the first frame after a jump across ${total} items`, async ({
+    page,
+  }) => {
+    await resourceLibraryFixture(page, {
+      extraRows: total - 2,
+      emptyLocal: true,
+    });
+    await page.getByRole("button", { name: new RegExp(`^${label}`) }).click();
+    const table = page.getByRole("table");
+    await expect(table).toHaveAttribute("aria-rowcount", String(total + 1));
+
+    const frames = await page
+      .locator(".resource-index-body")
+      .evaluate(async (view) => {
+        const nextFrame = () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+        const counts = [];
+        for (const position of [1, 0.2, 0.85, 0]) {
+          await nextFrame();
+          view.scrollTop = (view.scrollHeight - view.clientHeight) * position;
+          await nextFrame();
+          const header = view
+            .querySelector("thead th")!
+            .getBoundingClientRect();
+          const bottom = view.getBoundingClientRect().bottom;
+          const rows = Array.from(
+            view.querySelectorAll("tbody tr[aria-rowindex]"),
+          ).filter((row) => {
+            const bounds = row.getBoundingClientRect();
+            return bounds.bottom > header.bottom && bounds.top < bottom;
+          });
+          counts.push(rows.length);
+        }
+        return counts;
+      });
+
+    for (const count of frames) expect(count).toBeGreaterThan(0);
+  });
+}
 
 test("a session fork lists flat with a marker after its title", async ({
   page,

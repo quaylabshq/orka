@@ -60,7 +60,6 @@ fn matching_session_cache_skips_unchanged_sessions_and_rechecks_only_edited_ones
     assert_eq!(history::read_counts(&claude_a), (1, 0));
     assert_eq!(history::read_counts(&claude_b), (1, 0));
 
-    // Repeat scan with 0 changes: none of the matching transcripts are re-read.
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
     assert_eq!(history::read_counts(&codex_a), (1, 1));
@@ -68,7 +67,6 @@ fn matching_session_cache_skips_unchanged_sessions_and_rechecks_only_edited_ones
     assert_eq!(history::read_counts(&claude_a), (1, 0));
     assert_eq!(history::read_counts(&claude_b), (1, 0));
 
-    // Edit only codex_a (same byte length, newer mtime/ctime): only codex_a re-reads.
     let updated = fs::read_to_string(&codex_a)
         .unwrap()
         .replace("codex a", "codex A");
@@ -82,7 +80,6 @@ fn matching_session_cache_skips_unchanged_sessions_and_rechecks_only_edited_ones
     assert_eq!(history::read_counts(&claude_a), (1, 0));
     assert_eq!(history::read_counts(&claude_b), (1, 0));
 
-    // Deleting claude_b still emits a deletion even though sibling sessions stayed cached.
     f.db.execute("DELETE FROM outbox", []).unwrap();
     fs::remove_file(&claude_b).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
@@ -118,7 +115,6 @@ fn cached_session_still_detects_referenced_plan_edits_and_enabling_plan_sharing(
         })],
     );
 
-    // First scan with plan sharing OFF caches the session with plans_checked = false.
     let mut sessions_only = f.project.clone();
     sessions_only["sharing"] =
         json!({"memory":false,"skill":false,"session":true,"plan":false,"env":false});
@@ -126,7 +122,6 @@ fn cached_session_still_detects_referenced_plan_edits_and_enabling_plan_sharing(
     assert_eq!(history::read_counts(&claude_path), (1, 0));
     assert!(!f.resources().iter().any(|r| r["kind"] == "plan"));
 
-    // Enabling plan sharing invalidates the plan-less cache entry and discovers the plan.
     let mut with_plans = f.project.clone();
     with_plans["sharing"] =
         json!({"memory":false,"skill":false,"session":true,"plan":true,"env":false});
@@ -139,13 +134,11 @@ fn cached_session_still_detects_referenced_plan_edits_and_enabling_plan_sharing(
     );
     assert_eq!(scan_cache::plan_file_reads(&claude_plan), 1);
 
-    // Repeat scan with 0 changes reads neither the transcript nor the plan file.
     indexer::scan(&f.db, &with_plans).unwrap();
     assert!(f.outbox().is_empty());
     assert_eq!(history::read_counts(&claude_path), (2, 0));
     assert_eq!(scan_cache::plan_file_reads(&claude_plan), 1);
 
-    // Editing only the referenced plan file detects the plan edit WITHOUT re-reading the transcript.
     fs::write(&claude_plan, "# Updated plan\n\nStep 2.\n").unwrap();
     indexer::scan(&f.db, &with_plans).unwrap();
     assert_eq!(history::read_counts(&claude_path), (2, 0));
@@ -164,12 +157,10 @@ fn paginated_session_cache_invalidates_when_ancestor_segment_changes() {
     let leaf = &paths[2];
     assert_eq!(history::read_counts(leaf), (1, 1));
 
-    // Unchanged repeat scan hits the cache.
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
     assert_eq!(history::read_counts(leaf), (1, 1));
 
-    // Modifying an ancestor segment (same byte length, same ordinal boundary) invalidates the leaf cache.
     let ancestor = &paths[0];
     let original = fs::read_to_string(ancestor).unwrap();
     let mut records = native::complete_records(original.as_bytes()).unwrap();
@@ -240,7 +231,6 @@ fn file_skill_and_codex_summary_caches_re_read_only_modified_entries_and_recover
     )
     .unwrap();
 
-    // Cold scan reads each item once.
     indexer::scan(&f.db, &f.project).unwrap();
     f.db.execute("DELETE FROM outbox", []).unwrap();
     assert_eq!(scan_cache::package_file_reads(&agents_a), 1);
@@ -252,7 +242,6 @@ fn file_skill_and_codex_summary_caches_re_read_only_modified_entries_and_recover
     assert_eq!(scan_cache::codex_summary_reads(&summary_match), 1);
     assert_eq!(scan_cache::codex_summary_reads(&summary_other), 1);
 
-    // Warm scan with 0 changes reads nothing again.
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(f.outbox().is_empty());
     assert_eq!(scan_cache::package_file_reads(&agents_a), 1);
@@ -264,7 +253,6 @@ fn file_skill_and_codex_summary_caches_re_read_only_modified_entries_and_recover
     assert_eq!(scan_cache::codex_summary_reads(&summary_match), 1);
     assert_eq!(scan_cache::codex_summary_reads(&summary_other), 1);
 
-    // Edit only agents_a, chmod +x inside skill_a, edit only plan_a.
     fs::write(&agents_a, "# Agents A updated\n").unwrap();
     #[cfg(unix)]
     {
@@ -284,7 +272,6 @@ fn file_skill_and_codex_summary_caches_re_read_only_modified_entries_and_recover
     assert_eq!(scan_cache::codex_summary_reads(&summary_other), 1);
     assert_eq!(f.outbox().len(), 3);
 
-    // Removing a cached blob from disk forces a cache miss and restores the blob.
     let hash = db::digest(b"# Claude B\n");
     let blob = db::blob_path(&hash).unwrap();
     fs::remove_file(&blob).unwrap();
@@ -299,7 +286,6 @@ fn codex_segment_index_handles_non_ascii_filenames_without_panicking() {
     let f = Fixture::new();
     let sessions_dir = native::codex_home().unwrap().join("sessions/2026/11/24");
     fs::create_dir_all(&sessions_dir).unwrap();
-    // 2-byte UTF-8 'é' + 35 ASCII 'a's => 37-byte stem where len - 36 == 1 splits 'é'.
     let non_ascii = sessions_dir.join(format!("é{}.jsonl", "a".repeat(35)));
     fs::write(&non_ascii, "{}\n").unwrap();
 
@@ -343,12 +329,10 @@ fn cached_session_plan_refs_reject_swapped_symlink_ancestor_directories() {
         })],
     );
 
-    // Scan 1 caches session with plan_refs containing ~/.claude/plans/steady-plan.md (absent so far).
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(history::read_counts(&claude_path), (1, 0));
     assert!(!f.resources().iter().any(|r| r["kind"] == "plan"));
 
-    // Swap ~/.claude/plans with a symlink pointing to an external directory with a secret .md file.
     let outside = f._home.path().join("outside-plans");
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("steady-plan.md"), "# Secret outside file\n").unwrap();
@@ -356,7 +340,6 @@ fn cached_session_plan_refs_reject_swapped_symlink_ancestor_directories() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, &global_plans).unwrap();
 
-    // Scan 2 hits CachedSession; ancestor symlink check must reject the external file.
     indexer::scan(&f.db, &f.project).unwrap();
     assert!(!f.resources().iter().any(|r| r["kind"] == "plan"));
     let errors = db::rows(
@@ -415,7 +398,6 @@ fn malformed_worktree_claude_settings_records_session_plan_error_without_abortin
     fs::create_dir_all(wt.join(".claude")).unwrap();
     fs::write(wt.join(".claude/settings.local.json"), "{invalid json").unwrap();
 
-    // Write a session in the malformed worktree and another in the healthy main checkout.
     let wt_id = uuid::Uuid::new_v4().to_string();
     let claude_wt_dir = native::claude_home().unwrap().join("projects/wt-proj");
     fs::create_dir_all(&claude_wt_dir).unwrap();
@@ -436,7 +418,6 @@ fn malformed_worktree_claude_settings_records_session_plan_error_without_abortin
         &[json!({"type":"user","message":{"content":"main"}})],
     );
 
-    // Scan must succeed (not abort), collect both sessions, and record the worktree plan error.
     indexer::scan(&f.db, &f.project).unwrap();
     let session_count = f
         .resources()
@@ -465,7 +446,6 @@ fn governed_cached_session_still_persists_active_context_sources_when_handoffs_e
     f.project["governed"] = json!(true);
     db::upsert(&f.db, "projects", &project_id, "", &f.project).unwrap();
 
-    // Record an unrelated handoff so has_handoffs is true for the project.
     let handoff_file = f.root.join(".orka/handoff.md");
     fs::create_dir_all(handoff_file.parent().unwrap()).unwrap();
     fs::write(&handoff_file, "# Handoff\n").unwrap();
@@ -474,6 +454,7 @@ fn governed_cached_session_still_persists_active_context_sources_when_handoffs_e
         &f.project,
         &json!({"resourceId": "mem-handoff", "contextSources": ["mem-handoff"]}),
         &handoff_file,
+        &[],
     )
     .unwrap();
 
@@ -485,11 +466,9 @@ fn governed_cached_session_still_persists_active_context_sources_when_handoffs_e
         &[json!({"type":"user","message":{"content":"Governed session"}})],
     );
 
-    // Scan 1 caches the session under the current handoff_scope.
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(history::read_counts(&claude_path), (1, 0));
 
-    // Hook adds new active.contextSources while transcript stays untouched.
     f.db.execute(
         "INSERT OR REPLACE INTO active VALUES(?,?)",
         rusqlite::params![
@@ -499,11 +478,9 @@ fn governed_cached_session_still_persists_active_context_sources_when_handoffs_e
     )
     .unwrap();
 
-    // Scan 2 hits CachedSession; active.contextSources must still be persisted to sessionSources.
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(history::read_counts(&claude_path), (1, 0));
 
-    // After session closes (active row removed), sessionSources must still retain mem-live-1.
     f.db.execute("DELETE FROM active WHERE native_id=?", [&claude_id])
         .unwrap();
     let persisted = native::session_sources(&f.db, &project_id, &claude_id).unwrap();
@@ -536,7 +513,6 @@ fn claude_referenced_plan_file_skips_invalid_inline_fallback_until_file_is_delet
         })],
     );
 
-    // With referenced plan file present, invalid inline fallback must be skipped (no error, cached).
     indexer::scan(&f.db, &f.project).unwrap();
     let errors = db::rows(
         &f.db,
@@ -547,11 +523,9 @@ fn claude_referenced_plan_file_skips_invalid_inline_fallback_until_file_is_delet
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
     assert_eq!(history::read_counts(&claude_path), (1, 0));
 
-    // Repeat scan hits cache with zero errors.
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(history::read_counts(&claude_path), (1, 0));
 
-    // Deleting the referenced plan file invalidates cache and evaluates the inline fallback.
     fs::remove_file(&claude_plan).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(history::read_counts(&claude_path), (2, 0));
@@ -583,7 +557,6 @@ fn git_instruction_discovery_catches_broken_nested_git_and_top_level_ignored_nes
     run_git(&f.root, &["init", "--quiet"]);
     fs::write(f.root.join(".gitignore"), "subapp/\n").unwrap();
 
-    // Top-level ignored nested Git repo should still be discovered using its own ignore rules.
     let subapp = f.root.join("subapp");
     fs::create_dir_all(&subapp).unwrap();
     run_git(&subapp, &["init", "--quiet"]);
@@ -591,7 +564,6 @@ fn git_instruction_discovery_catches_broken_nested_git_and_top_level_ignored_nes
     let found = indexer::instruction_files(&f.root).unwrap();
     assert!(found.contains(Path::new("subapp/AGENTS.md")));
 
-    // Broken untracked nested .git whose .gitignore ignores private/ must fail instead of returning Ok.
     let broken = f.root.join("broken-nested");
     fs::create_dir_all(broken.join("private")).unwrap();
     fs::write(broken.join(".git"), "gitdir: missing-repository\n").unwrap();
@@ -612,7 +584,6 @@ fn paginated_cache_detects_new_ambiguous_ancestor_segment_and_remove_local_prune
     let ancestor = &paths[0];
     let leaf = &paths[2];
 
-    // Scan 1 caches the paginated session.
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(history::read_counts(leaf), (1, 1));
     let before_errors = db::rows(
@@ -626,7 +597,6 @@ fn paginated_cache_detects_new_ambiguous_ancestor_segment_and_remove_local_prune
         "unexpected errors: {before_errors:?}"
     );
 
-    // Add a conflicting sibling segment for the ancestor ID in archived_sessions with the same byte length.
     let archive_dir = native::codex_home().unwrap().join("archived_sessions");
     fs::create_dir_all(&archive_dir).unwrap();
     let original = fs::read_to_string(ancestor).unwrap();
@@ -645,7 +615,6 @@ fn paginated_cache_detects_new_ambiguous_ancestor_segment_and_remove_local_prune
     ));
     fs::write(&sibling, mutated).unwrap();
 
-    // Scan 2 must invalidate the cached leaf and report ambiguous inherited history.
     indexer::scan(&f.db, &f.project).unwrap();
     let errors = db::rows(
         &f.db,
@@ -660,7 +629,6 @@ fn paginated_cache_detects_new_ambiguous_ancestor_segment_and_remove_local_prune
         "expected ambiguity error, got {errors:?}"
     );
 
-    // Removing the local project prunes its scanCache session entries.
     let before_cache: i64 =
         f.db.query_row(
             "SELECT count(*) FROM meta WHERE key LIKE ?",
@@ -916,7 +884,6 @@ fn memory_index_skips_unchanged_rewrites_and_rebuilds_only_when_inputs_or_files_
     let stamp_docs_1 = scan_cache::FileStamp::of(&out_docs).unwrap();
     let stamp_index_1 = scan_cache::FileStamp::of(&out_index).unwrap();
 
-    // Repeat with zero changes: fast path skips rebuild and leaves all files untouched.
     indexer::memory_index(&f.db, &f.project).unwrap();
     assert_eq!(
         scan_cache::memory_index_builds(project_id),
@@ -932,7 +899,6 @@ fn memory_index_skips_unchanged_rewrites_and_rebuilds_only_when_inputs_or_files_
         stamp_index_1
     );
 
-    // Update only AGENTS.md: rebuilds index, updates AGENTS mirror & index.md, keeps docs mirror untouched.
     fs::write(&agents, "# Agents memory\n\nAlpha fact updated.\n").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     for item in f.outbox() {
@@ -954,8 +920,6 @@ fn memory_index_skips_unchanged_rewrites_and_rebuilds_only_when_inputs_or_files_
         .unwrap()
         .contains("Alpha fact updated."));
 
-    // Deleting a mirrored file on disk invalidates the fast path, restores that file,
-    // and leaves unchanged files (AGENTS mirror & index.md) untouched.
     fs::remove_file(&out_docs).unwrap();
     indexer::memory_index(&f.db, &f.project).unwrap();
     assert_eq!(
@@ -972,7 +936,6 @@ fn memory_index_skips_unchanged_rewrites_and_rebuilds_only_when_inputs_or_files_
         stamp_index_2
     );
 
-    // Governed mode: editing a mirrored memory file on disk invalidates cache, captures a local draft, and restores it.
     let mut governed = f.project.clone();
     governed["governed"] = json!(true);
     let learned_id = uuid::Uuid::new_v4().to_string();
@@ -996,13 +959,11 @@ fn memory_index_skips_unchanged_rewrites_and_rebuilds_only_when_inputs_or_files_
         .join(&learned_id)
         .join("content.md");
     let builds_after_governed = scan_cache::memory_index_builds(project_id);
-    // Warm governed pass hits cache.
     indexer::memory_index(&f.db, &governed).unwrap();
     assert_eq!(
         scan_cache::memory_index_builds(project_id),
         builds_after_governed
     );
-    // Mutating the governed mirror on disk triggers rebuild, draft capture, and restoration.
     fs::write(&governed_path, "# Shared Fact\n\nLocal private edit.\n").unwrap();
     indexer::memory_index(&f.db, &governed).unwrap();
     assert_eq!(
@@ -1027,7 +988,6 @@ fn memory_index_skips_unchanged_rewrites_and_rebuilds_only_when_inputs_or_files_
         "editing a governed memory mirror should still capture a private draft"
     );
 
-    // Replacing a governed memory's parent directory with a symlink must fail closed without capturing a draft.
     f.db.execute("DELETE FROM drafts WHERE project=?", [&project_id])
         .unwrap();
     let outside_dir = f._home.path().join("outside-memory-dir");
@@ -1072,7 +1032,6 @@ fn materialize_skips_rewriting_matching_memory_file_and_writes_remote_updates() 
     let queued = f.outbox().remove(0)["resource"].clone();
     let stamp_before = scan_cache::FileStamp::of(&agents).unwrap();
 
-    // Accepting our own uploaded bytes should update the binding without rewriting AGENTS.md.
     f.accept(&queued);
     assert_eq!(
         scan_cache::FileStamp::of(&agents).unwrap(),
@@ -1080,7 +1039,6 @@ fn materialize_skips_rewriting_matching_memory_file_and_writes_remote_updates() 
         "materialize should not rewrite an already-matching memory file on disk"
     );
 
-    // Accepting a different remote revision must write the new bytes.
     let remote_bytes = b"# Remote instructions v2\n";
     let mut remote = queued.clone();
     remote["revision"] = json!(2);
@@ -1125,7 +1083,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
     fs::create_dir_all(plan_file.parent().unwrap()).unwrap();
     fs::write(&plan_file, "# Plan One\n").unwrap();
 
-    // Minimal loopback mock server supporting register, catalog, blobs, push, pull, devices.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1300,7 +1257,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
 
     let rt = tokio::runtime::Runtime::new().unwrap();
 
-    // Sync 1 (cold): pushes & applies all 4 resources.
     let applied_0 = sync::pull_applied_resources(&project_id);
     rt.block_on(sync::once()).unwrap();
     let applied_1 = sync::pull_applied_resources(&project_id);
@@ -1324,7 +1280,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
     let stamp_out_index = scan_cache::FileStamp::of(&out_index).unwrap();
     let builds_1 = scan_cache::memory_index_builds(&project_id);
 
-    // Sync 2 (idle): applies 0 resources and skips rebuilding memory index.
     rt.block_on(sync::once()).unwrap();
     let applied_2 = sync::pull_applied_resources(&project_id);
     assert_eq!(
@@ -1346,7 +1301,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
         stamp_out_index
     );
 
-    // Sync 3 (1-file edit): applies only the 1 changed resource (not all 4).
     fs::write(&agents, "# Agents edited once\n").unwrap();
     let agents_stamp_after_edit = scan_cache::FileStamp::of(&agents).unwrap();
     rt.block_on(sync::once()).unwrap();
@@ -1366,8 +1320,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
         stamp_out_docs
     );
 
-    // Sync 4 (missing blob on a remote snapshot): deleting its cached blob forces only
-    // that 1 resource to re-download from the server in pull_project.
     let remote_bytes = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"remote-1\"}}\n";
     let remote_hash = db::digest(remote_bytes);
     let remote_id = uuid::Uuid::new_v4().to_string();
@@ -1425,8 +1377,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
     let cadence = format!("syncReconciliation:{project_id}");
     assert_eq!(db::get(&account_db, &cadence).unwrap(), 4);
 
-    // Rejected rows stay visible for manual resolution and must not starve
-    // reconciliation for the rest of the project.
     let rejected = uuid::Uuid::new_v4().to_string();
     account_db
         .execute(
@@ -1445,13 +1395,10 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
         )
         .unwrap();
 
-    // Prime the verified-blob memo before replacing the stored bytes.
     let blobs = db::BlobStore::current().unwrap();
     assert!(blobs.present(&remote_hash, remote_bytes.len() as u64));
     fs::write(&remote_blob, vec![b'X'; remote_bytes.len()]).unwrap();
 
-    // Simulate a missed local edit by keeping the old manifest behind an
-    // otherwise-current file stamp. The fifth pass still takes the fast path.
     let old_hash = db::digest(&fs::read(&agents).unwrap());
     let old_stamp = json!(scan_cache::FileStamp::of(&agents).unwrap());
     let revised = b"# Agents edited behind a stale manifest\n";
@@ -1482,8 +1429,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
     assert_eq!(agents_resource()["files"][0]["hash"], old_hash);
     assert_eq!(db::get(&account_db, &cadence).unwrap(), 5);
 
-    // The sixth pass bypasses the cached manifest and uploads the edit. A
-    // failure in the final remote stage leaves the durable cadence due.
     fail_finish.store(true, Ordering::SeqCst);
     assert!(rt.block_on(sync::once()).is_err());
     fail_finish.store(false, Ordering::SeqCst);
@@ -1499,8 +1444,6 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
         .unwrap();
     assert_eq!(rejected_status, "403: Access denied");
 
-    // Cancellation while pulling an already-current project must stop local
-    // post-pull work and must not consume any reconciliation credit.
     fs::remove_file(&out_index).unwrap();
     cancel_pull.store(true, Ordering::SeqCst);
     rt.block_on(sync::once()).unwrap();
@@ -1569,14 +1512,12 @@ fn memory_index_multi_source_hits_cache_rebuilds_on_source_reattribution_and_pru
     let builds_a_0 = scan_cache::memory_index_builds(&key_a);
     let builds_b_0 = scan_cache::memory_index_builds(&key_b);
 
-    // Run 1 builds both sources.
     indexer::memory_index(&f.db, &multi_project).unwrap();
     assert_eq!(scan_cache::memory_index_builds(&key_a), builds_a_0 + 1);
     assert_eq!(scan_cache::memory_index_builds(&key_b), builds_b_0 + 1);
     let idx_a_stamp = scan_cache::FileStamp::of(&root_a.join(".orka/memory/index.md")).unwrap();
     let idx_b_stamp = scan_cache::FileStamp::of(&root_b.join(".orka/memory/index.md")).unwrap();
 
-    // Run 2 with zero changes hits cache for BOTH sources (no contextSources thrashing).
     indexer::memory_index(&f.db, &multi_project).unwrap();
     assert_eq!(scan_cache::memory_index_builds(&key_a), builds_a_0 + 1);
     assert_eq!(scan_cache::memory_index_builds(&key_b), builds_b_0 + 1);
@@ -1589,7 +1530,6 @@ fn memory_index_multi_source_hits_cache_rebuilds_on_source_reattribution_and_pru
         idx_b_stamp
     );
 
-    // Re-attributing mem_a to source_b at the same revision invalidates both sources.
     mem_a["sourceId"] = json!(source_b);
     db::upsert(&f.db, "resources", &id_a, &project_id, &mem_a).unwrap();
     indexer::memory_index(&f.db, &multi_project).unwrap();
@@ -1599,7 +1539,6 @@ fn memory_index_multi_source_hits_cache_rebuilds_on_source_reattribution_and_pru
         .unwrap()
         .contains("Fact from repo A."));
 
-    // Replacing index.md with a symlink must be rejected on warm cache.
     let outside = f._home.path().join("outside-index.md");
     fs::write(&outside, "# outside\n").unwrap();
     let idx_a = root_a.join(".orka/memory/index.md");
@@ -1620,7 +1559,6 @@ fn memory_index_multi_source_hits_cache_rebuilds_on_source_reattribution_and_pru
         "expected symlink rejection, got {errors:?}"
     );
 
-    // remove_local must prune scanCache memoryIndex rows for this project.
     let before_cache: i64 =
         f.db.query_row(
             "SELECT count(*) FROM meta WHERE key LIKE ?",
@@ -1659,7 +1597,6 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
     fs::create_dir_all(&root_ok).unwrap();
     fs::create_dir_all(root_bad.join(".codex")).unwrap();
     fs::create_dir_all(&root_gov).unwrap();
-    // Create a symlinked .codex/plans directory in root_bad (scan-only error; sources::validate passes).
     let ext_plans = f._home.path().join("ext-plans");
     fs::create_dir_all(&ext_plans).unwrap();
     #[cfg(unix)]
@@ -1790,7 +1727,6 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
     let rt = tokio::runtime::Runtime::new().unwrap();
     rt.block_on(sync::once()).unwrap();
 
-    // Finding #1: multi-source scan error on src_bad must NOT be wiped by pull_project.
     let bad_source_key = format!("{multi_id}:source:{src_bad}");
     let bad_errors = db::rows(
         &account_db,
@@ -1804,8 +1740,6 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
         "expected multi-source scan error to be preserved, got {bad_errors:?}"
     );
 
-    // Finding #2: governed first sync must invalidate preflight_fresh after authorize()
-    // so automatic sharing queues AGENTS.md in the same sync cycle.
     let gov_outbox = db::rows(
         &account_db,
         "SELECT value FROM outbox WHERE project=?",

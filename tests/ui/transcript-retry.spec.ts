@@ -38,6 +38,7 @@ async function session(
   options: {
     incoming?: boolean;
     open?: (number: number) => Promise<Snapshot | null>;
+    localContentRevision?: (number: number) => string;
     read: (request: Read) => Promise<ReturnType<typeof pageFor>>;
   },
 ) {
@@ -64,8 +65,13 @@ async function session(
                 snapshotHash: "first",
                 conflictId: options.incoming ? "conflict-1" : null,
               };
+          const localContentRevision = options.localContentRevision?.(number);
           return {
-            value: { readerId: `handle-${number}`, sessionSnapshot: snapshot },
+            value: {
+              readerId: `handle-${number}`,
+              sessionSnapshot: localContentRevision ? null : snapshot,
+              localContentRevision,
+            },
           };
         }
         reads.push(args);
@@ -272,7 +278,6 @@ for (const [width, oneLine] of [
     replay.release();
     await expect(region).toContainText("Can you summarize");
     const drift = await page.evaluate(async () => {
-      // ResizeObserver is deferred to an animation frame by the virtualizer.
       for (let i = 0; i < 5; i++)
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => resolve()),
@@ -371,6 +376,42 @@ for (const identity of ["changed", "unknown"] as const)
     firstNew.release();
     await expect(region).toContainText("New snapshot text");
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(0);
+  });
+
+for (const changed of [false, true])
+  test(`retry ${changed ? "restarts a changed" : "resumes an unchanged"} local transcript without a shareable snapshot`, async ({
+    page,
+  }) => {
+    const reopenedPage = gate();
+    const { region, scroller, reads } = await session(page, {
+      localContentRevision: (attempt) =>
+        changed && attempt > 1 ? "local-new" : "local-first",
+      read: async (request) => {
+        if (request.readerId === "handle-2") await reopenedPage.pending;
+        else if (request.offset) throw "Read failed";
+        return pageFor(request);
+      },
+    });
+    await expect(region).toContainText("Record 0");
+    await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    const retry = region.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeVisible();
+    const failedOffset = reads.at(-1)?.offset;
+    expect(failedOffset).toBeGreaterThan(0);
+    await retry.click();
+    await expect
+      .poll(
+        () => reads.find((request) => request.readerId === "handle-2")?.offset,
+      )
+      .toBe(changed ? 0 : failedOffset);
+    const notice = region.getByText(
+      "This transcript changed. Showing the new version from the start.",
+    );
+    await expect(notice).toHaveCount(changed ? 1 : 0);
+    reopenedPage.release();
+    await expect(retry).toHaveCount(0);
   });
 
 for (const failure of ["invalidated range", "denied reopen"] as const)

@@ -19,7 +19,6 @@ const open = async (page: Page, label: string, scene: ListsScene = {}) => {
   await expect(rows(page).first()).toBeVisible();
 };
 
-/** Most urgent first: the order a list row picks its one pill in. */
 const priority = [
   "Conflict",
   "Upload failed",
@@ -30,7 +29,6 @@ const priority = [
   "Local edits",
 ];
 
-/** What each page shows for the fixture's sample rows. */
 const pages = [
   {
     label: "Plans",
@@ -131,7 +129,6 @@ for (const scene of pages) {
     await page
       .getByRole("menuitemradio", { name: "Status", exact: true })
       .click();
-    // The order the pill itself is chosen in; rows with no status sink.
     await expect(pills(page)).toHaveText(
       [...scene.pills].sort(
         (a, b) => priority.indexOf(a) - priority.indexOf(b),
@@ -184,7 +181,6 @@ for (const scene of pages) {
     await expect(
       page.getByRole("columnheader", { name: scene.person }),
     ).toBeVisible();
-    // The sorted Updated heading keeps its whole label beside the arrow.
     const updated = page
       .getByRole("columnheader", { name: "Updated", exact: true })
       .locator(".index-table-heading-label");
@@ -307,9 +303,6 @@ test("a control-click anywhere on a row shows its menu and never opens the row",
     row.locator(".index-table-repository"),
     row.locator(".index-table-updated"),
   ]) {
-    // macOS turns a control-click into a secondary click, and WebKit still
-    // follows it with a click carrying the control key. Only WebKit on macOS
-    // does both on its own, so elsewhere the two events are sent by hand.
     if (browserName === "webkit") {
       await target.click({ modifiers: ["Control"] });
     } else {
@@ -467,7 +460,8 @@ test("at 900 × 640 a long title truncates in its row and a long path's peek sta
     const box = (element: Element) => element.getBoundingClientRect();
     const row = name.closest("tr")!;
     return {
-      height: box(row).height,
+      rowHeight: box(row).height,
+      titleHeight: box(name).height,
       truncated: name.scrollWidth > name.clientWidth,
       contained: box(name).right <= box(name.closest("th")!).right,
       pageOverflow:
@@ -477,12 +471,12 @@ test("at 900 × 640 a long title truncates in its row and a long path's peek sta
     };
   });
   expect(layout).toEqual({
-    height: 44,
+    rowHeight: 44,
+    titleHeight: 24,
     truncated: true,
     contained: true,
     pageOverflow: false,
   });
-  // Sorted by name, rows follow it, so it can sit just above the list's end.
   await page.getByRole("button", { name: /^Sort/ }).click();
   await page.getByRole("menuitemradio", { name: "Name", exact: true }).click();
   await page.keyboard.press("Escape");
@@ -540,7 +534,6 @@ test("a session peek names the fork's parent or counts its forks, then the repos
     ["1 fork", "~/code/orka-public"],
     { useInnerText: true },
   );
-  // Updated has its own column at this width.
   await expect(parent).not.toContainText("Updated", { useInnerText: true });
 });
 
@@ -558,7 +551,6 @@ test("a plan peek says where the plan came from, with its file only when it has 
     ["From a session"],
     { useInnerText: true },
   );
-  // A teammate's plan has no file on this Mac.
   const teammate = await peekOf(page, "Skills index production rollout");
   await expect(teammate.locator(":scope > span:visible")).toHaveText(
     ["Plan file"],
@@ -755,7 +747,6 @@ test("a view-only member asks for editing access from beside the toolbar", async
     name: "Ask to edit",
   });
   await expect(request).toBeVisible();
-  // The refresh button comes first, then the request, at the right end.
   const [refresh, ask] = await Promise.all([
     toolbar.getByRole("button", { name: "Refresh local items" }).boundingBox(),
     request.boundingBox(),
@@ -889,7 +880,6 @@ test("Could not load gives the cause and one action, Try again", async ({
   await expect(state.locator(".empty-state-description")).toHaveText(
     "Orka couldn’t check this Mac for memories.",
   );
-  // The cause as discovery reported it stays one click away.
   const cause = state.getByText("Permission denied (os error 13)");
   await expect(cause).toBeHidden();
   await state.getByText("Details", { exact: true }).click();
@@ -924,7 +914,6 @@ test("an empty list keeps only Refresh from the toolbar and says what will appea
   ).toHaveCount(0);
   const refresh = page.getByRole("button", { name: "Refresh local items" });
   await expect(refresh).toBeVisible();
-  // Alone at the right end of where the toolbar sits, above the message.
   const [button, body, title] = await Promise.all(
     [refresh, page.locator(".resource-index-body"), heading].map(
       async (element) => (await element.boundingBox())!,
@@ -952,7 +941,6 @@ test("narrowing a list announces how many rows are left, without a visible count
   await expect(result).toHaveCount(0);
   await page.getByRole("searchbox", { name: "Search sessions" }).fill("Skills");
   await expect(result).toHaveText("4 sessions");
-  // Read out only: no visible copy of the count.
   await expect(page.getByText("4 sessions")).toHaveCount(1);
   await page.getByRole("searchbox", { name: "Search sessions" }).fill("");
   await expect(result).toHaveCount(0);

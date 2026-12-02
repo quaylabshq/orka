@@ -1,5 +1,4 @@
 #!/bin/bash
-# Check the contents of the mounted image before it can replace a release artifact.
 set -euo pipefail
 
 installer_assets=$(cd "$(dirname "${BASH_SOURCE[0]}")/../apps/mac/installer" && pwd)
