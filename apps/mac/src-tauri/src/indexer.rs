@@ -3229,7 +3229,6 @@ fn memory_index_fingerprint(
             project["governed"],
             project["sourceId"],
             project["path"],
-            project["sharing"],
             entries
         ])
         .to_string()
@@ -3270,9 +3269,6 @@ fn memory_index_cache_valid(
 }
 
 fn source_memory_index(db: &rusqlite::Connection, project: &Value) -> Result<()> {
-    if !crate::projects::sharing_allowed(project, "memory") {
-        return Ok(());
-    }
     let Some(raw) = project["path"].as_str() else {
         return Ok(());
     };
@@ -3341,7 +3337,7 @@ fn source_memory_index(db: &rusqlite::Connection, project: &Value) -> Result<()>
     let mut cacheable = true;
     let mut checked_parents = HashSet::new();
     for r in resources {
-        if !crate::sources::matches(project, &r) {
+        if !crate::sources::matches(project, &r) || r["access"]["mode"] == "hidden" {
             continue;
         }
         if project["governed"] == true
