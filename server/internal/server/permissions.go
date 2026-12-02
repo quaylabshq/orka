@@ -69,10 +69,14 @@ func (s *Store) checkDevice(q *Queries, user, id string) {
 }
 
 // A pull has one reader and holds the project row FOR SHARE. Its permission
-// inputs remain stable until the pull transaction ends. No write path uses this cache.
+// inputs remain stable until the pull transaction ends. Blob reads and source
+// permission checks also install a cache for the length of one call and
+// restore the previous one when they return. Only a pull sets shareProject.
 type pullPermissions struct {
 	user, project                         string
 	policy                                Object
+	shareProject                          bool
+	revision                              int64
 	resources, resourceRules, memberRules map[string]Object
 	decisions                             map[accessInput]Object
 }
@@ -111,7 +115,11 @@ func (s *Store) projectAccess(q *Queries, project, user string) Object {
 	if cache != nil && cache.policy != nil && q.err == nil {
 		return cache.policy
 	}
-	row := q.One("select p.governed,p.policy,p.policy_revision,p.role_policies,m.role,p.archived_at,p.deleted_at from orka.projects p join orka.members m on m.project_id=p.id where p.id=$1 and m.user_id=$2", project, user)
+	lock := ""
+	if cache != nil && cache.shareProject {
+		lock = " for share of p"
+	}
+	row := q.One("select p.governed,p.policy,p.policy_revision,p.role_policies,p.revision,m.role,p.archived_at,p.deleted_at from orka.projects p join orka.members m on m.project_id=p.id where p.id=$1 and m.user_id=$2"+lock, project, user)
 	if d := denialOf(row); d != "" {
 		d.refuse(q)
 		return Object{}
@@ -123,6 +131,7 @@ func (s *Store) projectAccess(q *Queries, project, user string) Object {
 	access := Object{"governed": flag(row["governed"]), "policyRevision": number(row["policy_revision"]), "policy": policy, "owner": text(row["role"]) == "owner", "role": row["role"], "rolePolicies": row["role_policies"]}
 	if cache != nil {
 		cache.policy = access
+		cache.revision = number(row["revision"])
 	}
 	return access
 }
@@ -297,6 +306,18 @@ func (s *Store) requestReadable(q *Queries, user, project string, request, conte
 	return true
 }
 func (s *Store) blobReadable(q *Queries, user, project, hash string) bool {
+	if q.permissionsFor(user, project) == nil {
+		saved := q.pullPermissions
+		defer func() { q.pullPermissions = saved }()
+		q.pullPermissions = &pullPermissions{
+			user:          user,
+			project:       project,
+			resources:     map[string]Object{},
+			resourceRules: map[string]Object{},
+			memberRules:   map[string]Object{},
+			decisions:     map[accessInput]Object{},
+		}
+	}
 	governed := flag(s.projectAccess(q, project, user)["governed"])
 	pattern := string(jsonBytes([]any{Object{"hash": hash}}))
 	// Ungoverned projects share their accepted blobs. A retained upload and its
@@ -343,6 +364,27 @@ func (s *Store) sourcePermissions(q *Queries, user, project string, r, current O
 	if !q.Require(len(refs) <= 100, 400, "Too many context references") || !q.Require(!includes(refs, text(r["resourceId"])), 400, "A resource cannot derive from itself") {
 		return
 	}
+	saved := q.pullPermissions
+	defer func() { q.pullPermissions = saved }()
+	sharedResources := map[string]Object{}
+	userCaches := map[string]*pullPermissions{}
+	withUserCache := func(u string) {
+		cache := userCaches[u]
+		if cache == nil {
+			cache = &pullPermissions{
+				user:          u,
+				project:       project,
+				resources:     sharedResources,
+				resourceRules: map[string]Object{},
+				memberRules:   map[string]Object{},
+				decisions:     map[accessInput]Object{},
+			}
+			userCaches[u] = cache
+		}
+		q.pullPermissions = cache
+	}
+	withUserCache(user)
+
 	var reaches func(string, map[string]bool) bool
 	reaches = func(id string, seen map[string]bool) bool {
 		if id == text(r["resourceId"]) {
@@ -372,6 +414,7 @@ func (s *Store) sourcePermissions(q *Queries, user, project string, r, current O
 	}
 	for _, member := range q.Rows("select user_id from orka.members where project_id=$1", project) {
 		reader := text(member["user_id"])
+		withUserCache(reader)
 		allowed := true
 		for _, id := range refs {
 			if !s.canRead(q, reader, project, id) {

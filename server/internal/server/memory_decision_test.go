@@ -407,7 +407,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
                         where project_id=$1 and id=$2`, project, wantMirror["id"], number(acceptedSource))
 					return nil
 				})
-				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, true) })
+				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, nil, false, true) })
 				if includes(stringsOf(field(pulled, "heldMemoryIds")), mir) {
 					t.Fatal("first normal pull missed old source attestation")
 				}
@@ -434,7 +434,7 @@ func TestMemoryOwnerDecisionPostgres(t *testing.T) {
 					q.Exec(`update orka.review_requests set payload=(payload - 'evidenceScore' - 'evidenceReason' - 'resolvedByRevision' - 'resolvedByResource' - 'resolvedAlternative') || '{"status":"held"}' where project_id=$1 and id=$2`, project, wantMirror["id"])
 					return nil
 				})
-				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, true) })
+				pulled := run(func(q *Queries) any { return store.pull(q, writer, project, 0, -1, nil, false, true) })
 				checkEvidence(liveRequest(wantMirror["id"]), 0, "no_verified_evidence")
 				if !includes(stringsOf(field(pulled, "heldMemoryIds")), mir) || liveRequest(wantMirror["id"])["status"] != "held" {
 					t.Fatal("old target overrode a mirror source that since moved")

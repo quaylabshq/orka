@@ -477,7 +477,13 @@ impl DetachProject for Connection {
             .map_err(|e| e.to_string())?;
         self.execute("DELETE FROM cursors WHERE project=?", [project_id])
             .map_err(|e| e.to_string())?;
-        for prefix in ["governance", "requests", "policyRevision", "presence"] {
+        for prefix in [
+            "governance",
+            "requests",
+            "policyRevision",
+            "presence",
+            "resetState",
+        ] {
             self.execute(
                 "DELETE FROM meta WHERE key=?",
                 [format!("{prefix}:{project_id}")],

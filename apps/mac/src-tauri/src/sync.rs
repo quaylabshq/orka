@@ -1849,6 +1849,7 @@ pub fn current_progress(db: &rusqlite::Connection, running: bool) -> Result<Valu
 
 async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &str) -> Result<()> {
     let mut downloaded = 0;
+    let reset_state_key = format!("resetState:{project}");
     loop {
         transfer_progress(
             db,
@@ -1865,25 +1866,67 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
                 |r| r.get::<_, i64>(0),
             )
             .unwrap_or(0);
-        let response = api_as(
-            owner,
-            "GET",
-            &format!(
-                "/v2/sync/pull?projectId={project}&cursor={cursor}&governance=1&policyRevision={}",
-                db::get(db, &format!("policyRevision:{project}"))?
-                    .as_i64()
-                    .unwrap_or(-1)
-            ),
-            None,
-        )
-        .await?;
-        if response["reset"] == true {
-            crate::governance::reset(db, project, &response["events"])?;
+        let reset_state = db::get(db, &reset_state_key)?;
+        let reset_cursor = reset_state["cursor"].as_str().unwrap_or("");
+        let mut reset_events = reset_state["events"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut path = format!(
+            "/v2/sync/pull?projectId={project}&cursor={cursor}&governance=1&resetPage=1&policyRevision={}",
+            db::get(db, &format!("policyRevision:{project}"))?
+                .as_i64()
+                .unwrap_or(-1)
+        );
+        if !reset_cursor.is_empty() {
+            path.push_str(&format!("&resetCursor={reset_cursor}"));
         }
-        downloaded += response["events"]
+        let response = api_as(owner, "GET", &path, None).await?;
+        let page = response["events"]
             .as_array()
             .ok_or("Invalid event feed")?
-            .len();
+            .clone();
+        let events_to_apply = if response["reset"] == true {
+            // Restart from page 1 if the project's policy revision changed while
+            // paginating, so the snapshot never mixes two policy revisions.
+            if !reset_cursor.is_empty()
+                && !reset_state["policyRevision"].is_null()
+                && reset_state["policyRevision"] != response["policyRevision"]
+            {
+                db.execute("DELETE FROM meta WHERE key=?", [&reset_state_key])
+                    .map_err(|e| e.to_string())?;
+                continue;
+            }
+            downloaded += page.len();
+            reset_events.extend(page);
+            if response["hasMore"] == true {
+                let next = response["resetCursor"]
+                    .as_str()
+                    .ok_or("Invalid reset cursor")?;
+                let tx = db.transaction().map_err(|e| e.to_string())?;
+                db::set(
+                    &tx,
+                    &reset_state_key,
+                    &json!({
+                        "cursor": next,
+                        "policyRevision": response["policyRevision"],
+                        "events": reset_events
+                    }),
+                )?;
+                tx.commit().map_err(|e| e.to_string())?;
+                continue;
+            }
+            // Drafts must commit before files are removed. Retain the cursor and
+            // epoch until the complete snapshot commits, so interruption retries
+            // the refresh from its durable reset state.
+            crate::governance::reset(db, project, &json!(&reset_events))?;
+            reset_events
+        } else {
+            // Persist the feed before fetching bytes. Each resource remains a durable
+            // download retry even after the feed cursor advances past a missing blob.
+            downloaded += page.len();
+            page
+        };
         let tx = db.transaction().map_err(|e| e.to_string())?;
         db::set(
             &tx,
@@ -1907,7 +1950,7 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
             &requests,
             response["hasMore"] != true,
         )?;
-        for e in response["events"].as_array().ok_or("Invalid events")? {
+        for e in &events_to_apply {
             apply_event(&tx, e)?;
         }
         if response["hasMore"] != true {
@@ -1915,8 +1958,10 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
         }
         tx.execute("INSERT INTO cursors VALUES(?,?) ON CONFLICT(project) DO UPDATE SET cursor=excluded.cursor",params![project,response["cursor"].as_i64()]).map_err(|e|e.to_string())?;
         db::set(&tx, &format!("presence:{project}"), &response["presence"])?;
+        tx.execute("DELETE FROM meta WHERE key=?", [&reset_state_key])
+            .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
-        if response["hasMore"] != true {
+        if response["reset"] == true || response["hasMore"] != true {
             break;
         }
     }
