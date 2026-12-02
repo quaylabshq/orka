@@ -53,6 +53,8 @@ pub fn safe_relative(raw: &str) -> Result<PathBuf> {
     {
         return Err("Unsafe relative path".into());
     }
+    #[cfg(windows)]
+    crate::windows_platform::validate_relative_path(raw).map_err(|error| error.to_string())?;
     Ok(p.into())
 }
 pub(crate) fn portable_relative(path: &Path) -> Result<String> {
@@ -68,6 +70,14 @@ pub(crate) fn portable_relative(path: &Path) -> Result<String> {
     Ok(relative)
 }
 
+fn blocked_directory(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let is_link = crate::windows_platform::is_reparse_point(metadata);
+    #[cfg(unix)]
+    let is_link = metadata.file_type().is_symlink();
+    is_link || !metadata.is_dir()
+}
+
 pub fn check_existing_directory(base: &Path, target: &Path) -> Result<()> {
     if fs::symlink_metadata(base).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err("Root is a symlink".into());
@@ -80,10 +90,14 @@ pub fn check_existing_directory(base: &Path, target: &Path) -> Result<()> {
         }
         current.push(c);
         match fs::symlink_metadata(&current) {
-            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+            Ok(m) if blocked_directory(&m) => {
                 return Err("Directory contains symlink or file".into())
             }
-            Ok(_) => (),
+            Ok(_) => {
+                #[cfg(windows)]
+                crate::windows_platform::check_existing_name(&current)
+                    .map_err(|error| error.to_string())?;
+            }
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -102,10 +116,14 @@ pub fn safe_directory(base: &Path, target: &Path) -> Result<()> {
         }
         current.push(c);
         match fs::symlink_metadata(&current) {
-            Ok(m) if m.file_type().is_symlink() || !m.is_dir() => {
+            Ok(m) if blocked_directory(&m) => {
                 return Err("Directory contains symlink or file".into())
             }
-            Ok(_) => (),
+            Ok(_) => {
+                #[cfg(windows)]
+                crate::windows_platform::check_existing_name(&current)
+                    .map_err(|error| error.to_string())?;
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 fs::create_dir(&current).map_err(|e| e.to_string())?
             }
@@ -220,6 +238,10 @@ pub fn write_file(base: &Path, path: &Path, file: &Value) -> Result<()> {
 }
 pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
     reject_env_files(files)?;
+    #[cfg(windows)]
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err("Replacing an installed skill is unavailable on Windows".into());
+    }
     if destination.exists() {
         check_skill_directory(destination)?;
     }
@@ -238,28 +260,36 @@ pub fn install(base: &Path, destination: &Path, files: &[Value]) -> Result<()> {
         )?);
         write_file(staged.path(), &target, f)?;
     }
-    if destination.exists() {
-        #[cfg(target_os = "macos")]
-        {
-            use std::{ffi::CString, os::unix::ffi::OsStrExt};
-            let from =
-                CString::new(staged.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-            let to = CString::new(destination.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-            if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
-                return Err(std::io::Error::last_os_error().to_string());
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            return Err("Native skill installation requires macOS".into());
-        }
-    } else {
-        fs::rename(staged.path(), destination).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        crate::windows_platform::publish_new_directory(staged, destination)
+            .map_err(|error| error.to_string())
     }
-    fs::File::open(parent)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    #[cfg(unix)]
+    {
+        if destination.exists() {
+            #[cfg(target_os = "macos")]
+            {
+                use std::{ffi::CString, os::unix::ffi::OsStrExt};
+                let from = CString::new(staged.path().as_os_str().as_bytes())
+                    .map_err(|e| e.to_string())?;
+                let to =
+                    CString::new(destination.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+                if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_SWAP) } != 0 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                return Err("Native skill installation requires macOS".into());
+            }
+        } else {
+            fs::rename(staged.path(), destination).map_err(|e| e.to_string())?;
+        }
+        fs::File::open(parent)
+            .and_then(|f| f.sync_all())
+            .map_err(|e| e.to_string())
+    }
 }
 
 pub fn install_mirrors(

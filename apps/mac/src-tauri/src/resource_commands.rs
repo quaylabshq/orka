@@ -63,6 +63,9 @@ pub(crate) fn canonical_path(base: &Path, path: &Path) -> Result<PathBuf> {
         .strip_prefix(base)
         .map_err(|_| "Item path is outside its source")?;
     if !relative.as_os_str().is_empty() {
+        #[cfg(windows)]
+        packages::portable_relative(relative)?;
+        #[cfg(not(windows))]
         packages::safe_relative(&relative.to_string_lossy())?;
     }
     if fs::symlink_metadata(base)
@@ -690,4 +693,28 @@ pub(crate) async fn run_command(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_plan_and_resource_paths_use_native_separators() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = directory.path();
+        let nested = base.join("Project Notes");
+        fs::create_dir(&nested).unwrap();
+        let path = nested.join("Résumé.md");
+        fs::write(&path, "# Plan\n").unwrap();
+
+        assert!(crate::plans::check_path(base, &path).is_ok());
+        assert_eq!(
+            canonical_path(base, &path).unwrap(),
+            path.canonicalize().unwrap()
+        );
+        let traversal = nested.join("..").join("Project Notes").join("Résumé.md");
+        assert!(crate::plans::check_path(base, &traversal).is_err());
+        assert!(canonical_path(base, &traversal).is_err());
+    }
 }

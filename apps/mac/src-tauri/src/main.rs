@@ -72,6 +72,8 @@ pub(crate) mod tests {
 }
 mod updates;
 mod upload_review;
+#[cfg(windows)]
+mod windows_platform;
 mod worktree_integration;
 mod worktrees;
 use serde_json::json;
@@ -483,8 +485,13 @@ fn main() {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                #[cfg(target_os = "macos")]
                 if !settings_lifecycle::request(window.app_handle(), "close") {
                     let _ = window.hide();
+                }
+                #[cfg(not(target_os = "macos"))]
+                if !settings_lifecycle::request(window.app_handle(), "quit") {
+                    window.app_handle().exit(0);
                 }
             }
         })

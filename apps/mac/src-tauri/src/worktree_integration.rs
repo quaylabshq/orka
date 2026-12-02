@@ -24,8 +24,12 @@ const SKILL_DIRECTORIES: [&str; 2] = [".agents/skills", ".claude/skills"];
 pub(crate) struct Poll(tokio::task::JoinHandle<()>);
 
 impl Poll {
-    pub(crate) fn start() -> Self {
-        Self(tokio::spawn(watch::run(
+    pub(crate) fn start() -> Option<Self> {
+        if cfg!(windows) {
+            // Native Windows worktree artifacts need verified Git protection and hook commands.
+            return None;
+        }
+        Some(Self(tokio::spawn(watch::run(
             Backoff::default(),
             watch::Watches::default(),
             Duration::from_secs(5),
@@ -66,7 +70,7 @@ impl Poll {
                     eprintln!("Worktree integration: {error}");
                 }
             },
-        )))
+        ))))
     }
 }
 
@@ -242,6 +246,7 @@ fn read_file(path: &Path) -> io::Result<Option<File>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    let (device, inode) = crate::compat::path_identity(path, &metadata)?;
     let (bytes, hash) = if metadata.file_type().is_symlink() {
         (
             Vec::new(),
@@ -255,17 +260,15 @@ fn read_file(path: &Path) -> io::Result<Option<File>> {
             use std::os::unix::fs::OpenOptionsExt;
             options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+            options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        }
         let file = options.open(path)?;
         let opened = file.metadata()?;
-        if !opened.is_file()
-            || (
-                crate::compat::meta_dev(&opened),
-                crate::compat::meta_ino(&opened),
-            ) != (
-                crate::compat::meta_dev(&metadata),
-                crate::compat::meta_ino(&metadata),
-            )
-        {
+        if !opened.is_file() || crate::compat::opened_identity(&file, &opened)? != (device, inode) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "Integration file changed while opening",
@@ -290,8 +293,8 @@ fn read_file(path: &Path) -> io::Result<Option<File>> {
     Ok(Some(File {
         bytes,
         hash,
-        device: crate::compat::meta_dev(&metadata),
-        inode: crate::compat::meta_ino(&metadata),
+        device,
+        inode,
         mode: crate::compat::meta_mode(&metadata),
     }))
 }
@@ -850,11 +853,14 @@ fn reconcile_with(
                     Ok(metadata)
                         if metadata.is_dir()
                             && (entry.device == 0
-                                || crate::compat::meta_dev(&metadata) == entry.device) => {}
+                                || crate::compat::path_identity(&entry.checkout, &metadata)
+                                    .is_ok_and(|identity| identity.0 == entry.device)) => {}
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {
                         let parent = entry.checkout.parent().ok_or("Missing worktree parent")?;
                         if fs::metadata(parent).is_ok_and(|m| {
-                            m.is_dir() && crate::compat::meta_dev(&m) == entry.device
+                            m.is_dir()
+                                && crate::compat::path_identity(parent, &m)
+                                    .is_ok_and(|identity| identity.0 == entry.device)
                         }) {
                             return retire(db, entry);
                         }
@@ -897,9 +903,12 @@ fn reconcile_with(
                 checkout: next.checkout.to_path_buf(),
                 admin: key.0,
                 relative: next.relative.clone(),
-                device: crate::compat::meta_dev(
+                device: crate::compat::path_identity(
+                    next.checkout,
                     &fs::metadata(next.checkout).map_err(|e| e.to_string())?,
-                ),
+                )
+                .map_err(|e| e.to_string())?
+                .0,
                 inode: 0,
                 fingerprint: String::new(),
                 source_root: next.root.to_path_buf(),

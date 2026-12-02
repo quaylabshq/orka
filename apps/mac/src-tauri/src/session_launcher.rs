@@ -1172,6 +1172,26 @@ pub(crate) fn finish_terminal_launch(script: &Path, started: &Path) -> Result<bo
     }
 }
 
+#[cfg(windows)]
+fn launch_terminal(
+    destination: Destination,
+    tool: Tool,
+    intent: LaunchIntent<'_>,
+    root: &Path,
+    binary: &Path,
+) -> Result<Option<String>> {
+    if destination != Destination::Terminal || !matches!(intent, LaunchIntent::Start) {
+        return Err("Opening existing sessions in a terminal is unavailable on Windows".into());
+    }
+    let mut command = Command::new(binary);
+    native_home(&mut command, tool)?
+        .current_dir(root)
+        .env("PATH", native::cli_path(binary));
+    crate::windows_platform::launch_console(&mut command).map_err(|error| error.to_string())?;
+    Ok(None)
+}
+
+#[cfg(unix)]
 fn launch_terminal(
     destination: Destination,
     tool: Tool,

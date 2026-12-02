@@ -604,7 +604,7 @@ pub fn sync_running() -> Result<bool> {
     let lock = sync_lock()?;
     match lock.try_lock_exclusive() {
         Ok(()) => Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) if crate::compat::lock_is_contended(&error) => Ok(true),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -890,7 +890,7 @@ pub(crate) fn reconcile_workspace_sync(
     let lock = sync_lock()?;
     match lock.try_lock_exclusive() {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+        Err(error) if crate::compat::lock_is_contended(&error) => return Ok(()),
         Err(error) => return Err(error.to_string()),
     }
     let _state_lock = state_lock()?;

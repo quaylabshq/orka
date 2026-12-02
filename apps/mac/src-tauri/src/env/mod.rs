@@ -529,6 +529,9 @@ async fn publish(
 
 #[tauri::command]
 pub async fn env_command(action: String, input: Value) -> Result<Value> {
+    if cfg!(windows) && matches!(action.as_str(), "exclude" | "apply") {
+        return Err("Writing ENV files is unavailable on Windows".into());
+    }
     let _operation = OPERATIONS.lock().await;
     if action == "clear" {
         clear();

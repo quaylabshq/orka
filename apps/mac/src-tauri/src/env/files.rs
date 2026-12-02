@@ -256,7 +256,12 @@ pub fn apply(root: &Path, relative: &str, expected: &str, entries: &[Entry]) -> 
     let parent_meta = fs::metadata(parent).map_err(|_| "Cannot inspect ENV destination")?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
-        || crate::compat::meta_dev(&metadata) != crate::compat::meta_dev(&parent_meta)
+        || crate::compat::path_identity(&staging, &metadata)
+            .map_err(|_| "Cannot identify the ENV staging volume")?
+            .0
+            != crate::compat::path_identity(parent, &parent_meta)
+                .map_err(|_| "Cannot identify the ENV destination volume")?
+                .0
     {
         return Err(
             "Git and the ENV destination must be on the same filesystem for a safe atomic write"

@@ -573,7 +573,9 @@ fn is_mount_root(path: &Path) -> bool {
     fs::metadata(path)
         .and_then(|metadata| {
             let parent_meta = fs::metadata(parent)?;
-            Ok(crate::compat::meta_dev(&metadata) != crate::compat::meta_dev(&parent_meta))
+            let device = crate::compat::path_identity(path, &metadata)?.0;
+            let parent_device = crate::compat::path_identity(parent, &parent_meta)?.0;
+            Ok(device != parent_device)
         })
         .unwrap_or(false)
 }
@@ -1180,7 +1182,7 @@ pub(crate) async fn connect_sources_locked(
             .as_str()
             .filter(|path| used.contains(Path::new(path)))
         {
-            native::Hooks::install(Path::new(path))?;
+            native::Hooks::install_for_connection(Path::new(path))?;
         }
     }
     project["sources"] = json!(sources);

@@ -5,10 +5,11 @@ use crate::{
     sync_queue::{Priority, SyncQueue, WORKSPACE},
 };
 use serde_json::{json, Value};
+#[cfg(not(windows))]
+use std::process::Command;
 use std::{
     fs,
     path::PathBuf,
-    process::Command,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, LazyLock, Mutex,
@@ -439,6 +440,12 @@ pub fn rescan_project(project_id: String) -> Result<()> {
     Err("Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.".into())
 }
 
+#[cfg(windows)]
+fn start_registered_agent() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
 fn start_registered_agent() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
@@ -826,7 +833,7 @@ pub fn connect_project(id: String, path: String) -> Result<()> {
             return Err("Disconnect the project before changing its folder".into());
         }
     }
-    native::Hooks::install(&root)?;
+    native::Hooks::install_for_connection(&root)?;
     p["folderIdentity"] = json!(indexer::folder_identity(&root)?);
     p["path"] = json!(root);
     db::upsert(&db, "projects", &id, &id, &p)?;

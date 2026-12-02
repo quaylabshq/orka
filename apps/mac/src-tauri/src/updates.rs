@@ -105,7 +105,7 @@ pub(crate) fn launch_locks(directory: &Path) -> std::io::Result<Option<(File, Fi
     let maintenance = lock("maintenance.lock")?;
     match FileExt::try_lock_shared(&maintenance) {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
+        Err(error) if crate::compat::lock_is_contended(&error) => return Ok(None),
         Err(error) => return Err(error),
     }
     let running = lock("running.lock")?;
@@ -192,7 +192,7 @@ pub fn installation_pending() -> bool {
         .and_then(|dir| std::fs::File::open(dir.join("maintenance.lock")).ok())
         .is_some_and(|file| {
             FileExt::try_lock_shared(&file)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock)
+                .is_err_and(|error| crate::compat::lock_is_contended(&error))
         })
 }
 

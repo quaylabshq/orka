@@ -1,37 +1,39 @@
 use crate::db::Result;
 use std::{
     fs::{self, Metadata},
+    io,
     path::Path,
 };
 
-pub fn meta_dev(meta: &Metadata) -> u64 {
+pub(crate) fn lock_is_contended(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::WouldBlock
+        || cfg!(windows) && error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+}
+
+pub fn path_identity(path: &Path, metadata: &Metadata) -> std::io::Result<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        crate::windows_platform::file_identity(path)
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        meta.dev()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = meta;
-        0
+        let _ = path;
+        Ok((metadata.dev(), metadata.ino()))
     }
 }
 
-pub fn meta_ino(meta: &Metadata) -> u64 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        meta.ino()
-    }
+pub fn opened_identity(file: &fs::File, metadata: &Metadata) -> std::io::Result<(u64, u64)> {
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        meta.creation_time() ^ (meta.file_size() << 32) ^ meta.last_write_time()
+        let _ = metadata;
+        crate::windows_platform::opened_file_identity(file)
     }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(unix)]
     {
-        let _ = meta;
-        0
+        let _ = file;
+        path_identity(Path::new(""), metadata)
     }
 }
 
@@ -94,4 +96,34 @@ pub fn set_permissions_owner_rw(path: &Path) -> Result<()> {
         let _ = path;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fs2::FileExt;
+
+    #[test]
+    fn classifies_native_file_lock_contention() {
+        let lock = tempfile::NamedTempFile::new().unwrap();
+        let first = lock.as_file();
+        let second = lock.reopen().unwrap();
+        FileExt::try_lock_exclusive(first).unwrap();
+
+        for result in [
+            FileExt::try_lock_shared(&second),
+            FileExt::try_lock_exclusive(&second),
+        ] {
+            let error = result.unwrap_err();
+            #[cfg(windows)]
+            assert_eq!(error.raw_os_error(), Some(33));
+            assert!(lock_is_contended(&error), "{error}");
+        }
+
+        FileExt::unlock(first).unwrap();
+        FileExt::try_lock_exclusive(&second).unwrap();
+        assert!(!lock_is_contended(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+    }
 }

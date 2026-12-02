@@ -76,13 +76,11 @@ impl Watches {
             .into_iter()
             .filter_map(|common| {
                 let meta = fs::metadata(common).ok()?;
-                meta.is_dir().then_some((
-                    common,
-                    (
-                        crate::compat::meta_dev(&meta),
-                        crate::compat::meta_ino(&meta),
-                    ),
-                ))
+                if !meta.is_dir() {
+                    return None;
+                }
+                let identity = crate::compat::path_identity(common, &meta).ok()?;
+                Some((common, identity))
             })
             .collect();
         self.subscriptions

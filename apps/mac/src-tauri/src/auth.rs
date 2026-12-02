@@ -16,7 +16,15 @@ fn keychain_error(error: keyring::Error) -> String {
     format!("Keychain unavailable: {error}")
 }
 fn credential(name: &str) -> Result<keyring::Entry> {
-    keyring::Entry::new(&crate::profiles::credential_service()?, name).map_err(keychain_error)
+    let service = crate::profiles::credential_service()?;
+    #[cfg(windows)]
+    {
+        Ok(crate::windows_platform::credential(&service, name))
+    }
+    #[cfg(not(windows))]
+    {
+        keyring::Entry::new(&service, name).map_err(keychain_error)
+    }
 }
 fn entry() -> Result<keyring::Entry> {
     credential("supabase-session")

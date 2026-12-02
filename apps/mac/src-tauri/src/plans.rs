@@ -50,6 +50,9 @@ pub fn check_path(base: &Path, path: &Path) -> Result<()> {
     let relative = path
         .strip_prefix(base)
         .map_err(|_| "Plan path escapes its directory")?;
+    #[cfg(windows)]
+    packages::portable_relative(relative)?;
+    #[cfg(not(windows))]
     packages::safe_relative(&relative.to_string_lossy())?;
     let mut current = base.to_path_buf();
     for component in std::iter::once(None).chain(relative.components().map(Some)) {

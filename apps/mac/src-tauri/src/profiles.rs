@@ -119,7 +119,7 @@ pub fn acquire_instance() -> Result<Option<fs::File>> {
     let lock = instance_lock(current())?;
     match lock.try_lock_exclusive() {
         Ok(()) => Ok(Some(lock)),
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+        Err(e) if crate::compat::lock_is_contended(&e) => {
             db::atomic(&root(current())?.join("focus"), b"")?;
             Ok(None)
         }
@@ -161,7 +161,7 @@ pub fn open_profile(name: String) -> Result<()> {
             });
             Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+        Err(e) if crate::compat::lock_is_contended(&e) => {
             db::atomic(&root(&name)?.join("focus"), b"")
         }
         Err(e) => Err(e.to_string()),

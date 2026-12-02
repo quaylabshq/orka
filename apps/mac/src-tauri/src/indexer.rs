@@ -18,18 +18,12 @@ use walkdir::WalkDir;
 pub const SKILL_MIRROR_REVIEW: &str = "Skill copies differ between .agents/skills and .claude/skills. Review and align them to resume this skill's sync; both local copies are preserved.";
 pub fn folder_identity(path: &Path) -> Result<String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    let (device, inode) = crate::compat::path_identity(path, &meta).map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
     if let Some(volume) = volume_identity(path) {
-        return Ok(format!(
-            "volume:{volume}:{}",
-            crate::compat::meta_ino(&meta)
-        ));
+        return Ok(format!("volume:{volume}:{inode}"));
     }
-    Ok(format!(
-        "{}:{}",
-        crate::compat::meta_dev(&meta),
-        crate::compat::meta_ino(&meta)
-    ))
+    Ok(format!("{device}:{inode}"))
 }
 
 #[cfg(target_os = "macos")]
@@ -49,11 +43,8 @@ pub fn folder_identity_matches(path: &Path, expected: &str) -> Result<bool> {
         return Ok(folder_identity(path)? == expected);
     }
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "{}:{}",
-        crate::compat::meta_dev(&meta),
-        crate::compat::meta_ino(&meta)
-    ) == expected)
+    let (device, inode) = crate::compat::path_identity(path, &meta).map_err(|e| e.to_string())?;
+    Ok(format!("{device}:{inode}") == expected)
 }
 #[cfg(test)]
 pub fn claude_memory(root: &Path) -> Result<PathBuf> {

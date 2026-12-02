@@ -30,10 +30,9 @@ pub(crate) fn open_default(target: impl AsRef<std::ffi::OsStr>) -> Result<()> {
         }
         Ok(())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = target;
-        Err("Opening the default application is unavailable on this platform".into())
+        crate::windows_platform::open_default(target.as_ref()).map_err(|error| error.to_string())
     }
 }
 
@@ -41,6 +40,18 @@ pub fn binary(tool: &str) -> Result<PathBuf> {
     if !["codex", "claude", "pi"].contains(&tool) {
         return Err("Unknown tool".into());
     }
+    #[cfg(windows)]
+    {
+        crate::windows_platform::find_cli(tool, &db::home()?).ok_or_else(|| {
+            format!("Install the native Windows {tool} executable to enable local sessions")
+        })
+    }
+    #[cfg(unix)]
+    unix_binary(tool)
+}
+
+#[cfg(unix)]
+fn unix_binary(tool: &str) -> Result<PathBuf> {
     let mut candidates = vec![
         db::home()?.join(".local/bin").join(tool),
         PathBuf::from("/opt/homebrew/bin").join(tool),
@@ -83,29 +94,33 @@ pub fn binary(tool: &str) -> Result<PathBuf> {
     candidates
         .into_iter()
         .find(|p| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::metadata(p)
-                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            }
-            #[cfg(not(unix))]
-            {
-                fs::metadata(p).is_ok_and(|meta| meta.is_file())
-            }
+            use std::os::unix::fs::PermissionsExt;
+            fs::metadata(p)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
         .ok_or(format!("Install {tool} to enable native sessions"))
 }
 pub(crate) fn cli_path(binary: &Path) -> std::ffi::OsString {
-    let mut paths = vec![binary
-        .parent()
-        .unwrap_or(Path::new("/usr/bin"))
-        .to_path_buf()];
-    if let Some(path) = std::env::var_os("PATH") {
-        paths.extend(std::env::split_paths(&path));
+    let inherited = std::env::var_os("PATH");
+    let mut paths = Vec::new();
+    if let Some(parent) = binary.parent() {
+        paths.push(parent.to_path_buf());
     }
+    if let Some(path) = &inherited {
+        paths.extend(std::env::split_paths(path));
+    }
+    #[cfg(unix)]
     paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
-    std::env::join_paths(paths).unwrap_or_else(|_| "/usr/bin:/bin".into())
+    std::env::join_paths(paths).unwrap_or_else(|_| {
+        #[cfg(unix)]
+        {
+            "/usr/bin:/bin".into()
+        }
+        #[cfg(windows)]
+        {
+            inherited.unwrap_or_default()
+        }
+    })
 }
 
 pub fn version(tool: &str) -> Result<String> {
@@ -676,11 +691,14 @@ fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
     if let Ok(rows) = db::rows(db, "SELECT value FROM active WHERE native_id=?", &[&id]) {
         if let Some(v) = rows.first() {
             if let Some(pid) = v["pid"].as_u64() {
-                if Command::new("/bin/ps")
+                #[cfg(unix)]
+                let running = Command::new("/bin/ps")
                     .args(["-p", &pid.to_string(), "-o", "pid="])
                     .output()
-                    .is_ok_and(|o| !o.stdout.is_empty())
-                {
+                    .is_ok_and(|o| !o.stdout.is_empty());
+                #[cfg(windows)]
+                let running = u32::try_from(pid).is_ok_and(crate::windows_platform::process_alive);
+                if running {
                     return true;
                 }
             }
@@ -941,6 +959,14 @@ impl Hooks {
             restore,
         ))
     }
+    pub(crate) fn install_for_connection(root: &Path) -> Result<()> {
+        if cfg!(windows) {
+            // Windows attachment leaves provider configuration alone until native hooks are supported.
+            return Ok(());
+        }
+        Self::install(root)
+    }
+
     pub fn install(root: &Path) -> Result<()> {
         let base = root.canonicalize().map_err(|e| e.to_string())?;
         let executable = crate::updates::executable().map_err(|e| e.to_string())?;

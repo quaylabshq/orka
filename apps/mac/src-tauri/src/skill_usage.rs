@@ -364,7 +364,7 @@ fn parse(
     Ok(offset)
 }
 
-fn stamp(metadata: &fs::Metadata) -> Result<FileStamp> {
+fn stamp(metadata: &fs::Metadata, identity: (u64, u64)) -> Result<FileStamp> {
     if !metadata.is_file() || metadata.file_type().is_symlink() {
         return Err("History is not a regular file".into());
     }
@@ -377,8 +377,8 @@ fn stamp(metadata: &fs::Metadata) -> Result<FileStamp> {
             .map_err(|e| e.to_string())?
             .as_nanos(),
         changed: crate::compat::meta_ctime(metadata),
-        device: crate::compat::meta_dev(metadata),
-        inode: crate::compat::meta_ino(metadata),
+        device: identity.0,
+        inode: identity.1,
     })
 }
 
@@ -470,8 +470,20 @@ fn read_cached(db: &Connection, path: &Path, source: &str, homes: &Homes) -> Res
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags(libc::O_NOFOLLOW);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     let mut file = options.open(path).map_err(|e| e.to_string())?;
-    let before = stamp(&file.metadata().map_err(|e| e.to_string())?)?;
+    let opened_stamp = |file: &fs::File| {
+        let metadata = file.metadata().map_err(|e| e.to_string())?;
+        let identity =
+            crate::compat::opened_identity(file, &metadata).map_err(|e| e.to_string())?;
+        stamp(&metadata, identity)
+    };
+    let before = opened_stamp(&file)?;
     let key = format!(
         "skill-usage:v2:{}",
         db::digest(path.to_string_lossy().as_bytes())
@@ -479,8 +491,11 @@ fn read_cached(db: &Connection, path: &Path, source: &str, homes: &Homes) -> Res
     let cached = serde_json::from_value::<CachedFile>(db::get(db, &key)?).ok();
     let unchanged = cached.as_ref().is_some_and(|cached| cached.stamp == before);
     let result = update(&mut file, before.clone(), cached, source, homes, path)?;
-    let after = stamp(&file.metadata().map_err(|e| e.to_string())?)?;
-    let current = stamp(&fs::symlink_metadata(path).map_err(|e| e.to_string())?)?;
+    let after = opened_stamp(&file)?;
+    let current_metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let current_identity =
+        crate::compat::path_identity(path, &current_metadata).map_err(|e| e.to_string())?;
+    let current = stamp(&current_metadata, current_identity)?;
     if !before.same_file(&current)
         || after.length < before.length
         || (after.length == before.length && after != before)

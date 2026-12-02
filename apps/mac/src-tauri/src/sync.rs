@@ -2032,7 +2032,7 @@ impl SyncSlot {
         loop {
             match FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(Self { _file: file }),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                Err(e) if crate::compat::lock_is_contended(&e) => {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
                 Err(e) => return Err(e.to_string()),

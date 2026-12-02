@@ -266,7 +266,7 @@ fn try_lock_file(name: &str, shared: bool) -> Result<Option<File>> {
     };
     match result {
         Ok(()) => Ok(Some(file)),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+        Err(error) if crate::compat::lock_is_contended(&error) => Ok(None),
         Err(error) => Err(format!("Cannot access the project lock: {error}")),
     }
 }
@@ -304,7 +304,7 @@ pub fn wait_for_lock_unless(timeout: Duration, cancelled: impl Fn() -> bool) -> 
         }
         match file.try_lock_exclusive() {
             Ok(()) => return Ok(file),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(error) if crate::compat::lock_is_contended(&error) => {
                 let remaining = timeout.saturating_sub(start.elapsed());
                 if remaining.is_zero() {
                     return Err("Sync or another project operation is still running. Try again after it finishes.".into());
@@ -320,7 +320,7 @@ pub fn foreground_waiting() -> Result<bool> {
     let waiting = lock_file("workspace-waiters.lock")?;
     match waiting.try_lock_exclusive() {
         Ok(()) => Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(error) if crate::compat::lock_is_contended(&error) => Ok(true),
         Err(error) => Err(error.to_string()),
     }
 }

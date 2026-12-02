@@ -42,9 +42,10 @@ impl HookFixture {
 }
 
 #[test]
+#[cfg(unix)]
 fn hook_installation_is_configured_and_repeatable() {
     let f = HookFixture::new();
-    Hooks::install(&f.root).unwrap();
+    Hooks::install_for_connection(&f.root).unwrap();
     for tool in ["claude", "codex"] {
         assert_eq!(f.state(tool), HookState::Configured);
         let before = fs::read(f.path(tool)).unwrap();
@@ -60,6 +61,32 @@ fn hook_installation_is_configured_and_repeatable() {
                 .ends_with(&format!(" --orka-hook {tool}")));
         }
     }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_folder_connection_preserves_provider_configuration() {
+    assert!(crate::worktree_integration::Poll::start().is_none());
+    let f = HookFixture::new();
+    assert!(Command::new("git")
+        .current_dir(&f.root)
+        .args(["init", "--quiet", "--template="])
+        .status()
+        .unwrap()
+        .success());
+
+    Hooks::install_for_connection(&f.root).unwrap();
+    for (tool, _) in Hooks::FILES {
+        assert!(!f.path(tool).parent().unwrap().exists());
+    }
+
+    let settings = f.path("claude");
+    let bytes = b"{\"providerSetting\":true}\r\n";
+    fs::create_dir(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, bytes).unwrap();
+    Hooks::install_for_connection(&f.root).unwrap();
+    assert_eq!(fs::read(&settings).unwrap(), bytes);
+    assert!(!f.root.join(".git/info/orka-integration.lock").exists());
 }
 
 #[test]
