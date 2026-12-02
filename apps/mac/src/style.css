@@ -241,8 +241,24 @@
 }
 
 @layer components {
+  [data-window-controls="standalone"] {
+    --window-controls-height: var(--button-lg-height);
+    --app-viewport-height: calc(100vh - var(--window-controls-height));
+  }
+  .desktop-window-controls {
+    @apply flex items-center px-2;
+    height: var(--window-controls-height);
+    background: var(--surface-primary);
+  }
+  .desktop-window-drag-region {
+    @apply flex-1 self-stretch;
+  }
+  .desktop-window-buttons {
+    @apply flex gap-1;
+  }
   .app-startup {
-    @apply grid min-h-screen place-items-center px-8 py-16;
+    @apply grid place-items-center px-8 py-16;
+    min-height: var(--app-viewport-height, 100vh);
   }
   .app-startup__content {
     @apply flex w-full max-w-md flex-col items-center gap-4 text-center;
@@ -281,10 +297,12 @@
     transition: none;
   }
   .app {
-    @apply flex h-screen overflow-hidden bg-canvas;
+    @apply flex overflow-hidden bg-canvas;
+    height: var(--app-viewport-height, 100vh);
   }
   .sidebar {
-    @apply sticky top-0 flex h-screen w-60 shrink-0 flex-col gap-5 bg-sidebar px-3 pb-5 pt-4;
+    @apply sticky top-0 flex w-60 shrink-0 flex-col gap-5 bg-sidebar px-3 pb-5 pt-4;
+    height: var(--app-viewport-height, 100vh);
   }
   .sidebar button {
     border: 0;
@@ -375,6 +393,9 @@
   .sidebar-window-controls {
     @apply shrink-0;
     height: 24px;
+  }
+  [data-window-controls] .sidebar-window-controls {
+    display: none;
   }
   .project-selector-actions {
     display: flex;
@@ -550,11 +571,21 @@
   .workspace-header-actions {
     @apply ml-auto flex shrink-0 items-center gap-2;
   }
+  [data-window-controls="integrated"] .app > main > .workspace-header {
+    @apply pr-2;
+  }
   .workspace-heading {
     @apply flex min-w-0 shrink-0 items-center gap-2;
   }
   .workspace-header h1 {
     @apply m-0 shrink-0 text-label-sm;
+  }
+  [data-window-controls="integrated"] .workspace-heading,
+  [data-window-controls="integrated"] .workspace-heading h1 {
+    @apply shrink;
+  }
+  [data-window-controls="integrated"] .workspace-heading h1 {
+    @apply truncate;
   }
   .workspace-header .page-actions {
     @apply ml-auto flex-nowrap;
@@ -1078,7 +1109,8 @@
     @apply mx-auto flex max-w-md flex-col items-center justify-center px-6 py-16 text-center text-secondary;
   }
   .sign-in {
-    @apply flex h-screen flex-col items-center overflow-y-auto p-8;
+    @apply flex flex-col items-center overflow-y-auto p-8;
+    height: var(--app-viewport-height, 100vh);
   }
   .service-connection {
     @apply flex flex-col gap-3;

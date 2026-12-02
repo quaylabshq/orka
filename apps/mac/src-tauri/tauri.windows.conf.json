@@ -3,6 +3,7 @@
     "windows": [
       {
         "title": "Orka",
+        "decorations": false,
         "width": 1160,
         "height": 800,
         "minWidth": 900,

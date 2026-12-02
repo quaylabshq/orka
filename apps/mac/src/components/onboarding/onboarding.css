@@ -102,7 +102,7 @@
   isolation: isolate;
   display: flex;
   width: 100%;
-  height: 100vh;
+  height: var(--app-viewport-height, 100vh);
   overflow: hidden;
   background: var(--surface-primary);
   font-family: "Orka Onboarding Inter", "Inter Variable", sans-serif;
