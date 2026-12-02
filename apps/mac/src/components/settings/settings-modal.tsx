@@ -219,12 +219,16 @@ export const SettingsModal = forwardRef<
         ?.catalog.members?.length ?? null)
     : null;
   const busy = workspaceBusy || saving;
-  useLayoutEffect(() => {
-    if (busy || sharingEdit?.status === "saving") return;
-    const control = sharingFocus.current;
-    sharingFocus.current = null;
-    if (document.activeElement === document.body)
-      control?.focus({ preventScroll: true });
+  useEffect(() => {
+    if (busy || sharingEdit?.status === "saving" || !sharingFocus.current)
+      return;
+    const frame = window.requestAnimationFrame(() => {
+      const control = sharingFocus.current;
+      sharingFocus.current = null;
+      if (document.activeElement === document.body)
+        control?.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [busy, sharingEdit]);
   const syncMinutes = state.config?.syncMinutes;
   const background = state.background;

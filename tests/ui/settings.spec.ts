@@ -269,6 +269,26 @@ test("General saves a sharing dropdown immediately and keeps the project name dr
   await expect(save).toBeDisabled();
 });
 
+test("a quick keyboard sharing save closes the dropdown and restores focus", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page);
+  const skills = settings.getByRole("combobox", { name: "Skills sharing" });
+  await skills.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("option", { name: "Share automatically" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    page.getByRole("option", { name: "Only when asked" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(settings.getByText("Sharing choice saved.")).toBeVisible();
+  await expect(skills).toBeFocused();
+});
+
 test("a failed sharing autosave shows the saved mode and can retry the exact change", async ({
   page,
 }) => {
