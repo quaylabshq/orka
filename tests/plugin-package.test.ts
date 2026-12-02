@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, symlink } from "node:fs/promises";
+import {
+  cp,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -36,12 +43,16 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
     });
     const codex = await entry(".codex-plugin/plugin.json");
     const claude = await entry(".claude-plugin/plugin.json");
-    for (const host of [codex, claude]) {
+    const pi = await entry("package.json");
+    for (const host of [codex, claude, pi]) {
       assert.equal(host.name, manifest.name);
       assert.equal(host.version, manifest.version);
       assert.equal(host.description, manifest.description);
+      assert.equal(host.author.name, "Orka");
+      assert.equal(host.author.url, "https://tryorka.ai");
+      assert.equal(host.homepage, "https://tryorka.ai");
     }
-    assert.deepEqual(await entry("package.json"), {
+    assert.deepEqual(pi, {
       ...claude,
       private: true,
       pi: { skills: ["./skills"] },
@@ -52,6 +63,7 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       codex.interface,
       manifest.extensions["com.openai"].interface,
     );
+    assert.equal(codex.interface.websiteURL, "https://tryorka.ai");
     const inventory = (await run("unzip", ["-Z1", output])).stdout;
     assert.equal(inventory.match(/\/SKILL\.md$/gm)?.length, 5);
     assert.ok(!inventory.split("\n").includes("orka/plugin.json"));
@@ -133,6 +145,71 @@ await test("plugin packaging rejects symlinks inside the package", async () => {
       ]),
       /Invalid plugin package entry/,
     );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+await test("plugin packaging rejects missing or unsafe listing URLs", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "orka-plugin-test-"));
+  try {
+    // Mirror the repo layout so a valid manifest packs: package.mjs reads
+    // ../../LICENSE and ../../licenses/Orka-MIT.txt from the plugin folder.
+    const fixture = join(directory, "plugins", "orka");
+    await cp("plugins/orka", fixture, { recursive: true });
+    await cp("LICENSE", join(directory, "LICENSE"));
+    await cp("licenses/Orka-MIT.txt", join(directory, "licenses/Orka-MIT.txt"));
+    type Manifest = {
+      homepage?: string;
+      author: { url?: string };
+      extensions: { "com.openai": { interface: { websiteURL?: string } } };
+    };
+    const source = JSON.parse(
+      await readFile("plugins/orka/plugin.json", "utf8"),
+    ) as Manifest;
+    const pack = async (patch: (m: Manifest) => void) => {
+      const manifest = structuredClone(source);
+      patch(manifest);
+      await writeFile(
+        join(fixture, "plugin.json"),
+        JSON.stringify(manifest, null, 2) + "\n",
+      );
+      return run(process.execPath, [
+        join(fixture, "scripts/package.mjs"),
+        join(directory, "orka.zip"),
+      ]);
+    };
+    await pack(() => {});
+    const homepage = /Plugin homepage must be an HTTPS URL/;
+    const authorURL = /Plugin author\.url must be an HTTPS URL/;
+    const websiteURL = /Plugin websiteURL must be an HTTPS URL/;
+    const cases: [(m: Manifest) => void, RegExp][] = [
+      [(m) => (m.homepage = "http://tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https:tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https://\\tryorka.ai"), homepage],
+      [(m) => (m.homepage = "https://tryorka.ai\0"), homepage],
+      [(m) => (m.homepage = "https://tryorka.ai\n"), homepage],
+      [(m) => (m.homepage = " https://tryorka.ai"), homepage],
+      [
+        (m) => (m.homepage = `https://tryorka.ai/${"a".repeat(2048)}`),
+        homepage,
+      ],
+      [(m) => delete m.homepage, homepage],
+      [(m) => (m.author.url = "https://user:pass@tryorka.ai"), authorURL],
+      [(m) => delete m.author.url, authorURL],
+      [
+        (m) =>
+          (m.extensions["com.openai"].interface.websiteURL =
+            `https://tryorka.ai/${"a".repeat(1024)}`),
+        websiteURL,
+      ],
+      [
+        (m) => delete m.extensions["com.openai"].interface.websiteURL,
+        websiteURL,
+      ],
+    ];
+    for (const [patch, message] of cases)
+      await assert.rejects(pack(patch), message);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

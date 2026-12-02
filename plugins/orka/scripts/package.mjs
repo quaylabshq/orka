@@ -36,6 +36,38 @@ const output = resolve(
 if (!output.endsWith(".zip")) throw new Error("Output must end in .zip");
 if (manifest.extensions["com.openai"].interface.shortDescription.length > 30)
   throw new Error("Plugin subtitle exceeds 30 characters");
+const checkPublicURL = (label, value, maxLength) => {
+  const invalid = new Error(
+    `Plugin ${label} must be an HTTPS URL without credentials, at most ${maxLength} characters`,
+  );
+  if (
+    typeof value !== "string" ||
+    value.length > maxLength ||
+    /[\\\p{Cc}]/u.test(value) ||
+    !/^https:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/.test(value)
+  )
+    throw invalid;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw invalid;
+  }
+  if (
+    url.protocol !== "https:" ||
+    !url.hostname ||
+    url.username ||
+    url.password
+  )
+    throw invalid;
+};
+checkPublicURL("author.url", manifest.author.url, 2048);
+checkPublicURL("homepage", manifest.homepage, 2048);
+checkPublicURL(
+  "websiteURL",
+  manifest.extensions["com.openai"].interface.websiteURL,
+  1024,
+);
 const directory = await mkdtemp(join(tmpdir(), "orka-plugin-package-"));
 try {
   const staged = join(directory, "orka");
@@ -75,6 +107,7 @@ try {
     version: manifest.version,
     description: manifest.description,
     author: manifest.author,
+    homepage: manifest.homepage,
     license: manifest.license,
     keywords: manifest.keywords,
   };
