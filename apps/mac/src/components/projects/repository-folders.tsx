@@ -167,7 +167,7 @@ export function RepositoryFolders({
           className="space-y-2"
         >
           {Object.entries(results).map(([path, result]) => (
-            <li key={path} className="break-all">
+            <li key={path} className="break-words">
               {selection.candidates.find((candidate) => candidate.path === path)
                 ?.name ?? path}
               {" · "}

@@ -45,7 +45,8 @@ test("adding local folders keeps the folders that connect when one needs attenti
   await expect(separate).not.toBeChecked();
   await separate.check();
   await connect.click();
-  await expect(connect).toBeEnabled();
+  await expect(results).toContainText("desktop · Connected on this Mac");
+  await expect(connect).toBeDisabled();
   const attempts = (await settingsCalls(page))
     .filter(({ args }) => args.action === "connect-source-folder")
     .map(({ args }) => [

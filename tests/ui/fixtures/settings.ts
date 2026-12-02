@@ -684,7 +684,8 @@ export async function settingsFixture(
             if (action === "connect-source-folder") {
               if (
                 options.repositoryRecovery === "folder-selection" &&
-                input.path === "/Projects/desktop"
+                input.path === "/Projects/desktop" &&
+                !input.separateOnUnavailable
               )
                 throw new Error(
                   "Choose the checkout that matches the saved repository.",
