@@ -153,7 +153,7 @@ export function RepositoryRecovery({
       ? "Repository matches."
       : repairable
         ? previousRemote.trim()
-          ? "Links this repository for the project and keeps shared history."
+          ? "Links the repository to this project and keeps shared history."
           : "Confirm the original repository to link it for the project and keep shared history."
         : state === "different"
           ? (verification?.message ??
@@ -211,7 +211,20 @@ export function RepositoryRecovery({
           {path && (
             <div>
               <dt>Folder</dt>
-              <dd>{path}</dd>
+              <dd className="repository-connection-folder">
+                <span>{path}</span>
+                {(canCheck || canConnect) && (
+                  <Button
+                    size="sm"
+                    className="repository-source-options"
+                    aria-label="Change folder"
+                    disabled={busy}
+                    onClick={() => void run(chooseFolder)}
+                  >
+                    Change
+                  </Button>
+                )}
+              </dd>
             </div>
           )}
           {repairable ? (
@@ -238,15 +251,6 @@ export function RepositoryRecovery({
             )
           )}
         </dl>
-        {path && (canCheck || canConnect) && (
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => void run(chooseFolder)}
-          >
-            Change folder
-          </Button>
-        )}
       </div>
       <p role="status" className={status ? undefined : "sr-only"}>
         {status}

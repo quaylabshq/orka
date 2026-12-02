@@ -121,14 +121,14 @@
     @apply m-0 block text-label-xs;
   }
   .repository-folder-option .ui-switch-control,
-  .repository-connection-summary > button {
+  .repository-connection-folder > button {
     @apply shrink-0;
   }
   .repository-connection-summary {
-    @apply flex items-start gap-3 px-3 py-3;
+    @apply px-3 py-3;
   }
   .repository-connection-details {
-    @apply m-0 grid min-w-0 flex-1 gap-1.5 text-body-xs;
+    @apply m-0 grid min-w-0 gap-1.5 text-body-xs;
   }
   .repository-connection-details > div {
     @apply flex items-baseline gap-2;
@@ -139,6 +139,9 @@
   .repository-connection-details dd {
     @apply m-0 min-w-0 select-text text-foreground;
     overflow-wrap: anywhere;
+  }
+  .repository-connection-folder {
+    @apply flex flex-1 items-baseline justify-between gap-2;
   }
   .repository-picker-fields {
     @apply flex min-w-0 flex-col gap-4;
