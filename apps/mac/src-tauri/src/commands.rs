@@ -5,7 +5,7 @@ use crate::{
     sync_queue::{Priority, SyncQueue, WORKSPACE},
 };
 use serde_json::{json, Value};
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::{
     fs,
@@ -437,15 +437,15 @@ pub fn rescan_project(project_id: String) -> Result<()> {
     if started || db::daemon_running()? {
         return Ok(());
     }
-    Err("Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.".into())
+    #[cfg(target_os = "macos")]
+    let message = "Scan retry queued. Allow Orka in macOS Login Items, or turn off background sync in Settings to run it while Orka is open.";
+    #[cfg(not(target_os = "macos"))]
+    let message =
+        "Scan retry queued. Turn off background sync in Settings to run it while Orka is open.";
+    Err(message.into())
 }
 
-#[cfg(windows)]
-fn start_registered_agent() -> bool {
-    false
-}
-
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn start_registered_agent() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
@@ -461,6 +461,16 @@ fn start_registered_agent() -> bool {
         .output()
         .is_ok_and(|output| output.status.success())
 }
+#[cfg(target_os = "linux")]
+fn start_registered_agent() -> bool {
+    crate::linux_platform::background::start_registered()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn start_registered_agent() -> bool {
+    false
+}
+
 #[tauri::command]
 pub fn cancel_sync(project_id: String) -> Result<()> {
     SyncQueue::cancel(&db::open()?, &project_id)
@@ -1662,7 +1672,23 @@ pub fn background_agent(enabled: bool) -> Result<()> {
     configure_background_agent(enabled)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn configure_background_agent(enabled: bool) -> Result<()> {
+    let db = db::open()?;
+    let previous = db::get(&db, "background")?.as_bool().unwrap_or(false);
+    db::set(&db, "backgroundHandoff", &json!(enabled))?;
+    let result = crate::linux_platform::background::configure(enabled).and_then(|()| {
+        let saved = db::set(&db, "background", &json!(enabled));
+        if saved.is_err() && previous != enabled {
+            let _ = crate::linux_platform::background::configure(previous);
+        }
+        saved
+    });
+    db::set(&db, "backgroundHandoff", &json!(false))?;
+    result
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn configure_background_agent(enabled: bool) -> Result<()> {
     if enabled {
         return Err("Background sync is unavailable on this platform".into());

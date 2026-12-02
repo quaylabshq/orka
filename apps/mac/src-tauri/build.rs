@@ -14,9 +14,16 @@ fn main() {
         ] {
             println!("cargo:rerun-if-changed={}", input.display());
         }
-        let status = Command::new("node")
+        let mut package = Command::new("node");
+        package
             .arg(plugin.join("scripts/package.mjs"))
-            .arg(out_dir.join("orka-plugin.zip"))
+            .arg(out_dir.join("orka-plugin.zip"));
+        if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+            let bridge = "/usr/bin/orka";
+            package.arg(bridge);
+            println!("cargo:rustc-env=ORKA_LINUX_PLUGIN_BRIDGE={bridge}");
+        }
+        let status = package
             .status()
             .expect("Node.js is required to build the bundled Orka plugin");
         assert!(status.success(), "Bundled Orka plugin packaging failed");

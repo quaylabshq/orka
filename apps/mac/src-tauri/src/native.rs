@@ -723,12 +723,19 @@ pub fn active_for_resume(
     if active_record(db, id) {
         return true;
     }
-    !paths.is_empty()
-        && Command::new("/usr/sbin/lsof")
-            .args(["-t", "--"])
-            .args(paths)
-            .output()
-            .is_ok_and(|output| !output.stdout.is_empty())
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_platform::active_files::any(paths)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        !paths.is_empty()
+            && Command::new("/usr/sbin/lsof")
+                .args(["-t", "--"])
+                .args(paths)
+                .output()
+                .is_ok_and(|output| !output.stdout.is_empty())
+    }
 }
 
 pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
@@ -743,19 +750,28 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
             Err(_) => true,
         };
     }
-    let home = claude_home().ok();
-    if let Some(home) = home {
-        let root = home.join("projects");
-        if let Ok(output) = Command::new("/usr/sbin/lsof")
-            .args(["-t", "+D", &root.to_string_lossy()])
-            .output()
-        {
-            if !output.stdout.is_empty() {
-                return true;
+    #[cfg(target_os = "linux")]
+    {
+        claude_home().map_or(true, |home| {
+            crate::linux_platform::active_files::within(&home.join("projects"))
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let home = claude_home().ok();
+        if let Some(home) = home {
+            let root = home.join("projects");
+            if let Ok(output) = Command::new("/usr/sbin/lsof")
+                .args(["-t", "+D", &root.to_string_lossy()])
+                .output()
+            {
+                if !output.stdout.is_empty() {
+                    return true;
+                }
             }
         }
+        false
     }
-    false
 }
 pub fn materialize(
     db: &rusqlite::Connection,

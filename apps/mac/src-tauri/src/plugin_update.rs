@@ -7,14 +7,12 @@ use fs2::FileExt;
 use semver::Version;
 use serde::Serialize;
 use serde_json::Value;
+#[cfg(target_os = "macos")]
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use std::{
-    ffi::CString,
     fs::{self, File, OpenOptions},
     io::{Cursor, Read},
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{OpenOptionsExt, PermissionsExt},
-    },
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -31,8 +29,11 @@ const CATALOGS: [&str; 2] = [
     ".claude-plugin/marketplace.json",
     ".agents/plugins/marketplace.json",
 ];
-// Packages up to 0.3.3 baked the app path in. Later ones run libexec/orka-mcp,
-// which finds the app wherever it is installed.
+// Fixed-path bundles predate the runtime resolver on macOS. Linux still
+// packages its installed bridge at a fixed path.
+#[cfg(target_os = "linux")]
+const LEGACY_BRIDGE: &str = env!("ORKA_LINUX_PLUGIN_BRIDGE");
+#[cfg(not(target_os = "linux"))]
 const LEGACY_BRIDGE: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const CLAUDE_BRIDGE: &str = "${CLAUDE_PLUGIN_ROOT}/libexec/orka-mcp";
 const CODEX_MCP: &str = "./.codex-plugin/mcp.json";
@@ -605,10 +606,10 @@ enum DirectoryRename {
     RequireNew,
 }
 
+#[cfg(target_os = "macos")]
 fn rename_directory(left: &Path, right: &Path, operation: DirectoryRename) -> std::io::Result<()> {
     let left = CString::new(left.as_os_str().as_bytes())?;
     let right = CString::new(right.as_os_str().as_bytes())?;
-    #[cfg(target_os = "macos")]
     let result = unsafe {
         let flags = match operation {
             DirectoryRename::ReplaceAtomically => libc::RENAME_SWAP,
@@ -616,24 +617,19 @@ fn rename_directory(left: &Path, right: &Path, operation: DirectoryRename) -> st
         };
         libc::renamex_np(left.as_ptr(), right.as_ptr(), flags)
     };
-    #[cfg(target_os = "linux")]
-    let result = unsafe {
-        let flags = match operation {
-            DirectoryRename::ReplaceAtomically => libc::RENAME_EXCHANGE,
-            DirectoryRename::RequireNew => libc::RENAME_NOREPLACE,
-        };
-        libc::renameat2(
-            libc::AT_FDCWD,
-            left.as_ptr(),
-            libc::AT_FDCWD,
-            right.as_ptr(),
-            flags,
-        )
-    };
     if result != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn rename_directory(left: &Path, right: &Path, operation: DirectoryRename) -> std::io::Result<()> {
+    let flags = match operation {
+        DirectoryRename::ReplaceAtomically => libc::RENAME_EXCHANGE,
+        DirectoryRename::RequireNew => libc::RENAME_NOREPLACE,
+    };
+    crate::linux_platform::rename_directory(left, right, flags)
 }
 
 fn stage_package(

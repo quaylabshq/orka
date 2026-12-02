@@ -694,6 +694,15 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [android_system_properties](https://crates.io/crates/android_system_properties/0.1.6) | 0.1.6 | MIT OR Apache-2.0 |
 | [anyhow](https://crates.io/crates/anyhow/1.0.104) | 1.0.104 | MIT OR Apache-2.0 |
 | [arc-swap](https://crates.io/crates/arc-swap/1.9.2) | 1.9.2 | MIT OR Apache-2.0 |
+| [async-broadcast](https://crates.io/crates/async-broadcast/0.7.2) | 0.7.2 | MIT OR Apache-2.0 |
+| [async-channel](https://crates.io/crates/async-channel/2.5.0) | 2.5.0 | Apache-2.0 OR MIT |
+| [async-io](https://crates.io/crates/async-io/2.6.0) | 2.6.0 | Apache-2.0 OR MIT |
+| [async-lock](https://crates.io/crates/async-lock/3.5.0) | 3.5.0 | Apache-2.0 OR MIT |
+| [async-process](https://crates.io/crates/async-process/2.5.0) | 2.5.0 | Apache-2.0 OR MIT |
+| [async-recursion](https://crates.io/crates/async-recursion/1.2.0) | 1.2.0 | MIT OR Apache-2.0 |
+| [async-signal](https://crates.io/crates/async-signal/0.2.14) | 0.2.14 | Apache-2.0 OR MIT |
+| [async-task](https://crates.io/crates/async-task/4.7.1) | 4.7.1 | Apache-2.0 OR MIT |
+| [async-trait](https://crates.io/crates/async-trait/0.1.92) | 0.1.92 | MIT OR Apache-2.0 |
 | [atk](https://crates.io/crates/atk/0.18.2) | 0.18.2 | MIT |
 | [atk-sys](https://crates.io/crates/atk-sys/0.18.2) | 0.18.2 | MIT |
 | [atomic-waker](https://crates.io/crates/atomic-waker/1.1.2) | 1.1.2 | Apache-2.0 OR MIT |
@@ -711,7 +720,9 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [bitflags](https://crates.io/crates/bitflags/2.13.2) | 2.13.2 | MIT OR Apache-2.0 |
 | [block-buffer](https://crates.io/crates/block-buffer/0.10.4) | 0.10.4 | MIT OR Apache-2.0 |
 | [block-buffer](https://crates.io/crates/block-buffer/0.12.1) | 0.12.1 | MIT OR Apache-2.0 |
+| [block-padding](https://crates.io/crates/block-padding/0.3.3) | 0.3.3 | MIT OR Apache-2.0 |
 | [block2](https://crates.io/crates/block2/0.6.2) | 0.6.2 | MIT |
+| [blocking](https://crates.io/crates/blocking/1.7.0) | 1.7.0 | Apache-2.0 OR MIT |
 | [brotli](https://crates.io/crates/brotli/9.0.0) | 9.0.0 | BSD-3-Clause AND MIT |
 | [brotli-decompressor](https://crates.io/crates/brotli-decompressor/6.0.1) | 6.0.1 | BSD-3-Clause/MIT |
 | [bs58](https://crates.io/crates/bs58/0.5.1) | 0.5.1 | MIT/Apache-2.0 |
@@ -726,6 +737,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [cargo_metadata](https://crates.io/crates/cargo_metadata/0.19.2) | 0.19.2 | MIT |
 | [cargo_toml](https://crates.io/crates/cargo_toml/1.0.1) | 1.0.1 | Apache-2.0 OR MIT |
 | [cargo-platform](https://crates.io/crates/cargo-platform/0.1.9) | 0.1.9 | MIT OR Apache-2.0 |
+| [cbc](https://crates.io/crates/cbc/0.1.2) | 0.1.2 | MIT OR Apache-2.0 |
 | [cc](https://crates.io/crates/cc/1.5.1) | 1.5.1 | MIT OR Apache-2.0 |
 | [cesu8](https://crates.io/crates/cesu8/1.1.0) | 1.1.0 | Apache-2.0/MIT |
 | [cfb](https://crates.io/crates/cfb/0.14.0) | 0.14.0 | MIT |
@@ -738,6 +750,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [chrono](https://crates.io/crates/chrono/0.4.45) | 0.4.45 | MIT OR Apache-2.0 |
 | [cipher](https://crates.io/crates/cipher/0.4.4) | 0.4.4 | MIT OR Apache-2.0 |
 | [combine](https://crates.io/crates/combine/4.6.8) | 4.6.8 | MIT |
+| [concurrent-queue](https://crates.io/crates/concurrent-queue/2.5.0) | 2.5.0 | Apache-2.0 OR MIT |
 | [const-oid](https://crates.io/crates/const-oid/0.10.2) | 0.10.2 | Apache-2.0 OR MIT |
 | [const-oid](https://crates.io/crates/const-oid/0.9.6) | 0.9.6 | Apache-2.0 OR MIT |
 | [const-random](https://crates.io/crates/const-random/0.1.18) | 0.1.18 | MIT OR Apache-2.0 |
@@ -770,6 +783,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [darling_core](https://crates.io/crates/darling_core/0.24.1) | 0.24.1 | MIT |
 | [darling_macro](https://crates.io/crates/darling_macro/0.24.1) | 0.24.1 | MIT |
 | [dbus](https://crates.io/crates/dbus/0.9.12) | 0.9.12 | Apache-2.0/MIT |
+| [dbus-secret-service](https://crates.io/crates/dbus-secret-service/4.1.0) | 4.1.0 | MIT OR Apache-2.0 |
 | [defmt](https://crates.io/crates/defmt/1.1.1) | 1.1.1 | MIT OR Apache-2.0 |
 | [defmt-macros](https://crates.io/crates/defmt-macros/1.1.1) | 1.1.1 | MIT OR Apache-2.0 |
 | [defmt-parser](https://crates.io/crates/defmt-parser/1.0.0) | 1.0.0 | MIT OR Apache-2.0 |
@@ -797,9 +811,14 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [elliptic-curve](https://crates.io/crates/elliptic-curve/0.13.8) | 0.13.8 | Apache-2.0 OR MIT |
 | [embed_plist](https://crates.io/crates/embed_plist/1.2.2) | 1.2.2 | MIT OR Apache-2.0 |
 | [embed-resource](https://crates.io/crates/embed-resource/3.0.11) | 3.0.11 | MIT |
+| [endi](https://crates.io/crates/endi/1.1.1) | 1.1.1 | MIT |
+| [enumflags2](https://crates.io/crates/enumflags2/0.7.12) | 0.7.12 | MIT OR Apache-2.0 |
+| [enumflags2_derive](https://crates.io/crates/enumflags2_derive/0.7.12) | 0.7.12 | MIT OR Apache-2.0 |
 | [equivalent](https://crates.io/crates/equivalent/1.0.2) | 1.0.2 | Apache-2.0 OR MIT |
 | [erased-serde](https://crates.io/crates/erased-serde/0.4.10) | 0.4.10 | MIT OR Apache-2.0 |
 | [errno](https://crates.io/crates/errno/0.3.14) | 0.3.14 | MIT OR Apache-2.0 |
+| [event-listener](https://crates.io/crates/event-listener/5.4.2) | 5.4.2 | Apache-2.0 OR MIT |
+| [event-listener-strategy](https://crates.io/crates/event-listener-strategy/0.5.4) | 0.5.4 | Apache-2.0 OR MIT |
 | [fallible-iterator](https://crates.io/crates/fallible-iterator/0.3.0) | 0.3.0 | MIT/Apache-2.0 |
 | [fallible-streaming-iterator](https://crates.io/crates/fallible-streaming-iterator/0.1.9) | 0.1.9 | MIT/Apache-2.0 |
 | [fastrand](https://crates.io/crates/fastrand/2.5.0) | 2.5.0 | Apache-2.0 OR MIT |
@@ -826,6 +845,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [futures-core](https://crates.io/crates/futures-core/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
 | [futures-executor](https://crates.io/crates/futures-executor/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
 | [futures-io](https://crates.io/crates/futures-io/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
+| [futures-lite](https://crates.io/crates/futures-lite/2.6.1) | 2.6.1 | Apache-2.0 OR MIT |
 | [futures-macro](https://crates.io/crates/futures-macro/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
 | [futures-sink](https://crates.io/crates/futures-sink/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
 | [futures-task](https://crates.io/crates/futures-task/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
@@ -861,6 +881,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [hashlink](https://crates.io/crates/hashlink/0.12.2) | 0.12.2 | MIT OR Apache-2.0 |
 | [heck](https://crates.io/crates/heck/0.4.1) | 0.4.1 | MIT OR Apache-2.0 |
 | [heck](https://crates.io/crates/heck/0.5.0) | 0.5.0 | MIT OR Apache-2.0 |
+| [hermit-abi](https://crates.io/crates/hermit-abi/0.5.3) | 0.5.3 | MIT OR Apache-2.0 |
 | [hex](https://crates.io/crates/hex/0.4.3) | 0.4.3 | MIT OR Apache-2.0 |
 | [hkdf](https://crates.io/crates/hkdf/0.12.4) | 0.12.4 | MIT OR Apache-2.0 |
 | [hmac](https://crates.io/crates/hmac/0.12.1) | 0.12.1 | MIT OR Apache-2.0 |
@@ -933,7 +954,6 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [libloading](https://crates.io/crates/libloading/0.7.4) | 0.7.4 | ISC |
 | [libredox](https://crates.io/crates/libredox/0.1.25) | 0.1.25 | MIT |
 | [libsqlite3-sys](https://crates.io/crates/libsqlite3-sys/0.39.1) | 0.39.1 | MIT |
-| [linux-keyutils](https://crates.io/crates/linux-keyutils/0.2.5) | 0.2.5 | Apache-2.0 OR MIT |
 | [linux-raw-sys](https://crates.io/crates/linux-raw-sys/0.12.1) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [litemap](https://crates.io/crates/litemap/0.8.3) | 0.8.3 | Unicode-3.0 |
 | [lock_api](https://crates.io/crates/lock_api/0.4.14) | 0.4.14 | MIT OR Apache-2.0 |
@@ -953,13 +973,20 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [ndk-context](https://crates.io/crates/ndk-context/0.1.1) | 0.1.1 | MIT OR Apache-2.0 |
 | [ndk-sys](https://crates.io/crates/ndk-sys/0.6.0+11769913) | 0.6.0+11769913 | MIT OR Apache-2.0 |
 | [new_debug_unreachable](https://crates.io/crates/new_debug_unreachable/1.0.6) | 1.0.6 | MIT |
+| [nix](https://crates.io/crates/nix/0.29.0) | 0.29.0 | MIT |
 | [nix](https://crates.io/crates/nix/0.31.3) | 0.31.3 | MIT |
 | [nom](https://crates.io/crates/nom/8.0.0) | 8.0.0 | MIT |
 | [notify](https://crates.io/crates/notify/8.2.2) | 8.2.2 | CC0-1.0 |
 | [notify-types](https://crates.io/crates/notify-types/2.3.1) | 2.3.1 | MIT OR Apache-2.0 |
+| [num](https://crates.io/crates/num/0.4.3) | 0.4.3 | MIT OR Apache-2.0 |
 | [num_enum](https://crates.io/crates/num_enum/0.7.6) | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 |
 | [num_enum_derive](https://crates.io/crates/num_enum_derive/0.7.6) | 0.7.6 | BSD-3-Clause OR MIT OR Apache-2.0 |
+| [num-bigint](https://crates.io/crates/num-bigint/0.4.8) | 0.4.8 | MIT OR Apache-2.0 |
+| [num-complex](https://crates.io/crates/num-complex/0.4.6) | 0.4.6 | MIT OR Apache-2.0 |
 | [num-conv](https://crates.io/crates/num-conv/0.2.2) | 0.2.2 | MIT OR Apache-2.0 |
+| [num-integer](https://crates.io/crates/num-integer/0.1.47) | 0.1.47 | MIT OR Apache-2.0 |
+| [num-iter](https://crates.io/crates/num-iter/0.1.46) | 0.1.46 | MIT OR Apache-2.0 |
+| [num-rational](https://crates.io/crates/num-rational/0.4.2) | 0.4.2 | MIT OR Apache-2.0 |
 | [num-traits](https://crates.io/crates/num-traits/0.2.19) | 0.2.19 | MIT OR Apache-2.0 |
 | [objc2](https://crates.io/crates/objc2/0.6.4) | 0.6.4 | MIT |
 | [objc2-app-kit](https://crates.io/crates/objc2-app-kit/0.3.2) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
@@ -983,9 +1010,11 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [opaque-debug](https://crates.io/crates/opaque-debug/0.3.1) | 0.3.1 | MIT OR Apache-2.0 |
 | [option-ext](https://crates.io/crates/option-ext/0.2.0) | 0.2.0 | MPL-2.0 |
 | [ordered-multimap](https://crates.io/crates/ordered-multimap/0.7.3) | 0.7.3 | MIT |
+| [ordered-stream](https://crates.io/crates/ordered-stream/0.2.0) | 0.2.0 | MIT OR Apache-2.0 |
 | [p256](https://crates.io/crates/p256/0.13.2) | 0.13.2 | Apache-2.0 OR MIT |
 | [pango](https://crates.io/crates/pango/0.18.3) | 0.18.3 | MIT |
 | [pango-sys](https://crates.io/crates/pango-sys/0.18.0) | 0.18.0 | MIT |
+| [parking](https://crates.io/crates/parking/2.2.1) | 2.2.1 | Apache-2.0 OR MIT |
 | [parking_lot](https://crates.io/crates/parking_lot/0.12.5) | 0.12.5 | MIT OR Apache-2.0 |
 | [parking_lot_core](https://crates.io/crates/parking_lot_core/0.9.12) | 0.9.12 | MIT OR Apache-2.0 |
 | [pbkdf2](https://crates.io/crates/pbkdf2/0.12.2) | 0.12.2 | MIT OR Apache-2.0 |
@@ -998,11 +1027,13 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [pin-project](https://crates.io/crates/pin-project/1.1.13) | 1.1.13 | Apache-2.0 OR MIT |
 | [pin-project-internal](https://crates.io/crates/pin-project-internal/1.1.13) | 1.1.13 | Apache-2.0 OR MIT |
 | [pin-project-lite](https://crates.io/crates/pin-project-lite/0.2.17) | 0.2.17 | Apache-2.0 OR MIT |
+| [piper](https://crates.io/crates/piper/0.2.5) | 0.2.5 | MIT OR Apache-2.0 |
 | [pkcs8](https://crates.io/crates/pkcs8/0.10.2) | 0.10.2 | Apache-2.0 OR MIT |
 | [pkg-config](https://crates.io/crates/pkg-config/0.3.34) | 0.3.34 | MIT OR Apache-2.0 |
 | [plist](https://crates.io/crates/plist/1.10.1) | 1.10.1 | MIT |
 | [png](https://crates.io/crates/png/0.17.16) | 0.17.16 | MIT OR Apache-2.0 |
 | [png](https://crates.io/crates/png/0.18.1) | 0.18.1 | MIT OR Apache-2.0 |
+| [polling](https://crates.io/crates/polling/3.11.0) | 3.11.0 | Apache-2.0 OR MIT |
 | [poly1305](https://crates.io/crates/poly1305/0.8.0) | 0.8.0 | Apache-2.0 OR MIT |
 | [polyval](https://crates.io/crates/polyval/0.6.2) | 0.6.2 | Apache-2.0 OR MIT |
 | [portable-atomic](https://crates.io/crates/portable-atomic/1.15.0) | 1.15.0 | Apache-2.0 OR MIT |
@@ -1069,6 +1100,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [scrypt](https://crates.io/crates/scrypt/0.11.0) | 0.11.0 | MIT OR Apache-2.0 |
 | [sec1](https://crates.io/crates/sec1/0.7.3) | 0.7.3 | Apache-2.0 OR MIT |
 | [secrecy](https://crates.io/crates/secrecy/0.10.3) | 0.10.3 | Apache-2.0 OR MIT |
+| [secret-service](https://crates.io/crates/secret-service/4.0.0) | 4.0.0 | MIT OR Apache-2.0 |
 | [security-framework](https://crates.io/crates/security-framework/2.11.1) | 2.11.1 | MIT OR Apache-2.0 |
 | [security-framework](https://crates.io/crates/security-framework/3.7.0) | 3.7.0 | MIT OR Apache-2.0 |
 | [security-framework-sys](https://crates.io/crates/security-framework-sys/2.17.0) | 2.17.0 | MIT OR Apache-2.0 |
@@ -1090,6 +1122,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [serialize-to-javascript](https://crates.io/crates/serialize-to-javascript/0.1.2) | 0.1.2 | MIT OR Apache-2.0 |
 | [serialize-to-javascript-impl](https://crates.io/crates/serialize-to-javascript-impl/0.1.2) | 0.1.2 | MIT OR Apache-2.0 |
 | [servo_arc](https://crates.io/crates/servo_arc/0.4.3) | 0.4.3 | MIT OR Apache-2.0 |
+| [sha1](https://crates.io/crates/sha1/0.10.7) | 0.10.7 | MIT OR Apache-2.0 |
 | [sha1_smol](https://crates.io/crates/sha1_smol/1.0.1) | 1.0.1 | BSD-3-Clause |
 | [sha2](https://crates.io/crates/sha2/0.10.9) | 0.10.9 | MIT OR Apache-2.0 |
 | [sha2](https://crates.io/crates/sha2/0.11.0) | 0.11.0 | MIT OR Apache-2.0 |
@@ -1108,6 +1141,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [spki](https://crates.io/crates/spki/0.7.3) | 0.7.3 | Apache-2.0 OR MIT |
 | [sqlite-wasm-rs](https://crates.io/crates/sqlite-wasm-rs/0.5.5) | 0.5.5 | MIT |
 | [stable_deref_trait](https://crates.io/crates/stable_deref_trait/1.2.1) | 1.2.1 | MIT OR Apache-2.0 |
+| [static_assertions](https://crates.io/crates/static_assertions/1.1.0) | 1.1.0 | MIT OR Apache-2.0 |
 | [string_cache](https://crates.io/crates/string_cache/0.9.0) | 0.9.0 | MIT OR Apache-2.0 |
 | [string_cache_codegen](https://crates.io/crates/string_cache_codegen/0.6.1) | 0.6.1 | MIT OR Apache-2.0 |
 | [strsim](https://crates.io/crates/strsim/0.11.1) | 0.11.1 | MIT |
@@ -1173,6 +1207,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [typed-path](https://crates.io/crates/typed-path/0.12.3) | 0.12.3 | MIT OR Apache-2.0 |
 | [typeid](https://crates.io/crates/typeid/1.0.3) | 1.0.3 | MIT OR Apache-2.0 |
 | [typenum](https://crates.io/crates/typenum/1.20.1) | 1.20.1 | MIT OR Apache-2.0 |
+| [uds_windows](https://crates.io/crates/uds_windows/1.2.1) | 1.2.1 | MIT |
 | [unic-langid](https://crates.io/crates/unic-langid/0.9.6) | 0.9.6 | MIT OR Apache-2.0 |
 | [unic-langid-impl](https://crates.io/crates/unic-langid-impl/0.9.6) | 0.9.6 | MIT OR Apache-2.0 |
 | [unicase](https://crates.io/crates/unicase/2.9.0) | 2.9.0 | MIT OR Apache-2.0 |
@@ -1266,8 +1301,12 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [x11](https://crates.io/crates/x11/2.21.0) | 2.21.0 | MIT |
 | [x11-dl](https://crates.io/crates/x11-dl/2.21.0) | 2.21.0 | MIT |
 | [x25519-dalek](https://crates.io/crates/x25519-dalek/2.0.1) | 2.0.1 | BSD-3-Clause |
+| [xdg-home](https://crates.io/crates/xdg-home/1.3.0) | 1.3.0 | MIT |
 | [yoke](https://crates.io/crates/yoke/0.8.3) | 0.8.3 | Unicode-3.0 |
 | [yoke-derive](https://crates.io/crates/yoke-derive/0.8.4) | 0.8.4 | Unicode-3.0 |
+| [zbus](https://crates.io/crates/zbus/4.4.0) | 4.4.0 | MIT |
+| [zbus_macros](https://crates.io/crates/zbus_macros/4.4.0) | 4.4.0 | MIT |
+| [zbus_names](https://crates.io/crates/zbus_names/3.0.0) | 3.0.0 | MIT |
 | [zerocopy](https://crates.io/crates/zerocopy/0.8.59) | 0.8.59 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | [zerocopy-derive](https://crates.io/crates/zerocopy-derive/0.8.59) | 0.8.59 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | [zerofrom](https://crates.io/crates/zerofrom/0.1.8) | 0.1.8 | Unicode-3.0 |
@@ -1284,3 +1323,6 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [zstd](https://crates.io/crates/zstd/0.14.3) | 0.14.3 | BSD-3-Clause |
 | [zstd-safe](https://crates.io/crates/zstd-safe/8.2.0) | 8.2.0 | BSD-3-Clause |
 | [zstd-sys](https://crates.io/crates/zstd-sys/2.1.2+zstd.1.5.7) | 2.1.2+zstd.1.5.7 | BSD-3-Clause |
+| [zvariant](https://crates.io/crates/zvariant/4.2.0) | 4.2.0 | MIT |
+| [zvariant_derive](https://crates.io/crates/zvariant_derive/4.2.0) | 4.2.0 | MIT |
+| [zvariant_utils](https://crates.io/crates/zvariant_utils/2.1.0) | 2.1.0 | MIT |
