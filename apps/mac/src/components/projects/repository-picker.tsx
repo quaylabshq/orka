@@ -116,6 +116,7 @@ export function RepositoryPicker({
     existing.folderState !== "reconnect" &&
     existing.folderState !== "repository-conflict",
   );
+  const checkoutConflict = existing?.folderState === "repository-conflict";
   useEffect(() => {
     if (needsAuth) return;
     let canceled = false;
@@ -267,6 +268,10 @@ export function RepositoryPicker({
   const connect = () =>
     run(async () => {
       if (!selected) return;
+      if (checkoutConflict && existing && onUseExistingFolder) {
+        onUseExistingFolder(existing);
+        return;
+      }
       let sourceId = existing?.id;
       if (existing && !existing.repository) {
         await call("bind", {
@@ -286,7 +291,10 @@ export function RepositoryPicker({
       await controller.refresh();
       if (!sourceId)
         throw new Error("Could not connect this repository. Try again.");
-      if (existing?.path && existing.folderState === "reconnect") {
+      if (
+        existing?.path &&
+        (existing.folderState === "reconnect" || checkoutConflict)
+      ) {
         if (!(await connectProject(project.id, sourceId, existing.path)))
           return;
         await controller.refresh();
@@ -320,6 +328,7 @@ export function RepositoryPicker({
             {onUseExistingFolder &&
               existing &&
               !connected &&
+              !(checkoutConflict && status && !needsAuth && canConnectSource) &&
               !authorization && (
                 <Button
                   size="sm"
@@ -385,7 +394,9 @@ export function RepositoryPicker({
                     ? "Connecting…"
                     : !canConnectSource
                       ? "Checking access…"
-                      : "Connect repository"}
+                      : checkoutConflict
+                        ? "Repair connection"
+                        : "Connect repository"}
                 </Button>
               ))}
           </>
