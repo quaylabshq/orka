@@ -573,6 +573,13 @@ pub(crate) fn held_capture_key(id: &str) -> String {
     format!("{HELD_CAPTURE}{id}")
 }
 
+fn scanned_memory_time(resource: &Value, paths: &[PathBuf]) -> Option<i64> {
+    let [path] = paths else {
+        return None;
+    };
+    crate::memory_upload_review::verified_edit_time(resource, path)
+}
+
 fn queue_scanned(
     db: &rusqlite::Connection,
     project: &Value,
@@ -586,6 +593,13 @@ fn queue_scanned(
     if project["captureOnly"] != true {
         if resource["kind"] == "session" && resource["deleted"] != true {
             crate::sync::queue_automatic_session(db, project_id, value, replaces)?;
+        } else if let Some(edited_at) = scanned_memory_time(resource, paths) {
+            let tx = db
+                .unchecked_transaction()
+                .map_err(|error| error.to_string())?;
+            queue(&tx, project_id, path, value)?;
+            crate::memory_upload_review::freeze_edit_time(&tx, value, Some(edited_at))?;
+            tx.commit().map_err(|error| error.to_string())?;
         } else {
             queue(db, project_id, path, value)?;
         }
@@ -652,6 +666,11 @@ fn queue_scanned(
         )
         .map_err(|e| e.to_string())?;
     }
+    crate::memory_upload_review::freeze_edit_time(
+        &tx,
+        value,
+        scanned_memory_time(resource, paths),
+    )?;
     db::set(&tx, &held_capture_key(id), &marker)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(true)

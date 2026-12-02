@@ -1,9 +1,9 @@
 import { UploadIcon } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Button } from "../button.js";
-import { Textarea } from "../textarea.js";
+import { Button } from "../ui/button.js";
+import { Textarea } from "../ui/textarea.js";
 import type { EnvController } from "./use-environments.js";
-import { activeSources, repositoryLabel } from "../project-sources.js";
+import { activeSources, repositoryLabel } from "../projects/project-sources.js";
 export function ImportEnvDialog({ c }: { c: EnvController }) {
   const { text, setText, modal, busy, run, close, imported } = c;
   if (!(modal === "import")) return null;

@@ -12,7 +12,7 @@ for (const kind of ["memory", "plan"] as const)
       await page.setViewportSize(viewport);
       const rendererRequests: string[] = [];
       page.on("request", (request) => {
-        if (request.url().includes("/src/components/pierre-diff.tsx"))
+        if (request.url().includes("/src/components/reader/pierre-diff.tsx"))
           rendererRequests.push(request.url());
       });
       await page.addInitScript(() => {

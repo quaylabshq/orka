@@ -1,6 +1,6 @@
-import { Textarea } from "../textarea.js";
-import { CopyLinkButton } from "../copy-link-button.js";
-import { Button } from "../button.js";
+import { Textarea } from "../ui/textarea.js";
+import { CopyLinkButton } from "../ui/copy-link-button.js";
+import { Button } from "../ui/button.js";
 import type { EnvController } from "./use-environments.js";
 export function ApprovalCodeDialog({ c }: { c: EnvController }) {
   const { outputCode, modal, setError } = c;

@@ -5,7 +5,7 @@ import {
   type LibraryWindow,
 } from "./fixtures/resource-library.js";
 import { skillFixture } from "./fixtures/skill-detail.js";
-import type { SessionLaunchOption } from "../../apps/mac/src/components/use-resource-actions.js";
+import type { SessionLaunchOption } from "../../apps/mac/src/components/library/use-resource-actions.js";
 import type { AccessMode } from "@portable/protocol";
 import type { Snapshot, SyncProgress } from "../../apps/mac/src/types.js";
 

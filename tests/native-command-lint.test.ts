@@ -4,7 +4,7 @@ import { ESLint } from "eslint";
 
 await test("renderer lint keeps Tauri invoke on the typed bridge", async () => {
   const eslint = new ESLint();
-  const filePath = "apps/mac/src/components/use-workspace.ts";
+  const filePath = "apps/mac/src/components/workspace/use-workspace.ts";
   const cases = [
     [
       'import { invoke as raw } from "@tauri-apps/api/core"; void raw("snapshott");',

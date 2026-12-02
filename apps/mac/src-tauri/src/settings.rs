@@ -3,7 +3,13 @@ use crate::{
     db::{self, Result},
     sync,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
+
+pub(crate) fn memory_newest_edit_wins(db: &rusqlite::Connection) -> Result<bool> {
+    Ok(db::get(db, "memoryNewestEditWins")?
+        .as_bool()
+        .unwrap_or(true))
+}
 
 #[tauri::command]
 pub async fn settings_command(
@@ -16,6 +22,14 @@ pub async fn settings_command(
     let service = db::get(&db, "config")?["apiUrl"].clone();
     if context["user"] != owner || context["service"] != service {
         return Err("Account or service changed. Reopen Settings.".into());
+    }
+    if action == "memory-newest-edit-wins" {
+        let enabled = input
+            .as_ref()
+            .and_then(|value| value["enabled"].as_bool())
+            .ok_or("Choose whether to prefer newer memory edits.")?;
+        db::set(&db, "memoryNewestEditWins", &json!(enabled))?;
+        return Ok(Value::Null);
     }
     if matches!(
         action.as_str(),

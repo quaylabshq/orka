@@ -8,6 +8,8 @@ A curated memory can bind to another readable memory in its repository and scope
 
 The server uses JEV 1.13.0 for eligible disputed passages. It can keep the accepted text, use the incoming text, retain both compatible values, or abstain. An abstention creates a quiet hold. Intermediate decisions require agreement with a second presentation in which the versions trade places, under the same five-second deadline. A provider failure leaves the original upload queued for retry.
 
+Orka records when a publication depends on a timestamp. Those bytes cannot settle an existing hold as independent proof on the target or on a designated source. Metadata edits and exact mirror copies preserve that provenance. A publisher can establish new evidence by independently publishing changed bytes or explicitly reaffirming the exact current version.
+
 ### Quiet holds
 
 An ambiguous learned-memory upload saves the original submission and both complete alternatives in the existing governance store. Uncontested edits are retained in both variants. The active resource stays at its previously accepted revision. There is no owner task or decision notification. The author and authorized project owner can inspect the retained versions by the original request ID. Ordinary suggestions for publication and governed instruction files keep their existing permission checks.
@@ -29,3 +31,7 @@ The shared server settings are `MEMORY_JEV_ENABLED` (default `true`) and `JEV_AP
 ## Verification
 
 The PostgreSQL memory integration suite exercises quiet holds, older-client receipts, reviewed suggestions, filtering, source revisions and retries. Resolver unit tests cover input limits, provider failures and structurally verified scope.
+
+Desktop enables **Prefer newer memory edits** by default. For a learned-memory conflict that would otherwise be held, this setting lets the later edit supply the disputed text. Orka preserves independent edits from both versions and any decisions the planner already made. This applies to new authorized publications with a shared base and matching repository and scope. Suggestions, instruction files, deletions, and mirrors keep their existing handling. A timestamp decides order and carries no evidence score.
+
+Clients using `memoryDecision=2` on `POST /v2/sync/push` or `POST /v2/sharing/selected` can supply `memoryEditedAtMs` as a positive Unix timestamp in milliseconds captured from the local file with the upload. They add `memoryConflict=newest` to enable the tie-break. Both valid timestamps must be present and unequal. Unknown or future timestamps leave the hold in place. The server records a valid edit time with accepted content even when the tie-break is disabled. Re-uploading the same text retains its previous edit time. An ordinary successful publication acknowledges a time-based decision using the standard receipt.

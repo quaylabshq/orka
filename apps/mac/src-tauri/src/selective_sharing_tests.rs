@@ -989,6 +989,66 @@ fn enqueue_reviewed(f: &Fixture, request: &Value) -> Value {
 }
 
 #[test]
+fn selected_memory_retries_with_the_timestamp_captured_in_its_preview() {
+    use crate::memory_upload_review::MemoryPush;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let directory = indexer::claude_memory(&f.root).unwrap();
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("MEMORY.md");
+    fs::write(&path, "Share this exact memory.\n").unwrap();
+    fs::File::open(&path)
+        .unwrap()
+        .set_times(
+            fs::FileTimes::new()
+                .set_modified(UNIX_EPOCH + Duration::from_millis(1_790_000_003_456)),
+        )
+        .unwrap();
+    let local = indexer::discover(&f.db, &f.project, "memory")
+        .unwrap()
+        .into_iter()
+        .find(|item| item["resource"]["source"] == "claude")
+        .unwrap();
+    let mut request = input(&f);
+    request["kind"] = json!("memory");
+    request["resourceId"] = local["resource"]["resourceId"].clone();
+    request["previewToken"] =
+        selective_sharing::preview_from_local(&f.db, &f.project, &request, &local).unwrap()
+            ["previewToken"]
+            .clone();
+
+    fs::write(&path, "This edit is newer than the selected snapshot.\n").unwrap();
+    let queued = enqueue_reviewed(&f, &request);
+    let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+    assert_eq!(receipt["memoryEditedAtMs"], 1_790_000_003_456_u64);
+    assert_eq!(queued["value"]["memoryEditedAtMs"], Value::Null);
+    assert_eq!(queued["value"]["resource"]["memoryEditedAtMs"], Value::Null);
+    assert!(selective_sharing::authorized_origin(&f.db, &queued)
+        .unwrap()
+        .is_some());
+    let selected_path = || {
+        MemoryPush::QuietHold
+            .selected_path(
+                &f.db,
+                &queued["value"],
+                receipt["memoryEditedAtMs"].as_i64(),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        selected_path(),
+        "/v2/sharing/selected?memoryDecision=2&memoryConflict=newest&memoryEditedAtMs=1790000003456"
+    );
+    db::set(&f.db, "memoryNewestEditWins", &json!(false)).unwrap();
+    assert_eq!(
+        selected_path(),
+        "/v2/sharing/selected?memoryDecision=2&memoryEditedAtMs=1790000003456"
+    );
+}
+
+#[test]
 fn snapshot_identifies_a_backed_off_one_off_share_only_with_its_original_consent() {
     let mut f = Fixture::new();
     prepare(&mut f);

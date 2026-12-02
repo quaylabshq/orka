@@ -6,7 +6,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -430,11 +429,14 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		receipt, err := s.transaction(r.Context(), func(q *Queries) any { return s.change(q, user, input, ChangeOptions{}) })
+		query := r.URL.Query()
+		receipt, err := s.transaction(r.Context(), func(q *Queries) any {
+			return s.change(q, user, input, ChangeOptions{memoryEdit: memoryEditFromQuery(query)})
+		})
 		if err != nil {
 			return nil, false, err
 		}
-		return compatibleMemoryReceipt(object(receipt), r.URL.Query().Get("memoryDecision")), false, nil
+		return compatibleMemoryReceipt(object(receipt), query.Get("memoryDecision")), false, nil
 	case path == "/v2/sessions/resolve" && method == http.MethodPost:
 		input, err := contract("resolution")
 		if err != nil {
@@ -458,7 +460,8 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		result, err := s.shareSelected(r.Context(), user, input, r.URL.Query().Get("memoryDecision"))
+		query := r.URL.Query()
+		result, err := s.shareSelected(r.Context(), user, input, query.Get("memoryDecision"), memoryEditFromQuery(query))
 		return result, false, err
 	case path == "/v2/sync/pull" && method == http.MethodGet:
 		project := r.URL.Query().Get("projectId")
@@ -481,15 +484,10 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			return s.pull(q, user, project, cursor, policy, r.URL.Query().Get("governance") == "1")
 		})
 		if err == nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			_, updateErr := s.transaction(ctx, func(q *Queries) any {
-				q.Exec("update orka.projects set last_sync_at=greatest(last_sync_at, now()) where id=$1", project)
+			_, err = s.read(r.Context(), func(q *Queries) any {
+				q.Exec("update orka.projects set last_sync_at=now() where id=$1", project)
 				return nil
 			})
-			cancel()
-			if updateErr != nil {
-				log.Print("project_last_sync_update_failed")
-			}
 		}
 		return result, false, err
 	case path == "/v2/presence" && method == http.MethodPost:
@@ -537,33 +535,16 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			})
 		}
 		if method == http.MethodGet {
-			const blobNotFound = "Blob not found"
-			checkAccess := func() error {
-				_, err := s.transaction(r.Context(), func(q *Queries) any {
-					q.Exec("select id from orka.projects where id=$1 for share", project)
-					s.member(q, user, project)
-					if q.Require(q.One("select 1 from orka.blobs where project_id=$1 and hash=$2", project, hash) != nil, http.StatusNotFound, blobNotFound) {
-						q.Require(s.blobReadable(q, user, project, hash), http.StatusNotFound, blobNotFound)
-					}
+			var content []byte
+			_, err := s.transaction(r.Context(), func(q *Queries) any {
+				q.Exec("select id from orka.projects where id=$1 for share", project)
+				s.member(q, user, project)
+				if !q.Require(q.One("select 1 from orka.blobs where project_id=$1 and hash=$2", project, hash) != nil, 404, "Blob not found") || !q.Require(s.blobReadable(q, user, project, hash), 404, "Blob not found") {
 					return nil
-				})
-				return err
-			}
-			if err := checkAccess(); err != nil {
-				return nil, false, err
-			}
-			content, err := s.Blobs.Read(project, hash)
-			if errors.Is(err, os.ErrNotExist) {
-				// Cleanup or an access change may have raced the disk read.
-				checkErr := checkAccess()
-				var failure *HTTPError
-				if errors.As(checkErr, &failure) && failure.Status == http.StatusForbidden {
-					return nil, false, &HTTPError{Status: http.StatusNotFound, Message: blobNotFound}
 				}
-				if checkErr != nil {
-					return nil, false, checkErr
-				}
-			}
+				content = s.readBlob(q, project, hash)
+				return nil
+			})
 			if err != nil {
 				return nil, false, err
 			}
@@ -740,7 +721,7 @@ func (s *Store) joinProject(q *Queries, user, token string, supported bool, veri
 	q.Exec("update orka.projects set policy_revision=policy_revision+1 where id=$1 and governed", project)
 	return Object{"id": project}
 }
-func (s *Store) shareSelected(ctx context.Context, user string, input Object, version string) (any, error) {
+func (s *Store) shareSelected(ctx context.Context, user string, input Object, version string, edit memoryEditTime) (any, error) {
 	if flag(field(input["resource"], "deleted")) {
 		return nil, bad("Select a snapshot to share, not a deletion")
 	}
@@ -753,7 +734,9 @@ func (s *Store) shareSelected(ctx context.Context, user string, input Object, ve
 		return nil, err
 	}
 	if !pending {
-		receipt, err := s.transaction(ctx, func(q *Queries) any { return s.change(q, user, input, ChangeOptions{}) })
+		receipt, err := s.transaction(ctx, func(q *Queries) any {
+			return s.change(q, user, input, ChangeOptions{memoryEdit: edit})
+		})
 		if err == nil {
 			if heldMemoryReceipt(receipt) && version == "2" {
 				return Object{"status": "held", "receipt": receipt}, nil
