@@ -789,21 +789,37 @@ fn pin_receipt(receipt: Result<Value>, source_id: &str) -> Result<String> {
     Err("Invalid source repository pin response".into())
 }
 
-async fn refresh_pin_catalog(
-    db: &mut rusqlite::Connection,
-) -> Result<(Option<(String, String)>, bool)> {
+#[derive(Default)]
+struct SourceCatalog {
+    scope: Option<(String, String)>,
+    recovery: bool,
+    pinning: bool,
+}
+
+async fn refresh_pin_catalog(db: &mut rusqlite::Connection) -> Result<SourceCatalog> {
     let owner = db::get(db, "user")?;
     let config = db::get(db, "config")?;
     let (Some(owner), Some(origin)) = (owner.as_str(), config["apiUrl"].as_str()) else {
-        return Ok((None, false));
+        return Ok(SourceCatalog::default());
     };
     let capabilities = sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await;
+    let scope = Some((owner.to_owned(), origin.to_owned()));
     let Ok(capabilities) = capabilities else {
-        return Ok((None, true));
+        // The capability request can fail even when repository verification
+        // and registration are both reachable.
+        return Ok(SourceCatalog {
+            scope,
+            recovery: true,
+            pinning: false,
+        });
     };
-    let recovery = capabilities["sourceRepositoryRecovery"] == 1;
-    if capabilities["sourceRemoteKey"] != 1 {
-        return Ok((None, recovery));
+    let catalog = SourceCatalog {
+        scope,
+        recovery: capabilities["sourceRepositoryRecovery"] == 1,
+        pinning: capabilities["sourceRemoteKey"] == 1,
+    };
+    if !catalog.pinning {
+        return Ok(catalog);
     }
     match sync::api_at(owner, origin, "GET", projects::CATALOG_PATH, None).await {
         Ok(catalog) => projects::merge_catalog(db, &catalog)?,
@@ -812,7 +828,7 @@ async fn refresh_pin_catalog(
         }
         Err(error) => return Err(error),
     }
-    Ok((Some((owner.to_owned(), origin.to_owned())), recovery))
+    Ok(catalog)
 }
 
 #[tauri::command]
@@ -906,7 +922,10 @@ pub(crate) async fn connect_sources_locked(
         .iter()
         .map(|path| selectable_root(path))
         .collect::<Result<Vec<_>>>()?;
-    let (pin_scope, recovery) = refresh_pin_catalog(&mut db).await?;
+    let catalog = refresh_pin_catalog(&mut db).await?;
+    let recovery = catalog.recovery;
+    let identity_scope = catalog.scope.as_ref();
+    let pin_scope = identity_scope.filter(|_| catalog.pinning);
     check_connection_scope(context)?;
     let mut project = crate::governance::project(&db, &id)?;
     let pending_key = format!("source-registration:{id}");
@@ -973,7 +992,7 @@ pub(crate) async fn connect_sources_locked(
                 && sources.iter().any(|source| {
                     source["removedAt"].is_null() && source["repository"]["id"].is_string()
                 }) {
-                if let Some((owner, origin)) = pin_scope.as_ref() {
+                if let Some((owner, origin)) = identity_scope {
                     match recovery::matching_source((owner, origin), &id, &root).await {
                         Ok(Some(matched)) => Some(sources.iter().position(|source| {
                             source["removedAt"].is_null()
@@ -1044,7 +1063,7 @@ pub(crate) async fn connect_sources_locked(
             } else {
                 let unavailable =
                     "Couldn’t verify this checkout yet. Retry, or choose another folder.";
-                let (owner, origin) = pin_scope.as_ref().ok_or(unavailable)?;
+                let (owner, origin) = identity_scope.ok_or(unavailable)?;
                 let git_identity = github_checkout_identity(&root)?;
                 let verified = recovery::verify((owner, origin), &id, source, &root, None).await?;
                 match verified["state"].as_str() {
@@ -1141,7 +1160,7 @@ pub(crate) async fn connect_sources_locked(
         .as_object_mut()
         .ok_or("Invalid project")?
         .remove("folderIdentity");
-    let pin = match (&pin_scope, newly_connected.as_slice()) {
+    let pin = match (pin_scope, newly_connected.as_slice()) {
         (Some((owner, origin)), [source_id]) if used.len() == 1 => project["sources"]
             .as_array()
             .and_then(|sources| sources.iter().position(|source| source["id"] == *source_id))

@@ -61,7 +61,9 @@ const movedAgain = {
   cloneUrl: "https://github.com/fixtures/moved-again.git",
   previousCloneUrls: [formerUrl, repository.cloneUrl],
 };
-let recovery: { linked: boolean; unavailable: boolean } | undefined;
+let recovery:
+  | { linked: boolean; unavailable: boolean; capabilitiesUnavailable?: boolean }
+  | undefined;
 const server = createServer((req, res) => {
   void (async () => {
     const chunks: Buffer[] = [];
@@ -80,6 +82,13 @@ const server = createServer((req, res) => {
     res.setHeader("Content-Type", "application/json");
     if (recovery) {
       if (req.url === "/v2/projects/capabilities") {
+        if (recovery.capabilitiesUnavailable) {
+          res.statusCode = 503;
+          res.end(
+            JSON.stringify({ error: "Capabilities temporarily unavailable" }),
+          );
+          return;
+        }
         res.end(
           JSON.stringify({ sourceRemoteKey: 1, sourceRepositoryRecovery: 1 }),
         );
@@ -621,6 +630,7 @@ try {
     "GitHub access failure must not detach an unchanged verified checkout",
   );
   const discovered = createCheckout("renamed-again", movedAgain.cloneUrl);
+  recovery.capabilitiesUnavailable = true;
   await assert.rejects(
     command("connect-source-folder", { projectId, path: discovered }),
     /already in this project/,
@@ -647,6 +657,14 @@ try {
     matchedDb.close();
   }
   recovery.unavailable = true;
+  const plain = join(home, "checkouts", "offline-plain-folder");
+  await mkdir(plain);
+  assert.equal(
+    await command("connect-source-folder", { projectId, path: plain }),
+    true,
+    "A plain folder can still connect during an identity and capability outage",
+  );
+  recovery.capabilitiesUnavailable = false;
   const separate = createCheckout("another", addedRepository.cloneUrl);
   assert.equal(
     await command("connect-source-folder", {
