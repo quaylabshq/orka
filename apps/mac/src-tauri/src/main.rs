@@ -36,6 +36,7 @@ mod plugin_mcp;
 mod plugin_operations;
 mod plugin_process;
 mod plugin_update;
+mod private_cloud;
 mod profiles;
 mod projects;
 mod repair;
@@ -58,6 +59,7 @@ mod sources;
 mod sync;
 mod sync_queue;
 mod sync_schedule;
+mod team_compact_session;
 #[cfg(test)]
 mod tests;
 mod transcript;
