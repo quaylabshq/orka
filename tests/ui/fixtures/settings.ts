@@ -94,6 +94,8 @@ export async function settingsFixture(
     failSnapshotAfterSharing?: boolean;
     failRename?: boolean;
     failSourceRemoval?: boolean;
+    repositoryRecovery?:
+      "repair" | "retry" | "matching-source" | "folder-selection";
     cancelPicker?: boolean;
     folderState?: "connected" | "reconnect" | "locate";
     sourceRows?: {
@@ -140,6 +142,7 @@ export async function settingsFixture(
   await page.addInitScript((options) => {
     // Keep the simulated bridge's copy operation available on older renderers.
     const clone = globalThis.structuredClone;
+    let recoveryChecks = 0;
     if (options.withoutStructuredClone) {
       Reflect.deleteProperty(globalThis, "structuredClone");
     }
@@ -666,6 +669,76 @@ export async function settingsFixture(
           if (command === "plugin:dialog|open")
             return options.cancelPicker ? null : "/Projects/website";
           if (command.startsWith("plugin:")) return null;
+          if (
+            command === "scan_project_folders" &&
+            options.repositoryRecovery === "folder-selection"
+          )
+            return [
+              { name: "desktop", path: "/Projects/desktop" },
+              { name: "docs", path: "/Projects/docs" },
+            ];
+          if (command === "repository_command" && options.repositoryRecovery) {
+            const { action, input } = args;
+            if (action === "capabilities")
+              return { enabled: true, recovery: true };
+            if (action === "jobs") return [];
+            if (action === "status") return { connected: true };
+            if (action === "review-source-folders")
+              return input.paths.map((path: string) => ({
+                path,
+                state: path === "/Projects/desktop" ? "verify" : "new",
+              }));
+            if (action === "connect-source-folder") {
+              if (
+                options.repositoryRecovery === "folder-selection" &&
+                input.path === "/Projects/desktop" &&
+                !input.separateOnUnavailable
+              )
+                throw new Error(
+                  "Choose the checkout that matches the saved repository.",
+                );
+              const project = projects.find((p) => p.id === input.projectId)!;
+              const source = project.sources.find(
+                (s) => s.id === input.sourceId,
+              );
+              if (source)
+                Object.assign(source, {
+                  path: input.path,
+                  folderState: "connected",
+                });
+              return true;
+            }
+            if (action === "verify-source-folder") {
+              if (
+                options.repositoryRecovery === "retry" &&
+                recoveryChecks++ === 0
+              )
+                return { state: "unavailable", reason: "retry" };
+              if (options.repositoryRecovery === "matching-source")
+                return {
+                  state: "different",
+                  matchingSource: { id: "public", name: "public desktop" },
+                };
+              if (!input.previousRemote) return { state: "needs-owner" };
+              return {
+                state: "repairable",
+                repository: { id: "1234", fullName: "example/desktop" },
+                expectedRemoteKey: "a".repeat(64),
+                expectedRevision: 0,
+              };
+            }
+            if (action === "repair-source-folder") {
+              const source = projects
+                .find((p) => p.id === input.projectId)
+                ?.sources.find((s) => s.id === input.sourceId);
+              if (!source) throw new Error("Source not found");
+              Object.assign(source, {
+                path: input.path,
+                folderState: "connected",
+              });
+              return { state: "connected" };
+            }
+          }
           if (command === "list_handoffs") {
             await wait(controls.handoffsDelay);
             if (controls.handoffsError) {

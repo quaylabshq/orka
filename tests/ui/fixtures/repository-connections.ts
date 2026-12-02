@@ -41,6 +41,7 @@ export async function repositoryConnectionsFixture(
     multiple?: boolean;
     queued?: boolean;
     reconnect?: boolean;
+    repositoryConflict?: boolean;
     delayedAuthStatus?: boolean;
     pollFailsOnce?: boolean;
     pollDeclined?: boolean;
@@ -77,7 +78,7 @@ export async function repositoryConnectionsFixture(
       repositoryRevision?: number;
       queuedChanges?: number;
       path: string | null;
-      folderState: "connected" | "reconnect" | "locate";
+      folderState: "connected" | "reconnect" | "locate" | "repository-conflict";
       syncStartsAt?: string;
     };
     const source: Source = {
@@ -90,14 +91,16 @@ export async function repositoryConnectionsFixture(
         : undefined,
       queuedChanges: options.queued ? 1 : undefined,
       path:
-        options.connected || options.reconnect
+        options.connected || options.reconnect || options.repositoryConflict
           ? "/Projects/private-repo"
           : null,
-      folderState: options.reconnect
-        ? "reconnect"
-        : options.connected
-          ? "connected"
-          : "locate",
+      folderState: options.repositoryConflict
+        ? "repository-conflict"
+        : options.reconnect
+          ? "reconnect"
+          : options.connected
+            ? "connected"
+            : "locate",
     };
     const off = {
       memory: false,
@@ -301,7 +304,10 @@ export async function repositoryConnectionsFixture(
             const pendingCheck = pendingChecks.get(action);
             if (pendingCheck) await pendingCheck;
             if (action === "capabilities")
-              return { enabled: options.enabled ?? true };
+              return {
+                enabled: options.enabled ?? true,
+                recovery: options.repositoryConflict === true,
+              };
             if (action === "status") {
               if (options.statusFailsOnce && statusAttempts++ === 0)
                 throw new Error("GitHub status unavailable");
@@ -374,6 +380,7 @@ export async function repositoryConnectionsFixture(
             if (action === "repositories")
               return {
                 items: [
+                  ...(options.repositoryConflict ? [repository] : []),
                   input.installationId === "18"
                     ? { ...available, fullName: "team/web-app" }
                     : available,
