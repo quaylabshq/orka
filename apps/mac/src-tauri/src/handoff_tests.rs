@@ -916,6 +916,27 @@ fn handoff_skill_selection_exports_redacted_project_text_and_rechecks_local_vers
     let refreshed = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
     assert_eq!(refreshed["skills"].as_array().unwrap().len(), 1);
     assert_eq!(refreshed["skills"][0]["title"], "unselected");
+    let shared_content = b"# Shared release guide";
+    let project_id = f.project["id"].as_str().unwrap();
+    let skill_id = selected["id"].as_str().unwrap();
+    db::upsert(
+        &f.db, "resources", skill_id, project_id,
+        &json!({
+            "resourceId": skill_id, "projectId": project_id, "kind": "skill",
+            "source": "shared", "title": "Shared release guide", "logicalPath": "release-guide",
+            "files": [{"path": "SKILL.md", "hash": db::blob(shared_content).unwrap(), "size": shared_content.len()}],
+        }),
+    ).unwrap();
+    let refreshed = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let shared = &refreshed["skills"][0];
+    assert_eq!(shared["title"], "Shared release guide");
+    assert_eq!(shared["scope"], "shared");
+    input["skillVersions"][skill_id] = shared["version"].clone();
+    let prepared = handoffs::prepare_with(&f.db, &input).unwrap();
+    assert_eq!(
+        prepared.body["skills"][0]["files"][0]["content"],
+        "# Shared release guide"
+    );
     let outbox: u32 =
         f.db.query_row("SELECT count(*) FROM outbox", [], |row| row.get(0))
             .unwrap();

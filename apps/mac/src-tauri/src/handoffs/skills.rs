@@ -177,7 +177,12 @@ fn cached_local_skills(db: &Connection, project: &str) -> Result<Vec<Value>> {
     )
 }
 
-fn project_skills(db: &Connection, project: &Value, local: Vec<Value>) -> Result<Vec<Skill>> {
+fn project_skills(
+    db: &Connection,
+    project: &Value,
+    local: Vec<Value>,
+    selected: Option<&Selection>,
+) -> Result<Vec<Skill>> {
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let views = sources::views(project);
     let shared = db::rows(
@@ -189,6 +194,13 @@ fn project_skills(db: &Connection, project: &Value, local: Vec<Value>) -> Result
         .iter()
         .filter_map(|resource| Some((resource["resourceId"].as_str()?, resource)))
         .collect();
+    let reviewed = |skill: &Skill| {
+        selected.is_none_or(|selected| {
+            selected
+                .get(&skill.id)
+                .is_some_and(|version| *version == skill.version())
+        })
+    };
     let mut seen = HashSet::new();
     let mut skills = Vec::new();
     for entry in local {
@@ -207,7 +219,7 @@ fn project_skills(db: &Connection, project: &Value, local: Vec<Value>) -> Result
         let Some(copies) = local_copies(&views, &entry) else {
             continue;
         };
-        if let Some(skill) = Skill::from_resource(resource, copies) {
+        if let Some(skill) = Skill::from_resource(resource, copies).filter(reviewed) {
             seen.insert(skill.id.clone());
             skills.push(skill);
         }
@@ -219,7 +231,7 @@ fn project_skills(db: &Connection, project: &Value, local: Vec<Value>) -> Result
         {
             continue;
         }
-        if let Some(skill) = Skill::from_resource(&resource, Vec::new()) {
+        if let Some(skill) = Skill::from_resource(&resource, Vec::new()).filter(reviewed) {
             skills.push(skill);
         }
     }
@@ -233,7 +245,7 @@ pub(super) fn candidates(db: &Connection, project: &Value) -> Result<Vec<Value>>
         Some(_lock) => indexer::discover_handoff_skills(db, project)?,
         None => cached_local_skills(db, project_id)?,
     };
-    Ok(project_skills(db, project, local)?
+    Ok(project_skills(db, project, local, None)?
         .into_iter()
         .map(|skill| {
             json!({
@@ -259,15 +271,17 @@ pub(super) fn prepare(
     let mut bytes = 0;
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let local = cached_local_skills(db, project_id)?;
-    for skill in project_skills(db, project, local)? {
-        let Some(version) = selected.get(&skill.id) else {
-            continue;
-        };
-        if skill.version() != *version
-            || skill
-                .local_copies
-                .iter()
-                .any(|copy| !packages::directory(copy).is_ok_and(|files| files == skill.files))
+    // A stale local edit can share an ID with the reviewed shared version.
+    // Resolve the review by version before a local candidate can shadow it.
+    let reviewed = project_skills(db, project, local, Some(selected))?;
+    if reviewed.len() != selected.len() {
+        return Err(REVIEW_CHANGED.into());
+    }
+    for skill in reviewed {
+        if skill
+            .local_copies
+            .iter()
+            .any(|copy| !packages::directory(copy).is_ok_and(|files| files == skill.files))
         {
             return Err(REVIEW_CHANGED.into());
         }
@@ -289,9 +303,6 @@ pub(super) fn prepare(
             "title": clamp_title(&redactor.text(&skill.title)),
             "files": files,
         }));
-    }
-    if skills.len() != selected.len() {
-        return Err(REVIEW_CHANGED.into());
     }
     Ok(skills)
 }
