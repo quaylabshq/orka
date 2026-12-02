@@ -1011,12 +1011,46 @@ fn handoff_skill_review_identifies_sources_and_omits_ineligible_packages() {
     assert_eq!(downloaded["title"], "Downloading guide");
     assert!(downloaded.get("sourceLabel").is_none());
     input["skillVersions"][downloaded["id"].as_str().unwrap()] = downloaded["version"].clone();
+    let labeled = updated["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["sourceLabel"] == "Desktop")
+        .unwrap();
+    input["skillVersions"][labeled["id"].as_str().unwrap()] = labeled["version"].clone();
     let handoff = handoffs::prepare_with(&f.db, &input).unwrap();
+    assert_eq!(handoff.skills, 2);
     assert_eq!(
         handoff.body["skills"][0]["files"][1]["content"],
         "Review these checks."
     );
-    assert!(handoff.body["skills"][0].get("sourceLabel").is_none());
+    assert_eq!(handoff.body["skills"][1]["title"], "Release guide");
+    assert!(handoff.body["skills"][1].get("sourceLabel").is_none());
+
+    let checkouts = [f.root.join("acme/web"), f.root.join("beta/web")];
+    for checkout in &checkouts {
+        fs::create_dir_all(checkout).unwrap();
+    }
+    let mut renamed_project = f.project.clone();
+    renamed_project["sources"] = json!([
+        {"id": first_source, "name": "web", "path": checkouts[0]},
+        {"id": second_source, "name": "web", "path": checkouts[1]},
+    ]);
+    db::upsert(&f.db, "projects", project, "", &renamed_project).unwrap();
+    let updated = handoffs::candidates_with(&f.db, &session, None, true).unwrap();
+    let labels: HashSet<_> = updated["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|skill| skill["sourceLabel"].as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        checkouts
+            .iter()
+            .map(|checkout| checkout.to_str().unwrap())
+            .collect()
+    );
 }
 
 #[tokio::test]

@@ -271,16 +271,26 @@ fn project_skills(
     Ok(skills)
 }
 
-fn source_label<'a>(project: &'a Value, source_id: Option<&str>) -> Option<&'a str> {
-    let source_id = source_id?;
-    let source = project["sources"]
-        .as_array()?
-        .iter()
-        .find(|source| source["removedAt"].is_null() && source["id"].as_str() == Some(source_id))?;
+fn source_display_name(source: &Value) -> Option<&str> {
     source["repository"]["fullName"]
         .as_str()
         .or_else(|| source["name"].as_str())
         .or_else(|| source["path"].as_str())
+}
+
+fn source_label<'a>(project: &'a Value, source_id: Option<&str>) -> Option<&'a str> {
+    let source_id = source_id?;
+    let sources = project["sources"].as_array()?;
+    let source = sources
+        .iter()
+        .find(|source| source["id"].as_str() == Some(source_id))?;
+    let label = source_display_name(source)?;
+    if sources.iter().any(|other| {
+        other["id"].as_str() != Some(source_id) && source_display_name(other) == Some(label)
+    }) {
+        return source["path"].as_str().or(Some(label));
+    }
+    Some(label)
 }
 
 pub(super) fn candidates(db: &Connection, project: &Value) -> Result<Vec<Value>> {
