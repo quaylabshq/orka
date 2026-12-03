@@ -1561,3 +1561,7 @@ mod folder_state_tests {
         assert_eq!(folder_state(&source), "reconnect");
     }
 }
+
+#[cfg(test)]
+#[path = "sources_properties.rs"]
+mod properties;

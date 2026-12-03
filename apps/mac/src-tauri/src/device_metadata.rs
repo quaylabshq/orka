@@ -556,3 +556,7 @@ mod tests {
         .is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "device_metadata_properties.rs"]
+mod properties;

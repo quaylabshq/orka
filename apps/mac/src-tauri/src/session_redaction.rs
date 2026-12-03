@@ -25,8 +25,14 @@ static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?s)-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----.*?-----END (?:[A-Z0-9]+ )?PRIVATE KEY-----").unwrap()
 });
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^([ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*[=:][ \t]*)[^\r\n]+")
+    Regex::new(r"(?m)^([ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_-]*)[ \t]*[=:][ \t]*)[^\r\n]+")
         .unwrap()
+});
+// Text that is not JSON, such as a pasted error message, can leave an
+// unmatched quote that shifts JSON_STRING's pairing for the rest of the line.
+// A quoted key and value joined by a colon is found wherever it starts.
+static JSON_PAIR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"("(?:\\[^\r\n]|[^"\\\r\n])*"\s*:\s*)"(?:\\[^\r\n]|[^"\\\r\n])*""#).unwrap()
 });
 static JSON_STRING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?:(("(?:\\[^\r\n]|[^"\\\r\n])*")\s*:\s*))?("(?:\\[^\r\n]|[^"\\\r\n])*")"#)
@@ -84,6 +90,14 @@ impl SessionRedactor {
                 )
             }
         });
+        let text = JSON_PAIR.replace_all(&text, |c: &Captures<'_>| {
+            let key = c[1].trim_end_matches(|ch: char| ch == ':' || ch.is_whitespace());
+            if serde_json::from_str::<String>(key).is_ok_and(|key| SECRET_NAME.is_match(&key)) {
+                format!("{}\"[REDACTED]\"", &c[1])
+            } else {
+                c[0].to_owned()
+            }
+        });
         let text = PRIVATE_KEY.replace_all(&text, "[REDACTED]");
         let text = ASSIGNMENT.replace_all(&text, |c: &Captures<'_>| {
             if SECRET_NAME.is_match(&c[2]) {
@@ -103,3 +117,7 @@ impl SessionRedactor {
         BEARER.replace_all(&text, "${1}[REDACTED]").into_owned()
     }
 }
+
+#[cfg(test)]
+#[path = "session_redaction_properties.rs"]
+mod properties;

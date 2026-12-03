@@ -10,6 +10,10 @@ project. Plans and Sessions default to **Only when asked**. Changes in
 authorized incoming sync, including skill installation, continue with
 **Only when asked**.
 
+### Session redaction
+
+Session redaction now also covers credential names with hyphens, such as `client-secret` or `X-Api-Key`, and quoted fields such as `"password"` that follow an unmatched quote on the same line, as in a pasted error message. A session with such a value gets a new hash on its next scan and uploads once more as a redacted revision. Earlier revisions on the server are unchanged, so rotate any credential that was shared.
+
 ### Local session storage
 
 Browsing native sessions keeps a local index and reads the original transcript on demand. Orka saves a transcript snapshot when it needs exact bytes for sharing, an upload, or offline work. The desktop includes an [offline cleanup command](desktop-updates.md#reclaiming-old-session-snapshots) that reports reclaimable disk space before applying any changes.
