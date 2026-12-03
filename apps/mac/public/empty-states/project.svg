@@ -47,6 +47,6 @@
   </g>
   <path d="M38 61a6 6 0 0 1 6-6h31a6 6 0 0 1 4 2l7 7h57a6 6 0 0 1 6 7l-5 29a8 8 0 0 1-8 7H52a8 8 0 0 1-8-7Z" fill="url(#metal)" stroke="url(#edge)"/>
     <path d="M38 61a6 6 0 0 1 6-6h31a6 6 0 0 1 4 2l7 7h57a6 6 0 0 1 6 7l-5 29a8 8 0 0 1-8 7H52a8 8 0 0 1-8-7Z" fill="url(#ridges)"/>
-  <path d="M49 100a4 4 0 0 0 4 4h81" fill="none" stroke="#c4865a" stroke-width="1" stroke-opacity=".54" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M49 100a4 4 0 0 0 4 4h81" fill="none" stroke="#5dafa4" stroke-width="1" stroke-opacity=".54" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M114 87h14m-7-7v14" fill="none" stroke="#d0a17e" stroke-width="2" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

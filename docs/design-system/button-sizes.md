@@ -32,4 +32,4 @@ Use `.action` for the default md size, `.action.size-lg` for lg, and `.action.si
 
 Historical standalone measurements covered 1160, 900, 390, and 320px. Those specimens predate the November 7 sizes. Current React rendering was checked at 1440, 1160, and 900px, with shared controls also inspected in the development gallery.
 
-Buttons use existing neutral100 for Primary and copper500 for Primary Brand. Their foreground remains stable on hover. LG/MD/SM radii are 10/9/8px. Keyboard focus remains visible.
+Buttons use existing neutral100 for Primary and the brand accent for Primary Brand. Their foreground remains stable on hover. LG/MD/SM radii are 10/9/8px. Keyboard focus remains visible.

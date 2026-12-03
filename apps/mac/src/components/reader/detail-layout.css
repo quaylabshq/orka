@@ -747,7 +747,7 @@
   color: var(--blue-text);
 }
 .code-string {
-  color: var(--brand-copper);
+  color: var(--brand-accent);
 }
 .source-plain {
   margin: 0;

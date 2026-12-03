@@ -34,9 +34,9 @@
     --state-scrim: rgb(0 0 0 / 73%);
     --action-solid: #f2eeeb;
     --action-solid-hover: #dddbd9;
-    --brand-copper: #c4865a;
-    --brand-copper-deep: #7a4b2c;
-    --brand-copper-light: #e6b48c;
+    --brand-accent: #5dafa4;
+    --brand-accent-deep: #2f6b64;
+    --brand-accent-light: #9ad6cc;
     --green-text: #4ade80;
     --green-surface: rgb(74 222 128 / 12%);
     --red-text: #f87171;
