@@ -65,6 +65,15 @@ const sampleReport: PluginUpdateStatus = {
   ],
 };
 
+const unavailableReport: PluginUpdateStatus = {
+  bundledVersion: "",
+  hosts: sampleReport.hosts.map(({ host }) => ({
+    host,
+    status: "unavailable",
+    installedVersion: null,
+  })),
+};
+
 type Action = "check" | "update";
 
 interface PluginState {
@@ -201,55 +210,51 @@ export function SettingsPluginUpdates() {
           {buttonText}
         </Button>
       </div>
-      {(report || failed !== "check") && (
-        <Skeleton
-          id="connector-plugin-hosts"
-          className="loading-region connector-card-section"
-          data={report}
-          sample={sampleReport}
-        >
-          {(shown) => (
-            <dl className="connector-plugin-update-status" aria-live="polite">
-              {shown.hosts.map(({ host, installedVersion, status }) => (
-                <div key={host}>
-                  <dt>{hostNames[host]}</dt>
-                  <dd>
-                    <span
-                      role={status === "install_error" ? "alert" : undefined}
-                    >
-                      {installedVersion ? `${installedVersion} · ` : ""}
-                      {statusLabels[status]}
-                    </span>
-                    {(status === "not_installed" ||
-                      status === "install_error") && (
-                      <Button
-                        className="connector-action-button"
-                        size="sm"
-                        disabled={pending !== null || failed === "check"}
-                        aria-label={
-                          pending === host
-                            ? `Installing Orka plugin for ${hostNames[host]}`
-                            : status === "install_error"
-                              ? `Retry install for ${hostNames[host]}`
-                              : `Install Orka plugin for ${hostNames[host]}`
-                        }
-                        onClick={() => void install(host)}
-                      >
-                        {pending === host && <ActivityIndicator />}
-                        {pending === host
-                          ? "Installing…"
+      <Skeleton
+        id=""
+        className="loading-region connector-card-section"
+        data={report ?? (failed === "check" ? unavailableReport : null)}
+        sample={sampleReport}
+      >
+        {(shown) => (
+          <dl className="connector-plugin-update-status" aria-live="polite">
+            {shown.hosts.map(({ host, installedVersion, status }) => (
+              <div key={host}>
+                <dt>{hostNames[host]}</dt>
+                <dd>
+                  <span role={status === "install_error" ? "alert" : undefined}>
+                    {installedVersion ? `${installedVersion} · ` : ""}
+                    {statusLabels[status]}
+                  </span>
+                  {(status === "not_installed" ||
+                    status === "install_error") && (
+                    <Button
+                      className="connector-action-button"
+                      size="sm"
+                      disabled={pending !== null || failed === "check"}
+                      aria-label={
+                        pending === host
+                          ? `Installing Orka plugin for ${hostNames[host]}`
                           : status === "install_error"
-                            ? "Retry install"
-                            : "Install"}
-                      </Button>
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </Skeleton>
-      )}
+                            ? `Retry install for ${hostNames[host]}`
+                            : `Install Orka plugin for ${hostNames[host]}`
+                      }
+                      onClick={() => void install(host)}
+                    >
+                      {pending === host && <ActivityIndicator />}
+                      {pending === host
+                        ? "Installing…"
+                        : status === "install_error"
+                          ? "Retry install"
+                          : "Install"}
+                    </Button>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Skeleton>
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">

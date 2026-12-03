@@ -32,6 +32,11 @@ interface ConnectionStatus {
   reconnectRequired: boolean;
 }
 
+interface ConnectionIdentity {
+  account: PluginAccount | null | undefined;
+  serviceOrigin: string | null;
+}
+
 const sampleStatus: ConnectionStatus = {
   account: {
     id: "sample",
@@ -72,6 +77,11 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
   const [setupError, setSetupError] = useState("");
   const installationUrl =
     "https://github.com/quaylabshq/orka/blob/main/plugins/orka/README.md#connect";
+  const identity: ConnectionIdentity | null =
+    result ??
+    (error
+      ? { account: undefined, serviceOrigin: state.config?.apiUrl ?? null }
+      : null);
   const revoke = async (connectionId: string) => {
     setRevoking(connectionId);
     setActionError("");
@@ -177,62 +187,67 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
             </p>
           </div>
         </div>
-        {(result || !error) && (
-          <Skeleton
-            id={`${scope}:connector-identity`}
-            className="loading-region connector-card-section"
-            data={result}
-            sample={sampleStatus}
-          >
-            {(status) => (
-              <dl
-                className="plugin-connection-identity"
-                aria-label="Account on this Mac"
-              >
-                <div>
-                  <dt>Account</dt>
-                  <dd>
-                    {status.account?.displayName ||
+        <Skeleton
+          key={scope}
+          id=""
+          className="loading-region connector-card-section"
+          data={identity}
+          sample={sampleStatus}
+        >
+          {(status) => (
+            <dl
+              className="plugin-connection-identity"
+              aria-label="Account on this Mac"
+            >
+              <div className="connector-account-row">
+                <dt>Account</dt>
+                <dd>
+                  {status.account === undefined
+                    ? "Unavailable"
+                    : status.account?.displayName ||
                       status.account?.email ||
                       status.account?.id ||
                       "Signed out"}
-                    {status.account?.email && status.account.displayName && (
-                      <span>{status.account.email}</span>
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Service</dt>
-                  <dd>{status.serviceOrigin || "No service selected"}</dd>
-                </div>
-              </dl>
-            )}
-          </Skeleton>
-        )}
-        <div className="connector-card-section connector-card-actions">
-          {error ? (
-            <p role="alert">{error}</p>
-          ) : (
-            <Skeleton
-              id={`${scope}:connector-message`}
-              className="loading-region"
-              data={result}
-              sample={sampleStatus}
-            >
-              {(status) =>
-                status.state === "linked" ? (
-                  <p>
-                    Connected assistants use this account. Manage access below.
-                  </p>
-                ) : (
-                  <p>
-                    {status.reason ||
-                      "Connect Orka from your assistant, then review its request here."}
-                  </p>
-                )
-              }
-            </Skeleton>
+                  {status.account?.email && status.account.displayName && (
+                    <span>{status.account.email}</span>
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Service</dt>
+                <dd>{status.serviceOrigin || "No service selected"}</dd>
+              </div>
+            </dl>
           )}
+        </Skeleton>
+        <div className="connector-card-section connector-card-actions">
+          <div className="connector-connection-message">
+            {error ? (
+              <p role="alert">{error}</p>
+            ) : (
+              <Skeleton
+                key={scope}
+                id=""
+                className="loading-region"
+                data={result}
+                sample={sampleStatus}
+              >
+                {(status) =>
+                  status.state === "linked" ? (
+                    <p>
+                      Connected assistants use this account. Manage access
+                      below.
+                    </p>
+                  ) : (
+                    <p>
+                      {status.reason ||
+                        "Connect Orka from your assistant, then review its request here."}
+                    </p>
+                  )
+                }
+              </Skeleton>
+            )}
+          </div>
           <Button
             className="connector-action-button"
             size="sm"
