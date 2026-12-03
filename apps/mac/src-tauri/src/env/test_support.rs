@@ -89,6 +89,7 @@ pub fn run() {
     }
     install_memory_keychain();
     let runtime = tokio::runtime::Runtime::new().expect("Test runtime");
+    #[cfg(unix)]
     let mut connector_broker: Option<crate::plugin_broker::Broker> = None;
     for line in std::io::stdin().lock().lines() {
         let result = (|| -> crate::db::Result<Value> {
@@ -182,10 +183,12 @@ pub fn run() {
                 }
                 "plugin-status" => crate::plugin_connection::plugin_connection_status(),
                 "plugin-requests" => crate::plugin_connection::plugin_connection_requests(),
+                #[cfg(unix)]
                 "plugin-start" => {
                     connector_broker = Some(crate::plugin_broker::start()?);
                     Ok(json!({"directory":crate::plugin_broker::directory()?}))
                 }
+                #[cfg(unix)]
                 "plugin-stop" => {
                     connector_broker.take();
                     Ok(json!({}))

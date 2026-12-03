@@ -1,6 +1,7 @@
 //! Kernel identity binds each helper to its parent. macOS verifies supported assistant signatures.
 use crate::db::Result;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
 use std::{os::fd::AsRawFd, os::unix::net::UnixStream};
 
 #[cfg(target_os = "macos")]
@@ -83,6 +84,11 @@ impl ProcessIdentity {
                 parent,
             ))
         }
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        {
+            let _ = pid;
+            Err(crate::plugin_broker::UNAVAILABLE.into())
+        }
     }
 
     pub(crate) fn alive(&self) -> bool {
@@ -92,6 +98,7 @@ impl ProcessIdentity {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[allow(dead_code)]
 pub(crate) enum AssistantApp {
     Codex,
     ClaudeCode,
@@ -193,6 +200,7 @@ impl Peer {
         None
     }
 
+    #[cfg(unix)]
     pub(crate) fn read(stream: &UnixStream) -> Result<Self> {
         crate::plugin_broker::verify_peer(stream)?;
         #[cfg(target_os = "macos")]
@@ -242,7 +250,7 @@ impl Peer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
