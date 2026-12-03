@@ -1216,7 +1216,7 @@ test("connector skeletons never persist account or service details", async ({
   });
   const settings = await settingsFixture(page);
   await settings
-    .getByRole("button", { name: "Connectors", exact: true })
+    .getByRole("button", { name: "Connections", exact: true })
     .click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(
@@ -1348,7 +1348,7 @@ for (const viewport of [
         });
         await page.evaluate(() => document.fonts.ready.then(() => {}));
         await settings
-          .getByRole("button", { name: "Connectors", exact: true })
+          .getByRole("button", { name: "Connections", exact: true })
           .click();
         const panel = page.locator(
           '.settings-panel[data-section="connections"]',
@@ -1442,7 +1442,7 @@ for (const viewport of [
       pluginUpdates: { status: missingPlugins, deferInstall: true },
     });
     await settings
-      .getByRole("button", { name: "Connectors", exact: true })
+      .getByRole("button", { name: "Connections", exact: true })
       .click();
     const panel = page.locator('.settings-panel[data-section="connections"]');
     await finishConnectorCheck(page, "plugins");
