@@ -5,12 +5,16 @@ mod output_schema;
 #[cfg(test)]
 pub(crate) use output_schema::check as check_output;
 use serde_json::{json, Value};
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 static CAPABILITIES: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+static PATTERNS: LazyLock<Mutex<HashMap<String, regex::Regex>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn tools() -> Value {
     let status = tool_annotations("get_connection_status");
@@ -100,50 +104,374 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
 }
 
 fn validate(schema: &Value, input: &Value) -> Result<()> {
-    let fields = input
-        .as_object()
-        .ok_or("Tool arguments must be an object")?;
-    for key in schema["required"].as_array().into_iter().flatten() {
-        if !fields.contains_key(key.as_str().ok_or("Invalid tool schema")?) {
-            return Err("Missing required tool argument".into());
+    if !input.is_object() {
+        return Err("Tool arguments must be an object".into());
+    }
+    validate_value(schema, input, "").map_err(Into::into)
+}
+
+enum Failure {
+    Schema(&'static str),
+    Argument(String),
+}
+
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Schema(message) => message.into(),
+            Failure::Argument(message) => message,
         }
     }
-    for (key, value) in fields {
-        let rule = &schema["properties"][key];
-        if rule.is_null() {
-            return Err(format!("Unknown tool argument: {key}"));
+}
+
+fn schema_error() -> Failure {
+    Failure::Schema("Invalid tool schema")
+}
+
+fn argument_error() -> Failure {
+    Failure::Argument("Invalid tool argument".into())
+}
+
+fn validate_value(schema: &Value, value: &Value, path: &str) -> std::result::Result<(), Failure> {
+    if let Some(allowed) = schema.as_bool() {
+        return if allowed {
+            Ok(())
+        } else {
+            Err(Failure::Argument(invalid_argument(path)))
+        };
+    }
+    let Some(rules) = schema.as_object() else {
+        return Err(schema_error());
+    };
+    if let Some(expected) = rules.get("type") {
+        let matches = match expected {
+            Value::String(kind) => matches_type(kind, value)?,
+            Value::Array(kinds) => {
+                if kinds.is_empty() {
+                    return Err(schema_error());
+                }
+                let mut matched = false;
+                for kind in kinds {
+                    let kind = kind.as_str().ok_or_else(schema_error)?;
+                    if matches_type(kind, value)? {
+                        matched = true;
+                    }
+                }
+                matched
+            }
+            _ => return Err(schema_error()),
+        };
+        if !matches {
+            return Err(Failure::Argument(invalid_argument(path)));
         }
-        if rule["type"] == "string" && !value.is_string()
-            || rule["type"] == "integer" && value.as_u64().is_none()
-        {
-            return Err(format!("Invalid tool argument: {key}"));
+    }
+    if let Some(choices) = rules.get("enum") {
+        let choices = choices.as_array().ok_or_else(schema_error)?;
+        if !choices.iter().any(|choice| json_eq(choice, value)) {
+            return Err(Failure::Argument(invalid_value(path)));
         }
-        if rule["format"] == "uuid" {
-            uuid::Uuid::parse_str(value.as_str().unwrap_or(""))
-                .map_err(|_| format!("Invalid {key}"))?;
+    }
+    if let Some(constant) = rules.get("const") {
+        if !json_eq(value, constant) {
+            return Err(Failure::Argument(invalid_value(path)));
         }
-        if let Some(choices) = rule["enum"].as_array() {
-            if !choices.contains(value) {
-                return Err(format!("Invalid {key}"));
+    }
+    if let Some(text) = value.as_str() {
+        if let Some(format) = rules.get("format") {
+            let format = format.as_str().ok_or_else(schema_error)?;
+            match format {
+                "uuid" if text.len() != 36 || uuid::Uuid::parse_str(text).is_err() => {
+                    return Err(Failure::Argument(invalid_value(path)));
+                }
+                "date-time" if chrono::DateTime::parse_from_rfc3339(text).is_err() => {
+                    return Err(Failure::Argument(invalid_value(path)));
+                }
+                _ => {}
             }
         }
-        if let Some(minimum) = rule["minimum"].as_u64() {
-            if value.as_u64().is_none_or(|number| number < minimum) {
-                return Err(format!("Invalid {key}"));
+        if let Some(pattern) = rules.get("pattern") {
+            let pattern = pattern.as_str().ok_or_else(schema_error)?;
+            if !compile_pattern(pattern)?.is_match(text) {
+                return Err(Failure::Argument(invalid_value(path)));
             }
         }
-        if let Some(maximum) = rule["maximum"].as_u64() {
-            if value.as_u64().is_none_or(|number| number > maximum) {
-                return Err(format!("Invalid {key}"));
+        if rules.contains_key("minLength") || rules.contains_key("maxLength") {
+            let length = text.chars().count() as u64;
+            if let Some(limit) = rules.get("minLength") {
+                let limit = limit.as_u64().ok_or_else(schema_error)?;
+                if length < limit {
+                    return Err(Failure::Argument(too_short(path)));
+                }
+            }
+            if let Some(limit) = rules.get("maxLength") {
+                let limit = limit.as_u64().ok_or_else(schema_error)?;
+                if length > limit {
+                    return Err(Failure::Argument(too_long(path)));
+                }
             }
         }
-        if let Some(limit) = rule["maxLength"].as_u64() {
-            if value.as_str().unwrap_or("").chars().count() as u64 > limit {
-                return Err(format!("{key} is too long"));
+    }
+    if value.is_number() {
+        if let Some(minimum) = rules.get("minimum") {
+            if compare_numbers(value, minimum)? == Ordering::Less {
+                return Err(Failure::Argument(invalid_value(path)));
             }
+        }
+        if let Some(minimum) = rules.get("exclusiveMinimum") {
+            if compare_numbers(value, minimum)? != Ordering::Greater {
+                return Err(Failure::Argument(invalid_value(path)));
+            }
+        }
+        if let Some(maximum) = rules.get("maximum") {
+            if compare_numbers(value, maximum)? == Ordering::Greater {
+                return Err(Failure::Argument(invalid_value(path)));
+            }
+        }
+        if let Some(maximum) = rules.get("exclusiveMaximum") {
+            if compare_numbers(value, maximum)? != Ordering::Less {
+                return Err(Failure::Argument(invalid_value(path)));
+            }
+        }
+    }
+    if let Some(items) = value.as_array() {
+        let count = items.len() as u64;
+        if let Some(minimum) = rules.get("minItems") {
+            let minimum = minimum.as_u64().ok_or_else(schema_error)?;
+            if count < minimum {
+                return Err(Failure::Argument(invalid_value(path)));
+            }
+        }
+        if let Some(maximum) = rules.get("maxItems") {
+            let maximum = maximum.as_u64().ok_or_else(schema_error)?;
+            if count > maximum {
+                return Err(Failure::Argument(invalid_value(path)));
+            }
+        }
+        if let Some(item_schema) = rules.get("items") {
+            if !item_schema.is_boolean() && !item_schema.is_object() {
+                return Err(schema_error());
+            }
+            for (index, item) in items.iter().enumerate() {
+                let item_path = if path.is_empty() {
+                    format!("[{index}]")
+                } else {
+                    format!("{path}[{index}]")
+                };
+                validate_value(item_schema, item, &item_path)?;
+            }
+        }
+    }
+    if let Some(fields) = value.as_object() {
+        if let Some(required) = rules.get("required") {
+            let required = required.as_array().ok_or_else(schema_error)?;
+            for key in required {
+                let key = key.as_str().ok_or_else(schema_error)?;
+                if !fields.contains_key(key) {
+                    return Err(Failure::Argument(missing_argument(path, key)));
+                }
+            }
+        }
+        let properties = match rules.get("properties") {
+            Some(properties) => Some(properties.as_object().ok_or_else(schema_error)?),
+            None => None,
+        };
+        let additional = rules.get("additionalProperties");
+        if additional.is_some_and(|s| !s.is_boolean() && !s.is_object()) {
+            return Err(schema_error());
+        }
+        for (key, field_value) in fields {
+            let child_path = if path.is_empty() {
+                key.clone()
+            } else {
+                format!("{path}.{key}")
+            };
+            if let Some(rule) = properties.and_then(|map| map.get(key)) {
+                validate_value(rule, field_value, &child_path)?;
+            } else {
+                match additional {
+                    Some(Value::Bool(false)) => {
+                        return Err(Failure::Argument(format!(
+                            "Unknown tool argument: {child_path}"
+                        )));
+                    }
+                    Some(Value::Bool(true)) | None => {}
+                    Some(additional_schema) => {
+                        validate_value(additional_schema, field_value, &child_path)?;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(branches) = rules.get("anyOf") {
+        let branches = branches.as_array().ok_or_else(schema_error)?;
+        if branches.is_empty() {
+            return Err(schema_error());
+        }
+        let mut matched = false;
+        for branch in branches {
+            match validate_value(branch, value, path) {
+                Ok(()) => matched = true,
+                Err(Failure::Argument(_)) => {}
+                Err(err @ Failure::Schema(_)) => return Err(err),
+            }
+        }
+        if !matched {
+            return Err(Failure::Argument(invalid_argument(path)));
+        }
+    }
+    if let Some(branches) = rules.get("oneOf") {
+        let branches = branches.as_array().ok_or_else(schema_error)?;
+        if branches.is_empty() {
+            return Err(schema_error());
+        }
+        let mut matched = 0usize;
+        for branch in branches {
+            match validate_value(branch, value, path) {
+                Ok(()) => matched += 1,
+                Err(Failure::Argument(_)) => {}
+                Err(err @ Failure::Schema(_)) => return Err(err),
+            }
+        }
+        if matched != 1 {
+            return Err(Failure::Argument(invalid_argument(path)));
+        }
+    }
+    if let Some(branches) = rules.get("allOf") {
+        let branches = branches.as_array().ok_or_else(schema_error)?;
+        if branches.is_empty() {
+            return Err(schema_error());
+        }
+        for branch in branches {
+            validate_value(branch, value, path)?;
         }
     }
     Ok(())
+}
+
+fn matches_type(kind: &str, value: &Value) -> std::result::Result<bool, Failure> {
+    match kind {
+        "string" => Ok(value.is_string()),
+        "integer" => Ok(value.is_i64() || value.is_u64()),
+        "number" => Ok(value.is_number()),
+        "boolean" => Ok(value.is_boolean()),
+        "array" => Ok(value.is_array()),
+        "object" => Ok(value.is_object()),
+        "null" => Ok(value.is_null()),
+        _ => Err(schema_error()),
+    }
+}
+
+fn json_eq(lhs: &Value, rhs: &Value) -> bool {
+    match (lhs, rhs) {
+        (Value::Number(_), Value::Number(_)) => {
+            matches!(compare_numbers(lhs, rhs), Ok(Ordering::Equal))
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| json_eq(x, y))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|other| json_eq(v, other)))
+        }
+        _ => lhs == rhs,
+    }
+}
+
+fn as_i128(value: &Value) -> Option<i128> {
+    value
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| value.as_u64().map(i128::from))
+}
+
+fn compare_numbers(lhs: &Value, rhs: &Value) -> std::result::Result<Ordering, Failure> {
+    if let (Some(a), Some(b)) = (as_i128(lhs), as_i128(rhs)) {
+        return Ok(a.cmp(&b));
+    }
+    if let Some(a) = as_i128(lhs) {
+        let b = rhs.as_f64().ok_or_else(schema_error)?;
+        return cmp_i128_f64(a, b).ok_or_else(argument_error);
+    }
+    if let Some(b) = as_i128(rhs) {
+        let a = lhs.as_f64().ok_or_else(argument_error)?;
+        return cmp_i128_f64(b, a)
+            .map(Ordering::reverse)
+            .ok_or_else(argument_error);
+    }
+    let a = lhs.as_f64().ok_or_else(argument_error)?;
+    let b = rhs.as_f64().ok_or_else(schema_error)?;
+    a.partial_cmp(&b).ok_or_else(argument_error)
+}
+
+fn cmp_i128_f64(a: i128, b: f64) -> Option<Ordering> {
+    if b.is_nan() {
+        return None;
+    }
+    const TWO_POW_127: f64 = -(i128::MIN as f64);
+    if b < -TWO_POW_127 {
+        return Some(Ordering::Greater);
+    }
+    if b >= TWO_POW_127 {
+        return Some(Ordering::Less);
+    }
+    let trunc = b.trunc() as i128;
+    Some(match a.cmp(&trunc) {
+        Ordering::Equal => 0.0_f64.partial_cmp(&b.fract())?,
+        ord => ord,
+    })
+}
+
+fn compile_pattern(pattern: &str) -> std::result::Result<regex::Regex, Failure> {
+    let Ok(mut cache) = PATTERNS.lock() else {
+        return Err(Failure::Schema("Pattern validator unavailable"));
+    };
+    if let Some(compiled) = cache.get(pattern) {
+        return Ok(compiled.clone());
+    }
+    let compiled = regex::Regex::new(pattern).map_err(|_| schema_error())?;
+    cache.insert(pattern.to_string(), compiled.clone());
+    Ok(compiled)
+}
+
+fn missing_argument(path: &str, key: &str) -> String {
+    if path.is_empty() {
+        format!("Missing required tool argument: {key}")
+    } else {
+        format!("Missing required tool argument: {path}.{key}")
+    }
+}
+
+fn invalid_argument(path: &str) -> String {
+    if path.is_empty() {
+        "Invalid tool argument".into()
+    } else {
+        format!("Invalid tool argument: {path}")
+    }
+}
+
+fn invalid_value(path: &str) -> String {
+    if path.is_empty() {
+        "Invalid tool argument".into()
+    } else {
+        format!("Invalid {path}")
+    }
+}
+
+fn too_short(path: &str) -> String {
+    if path.is_empty() {
+        "Tool argument is too short".into()
+    } else {
+        format!("{path} is too short")
+    }
+}
+
+fn too_long(path: &str) -> String {
+    if path.is_empty() {
+        "Tool argument is too long".into()
+    } else {
+        format!("{path} is too long")
+    }
 }
 
 pub(crate) async fn call(name: &str, arguments: &Value) -> Result<Value> {
@@ -506,3 +834,497 @@ fn register(message: &Value) -> Registration {
 
 #[cfg(test)]
 mod output_schema_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema(name: &str) -> Value {
+        tools()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap()["inputSchema"]
+            .clone()
+    }
+
+    fn uuid() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
+    #[test]
+    fn validate_rejects_non_object_top_level_arguments() {
+        let s = schema("get_connection_status");
+        for bad in [
+            Value::Null,
+            json!(true),
+            json!(42),
+            json!(1.5),
+            json!("text"),
+            json!([]),
+        ] {
+            assert_eq!(
+                validate(&s, &bad).unwrap_err(),
+                "Tool arguments must be an object"
+            );
+        }
+        assert!(validate(&s, &json!({})).is_ok());
+        assert!(validate(&s, &json!({"extra": 1})).is_err());
+    }
+
+    #[test]
+    fn validate_enforces_exclusive_minimum_and_integer_bounds() {
+        let s = schema("fetch_resource");
+        let project = uuid();
+        let resource = uuid();
+        let min_valid = json!({
+            "projectId": project,
+            "resourceId": resource,
+            "offset": 0,
+            "expectedRevision": 1
+        });
+        assert!(validate(&s, &min_valid).is_ok());
+        let max_valid = json!({
+            "projectId": project,
+            "resourceId": resource,
+            "expectedRevision": 9007199254740991u64
+        });
+        assert!(validate(&s, &max_valid).is_ok());
+        for bad in [
+            json!({"projectId": project, "resourceId": resource, "expectedRevision": 0}),
+            json!({"projectId": project, "resourceId": resource, "expectedRevision": -1}),
+            json!({"projectId": project, "resourceId": resource, "expectedRevision": 1.5}),
+            json!({
+                "projectId": project,
+                "resourceId": resource,
+                "expectedRevision": 9007199254740992u64
+            }),
+            json!({"projectId": project, "resourceId": resource, "offset": -1}),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_enforces_min_length_and_unicode_max_length() {
+        let s = schema("create_memory");
+        let project = uuid();
+        let request = uuid();
+        let min_valid = json!({
+            "projectId": project,
+            "requestId": request,
+            "title": "a",
+            "text": "b"
+        });
+        assert!(validate(&s, &min_valid).is_ok());
+        let unicode_valid = json!({
+            "projectId": project,
+            "requestId": request,
+            "title": "é".repeat(160),
+            "text": "b"
+        });
+        assert!(validate(&s, &unicode_valid).is_ok());
+        for bad in [
+            json!({"projectId": project, "requestId": request, "title": "", "text": "b"}),
+            json!({"projectId": project, "requestId": request, "title": "a", "text": ""}),
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "title": "é".repeat(161),
+                "text": "b"
+            }),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_enforces_arrays_items_and_nested_objects_on_handoff() {
+        let s = schema("prepare_claude_handoff");
+        let project = uuid();
+        let valid = json!({
+            "projectId": project,
+            "goal": "Continue",
+            "sessionIds": [uuid()],
+            "resourceIds": [
+                "00000000-0000-0000-0000-000000000000",
+                "ffffffff-ffff-ffff-ffff-ffffffffffff"
+            ],
+            "decisions": ["Keep strict validation"],
+            "nextSteps": ["Run cargo test"],
+            "repository": {
+                "branch": "main",
+                "commit": "abcdef1",
+                "folder": "apps/mac"
+            },
+            "decisionSourceId": uuid(),
+            "decisionScope": "apps/mac"
+        });
+        assert!(validate(&s, &valid).is_ok());
+
+        let too_many_sessions: Vec<String> = (0..6).map(|_| uuid()).collect();
+        let too_many_resources: Vec<String> = (0..11).map(|_| uuid()).collect();
+        let too_many_decisions = ["item"; 21];
+        for bad in [
+            json!({"projectId": project, "goal": "", "sessionIds": [], "resourceIds": []}),
+            json!({"projectId": project, "goal": "Go", "sessionIds": "bad", "resourceIds": []}),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": ["not-uuid"],
+                "resourceIds": []
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": ["550e8400e29b41d4a716446655440000"],
+                "resourceIds": []
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": ["11111111-1111-0111-1111-111111111111"],
+                "resourceIds": []
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": too_many_sessions,
+                "resourceIds": []
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": too_many_resources
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "decisions": too_many_decisions
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "decisions": ["x".repeat(2001)]
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "repository": "apps/mac"
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "repository": {"commit": "abc123"}
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "repository": {"commit": "abcdefg"}
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "repository": {"extra": "value"}
+            }),
+            json!({
+                "projectId": project,
+                "goal": "Go",
+                "sessionIds": [],
+                "resourceIds": [],
+                "decisionSourceId": "not-a-uuid"
+            }),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_enforces_any_of_and_date_time_patterns() {
+        let context_schema = schema("get_project_context");
+        let sessions_schema = schema("list_sessions");
+        let project = uuid();
+        let resource = uuid();
+
+        for valid in [
+            json!({"projectId": project, "cursor": 0}),
+            json!({"projectId": project, "cursor": 9007199254740991u64}),
+            json!({"projectId": project, "cursor": {"revision": 1, "resourceId": resource}}),
+        ] {
+            assert!(validate(&context_schema, &valid).is_ok(), "{valid}");
+        }
+        for bad in [
+            json!({"projectId": project, "cursor": -1}),
+            json!({"projectId": project, "cursor": 9007199254740992u64}),
+            json!({"projectId": project, "cursor": "0"}),
+            json!({"projectId": project, "cursor": true}),
+            json!({"projectId": project, "cursor": null}),
+            json!({"projectId": project, "cursor": {"revision": 0, "resourceId": resource}}),
+            json!({"projectId": project, "cursor": {"revision": 1}}),
+            json!({"projectId": project, "cursor": {"revision": 1, "resourceId": "bad"}}),
+            json!({
+                "projectId": project,
+                "cursor": {"revision": 1, "resourceId": resource, "extra": true}
+            }),
+        ] {
+            assert!(validate(&context_schema, &bad).is_err(), "{bad}");
+        }
+
+        let valid_session_filter = json!({
+            "projectId": project,
+            "provider": "pi",
+            "since": "2024-02-29T12:30:45.123Z"
+        });
+        assert!(validate(&sessions_schema, &valid_session_filter).is_ok());
+        for bad in [
+            json!({"projectId": project, "provider": "other"}),
+            json!({"projectId": project, "since": "2025-02-29T12:30:45Z"}),
+            json!({"projectId": project, "since": "2026-01-01t12:30:45z"}),
+            json!({"projectId": project, "since": "2026-01-01T12:30:45+00:00"}),
+            json!({"projectId": project, "since": "not-a-timestamp"}),
+        ] {
+            assert!(validate(&sessions_schema, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_enforces_min_items_max_items_and_nested_cursor() {
+        let s = schema("search_resources");
+        let project = uuid();
+        let resource = uuid();
+        let valid = json!({
+            "kinds": ["memory", "instructions", "skill", "plan", "session"],
+            "cursor": {
+                "updatedAt": "2026-02-28T23:59:59Z",
+                "projectId": project,
+                "resourceId": resource
+            }
+        });
+        assert!(validate(&s, &valid).is_ok());
+        for bad in [
+            json!({"kinds": []}),
+            json!({"kinds": ["memory", "instructions", "skill", "plan", "session", "memory"]}),
+            json!({"kinds": ["unknown"]}),
+            json!({"cursor": {"updatedAt": "2026-02-28T23:59:59Z", "projectId": project}}),
+            json!({
+                "cursor": {
+                    "updatedAt": "bad",
+                    "projectId": project,
+                    "resourceId": resource
+                }
+            }),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_enforces_booleans_and_deeply_nested_objects_on_permissions() {
+        let s = schema("update_permissions");
+        let project = uuid();
+        let request = uuid();
+        let valid = json!({
+            "projectId": project,
+            "requestId": request,
+            "expectedPolicyRevision": 0,
+            "action": "save-role-policy",
+            "rule": {"mode": "read", "canShare": false, "create": "suggest"},
+            "access": {"mode": "publish", "canShare": true},
+            "policies": {
+                "admin": {"memory": "write", "session": "read", "plan": "add", "skill": "none"},
+                "member": {"memory": "read", "session": "none", "plan": "read", "skill": "add"}
+            }
+        });
+        assert!(validate(&s, &valid).is_ok());
+
+        for bad in [
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "expectedPolicyRevision": 0,
+                "action": "policy",
+                "rule": {"mode": "read", "canShare": "false", "create": "hidden"}
+            }),
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "expectedPolicyRevision": 0,
+                "action": "policy",
+                "rule": {"mode": "read", "create": "hidden"}
+            }),
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "expectedPolicyRevision": 0,
+                "action": "policy",
+                "rule": {"mode": "read", "canShare": true, "create": "hidden", "extra": 1}
+            }),
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "expectedPolicyRevision": 0,
+                "action": "access",
+                "access": {"mode": "read", "canShare": 1}
+            }),
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "expectedPolicyRevision": 0,
+                "action": "save-role-policy",
+                "policies": {
+                    "admin": {"memory": "write", "session": "read", "plan": "add"},
+                    "member": {"memory": "read", "session": "none", "plan": "read", "skill": "add"}
+                }
+            }),
+            json!({
+                "projectId": project,
+                "requestId": request,
+                "expectedPolicyRevision": 0,
+                "action": "save-role-policy",
+                "policies": {
+                    "admin": {"memory": "write", "session": "read", "plan": "add", "skill": "none"},
+                    "member": {
+                        "memory": "read",
+                        "session": "none",
+                        "plan": "read",
+                        "skill": "invalid"
+                    }
+                }
+            }),
+        ] {
+            assert!(validate(&s, &bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn validate_enforces_hash_patterns_and_general_schema_keywords() {
+        let review_schema = schema("review_request");
+        let project = uuid();
+        let request = uuid();
+        let valid_review = json!({
+            "projectId": project,
+            "requestId": request,
+            "decision": "approve",
+            "previewHash": "a".repeat(64),
+            "expectedPolicyRevision": 1
+        });
+        assert!(validate(&review_schema, &valid_review).is_ok());
+        for bad_hash in [
+            "A".repeat(64),
+            "a".repeat(63),
+            "a".repeat(65),
+            "g".repeat(64),
+        ] {
+            let input = json!({
+                "projectId": project,
+                "requestId": request,
+                "previewHash": bad_hash
+            });
+            assert!(validate(&review_schema, &input).is_err());
+        }
+
+        let custom = json!({
+            "type": "object",
+            "properties": {
+                "signed": {"type": "integer", "minimum": -5, "exclusiveMaximum": 5},
+                "ratio": {"type": "number", "exclusiveMinimum": 0.0, "maximum": 1.0},
+                "nullable": {"type": ["string", "null"]},
+                "mode": {"oneOf": [{"const": "auto"}, {"type": "integer", "minimum": 1}]},
+                "bounded": {
+                    "allOf": [
+                        {"type": "string", "minLength": 2},
+                        {"type": "string", "maxLength": 4}
+                    ]
+                },
+                "preciseInt": {"type": "integer", "maximum": 9007199254740992.0},
+                "preciseFloat": {"type": "number", "minimum": 4503599627370495.5},
+                "preciseExclusive": {"type": "number", "exclusiveMinimum": 9007199254740992.0},
+                "negativeFloat": {"type": "number", "maximum": -4503599627370495.5},
+                "numericConst": {"const": 1},
+                "numericEnum": {"enum": [1.0, 2]}
+            },
+            "additionalProperties": {"type": "boolean"}
+        });
+        let custom_valid = json!({
+            "signed": -5,
+            "ratio": 0.5,
+            "nullable": null,
+            "mode": "auto",
+            "bounded": "abc",
+            "preciseInt": 9007199254740992u64,
+            "preciseFloat": 4503599627370496u64,
+            "preciseExclusive": 9007199254740993u64,
+            "negativeFloat": -4503599627370496i64,
+            "numericConst": 1.0,
+            "numericEnum": 1,
+            "extraFlag": true
+        });
+        assert!(validate(&custom, &custom_valid).is_ok());
+        assert!(validate(&custom, &json!({"signed": 5})).is_err());
+        assert!(validate(&custom, &json!({"ratio": 0.0})).is_err());
+        assert!(validate(&custom, &json!({"nullable": 123})).is_err());
+        assert!(validate(&custom, &json!({"mode": 0})).is_err());
+        assert!(validate(&custom, &json!({"bounded": "a"})).is_err());
+        assert!(validate(&custom, &json!({"preciseInt": 9007199254740993u64})).is_err());
+        assert!(validate(&custom, &json!({"preciseFloat": 4503599627370495u64})).is_err());
+        assert!(validate(&custom, &json!({"preciseExclusive": 9007199254740992u64})).is_err());
+        assert!(validate(&custom, &json!({"negativeFloat": -4503599627370495i64})).is_err());
+        assert!(validate(&custom, &json!({"extraFlag": "not-bool"})).is_err());
+
+        let strict_empty = json!({"type": "object", "additionalProperties": false});
+        assert!(validate(&strict_empty, &json!({})).is_ok());
+        assert!(validate(&strict_empty, &json!({"extra": 1})).is_err());
+    }
+
+    #[test]
+    fn validate_rejects_malformed_schemas_without_panicking() {
+        for (bad_schema, input) in [
+            (json!({"type": 123}), json!({})),
+            (json!({"type": []}), json!({})),
+            (json!({"type": "unknown"}), json!({})),
+            (json!({"anyOf": []}), json!({})),
+            (json!({"oneOf": []}), json!({})),
+            (json!({"allOf": []}), json!({})),
+            (
+                json!({"anyOf": [{"type": "object"}, {"type": "unknown"}]}),
+                json!({}),
+            ),
+            (
+                json!({"oneOf": [{"type": "object"}, {"type": "unknown"}]}),
+                json!({}),
+            ),
+            (
+                json!({"properties": {"a": {"type": "array", "items": 123}}}),
+                json!({"a": []}),
+            ),
+            (json!({"additionalProperties": 123}), json!({})),
+            (
+                json!({"properties": {"p": {"type": "string", "pattern": "["}}}),
+                json!({"p": "a"}),
+            ),
+            (
+                json!({"properties": {"n": {"type": "integer", "minimum": "bad"}}}),
+                json!({"n": 1}),
+            ),
+        ] {
+            assert_eq!(
+                validate(&bad_schema, &input).unwrap_err(),
+                "Invalid tool schema"
+            );
+        }
+    }
+}
