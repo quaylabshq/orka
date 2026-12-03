@@ -175,9 +175,7 @@ async fn register_device(owner: &str, origin: &str, device: &str) -> Result<Valu
         .await
         .unwrap_or(Value::Null);
     let mut registration = crate::device_metadata::registration(device, &capabilities);
-    if capabilities["deviceHardware"] == 1 {
-        registration["hardwareFamily"] = json!(crate::device_metadata::local_family(&db::open()?)?);
-    }
+    registration["hardwareFamily"] = json!(crate::device_metadata::local_family(&db::open()?)?);
     post_device_registration(
         owner,
         origin,

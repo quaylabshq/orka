@@ -8,8 +8,6 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 pub const QUEUE_PATH: &str = "/local/selected-share";
-const SELECTED_SHARING_UPGRADE: &str =
-    "Update the Orka service to support one-off sharing. The selected snapshot is queued on this Mac.";
 pub(crate) const LEGACY_UNGOVERNED: &str =
     "409: This project does not use approvals. Review the snapshot again to confirm a direct share.";
 const LEGACY_CHANGED: &str =
@@ -710,9 +708,6 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         .ok_or("Selected share authorization no longer matches this snapshot")?;
     let capabilities =
         sync::api_at(owner, &origin, "GET", "/v2/projects/capabilities", None).await?;
-    if capabilities["selectedSharing"] != 1 {
-        return Err(SELECTED_SHARING_UPGRADE.into());
-    }
     if queued["value"]["resource"]["source"] == "pi" && capabilities["piSessions"] != 1 {
         return Err(PI_SERVICE_UPGRADE.into());
     }
@@ -1032,7 +1027,7 @@ async fn command_bound(
 pub(crate) fn queued_receipt(id: &str, error: &str) -> Value {
     let mut receipt =
         json!({"requestId":id,"status":"queued","error":error,"automaticSharingChanged":false});
-    if error == SELECTED_SHARING_UPGRADE || error == PI_SERVICE_UPGRADE {
+    if error == PI_SERVICE_UPGRADE {
         receipt["reason"] = json!("unsupported");
     } else if sync::project_held_error(error) {
         receipt["reason"] = json!("project_inactive");
