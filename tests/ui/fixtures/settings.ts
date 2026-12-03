@@ -12,10 +12,36 @@ interface UpdateStatus {
   supported?: boolean;
 }
 
+export const duplicateSourceRows = [
+  {
+    id: "desktop",
+    name: "desktop",
+    path: "/Projects/desktop",
+    folderState: "repository-conflict",
+    remoteKey: "a".repeat(64),
+  },
+  {
+    id: "public",
+    name: "public desktop",
+    path: "/Projects/website",
+    folderState: "connected",
+    remoteKey: "a".repeat(64),
+    repository: {
+      id: "1234",
+      fullName: "example/desktop",
+      cloneUrl: "https://github.com/example/desktop.git",
+      defaultBranch: "main",
+      private: false,
+      revision: 1,
+    },
+  },
+] as const;
+
 export async function settingsFixture(
   page: Page,
   options: {
     noProjects?: boolean;
+    privateCloudBulk?: boolean;
     disabledProjects?: Project[];
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
@@ -99,8 +125,14 @@ export async function settingsFixture(
     failSnapshotAfterSharing?: boolean;
     failRename?: boolean;
     failSourceRemoval?: boolean;
+    sourceMerge?: boolean;
     repositoryRecovery?:
-      "repair" | "retry" | "matching-source" | "folder-selection";
+      | "repair"
+      | "retry"
+      | "matching-source"
+      | "already-connected"
+      | "reuse-default-connection"
+      | "folder-selection";
     cancelPicker?: boolean;
     folderState?: "connected" | "reconnect" | "locate";
     sourceRows?: {
@@ -110,6 +142,8 @@ export async function settingsFixture(
       folderState: "connected" | "reconnect" | "locate" | "repository-conflict";
       remoteKey?: string;
       removedAt?: string | null;
+      mergedIntoSourceId?: string | null;
+      repository?: NonNullable<Project["sources"]>[number]["repository"];
       queuedChanges?: number;
       gitRepository?: boolean;
       syncStartsAt?: string;
@@ -337,6 +371,7 @@ export async function settingsFixture(
       Object.assign(state, {
         governance: [{ projectId: "one", catalog: { members, access: {} } }],
       });
+    let allowMcpRead = true;
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
     let failedSharing = false,
@@ -722,6 +757,7 @@ export async function settingsFixture(
               return { enabled: true, recovery: true };
             if (action === "jobs") return [];
             if (action === "status") return { connected: true };
+            if (action === "access-status") return { state: "ready" };
             if (action === "review-source-folders")
               return input.paths.map((path: string) => ({
                 path,
@@ -757,6 +793,20 @@ export async function settingsFixture(
                 return {
                   state: "different",
                   matchingSource: { id: "public", name: "public desktop" },
+                };
+              if (
+                (options.repositoryRecovery === "already-connected" &&
+                  input.path === "/Projects/website") ||
+                (options.repositoryRecovery === "reuse-default-connection" &&
+                  input.path === "/Projects/desktop")
+              )
+                return {
+                  state: "verified",
+                  alreadyConnected: {
+                    id: "public",
+                    name: "public desktop",
+                    path: "/Projects/website",
+                  },
                 };
               if (!input.previousRemote) return { state: "needs-owner" };
               return {
@@ -807,9 +857,20 @@ export async function settingsFixture(
           if (command === "auth_capabilities") {
             if (controls.failService)
               throw new Error("This service is unavailable. Try again.");
-            return { auth: { password: true, github: true, magicLink: true } };
+            return {
+              auth: { password: true, github: true, magicLink: true },
+              ...(options.privateCloudBulk && { privateCloudBulk: 1 }),
+            };
           }
           if (command === "settings_command") {
+            if (args.action === "private-cloud-settings")
+              return { allowMcpRead };
+            if (args.action === "set-private-mcp-access") {
+              allowMcpRead = args.input.allowMcpRead;
+              return { allowMcpRead };
+            }
+            if (args.action === "save-all-private-cloud")
+              return { saved: 3, skipped: 2, failed: 0, scanErrors: 0 };
             if (args.action === "memory-newest-edit-wins") {
               state.memoryNewestEditWins = args.input.enabled;
               return null;
@@ -842,6 +903,7 @@ export async function settingsFixture(
                     rolePolicies: 1,
                     policyOperations: 1,
                     sourcesRemoval: 1,
+                    ...(options.sourceMerge ? { sourcesMerge: 1 } : {}),
                     sourceRemoteKey: 1,
                   };
             await wait(controls.delay);
@@ -1029,6 +1091,17 @@ export async function settingsFixture(
               archivedProjects.find(
                 (project) => project.id === args.input.projectId,
               ))! as any;
+            if (args.action === "merge-source") {
+              const source = project.sources.find(
+                (item: { id: string }) => item.id === args.input.sourceId,
+              );
+              if (!source) throw new Error("Source not found");
+              source.mergedIntoSourceId = args.input.targetSourceId;
+              return {
+                sourceId: source.id,
+                mergedIntoSourceId: args.input.targetSourceId,
+              };
+            }
             if (args.action === "delete" || args.action === "purge") {
               const deletedAt = "2026-01-01T00:00:00Z";
               const purgeAfter = new Date(

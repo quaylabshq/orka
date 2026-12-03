@@ -9,6 +9,7 @@ import {
 } from "../connectors/plugin-authorization.js";
 import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
+import { settingsSections } from "./settings-navigation.js";
 import { SettingsPluginUpdates } from "./settings-plugin-updates.js";
 import { SettingsHeading, settingsScope } from "./settings-shared.js";
 
@@ -168,7 +169,7 @@ export function SettingsPluginConnections({ state }: { state: Snapshot }) {
   return (
     <>
       <SettingsHeading
-        title="Connectors"
+        title={settingsSections.connections.label}
         description="Connect assistants to the Orka account on this Mac."
       />
       <section
