@@ -933,6 +933,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [libloading](https://crates.io/crates/libloading/0.7.4) | 0.7.4 | ISC |
 | [libredox](https://crates.io/crates/libredox/0.1.25) | 0.1.25 | MIT |
 | [libsqlite3-sys](https://crates.io/crates/libsqlite3-sys/0.39.1) | 0.39.1 | MIT |
+| [linux-keyutils](https://crates.io/crates/linux-keyutils/0.2.5) | 0.2.5 | Apache-2.0 OR MIT |
 | [linux-raw-sys](https://crates.io/crates/linux-raw-sys/0.12.1) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [litemap](https://crates.io/crates/litemap/0.8.3) | 0.8.3 | Unicode-3.0 |
 | [lock_api](https://crates.io/crates/lock_api/0.4.14) | 0.4.14 | MIT OR Apache-2.0 |

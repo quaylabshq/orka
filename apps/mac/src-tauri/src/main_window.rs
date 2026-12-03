@@ -1,5 +1,7 @@
+#[cfg(any(target_os = "macos", test))]
 const SCHEME: &str = "orka";
 
+#[cfg(any(target_os = "macos", test))]
 pub fn route_opened(urls: &[tauri::Url], current: &str) -> (bool, Option<String>) {
     let mut reveal = false;
     let mut routing_error = None;

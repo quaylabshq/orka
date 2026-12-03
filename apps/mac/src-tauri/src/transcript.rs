@@ -9,7 +9,10 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
+#[cfg(not(unix))]
+use std::io::{Seek, SeekFrom};
 use std::ops::Range;
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -591,9 +594,27 @@ impl Tape {
             let length = (through - from) as usize;
             let initial = bytes.len();
             bytes.resize(initial + length, 0);
+            #[cfg(unix)]
             self.file
                 .read_exact_at(&mut bytes[initial..], range.start + from)
                 .map_err(|error| error.to_string())?;
+            #[cfg(not(unix))]
+            {
+                // The growing tape shares a cursor with its writer. Put it back
+                // even on a failed read so the next append cannot replace data.
+                let position = self
+                    .file
+                    .stream_position()
+                    .map_err(|error| error.to_string())?;
+                self.file
+                    .seek(SeekFrom::Start(range.start + from))
+                    .map_err(|error| error.to_string())?;
+                let read = self.file.read_exact(&mut bytes[initial..]);
+                self.file
+                    .seek(SeekFrom::Start(position))
+                    .map_err(|error| error.to_string())?;
+                read.map_err(|error| error.to_string())?;
+            }
         }
         finish_page(&bytes, start, backwards, Some(self.total))
     }

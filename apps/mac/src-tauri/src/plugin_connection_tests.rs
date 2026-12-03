@@ -93,8 +93,13 @@ fn connector_transport_rejects_unregistered_secrets_and_unsafe_directories() {
     fs::remove_dir_all(&directory).unwrap();
     let other = _f._home.path().join("other");
     fs::create_dir(&other).unwrap();
+    fs::set_permissions(&other, fs::Permissions::from_mode(0o755)).unwrap();
     symlink(&other, &directory).unwrap();
     assert!(crate::plugin_broker::start().is_err());
+    assert_eq!(
+        fs::metadata(&other).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
     fs::remove_file(&directory).unwrap();
 }
 
