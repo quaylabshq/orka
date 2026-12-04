@@ -12,7 +12,11 @@ func (s *Store) appendLog(q *Queries, project string, event Object, wide bool, k
 			ids = append(ids, id)
 		}
 	}
-	profiles := q.Rows("select user_id,label from orka.env_profiles where user_id=any($1::uuid[])", ids)
+	ids = unique(ids)
+	var profiles []Object
+	if len(ids) > 0 {
+		profiles = q.Rows("select user_id,label from orka.env_profiles where user_id=any($1::uuid[])", ids)
+	}
 	name := func(id string) string {
 		for _, p := range profiles {
 			if text(p["user_id"]) == id {
@@ -113,15 +117,32 @@ func projectRestoreWindowDays(q *Queries) int64 {
 	return days
 }
 
+const projectBlobCleanupBatch = 64
+
 func (s *Store) cleanupBlobs(ctx context.Context) {
+	// Page through the queue without a transaction so no row lock is held
+	// while project files are removed from disk. A failed removal stays queued
+	// and the keyset cursor moves past it, so it is retried on the next run.
 	q := &Queries{ctx: ctx, db: s.Pool}
-	for _, row := range q.Rows("select project_id from orka.project_blob_cleanup") {
-		project := text(row["project_id"])
-		if err := s.Blobs.RemoveProject(project); err != nil {
+	after := ""
+	for {
+		rows := q.Rows("select project_id::text as project_id from orka.project_blob_cleanup where project_id::text>$1 order by project_id::text limit $2", after, projectBlobCleanupBatch)
+		if q.err != nil {
 			log.Print("project_blob_cleanup_pending")
-			continue
+			return
 		}
-		q.Exec("delete from orka.project_blob_cleanup where project_id=$1", project)
+		for _, row := range rows {
+			project := text(row["project_id"])
+			after = project
+			if err := s.Blobs.RemoveProject(project); err != nil {
+				log.Print("project_blob_cleanup_pending")
+				continue
+			}
+			q.Exec("delete from orka.project_blob_cleanup where project_id=$1", project)
+		}
+		if len(rows) < projectBlobCleanupBatch {
+			return
+		}
 	}
 }
 func (s *Store) mutateProject(q *Queries, user string, input Object) any {
