@@ -1478,53 +1478,11 @@ async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_
     assert!(!mirror.exists());
 }
 
-/// Write an Antigravity summaries index the way the app, CLI and IDE do:
-/// one row per conversation naming its workspace and owning data folder.
-fn antigravity_index(home: &Path, data_dir: &str, rows: &[(&str, &str, &Path, &str)]) {
-    let folder = home.join(".gemini").join(data_dir);
-    fs::create_dir_all(folder.join("conversations")).unwrap();
-    let path = folder.join("conversation_summaries.db");
-    let _ = fs::remove_file(&path);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY NOT NULL, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, app_data_dir TEXT, raw_summary BLOB NOT NULL)",
-    )
-    .unwrap();
-    for (id, title, cwd, owner) in rows {
-        let uri = reqwest::Url::from_file_path(cwd).unwrap().to_string();
-        db.execute(
-            "INSERT INTO conversation_summaries VALUES(?,?,?,'',0,?,x'')",
-            rusqlite::params![id, title, json!([uri]).to_string(), owner],
-        )
-        .unwrap();
-    }
-}
-
-fn antigravity_steps(home: &Path, data_dir: &str, id: &str, steps: &[(i64, Vec<u8>)]) {
-    let path = home
-        .join(".gemini")
-        .join(data_dir)
-        .join("conversations")
-        .join(format!("{id}.db"));
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let _ = fs::remove_file(&path);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, step_payload BLOB)",
-    )
-    .unwrap();
-    for (index, (kind, payload)) in steps.iter().enumerate() {
-        db.execute(
-            "INSERT INTO steps VALUES(?,?,?)",
-            rusqlite::params![index as i64, kind, payload],
-        )
-        .unwrap();
-    }
-}
-
 #[tokio::test]
 async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_explicit_snapshot() {
-    use crate::antigravity_sessions::tests::{message, reply, tool, user};
+    use crate::antigravity_sessions::tests::{
+        antigravity_index, antigravity_steps, message, reply, tool, user,
+    };
     let mut f = Fixture::new();
     prepare(&mut f);
     f.db = db::open().unwrap();
