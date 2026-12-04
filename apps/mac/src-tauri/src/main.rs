@@ -1,4 +1,5 @@
 mod account_profile;
+mod agent_sessions;
 mod attention;
 mod auth;
 mod bundles;
@@ -27,6 +28,7 @@ mod memory_upload_review;
 mod menu_bar;
 mod native;
 mod onboarding;
+mod opencode_sessions;
 mod packages;
 mod pi_sessions;
 mod plans;
