@@ -7,6 +7,7 @@ import React, {
   type CSSProperties,
 } from "react";
 import {
+  ArrowRightLeftIcon,
   ChevronDownIcon,
   DownloadIcon,
   CopyIcon,
@@ -161,7 +162,7 @@ export function SessionLauncher({
     (option) => option.tool === tool && option.mode === "resume",
   );
   const actionLabel =
-    resource.source === "pi"
+    resource.source === "pi" && primary?.mode !== "handoff"
       ? "Open in Pi"
       : primary?.mode === "handoff"
         ? primary.destination === "desktop"
@@ -237,210 +238,236 @@ export function SessionLauncher({
       </React.Fragment>
     );
   };
+  const toolDisplayName = (value: SessionTool) =>
+    value === "claude" ? "Claude" : value === "codex" ? "Codex" : "Pi";
   return (
     <div className="session-launcher">
-      <Button
-        variant="primary"
-        size="sm"
-        className="session-launcher-open"
-        aria-label={actionLabel}
-        title={
-          primary?.reason ??
-          (current?.error
-            ? "Open the menu to retry checking apps"
-            : primary
-              ? primary.mode === "handoff" && primary.destination !== "desktop"
-                ? `Starts a new conversation immediately in ${label}`
-                : actionLabel
-              : current
-                ? "No compatible app available"
-                : "Checking apps…")
-        }
-        disabled={busy || !tool || !primary?.available}
-        onClick={() => void actions.resume(primary)}
-      >
-        {tool && <AppIcon option={primary} tool={primary?.tool ?? tool} />}{" "}
-        {actionLabel}
-      </Button>
-      <ActionPopover
-        label="Open session"
-        className="session-launcher-popover"
-        onOpenChange={(open) => {
-          if (open) productAction()("session_launcher_opened");
-          if (open && current) setRefresh((value) => value + 1);
-        }}
-        trigger={
-          <IconButton
-            ref={triggerRef}
-            icon={ChevronDownIcon}
-            size="sm"
-            variant="primary"
-            className="session-launcher-trigger"
-            aria-label="Choose how to open session"
-            aria-haspopup="menu"
-            disabled={busy}
-          />
-        }
-      >
+      {actions.pendingHandoff && (
         <div
-          ref={menu}
-          role="menu"
-          aria-label="Open session"
-          onKeyDown={(event) => {
-            const items = Array.from(
-              menu.current?.querySelectorAll<HTMLButtonElement>(
-                '[role="menuitem"]:not(:disabled)',
-              ) ?? [],
-            );
-            const index = items.indexOf(
-              document.activeElement as HTMLButtonElement,
-            );
-            const next =
-              event.key === "ArrowDown"
-                ? items[(index + 1) % items.length]
-                : event.key === "ArrowUp"
-                  ? items[(index - 1 + items.length) % items.length]
-                  : event.key === "Home"
-                    ? items[0]
-                    : event.key === "End"
-                      ? items[items.length - 1]
-                      : undefined;
-            if (next) {
-              event.preventDefault();
-              next.focus();
-            }
-          }}
+          className="session-launcher-handoff-pending"
+          role="status"
+          aria-live="polite"
         >
-          {!current ? (
-            <div className="session-launcher-skeleton">
-              <span className="sr-only" role="status">
-                Checking apps…
-              </span>
-              {[132, 156, 118].map((width) => (
-                <span
-                  key={width}
-                  aria-hidden="true"
-                  style={{ "--skeleton-width": `${width}px` } as CSSProperties}
-                />
-              ))}
-            </div>
-          ) : current.error ? null : (
-            <>
-              {visibleOptions.map(renderOption)}
-              {forkOptions.length > 0 && (
-                <div role="separator" className="session-launcher-separator" />
-              )}
-              {forkOptions.map((forkOption) => {
-                const name = `fork:${forkOption.tool}:${forkOption.destination}`;
-                const hint =
-                  forkOption.forkReason ??
-                  (forkOption.destination === "desktop"
-                    ? "Creates another session"
-                    : `Creates another session in ${forkOption.label}`);
-                return (
-                  <React.Fragment key={name}>
-                    <Button
-                      variant="tertiary"
-                      size="sm"
-                      role="menuitem"
-                      disabled={
-                        busy ||
-                        !(forkOption.forkAvailable ?? forkOption.available)
-                      }
-                      title={hint}
-                      aria-describedby={hintId(name)}
-                      onClick={() => void actions.resume(forkOption, true)}
-                    >
-                      <AppIcon option={forkOption} tool={forkOption.tool} />
-                      <span className="session-launcher-option-text">
-                        Fork and open in {targetLabel(forkOption)}
-                      </span>
-                    </Button>
-                    <span id={hintId(name)} hidden>
-                      {hint}
-                    </span>
-                  </React.Fragment>
-                );
-              })}
-              {options.length === 0 && (
-                <p className="session-launcher-status">
-                  No compatible app available.
-                </p>
-              )}
-            </>
-          )}
-          {!current?.error && (
-            <div role="separator" className="session-launcher-separator" />
-          )}
-          {sessionSelection !== null && (
-            <CopyLinkButton
-              value={JSON.stringify([key, sessionSelection])}
-              label="Copy session prompt"
-              usageEvent="session_prompt_copied"
-              errorTitle="Couldn’t copy session prompt"
-              loadValue={actions.sessionPrompt}
-              icon={CopyIcon}
-              variant="tertiary"
-              role="menuitem"
-              disabled={busy}
-              onError={(message) =>
-                setCopyFailure(message ? { key, message } : null)
-              }
-            />
-          )}
-          {sessionSelection !== null && (
-            <Button
-              variant="tertiary"
-              size="sm"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => void actions.exportZip(sessionSelection)}
-            >
-              <Icon icon={DownloadIcon} /> Download session (.zip)…
-            </Button>
-          )}
-          {onShareHandoff && (
-            <Button
-              variant="tertiary"
-              size="sm"
-              role="menuitem"
-              disabled={busy}
-              onClick={() => onShareHandoff(() => triggerRef.current)}
-            >
-              <Icon icon={Share2Icon} /> Share handoff link…
-            </Button>
-          )}
+          <span className="session-launcher-handoff-label">
+            <Icon icon={ArrowRightLeftIcon} />
+            <span>Context handoff pending</span>
+          </span>
+          <span className="session-launcher-handoff-route">
+            {toolDisplayName(actions.pendingHandoff.from)} →{" "}
+            {toolDisplayName(actions.pendingHandoff.to)}
+          </span>
         </div>
-        {copyFailure?.key === key && (
-          <p
-            role="alert"
-            className="session-launcher-status session-launcher-copy-error"
-          >
-            {copyFailure.message}
-          </p>
-        )}
-        {hosts.length > 1 && host && (
-          <div className="session-launcher-host" data-keep-open>
-            <span>Terminal</span>
-            <PermissionSelect
-              label="Terminal application"
-              value={host}
+      )}
+      <div className="session-launcher-controls">
+        <Button
+          variant="primary"
+          size="sm"
+          className="session-launcher-open"
+          aria-label={actionLabel}
+          title={
+            primary?.reason ??
+            (current?.error
+              ? "Open the menu to retry checking apps"
+              : primary
+                ? primary.mode === "handoff" &&
+                  primary.destination !== "desktop"
+                  ? `Starts a new conversation immediately in ${label}`
+                  : actionLabel
+                : current
+                  ? "No compatible app available"
+                  : "Checking apps…")
+          }
+          disabled={busy || !tool || !primary?.available}
+          onClick={() => void actions.resume(primary)}
+        >
+          {tool && <AppIcon option={primary} tool={primary?.tool ?? tool} />}{" "}
+          {actionLabel}
+        </Button>
+        <ActionPopover
+          label="Open session"
+          className="session-launcher-popover"
+          onOpenChange={(open) => {
+            if (open) productAction()("session_launcher_opened");
+            if (open && current) setRefresh((value) => value + 1);
+          }}
+          trigger={
+            <IconButton
+              ref={triggerRef}
+              icon={ChevronDownIcon}
+              size="sm"
+              variant="primary"
+              className="session-launcher-trigger"
+              aria-label="Choose how to open session"
+              aria-haspopup="menu"
               disabled={busy}
-              options={hosts.map((option) => ({
-                value: option.destination,
-                label: option.label,
-              }))}
-              onChange={(destination) => {
-                setTerminalChoice({ key, destination });
-                // The saved terminal becomes the default for every session.
-                void invoke("set_session_terminal", { destination }).catch(
-                  (error: unknown) => onError(String(error)),
-                );
-              }}
             />
+          }
+        >
+          <div
+            ref={menu}
+            role="menu"
+            aria-label="Open session"
+            onKeyDown={(event) => {
+              const items = Array.from(
+                menu.current?.querySelectorAll<HTMLButtonElement>(
+                  '[role="menuitem"]:not(:disabled)',
+                ) ?? [],
+              );
+              const index = items.indexOf(
+                document.activeElement as HTMLButtonElement,
+              );
+              const next =
+                event.key === "ArrowDown"
+                  ? items[(index + 1) % items.length]
+                  : event.key === "ArrowUp"
+                    ? items[(index - 1 + items.length) % items.length]
+                    : event.key === "Home"
+                      ? items[0]
+                      : event.key === "End"
+                        ? items[items.length - 1]
+                        : undefined;
+              if (next) {
+                event.preventDefault();
+                next.focus();
+              }
+            }}
+          >
+            {!current ? (
+              <div className="session-launcher-skeleton">
+                <span className="sr-only" role="status">
+                  Checking apps…
+                </span>
+                {[132, 156, 118].map((width) => (
+                  <span
+                    key={width}
+                    aria-hidden="true"
+                    style={
+                      { "--skeleton-width": `${width}px` } as CSSProperties
+                    }
+                  />
+                ))}
+              </div>
+            ) : current.error ? null : (
+              <>
+                {visibleOptions.map(renderOption)}
+                {forkOptions.length > 0 && (
+                  <div
+                    role="separator"
+                    className="session-launcher-separator"
+                  />
+                )}
+                {forkOptions.map((forkOption) => {
+                  const name = `fork:${forkOption.tool}:${forkOption.destination}`;
+                  const hint =
+                    forkOption.forkReason ??
+                    (forkOption.destination === "desktop"
+                      ? "Creates another session"
+                      : `Creates another session in ${forkOption.label}`);
+                  return (
+                    <React.Fragment key={name}>
+                      <Button
+                        variant="tertiary"
+                        size="sm"
+                        role="menuitem"
+                        disabled={
+                          busy ||
+                          !(forkOption.forkAvailable ?? forkOption.available)
+                        }
+                        title={hint}
+                        aria-describedby={hintId(name)}
+                        onClick={() => void actions.resume(forkOption, true)}
+                      >
+                        <AppIcon option={forkOption} tool={forkOption.tool} />
+                        <span className="session-launcher-option-text">
+                          Fork and open in {targetLabel(forkOption)}
+                        </span>
+                      </Button>
+                      <span id={hintId(name)} hidden>
+                        {hint}
+                      </span>
+                    </React.Fragment>
+                  );
+                })}
+                {options.length === 0 && (
+                  <p className="session-launcher-status">
+                    No compatible app available.
+                  </p>
+                )}
+              </>
+            )}
+            {!current?.error && (
+              <div role="separator" className="session-launcher-separator" />
+            )}
+            {sessionSelection !== null && (
+              <CopyLinkButton
+                value={JSON.stringify([key, sessionSelection])}
+                label="Copy session prompt"
+                usageEvent="session_prompt_copied"
+                errorTitle="Couldn’t copy session prompt"
+                loadValue={actions.sessionPrompt}
+                icon={CopyIcon}
+                variant="tertiary"
+                role="menuitem"
+                disabled={busy}
+                onError={(message) =>
+                  setCopyFailure(message ? { key, message } : null)
+                }
+              />
+            )}
+            {sessionSelection !== null && (
+              <Button
+                variant="tertiary"
+                size="sm"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => void actions.exportZip(sessionSelection)}
+              >
+                <Icon icon={DownloadIcon} /> Download session (.zip)…
+              </Button>
+            )}
+            {onShareHandoff && (
+              <Button
+                variant="tertiary"
+                size="sm"
+                role="menuitem"
+                disabled={busy}
+                onClick={() => onShareHandoff(() => triggerRef.current)}
+              >
+                <Icon icon={Share2Icon} /> Share handoff link…
+              </Button>
+            )}
           </div>
-        )}
-      </ActionPopover>
+          {copyFailure?.key === key && (
+            <p
+              role="alert"
+              className="session-launcher-status session-launcher-copy-error"
+            >
+              {copyFailure.message}
+            </p>
+          )}
+          {hosts.length > 1 && host && (
+            <div className="session-launcher-host" data-keep-open>
+              <span>Terminal</span>
+              <PermissionSelect
+                label="Terminal application"
+                value={host}
+                disabled={busy}
+                options={hosts.map((option) => ({
+                  value: option.destination,
+                  label: option.label,
+                }))}
+                onChange={(destination) => {
+                  setTerminalChoice({ key, destination });
+                  // The saved terminal becomes the default for every session.
+                  void invoke("set_session_terminal", { destination }).catch(
+                    (error: unknown) => onError(String(error)),
+                  );
+                }}
+              />
+            </div>
+          )}
+        </ActionPopover>
+      </div>
       {actions.manualCommand && (
         <Modal
           title={`Continue in ${actions.manualDestination}`}

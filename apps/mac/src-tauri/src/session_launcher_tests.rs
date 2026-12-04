@@ -18,6 +18,7 @@ struct FakeHost {
     cli_error: Option<&'static str>,
     desktop_cli_error: Option<&'static str>,
     scope_change: Option<(&'static str, Value)>,
+    project_change: Option<Value>,
     fork_change: Option<&'static str>,
     forks: RefCell<Vec<Value>>,
     calls: RefCell<Vec<Value>>,
@@ -75,6 +76,16 @@ impl Host for FakeHost {
     fn installed(&self, destination: Destination, tool: Tool) -> bool {
         if let Some((key, value)) = &self.scope_change {
             db::set(&db::open().unwrap(), key, value).unwrap();
+        }
+        if let Some(project) = &self.project_change {
+            db::upsert(
+                &db::open().unwrap(),
+                "projects",
+                project["id"].as_str().unwrap(),
+                "",
+                project,
+            )
+            .unwrap();
         }
         self.missing != Some(destination) && self.missing_target != Some((destination, tool))
     }
@@ -223,7 +234,6 @@ fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
     let original = crate::history::resource_records(&resource).unwrap();
     let host = FakeHost::default();
     assert!(session_launcher::resume_with(id, Tool::Pi, Destination::Desktop, &host).is_err());
-    assert!(session_launcher::resume_with(id, Tool::Claude, Destination::Terminal, &host).is_err());
     let options = json!(session_launcher::options_with(id, &host).unwrap());
     assert_eq!(options[0]["tool"], "pi");
     assert_eq!(options[0]["mode"], "fork");
@@ -231,7 +241,18 @@ fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
         .as_array()
         .unwrap()
         .iter()
+        .filter(|option| option["tool"] == "pi")
         .all(|option| option["destination"] != "desktop"));
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["tool"] == "claude" && option["mode"] == "handoff"));
+    assert!(options
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["tool"] == "codex" && option["mode"] == "handoff"));
 
     let lock = crate::projects::lock().unwrap();
     let first = session_launcher::resume_with(id, Tool::Pi, Destination::Terminal, &host).unwrap();
@@ -1795,7 +1816,7 @@ fn capability_reads_do_not_write_or_queue_and_hide_absent_terminals() {
     };
     let binding = indexer::binding(&f.db, id).unwrap();
     let options = serde_json::to_value(session_launcher::options_with(id, &host).unwrap()).unwrap();
-    assert_eq!(options.as_array().unwrap().len(), 6);
+    assert_eq!(options.as_array().unwrap().len(), 8);
     assert_eq!(options[0]["tool"], "codex");
     assert_eq!(options[0]["destination"], "desktop");
     assert_eq!(options[0]["available"], true);
@@ -2497,6 +2518,8 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
     let prompt = session_launcher::handoff_prompt(&id).unwrap();
     let text = prompt["text"].as_str().unwrap();
     assert!(text.contains(&long));
+    assert!(text.contains("First request"));
+    assert!(!text.contains("omitted 1 item"));
     assert!(text.contains("Continue the latest task"));
     assert!(text.contains(HISTORICAL_CONTEXT_WARNING));
     assert_eq!(text.matches("Repeated request").count(), 2);
@@ -2511,7 +2534,11 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
         0o600
     );
     let exported = fs::read_to_string(&path).unwrap();
-    assert_eq!(exported, text);
+    assert!(!exported.contains(&long));
+    assert!(exported.contains("First request"));
+    assert_eq!(exported.matches("Repeated request").count(), 2);
+    assert!(exported.contains("omitted 1 item"));
+    assert!(exported.contains(&format!("open Orka session {id} on the source Mac")));
     assert!(exported.contains(HISTORICAL_CONTEXT_WARNING));
     assert!(host.calls.borrow()[0]["prompt"]
         .as_str()
@@ -2528,7 +2555,7 @@ fn portable_context_is_complete_readable_and_handoffs_are_immutable() {
     let later =
         session_launcher::resume_with(&id, Tool::Codex, Destination::Desktop, &host).unwrap();
     assert_ne!(later["handoff"], first["handoff"]);
-    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(fs::read_to_string(&path).unwrap(), exported);
     fs::write(&path, "local edit").unwrap();
     resource["revision"] = json!(1);
     replace_records(&f, &mut resource, &original_records);
@@ -3185,4 +3212,159 @@ fn cli_homes_are_passed_only_when_configured_or_not_the_default() {
         String::from_utf8(result.stdout).unwrap(),
         format!("{}\nunset\n", temp.path().display())
     );
+}
+
+#[test]
+fn cross_tool_handoff_budgets_long_sessions_and_supports_pi_routes() {
+    let f = Fixture::new();
+    let project_id = f.project["id"].as_str().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let native_id = uuid::Uuid::new_v4().to_string();
+    let mut records = vec![
+        json!({"type":"user","sessionId":native_id,"cwd":f.root,"message":{"role":"user","content":"Original goal: migrate handoffs"}}),
+        json!({"type":"assistant","sessionId":native_id,"cwd":f.root,"message":{"role":"assistant","content":[{"type":"text","text":"Starting migration."}]}}),
+    ];
+    for turn in 0..90 {
+        records.push(json!({"type":"user","sessionId":native_id,"cwd":f.root,"message":{"role":"user","content":format!("Turn {turn}: {}", "a".repeat(600))}}));
+        records.push(json!({"type":"assistant","sessionId":native_id,"cwd":f.root,"message":{"role":"assistant","content":[{"type":"text","text":format!("Reply {turn}: {}", "b".repeat(600))}]}}));
+    }
+    records.push(json!({"type":"user","sessionId":native_id,"cwd":f.root,"message":{"role":"user","content":"Latest user ask"}}));
+    records.push(json!({"type":"assistant","sessionId":native_id,"cwd":f.root,"message":{"role":"assistant","content":[{"type":"text","text":"Latest assistant answer"}]}}));
+    let content = native::encode(&records);
+    let resource = json!({
+        "resourceId": id,
+        "projectId": project_id,
+        "kind": "session",
+        "source": "claude",
+        "logicalPath": format!("claude/{id}"),
+        "title": "Long migration session",
+        "files": [{"path":"session.jsonl","hash":db::blob(&content).unwrap(),"size":content.len(),"executable":false}],
+        "deleted": false,
+        "revision": 1,
+        "updatedAt": db::now(),
+    });
+    db::upsert(&f.db, "resources", &id, project_id, &resource).unwrap();
+
+    let host = FakeHost::default();
+    let launched =
+        session_launcher::resume_with(&id, Tool::Codex, Destination::Terminal, &host).unwrap();
+    let handoff_path = PathBuf::from(launched["handoff"].as_str().unwrap());
+    let artifact = fs::read_to_string(&handoff_path).unwrap();
+    assert!(artifact.len() <= crate::session_presentation::HANDOFF_HISTORY_BYTE_CAP + 1_024);
+    assert!(artifact.contains("Original goal: migrate handoffs"));
+    assert!(artifact.contains("Latest user ask"));
+    assert!(artifact.contains("Latest assistant answer"));
+    assert!(artifact.contains("omitted "));
+    assert!(artifact.contains(&format!("open Orka session {id} on the source Mac")));
+
+    // Cross-tool handoff to Pi in a terminal succeeds, while Pi desktop stays rejected.
+    let to_pi = session_launcher::resume_with(&id, Tool::Pi, Destination::Terminal, &host).unwrap();
+    assert!(to_pi["handoff"].is_string());
+    assert!(session_launcher::resume_with(&id, Tool::Pi, Destination::Desktop, &host).is_err());
+
+    // Pi session can hand off to Claude in a terminal.
+    let pi_resource = session(&f, "pi", true);
+    let pi_id = pi_resource["resourceId"].as_str().unwrap();
+    let from_pi =
+        session_launcher::resume_with(pi_id, Tool::Claude, Destination::Terminal, &host).unwrap();
+    assert!(from_pi["handoff"].is_string());
+}
+
+#[test]
+fn governance_activation_while_launching_requires_a_fresh_handoff() {
+    let f = Fixture::new();
+    let resource = session(&f, "claude", true);
+    let mut project = f.project.clone();
+    project["governed"] = json!(true);
+    let host = FakeHost {
+        project_change: Some(project),
+        ..FakeHost::default()
+    };
+    let error = session_launcher::resume_with(
+        resource["resourceId"].as_str().unwrap(),
+        Tool::Pi,
+        Destination::Terminal,
+        &host,
+    )
+    .unwrap_err();
+    assert!(error.contains("Project access settings changed"));
+    assert!(!f.root.join(".orka/handoffs").exists());
+    assert!(host.calls.borrow().is_empty());
+}
+
+#[test]
+fn governed_cross_tool_pi_handoffs_keep_sources_in_selected_shares() {
+    let mut f = Fixture::new();
+    let source_id = uuid::Uuid::new_v4().to_string();
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
+    f.project["sources"] = json!([{"id":source_id,"path":f.root}]);
+    let project_id = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", project_id, "", &f.project).unwrap();
+
+    for (source, target) in [("claude", Tool::Pi), ("pi", Tool::Claude)] {
+        let mut original = session(&f, source, true);
+        original["sourceId"] = json!(source_id);
+        let inherited = uuid::Uuid::new_v4().to_string();
+        original["contextSources"] = json!([inherited]);
+        let original_id = original["resourceId"].as_str().unwrap();
+        db::upsert(&f.db, "resources", original_id, project_id, &original).unwrap();
+        let launch = session_launcher::resume_with(
+            original_id,
+            target,
+            Destination::Terminal,
+            &FakeHost::default(),
+        )
+        .unwrap();
+        let artifact = launch["handoff"].as_str().unwrap();
+        let initial_prompt = format!("Continue from {artifact}");
+        let id = uuid::Uuid::new_v4();
+        let (directory, records) = if target == Tool::Pi {
+            (
+                crate::pi_sessions::directory().unwrap(),
+                vec![
+                    json!({"type":"session","version":3,"id":id,"cwd":f.root}),
+                    json!({"type":"message","id":"user","parentId":null,"message":{"role":"user","content":initial_prompt}}),
+                ],
+            )
+        } else {
+            (
+                native::claude_home()
+                    .unwrap()
+                    .join("projects")
+                    .join("fixture"),
+                vec![
+                    json!({"type":"user","sessionId":id,"cwd":f.root,"message":{"role":"user","content":initial_prompt}}),
+                ],
+            )
+        };
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(
+            directory.join(format!("{id}.jsonl")),
+            native::encode(&records),
+        )
+        .unwrap();
+
+        let items = indexer::discover(&f.db, &f.project, "session").unwrap();
+        let local = items
+            .iter()
+            .find(|item| item["nativeId"] == id.to_string())
+            .unwrap();
+        let mut request = json!({"accountId":db::get(&f.db,"user").unwrap(),"serviceOrigin":"https://example.invalid","projectId":project_id,"kind":"session","resourceId":local["resource"]["resourceId"]});
+        let preview = crate::selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+        request["previewToken"] = preview["previewToken"].clone();
+        if target == Tool::Pi {
+            request["acknowledgedPiPreviewToken"] = preview["previewToken"].clone();
+        }
+        let receipt = crate::selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+        let queued = f
+            .outbox()
+            .into_iter()
+            .find(|change| change["id"] == receipt["requestId"])
+            .unwrap();
+        assert_eq!(
+            queued["resource"]["contextSources"],
+            json!([inherited, original_id])
+        );
+    }
 }
