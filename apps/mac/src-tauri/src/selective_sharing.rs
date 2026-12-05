@@ -96,6 +96,7 @@ pub(crate) async fn configure_team_preview(input: &mut Value) {
             json!(preferences.is_ok_and(|prefs| prefs["includeToolCalls"] == true));
     }
     input["compactSession"] = json!(true);
+    input["sessionFiles"] = json!(caps["sessionFiles"] == 1);
 }
 
 pub fn preview(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
@@ -160,6 +161,7 @@ pub(crate) fn preview_from_local_with_progress(
     let is_pi = resource["source"] == "pi";
     let compact = resource["kind"] == "session" && input["compactSession"] == true;
     let include_tools = compact && input["includeToolCalls"] == true;
+    let with_files = compact && input["sessionFiles"] == true;
     let pi_scope = if resource["nativeSession"] == true {
         let snapshot = crate::local_resources::live_session(db, project, local)?;
         if resource["files"] != json!(snapshot.content.manifest()) {
@@ -172,6 +174,7 @@ pub(crate) fn preview_from_local_with_progress(
                 &mut resource,
                 &snapshot.redacted_records,
                 include_tools,
+                with_files,
             )?;
         } else {
             resource["files"] = json!(snapshot.content.persist()?);
@@ -185,7 +188,7 @@ pub(crate) fn preview_from_local_with_progress(
             .transpose()?
     } else if compact {
         let records = crate::history::resource_records(&resource)?;
-        crate::team_compact_session::prepare(&mut resource, &records, include_tools)?;
+        crate::team_compact_session::prepare(&mut resource, &records, include_tools, with_files)?;
         None
     } else if is_pi {
         Some(pi_preview_scope(&crate::history::resource_records(

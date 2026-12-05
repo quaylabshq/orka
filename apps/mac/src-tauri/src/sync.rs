@@ -1087,7 +1087,12 @@ async fn prepare_automatic_team_session(
     let id = value["id"].as_str().ok_or("Missing request ID")?;
     let mut replacement = value.clone();
     let records = crate::history::resource_records(&replacement["resource"])?;
-    crate::team_compact_session::prepare(&mut replacement["resource"], &records, include_tools)?;
+    crate::team_compact_session::prepare(
+        &mut replacement["resource"],
+        &records,
+        include_tools,
+        caps["sessionFiles"] == 1,
+    )?;
 
     // Reconcile the old bytes before replacing their immutable request ID.
     // A lost response to the reconcile call can be retried with the same ID.

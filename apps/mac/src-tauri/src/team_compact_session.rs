@@ -15,11 +15,22 @@ pub(crate) fn compact(resource: &Value) -> bool {
     resource["sessionFormat"] == FORMAT
 }
 
-pub(crate) fn prepare(resource: &mut Value, records: &[Value], include_tools: bool) -> Result<()> {
+pub(crate) fn prepare(
+    resource: &mut Value,
+    records: &[Value],
+    include_tools: bool,
+    with_files: bool,
+) -> Result<()> {
     let source = resource["source"]
         .as_str()
         .ok_or("Missing session provider")?;
-    let content = private_cloud::transcript(records, source, include_tools)?;
+    let mut content = private_cloud::transcript(records, source, include_tools)?;
+    if with_files {
+        let files = touched_files(records, source)?;
+        if !files.is_empty() {
+            content["files"] = json!(files);
+        }
+    }
     let bytes = serde_json::to_vec(&content).map_err(|error| error.to_string())?;
     if bytes.len() > LIMIT {
         return Err("This conversation exceeds the limit for compact team sharing.".into());
@@ -37,6 +48,73 @@ pub(crate) fn prepare(resource: &mut Value, records: &[Value], include_tools: bo
         "path": PATH, "size": encoded.len(), "hash": db::blob(&encoded)?, "executable": false,
     }]);
     Ok(())
+}
+
+const FILE_LIMIT: usize = 1000;
+
+/// Files the session's agent read or changed, relative to the session folder.
+/// Only paths are kept, so a teammate's handoff can point at files without
+/// sharing tool output. Paths outside the folder or with secrets are dropped.
+pub(crate) fn touched_files(records: &[Value], provider: &str) -> Result<Vec<String>> {
+    let Some(root) = crate::session_translation::resume_cwd(provider, records) else {
+        return Ok(Vec::new());
+    };
+    let mut files = Vec::<String>::new();
+    for turn in crate::handoffs::transcript(records, true)? {
+        for tool in turn.tools {
+            for path in tool_paths(&tool.input) {
+                let path = std::path::Path::new(&path);
+                let relative = if path.is_absolute() {
+                    match path.strip_prefix(&root) {
+                        Ok(relative) => relative.to_path_buf(),
+                        Err(_) => continue,
+                    }
+                } else {
+                    path.to_path_buf()
+                };
+                if relative.as_os_str().is_empty()
+                    || relative
+                        .components()
+                        .any(|part| !matches!(part, std::path::Component::Normal(_)))
+                {
+                    continue;
+                }
+                let Some(text) = relative.to_str() else {
+                    continue;
+                };
+                if text.len() > 1024
+                    || crate::session_redaction::SessionRedactor::text(text) != text
+                    || files.iter().any(|known| known == text)
+                {
+                    continue;
+                }
+                files.push(text.to_owned());
+                if files.len() == FILE_LIMIT {
+                    return Ok(files);
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn tool_paths(input: &str) -> Vec<String> {
+    if let Ok(Value::Object(arguments)) = serde_json::from_str::<Value>(input) {
+        return ["file_path", "path", "notebook_path"]
+            .iter()
+            .filter_map(|key| arguments.get(*key)?.as_str())
+            .map(str::to_owned)
+            .collect();
+    }
+    input
+        .lines()
+        .filter_map(|line| {
+            ["*** Add File: ", "*** Update File: ", "*** Delete File: "]
+                .iter()
+                .find_map(|prefix| line.strip_prefix(prefix))
+        })
+        .map(|path| path.trim().to_owned())
+        .collect()
 }
 
 fn content(encoded: &[u8], provider: &Value) -> Result<Value> {
@@ -176,5 +254,60 @@ mod tests {
         let mut corrupt = encoded.clone();
         corrupt.push(0);
         assert!(content(&corrupt, &json!("codex")).is_err());
+    }
+
+    #[test]
+    fn touched_files_keep_paths_inside_the_session_folder_without_tool_output() {
+        let tool = |id: &str, name: &str, input: Value| {
+            json!({"type":"assistant","sessionId":"s","cwd":"/work/app","message":{"role":"assistant",
+                "content":[{"type":"tool_use","id":id,"name":name,"input":input}]}})
+        };
+        let records = vec![
+            json!({"type":"user","sessionId":"s","cwd":"/work/app","message":{"role":"user","content":"Fix the parser"}}),
+            tool("1", "Read", json!({"file_path":"/work/app/src/parse.rs"})),
+            tool(
+                "2",
+                "Edit",
+                json!({"file_path":"/work/app/src/parse.rs","old_string":"a","new_string":"b"}),
+            ),
+            tool(
+                "3",
+                "Read",
+                json!({"file_path":"/Users/someone/.ssh/config"}),
+            ),
+            tool(
+                "4",
+                "Write",
+                json!({"file_path":"../outside.txt","content":"x"}),
+            ),
+            tool(
+                "5",
+                "apply_patch",
+                json!("*** Begin Patch\n*** Add File: tests/parse_test.rs\n+ok\n*** End Patch"),
+            ),
+            tool("6", "Bash", json!({"command":"cat /work/app/secret.env"})),
+            json!({"type":"assistant","sessionId":"s","cwd":"/work/app","message":{"role":"assistant","content":"Done"}}),
+        ];
+        assert_eq!(
+            touched_files(&records, "claude").unwrap(),
+            vec!["src/parse.rs", "tests/parse_test.rs"]
+        );
+        let mut resource = json!({"source":"claude","title":"Fix the parser"});
+        prepare(&mut resource, &records, false, true).unwrap();
+        let bytes = blob(&resource, &db::blob_read).unwrap();
+        let shared = content(&bytes, &json!("claude")).unwrap();
+        assert_eq!(
+            shared["files"],
+            json!(["src/parse.rs", "tests/parse_test.rs"])
+        );
+        assert_eq!(shared["includeToolCalls"], false);
+        assert!(!shared.to_string().contains("old_string"));
+        let mut older = json!({"source":"claude","title":"Fix the parser"});
+        prepare(&mut older, &records, false, false).unwrap();
+        let bytes = blob(&older, &db::blob_read).unwrap();
+        assert!(content(&bytes, &json!("claude"))
+            .unwrap()
+            .get("files")
+            .is_none());
     }
 }
