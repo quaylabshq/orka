@@ -117,7 +117,7 @@ const forbidden = files.filter((path) => {
     ((name === ".env" || name.startsWith(".env.")) &&
       name !== ".env.example") ||
     /\.(pem|key|p12|pfx|sqlite\w*|db|dump|log|dmg)$/.test(name) ||
-    /(^|\/)(node_modules|target|dist|artifacts|\.runtime|backups|\.orka)\//.test(
+    /(^|\/)(node_modules|target|dist|artifacts|\.runtime|backups|\.orka|\.scratch)\//.test(
       path,
     )
   );
@@ -139,6 +139,7 @@ for (const path of [
   "nested/data.sqlite",
   ".runtime/example.json",
   "artifacts/example.json",
+  ".scratch/capture.png",
 ]) {
   assert.equal(
     spawnSync("git", ["check-ignore", "--no-index", "--quiet", "--", path])
