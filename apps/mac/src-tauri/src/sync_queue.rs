@@ -513,6 +513,14 @@ impl SyncQueue {
                     [project],
                 ))?;
                 if project == WORKSPACE {
+                    // The service answered, so jobs that only waited on the
+                    // outage run now instead of at the held retry time.
+                    if let Some(held) = db::get(&tx, OUTAGE)?["notBefore"].as_i64() {
+                        sql(tx.execute(
+                            "UPDATE sync_queue SET not_before=?1, attempts=0 WHERE not_before=?2",
+                            params![now, held],
+                        ))?;
+                    }
                     sql(tx.execute("DELETE FROM meta WHERE key=?", [OUTAGE]))?;
                 }
                 if matches!(result, Ok(Outcome::Synced | Outcome::Captured)) {
@@ -534,6 +542,11 @@ impl SyncQueue {
                 if result.as_ref().is_err_and(|error| outage(error))
                     && !Self::is_capture_only(&tx, project)?
                 {
+                    // Every held job shares one release time, so a service
+                    // answer can find and release all of them.
+                    let not_before = db::get(&tx, OUTAGE)?["notBefore"]
+                        .as_i64()
+                        .map_or(not_before, |held| held.max(not_before));
                     db::set(
                         &tx,
                         OUTAGE,
@@ -1204,6 +1217,7 @@ mod tests {
         let mut queue = SyncQueue::new(0);
         let interval = interval();
         SyncQueue::enqueue(&db, "a", Priority::Local, "local", 0).unwrap();
+        SyncQueue::enqueue(&db, "c", Priority::Local, "local", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
             .settle(
@@ -1220,9 +1234,107 @@ mod tests {
             .settle(&db, job, &Ok(Outcome::Synced), 2, &interval)
             .unwrap();
         assert!(db::get(&db, OUTAGE).unwrap().is_null());
+        assert_eq!(
+            rows(&db)
+                .iter()
+                .map(|job| (job.project.as_str(), job.not_before, job.attempts))
+                .collect::<Vec<_>>(),
+            [("a", 2, 0), ("c", 2, 0)],
+            "jobs held only by the outage run once the service answers"
+        );
+        db.execute("DELETE FROM sync_queue", []).unwrap();
         SyncQueue::enqueue(&db, "b", Priority::Local, "indexer", 3).unwrap();
         let job = SyncQueue::next(&db, 3).unwrap().unwrap();
         assert_eq!((job.project.as_str(), job.attempts), ("b", 0));
+    }
+
+    #[test]
+    fn a_service_answer_releases_every_job_an_outage_held() {
+        let (_root, db) = queue_db(&[]);
+        let mut queue = SyncQueue::new(0);
+        let interval = interval();
+        let down: Result<Outcome> = Err("503: Service unavailable".into());
+        SyncQueue::enqueue(&db, "a", Priority::Local, "local", 0).unwrap();
+        let mut now = 0;
+        while interval.retry(rows(&db)[0].attempts) < interval.duration() {
+            now = rows(&db)[0].not_before;
+            let job = SyncQueue::claim_next(&db, now, Some("a")).unwrap().unwrap();
+            queue.settle(&db, job, &down, now, &interval).unwrap();
+        }
+        let first_hold = rows(&db)[0].not_before;
+        let cap = interval.duration();
+        let other = (0..)
+            .map(|index| format!("b{index}"))
+            .find(|name| jitter("", name, cap) + Duration::from_millis(2) < jitter("", "a", cap))
+            .unwrap();
+        now += 1;
+        SyncQueue::enqueue(&db, &other, Priority::User, "sync now", now).unwrap();
+        let job = SyncQueue::claim_next(&db, now, Some(&other))
+            .unwrap()
+            .unwrap();
+        queue.settle(&db, job, &down, now, &interval).unwrap();
+        assert!(
+            rows(&db).iter().all(|job| job.not_before >= first_hold),
+            "a later outage never shortens an earlier hold"
+        );
+
+        now += 1;
+        SyncQueue::enqueue(&db, WORKSPACE, Priority::User, "sync now", now).unwrap();
+        let job = SyncQueue::claim_next(&db, now, Some(WORKSPACE))
+            .unwrap()
+            .unwrap();
+        queue
+            .settle(&db, job, &Ok(Outcome::Synced), now, &interval)
+            .unwrap();
+        assert_eq!(
+            rows(&db)
+                .iter()
+                .map(|job| (job.project.clone(), job.not_before, job.attempts))
+                .collect::<Vec<_>>(),
+            [("a".to_string(), now, 0), (other, now, 0)],
+            "every job the outage held runs once the service answers"
+        );
+    }
+
+    #[test]
+    fn a_hold_restored_after_a_restart_is_released_by_the_service_answer() {
+        let (root, db) = queue_db(&["a", "b"]);
+        let mut queue = SyncQueue::new(0);
+        let interval = interval();
+        for project in ["a", "b"] {
+            SyncQueue::enqueue(&db, project, Priority::Local, "local", 0).unwrap();
+        }
+        let job = SyncQueue::claim_next(&db, 0, Some("a")).unwrap().unwrap();
+        queue
+            .settle(
+                &db,
+                job,
+                &Err("503: Service unavailable".into()),
+                0,
+                &interval,
+            )
+            .unwrap();
+        let held = db::get(&db, OUTAGE).unwrap()["notBefore"].as_i64().unwrap();
+        drop(db);
+
+        let db = db::open_at(root.path()).unwrap();
+        SyncQueue::recover(&db, 1).unwrap();
+        let mut queue = SyncQueue::new(1);
+        assert!(rows(&db).iter().all(|job| job.not_before == held));
+        SyncQueue::enqueue(&db, WORKSPACE, Priority::User, "sync now", 2).unwrap();
+        let job = SyncQueue::claim_next(&db, 2, Some(WORKSPACE))
+            .unwrap()
+            .unwrap();
+        queue
+            .settle(&db, job, &Ok(Outcome::Synced), 2, &interval)
+            .unwrap();
+        assert_eq!(
+            rows(&db)
+                .iter()
+                .map(|job| (job.project.as_str(), job.not_before, job.attempts))
+                .collect::<Vec<_>>(),
+            [("a", 2, 0), ("b", 2, 0)]
+        );
     }
 
     #[test]

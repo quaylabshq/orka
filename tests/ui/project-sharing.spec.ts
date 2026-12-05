@@ -121,6 +121,8 @@ async function fixture(
               projects.push(next);
               return { id: next.id };
             }
+            if (command === "check_source_folders")
+              return args.paths!.map((path) => ({ path }));
             if (command === "connect_project_sources")
               projects.find((p) => p.id === args.id)!.sources = args.paths!.map(
                 (path, index) => ({

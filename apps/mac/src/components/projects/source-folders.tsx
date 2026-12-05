@@ -7,6 +7,7 @@ import { Button } from "../ui/button.js";
 export interface FolderCandidate {
   name: string;
   path: string;
+  blocked?: string;
 }
 
 export function useSourceFolders() {
@@ -112,17 +113,21 @@ export function SourceFolders({
         <div className="source-folder-list" role="group" aria-label="Folders">
           {selection.candidates.map((candidate) => {
             const result = folderResults?.[candidate.path];
-            const note = folderNotes?.[candidate.path];
+            const note = folderNotes?.[candidate.path] ?? candidate.blocked;
+            const blocked =
+              Boolean(candidate.blocked) &&
+              !selection.folders.includes(candidate.path);
             return (
               <label
                 className="source-folder-row"
                 key={candidate.path}
                 title={candidate.path}
+                data-disabled={busy || blocked || undefined}
               >
                 <input
                   type="checkbox"
                   checked={selection.folders.includes(candidate.path)}
-                  disabled={busy}
+                  disabled={busy || blocked}
                   onChange={() => selection.toggle(candidate.path)}
                 />
                 <span className="source-folder-name">

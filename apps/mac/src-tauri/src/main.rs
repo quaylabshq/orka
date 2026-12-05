@@ -406,6 +406,7 @@ fn main() {
                 repositories::repository_command_view,
                 sources::disconnect_project_source,
                 sources::start_source_sync,
+                sources::check_source_folders,
                 sources::scan_project_folders,
                 commands::disconnect_project,
                 commands::inspect_resource,

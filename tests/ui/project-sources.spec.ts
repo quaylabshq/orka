@@ -1,6 +1,7 @@
 import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
 import { test, expect, type Page } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
+import { removeNewerApis } from "./fixtures/webkit-baseline.js";
 
 async function fixture(page: Page, names = ["desktop", "backend"]) {
   await page.addInitScript((names) => {
@@ -95,7 +96,28 @@ async function fixture(page: Page, names = ["desktop", "backend"]) {
             return [
               { name: "desktop", path: "/new/desktop" },
               { name: "backend", path: "/new/backend" },
+              {
+                name: "other",
+                path: "/new/other",
+                blocked:
+                  "A connected source folder already covers this location",
+              },
             ];
+          if (command === "check_source_folders") {
+            const state = window as unknown as { checkFailures?: number };
+            if (state.checkFailures) {
+              state.checkFailures -= 1;
+              throw "Orka couldn’t read these folders. Try again.";
+            }
+            return (args.paths as string[]).map((path) => ({
+              path,
+              error: (
+                window as unknown as { blockedPaths?: string[] }
+              ).blockedPaths?.includes(path)
+                ? "A connected source folder already covers this location"
+                : null,
+            }));
+          }
           if (command === "cloud_action") return { id: "created" };
           if (command === "inspect_resource")
             return { content: "Skill description", previous: null, paths: [] };
@@ -204,6 +226,89 @@ for (const viewport of [
     expect(
       calls.find((call) => call.command === "connect_project_sources")?.args,
     ).toEqual({ id: "created", paths: ["/new/desktop", "/new/backend"] });
+  });
+}
+
+for (const baseline of ["current WebKit", "the macOS 12.0 API baseline"]) {
+  test(`Create refuses covered folders before the project exists on ${baseline}, then retries`, async ({
+    page,
+  }) => {
+    if (baseline !== "current WebKit") await removeNewerApis(page);
+    await fixture(page);
+    const commands = () =>
+      page.evaluate(() =>
+        (
+          window as unknown as { sourceCalls: { command: string }[] }
+        ).sourceCalls.map((call) => call.command),
+      );
+    await page
+      .getByRole("button", { name: "Add project", exact: true })
+      .click();
+    expect(await page.evaluate(() => typeof [].at)).toBe(
+      baseline === "current WebKit" ? "function" : "undefined",
+    );
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("textbox", { name: "Project name" })
+      .fill("Product workspace");
+    await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+    const covered = dialog.getByRole("checkbox", {
+      name: /other.*\/new\/other/,
+    });
+    await expect(covered).toBeDisabled();
+    await expect(covered).not.toBeChecked();
+    await expect(covered.locator("xpath=..")).toHaveCSS("cursor", "default");
+    await expect(
+      dialog.getByText(
+        "A connected source folder already covers this location",
+      ),
+    ).toBeVisible();
+
+    const backend = dialog.getByRole("checkbox", { name: /backend/ });
+    await dialog.getByRole("checkbox", { name: /desktop/ }).check();
+    await backend.check();
+    await page.evaluate(() =>
+      Object.assign(window, { blockedPaths: ["/new/backend"] }),
+    );
+    const create = dialog.getByRole("button", {
+      name: "Create project",
+      exact: true,
+    });
+    await create.click();
+    await expect(
+      page.getByText(
+        "backend: A connected source folder already covers this location",
+      ),
+    ).toBeVisible();
+    await expect(dialog).toBeVisible();
+    expect(await commands()).toContain("check_source_folders");
+    expect(await commands()).not.toContain("cloud_action");
+
+    await backend.uncheck();
+    await page.evaluate(() => Object.assign(window, { checkFailures: 1 }));
+    await create.click();
+    await expect(
+      page.getByText("Orka couldn’t read these folders. Try again."),
+    ).toBeVisible();
+    await expect(dialog).toBeVisible();
+    expect(await commands()).not.toContain("cloud_action");
+
+    await create.click();
+    await expect(dialog).toBeHidden();
+    const calls = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            sourceCalls: { command: string; args: unknown }[];
+          }
+        ).sourceCalls,
+    );
+    expect(
+      calls.filter((call) => call.command === "cloud_action"),
+    ).toHaveLength(1);
+    expect(
+      calls.find((call) => call.command === "connect_project_sources")?.args,
+    ).toEqual({ id: "created", paths: ["/new/desktop"] });
   });
 }
 

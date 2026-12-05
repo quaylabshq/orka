@@ -124,6 +124,9 @@
   text-align: left;
   cursor: pointer;
 }
+.source-folder-selection .source-folder-row[data-disabled] {
+  cursor: default;
+}
 .source-folder-path {
   display: block;
   color: var(--text-tertiary);

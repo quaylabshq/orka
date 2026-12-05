@@ -82,6 +82,8 @@ async function fixture(
           }
           calls.push({ command, args });
           if (command === "invite_preview") return { status: "unsupported" };
+          if (command === "check_source_folders")
+            return (args.paths as string[]).map((path) => ({ path }));
           if (command === "connect_project_sources") {
             if (failConnection && connectionAttempts++ === 0)
               throw "Sync or another project operation is still running. Try again after it finishes.";

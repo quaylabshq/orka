@@ -1,31 +1,8 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 import { settingsCalls, settingsFixture } from "./fixtures/settings.js";
 import { startupFixture } from "./fixtures/startup.js";
-
-function removeNewerApis(page: Page, bridgeUsesStructuredClone = false) {
-  return page.addInitScript((bridgeUsesStructuredClone) => {
-    const newerApis = [
-      [Object, "hasOwn"],
-      [Object, "groupBy"],
-      [Map, "groupBy"],
-      [Array, "fromAsync"],
-      [Promise, "withResolvers"],
-      [Crypto.prototype, "randomUUID"],
-      [Array.prototype, "at"],
-      [String.prototype, "at"],
-      [Array.prototype, "findLast"],
-      [Array.prototype, "findLastIndex"],
-      [Array.prototype, "toSorted"],
-      [Array.prototype, "toReversed"],
-      [Array.prototype, "toSpliced"],
-    ] as const;
-    for (const [owner, name] of newerApis) Reflect.deleteProperty(owner, name);
-    if (!bridgeUsesStructuredClone) {
-      Reflect.deleteProperty(globalThis, "structuredClone");
-    }
-  }, bridgeUsesStructuredClone);
-}
+import { removeNewerApis } from "./fixtures/webkit-baseline.js";
 
 test("startup reaches the welcome screen on the macOS 12.0 API baseline", async ({
   page,

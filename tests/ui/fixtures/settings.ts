@@ -1236,6 +1236,8 @@ export async function settingsFixture(
             }
             state.background = args.enabled;
           }
+          if (command === "check_source_folders")
+            return args.paths.map((path: string) => ({ path }));
           if (command === "connect_project_sources") {
             const project = projects.find((project) => project.id === args.id)!;
             project.path = args.paths[0];

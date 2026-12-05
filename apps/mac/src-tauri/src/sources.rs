@@ -779,9 +779,54 @@ pub(crate) fn preserve_removed_queue(
     Ok(())
 }
 
+fn new_folder_root(db: &rusqlite::Connection, path: &str) -> Result<PathBuf> {
+    let root = selectable_root(path)?;
+    check_checkout_location(db, "", None, &root)?;
+    Ok(root)
+}
+
+/// Applies the folder rules of `connect_project_sources` to folders chosen for
+/// a project that does not exist yet, so Create can refuse them before the
+/// cloud project is made.
+#[tauri::command]
+pub fn check_source_folders(paths: Vec<String>) -> Result<Vec<Value>> {
+    let db = db::open()?;
+    let roots: Vec<_> = paths
+        .iter()
+        .map(|path| new_folder_root(&db, path))
+        .collect();
+    Ok(paths
+        .iter()
+        .zip(&roots)
+        .enumerate()
+        .map(|(index, (path, root))| {
+            let error = match root {
+                Err(error) => Some(error.clone()),
+                Ok(root) => roots.iter().enumerate().find_map(|(other_index, other)| {
+                    let Ok(other) = other else {
+                        return None;
+                    };
+                    if other_index == index {
+                        None
+                    } else if other == root {
+                        (other_index < index)
+                            .then(|| "The same folder was selected more than once".to_string())
+                    } else if root.starts_with(other) || other.starts_with(root) {
+                        Some("Choose independent folders; selected folders overlap".to_string())
+                    } else {
+                        None
+                    }
+                }),
+            };
+            json!({"path":path,"error":error})
+        })
+        .collect())
+}
+
 #[tauri::command]
 pub fn scan_project_folders(path: String) -> Result<Vec<Value>> {
     let parent = canonical(&path)?;
+    let db = db::open()?;
     let mut folders = Vec::new();
     for entry in fs::read_dir(parent).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -792,7 +837,11 @@ pub fn scan_project_folders(path: String) -> Result<Vec<Value>> {
         if !root.join(".git").exists() {
             continue;
         }
-        folders.push(json!({"name":entry.file_name().to_string_lossy(),"path":root}));
+        let mut folder = json!({"name":entry.file_name().to_string_lossy(),"path":root});
+        if let Err(reason) = new_folder_root(&db, &root.to_string_lossy()) {
+            folder["blocked"] = json!(reason);
+        }
+        folders.push(folder);
         if folders.len() > 100 {
             return Err("More than 100 repositories found; select a smaller parent folder".into());
         }

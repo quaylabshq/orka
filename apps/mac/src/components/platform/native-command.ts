@@ -50,6 +50,7 @@ export type NativeCommand =
   | "repository_command"
   | "disconnect_project_source"
   | "start_source_sync"
+  | "check_source_folders"
   | "scan_project_folders"
   | "disconnect_project"
   | "inspect_resource"

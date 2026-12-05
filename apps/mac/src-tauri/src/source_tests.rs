@@ -1153,3 +1153,199 @@ fn pin_backfill_only_sends_writes_for_supported_unpinned_sources() {
         .unwrap();
     });
 }
+
+#[test]
+fn create_checks_chosen_folders_before_the_project_exists() {
+    let f = Fixture::new();
+    let home = f.root.parent().unwrap().to_path_buf();
+    fs::create_dir_all(f.root.join(".git")).unwrap();
+    let other = home.join("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    let nested = other.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+
+    let found = sources::scan_project_folders(home.to_string_lossy().into()).unwrap();
+    let blocked: Vec<_> = found
+        .iter()
+        .map(|folder| (folder["name"].clone(), folder["blocked"].clone()))
+        .collect();
+    assert_eq!(
+        blocked,
+        [
+            (json!("other"), Value::Null),
+            (
+                json!("project"),
+                json!("A connected source folder already covers this location")
+            ),
+        ]
+    );
+
+    let path = |root: &std::path::Path| root.to_string_lossy().to_string();
+    let checked = sources::check_source_folders(vec![
+        path(&other),
+        path(&f.root),
+        "/".into(),
+        path(&nested),
+        path(&other),
+    ])
+    .unwrap();
+    let errors: Vec<_> = checked
+        .iter()
+        .map(|row| row["error"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        errors[1].as_deref(),
+        Some("A connected source folder already covers this location")
+    );
+    assert!(errors[2]
+        .as_deref()
+        .unwrap()
+        .contains("It is the top of the disk."));
+    assert_eq!(
+        errors[3].as_deref(),
+        Some("Choose independent folders; selected folders overlap")
+    );
+    assert_eq!(
+        errors[4].as_deref(),
+        Some("The same folder was selected more than once")
+    );
+    assert_eq!(
+        errors[0].as_deref(),
+        Some("Choose independent folders; selected folders overlap")
+    );
+    let clean = sources::check_source_folders(vec![path(&other)]).unwrap();
+    assert!(clean[0]["error"].is_null());
+}
+
+#[test]
+fn legacy_connect_applies_the_source_folder_rules() {
+    let f = Fixture::new();
+    let current = Uuid::new_v4().to_string();
+    db::upsert(&f.db, "projects", &current, &current,
+        &json!({"id":current,"name":"current","sources":[{"id":"s1","name":"project","path":f.root}]})).unwrap();
+    f.db.execute("DELETE FROM projects WHERE id<>?", [&current])
+        .unwrap();
+    let legacy = Uuid::new_v4().to_string();
+    db::upsert(
+        &f.db,
+        "projects",
+        &legacy,
+        &legacy,
+        &json!({"id":legacy,"name":"legacy"}),
+    )
+    .unwrap();
+
+    let broad = crate::commands::connect_project(legacy.clone(), "/".into()).unwrap_err();
+    assert!(broad.contains("It is the top of the disk."), "{broad}");
+    let nested = f.root.join("sub");
+    fs::create_dir_all(&nested).unwrap();
+    assert_eq!(
+        crate::commands::connect_project(legacy.clone(), nested.to_string_lossy().into()),
+        Err("Another project already covers this folder".into())
+    );
+    assert!(crate::governance::project(&f.db, &legacy).unwrap()["path"].is_null());
+}
+
+#[test]
+fn create_check_agrees_with_connect_for_every_folder_rule() {
+    let f = Fixture::new();
+    let home = f.root.parent().unwrap().to_path_buf();
+    let repo = |rel: &str, remote: Option<&str>| {
+        let dir = home.join(rel);
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        if let Some(url) = remote {
+            fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n  url = {url}\n"),
+            )
+            .unwrap();
+        }
+        dir.to_string_lossy().to_string()
+    };
+    let clone = repo("a/app", Some("https://github.com/example/app.git"));
+    let second_clone = repo("b/app", Some("https://github.com/example/app.git"));
+    let same_name = repo("c/app", None);
+    let plain = repo("d/plain", None);
+    let legacy = repo("legacy", None);
+    let removed = repo("removed", None);
+    let removed_source = repo("removed-source", None);
+    for (id, value) in [
+        (
+            "legacy",
+            json!({"id":"legacy","name":"legacy","path":legacy}),
+        ),
+        (
+            "removed",
+            json!({"id":"removed","name":"removed","removedAt":1,"sources":[{"id":"s","name":"removed","path":removed}]}),
+        ),
+        (
+            "partly-removed",
+            json!({"id":"partly-removed","name":"partly","sources":[{"id":"s","name":"removed-source","path":removed_source,"removedAt":1}]}),
+        ),
+    ] {
+        db::upsert(&f.db, "projects", id, id, &value).unwrap();
+    }
+    std::os::unix::fs::symlink(&f.root, home.join("alias")).unwrap();
+    fs::create_dir_all(f.root.join("sub")).unwrap();
+    fs::write(home.join("file.txt"), "x").unwrap();
+    let at = |rel: &str| home.join(rel).to_string_lossy().to_string();
+    let root = f.root.to_string_lossy().to_string();
+    let cases = [
+        (vec![clone.clone()], true),
+        (vec![clone.clone(), second_clone], true),
+        (vec![clone.clone(), same_name], true),
+        (vec![format!("{plain}/../plain")], true),
+        (vec![removed], true),
+        (vec![removed_source], true),
+        (vec![at("a")], true),
+        (vec![plain.clone(), format!("{plain}/")], false),
+        (vec![at("alias")], false),
+        (vec![format!("{root}/sub/..")], false),
+        (vec![format!("{root}/sub")], false),
+        (vec![format!("{legacy}/")], false),
+        (vec![at("file.txt")], false),
+        (vec![at("missing")], false),
+        (vec![home.to_string_lossy().into()], false),
+        (vec!["/".into()], false),
+        (vec![clone, at("a")], false),
+    ];
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for (paths, allowed) in cases {
+        let checked = sources::check_source_folders(paths.clone()).unwrap();
+        let first_error = checked.iter().find_map(|row| row["error"].as_str());
+        let id = Uuid::new_v4().to_string();
+        db::upsert(
+            &f.db,
+            "projects",
+            &id,
+            &id,
+            &json!({"id":id,"name":"new","role":"owner","sources":[]}),
+        )
+        .unwrap();
+        let connected = runtime.block_on(sources::connect_project_sources(
+            id.clone(),
+            paths.clone(),
+            None,
+        ));
+        f.db.execute("DELETE FROM projects WHERE id=?", [&id])
+            .unwrap();
+        let refused = connected
+            .err()
+            .filter(|error| error != "Configure the service");
+        assert_eq!(first_error.is_none(), allowed, "{paths:?}: {checked:?}");
+        assert_eq!(first_error, refused.as_deref(), "{paths:?}");
+    }
+}
+
+#[test]
+fn create_check_passes_on_a_cold_first_run() {
+    let f = Fixture::new();
+    f.db.execute("DELETE FROM projects", []).unwrap();
+    fs::create_dir_all(f.root.join(".git")).unwrap();
+    let checked = sources::check_source_folders(vec![f.root.to_string_lossy().into()]).unwrap();
+    assert!(checked[0]["error"].is_null());
+    let found =
+        sources::scan_project_folders(f.root.parent().unwrap().to_string_lossy().into()).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(found[0]["blocked"].is_null());
+}

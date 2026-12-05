@@ -173,6 +173,25 @@ export function useProjectSetup(
         return;
       }
     }
+    const attaching =
+      creating && sourceMode === "folder" && selection.folders.length > 0;
+    if (attaching) {
+      try {
+        const checked = await invoke<{ path: string; error?: string | null }[]>(
+          "check_source_folders",
+          { paths: selection.folders },
+        );
+        const blocked = checked.find((folder) => folder.error);
+        if (blocked) {
+          const folder = blocked.path.split("/").filter(Boolean).pop();
+          onError(`${folder ?? blocked.path}: ${blocked.error}`);
+          return;
+        }
+      } catch (error) {
+        onError(error instanceof Error ? error.message : String(error));
+        return;
+      }
+    }
     const record = productAction();
     let result: { id: string; repositorySetup?: boolean };
     const name = input.trim();
@@ -205,7 +224,7 @@ export function useProjectSetup(
     const known = creating
       ? undefined
       : existingProjects.find((item) => item.id === result.id);
-    if (creating && sourceMode === "folder" && selection.folders.length) {
+    if (attaching) {
       await attachFolders(result.id);
       return;
     }

@@ -819,17 +819,13 @@ pub fn connect_project(id: String, path: String) -> Result<()> {
     if p["sources"].is_array() {
         return Err("Use Add folders or Locate folder to connect a project source".into());
     }
-    let root = PathBuf::from(path)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    if !root.is_dir() {
-        return Err("Choose a folder".into());
-    }
+    let root = crate::sources::selectable_root(&path)?;
     for other in db::rows(&db, "SELECT value FROM projects WHERE id<>?", &[&id])? {
-        if other["path"]
-            .as_str()
-            .is_some_and(|s| root.starts_with(s) || PathBuf::from(s).starts_with(&root))
-        {
+        if crate::sources::registered_views(&other).iter().any(|view| {
+            view["path"]
+                .as_str()
+                .is_some_and(|s| root.starts_with(s) || PathBuf::from(s).starts_with(&root))
+        }) {
             return Err("Another project already covers this folder".into());
         }
     }
