@@ -21,6 +21,7 @@ import {
   useSkillSummaries,
 } from "../skills/use-skill-summaries.js";
 import { useMemberLabel } from "../access/member-names.js";
+import { Button } from "../ui/button.js";
 import { EmptyState } from "../ui/empty-state.js";
 import type { LocalKind } from "../library/use-local-resources.js";
 import "./project-home.css";
@@ -148,6 +149,14 @@ export function ProjectHome({
             Loading recent updates…
           </span>
         )}
+        {sessionTitles.unavailable && !sessionTitles.loading ? (
+          <div className="session-preview-status" role="status">
+            <span>Some session titles are unavailable.</span>
+            <Button size="sm" variant="tertiary" onClick={sessionTitles.retry}>
+              Retry
+            </Button>
+          </div>
+        ) : null}
         {recent.length ? (
           <ul
             className="home-updates-list"

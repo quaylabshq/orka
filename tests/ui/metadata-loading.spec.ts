@@ -138,7 +138,13 @@ test("Home settles failed and missing metadata into usable fallback rows", async
     Object.values(state.finishes).forEach((finish) => finish());
   });
   await expect(list.locator(".home-update-title-skeleton")).toHaveCount(0);
-  await expect(home.getByRole("status")).toHaveCount(0);
+  const titleStatus = home.getByRole("status");
+  await expect(titleStatus).toContainText(
+    "Some session titles are unavailable.",
+  );
+  await expect(
+    titleStatus.getByRole("button", { name: "Retry", exact: true }),
+  ).toBeVisible();
   for (const title of [
     "Review skill 1",
     "Project session 1",
@@ -158,6 +164,43 @@ test("Home settles failed and missing metadata into usable fallback rows", async
   ).toBeEnabled();
   await expect(page.getByLabel("Conversation", { exact: true })).toContainText(
     "Review the actual project context.",
+  );
+});
+
+test("Home retries failed session title enrichment", async ({ page }) => {
+  await metadataLoadingFixture(page);
+  const home = page.locator(".project-home-overview");
+  const list = page.getByRole("list", { name: "Recently updated resources" });
+  const titleCalls = () =>
+    page.evaluate(() =>
+      (window as unknown as MetadataWindow).metadata.calls
+        .filter(({ command }) => command === "session_display_title")
+        .map(({ id }) => id),
+    );
+  await page.evaluate(() => {
+    const state = (window as unknown as MetadataWindow).metadata;
+    state.failIds.push("session-1");
+    state.held = false;
+    Object.values(state.finishes).forEach((finish) => finish());
+  });
+  await expect(list.locator(".home-update-title-skeleton")).toHaveCount(0);
+  await expect(
+    home.getByText("Some session titles are unavailable."),
+  ).toBeVisible();
+  await expect(
+    list.getByRole("button", { name: /^Project session 1/ }),
+  ).toBeEnabled();
+  const callsBeforeRetry = await titleCalls();
+  expect(callsBeforeRetry.filter((id) => id === "session-1")).toHaveLength(1);
+  await home.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(
+    home.getByText("Some session titles are unavailable."),
+  ).toHaveCount(0);
+  await expect(
+    list.getByRole("button", { name: /^Session decisions 1/ }),
+  ).toBeVisible();
+  expect((await titleCalls()).filter((id) => id === "session-1")).toHaveLength(
+    2,
   );
 });
 
