@@ -4,11 +4,11 @@ Status: updated for the approved November 7 Settings library. The native app and
 
 All variants use Inter Variable at 500 (Medium). Primary, Primary Brand, secondary, and tertiary buttons share the same size rules. A button's visual emphasis is independent of its size.
 
-| Size | Text size reference | Font size | Line height | Letter spacing | Vertical padding, each side | Horizontal padding, each side | Height |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `button-lg` | `body-sm` | 14px | 20px | −0.5% | 10px | 16px | 40px |
-| `button-md` | `body-sm` | 14px | 20px | −0.5% | 8px | 14px | 36px |
-| `button-sm` | `body-xs` | 12px | 150% / 18px | 0% | 7px | 12px | 32px |
+| Size        | Text size reference | Font size | Line height | Letter spacing | Vertical padding, each side | Horizontal padding, each side | Height |
+| ----------- | ------------------- | --------- | ----------- | -------------- | --------------------------- | ----------------------------- | ------ |
+| `button-lg` | `body-sm`           | 14px      | 20px        | −0.5%          | 10px                        | 16px                          | 40px   |
+| `button-md` | `body-sm`           | 14px      | 20px        | −0.5%          | 8px                         | 14px                          | 36px   |
+| `button-sm` | `body-xs`           | 12px      | 150% / 18px | 0%             | 7px                         | 12px                          | 32px   |
 
 Height equals line height plus vertical padding on both sides; buttons have no border. Preserve whole-pixel line heights in implementation rather than using the rounded display percentages to calculate heights.
 
@@ -19,10 +19,10 @@ The component can use `size="lg"`, `size="md"`, and `size="sm"`; the correspondi
 ## Icon alignment
 
 | Size | Button height | Inline icon container | Icon glyph | Icon/text gap | Icon-only button |
-| --- | --- | --- | --- | --- | --- |
-| `lg` | 40px | 20 × 20px | 16 × 16px | 8px | 40 × 40px |
-| `md` | 36px | 20 × 20px | 16 × 16px | 8px | 36 × 36px |
-| `sm` | 32px | 18 × 18px | 14 × 14px | 6px | 32 × 32px |
+| ---- | ------------- | --------------------- | ---------- | ------------- | ---------------- |
+| `lg` | 40px          | 20 × 20px             | 16 × 16px  | 8px           | 40 × 40px        |
+| `md` | 36px          | 20 × 20px             | 16 × 16px  | 8px           | 36 × 36px        |
+| `sm` | 32px          | 18 × 18px             | 14 × 14px  | 6px           | 32 × 32px        |
 
 An inline icon container matches the text line height. The icon glyph is centered inside it. Equal vertical padding then gives icon and text the same vertical center. Lucide glyphs use a currentColor stroke at 1.75 on their 24px grid (`--icon-stroke`); local filled glyphs use currentColor fill with no stroke. Both inherit the label color.
 

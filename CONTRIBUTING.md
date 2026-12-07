@@ -18,7 +18,7 @@ Run the checks relevant to your changes:
 ```sh
 bun run check:repository
 bun run lint
-bun run format:check
+bun fmt --check
 bun run typecheck
 bun run test
 bun run build
@@ -34,7 +34,7 @@ Browser tests use Google Chrome on macOS and Playwright Chromium on Linux. Nativ
 
 ## Change conventions
 
-- Run `bun run format` and keep ESLint and Prettier checks passing.
+- Run `bun fmt` and keep `bun run lint` and `bun fmt --check` passing.
 - Keep native request lifetimes and account/project workflows in their dedicated hooks. Bind asynchronous results to the selected resource and revision, clear stale content, and provide retries for failed reads.
 - Call native commands through `invoke` in `apps/mac/src/components/platform/product-command.ts`. When you register a command in `main.rs`, add its name to `native-command.ts`; lint and `bun run test` enforce both.
 - Renderer components live in feature folders under `apps/mac/src/components`. App entry points compose features. Shared controls in `ui` and the native bridge in `platform` stay below feature code. `featureDependencies` in `eslint.config.js` lists allowed folder dependencies. The file-level exceptions preserve the loading region's dependency on the Settings permission draft helper and the snapshot's type-only dependency on the onboarding model. Put new components in a configured feature folder and explain any new dependency.
