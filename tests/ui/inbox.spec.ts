@@ -5,6 +5,263 @@ import {
   type InboxFixture,
 } from "./fixtures/inbox.js";
 
+test("opens a chronological conversation and loads older replies", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { threadReplies: 3 });
+  const longReply = "unbroken".repeat(190);
+  await page.evaluate((body) => {
+    (window as unknown as InboxFixture).inboxState.replies[2].body = body;
+  }, longReply);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const row = page.getByRole("button", {
+    name: /^Review the onboarding copy .*3 replies$/,
+  });
+  await expect(row.locator("time")).toHaveAttribute("title", /^Last reply /);
+  await row.click();
+  const replies = page.getByRole("list", { name: "Replies" });
+  await expect(replies.getByRole("listitem")).toHaveText([
+    /Onboarding follow-up 2\./,
+    /Onboarding follow-up 3\./,
+  ]);
+  const older = page.getByRole("button", { name: "Load older replies" });
+  await older.focus();
+  await older.press("Enter");
+  await expect(replies.getByRole("listitem")).toHaveText([
+    new RegExp(longReply),
+    /Onboarding follow-up 2\./,
+    /Onboarding follow-up 3\./,
+  ]);
+  await expect(
+    page.getByRole("button", { name: "Load older replies" }),
+  ).toHaveCount(0);
+  await expect(replies).toBeFocused();
+  await expect(
+    page.getByRole("button", { name: "Claim message" }),
+  ).toBeVisible();
+  expect(
+    await page
+      .locator(".inbox-content")
+      .evaluate((canvas) => canvas.scrollWidth <= canvas.clientWidth),
+  ).toBe(true);
+});
+
+test("retries an unconfirmed reply without duplicating it and moves the thread to the top", async ({
+  page,
+  browserName,
+}) => {
+  await inboxFixture(page, { failReplyOnce: true });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Pick up the export investigation/ })
+    .click();
+  const input = page.getByRole("textbox", { name: "Write a reply" });
+  const send = page.getByRole("button", { name: "Send reply" });
+  await expect(input).toBeEditable();
+  await expect(send).toBeDisabled();
+  await input.fill("x".repeat(8001));
+  await send.click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "Use at most 8,000 characters.",
+  );
+  const draft = "I’ll compare the exports before the next review.";
+  await input.fill(draft);
+  // WebKit skips buttons when macOS full keyboard access is off.
+  if (browserName === "webkit") await send.focus();
+  else await input.press("Tab");
+  await expect(send).toBeFocused();
+  await send.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t confirm your reply",
+  );
+  await expect(input).toHaveValue(draft);
+  await send.click();
+  const replies = page.getByRole("list", { name: "Replies" });
+  await expect(replies.getByRole("listitem")).toHaveCount(1);
+  await expect(replies.getByRole("listitem")).toContainText(draft);
+  await expect(input).toHaveValue("");
+  await expect(input).toBeFocused();
+  const sends = await page.evaluate(() =>
+    (window as unknown as InboxFixture).inboxState.calls.filter(
+      ({ action }) => action === "reply",
+    ),
+  );
+  expect(sends).toHaveLength(2);
+  expect(sends[0]).toEqual(sends[1]);
+  expect(sends[0]).toMatchObject({
+    accountId: "account",
+    serviceOrigin: "https://inbox.example.test",
+    input: { body: draft },
+  });
+  await page.getByRole("button", { name: "Back to Inbox" }).click();
+  await expect(
+    page
+      .getByRole("list", { name: "Inbox messages" })
+      .getByRole("button")
+      .first(),
+  ).toHaveAccessibleName(
+    /Pick up the export investigation Private Cloud Sent by You 1 reply/,
+  );
+});
+
+test("leaves the existing reader available on a service without replies", async ({
+  page,
+}) => {
+  await inboxFixture(page, { legacyThreads: true });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Review the onboarding copy" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Claim message" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("textbox", { name: "Write a reply" }),
+  ).toHaveCount(0);
+  const called = await page.evaluate(() =>
+    (window as unknown as InboxFixture).inboxState.calls.some(
+      ({ action }) => action === "replies",
+    ),
+  );
+  expect(called).toBe(false);
+});
+
+test("recovers from a reply read error without hiding the original message", async ({
+  page,
+}) => {
+  await inboxFixture(page, { threadReplies: 1, replyRead: "error" });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Review the onboarding copy" }),
+  ).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText("Couldn’t load replies.");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("list", { name: "Replies" })).toContainText(
+    "Onboarding follow-up 1.",
+  );
+});
+
+test("keeps server order when a retried reply is older than the latest page", async ({
+  page,
+}) => {
+  await inboxFixture(page, { failReplyOnce: true });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Pick up the export investigation/ })
+    .click();
+  const input = page.getByRole("textbox", { name: "Write a reply" });
+  const send = page.getByRole("button", { name: "Send reply" });
+  const draft = "The original reply was accepted.";
+  await expect(input).toBeEditable();
+  await input.fill(draft);
+  await send.click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Couldn’t confirm your reply",
+  );
+  await page.evaluate(() => {
+    const state = (window as unknown as InboxFixture).inboxState;
+    const messageId = state.replies[0].messageId;
+    state.replies.unshift(
+      {
+        id: "later-two",
+        messageId,
+        authorName: "Avery Patel",
+        createdAt: "2026-11-20T10:34:00Z",
+        body: "Later reply two.",
+      },
+      {
+        id: "later-one",
+        messageId,
+        authorName: "Cameron Lee",
+        createdAt: "2026-11-20T10:33:00Z",
+        body: "Later reply one.",
+      },
+    );
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    state.replyReadGate = { wait, release };
+  });
+  await send.click();
+  const replies = page.getByRole("list", { name: "Replies" });
+  await expect(input).toHaveValue("");
+  await expect(replies).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as unknown as InboxFixture).inboxState.replyReadGate?.release(),
+  );
+  await expect(replies.getByRole("listitem")).toHaveText([
+    /Later reply one\./,
+    /Later reply two\./,
+  ]);
+  await page.getByRole("button", { name: "Load older replies" }).click();
+  await expect(replies.getByRole("listitem")).toHaveText([
+    new RegExp(draft),
+    /Later reply one\./,
+    /Later reply two\./,
+  ]);
+});
+
+for (const action of ["read", "replies"] as const)
+  test(`hides cached thread content after access to ${action} is denied`, async ({
+    page,
+  }) => {
+    await inboxFixture(page, { threadReplies: 1 });
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    await page
+      .getByRole("button", { name: /^Review the onboarding copy/ })
+      .click();
+    await expect(page.getByRole("list", { name: "Replies" })).toContainText(
+      "Onboarding follow-up 1.",
+    );
+    await page.evaluate((action) => {
+      (window as unknown as InboxFixture).inboxState.readFailures[action] =
+        "unavailable";
+      window.dispatchEvent(new Event("visibilitychange"));
+    }, action);
+    await expect(
+      page.getByRole("heading", { name: "Message unavailable" }),
+    ).toBeVisible();
+    await expect(page.getByText("Onboarding follow-up 1.")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Claim message" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("textbox", { name: "Write a reply" }),
+    ).toHaveCount(0);
+  });
+
+test("keeps a reply draft through transient refresh failures", async ({
+  page,
+}) => {
+  await inboxFixture(page, { threadReplies: 1 });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  const input = page.getByRole("textbox", { name: "Write a reply" });
+  await expect(input).toBeEditable();
+  await input.fill("Keep my reply.");
+  await page.evaluate(() => {
+    const { readFailures } = (window as unknown as InboxFixture).inboxState;
+    readFailures.read = "request_failed";
+    readFailures.replies = "request_failed";
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByRole("alert")).toHaveText("Couldn’t load replies.");
+  await expect(input).toHaveValue("Keep my reply.");
+  await expect(page.getByRole("list", { name: "Replies" })).toContainText(
+    "Onboarding follow-up 1.",
+  );
+});
+
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
 });

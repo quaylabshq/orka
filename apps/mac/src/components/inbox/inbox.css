@@ -134,12 +134,45 @@
   @apply m-0 break-words text-body-xs text-muted;
 }
 
-.inbox-reader-meta > span {
+.inbox-reader-meta > :is(span, bdi) {
   @apply min-w-0;
 }
 
 .inbox-reader-body {
-  @apply m-0 whitespace-pre-wrap break-words text-body-md text-foreground;
+  @apply m-0 whitespace-pre-wrap text-body-md text-foreground;
+  overflow-wrap: anywhere;
+}
+
+.inbox-thread {
+  @apply grid min-w-0 gap-3 border-t border-line pt-4;
+}
+
+.inbox-thread h3 {
+  @apply m-0 text-label-md;
+}
+
+.inbox-thread > .ui-button {
+  @apply justify-self-start;
+}
+
+.inbox-replies {
+  @apply m-0 grid min-w-0 list-none p-0;
+}
+
+.inbox-thread-reply {
+  @apply grid min-w-0 gap-2 border-b border-line py-3;
+}
+
+.inbox-thread-reply:first-child {
+  @apply pt-0;
+}
+
+.inbox-reply-form {
+  @apply grid min-w-0 gap-2;
+}
+
+.inbox-reply-form > .ui-button {
+  @apply justify-self-end;
 }
 
 .inbox-action-error {

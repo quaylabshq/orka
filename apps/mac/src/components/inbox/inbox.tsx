@@ -17,6 +17,7 @@ import {
 import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import { InboxComposer } from "./inbox-composer.js";
+import { InboxThread } from "./inbox-thread.js";
 import {
   InboxBackIcon,
   InboxComposeIcon,
@@ -26,9 +27,11 @@ import {
   InboxTrayIcon,
 } from "./inbox-icons.js";
 import {
+  inboxAccessLost,
   inboxFailure,
   useInbox,
   useInboxMessage,
+  useInboxReplies,
   useUpdateInboxMessage,
   type InboxAccount,
   type InboxAction,
@@ -87,6 +90,8 @@ function InboxMessageRow({
   const destination = useId();
   const authorId = useId();
   const senderId = useId();
+  const repliesId = useId();
+  const count = message.replyCount ?? 0;
   const ref = useRef<HTMLButtonElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
   return (
@@ -101,6 +106,7 @@ function InboxMessageRow({
           destination,
           message.author ? authorId : null,
           senderId,
+          count > 0 ? repliesId : null,
         ]
           .filter(Boolean)
           .join(" ")}
@@ -135,7 +141,16 @@ function InboxMessageRow({
           <span className="inbox-row-status" data-status={message.status}>
             {statusLabel[message.status]}
           </span>
-          <UpdatedTime value={message.createdAt} now={now} label="Sent" />
+          <UpdatedTime
+            value={message.lastActivityAt ?? message.createdAt}
+            now={now}
+            label={count > 0 ? "Last reply" : "Sent"}
+          />
+          {count > 0 && (
+            <span id={repliesId}>
+              {count === 1 ? "1 reply" : `${count} replies`}
+            </span>
+          )}
         </span>
       </button>
     </li>
@@ -196,6 +211,15 @@ function MessageReader({
   const messageQuery = useInboxMessage(account, id);
   const mutation = useUpdateInboxMessage(account, id);
   const message = messageQuery.data;
+  const rootUnavailable = inboxAccessLost(messageQuery.error);
+  const threadsSupported = message?.replyCount !== undefined;
+  const replies = useInboxReplies(
+    account,
+    id,
+    threadsSupported && !rootUnavailable,
+  );
+  const gone =
+    rootUnavailable || (threadsSupported && inboxAccessLost(replies.error));
   const pending = messageQuery.isFetching && !messageQuery.isFetchedAfterMount;
   const back = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
@@ -215,9 +239,6 @@ function MessageReader({
     );
     mutation.mutate({ action, expectedRevision: message.revision });
   };
-  const gone =
-    inboxFailure(messageQuery.error, "unavailable") ||
-    inboxFailure(messageQuery.error, "scope_changed");
   return (
     <div className="inbox-content">
       <div className="inbox-toolbar">
@@ -227,7 +248,7 @@ function MessageReader({
       </div>
       {pending ? (
         <InboxLoading title="Loading message" id="inbox-message" />
-      ) : messageQuery.isError || !message ? (
+      ) : gone || !message ? (
         <EmptyState
           title={gone ? "Message unavailable" : "Couldn’t load message"}
           description={
@@ -325,6 +346,13 @@ function MessageReader({
               </pre>
             </details>
           )}
+          {threadsSupported && (
+            <InboxThread
+              account={account}
+              messageId={message.id}
+              replies={replies}
+            />
+          )}
         </article>
       )}
     </div>
@@ -350,7 +378,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
   const { notify } = useToasts();
   const pending = query.isFetching && !query.isFetchedAfterMount;
   const unavailable = inboxFailure(query.error, "unsupported");
-  const staleAccount = inboxFailure(query.error, "scope_changed");
+  const accessLost = inboxAccessLost(query.error);
   useEffect(() => {
     if (!selectedId && returnTo.current) {
       const previous = document.getElementById(
@@ -360,7 +388,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
       returnTo.current = null;
     }
   }, [selectedId]);
-  if (selectedId)
+  if (selectedId && !accessLost)
     return (
       <MessageReader
         account={account}
@@ -377,7 +405,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
           value={filter}
           options={filterOptions}
           onChange={setFilter}
-          disabled={unavailable || staleAccount}
+          disabled={unavailable || accessLost}
         />
         <div className="inbox-toolbar-actions">
           <IconButton
@@ -386,7 +414,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
             size="sm"
             aria-label="Refresh Inbox"
             title="Refresh Inbox"
-            disabled={query.isFetching || staleAccount}
+            disabled={query.isFetching || accessLost}
             onClick={() => void query.refetch()}
           />
           <Button
@@ -406,7 +434,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
       </div>
       {pending ? (
         <InboxLoading title="Loading Inbox" id="inbox-list" />
-      ) : query.isError && (!messages.length || unavailable || staleAccount) ? (
+      ) : query.isError && (!messages.length || unavailable || accessLost) ? (
         <EmptyState
           title={
             unavailable
@@ -418,7 +446,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
           }
           announce
           actions={
-            !staleAccount &&
+            !accessLost &&
             !unavailable && (
               <Button size="sm" onClick={() => void query.refetch()}>
                 Try again
@@ -470,7 +498,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
           )}
         </>
       )}
-      {composing && destinations && !staleAccount && (
+      {composing && destinations && !accessLost && (
         <InboxComposer
           account={account}
           destinations={destinations}
