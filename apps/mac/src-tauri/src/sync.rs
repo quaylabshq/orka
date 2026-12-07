@@ -1567,10 +1567,13 @@ fn materialize_install(
             Some("codex") if !b["nativeId"].is_string() => {
                 crate::history::History::resource(resource)?;
             }
-            Some("pi") if !b["nativeId"].is_string() => {
+            Some(source)
+                if crate::agent_sessions::snapshot_source(source) && !b["nativeId"].is_string() =>
+            {
                 crate::history::resource_records(resource)?;
             }
-            Some("codex" | "pi") => (),
+            Some("codex") => (),
+            Some(source) if crate::agent_sessions::snapshot_source(source) => (),
             _ => return Err("Unknown session tool".into()),
         }
         if b["nativeId"].is_string() {
@@ -2331,7 +2334,7 @@ impl PullApplyState {
             }
         }
         let mut valid_sources = HashMap::new();
-        for view in crate::sources::views(project) {
+        for view in crate::sources::registered_views(project) {
             let key = view["sourceId"].as_str().map(str::to_owned);
             valid_sources.insert(key, crate::sources::validate(&view).is_ok());
         }
@@ -3732,8 +3735,10 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
     consolidation_pending(queued, error)
         || error.starts_with("Local upload: ")
         || (queued["path"] == crate::selective_sharing::QUEUE_PATH
-            && queued["value"]["resource"]["source"] == "pi"
-            && error == crate::selective_sharing::PI_SERVICE_UPGRADE)
+            && queued["value"]["resource"]["source"]
+                .as_str()
+                .and_then(crate::agent_sessions::service_upgrade)
+                .is_some_and(|upgrade| error == upgrade))
 }
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
@@ -3820,7 +3825,7 @@ impl<'p> ProjectOutbox<'p> {
             .queued(db)?
             .into_iter()
             .filter(|q| {
-                if crate::sources::upload_paused(&paused_sources, &q["sourceId"]) {
+                if paused_sources.contains(&q["sourceId"]) {
                     return false;
                 }
                 if q["path"] == crate::selective_sharing::QUEUE_PATH {
@@ -4819,8 +4824,14 @@ mod queue_tests {
         let mut pi = queued(1, "session");
         pi["path"] = json!(crate::selective_sharing::QUEUE_PATH);
         pi["value"]["resource"]["source"] = json!("pi");
-        let upgrade = crate::selective_sharing::PI_SERVICE_UPGRADE;
+        let upgrade = crate::agent_sessions::service_upgrade("pi").unwrap();
+        let upgrade = upgrade.as_str();
         assert!(defer_upload(&pi, upgrade));
+        pi["value"]["resource"]["source"] = json!("opencode");
+        assert!(!defer_upload(&pi, upgrade));
+        let opencode = crate::agent_sessions::service_upgrade("opencode").unwrap();
+        assert!(defer_upload(&pi, &opencode));
+        pi["value"]["resource"]["source"] = json!("pi");
         assert!(!defer_upload(&pi, "Service unreachable"));
         pi["path"] = json!("/v2/sync/push");
         assert!(!defer_upload(&pi, upgrade));

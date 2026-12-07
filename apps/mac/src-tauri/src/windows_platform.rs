@@ -256,16 +256,18 @@ pub(crate) fn publish_new_directory(
 fn cli_in_paths(
     tool: &str,
     directories: impl Iterator<Item = std::path::PathBuf>,
-) -> Option<std::path::PathBuf> {
+) -> Vec<std::path::PathBuf> {
     let name = format!("{tool}.exe");
+    let mut seen = std::collections::HashSet::new();
     // A direct PE executable keeps process arguments out of a command interpreter.
     directories
         .filter(|directory| directory.is_absolute())
         .map(|directory| directory.join(&name))
-        .find(|candidate| candidate.is_file())
+        .filter(|candidate| candidate.is_file() && seen.insert(candidate.clone()))
+        .collect()
 }
 
-pub(crate) fn find_cli(tool: &str, home: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn installed_clis(tool: &str, home: &Path) -> Vec<std::path::PathBuf> {
     let path = std::env::var_os("PATH");
     let local_data = dirs::data_local_dir();
     let package_links = local_data.map(|local| local.join("Microsoft/WinGet/Links"));
@@ -339,11 +341,22 @@ mod tests {
         let wrapper = directory.path().join("fixture.cmd");
         fs::write(&wrapper, b"wrapper").unwrap();
         let directories = || std::iter::once(directory.path().to_path_buf());
-        assert!(cli_in_paths("fixture", directories()).is_none());
+        assert!(cli_in_paths("fixture", directories()).is_empty());
 
         let executable = directory.path().join("fixture.exe");
         fs::write(&executable, b"placeholder").unwrap();
-        assert_eq!(cli_in_paths("fixture", directories()), Some(executable));
+        let second_directory = tempfile::tempdir().unwrap();
+        let second_executable = second_directory.path().join("fixture.exe");
+        fs::write(&second_executable, b"placeholder").unwrap();
+        let directories = [
+            directory.path().to_path_buf(),
+            directory.path().to_path_buf(),
+            second_directory.path().to_path_buf(),
+        ];
+        assert_eq!(
+            cli_in_paths("fixture", directories.into_iter()),
+            vec![executable, second_executable]
+        );
     }
 
     #[test]
