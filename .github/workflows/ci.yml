@@ -135,8 +135,7 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
-      - name: Restore main's map of which tests run which code
-        if: github.event_name == 'pull_request'
+      - name: Restore main's UI coverage and test durations
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           key: ui-map-${{ github.sha }}
