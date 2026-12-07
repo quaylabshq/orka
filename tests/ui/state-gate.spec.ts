@@ -50,7 +50,32 @@ const repositoryPanel = (page: Page) =>
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
+const connectorConsent = async (page: Page) => {
+  await settingsFixture(page, {
+    openSettings: false,
+    pluginRequestId: "fixture-request",
+    pluginFirstConnection: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Connect to Orka" });
+  await expect(dialog.locator("summary")).toHaveText("Advanced permissions");
+  return dialog;
+};
+
 const states: Record<string, State> = {
+  "connector: approval": {
+    kind: "dialog",
+    trapFocus: true,
+    open: connectorConsent,
+  },
+  "connector: advanced permissions": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await dialog.locator("summary").click();
+      return dialog;
+    },
+  },
   "inbox: new message": {
     kind: "dialog",
     trapFocus: true,

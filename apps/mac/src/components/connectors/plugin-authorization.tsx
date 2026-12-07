@@ -11,6 +11,18 @@ export interface PluginAccount {
   displayName: string | null;
 }
 
+const scopeLabels: Record<string, string> = {
+  "orka.read": "Read",
+  "orka.write": "Write",
+  "orka.manage": "Manage",
+  "orka.open_session": "Open sessions",
+  "orka.inbox": "Inbox",
+};
+
+export function connectionScopeLabel(scope: string) {
+  return scopeLabels[scope] ?? scope;
+}
+
 interface Authorization {
   requestId: string;
   account: PluginAccount;
@@ -37,9 +49,12 @@ export function PluginAuthorization({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [approved, setApproved] = useState(false);
-  const [scopes, setScopes] = useState<string[]>([]);
+  const [selectedScopes, setSelectedScopes] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
   const changed = request.scope !== scope;
+  const scopes =
+    preview?.scopes.filter((item) => selectedScopes?.includes(item) ?? true) ??
+    [];
   useEffect(() => {
     if (changed) {
       onClose();
@@ -60,7 +75,6 @@ export function PluginAuthorization({
           return;
         }
         setPreview(result);
-        setScopes(result.scopes.filter((scope) => scope !== "orka.inbox"));
       },
       (failure: unknown) => {
         if (!stopped) setError(String(failure));
@@ -233,34 +247,42 @@ export function PluginAuthorization({
                   className="connector-consent-access"
                   aria-labelledby="connector-access-title"
                 >
-                  <h3 id="connector-access-title">Requested access</h3>
-                  <ul
-                    className="plugin-permissions"
-                    aria-label="Requested permissions"
-                  >
-                    {preview.permissionDescriptions.map((description, i) => (
-                      <li key={preview.scopes[i]}>
-                        <label className="connector-permission">
-                          <input
-                            type="checkbox"
-                            checked={scopes.includes(preview.scopes[i]!)}
-                            disabled={busy || preview.scopes[i] === "orka.read"}
-                            onChange={(event) => {
-                              const selected = preview.scopes[i]!;
-                              setScopes((current) =>
-                                event.target.checked
-                                  ? [...current, selected]
-                                  : current.filter(
-                                      (value) => value !== selected,
-                                    ),
-                              );
-                            }}
-                          />
-                          <span>{description}</span>
-                        </label>
-                      </li>
-                    ))}
-                  </ul>
+                  <h3 id="connector-access-title">Access to grant</h3>
+                  <p>{scopes.map(connectionScopeLabel).join(" · ")}</p>
+                  <details>
+                    <summary>Advanced permissions</summary>
+                    <ul
+                      className="plugin-permissions"
+                      aria-label="Requested permissions"
+                    >
+                      {preview.permissionDescriptions.map((description, i) => {
+                        const requestedScope = preview.scopes[i]!;
+                        return (
+                          <li key={requestedScope}>
+                            <label className="connector-permission">
+                              <input
+                                type="checkbox"
+                                checked={scopes.includes(requestedScope)}
+                                disabled={
+                                  busy || requestedScope === "orka.read"
+                                }
+                                onChange={(event) =>
+                                  setSelectedScopes(
+                                    event.currentTarget.checked
+                                      ? [...scopes, requestedScope]
+                                      : scopes.filter(
+                                          (item) => item !== requestedScope,
+                                        ),
+                                  )
+                                }
+                              />
+                              <span>{description}</span>
+                            </label>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </details>
                 </section>
                 <p className="connector-consent-note">
                   {preview.verified

@@ -23,7 +23,7 @@ async function capture(page: Page, state: string) {
     fixture: "synthetic-settings-v1",
     theme: "desktop-dark",
     expectedVisible: [
-      state === "consent" || state === "first-connection"
+      state.startsWith("consent") || state === "first-connection"
         ? ".plugin-authorization"
         : state === "startup"
           ? '.sidebar-bottom button[aria-label="Settings"]'
@@ -48,7 +48,7 @@ const openConnection = async (page: Page) => {
   });
 };
 
-test("desktop consent shows the native identity and submits only its request ID", async ({
+test("desktop consent submits all requested permissions by default", async ({
   page,
 }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -62,17 +62,14 @@ test("desktop consent shows the native identity and submits only its request ID"
     dialog.getByText("Fixture Assistant", { exact: false }),
   ).toBeVisible();
   await expect(
-    dialog.getByRole("list", { name: "Requested permissions" }),
-  ).toContainText("Open selected sessions");
+    dialog.getByText("Read · Write · Manage · Open sessions · Inbox"),
+  ).toBeVisible();
+  await expect(dialog.locator("summary")).toHaveText("Advanced permissions");
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await page.screenshot({
     path: info.outputPath("desktop-consent.png"),
     animations: "disabled",
   });
-  await expect(
-    dialog.getByRole("checkbox", {
-      name: /read your private cloud and team inbox/i,
-    }),
-  ).not.toBeChecked();
   await capture(page, "consent");
   await dialog
     .getByRole("button", { name: "Allow connection", exact: true })
@@ -87,7 +84,13 @@ test("desktop consent shows the native identity and submits only its request ID"
     operation: "approve",
     input: {
       requestId: "fixture-request",
-      scopes: ["orka.read", "orka.write", "orka.manage", "orka.open_session"],
+      scopes: [
+        "orka.read",
+        "orka.write",
+        "orka.manage",
+        "orka.open_session",
+        "orka.inbox",
+      ],
     },
   });
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
@@ -1125,14 +1128,29 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
 }) => {
   await settingsFixture(page);
   const dialog = await openConnection(page);
+  const advanced = dialog.locator("summary");
+  await expect(advanced).toHaveText("Advanced permissions");
+  const footer = await dialog.locator("footer").boundingBox();
+  await advanced.focus();
+  await page.keyboard.press("Enter");
   const checks = dialog.getByRole("checkbox");
   await expect(checks).toHaveCount(5);
+  expect(await dialog.locator("footer").boundingBox()).toEqual(footer);
+  const inbox = dialog.getByRole("checkbox", {
+    name: /read your private cloud and team inbox/i,
+  });
+  await expect(inbox).toBeChecked();
+  await capture(page, "consent-advanced");
   await expect(checks.nth(0)).toBeDisabled();
   const permission = dialog.locator(".connector-permission").first();
   const box = await permission.locator("input").boundingBox();
   const label = await permission.locator("span").boundingBox();
   expect(label!.x).toBeGreaterThan(box!.x + box!.width);
   expect(Math.abs(label!.y - box!.y)).toBeLessThan(4);
+  await inbox.uncheck();
+  await inbox.check();
+  await expect(inbox).toBeChecked();
+  await inbox.uncheck();
   await checks.nth(1).uncheck();
   await checks.nth(2).uncheck();
   await dialog
@@ -1140,6 +1158,25 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
       name: "Open selected sessions in Codex or Claude.",
     })
     .uncheck();
+  await advanced.press("Space");
+  await expect(checks).toHaveCount(0);
+  await expect(dialog.getByText("Read", { exact: true })).toBeVisible();
+
+  await page.evaluate(() => {
+    (
+      window as unknown as { settingsControls: { pluginError: string } }
+    ).settingsControls.pluginError = "Connection is busy.";
+  });
+  const allow = dialog.getByRole("button", { name: "Allow connection" });
+  await allow.click();
+  await expect(dialog.getByRole("alert")).toContainText("Connection is busy.");
+  await page.evaluate(() => {
+    (
+      window as unknown as { settingsControls: { pluginError: string } }
+    ).settingsControls.pluginError = "";
+  });
+  await dialog.getByRole("button", { name: "Retry connection" }).click();
+  await expect(dialog.getByText("Read", { exact: true })).toBeVisible();
   await dialog
     .getByRole("button", { name: "Allow connection", exact: true })
     .click();
