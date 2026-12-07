@@ -41,8 +41,12 @@
 }
 
 .inbox-list {
-  @apply relative shrink-0 rounded-lg border border-line;
+  @apply relative shrink-0;
   isolation: isolate;
+}
+
+.inbox-list > ul {
+  @apply grid gap-1;
 }
 
 .inbox-highlight {
@@ -50,12 +54,9 @@
   border-radius: var(--radius-detail);
 }
 
-.inbox-item + .inbox-item {
-  @apply border-t border-line;
-}
-
 .inbox-row {
-  @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 bg-transparent px-3 py-3 text-left;
+  @apply relative z-10 grid w-full min-w-0 cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-3 bg-transparent px-3 py-2 text-left;
+  border-radius: var(--radius-detail);
 }
 
 .inbox-row[aria-current="true"] {
@@ -66,43 +67,12 @@
   outline-offset: -2px;
 }
 
-.inbox-row-content,
-.inbox-row-meta {
-  @apply grid min-w-0 gap-1;
-}
-
 .inbox-row-content {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.inbox-row-meta {
-  @apply justify-items-end text-body-xs text-muted;
-}
-
-.inbox-row-title,
-.inbox-row-preview {
-  @apply truncate;
+  @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1;
 }
 
 .inbox-row-title {
-  @apply text-label-md text-foreground;
-}
-
-.inbox-row-preview {
-  @apply text-body-sm text-secondary;
-}
-
-.inbox-row-source {
-  @apply flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-body-xs text-muted;
-}
-
-.inbox-row-author,
-.inbox-row-sender {
-  @apply min-w-0 truncate;
-}
-
-.inbox-row-source > span {
-  @apply max-w-full;
+  @apply truncate text-label-sm text-foreground;
 }
 
 .inbox-scope,
@@ -132,7 +102,7 @@
 }
 
 .inbox-reader-pane {
-  @apply relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-line;
+  @apply relative flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line;
 }
 
 .inbox-reader-pane > .empty-state {
@@ -168,7 +138,7 @@
 }
 
 .inbox-reader h2 {
-  @apply m-0 min-w-0 text-heading-xs lg:text-heading-sm;
+  @apply m-0 min-w-0 text-heading-xs;
   overflow-wrap: anywhere;
 }
 
@@ -195,16 +165,16 @@
 }
 
 .inbox-reader-meta strong {
-  @apply text-label-sm text-foreground;
+  @apply text-label-xs text-foreground;
 }
 
 .inbox-reader-body {
-  @apply m-0 whitespace-pre-wrap text-body-md text-foreground;
+  @apply m-0 whitespace-pre-wrap text-body-sm text-foreground;
   overflow-wrap: anywhere;
 }
 
 .inbox-thread {
-  @apply grid min-w-0 gap-2 border-t border-line pt-2;
+  @apply grid min-w-0 gap-2;
 }
 
 .inbox-thread-summary {
@@ -212,7 +182,7 @@
 }
 
 .inbox-thread h3 {
-  @apply m-0 text-label-md;
+  @apply m-0 text-label-sm;
 }
 
 .inbox-thread > .ui-button {
@@ -270,7 +240,7 @@
 }
 
 .inbox-thread-reply {
-  @apply rounded-lg border border-line bg-raised p-2;
+  @apply rounded-lg bg-raised p-2;
 }
 
 .inbox-reply-body {

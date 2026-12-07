@@ -60,11 +60,9 @@ const statusLabel: Record<InboxStatus, string> = {
 
 function MessageScope({
   message,
-  id,
   compact,
 }: {
   message: InboxMessage;
-  id?: string;
   compact?: boolean;
 }) {
   const label = message.projectId
@@ -72,7 +70,6 @@ function MessageScope({
     : "Private Cloud";
   return (
     <span
-      id={id}
       className="inbox-scope"
       title={label}
       data-scope={message.projectId ? "team" : "private"}
@@ -90,83 +87,35 @@ function InboxMessageRow({
   message,
   index,
   register,
-  now,
   selected,
   onRead,
 }: {
   message: InboxMessage;
   index: number;
   register: ReturnType<typeof useFluidHover>["registerItem"];
-  now: Date;
   selected: boolean;
   onRead: (id: string) => void;
 }) {
-  const label = useId();
-  const destination = useId();
-  const authorId = useId();
-  const senderId = useId();
-  const repliesId = useId();
-  const count = message.replyCount ?? 0;
   const ref = useRef<HTMLButtonElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
   return (
-    <li className="inbox-item">
+    <li>
       <button
         ref={ref}
         id={`inbox-message-${message.id}`}
         type="button"
         className="inbox-row"
         aria-current={selected || undefined}
-        aria-labelledby={[
-          label,
-          destination,
-          message.author ? authorId : null,
-          senderId,
-          count > 0 ? repliesId : null,
-        ]
-          .filter(Boolean)
-          .join(" ")}
         onClick={() => onRead(message.id)}
       >
         <span className="inbox-row-content">
-          <span className="inbox-row-title" id={label}>
+          <span className="inbox-row-title" title={message.title}>
             {message.title}
           </span>
-          <span className="inbox-row-preview">{message.preview}</span>
-          <span className="inbox-row-source">
-            <MessageScope message={message} id={destination} compact />
-            {message.author && (
-              <span
-                id={authorId}
-                className="inbox-row-author"
-                title={message.author}
-              >
-                By <bdi>{message.author}</bdi>
-              </span>
-            )}
-            <span
-              id={senderId}
-              className="inbox-row-sender"
-              title={message.authorName}
-            >
-              Sent by <bdi>{message.authorName}</bdi>
-            </span>
-          </span>
+          <MessageScope message={message} compact />
         </span>
-        <span className="inbox-row-meta">
-          <span className="inbox-row-status" data-status={message.status}>
-            {statusLabel[message.status]}
-          </span>
-          <UpdatedTime
-            value={message.lastActivityAt ?? message.createdAt}
-            now={now}
-            label={count > 0 ? "Last reply" : "Sent"}
-          />
-          {count > 0 && (
-            <span id={repliesId}>
-              {count === 1 ? "1 reply" : `${count} replies`}
-            </span>
-          )}
+        <span className="inbox-row-status" data-status={message.status}>
+          {statusLabel[message.status]}
         </span>
       </button>
     </li>
@@ -184,7 +133,6 @@ function InboxList({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const hover = useFluidHover(ref, { axis: "y" });
-  const now = new Date();
   return (
     <div className="inbox-list" ref={ref} {...hover.handlers}>
       <FluidHoverHighlight hover={hover} className="inbox-highlight" />
@@ -195,7 +143,6 @@ function InboxList({
             message={message}
             index={index}
             register={hover.registerItem}
-            now={now}
             selected={selectedId === message.id}
             onRead={onRead}
           />
