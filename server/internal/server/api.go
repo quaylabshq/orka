@@ -104,6 +104,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		auth := Object{"password": a.Settings.Password, "github": a.Settings.GitHub, "magicLink": a.Settings.MagicLink, "profileRedirect": true, "emailCode": a.Settings.MagicLink}
 		instance := Object{"version": 1, "onboarding": 1, "invites": Object{"email": a.invitationEmailAvailable()}, "profile": Object{"version": 2, "jobRole": true, "avatarUpload": true, "conditionalSave": 1}, "mode": a.Settings.Mode, "repositories": Object{"github": choose(a.Repositories.Settings.Enabled, 1, 0)}, "auth": auth}
 		instance["desktopConnector"] = 1
+		instance["inbox"] = 1
 		if a.Settings.DashboardURL != "" {
 			auth["browserOrigin"] = a.Settings.DashboardURL
 			if fromDashboard(r) {
@@ -164,6 +165,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	if !validUUID(user) {
 		return nil, false, bad("Invalid request")
+	}
+	if _, ok := inboxRouteID(path); ok {
+		return a.inboxRoute(w, r, path, user)
 	}
 	var parsed any
 	parsedBody := false
@@ -279,11 +283,18 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	case path == "/v2/projects/capabilities" && method == http.MethodGet:
 		return read(func(q *Queries) any {
 			capabilities := Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": projectRestoreWindowDays(q), "governance": 1, "sources": 1, "sourcesRemoval": 1, "sourceRemoteKey": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "selectedSharing": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1, "memoryDecisionPush": 1, "memoryHold": 1}
+			capabilities["sourcesMerge"] = 1
 			if a.Repositories.Settings.Enabled {
 				capabilities["sourceRepositoryRecovery"] = 1
 			}
 			return capabilities
 		})
+	case path == "/v2/projects/sources/merge" && method == http.MethodPost:
+		input, err := contract("mergeProjectSource")
+		if err != nil {
+			return nil, false, err
+		}
+		return tx(func(q *Queries) any { return s.mergeProjectSource(q, user, input) })
 	case path == "/v2/projects/sources/remove" && method == http.MethodPost:
 		input, err := contract("removeProjectSource")
 		if err != nil {

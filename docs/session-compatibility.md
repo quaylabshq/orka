@@ -64,6 +64,104 @@ Node.js, make sure `node` is on the PATH available to Orka; shell-only version
 manager setup may not be available to a Mac app launched from Finder.
 Automatic Pi sharing and cross-provider launch to or from Pi are not included.
 
+## OpenCode session discovery and sharing
+
+OpenCode stores sessions in its own database. Orka reads them only through
+OpenCode's `session list` and `session export` commands, run with
+`--standalone` so Orka never starts or reuses OpenCode's background service.
+Orka finds `opencode` in `~/.opencode/bin`, the usual install folders and
+`PATH`. It runs the list again only when `opencode.db` or its write-ahead log
+changes (under `XDG_DATA_HOME`, or `~/.local/share/opencode`). It exports again
+only when the session's `updated` time changes. Each export is saved
+as a private JSONL mirror in the Orka profile (`opencode-sessions/<id>.jsonl`,
+mode 0600). The mirror has a header with the session ID, directory and exported
+info, then one record per exported message. Orka never writes OpenCode's data.
+
+Top-level sessions whose directory belongs to a connected folder or one of its
+worktrees appear in the private Sessions collection. The reader shows your
+prompts and assistant text. Goal and compaction prompts that OpenCode writes,
+system prompts, reasoning and tool records stay in the snapshot but are not
+shown. Snapshots apply Orka's usual secret redaction. If OpenCode can't list
+sessions, Orka keeps the sessions it already found. A session OpenCode no longer
+lists leaves the private collection. Its shared snapshot stays until someone
+deletes it, and deleting a shared OpenCode snapshot leaves the session in
+OpenCode untouched.
+
+Share one OpenCode session through the existing snapshot preview. The uploader
+checks for `openCodeSessions: 1`, and an older service leaves the snapshot queued
+on the Mac. Deploy the compatible API and upgrade recipient desktops before
+sharing OpenCode sessions in a project: an older desktop can read the
+conversation through its connector, but its session sync can report
+`Unknown tool`. Updated desktops keep incoming OpenCode snapshots for reading,
+export and handoffs without installing them into OpenCode. Automatic sharing is
+not included.
+
+**Open in OpenCode** opens a session in an installed Terminal, Warp, or iTerm2
+with `opencode --session <id>`, using the `XDG_DATA_HOME` Orka reads from. Your
+own session resumes in OpenCode from the folder it started in. A teammate's
+session, or **Fork and open in OpenCode**, imports a new copy with
+`opencode session import --directory <checkout>`. OpenCode keeps imported IDs
+and rejects duplicates, so each copy gets a new session ID and new message IDs.
+Message order and content stay the same, and the copy starts in the connected
+checkout. Reopening reuses that copy. A fork of your own session copies your
+latest local export, and other forks use the stored, redacted snapshot. Orka
+doesn't start a model turn or change the original session. OpenCode lets several
+clients share one session, so Orka doesn't block a second launch. OpenCode
+sessions open only in OpenCode, and Codex or Claude sessions don't open in
+OpenCode. A compact OpenCode snapshot can start a new Codex or Claude
+conversation from its transcript.
+
+## Antigravity conversation discovery and sharing
+
+The Antigravity app, CLI and IDE keep their data in `~/.gemini/antigravity`,
+`~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`. Each folder has a
+`conversation_summaries.db` index and one SQLite file per conversation in
+`conversations/<id>.db`, whose steps are protobuf messages. Orka reads a
+private copy of each database and its write-ahead log to leave the provider
+files and directory untouched. The indexes can disagree about which surface
+owns a conversation, so Orka uses the folder that holds its step file.
+
+Orka decodes only the steps it understands: your inputs, Antigravity's replies
+and reasoning, and tool calls with their arguments. Checkpoints, browser state,
+file previews and other steps are skipped. Each conversation is saved as a
+private JSONL mirror in the Orka profile
+(`antigravity-conversations/<id>.jsonl`, mode 0600): a header with the
+conversation ID, workspace, surface and title, then one record per decoded step.
+Orka decodes a conversation again only when its step file or write-ahead log
+changes.
+
+Top-level conversations whose first workspace belongs to a connected folder or
+one of its worktrees appear in the private Sessions collection. Conversations
+without a workspace, and subagent conversations, are not listed. The reader
+shows your inputs and Antigravity's replies; reasoning and tool calls stay in
+the snapshot and in exported transcripts. Snapshots apply Orka's usual secret
+redaction. If an index can't be read, Orka keeps the conversations it already
+found. A conversation Antigravity no longer lists leaves the private collection;
+its shared snapshot stays until someone deletes it, and deleting it leaves the
+conversation in Antigravity untouched.
+
+Share one conversation through the existing snapshot preview. The uploader
+checks for `antigravitySessions: 1`, and an older service leaves the snapshot
+queued on the Mac. As with OpenCode, upgrade recipient desktops before sharing:
+an older desktop's session sync can report `Unknown tool`. Automatic sharing is
+not included.
+
+Antigravity has no way to import a conversation, so Orka never resumes or forks
+one. **Start in Antigravity** continues a conversation, yours or a teammate's,
+as a new Antigravity CLI conversation in Terminal, Warp or iTerm2. Orka writes
+the readable conversation to a private Markdown handoff in the checkout
+(`.orka/handoffs/`, mode 0600) and runs `agy --prompt-interactive` with a short
+prompt that points at that file. Continuing again with unchanged context reuses
+the same file. The handoff remains in the checkout after a launch request,
+a cancellation, or a launch error. You can remove it once the CLI has read it
+and you no longer need it. Orka reports the launch request. Check the terminal
+for CLI startup or errors. Orka finds `agy` in `~/.local/bin`, the usual install
+folders and `PATH`, and requires a version whose help lists
+`--prompt-interactive`. The
+Antigravity app has no documented way to start a conversation with a prompt, so
+the app isn't offered. Antigravity conversations continue only in Antigravity,
+and Codex or Claude sessions don't continue in Antigravity.
+
 ## Codex multi-agent rollout replacements
 
 Codex can enter multi-agent v2 by writing a replacement rollout with the same

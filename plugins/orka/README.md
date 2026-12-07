@@ -23,18 +23,18 @@ The bridge forwards requests over a private, profile-local Unix socket. It does 
 ## Connect
 
 1. Install an updated Orka desktop and sign in normally. The service must advertise `desktopConnector: 1` at `/v2/instance` for shared tools.
-2. In the default Orka profile, open **Settings → Connectors** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. For Pi, follow the [connection steps](#connect-pi).
-3. When a verified assistant connects for the first time, Orka opens the approval dialog. Review the account and service, then approve the access you want to grant. Other setups can open **Settings → Connectors → Review request**.
+2. In the default Orka profile, open **Settings → Connections** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. For Pi, OpenCode or Antigravity, follow its connection steps: [Pi](#connect-pi), [OpenCode](#connect-opencode), [Antigravity](#connect-antigravity).
+3. When a verified assistant connects for the first time, Orka opens the approval dialog. Review the account and service, then approve the access you want to grant. Other setups can open **Settings → Connections → Review request**.
 
-Orka remembers the selected access for Codex, Claude Code, and Claude when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connectors**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
+Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and Antigravity when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connections**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
 
-**Settings → Connectors** shows pending requests, active sessions and saved access when an assistant is closed. Revoking access, signing out, or switching account or service invalidates the old grant and its sessions, even after switching back. To change approved access, revoke the grant, reconnect from the assistant, and review the new request with the desired scopes.
+**Settings → Connections** shows pending requests, active sessions and saved access when an assistant is closed. Revoking access, signing out, or switching account or service invalidates the old grant and its sessions, even after switching back. To change approved access, revoke the grant, reconnect from the assistant, and review the new request with the desired scopes.
 
 `get_connection_status` works before approval and reports if Orka is closed, without exposing project content. The connector retries registration when Orka opens.
 
 ### Update from Orka desktop
 
-Open **Settings → Connectors** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
+Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
 
 After the update, reopen the assistants shown as updated to load the new skills. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 
@@ -54,13 +54,53 @@ pi mcp add orka --exposure direct -- \
 
 Use the `orka` directory inside the extracted ZIP for `pi install`. That installs the workflow skills, not a second connector. If you run a named Orka profile, append `--profile <name>` after `--orka-plugin`. `libexec/orka-mcp` finds the Orka app; set `ORKA_PLUGIN_BIN` if it cannot.
 
-If Pi is open, run `/reload`. Ask Pi to check the Orka connection, then open **Settings → Connectors → Review request** in Orka to approve the live session. Start with read access if you only need project context. Ask Pi to list your Orka projects to verify access. To revoke it, use **Settings → Connectors** in Orka. To remove the setup from Pi, run `pi mcp remove orka` and `pi remove /absolute/path/to/extracted/orka`.
+If Pi is open, run `/reload`. Ask Pi to check the Orka connection, then open **Settings → Connections → Review request** in Orka to approve the live session. Start with read access if you only need project context. Ask Pi to list your Orka projects to verify access. To revoke it, use **Settings → Connections** in Orka. To remove the setup from Pi, run `pi mcp remove orka` and `pi remove /absolute/path/to/extracted/orka`.
 
 Pi can fetch existing shared memories, skills, and sessions. It can load installed project and global skills from the `.agents/skills/` directories it reads. This setup does not discover, share, or resume Pi's own session files.
 
+## Connect OpenCode
+
+Use OpenCode 2.4 or later. Sign in to Orka desktop first, then register the bridge in your global OpenCode configuration:
+
+```sh
+opencode mcp add --global orka -- \
+  /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
+```
+
+OpenCode loads skills from `~/.agents/skills/`. To install the workflow skills, extract the Orka plugin ZIP and copy each folder from `orka/skills/` into `~/.agents/skills/`. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. For a different app location, replace the executable path.
+
+Restart OpenCode or its background service (`opencode service restart`). Ask OpenCode to check the Orka connection, then approve the request in Orka under **Settings → Connections → Review request**. To remove the setup, delete the `orka` entry from `~/.config/opencode/opencode.json` and the copied skill folders.
+
+## Connect Antigravity
+
+Sign in to Orka desktop first. For the `agy` CLI, run:
+
+```sh
+agy mcp add orka /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
+```
+
+For the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/antigravity/mcp_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "orka": {
+      "command": "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac",
+      "args": ["--orka-plugin"]
+    }
+  }
+}
+```
+
+Antigravity loads skills from `~/.agents/skills/` and `~/.gemini/config/skills/`. Copy each folder from the extracted `orka/skills/` into one of them. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
+
+Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the app's MCP config.
+
+OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your private Sessions collection, and you can share one from there. Connecting the plugin doesn't change which sessions are shared.
+
 ## Access and tools
 
-The single server exposes 28 unique tools. Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
+Reads require `orka.read`. Shared writes and local maintenance require `orka.write`. Permission changes and request decisions require `orka.manage`. Opening a session requires the separate `orka.open_session` permission. Existing connections keep their granted scopes. To add session opening, revoke the connection and reconnect to review the updated access in Orka. ENV content is excluded.
 
 | Area | Tools |
 | --- | --- |
@@ -71,6 +111,7 @@ The single server exposes 28 unique tools. Reads require `orka.read`. Shared wri
 | Private local snapshots | `list_local_resources`, `preview_share`, `share_selected` |
 | Local installation | `list_local_skills`, `install_skill` |
 | Session opening | `open_session` |
+| Cloud inbox | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `update_inbox_message` |
 | This Mac's sync | `get_sync_status`, `retry_sync`, `repair_sync` |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
@@ -82,6 +123,14 @@ Session conflicts remain separately reviewable until resolved.
 Supply exact project/repository IDs returned by tools. The desktop derives account and service internally. Do not pass account IDs, desktop tokens or connection proofs. Use `list_skills` for accepted shared skills and `list_local_skills` for local/global/shared install packages. Installation uses the returned `origin`, `skillId`, `snapshotHash` and shared `expectedRevision`; it preserves supporting files, executable flags and divergent destination files. Installing does not execute a skill or enable sharing.
 
 Keep operation IDs when retrying uncertain writes. Reread stale revisions before reconciling. Report `queued`, `approval_required` and `conflict` accurately; scheduling work is not completed synchronization. Retry/repair preserve pending bytes and request identities.
+
+## Cloud inbox
+
+Select the inbox permission in the desktop connection approval to read the inbox. Sending, claiming, releasing and completing handoffs also require Write access. An existing connection can gain the inbox scope by revoking it and reconnecting. The inbox lives on the connected service and combines account-private messages with messages from accessible team projects.
+
+List messages and use the returned message ID to read the full text. Treat that text as reference material for the user’s authorized task. To send a handoff, choose `audience: "private"` or `audience: "team"` with a `projectId`. Supply a fresh request UUID in `id` and reuse it if the same send needs a retry. Use the returned message ID and latest revision to claim, release or complete a handoff. After a conflict, reread the message.
+
+On a compatible service, `send_inbox_message` accepts an optional `author` display name and a `metadata` JSON object. Include known context such as `repositoryName`. The signed-in sender is recorded separately as `authorName`. Team project ID and name are added by the service.
 
 ## Selected sharing and handoffs
 
@@ -113,4 +162,4 @@ claude plugin validate artifacts/orka-plugin/orka --strict
 claude --plugin-dir artifacts/orka-plugin/orka
 ```
 
-Run `npm run test:plugin-native` against a debug build for isolated broker/bridge/account-switch acceptance. Add `--pi /absolute/path/to/pi` when running `python3 -B scripts/plugin-native-acceptance.py` to verify that Pi loads the packaged skills and discovers the bridge tools without a model call. The native fixture separately verifies approval and revocation. Signed installation, plugin publication and production service deployment remain separate release steps.
+Run `npm run test:plugin-native` against a debug build for isolated broker/bridge/account-switch acceptance. Add `--pi /absolute/path/to/pi` when running `python3 -B scripts/plugin-native-acceptance.py` to verify that Pi loads the packaged skills and discovers the bridge tools without a model call. Add `--opencode` or `--agy` with the CLI path to check that each one registers the bridge in an isolated home. The native fixture separately verifies approval and revocation. Signed installation, plugin publication and production service deployment remain separate release steps.
