@@ -126,7 +126,9 @@ await test("shared inputs and unknown paths rerun everything; native and server 
     /no known effect/,
   );
   assert.match(
-    String(pick(hunk("apps/mac/src/components/not-recorded.tsx", "@@ -1 +1 @@"))),
+    String(
+      pick(hunk("apps/mac/src/components/not-recorded.tsx", "@@ -1 +1 @@")),
+    ),
     /no known effect/,
   );
   for (const path of [
