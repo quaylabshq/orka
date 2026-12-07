@@ -1,6 +1,6 @@
 {
   "name": "orka",
-  "version": "0.3.29",
+  "version": "0.3.30",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -21,7 +21,7 @@
     "package:mac:test": "bun run mac -- --ci --config src-tauri/tauri.test.conf.json",
     "test:ui": "playwright test",
     "test:native-paginated": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml paginated_ -- --include-ignored",
-    "check:repository": "bun scripts/check-repository.ts",
+    "check:repository": "bun scripts/check-repository.ts && tsx --test scripts/agent-guidance.test.ts",
     "licenses": "bun scripts/dependency-licenses.ts",
     "licenses:check": "bun scripts/dependency-licenses.ts --check",
     "package:source": "node scripts/package-source.mjs",
