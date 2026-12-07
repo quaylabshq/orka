@@ -33,6 +33,8 @@ const expectedMigrations = [
   "010_unscored_memory_holds.sql",
   "015_source_remote_key.sql",
   "027_source_merge.sql",
+  "029_inbox.sql",
+  "030_inbox_message_metadata.sql",
 ].join("\n");
 const installation = join(temporary, "server");
 const recovery = join(temporary, "recovery");
