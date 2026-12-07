@@ -259,7 +259,7 @@ test("Cloud entry matches the design geometry and uses local assets", async ({
   await page.getByLabel("Email", { exact: true }).blur();
   await expect(page.getByRole("button", { name: "Start for free" })).toHaveCSS(
     "background-color",
-    "rgb(196, 134, 90)",
+    "rgb(47, 107, 100)",
   );
   await page.screenshot({
     animations: "disabled",
@@ -299,7 +299,7 @@ test("Cloud entry matches the design geometry and uses local assets", async ({
   await page.getByLabel("Email", { exact: true }).blur();
   await expect(
     page.getByRole("button", { name: "Sign in", exact: true }),
-  ).toHaveCSS("background-color", "rgb(196, 134, 90)");
+  ).toHaveCSS("background-color", "rgb(47, 107, 100)");
   await page.screenshot({
     animations: "disabled",
     path: info.outputPath("sign-in-filled-1440.png"),
@@ -812,7 +812,7 @@ for (const width of [1160, 900]) {
     await page.getByLabel("Email", { exact: true }).fill("person@example.test");
     await page.getByLabel("Email", { exact: true }).blur();
     const submit = page.getByRole("button", { name: "Sign in", exact: true });
-    await expect(submit).toHaveCSS("background-color", "rgb(196, 134, 90)");
+    await expect(submit).toHaveCSS("background-color", "rgb(47, 107, 100)");
     await submit.hover();
     await expect(submit).toHaveCSS("filter", "brightness(1.06)");
     await page.mouse.down();

@@ -155,7 +155,7 @@
 }
 .onboarding-flow__sidebar li[aria-current] {
   color: var(--text-primary);
-  background: #8a5231;
+  background: var(--brand-accent-deep);
 }
 .onboarding-flow--first-discovery .onboarding-flow__sidebar li {
   min-height: 46px;
@@ -831,8 +831,8 @@
   opacity: 0.64;
 }
 .onboarding-flow__loading-blocks > span:nth-child(2) {
-  background: #2b1c15;
-  border-color: var(--brand-copper);
+  background: #132724;
+  border-color: var(--brand-accent);
 }
 .onboarding-flow__loading-blocks--syncing {
   display: block;
@@ -900,7 +900,7 @@
   display: block;
   height: 16px;
   border-radius: 30px;
-  background: var(--brand-copper);
+  background: var(--brand-accent);
 }
 .onboarding-flow__progress-bar--indeterminate > span {
   width: 45%;

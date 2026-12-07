@@ -204,9 +204,9 @@
   border-radius: inherit;
   background: linear-gradient(
     90deg,
-    var(--brand-copper-deep) 0%,
-    var(--brand-copper) 75%,
-    var(--brand-copper-light) 100%
+    var(--brand-accent-deep) 0%,
+    var(--brand-accent) 75%,
+    var(--brand-accent-light) 100%
   );
   transition: width 160ms var(--motion-control-ease);
 }
@@ -218,9 +218,9 @@
   border-radius: var(--radius-full);
   background: conic-gradient(
     var(--border-default) 0 25%,
-    var(--brand-copper-deep) 25%,
-    var(--brand-copper) 81.25%,
-    var(--brand-copper-light) 100%
+    var(--brand-accent-deep) 25%,
+    var(--brand-accent) 81.25%,
+    var(--brand-accent-light) 100%
   );
   mask: radial-gradient(
     farthest-side,

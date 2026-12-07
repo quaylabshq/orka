@@ -194,14 +194,14 @@
 .onboarding-entry__submit.ui-button {
   border-radius: 10px;
   color: var(--text-primary);
-  background: var(--brand-copper) url("/onboarding/email-button-texture.png")
-    center / cover;
+  background: var(--brand-accent-deep)
+    url("/onboarding/email-button-texture.png") center / cover;
   box-shadow: none;
 }
 
 .onboarding-entry__submit.ui-button:hover:not(:disabled) {
-  background: var(--brand-copper) url("/onboarding/email-button-texture.png")
-    center / cover;
+  background: var(--brand-accent-deep)
+    url("/onboarding/email-button-texture.png") center / cover;
   box-shadow: none;
 }
 
