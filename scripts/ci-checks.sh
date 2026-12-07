@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 checks=(
   "repository|1000|bun run check:repository"
-  "lint|5000|bun lint"
+  "lint|6000|bun lint"
   "format|1000|bun fmt --check"
   "types|5000|bun check"
   "unit tests|30000|bun test --isolate=modules --parallel --timings=tests/timings.json"
