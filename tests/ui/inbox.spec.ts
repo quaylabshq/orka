@@ -42,6 +42,32 @@ test("opens the account inbox at compact size and keeps it across projects", asy
   ).toBe(true);
 });
 
+test("keeps an unbroken long message within the compact reader", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page);
+  const body = "Unbroken".repeat(1000);
+  await page.evaluate((text) => {
+    const message = (window as unknown as InboxFixture).inboxState.items[0];
+    message.title = "Title".repeat(32);
+    message.projectName = "Project".repeat(26);
+    message.preview = text.slice(0, 160);
+    message.body = text;
+  }, body);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const row = page.getByRole("button", { name: /^TitleTitleTitle/ });
+  await expect(row).toBeVisible();
+  const fits = () =>
+    page
+      .locator(".inbox-content")
+      .evaluate((canvas) => canvas.scrollWidth <= canvas.clientWidth);
+  expect(await fits()).toBe(true);
+  await row.click();
+  await expect(page.locator(".inbox-reader-body")).toHaveText(body);
+  expect(await fits()).toBe(true);
+});
+
 test("claims, releases, and completes a message using the latest revision", async ({
   page,
 }) => {

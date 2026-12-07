@@ -55,6 +55,10 @@
   @apply grid min-w-0 gap-1;
 }
 
+.inbox-row-content {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .inbox-row-meta {
   @apply justify-items-end text-body-xs text-muted;
 }
@@ -99,7 +103,7 @@
 }
 
 .inbox-reader {
-  @apply grid min-w-0 max-w-3xl gap-4 rounded-lg border border-line p-5;
+  @apply grid min-w-0 max-w-3xl grid-cols-[minmax(0,1fr)] gap-4 rounded-lg border border-line p-5;
 }
 
 .inbox-reader h2 {
