@@ -13,15 +13,10 @@ development additionally needs Node.js and PostgreSQL test binaries.
 
 ## Before submitting
 
-Run the checks relevant to your changes:
+Run the checks relevant to your changes. `scripts/ci-checks.sh` runs the repository check, lint, format, types, unit tests and build at once, as CI does, and lists every failure:
 
 ```sh
-bun run check:repository
-bun lint
-bun fmt --check
-bun check
-bun test --isolate=modules
-bun run build
+scripts/ci-checks.sh
 bunx playwright install chrome
 bun run test:ui
 cargo fmt --manifest-path apps/mac/src-tauri/Cargo.toml --check
