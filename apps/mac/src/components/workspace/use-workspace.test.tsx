@@ -1,7 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Snapshot, SyncQueueEntry } from "../../types.js";
+import type { Project, Snapshot, SyncQueueEntry } from "../../types.js";
 import { useWorkspace } from "./use-workspace.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -179,4 +179,54 @@ test("a post-action snapshot supersedes a delayed read from the previous account
     expect(await oldRead).toBeUndefined();
   });
   expect(result.current.state.user).toBe("bob");
+});
+
+test("reopening restores the last project and falls back if it is unavailable", async () => {
+  const native = bridge();
+  const first: Project = { id: "first", name: "First", role: "owner" };
+  const last: Project = { id: "last", name: "Last", role: "owner" };
+  const originalInvoke = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((command, args) => {
+    if (command === "remember_project" && args && "projectId" in args) {
+      native.switch({ lastProjectId: String(args.projectId) });
+      return Promise.resolve(null);
+    }
+    return originalInvoke(command, args);
+  });
+  native.switch({ projects: [first, last] });
+  const open = renderHook(useWorkspace);
+  await act(async () => {});
+  expect(open.result.current.project).toBe(first.id);
+  await act(async () => open.result.current.setProject(last.id));
+  expect(open.result.current.project).toBe(last.id);
+  open.unmount();
+
+  const reopened = renderHook(useWorkspace);
+  await act(async () => {});
+  expect(reopened.result.current.project).toBe(last.id);
+  native.switch({ projects: [first] });
+  await act(async () => reopened.result.current.refresh());
+  expect(reopened.result.current.project).toBe(first.id);
+});
+
+test("switching accounts restores that account's project even when catalogs overlap", async () => {
+  const native = bridge();
+  const first: Project = { id: "first", name: "First", role: "owner" };
+  const last: Project = { id: "last", name: "Last", role: "owner" };
+  native.switch({ projects: [first, last], lastProjectId: last.id });
+  const { result } = renderHook(useWorkspace);
+  await act(async () => {});
+  expect(result.current.project).toBe(last.id);
+  const selectBeforeSwitch = result.current.setProject;
+
+  native.switch({ user: "bob", lastProjectId: first.id });
+  await act(async () => result.current.refresh());
+  expect(result.current.project).toBe(first.id);
+  act(() => selectBeforeSwitch(last.id));
+  expect(result.current.project).toBe(first.id);
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.some(([command]) => command === "remember_project"),
+  ).toBe(false);
 });

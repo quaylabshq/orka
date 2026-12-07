@@ -138,6 +138,7 @@ export interface Snapshot {
     selfHostedUrl?: string;
   } | null;
   projects: Project[];
+  lastProjectId?: string | null;
   inactive?: Project[];
   deletedProjects?: Project[];
   archivedProjects?: Project[];
