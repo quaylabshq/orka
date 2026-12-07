@@ -232,9 +232,10 @@ const states: Record<string, State> = {
       await metadataLoadingFixture(page);
       await failHomeSessionTitle(page);
       const updates = page.getByRole("region", { name: "Recent Updates" });
-      const status = updates
-        .getByRole("status")
-        .filter({ hasText: "Some session titles are unavailable." });
+      await expect(updates.getByRole("status")).toHaveText(
+        "Some session titles are unavailable.",
+      );
+      const status = updates.locator(".home-updates-status");
       const list = updates.getByRole("list", {
         name: "Recently updated resources",
       });

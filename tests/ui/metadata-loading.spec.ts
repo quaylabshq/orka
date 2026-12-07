@@ -144,7 +144,7 @@ test("Home settles failed and missing metadata into usable fallback rows", async
     "Some session titles are unavailable.",
   );
   await expect(
-    titleStatus.getByRole("button", { name: "Retry", exact: true }),
+    home.getByRole("button", { name: "Retry", exact: true }),
   ).toBeVisible();
   for (const title of [
     "Review skill 1",
@@ -168,37 +168,112 @@ test("Home settles failed and missing metadata into usable fallback rows", async
   );
 });
 
-test("Home retries failed session title enrichment", async ({ page }) => {
+test("Home announces title errors in the existing status region", async ({
+  page,
+}) => {
   await metadataLoadingFixture(page);
-  const home = page.locator(".project-home-overview");
-  const list = page.getByRole("list", { name: "Recently updated resources" });
-  const titleCalls = () =>
-    page.evaluate(() =>
-      (window as unknown as MetadataWindow).metadata.calls
-        .filter(({ command }) => command === "session_display_title")
-        .map(({ id }) => id),
-    );
+  const updates = page.getByRole("region", { name: "Recent Updates" });
+  const status = updates.getByRole("status");
+  await expect(status).toHaveText("Loading recent updates…");
+  const liveRegion = await status.elementHandle();
+
   await failHomeSessionTitle(page);
-  await expect(list.locator(".home-update-title-skeleton")).toHaveCount(0);
-  await expect(
-    home.getByText("Some session titles are unavailable."),
-  ).toBeVisible();
-  await expect(
-    list.getByRole("button", { name: /^Project session 1/ }),
-  ).toBeEnabled();
-  const callsBeforeRetry = await titleCalls();
-  expect(callsBeforeRetry.filter((id) => id === "session-1")).toHaveLength(1);
-  await home.getByRole("button", { name: "Retry", exact: true }).click();
-  await expect(
-    home.getByText("Some session titles are unavailable."),
-  ).toHaveCount(0);
-  await expect(
-    list.getByRole("button", { name: /^Session decisions 1/ }),
-  ).toBeVisible();
-  expect((await titleCalls()).filter((id) => id === "session-1")).toHaveLength(
-    2,
-  );
+
+  await expect(updates.getByRole("button", { name: "Retry" })).toBeVisible();
+  expect(
+    await status.evaluate(
+      (element, previous) => element === previous,
+      liveRegion,
+    ),
+  ).toBe(true);
+  await expect(status).toHaveText("Some session titles are unavailable.");
+  await expect(status).toHaveAttribute("aria-atomic", "true");
+  await expect(status.getByRole("button")).toHaveCount(0);
 });
+
+for (const preserveOtherFocus of [false, true]) {
+  test(`Home keeps Retry focused through failure and ${preserveOtherFocus ? "preserves moved focus" : "hands off focus"} on recovery`, async ({
+    page,
+  }) => {
+    if (preserveOtherFocus)
+      await page.setViewportSize({ width: 900, height: 640 });
+    await metadataLoadingFixture(page);
+    const updates = page.getByRole("region", { name: "Recent Updates" });
+    const heading = updates.getByRole("heading", { name: "Recent Updates" });
+    const list = updates.getByRole("list", {
+      name: "Recently updated resources",
+    });
+    const status = updates.getByRole("status");
+    const retry = updates.getByRole("button", { name: "Retry", exact: true });
+    const fallback = list.getByRole("button", { name: /^Project session 1/ });
+    const titleCalls = () =>
+      page.evaluate(() =>
+        (window as unknown as MetadataWindow).metadata.calls
+          .filter(({ command }) => command === "session_display_title")
+          .map(({ id }) => id),
+      );
+    const holdRetry = () =>
+      page.evaluate(() => {
+        const state = (window as unknown as MetadataWindow).metadata;
+        state.held = true;
+        delete state.finishes["session-1"];
+      });
+    const finishRetry = async (succeed: boolean) => {
+      await page.waitForFunction(() =>
+        Boolean(
+          (window as unknown as MetadataWindow).metadata.finishes["session-1"],
+        ),
+      );
+      await page.evaluate((success) => {
+        const state = (window as unknown as MetadataWindow).metadata;
+        if (success) state.failIds = [];
+        state.finishes["session-1"]();
+      }, succeed);
+    };
+
+    await failHomeSessionTitle(page);
+    await expect(fallback).toBeEnabled();
+    const callsBeforeRetry = await titleCalls();
+    expect(callsBeforeRetry.filter((id) => id === "session-1")).toHaveLength(1);
+    await holdRetry();
+    await retry.focus();
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeDisabled();
+    await expect(updates.locator(".home-updates-status")).toContainText(
+      "Retrying session titles…",
+    );
+    await expect(status).toHaveText("Retrying session titles…");
+    await expect(fallback).toBeEnabled();
+    await page.keyboard.press("Enter");
+    await finishRetry(false);
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeEnabled();
+    await expect(status).toHaveText("Some session titles are unavailable.");
+    expect(await titleCalls()).toEqual([...callsBeforeRetry, "session-1"]);
+
+    await holdRetry();
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeDisabled();
+    if (preserveOtherFocus) await fallback.focus();
+    await finishRetry(true);
+    await expect(
+      list.getByRole("button", { name: /^Session decisions 1/ }),
+    ).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(status).toHaveText("Finished checking session titles.");
+    await expect(
+      preserveOtherFocus
+        ? list.getByRole("button", { name: /^Session decisions 1/ })
+        : heading,
+    ).toBeFocused();
+    expect(await titleCalls()).toEqual([
+      ...callsBeforeRetry,
+      "session-1",
+      "session-1",
+    ]);
+  });
+}
 
 test("Home and Skills placeholders stop breathing when reduced motion changes", async ({
   page,

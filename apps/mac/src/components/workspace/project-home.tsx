@@ -5,7 +5,7 @@ import {
   MessagesSquareIcon,
   ScrollTextIcon,
 } from "lucide-react";
-import React, { useMemo } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Project, ProjectResource as Resource } from "../../types.js";
 import { ResourceItemMenu } from "../library/resource-menu.js";
 import {
@@ -37,6 +37,9 @@ const collections = [
   },
   { kind: "plan", label: "Plans", noun: "Plan", icon: ScrollTextIcon },
 ] as const;
+
+type TitleRetry =
+  { status: "pending" } | { status: "succeeded"; resources: Resource[] };
 
 function updatedTime(value: string, now: number) {
   const date = new Date(value);
@@ -97,6 +100,21 @@ export function ProjectHome({
     [items],
   );
   const sessionTitles = useSessionTitles(recent, true, titleCache);
+  const [titleRetry, setTitleRetry] = useState<TitleRetry>();
+  const updatesHeading = useRef<HTMLHeadingElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const retrying = titleRetry?.status === "pending";
+  const { loading, unavailable } = sessionTitles;
+
+  useLayoutEffect(() => {
+    if (!retrying || loading) return;
+    if (unavailable) {
+      setTitleRetry(undefined);
+      return;
+    }
+    if (retryButton.current?.matches(":focus")) updatesHeading.current?.focus();
+    setTitleRetry({ status: "succeeded", resources: recent });
+  }, [retrying, loading, unavailable, recent]);
   const skillSummaries = useSkillSummaries(recent, scope);
   const pendingTitles = new Set(
     recent
@@ -105,11 +123,26 @@ export function ProjectHome({
           ? skillSummaries[skillSummaryKey(item)] === undefined
           : item.kind === "session" &&
             !item.oversizedLocalSession &&
-            sessionTitles.loading &&
+            loading &&
+            !retrying &&
             sessionTitles.previews[item.resourceId] === undefined,
       )
       .map((item) => item.resourceId),
   );
+  const titleNotice = retrying
+    ? "Retrying session titles…"
+    : unavailable && !loading
+      ? "Some session titles are unavailable."
+      : null;
+  const titleRetrySucceeded =
+    titleRetry?.status === "succeeded" && titleRetry.resources === recent;
+  const announcement =
+    titleNotice ??
+    (titleRetrySucceeded
+      ? "Finished checking session titles."
+      : pendingTitles.size > 0
+        ? "Loading recent updates…"
+        : "");
   const now = Date.now();
 
   return (
@@ -143,20 +176,30 @@ export function ProjectHome({
         })}
       </section>
       <section className="home-updates" aria-labelledby="home-updates-title">
-        <h2 id="home-updates-title">Recent Updates</h2>
-        {pendingTitles.size > 0 && (
-          <span className="sr-only" role="status">
-            Loading recent updates…
-          </span>
-        )}
-        {sessionTitles.unavailable && !sessionTitles.loading ? (
-          <div className="home-updates-status" role="status">
-            <span>Some session titles are unavailable.</span>
-            <Button size="sm" variant="tertiary" onClick={sessionTitles.retry}>
+        <h2 id="home-updates-title" ref={updatesHeading} tabIndex={-1}>
+          Recent Updates
+        </h2>
+        <span className="sr-only" role="status" aria-atomic="true">
+          {announcement}
+        </span>
+        {titleNotice && (
+          <div className="home-updates-status">
+            <span aria-hidden="true">{titleNotice}</span>
+            <Button
+              ref={retryButton}
+              size="sm"
+              variant="tertiary"
+              aria-disabled={retrying || undefined}
+              onClick={() => {
+                if (retrying) return;
+                setTitleRetry({ status: "pending" });
+                sessionTitles.retry();
+              }}
+            >
               Retry
             </Button>
           </div>
-        ) : null}
+        )}
         {recent.length ? (
           <ul
             className="home-updates-list"

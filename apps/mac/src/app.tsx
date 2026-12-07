@@ -1572,6 +1572,7 @@ function WorkspaceApp({
                   />
                 ) : tab === "home" ? (
                   <ProjectHome
+                    key={projectScope}
                     scope={workspaceScope}
                     titleCache={titleCache}
                     project={selectedProject}
