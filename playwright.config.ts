@@ -1,10 +1,9 @@
-import { availableParallelism } from "node:os";
 import { defineConfig } from "@playwright/test";
 const port = Number(process.env.ORKA_UI_PORT || 5174);
 export default defineConfig({
   testDir: "./tests/ui",
   fullyParallel: true,
-  workers: availableParallelism(),
+  workers: process.env.CI ? 2 : undefined,
   timeout: 30000,
   use: {
     baseURL: `http://127.0.0.1:${port}`,
