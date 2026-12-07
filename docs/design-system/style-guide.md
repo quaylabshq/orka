@@ -76,7 +76,7 @@ Each line is a rule and the common alternative it rejects. The products Orka mus
 
 Each rule below ends with a tag naming what checks it. Prefer rules with the first three; a rule only a person can check will eventually be broken.
 
-- `[lint]` fails `npm run lint`.
+- `[lint]` fails `bun run lint`.
 - `[test]` fails `tests/design-literals.test.ts`, which checks specific literal style values against a baseline by source path.
 - `[audit]` fails `tests/ui/design-audit.spec.ts`, which measures rendered screens against the tokens.
 - `[spec]` is exercised by a Playwright spec in `tests/ui`.

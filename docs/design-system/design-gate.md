@@ -20,10 +20,10 @@ These run in CI with every other test.
 
 | Check          | Command                                             | Fails when                                                                                                                                                                                                                                                                                         |
 | -------------- | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lint           | `npm run lint`                                      | A file breaks a renderer rule, such as importing a dialog or menu primitive directly                                                                                                                                                                                                               |
-| Literal values | `npm test` (`tests/design-literals.test.ts`)        | A renderer stylesheet or TSX file gains a tracked literal or adds another occurrence of one already recorded. The stylesheet check covers colors, radii, font sizes, font families, shadows, timings, glass and `!important`.                                                                      |
-| Rendered audit | `npm run test:ui` (`tests/ui/design-audit.spec.ts`) | Home, Memories, Skills, Settings or the sync menu, at 1160x800 or 900x640, renders a color, font size, font, radius or shadow that is not a token, a gradient with a color that is not a token, or glass; gains a target under 24px; or overflows the document or workspace horizontally           |
-| State gate     | `npm run test:ui` (`tests/ui/state-gate.spec.ts`)   | A listed state stops opening, renders a value outside the design system, or loses a behavior it had: a dialog loses its name, window fit, Escape close or focus return; a modal lets Tab leave; a listed error loses its heading or retry; a loading state loses its skeleton or usable navigation |
+| Lint           | `bun run lint`                                      | A file breaks a renderer rule, such as importing a dialog or menu primitive directly                                                                                                                                                                                                               |
+| Literal values | `bun run test` (`tests/design-literals.test.ts`)        | A renderer stylesheet or TSX file gains a tracked literal or adds another occurrence of one already recorded. The stylesheet check covers colors, radii, font sizes, font families, shadows, timings, glass and `!important`.                                                                      |
+| Rendered audit | `bun run test:ui` (`tests/ui/design-audit.spec.ts`) | Home, Memories, Skills, Settings or the sync menu, at 1160x800 or 900x640, renders a color, font size, font, radius or shadow that is not a token, a gradient with a color that is not a token, or glass; gains a target under 24px; or overflows the document or workspace horizontally           |
+| State gate     | `bun run test:ui` (`tests/ui/state-gate.spec.ts`)   | A listed state stops opening, renders a value outside the design system, or loses a behavior it had: a dialog loses its name, window fit, Escape close or focus return; a modal lets Tab leave; a listed error loses its heading or retry; a loading state loses its skeleton or usable navigation |
 
 The rendered audit compares computed styles with the tokens declared in `apps/mac/src/design-system.css` and the configured app font. It checks normal element styles in the listed fixtures at rest. For each screen and size it records distinct off-token values and identifies undersized targets by label.
 
@@ -45,8 +45,8 @@ error state in the design captures at both window sizes.
 Lowering a baseline is always welcome: after removing literals or fixing a small target, record it so the gain is kept.
 
 ```sh
-ORKA_DESIGN_BASELINE=write npx tsx --test tests/design-literals.test.ts
-ORKA_DESIGN_BASELINE=write npx playwright test tests/ui/design-audit.spec.ts tests/ui/state-gate.spec.ts --workers=1
+ORKA_DESIGN_BASELINE=write bun --test tests/design-literals.test.ts
+ORKA_DESIGN_BASELINE=write bunx playwright test tests/ui/design-audit.spec.ts tests/ui/state-gate.spec.ts --workers=1
 ```
 
 Raising a baseline means the product now has a value outside the design system. That is a Tier C change. Say why in the pull request.

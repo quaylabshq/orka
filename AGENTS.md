@@ -6,7 +6,7 @@ Orka is an alpha macOS desktop app that shares project context between Codex and
 
 - `apps/mac/src`: the React interface and design system.
 - `apps/mac/src-tauri/src`: native Rust for indexing, local state, Keychain, sync and packaging.
-- `server/`: a reviewed export of the backend. Follow the [source update procedure](server/README.md#source-updates). `npm run check:repository` verifies the files listed in `server/source-manifest.json`.
+- `server/`: a reviewed export of the backend. Follow the [source update procedure](server/README.md#source-updates). `bun run check:repository` verifies the files listed in `server/source-manifest.json`.
 - `vendor/`: the checksummed protocol package. Follow the [protocol update procedure](docs/development.md#updating-the-shared-protocol) to update it.
 - `plugins/orka`: the user-facing Codex and Claude integration.
 - `docs/`: start with [architecture](docs/architecture.md), [development](docs/development.md) and [verification](docs/verification.md).

@@ -99,8 +99,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: package-lock.json
+      - uses: ./.github/actions/setup
+        with:
+          install: "false"
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           targets: ${{ inputs.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || inputs.target }}
@@ -118,9 +119,9 @@ jobs:
         run: rm -rf "$BUNDLE_DIR"
       - name: Validate managed cloud endpoint
         run: node -e 'const u = new URL(process.env.VITE_ORKA_CLOUD_URL); if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) process.exit(1)'
-      - run: npm ci
+      - run: bun install --frozen-lockfile
       - name: Check build inputs
-        run: npm run check:repository && npm run typecheck && npm test && npm run licenses:check
+        run: bun run check:repository && bun run typecheck && bun run test && bun run licenses:check
       - name: Build development app and DMG
         if: inputs.signing == 'development'
         env:
@@ -128,9 +129,9 @@ jobs:
         run: |
           # Release tags predating the installer builder use their original Tauri packaging.
           if [[ "$BUILD_SOURCE" != main && ! -e scripts/make-installer.sh ]]; then
-            exec npm run mac -- --ci --target "$BUILD_TARGET"
+            exec bun run mac -- --ci --target "$BUILD_TARGET"
           fi
-          npm run mac -- --ci --target "$BUILD_TARGET" --bundles app
+          bun run mac -- --ci --target "$BUILD_TARGET" --bundles app
           app="$BUNDLE_DIR/macos/Orka.app"
           version=$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")
           arch=${BUILD_TARGET%%-*}
@@ -142,7 +143,7 @@ jobs:
         if: inputs.signing == 'notarized'
         env:
           APPLE_SIGNING_IDENTITY: "-"
-        run: npm run mac -- --ci --target "$BUILD_TARGET" --bundles app
+        run: bun run mac -- --ci --target "$BUILD_TARGET" --bundles app
       - name: Package and sign Orka with the background updater
         if: inputs.signing == 'notarized'
         env:

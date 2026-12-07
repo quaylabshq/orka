@@ -25,8 +25,8 @@ closing or quitting.
 Requires macOS 12+, Node 24+, Rust, and Apple's Command Line Tools.
 
 ```sh
-npm ci
-npm run dev:profile
+bun install
+bun run dev:profile
 ```
 
 Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes. See [multiple profiles and worktrees](development.md#multiple-profiles-and-worktrees) for concurrent test clients.

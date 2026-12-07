@@ -4,7 +4,7 @@ Orka is an alpha macOS desktop application. Discuss substantial behavior or prot
 
 ## Setup
 
-Run commands from the repository root. Install Node.js 24+ (CI uses `.node-version`), Rust, and Apple's Command Line Tools, then run `npm ci`. No private repository, registry credentials, Docker stack, or database is required for desktop development. See [local development](docs/development.md).
+Run commands from the repository root. Install bun with `scripts/install-bun.sh ~/.bun/bin` (the pinned build in `package.json`), Node.js 24+ for Playwright (CI uses `.node-version`), Rust, and Apple's Command Line Tools, then run `bun install`. No private repository, registry credentials, Docker stack, or database is required for desktop development. See [local development](docs/development.md).
 
 The self-hosted server is a separate workspace in `server/`. Follow its
 [development and verification instructions](server/README.md#direct-compose-and-development).
@@ -16,27 +16,27 @@ development additionally needs Node.js and PostgreSQL test binaries.
 Run the checks relevant to your changes:
 
 ```sh
-npm run check:repository
-npm run lint
-npm run format:check
-npm run typecheck
-npm test
-npm run build
-npx playwright install chrome
-npm run test:ui
+bun run check:repository
+bun run lint
+bun run format:check
+bun run typecheck
+bun run test
+bun run build
+bunx playwright install chrome
+bun run test:ui
 cargo fmt --manifest-path apps/mac/src-tauri/Cargo.toml --check
 cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml
 cargo clippy --locked --manifest-path apps/mac/src-tauri/Cargo.toml --all-targets -- -D warnings
-npm run licenses:check
+bun run licenses:check
 ```
 
-Browser tests use Google Chrome on macOS and Playwright Chromium on Linux. Native tests run on macOS. `npm run test:profiles` checks isolated desktop profiles without a service. `npm run test:native-smoke` additionally requires a compatible installed Codex executable; see [session compatibility](docs/session-compatibility.md). Live service and physical two-Mac checks remain separate [release gates](docs/release-checklist.md).
+Browser tests use Google Chrome on macOS and Playwright Chromium on Linux. Native tests run on macOS. `bun run test:profiles` checks isolated desktop profiles without a service. `bun run test:native-smoke` additionally requires a compatible installed Codex executable; see [session compatibility](docs/session-compatibility.md). Live service and physical two-Mac checks remain separate [release gates](docs/release-checklist.md).
 
 ## Change conventions
 
-- Run `npm run format` and keep ESLint and Prettier checks passing.
+- Run `bun run format` and keep ESLint and Prettier checks passing.
 - Keep native request lifetimes and account/project workflows in their dedicated hooks. Bind asynchronous results to the selected resource and revision, clear stale content, and provide retries for failed reads.
-- Call native commands through `invoke` in `apps/mac/src/components/platform/product-command.ts`. When you register a command in `main.rs`, add its name to `native-command.ts`; lint and `npm test` enforce both.
+- Call native commands through `invoke` in `apps/mac/src/components/platform/product-command.ts`. When you register a command in `main.rs`, add its name to `native-command.ts`; lint and `bun run test` enforce both.
 - Renderer components live in feature folders under `apps/mac/src/components`. App entry points compose features. Shared controls in `ui` and the native bridge in `platform` stay below feature code. `featureDependencies` in `eslint.config.js` lists allowed folder dependencies. The file-level exceptions preserve the loading region's dependency on the Settings permission draft helper and the snapshot's type-only dependency on the onboarding model. Put new components in a configured feature folder and explain any new dependency.
 - `scripts/lint-rules.js` holds renderer rules that each encode a recurring review finding. When a rule reports, use the component or classifier it names. Add a file to an allowlist in `eslint.config.js` only with a stated reason.
 - Keep changes focused and reuse existing protocol schemas, native contracts, and UI components.
