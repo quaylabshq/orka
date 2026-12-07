@@ -181,18 +181,18 @@ test("a post-action snapshot supersedes a delayed read from the previous account
   expect(result.current.state.user).toBe("bob");
 });
 
-test("reopening restores the last of two quick selections and falls back if it is unavailable", async () => {
+test("reopening restores the last project even when an earlier save reply is pending", async () => {
   const native = bridge();
   const first: Project = { id: "first", name: "First", role: "owner" };
   const second: Project = { id: "second", name: "Second", role: "owner" };
   const last: Project = { id: "last", name: "Last", role: "owner" };
-  const earlierWrite = deferred<void>();
+  const earlierReply = deferred<void>();
   const originalInvoke = vi.mocked(invoke).getMockImplementation()!;
   vi.mocked(invoke).mockImplementation((command, args) => {
     if (command === "remember_project" && args && "projectId" in args) {
       const id = String(args.projectId);
-      const write = id === second.id ? earlierWrite.promise : Promise.resolve();
-      return write.then(() => native.switch({ lastProjectId: id }));
+      native.switch({ lastProjectId: id });
+      return id === second.id ? earlierReply.promise : Promise.resolve();
     }
     return originalInvoke(command, args);
   });
@@ -203,12 +203,12 @@ test("reopening restores the last of two quick selections and falls back if it i
   await act(async () => open.result.current.setProject(second.id));
   await act(async () => open.result.current.setProject(last.id));
   expect(open.result.current.project).toBe(last.id);
-  await act(async () => earlierWrite.resolve(undefined));
   open.unmount();
 
   const reopened = renderHook(useWorkspace);
   await act(async () => {});
   expect(reopened.result.current.project).toBe(last.id);
+  await act(async () => earlierReply.resolve(undefined));
   native.switch({ projects: [first] });
   await act(async () => reopened.result.current.refresh());
   expect(reopened.result.current.project).toBe(first.id);

@@ -112,6 +112,7 @@ try {
     projectId: "archived-fixture",
     accountId: user,
     serviceOrigin: "http://127.0.0.1:59998",
+    selectionOrder: [returning.projectSelectionEpoch, 1],
   };
   assert.equal(returning.lastProjectId, null);
   for (const change of [

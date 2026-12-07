@@ -36,7 +36,8 @@ export function useWorkspace() {
   const queueGeneration = useRef(0);
   const [hasSnapshot, setHasSnapshot] = useState(false);
   const [project, setProjectId] = useState("");
-  const projectSave = useRef<Promise<void> | null>(null);
+  const projectSelectionEpoch = useRef(0);
+  const projectSelectionSequence = useRef(0);
   const [error, setError] = useState("");
   const [refreshError, setRefreshError] = useState("");
   const [errorFeedback, setErrorFeedback] = useState<
@@ -79,16 +80,15 @@ export function useWorkspace() {
       if (!active.current || workspaceScope !== snapshotScope.current) return;
       setProjectId(id);
       if (user && apiUrl && id) {
-        const save = () =>
-          invoke<void>("remember_project", {
-            projectId: id,
-            accountId: user,
-            serviceOrigin: apiUrl,
-          });
-        // A delayed IPC reply must not let an earlier selection win on disk.
-        projectSave.current = (
-          projectSave.current ? projectSave.current.then(save) : save()
-        ).catch((error) => {
+        void invoke("remember_project", {
+          projectId: id,
+          accountId: user,
+          serviceOrigin: apiUrl,
+          selectionOrder: [
+            projectSelectionEpoch.current,
+            ++projectSelectionSequence.current,
+          ],
+        }).catch((error) => {
           console.warn("Could not save the selected project", error);
         });
       }
@@ -105,6 +105,7 @@ export function useWorkspace() {
       const nextScope = WorkspaceCache.scope(next);
       const restoringProject = nextScope !== snapshotScope.current;
       snapshotScope.current = nextScope;
+      projectSelectionEpoch.current = next.projectSelectionEpoch ?? 0;
       setState(next);
       setHasSnapshot(true);
       setRefreshError("");

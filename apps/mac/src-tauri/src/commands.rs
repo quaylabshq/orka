@@ -20,6 +20,8 @@ use uuid::Uuid;
 
 const PENDING_UPLOADS: &str = "(SELECT count(*) FROM outbox WHERE project=projects.id)";
 const LAST_PROJECT_ID: &str = "lastProjectId";
+static PROJECT_SELECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
+static LAST_PROJECT_SELECTION: Mutex<[u64; 2]> = Mutex::new([0, 0]);
 const PENDING_ENV_PUBLICATIONS: &str =
     "(SELECT count(*) FROM meta WHERE ? AND key LIKE 'env:%:pending:%'
       AND json_extract(value,'$.sourceRemoval') IS NULL
@@ -140,6 +142,7 @@ pub fn snapshot() -> Result<Value> {
         "profile":crate::profiles::current(), "onboarding":onboarding, "accountProfile":db::get(&db,"accountProfile")?,
         "user":db::get(&db,"user")?, "config":db::get(&db,"config")?,
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
+        "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
         "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}+{PENDING_ENV_PUBLICATIONS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[&crate::env::enabled()])?,
         "resources":resources, "bindings":scoped("bindings")?, "conflicts":scoped("conflicts")?,
         "drafts":scoped("drafts")?,
@@ -159,9 +162,18 @@ pub fn remember_project(
     project_id: String,
     account_id: String,
     service_origin: String,
+    selection_order: [u64; 2],
 ) -> Result<()> {
     let scope = db::CacheScope::current()?;
     if !scope.matches_account(&account_id, &service_origin) {
+        return Ok(());
+    }
+    // The snapshot epoch orders selections across renderer reloads. The
+    // renderer sequence orders selections made from the same snapshot.
+    let mut last = LAST_PROJECT_SELECTION
+        .lock()
+        .map_err(|error| error.to_string())?;
+    if selection_order <= *last {
         return Ok(());
     }
     let db = scope.open()?;
@@ -175,6 +187,7 @@ pub fn remember_project(
         .map_err(|error| error.to_string())?;
     if visible {
         db::set(&db, LAST_PROJECT_ID, &json!(project_id))?;
+        *last = selection_order;
     }
     Ok(())
 }
