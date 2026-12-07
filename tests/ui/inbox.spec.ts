@@ -690,7 +690,7 @@ test("sends and reads a message when the service has the original Inbox fields",
   await expect(
     reader.getByText("Read this private handoff.", { exact: true }),
   ).toBeVisible();
-  await expect(reader.getByText("Sent by You", { exact: true })).toBeVisible();
+  await expect(reader.getByText("You", { exact: true })).toBeVisible();
   await expect(reader.getByText("Metadata", { exact: true })).toHaveCount(0);
 });
 
