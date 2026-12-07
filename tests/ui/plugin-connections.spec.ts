@@ -1126,7 +1126,7 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   await settingsFixture(page);
   const dialog = await openConnection(page);
   const checks = dialog.getByRole("checkbox");
-  await expect(checks).toHaveCount(4);
+  await expect(checks).toHaveCount(5);
   await expect(checks.nth(0)).toBeDisabled();
   const permission = dialog.locator(".connector-permission").first();
   const box = await permission.locator("input").boundingBox();
