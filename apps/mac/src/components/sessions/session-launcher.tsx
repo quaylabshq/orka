@@ -2,6 +2,7 @@ import { productAction } from "../platform/desktop-usage.js";
 import React, {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -109,6 +110,8 @@ export function SessionLauncher({
   } | null>(null);
   const menu = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const restoreMenuFocus = useRef(false);
   const hints = useId();
   const current = state?.key === key ? state : null;
   const options = current?.options ?? [];
@@ -177,12 +180,16 @@ export function SessionLauncher({
       id: resource.resourceId,
     }).then(
       (options) => {
-        if (!cancelled)
+        if (!cancelled) {
+          restoreMenuFocus.current =
+            Array.isArray(options) &&
+            document.activeElement === retryRef.current;
           setState(
             Array.isArray(options)
               ? { key, options }
               : { key, error: "Invalid launch options" },
           );
+        }
       },
       (error) => {
         if (!cancelled) setState({ key, error: String(error) });
@@ -192,6 +199,15 @@ export function SessionLauncher({
       cancelled = true;
     };
   }, [key, resource.resourceId, refresh]);
+
+  useLayoutEffect(() => {
+    if (!restoreMenuFocus.current) return;
+    restoreMenuFocus.current = false;
+    const target = menu.current?.querySelector<HTMLButtonElement>(
+      '[role="menuitem"]:not(:disabled)',
+    );
+    (target ?? triggerRef.current)?.focus();
+  }, [state]);
 
   const hintId = (name: string) => `${hints}-${name}`;
   const renderOption = (option: SessionLaunchOption) => {
@@ -324,7 +340,23 @@ export function SessionLauncher({
                 />
               ))}
             </div>
-          ) : current.error ? null : (
+          ) : current.error ? (
+            <>
+              <p className="session-launcher-status" role="alert">
+                Couldn’t check compatible apps.
+              </p>
+              <Button
+                ref={retryRef}
+                variant="tertiary"
+                size="sm"
+                role="menuitem"
+                data-keep-open
+                onClick={() => setRefresh((value) => value + 1)}
+              >
+                Retry checking apps
+              </Button>
+            </>
+          ) : (
             <>
               {visibleOptions.map(renderOption)}
               {forkOptions.length > 0 && (
