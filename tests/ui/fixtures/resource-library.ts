@@ -1,5 +1,8 @@
 import { expect, type Page } from "@playwright/test";
-import type { ProjectResource } from "../../../apps/mac/src/types.js";
+import type {
+  ProjectResource,
+  SnapshotSource,
+} from "../../../apps/mac/src/types.js";
 
 export interface LibraryState {
   user: string;
@@ -46,6 +49,7 @@ export async function resourceLibraryFixture(
     teamCompactSessions?: boolean;
     browserHandoffSkills?: boolean;
     piSession?: boolean;
+    antigravitySession?: boolean;
     localSkill?: boolean;
   } = {},
 ) {
@@ -69,7 +73,7 @@ export async function resourceLibraryFixture(
       id: string,
       title: string,
       owner: string,
-      extra: Partial<Exclude<ProjectResource, { source: "pi" }>> = {},
+      extra: Partial<Exclude<ProjectResource, { source: SnapshotSource }>> = {},
     ): ProjectResource => ({
       resourceId: `${kind}-${id}`,
       projectId: "project",
@@ -113,6 +117,20 @@ export async function resourceLibraryFixture(
             "mira",
             { updatedBy: "user", source: "claude" },
           ),
+          ...(options.antigravitySession && kind === "session"
+            ? [
+                {
+                  ...resource(
+                    "session",
+                    "agy-shared",
+                    "Shared fixture conversation",
+                    "mira",
+                  ),
+                  kind: "session" as const,
+                  source: "antigravity" as const,
+                },
+              ]
+            : []),
           ...Array.from({ length: options.extraRows ?? 0 }, (_, index) =>
             resource(
               kind,
@@ -161,6 +179,21 @@ export async function resourceLibraryFixture(
                 },
               ],
             }),
+            ...(options.antigravitySession && kind === "session"
+              ? [
+                  {
+                    ...resource(
+                      "session",
+                      "agy",
+                      "Fixture conversation",
+                      "user",
+                      { local: true, revision: 0 },
+                    ),
+                    kind: "session" as const,
+                    source: "antigravity" as const,
+                  },
+                ]
+              : []),
             ...(options.piSession && kind === "session"
               ? [
                   {

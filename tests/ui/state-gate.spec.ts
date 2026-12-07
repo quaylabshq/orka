@@ -1,10 +1,11 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { settled } from "./fixtures/design-measure.js";
+import { inboxFixture } from "./fixtures/inbox.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
-import { settingsFixture } from "./fixtures/settings.js";
+import { duplicateSourceRows, settingsFixture } from "./fixtures/settings.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -46,6 +47,55 @@ const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
 const states: Record<string, State> = {
+  "inbox: new message": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "New message" }),
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      return page.getByRole("dialog", { name: "New message" });
+    },
+  },
+  "inbox: optional message details": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "New message" }),
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      const dialog = page.getByRole("dialog", { name: "New message" });
+      await dialog.getByText("Author and metadata", { exact: true }).click();
+      return dialog;
+    },
+  },
+  "inbox: empty": {
+    kind: "empty",
+    open: async (page) => {
+      await inboxFixture(page, { scene: "empty" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content .empty-state");
+    },
+  },
+  "inbox: failed load": {
+    kind: "error",
+    errorHeading: /Couldn’t load Inbox/,
+    open: async (page) => {
+      await inboxFixture(page, { scene: "error" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content");
+    },
+  },
+  "inbox: loading": {
+    kind: "loading",
+    open: async (page) => {
+      await inboxFixture(page, { scene: "loading" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content");
+    },
+  },
   "settings: connect local folders": {
     kind: "dialog",
     trapFocus: true,
@@ -78,6 +128,47 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Repair connection for desktop" })
         .click();
       return page.getByRole("dialog", { name: "Connect repository folder" });
+    },
+  },
+  "settings: reuse an existing repository connection": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Repair connection for desktop" }),
+    open: async (page) => {
+      await settingsFixture(page, {
+        sourceRows: [...duplicateSourceRows],
+        repositoryRecovery: "already-connected",
+      });
+      await page
+        .getByRole("button", { name: "Repair connection for desktop" })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Connect repository folder",
+      });
+      await dialog.getByRole("button", { name: "Change folder" }).click();
+      await expect(dialog.getByRole("status")).toHaveText(
+        "Already connected as public desktop.",
+      );
+      return dialog;
+    },
+  },
+  "settings: merge source folders": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Options for desktop", exact: true }),
+    open: async (page) => {
+      await settingsFixture(page, {
+        sourceRows: [...duplicateSourceRows],
+        repositoryRecovery: "already-connected",
+        sourceMerge: true,
+      });
+      await page
+        .getByRole("button", { name: "Options for desktop", exact: true })
+        .click();
+      await page.getByRole("menuitem", { name: "Merge source…" }).click();
+      return page.getByRole("dialog", { name: "Merge source folders?" });
     },
   },
   "connect repository: GitHub authorization": {
@@ -165,7 +256,7 @@ const states: Record<string, State> = {
         },
       });
       await settings
-        .getByRole("button", { name: "Connections & MCPs", exact: true })
+        .getByRole("button", { name: "Connections", exact: true })
         .click();
       const surface = page.getByRole("region", {
         name: "Orka plugin",
