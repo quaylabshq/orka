@@ -108,16 +108,18 @@ latest local export, and other forks use the stored, redacted snapshot. Orka
 doesn't start a model turn or change the original session. OpenCode lets several
 clients share one session, so Orka doesn't block a second launch. OpenCode
 sessions open only in OpenCode, and Codex or Claude sessions don't open in
-OpenCode.
+OpenCode. A compact OpenCode snapshot can start a new Codex or Claude
+conversation from its transcript.
 
 ## Antigravity conversation discovery and sharing
 
 The Antigravity app, CLI and IDE keep their data in `~/.gemini/antigravity`,
 `~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`. Each folder has a
 `conversation_summaries.db` index and one SQLite file per conversation in
-`conversations/<id>.db`, whose steps are protobuf messages. Orka opens these
-files read-only and never writes them. The indexes can disagree about which
-surface owns a conversation, so Orka uses the folder that holds its step file.
+`conversations/<id>.db`, whose steps are protobuf messages. Orka reads a
+private copy of each database and its write-ahead log to leave the provider
+files and directory untouched. The indexes can disagree about which surface
+owns a conversation, so Orka uses the folder that holds its step file.
 
 Orka decodes only the steps it understands: your inputs, Antigravity's replies
 and reasoning, and tool calls with their arguments. Checkpoints, browser state,

@@ -3,12 +3,16 @@
 //! tool calls it understands into JSON records, and mirrors each conversation
 //! as one JSONL snapshot the session indexer reads like a file transcript.
 //! Mirrors are readable and shareable; they cannot be resumed in Antigravity.
-use crate::db::{self, Result};
+use crate::{
+    db::{self, Result},
+    scan_cache::FileStamp,
+};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    os::unix::fs::PermissionsExt,
+    io::Read,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -40,14 +44,90 @@ fn surface(data_dir: &str) -> Option<&'static str> {
     }
 }
 
-/// Opens Antigravity's own database without writing to it. The file itself
-/// must not be a link; folders above it may be (a relocated home, `/var`).
-fn read_only(path: &Path) -> Result<rusqlite::Connection> {
-    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
-        return Err("Antigravity data unavailable".into());
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut sidecar = path.as_os_str().to_owned();
+    sidecar.push(suffix);
+    sidecar.into()
+}
+
+fn database_stamp(path: &Path) -> Result<Option<FileStamp>> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => FileStamp::from_metadata(&metadata)
+            .map(Some)
+            .ok_or_else(|| "Antigravity data is not a regular file".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
     }
+}
+
+fn open_database_file(source: &Path, stamp: &FileStamp) -> Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(source)
+        .map_err(|e| e.to_string())?;
+    if FileStamp::from_metadata(&file.metadata().map_err(|e| e.to_string())?).as_ref()
+        != Some(stamp)
+    {
+        return Err("Antigravity data changed while preparing a read".into());
+    }
+    Ok(file)
+}
+
+fn copy_database_file(source: &Path, destination: &Path, stamp: &FileStamp) -> Result<()> {
+    let mut file = open_database_file(source, stamp)?.take(stamp.length.saturating_add(1));
+    let mut copy = fs::File::create(destination).map_err(|e| e.to_string())?;
+    if std::io::copy(&mut file, &mut copy).map_err(|e| e.to_string())? != stamp.length {
+        return Err("Antigravity data changed while preparing a read".into());
+    }
+    Ok(())
+}
+
+fn check_rollback_journal(path: &Path, stamp: &FileStamp) -> Result<()> {
+    if stamp.length == 0 {
+        return Ok(());
+    }
+    // SQLite leaves zeroed headers in settled PERSIST journals. A nonzero
+    // header can require rollback recovery, so retry after the source settles.
+    let mut header = [0; 8];
+    open_database_file(path, stamp)?
+        .read_exact(&mut header)
+        .map_err(|e| e.to_string())?;
+    if header != [0; 8] {
+        return Err("Antigravity is writing its database; try refreshing again".into());
+    }
+    Ok(())
+}
+
+/// SQLite can create WAL shared-memory files even for read-only connections.
+/// Open a private copy so sidecars stay outside the provider store. Discard
+/// copies that changed during the read or may require rollback recovery.
+fn read_only(path: &Path) -> Result<(tempfile::TempDir, rusqlite::Connection)> {
+    let wal = sidecar(path, "-wal");
+    let journal = sidecar(path, "-journal");
+    let stamp = database_stamp(path)?.ok_or("Antigravity data unavailable")?;
+    let wal_stamp = database_stamp(&wal)?;
+    let journal_stamp = database_stamp(&journal)?;
+    if let Some(journal_stamp) = &journal_stamp {
+        check_rollback_journal(&journal, journal_stamp)?;
+    }
+    let staging = tempfile::tempdir().map_err(|e| e.to_string())?;
+    fs::set_permissions(staging.path(), fs::Permissions::from_mode(0o700))
+        .map_err(|e| e.to_string())?;
+    let snapshot = staging.path().join("conversation.db");
+    copy_database_file(path, &snapshot, &stamp)?;
+    if let Some(wal_stamp) = &wal_stamp {
+        copy_database_file(&wal, &sidecar(&snapshot, "-wal"), wal_stamp)?;
+    }
+    if database_stamp(path)? != Some(stamp)
+        || database_stamp(&wal)? != wal_stamp
+        || database_stamp(&journal)? != journal_stamp
+    {
+        return Err("Antigravity data changed while preparing a read".into());
+    }
+
     let db = rusqlite::Connection::open_with_flags(
-        path.canonicalize().map_err(|e| e.to_string())?,
+        snapshot,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
             | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -55,7 +135,7 @@ fn read_only(path: &Path) -> Result<rusqlite::Connection> {
     .map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_millis(250))
         .map_err(|e| e.to_string())?;
-    Ok(db)
+    Ok((staging, db))
 }
 
 /// Minimal protobuf reader: the length-delimited fields of one message.
@@ -193,7 +273,7 @@ fn conversations(unresolved: &mut HashSet<String>) -> Result<Vec<Conversation>> 
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             _ => return Err("Antigravity summaries unavailable".into()),
         }
-        let db = read_only(&index)?;
+        let (_staging, db) = read_only(&index)?;
         let mut statement = db
             .prepare(
                 "SELECT conversation_id,title,workspace_uris,app_data_dir,raw_summary FROM conversation_summaries WHERE COALESCE(parent_conversation_id,'')='' AND COALESCE(nesting_depth,0)=0",
@@ -261,7 +341,7 @@ fn conversations(unresolved: &mut HashSet<String>) -> Result<Vec<Conversation>> 
 
 /// Snapshot records for one conversation, read from its step file.
 pub(crate) fn records(conversation: &Conversation) -> Result<Vec<Value>> {
-    let db = read_only(&conversation.file)?;
+    let (_staging, db) = read_only(&conversation.file)?;
     let mut header = json!({
         "type": "antigravity.conversation",
         "version": 1,
@@ -325,9 +405,7 @@ fn fingerprint(file: &Path) -> Value {
             json!([meta.len(), modified])
         })
     };
-    let mut wal = file.as_os_str().to_owned();
-    wal.push("-wal");
-    json!([state(file), state(Path::new(&wal))])
+    json!([state(file), state(&sidecar(file, "-wal"))])
 }
 
 fn mirrored_cwd(path: &Path) -> Option<PathBuf> {
@@ -413,6 +491,55 @@ pub(crate) fn refresh(db: &rusqlite::Connection, relevant: &dyn Fn(&Path) -> boo
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_includes_committed_wal_without_creating_provider_sidecars() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer_path = dir.path().join("writer.db");
+        let writer = rusqlite::Connection::open(&writer_path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE steps (idx INTEGER); INSERT INTO steps VALUES (7);",
+            )
+            .unwrap();
+        let provider_dir = dir.path().join("provider");
+        fs::create_dir(&provider_dir).unwrap();
+        let path = provider_dir.join("session.db");
+        fs::copy(&writer_path, &path).unwrap();
+        let wal = sidecar(&path, "-wal");
+        fs::copy(sidecar(&writer_path, "-wal"), &wal).unwrap();
+        let before = (fs::read(&path).unwrap(), fs::read(&wal).unwrap());
+
+        let (_staging, reader) = read_only(&path).unwrap();
+        let index: i64 = reader
+            .query_row("SELECT idx FROM steps", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(index, 7);
+        assert!(!sidecar(&path, "-shm").exists());
+        assert_eq!(before, (fs::read(&path).unwrap(), fs::read(&wal).unwrap()));
+    }
+
+    #[test]
+    fn read_only_accepts_persistent_rollback_journals_without_changing_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.db");
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=PERSIST; CREATE TABLE steps (idx INTEGER); INSERT INTO steps VALUES (9);",
+            )
+            .unwrap();
+        drop(writer);
+        let journal = sidecar(&path, "-journal");
+        let before = fs::read(&journal).unwrap();
+
+        let (_staging, reader) = read_only(&path).unwrap();
+        let index: i64 = reader
+            .query_row("SELECT idx FROM steps", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(index, 9);
+        assert_eq!(fs::read(journal).unwrap(), before);
+    }
 
     fn varint(mut value: u64, out: &mut Vec<u8>) {
         loop {

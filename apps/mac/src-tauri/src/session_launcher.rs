@@ -786,10 +786,12 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     } else {
         [false, true]
     };
-    let providers = if compact && session.tool == Tool::Pi {
+    let providers = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
         let mut providers = vec![Tool::Codex, Tool::Claude];
         if existing.is_some() {
-            providers.insert(0, Tool::Pi);
+            providers.insert(0, session.tool);
+        } else if session.tool == Tool::OpenCode {
+            providers.push(Tool::OpenCode);
         }
         providers
     } else {

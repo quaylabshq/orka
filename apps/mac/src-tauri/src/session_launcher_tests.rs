@@ -219,6 +219,41 @@ fn session(f: &Fixture, source: &str, teammate: bool) -> Value {
 }
 
 #[test]
+fn compact_opencode_snapshot_can_continue_in_codex_and_claude() {
+    let f = Fixture::new();
+    let mut resource = session(&f, "opencode", true);
+    let records = crate::opencode_sessions::records(&json!({
+        "info": {"id":"ses_compact1","location":{"directory":f.root}},
+        "messages": [{"id":"msg_1","type":"user","text":"Continue this task"}]
+    }))
+    .unwrap();
+    crate::team_compact_session::prepare(&mut resource, &records, false).unwrap();
+    let id = resource["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &resource,
+    )
+    .unwrap();
+    let host = FakeHost::default();
+    let options = json!(session_launcher::options_with(id, &host).unwrap());
+    let options = options.as_array().unwrap();
+    for provider in ["codex", "claude"] {
+        assert!(options.iter().any(|option| {
+            option["tool"] == provider
+                && option["destination"] == "terminal"
+                && option["mode"] == "handoff"
+                && option["available"] == true
+        }));
+    }
+    assert!(options
+        .iter()
+        .any(|option| option["tool"] == "opencode" && option["available"] == false));
+}
+
+#[test]
 fn open_in_pi_retains_a_private_copy_and_reuses_its_exact_path() {
     let f = Fixture::new();
     let resource = session(&f, "pi", true);

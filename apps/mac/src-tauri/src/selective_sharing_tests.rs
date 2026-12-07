@@ -1455,11 +1455,38 @@ async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_
     assert_eq!(found.len(), 1);
     assert!(fs::read_to_string(&mirror).unwrap().contains("Changed"));
 
-    // A listing failure keeps what was found; a session OpenCode no longer
-    // lists leaves the catalog without touching the shared snapshot.
+    // OpenCode failures preserve that provider's last snapshot and still let
+    // a successful Pi scan remove a deleted local session.
+    let pi_directory = crate::pi_sessions::directory().unwrap();
+    fs::create_dir_all(&pi_directory).unwrap();
+    let pi_id = uuid::Uuid::new_v4().to_string();
+    let pi_file = pi_directory.join(format!("{pi_id}.jsonl"));
+    fs::write(
+        &pi_file,
+        native::encode(&[
+            json!({"type":"session","version":3,"id":pi_id,"cwd":root}),
+            json!({"type":"message","id":"root","parentId":null,"message":{"role":"user","content":"Explore Pi"}}),
+        ]),
+    )
+    .unwrap();
+    let discover = || indexer::discover(&f.db, &f.project, "session").unwrap();
+    let pi_resource = discover()
+        .into_iter()
+        .find(|item| item["nativeId"] == pi_id)
+        .unwrap();
+    let pi_resource_id = pi_resource["resource"]["resourceId"].as_str().unwrap();
+    fs::remove_file(pi_file).unwrap();
     fs::write(fixtures.join("fail"), "").unwrap();
     fs::write(&database, "333").unwrap();
-    assert_eq!(opencode(&f).len(), 1);
+    let found = discover();
+    assert!(found.iter().any(|item| item["nativeId"] == "ses_here1"));
+    assert!(db::rows(
+        &f.db,
+        "SELECT value FROM local_resources WHERE id=?",
+        &[&pi_resource_id]
+    )
+    .unwrap()
+    .is_empty());
     fs::remove_file(fixtures.join("fail")).unwrap();
 
     // A malformed list entry and an export that moved between listing and
