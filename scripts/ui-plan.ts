@@ -184,11 +184,7 @@ export function select(
           tests.add(id);
       }
     }
-    if (
-      !known &&
-      !NOTHING.some((pattern) => pattern.test(path)) &&
-      !path.startsWith("apps/mac/src/")
-    )
+    if (!known && !NOTHING.some((pattern) => pattern.test(path)))
       return {
         everything: true,
         reason: `${path} has no known effect on UI tests`,

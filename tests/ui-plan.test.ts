@@ -125,6 +125,10 @@ await test("shared inputs and unknown paths rerun everything; native and server 
     String(pick(hunk("brand-new/thing.ts", "@@ -1 +1 @@"))),
     /no known effect/,
   );
+  assert.match(
+    String(pick(hunk("apps/mac/src/components/not-recorded.tsx", "@@ -1 +1 @@"))),
+    /no known effect/,
+  );
   for (const path of [
     "apps/mac/src-tauri/src/lib.rs",
     "server/go.mod",
