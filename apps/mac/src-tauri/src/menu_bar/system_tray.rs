@@ -164,11 +164,12 @@ fn place(panel: &WebviewWindow, anchor: tauri::Rect, height: f64) -> tauri::Resu
         .or(app.primary_monitor()?);
     if let Some(monitor) = monitor {
         let scale = monitor.scale_factor();
-        let size = tauri::LogicalSize::new(WIDTH, height).to_physical::<f64>(scale);
+        let size = tauri::LogicalSize::new(WIDTH, height);
         let work = monitor.work_area();
-        let position = super::tray_position::position(anchor, work, size, scale);
-        panel.set_size(size)?;
+        let position = super::tray_position::position(anchor, work, size.to_physical(scale), scale);
         panel.set_position(position)?;
+        // Keep sizing in logical units when the panel crosses monitors with different DPI.
+        panel.set_size(size)?;
     }
     Ok(())
 }
