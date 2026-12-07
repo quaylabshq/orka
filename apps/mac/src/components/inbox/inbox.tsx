@@ -85,12 +85,10 @@ function InboxMessageRow({
 }) {
   const label = useId();
   const destination = useId();
+  const authorId = useId();
   const senderId = useId();
   const ref = useRef<HTMLButtonElement>(null);
   useRegisterFluidHoverItem(register, index, ref);
-  const sender = message.author
-    ? `${message.author} · Sent by ${message.authorName}`
-    : `Sent by ${message.authorName}`;
   return (
     <li className="inbox-item">
       <button
@@ -98,7 +96,14 @@ function InboxMessageRow({
         id={`inbox-message-${message.id}`}
         type="button"
         className="inbox-row"
-        aria-labelledby={`${label} ${destination} ${senderId}`}
+        aria-labelledby={[
+          label,
+          destination,
+          message.author ? authorId : null,
+          senderId,
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onClick={() => onRead(message.id)}
       >
         <span className="inbox-row-content">
@@ -108,8 +113,21 @@ function InboxMessageRow({
           <span className="inbox-row-preview">{message.preview}</span>
           <span className="inbox-row-source">
             <MessageScope message={message} id={destination} />
-            <span id={senderId} className="inbox-row-author" title={sender}>
-              {sender}
+            {message.author && (
+              <span
+                id={authorId}
+                className="inbox-row-author"
+                title={message.author}
+              >
+                By <bdi>{message.author}</bdi>
+              </span>
+            )}
+            <span
+              id={senderId}
+              className="inbox-row-sender"
+              title={message.authorName}
+            >
+              Sent by <bdi>{message.authorName}</bdi>
             </span>
           </span>
         </span>
@@ -239,8 +257,14 @@ function MessageReader({
           </div>
           <h2>{message.title}</h2>
           <p className="inbox-reader-meta">
-            {message.author && <span>By {message.author}</span>}
-            <span>Sent by {message.authorName}</span>
+            {message.author && (
+              <span>
+                By <bdi>{message.author}</bdi>
+              </span>
+            )}
+            <span>
+              Sent by <bdi>{message.authorName}</bdi>
+            </span>
             <UpdatedTime
               value={message.createdAt}
               now={new Date()}

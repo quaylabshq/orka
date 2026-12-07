@@ -29,6 +29,7 @@ function parseMetadata(text: string): Record<string, unknown> | undefined {
   }
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Enter a valid JSON object.");
+  if (Object.keys(value).length === 0) return undefined;
   if (
     Object.prototype.hasOwnProperty.call(value, "projectId") ||
     Object.prototype.hasOwnProperty.call(value, "projectName")
@@ -65,7 +66,11 @@ function parseMetadata(text: string): Record<string, unknown> | undefined {
       return normalized;
     },
   );
-  if (new TextEncoder().encode(encoded).length > METADATA_LIMIT)
+  // The service escapes Unicode line and paragraph separators in compact JSON.
+  const serviceEncoding = encoded
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+  if (new TextEncoder().encode(serviceEncoding).length > METADATA_LIMIT)
     throw new Error("Use at most 8 KB of metadata.");
   return JSON.parse(encoded) as Record<string, unknown>;
 }
