@@ -2,9 +2,11 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { createRequestId } from "../../lib/request-id.js";
 import { Button } from "../ui/button.js";
 import { Field } from "../ui/field.js";
+import { Icon } from "../ui/icon.js";
 import { Modal } from "../ui/modal.js";
 import { Textarea } from "../ui/textarea.js";
 import { TextField } from "../ui/text-field.js";
+import { InboxDestinationIcon } from "./inbox-icons.js";
 import {
   inboxFailure,
   useSendInboxMessage,
@@ -125,6 +127,11 @@ export function InboxComposer({
               </option>
             ))}
           </select>
+          <Icon
+            icon={InboxDestinationIcon}
+            size="sm"
+            className="inbox-destination-chevron"
+          />
         </Field>
         <TextField
           label="Title"

@@ -131,7 +131,11 @@
   @apply grid gap-4;
 }
 
-.ui-field .inbox-destination {
-  appearance: auto;
+.inbox-compose .ui-field .inbox-destination {
   color-scheme: dark;
+  padding-right: var(--field-height);
+}
+
+.inbox-destination-chevron {
+  @apply pointer-events-none absolute right-3;
 }
