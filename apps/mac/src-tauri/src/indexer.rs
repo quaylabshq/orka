@@ -1385,15 +1385,22 @@ fn refresh_catalog(
         let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
         let previous = db::rows(&tx, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=?", &[&id,&kind,&source_id])?;
         let scan = scan_source(&tx, &source, false, progress, claude_scan.as_ref());
+        let scan_prefix = format!("{scan_id}:scan:");
         let failures = db::rows(
             &tx,
-            "SELECT json_object('error',error) FROM errors WHERE source GLOB ? OR (? AND source GLOB ?)",
+            "SELECT json_object('source',source,'error',error) FROM errors WHERE source GLOB ? OR (? AND source GLOB ?)",
             &[
-                &format!("{scan_id}:scan:*"),
+                &format!("{scan_prefix}*"),
                 &reads_history,
                 &format!("{}*", history::UNATTRIBUTED_SESSION_PREFIX),
             ],
         )?;
+        let mut unavailable_snapshots: BTreeSet<_> = failures
+            .iter()
+            .filter_map(|failure| failure["source"].as_str()?.strip_prefix(&scan_prefix))
+            .filter(|tool| crate::agent_sessions::snapshot_source(tool))
+            .collect();
+        let mut can_prune = unavailable_snapshots.len() == failures.len();
         let mut messages = failures
             .iter()
             .filter_map(|value| value["error"].as_str().map(str::to_owned))
@@ -1415,6 +1422,11 @@ fn refresh_catalog(
                                 }))
                 });
                 if previously_discovered && !directory.is_dir() {
+                    if crate::agent_sessions::snapshot_source(tool) {
+                        unavailable_snapshots.insert(tool);
+                    } else {
+                        can_prune = false;
+                    }
                     messages.push(format!(
                         "{tool} history is unavailable; keeping previously discovered items"
                     ));
@@ -1423,8 +1435,11 @@ fn refresh_catalog(
         }
         match scan {
             Ok(()) => {
-                if messages.is_empty() {
-                    tx.execute("DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=?",params![id,kind,source_id,generation]).map_err(|e|e.to_string())?;
+                if can_prune {
+                    tx.execute(
+                        "DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=? AND coalesce(json_extract(value,'$.resource.source'),'') NOT IN (SELECT value FROM json_each(?))",
+                        params![id, kind, source_id, generation, json!(unavailable_snapshots).to_string()],
+                    ).map_err(|e| e.to_string())?;
                 }
                 restore_catalog_metadata(&tx, id, previous)?;
                 tx.commit().map_err(|e| e.to_string())?;
