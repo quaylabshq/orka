@@ -44,7 +44,7 @@ Orka is an open-source macOS app that keeps project memories, skills, plans, and
 
 Memories and skills default to **Share automatically** when you create or join a project. Plans and sessions default to **Only when asked**. Settings save each sharing choice as soon as you select it. See [sharing controls](docs/selective-sharing.md) and the [data and security model](docs/security-model.md). ENV sharing is currently disabled in the desktop UI.
 
-Orka is **alpha software**. Read [verification and limitations](docs/verification.md), especially for native session synchronization.
+Orka is **alpha software**. Native session synchronization has the limits described in [session compatibility](docs/session-compatibility.md).
 
 ## Self-host
 
@@ -63,7 +63,7 @@ Follow the [server guide](server/README.md) for prerequisites, [team hosting ove
 
 ## Develop
 
-On macOS, install bun (`scripts/install-bun.sh ~/.bun/bin`), Node.js 24+, Rust, and Apple's Command Line Tools:
+On macOS, install bun (`scripts/install-bun.sh ~/.bun/bin`), Node.js 24+, Rust, Apple's Command Line Tools, and hk 2.15+ (`brew install hk`). `bun install` installs the Git hooks:
 
 ```sh
 git clone https://github.com/whysosaket/orka.git
@@ -72,7 +72,7 @@ bun install
 bun run dev:profile
 ```
 
-`bun run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `bun run mac`.
+`scripts/ci-checks.sh` runs the same repository, lint, format, type, unit test and build checks as CI, in parallel. `bun run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `bun run mac`.
 
 [Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/orka/README.md)
 

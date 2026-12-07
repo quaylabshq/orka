@@ -1091,7 +1091,7 @@ export async function settingsFixture(
               ) ??
               archivedProjects.find(
                 (project) => project.id === args.input.projectId,
-              ))! as any;
+              ))!;
             if (args.action === "merge-source") {
               const source = project.sources.find(
                 (item: { id: string }) => item.id === args.input.sourceId,

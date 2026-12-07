@@ -243,10 +243,10 @@ export function PluginAuthorization({
                         <label className="connector-permission">
                           <input
                             type="checkbox"
-                            checked={scopes.includes(preview.scopes[i]!)}
+                            checked={scopes.includes(preview.scopes[i])}
                             disabled={busy || preview.scopes[i] === "orka.read"}
                             onChange={(event) => {
-                              const selected = preview.scopes[i]!;
+                              const selected = preview.scopes[i];
                               setScopes((current) =>
                                 event.target.checked
                                   ? [...current, selected]
