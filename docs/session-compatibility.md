@@ -108,7 +108,8 @@ latest local export, and other forks use the stored, redacted snapshot. Orka
 doesn't start a model turn or change the original session. OpenCode lets several
 clients share one session, so Orka doesn't block a second launch. OpenCode
 sessions open only in OpenCode, and Codex or Claude sessions don't open in
-OpenCode.
+OpenCode. A compact OpenCode snapshot can start a new Codex or Claude
+conversation from its transcript.
 
 ## Antigravity conversation discovery and sharing
 
