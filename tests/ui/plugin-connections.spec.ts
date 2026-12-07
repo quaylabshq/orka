@@ -1177,16 +1177,17 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   });
   await dialog.getByRole("button", { name: "Retry connection" }).click();
   await expect(dialog.getByText("Read", { exact: true })).toBeVisible();
-  await dialog
-    .getByRole("button", { name: "Allow connection", exact: true })
-    .click();
+  await allow.click();
   await expect(dialog.getByRole("status")).toContainText("Connection approved");
+  const approved = { requestId: "fixture-request", scopes: ["orka.read"] };
   expect(
-    (await settingsCalls(page)).find(
-      ({ command, args }) =>
-        command === "plugin_authorization" && args.operation === "approve",
-    )?.args.input,
-  ).toEqual({ requestId: "fixture-request", scopes: ["orka.read"] });
+    (await settingsCalls(page))
+      .filter(
+        ({ command, args }) =>
+          command === "plugin_authorization" && args.operation === "approve",
+      )
+      .map(({ args }) => args.input),
+  ).toEqual([approved, approved]);
   await dialog.getByRole("button", { name: "Done", exact: true }).click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(
