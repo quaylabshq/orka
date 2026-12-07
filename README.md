@@ -63,7 +63,7 @@ Follow the [server guide](server/README.md) for prerequisites, [team hosting ove
 
 ## Develop
 
-On macOS, install bun (`scripts/install-bun.sh ~/.bun/bin`), Node.js 24+, Rust, and Apple's Command Line Tools:
+On macOS, install Node.js 24+, jq, Rust, and Apple's Command Line Tools. Install the pinned Bun build with `scripts/install-bun.sh ~/.bun/bin`:
 
 ```sh
 git clone https://github.com/whysosaket/orka.git

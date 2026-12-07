@@ -207,7 +207,7 @@ void test("lint suppressions stay at their reviewed baseline", () => {
         path !== "scripts/agent-guidance.test.ts",
     )
     .flatMap((path) =>
-      [...read(path).matchAll(/eslint-disable[\w-]*/g)].map(() => path),
+      [...read(path).matchAll(/(?:eslint|oxlint)-disable[\w-]*/g)].map(() => path),
     );
   assert.deepEqual(
     suppressions,
