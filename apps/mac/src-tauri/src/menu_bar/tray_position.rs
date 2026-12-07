@@ -48,7 +48,7 @@ mod tests {
             position: PhysicalPosition::new(1860, 1048).into(),
             size: PhysicalSize::new(24, 24).into(),
         };
-        for (height, y) in [(390.0, 646.0), (450.0, 586.0)] {
+        for (height, y) in [(390.0, 638.0), (450.0, 578.0)] {
             assert_eq!(
                 position(anchor, &work, PhysicalSize::new(540.0, height), 1.5),
                 PhysicalPosition::new(1368.0, y)

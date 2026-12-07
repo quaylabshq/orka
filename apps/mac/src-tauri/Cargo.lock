@@ -3722,6 +3722,7 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "fs2",
+ "gtk",
  "ignore",
  "keyring",
  "libc",

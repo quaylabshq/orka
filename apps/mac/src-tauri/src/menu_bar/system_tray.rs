@@ -1,6 +1,8 @@
 #[cfg(target_os = "windows")]
 use super::WIDTH;
 use super::{panel_builder, LABEL};
+#[cfg(target_os = "linux")]
+use gtk::prelude::GtkWindowExt;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
@@ -101,8 +103,14 @@ fn open_overview(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn show(panel: &WebviewWindow) -> tauri::Result<()> {
-    panel.show()?;
-    panel.set_focus()?;
+    #[cfg(target_os = "windows")]
+    {
+        panel.show()?;
+        panel.set_focus()?;
+    }
+    // The menu callback runs on the GTK thread. Present maps and focuses the panel together.
+    #[cfg(target_os = "linux")]
+    panel.gtk_window()?.present();
     if let Ok(scope) = crate::db::CacheScope::current() {
         scope.record_usage("desktop_menubar_opened");
     }
