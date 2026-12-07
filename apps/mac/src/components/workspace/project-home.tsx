@@ -150,7 +150,7 @@ export function ProjectHome({
           </span>
         )}
         {sessionTitles.unavailable && !sessionTitles.loading ? (
-          <div className="session-preview-status" role="status">
+          <div className="home-updates-status" role="status">
             <span>Some session titles are unavailable.</span>
             <Button size="sm" variant="tertiary" onClick={sessionTitles.retry}>
               Retry

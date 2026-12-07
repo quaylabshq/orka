@@ -1,6 +1,7 @@
 import { test, expect, type Locator } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import {
+  failHomeSessionTitle,
   metadataLoadingFixture,
   type MetadataWindow,
 } from "./fixtures/metadata-loading.js";
@@ -177,12 +178,7 @@ test("Home retries failed session title enrichment", async ({ page }) => {
         .filter(({ command }) => command === "session_display_title")
         .map(({ id }) => id),
     );
-  await page.evaluate(() => {
-    const state = (window as unknown as MetadataWindow).metadata;
-    state.failIds.push("session-1");
-    state.held = false;
-    Object.values(state.finishes).forEach((finish) => finish());
-  });
+  await failHomeSessionTitle(page);
   await expect(list.locator(".home-update-title-skeleton")).toHaveCount(0);
   await expect(
     home.getByText("Some session titles are unavailable."),
