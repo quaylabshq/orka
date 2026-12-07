@@ -128,7 +128,13 @@ const statusOptions = (
     group: group(status),
   }));
 
-const agents: ResourceSource[] = ["claude", "codex", "pi"];
+const agents: ResourceSource[] = [
+  "claude",
+  "codex",
+  "pi",
+  "opencode",
+  "antigravity",
+];
 export const agentOf = (resource: ProjectResource) =>
   resource.source === "shared" ? undefined : resource.source;
 
@@ -315,12 +321,15 @@ const categories: Record<
   repositories: {
     label: () => "Repository",
     icon: FolderIcon,
-    value: (resource) => resource.sourceId ?? undefined,
+    value: (resource) =>
+      resource.repositorySourceId ?? resource.sourceId ?? undefined,
     options: (resources, { page, repositories }) => {
       const names = new Map<string, string>();
       if (page.kind === "skill") {
-        for (const { sourceId, repositoryName } of resources) {
-          if (sourceId && repositoryName) names.set(sourceId, repositoryName);
+        for (const resource of resources) {
+          const repositoryId = resource.repositorySourceId ?? resource.sourceId;
+          if (repositoryId && resource.repositoryName)
+            names.set(repositoryId, resource.repositoryName);
         }
       } else {
         for (const { id, label } of repositories) names.set(id, label);
