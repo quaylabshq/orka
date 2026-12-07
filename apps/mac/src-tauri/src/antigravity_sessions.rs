@@ -127,7 +127,8 @@ fn read_only(path: &Path) -> Result<(tempfile::TempDir, rusqlite::Connection)> {
     }
 
     let db = rusqlite::Connection::open_with_flags(
-        snapshot,
+        // macOS may put this private directory below the /var symlink.
+        snapshot.canonicalize().map_err(|e| e.to_string())?,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
             | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
