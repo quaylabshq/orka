@@ -135,7 +135,19 @@ jobs:
             npm ci
           fi
       - name: Check build inputs
-        run: "$DESKTOP_PACKAGE_MANAGER" run check:repository && "$DESKTOP_PACKAGE_MANAGER" run typecheck && "$DESKTOP_PACKAGE_MANAGER" run test && "$DESKTOP_PACKAGE_MANAGER" run licenses:check
+        run: |
+          "$DESKTOP_PACKAGE_MANAGER" run check:repository
+          if [[ "$DESKTOP_PACKAGE_MANAGER" == npm ]] || node -e 'process.exit(require("./package.json").scripts.typecheck ? 0 : 1)'; then
+            "$DESKTOP_PACKAGE_MANAGER" run typecheck
+          else
+            bun check
+          fi
+          if [[ "$DESKTOP_PACKAGE_MANAGER" == npm ]] || node -e 'process.exit(require("./package.json").scripts.test ? 0 : 1)'; then
+            "$DESKTOP_PACKAGE_MANAGER" run test
+          else
+            bun test --isolate=modules
+          fi
+          "$DESKTOP_PACKAGE_MANAGER" run licenses:check
       - name: Build development app and DMG
         if: inputs.signing == 'development'
         env:
@@ -157,7 +169,8 @@ jobs:
         if: inputs.signing == 'notarized'
         env:
           APPLE_SIGNING_IDENTITY: "-"
-        run: "$DESKTOP_PACKAGE_MANAGER" run mac -- --ci --target "$BUILD_TARGET" --bundles app
+        run: |
+          "$DESKTOP_PACKAGE_MANAGER" run mac -- --ci --target "$BUILD_TARGET" --bundles app
       - name: Package and sign Orka with the background updater
         if: inputs.signing == 'notarized'
         env:
