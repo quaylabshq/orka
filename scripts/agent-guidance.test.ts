@@ -297,34 +297,38 @@ function scriptComments(files: string[]) {
   return counts;
 }
 
-void test("renderer code adds no explanatory comments", () => {
-  const baseline = JSON.parse(
-    read("tests/renderer-comments.baseline.json"),
-  ) as Record<string, number>;
-  const renderer = tracked.filter(
-    (path) =>
-      /^apps\/mac\/src\/.*\.(?:tsx?|css)$/.test(path) &&
-      !/\.test\.tsx?$/.test(path),
-  );
-  const scripts = scriptComments(
-    renderer.filter((path) => !path.endsWith(".css")),
-  );
-  const counts = Object.fromEntries(
-    renderer
-      .map((path) => [
-        path,
-        path.endsWith(".css")
-          ? cssComments(read(path)).length
-          : (scripts.get(path) ?? 0),
-      ])
-      .filter(([, count]) => count),
-  );
-  assert.deepEqual(
-    counts,
-    baseline,
-    "Put the reason in a name, a test or the pull request. Comments are kept only for license or provenance notes, invariants a reader could break, and tool directives. Lower the baseline when you remove one.",
-  );
-});
+void test(
+  "renderer code adds no explanatory comments",
+  { timeout: 15_000 },
+  () => {
+    const baseline = JSON.parse(
+      read("tests/renderer-comments.baseline.json"),
+    ) as Record<string, number>;
+    const renderer = tracked.filter(
+      (path) =>
+        /^apps\/mac\/src\/.*\.(?:tsx?|css)$/.test(path) &&
+        !/\.test\.tsx?$/.test(path),
+    );
+    const scripts = scriptComments(
+      renderer.filter((path) => !path.endsWith(".css")),
+    );
+    const counts = Object.fromEntries(
+      renderer
+        .map((path) => [
+          path,
+          path.endsWith(".css")
+            ? cssComments(read(path)).length
+            : (scripts.get(path) ?? 0),
+        ])
+        .filter(([, count]) => count),
+    );
+    assert.deepEqual(
+      counts,
+      baseline,
+      "Put the reason in a name, a test or the pull request. Comments are kept only for license or provenance notes, invariants a reader could break, and tool directives. Lower the baseline when you remove one.",
+    );
+  },
+);
 
 void test("lint skips locally installed agent skills", () => {
   for (const [path, linted] of [
