@@ -1,6 +1,7 @@
 name: Checks
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -74,7 +75,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      SHARD: "1/6"
+      SHARD: 1
     steps: &chromium-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,10 +85,41 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
+      - name: Restore main's map of which tests run which code
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: ui-map-${{ github.sha }}
+          restore-keys: ui-map-
+          path: artifacts/ui-map.json
+      - name: Plan this shard
+        id: plan
+        env:
+          CHANGED: ${{ github.event_name == 'pull_request' && '--changed' || '' }}
+        run: |
+          if [ -n "$CHANGED" ] && [ -f artifacts/ui-map.json ]; then
+            git fetch --no-tags --filter=blob:none --depth=1 origin "$(jq -r .commit artifacts/ui-map.json)"
+          fi
+          mkdir -p artifacts/ui-plan
+          bun scripts/ui-plan.ts --shards 6 --shard "$SHARD" $CHANGED --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
+          echo "tests=$(grep -c . "$RUNNER_TEMP/tests.txt")" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/playwright
+        if: steps.plan.outputs.tests != '0'
         with:
           browser: chromium
-      - run: bun run test:ui --shard="$SHARD"
+      - name: Run the planned tests
+        if: steps.plan.outputs.tests != '0'
+        env:
+          ORKA_UI_MAP: ${{ github.event_name == 'push' && '1' || '' }}
+        run: bunx playwright test --test-list "$RUNNER_TEMP/tests.txt" --reporter=list,./tests/ui/support/plan-reporter.ts
+      - name: Record that this shard ran nothing
+        if: steps.plan.outputs.tests == '0'
+        run: echo "[]" > artifacts/ui-plan/ran.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-plan-${{ env.SHARD }}
+          path: artifacts/ui-plan/
+          retention-days: 3
       - uses: ./.github/actions/budget
         with:
           seconds: 720
@@ -96,35 +128,35 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      SHARD: "2/6"
+      SHARD: 2
     steps: *chromium-steps
   frontend-ui-3:
     name: Frontend Chromium (3/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      SHARD: "3/6"
+      SHARD: 3
     steps: *chromium-steps
   frontend-ui-4:
     name: Frontend Chromium (4/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      SHARD: "4/6"
+      SHARD: 4
     steps: *chromium-steps
   frontend-ui-5:
     name: Frontend Chromium (5/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      SHARD: "5/6"
+      SHARD: 5
     steps: *chromium-steps
   frontend-ui-6:
     name: Frontend Chromium (6/6)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
-      SHARD: "6/6"
+      SHARD: 6
     steps: *chromium-steps
   frontend:
     # Require each shard directly because a matrix result can hide a runner cancellation.
@@ -138,13 +170,55 @@ jobs:
       - frontend-ui-6
     if: ${{ always() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - name: Require frontend validation and every browser shard
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
           jq -e 'length == 7 and all(.[]; . == "success")' <<< "$RESULTS"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: scripts/install-bun.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ui-plan-*
+          path: ${{ runner.temp }}/ui-plan
+      - name: Prove the shards together ran every planned test
+        run: bun scripts/ui-plan.ts --shards 6 --verify "$RUNNER_TEMP/ui-plan"
+  ui-map:
+    name: Record which tests run which code
+    if: github.event_name == 'push'
+    needs:
+      [
+        frontend-ui-1,
+        frontend-ui-2,
+        frontend-ui-3,
+        frontend-ui-4,
+        frontend-ui-5,
+        frontend-ui-6,
+      ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          persist-credentials: false
+          sparse-checkout: scripts
+      - run: scripts/install-bun.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ui-plan-*
+          path: ${{ runner.temp }}/ui-plan
+      - run: bun scripts/ui-plan.ts --merge "$RUNNER_TEMP/ui-plan" --commit "$GITHUB_SHA" --out artifacts/ui-map.json
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          key: ui-map-${{ github.sha }}
+          path: artifacts/ui-map.json
   mac-recovery:
     name: macOS recovery (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
