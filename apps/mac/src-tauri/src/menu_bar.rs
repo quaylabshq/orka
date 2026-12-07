@@ -110,9 +110,14 @@ pub fn open_main(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     app.show()?;
     if let Some(window) = app.get_webview_window("main") {
-        window.unminimize()?;
-        window.show()?;
-        window.set_focus()?;
+        #[cfg(target_os = "linux")]
+        system_tray::present(&window)?;
+        #[cfg(not(target_os = "linux"))]
+        {
+            window.unminimize()?;
+            window.show()?;
+            window.set_focus()?;
+        }
         if let Ok(scope) = db::CacheScope::current() {
             scope.record_usage("desktop_workspace_opened");
         }

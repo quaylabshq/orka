@@ -27,7 +27,17 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     )
     .background_color(Color(18, 18, 18, 255));
     #[cfg(target_os = "linux")]
-    let panel = panel.focused(true);
+    let panel = {
+        let panel = panel.focused(true);
+        if crate::profiles::current() == "default" {
+            panel
+        } else {
+            // WebKitGTK creates a separate ephemeral context for each incognito view.
+            // Give Tauri a distinct context key so it registers the app protocol again.
+            let root = crate::db::root().map_err(std::io::Error::other)?;
+            panel.data_directory(root.join("tray-webview"))
+        }
+    };
     let panel = panel.build()?;
     let tray = TrayIconBuilder::with_id(tray_id())
         .icon(tauri::include_image!("icons/32x32.png"))
@@ -109,16 +119,24 @@ fn show(panel: &WebviewWindow) -> tauri::Result<()> {
         panel.set_focus()?;
     }
     #[cfg(target_os = "linux")]
-    {
-        // Match Tao's show_all on the GTK thread before requesting activation.
-        let window = panel.gtk_window()?;
-        window.show_all();
-        window.present();
-    }
+    present(panel)?;
     if let Ok(scope) = crate::db::CacheScope::current() {
         scope.record_usage("desktop_menubar_opened");
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn present(window: &WebviewWindow) -> tauri::Result<()> {
+    let target = window.clone();
+    window.run_on_main_thread(move || match target.gtk_window() {
+        Ok(window) => {
+            // Match Tao's show_all before requesting activation.
+            window.show_all();
+            window.present();
+        }
+        Err(error) => eprintln!("Unable to present the Orka window: {error}"),
+    })
 }
 
 #[cfg(target_os = "windows")]
