@@ -120,9 +120,10 @@ jobs:
           name: ui-plan-${{ env.SHARD }}
           path: artifacts/ui-plan/
           retention-days: 3
+      # Main also records coverage for the selection map, which makes each test slower.
       - uses: ./.github/actions/budget
         with:
-          seconds: 720
+          seconds: ${{ github.event_name == 'push' && 1080 || 720 }}
   frontend-ui-2:
     name: Frontend Chromium (2/6)
     runs-on: ubuntu-24.04
