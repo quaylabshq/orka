@@ -68,6 +68,11 @@ test("desktop consent shows the native identity and submits only its request ID"
     path: info.outputPath("desktop-consent.png"),
     animations: "disabled",
   });
+  await expect(
+    dialog.getByRole("checkbox", {
+      name: /read your private cloud and team inbox/i,
+    }),
+  ).not.toBeChecked();
   await capture(page, "consent");
   await dialog
     .getByRole("button", { name: "Allow connection", exact: true })
