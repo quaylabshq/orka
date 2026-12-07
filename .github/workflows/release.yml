@@ -121,7 +121,7 @@ jobs:
         run: node -e 'const u = new URL(process.env.VITE_ORKA_CLOUD_URL); if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) process.exit(1)'
       - run: bun install --frozen-lockfile
       - name: Check build inputs
-        run: bun run check:repository && bun run typecheck && bun run test && bun run licenses:check
+        run: bun run check:repository && bun check && bun run test && bun run licenses:check
       - name: Build development app and DMG
         if: inputs.signing == 'development'
         env:

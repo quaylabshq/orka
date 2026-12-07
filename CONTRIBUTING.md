@@ -19,7 +19,7 @@ Run the checks relevant to your changes:
 bun run check:repository
 bun lint
 bun fmt --check
-bun run typecheck
+bun check
 bun run test
 bun run build
 bunx playwright install chrome
