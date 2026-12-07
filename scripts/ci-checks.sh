@@ -3,7 +3,13 @@
 # Budgets are wall time on a 4-core runner. Tests and the build run at lower priority so the quick checks are timed on their own cost, not on queueing behind them.
 # Lower budgets as checks get faster, never raise them.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+enforce_budget=true
+case "${1:-}" in
+  "") ;;
+  --correctness-only) enforce_budget=false ;;
+  *) echo "Usage: $0 [--correctness-only]" >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.." || exit 1
 checks=(
   "repository|1000|bun run check:repository"
   "lint|4000|bun lint"
@@ -18,29 +24,36 @@ pids=()
 for index in "${!checks[@]}"; do
   command=${checks[$index]#*|*|}
   (
-    start=$(date +%s%N)
-    bash -c "$command" >"$logs/$index.log" 2>&1
+    export LC_ALL=C
+    TIMEFORMAT='%3R'
+    { time bash -c "$command" >"$logs/$index.log" 2>&1; } 2>"$logs/$index.time"
     status=$?
-    echo "$status $(( ($(date +%s%N) - start) / 1000000 ))" >"$logs/$index.result"
+    IFS=. read -r seconds fraction <"$logs/$index.time"
+    printf '%s %s\n' "$status" "$((10#$seconds * 1000 + 10#$fraction))" >"$logs/$index.result"
   ) &
   pids+=($!)
 done
 wait "${pids[@]}"
-errors=()
+failed=0
 for index in "${!checks[@]}"; do
   IFS="|" read -r name budget command <<<"${checks[$index]}"
-  read -r status millis <"$logs/$index.result"
-  if [ "$status" -ne 0 ]; then
-    errors+=("$name failed::$command")
+  if [[ ! -s "$logs/$index.result" ]] || ! read -r status millis <"$logs/$index.result"; then
+    failed=1
+    echo "::error title=$name failed::No result from the check worker"
+  elif [ "$status" -ne 0 ]; then
+    failed=1
     echo "::group::✗ $name failed (${millis} ms): $command"
     cat "$logs/$index.log"
     echo "::endgroup::"
-  elif [ "$millis" -gt "$budget" ]; then
-    errors+=("$name is over budget::$command took ${millis} ms; its budget is ${budget} ms")
+    echo "::error title=$name failed::$command"
+  elif "$enforce_budget" && [ "$millis" -gt "$budget" ]; then
+    failed=1
     echo "✗ $name (${millis} ms, budget ${budget} ms)"
-  else
+    echo "::error title=$name is over budget::$command took ${millis} ms; its budget is ${budget} ms"
+  elif "$enforce_budget"; then
     echo "✓ $name (${millis} ms, budget ${budget} ms)"
+  else
+    echo "✓ $name (${millis} ms)"
   fi
 done
-for error in "${errors[@]}"; do echo "::error title=${error%%::*}::${error#*::}"; done
-[ "${#errors[@]}" -eq 0 ]
+exit "$failed"

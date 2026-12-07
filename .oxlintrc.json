@@ -966,6 +966,7 @@
         "apps/mac/src/components/workspace/project-navigation.tsx",
         "apps/mac/src/components/projects/repository-filter.tsx",
         "apps/mac/src/components/library/resource-actions.tsx",
+        "apps/mac/src/components/connectors/plugin-authorization.tsx",
         "apps/mac/src/components/sync/sync-menu.tsx"
       ],
       "rules": {

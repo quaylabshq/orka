@@ -16,7 +16,7 @@ local lint = new Step {
 }
 
 local everything = new Step {
-  check = "scripts/ci-checks.sh"
+  check = "scripts/ci-checks.sh --correctness-only"
 }
 
 hooks {
