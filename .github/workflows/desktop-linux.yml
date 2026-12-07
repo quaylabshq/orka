@@ -74,6 +74,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           package="${packages[0]}"
           test "$(dpkg-deb --field "$package" Architecture)" = "$(dpkg --print-architecture)"
+          dpkg-deb --field "$package" Depends | grep -Eq 'lib(ayatana-)?appindicator3-1([ ,(]|$)'
           staging="$(mktemp -d)"
           dpkg-deb --extract "$package" "$staging"
           test -x "$staging/usr/bin/orka"

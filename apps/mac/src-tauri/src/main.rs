@@ -378,6 +378,10 @@ fn main() {
             onboarding::resume_sync();
             sync::start_foreground();
             profiles::watch_focus_requests(_app.handle().clone());
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            if let Err(error) = menu_bar::install(_app.handle()) {
+                eprintln!("Unable to install the Orka system tray: {error}");
+            }
             Ok(())
         })
         .invoke_handler(|invoke| {

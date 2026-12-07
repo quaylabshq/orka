@@ -10,13 +10,16 @@ import "./style.css";
 import { MenuBar } from "./components/menu-bar/menu-bar.js";
 import { DesktopWindow } from "./components/ui/desktop-window.js";
 
-const menuBar = new URLSearchParams(window.location.search).has("menu-bar");
+const query = new URLSearchParams(window.location.search);
+const menuBar = query.has("menu-bar");
+const systemTray = menuBar && query.has("system-tray");
 if (menuBar) document.documentElement.classList.add("menu-bar-window");
+if (systemTray) document.documentElement.classList.add("system-tray-window");
 
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">
     {menuBar ? (
-      <MenuBar />
+      <MenuBar systemTray={systemTray} />
     ) : (
       <DevelopmentTools>
         <DesktopWindow>
