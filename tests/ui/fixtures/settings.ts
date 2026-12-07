@@ -580,12 +580,14 @@ export async function settingsFixture(
                   "orka.write",
                   "orka.manage",
                   "orka.open_session",
+                  "orka.inbox",
                 ],
                 permissionDescriptions: [
                   "Read local and shared project context.",
                   "Share content, install skills, edit memories and plans, and retry or repair sync.",
                   "Manage project permissions and review requests.",
                   "Open selected sessions in Codex or Claude.",
+                  "Read your Private Cloud and team inbox messages. Write access also allows sending and managing messages.",
                 ],
                 expiresAt: new Date(Date.now() + 60000).toISOString(),
                 verified: options.pluginRemembered,
@@ -1068,8 +1070,7 @@ export async function settingsFixture(
                 projectRestoreWindowDays: restoreWindowDays,
               };
             }
-            if (args.action === "list")
-              return { supported: true, projects: clone(projects) };
+            if (args.action === "list") return { projects: clone(projects) };
             if (args.action === "show") {
               const index = disabledProjects.findIndex(
                 (item) => item.id === args.input.projectId,
