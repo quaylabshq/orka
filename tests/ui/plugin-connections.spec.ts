@@ -21,7 +21,11 @@ async function capture(page: Page, state: string) {
     surface: "desktop",
     state,
     fixture: "synthetic-settings-v1",
-    theme: "desktop-dark",
+    theme: (await page.evaluate(
+      () => matchMedia("(prefers-color-scheme: light)").matches,
+    ))
+      ? "desktop-light"
+      : "desktop-dark",
     expectedVisible: [
       state.startsWith("consent") || state === "first-connection"
         ? ".plugin-authorization"
@@ -51,7 +55,7 @@ const openConnection = async (page: Page) => {
 test("desktop consent submits all requested permissions by default", async ({
   page,
 }, info) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await settingsFixture(page);
   await capture(page, "settings");
   const dialog = await openConnection(page);
@@ -62,9 +66,17 @@ test("desktop consent submits all requested permissions by default", async ({
     dialog.getByText("Fixture Assistant", { exact: false }),
   ).toBeVisible();
   await expect(
-    dialog.getByText("Read · Write · Manage · Open sessions · Inbox"),
+    dialog.getByText(
+      /Read project context and Inbox messages.*send Inbox messages/,
+    ),
   ).toBeVisible();
-  await expect(dialog.locator("summary")).toHaveText("Advanced permissions");
+  await expect(dialog.locator(".connector-client-tile img")).toHaveAttribute(
+    "src",
+    "/connector-consent/plug.png",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Advanced permissions" }),
+  ).toHaveAttribute("aria-expanded", "false");
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await page.screenshot({
     path: info.outputPath("desktop-consent.png"),
@@ -107,7 +119,7 @@ test("consent remains fixed while loading and fits a compact window", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await settingsFixture(page, { pluginDelay: 1200 });
   const dialog = await openConnection(page);
   await expect(dialog.getByRole("status")).toHaveText(
@@ -120,21 +132,26 @@ test("consent remains fixed while loading and fits a compact window", async ({
   ).toBeEnabled();
   expect(await dialog.boundingBox()).toEqual(initial);
   expect(await dialog.locator("footer").boundingBox()).toEqual(initialActions);
-  const heading = await dialog.locator(".ui-modal-header").boundingBox();
-  const close = await dialog
-    .getByRole("button", { name: "Close connection" })
-    .boundingBox();
-  expect(close!.y - heading!.y).toBeCloseTo(7.5, 0);
-  expect(
-    await dialog
-      .locator(".ui-modal-header")
-      .evaluate((element) => getComputedStyle(element).borderBottomWidth),
-  ).toBe("1px");
-  expect(
-    await dialog
-      .locator("h2:not(.sr-only)")
-      .evaluate((element) => getComputedStyle(element).fontSize),
-  ).toBe("16px");
+  await expect(
+    dialog.getByRole("button", { name: "Close connection" }),
+  ).toBeInViewport();
+  const advanced = dialog.getByRole("button", { name: "Advanced permissions" });
+  const triggerBox = await advanced.boundingBox();
+  await advanced.click();
+  const panel = dialog.getByRole("dialog", { name: "Advanced permissions" });
+  await expect(
+    panel.getByRole("button", { name: "Close permissions" }),
+  ).toBeFocused();
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  const panelBox = await panel.boundingBox();
+  expect(panelBox!.y + panelBox!.height).toBeLessThan(triggerBox!.y);
+  expect(await dialog.boundingBox()).toEqual(initial);
+  expect(await dialog.locator("footer").boundingBox()).toEqual(initialActions);
+  await capture(page, "consent-compact-advanced");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(advanced).toBeFocused();
+  await expect(dialog).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Allow connection", exact: true }),
   ).toBeInViewport({ ratio: 1 });
@@ -143,6 +160,10 @@ test("consent remains fixed while loading and fits a compact window", async ({
   await expect(dialog.locator(".connector-consent-note")).toBeInViewport({
     ratio: 1,
   });
+  await advanced.click();
+  await expect(panel).toBeVisible();
+  await dialog.locator(".connector-consent-note").click();
+  await expect(panel).toHaveCount(0);
   expect(await dialog.locator("footer").boundingBox()).toEqual(initialActions);
   const accessibility = await new AxeBuilder({ page })
     .include(".plugin-authorization")
@@ -161,7 +182,7 @@ test("consent remains fixed while loading and fits a compact window", async ({
 test("a verified first connection opens consent from Home", async ({
   page,
 }) => {
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await settingsFixture(page, {
     openSettings: false,
     pluginRequestId: "fixture-request",
@@ -171,8 +192,13 @@ test("a verified first connection opens consent from Home", async ({
   });
   const dialog = page.getByRole("dialog", { name: "Connect to Orka" });
   await expect(
-    dialog.getByRole("heading", { name: "Codex", exact: true }),
+    dialog.getByRole("heading", { name: "Connect Codex", exact: true }),
   ).toBeVisible();
+  await expect(dialog.locator(".connector-client-tile img")).toHaveAttribute(
+    "src",
+    "/connector-consent/codex.png",
+  );
+  await expect(dialog).toHaveCSS("color-scheme", "light");
   await expect(
     dialog.getByRole("button", { name: "Allow connection" }),
   ).toBeEnabled();
@@ -1104,7 +1130,7 @@ test("long connector identities scroll inside consent without moving its actions
   });
   const dialog = await openConnection(page);
   await expect(
-    dialog.getByRole("heading", { name: /^Fixture Assistant/ }),
+    dialog.getByRole("heading", { name: /^Connect Fixture Assistant/ }),
   ).toBeVisible();
   const footer = await dialog.locator("footer").boundingBox();
   await dialog.locator(".connector-consent-note").scrollIntoViewIfNeeded();
@@ -1126,10 +1152,11 @@ test("long connector identities scroll inside consent without moving its actions
 test("connector scopes can narrow consent and approved sessions can be revoked", async ({
   page,
 }) => {
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
   await settingsFixture(page);
   const dialog = await openConnection(page);
-  const advanced = dialog.locator("summary");
-  await expect(advanced).toHaveText("Advanced permissions");
+  const advanced = dialog.getByRole("button", { name: "Advanced permissions" });
+  await expect(advanced).toHaveAttribute("aria-expanded", "false");
   const footer = await dialog.locator("footer").boundingBox();
   await advanced.focus();
   await page.keyboard.press("Enter");
@@ -1158,9 +1185,12 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
       name: "Open selected sessions in Codex or Claude.",
     })
     .uncheck();
-  await advanced.press("Space");
+  await page.keyboard.press("Escape");
   await expect(checks).toHaveCount(0);
-  await expect(dialog.getByText("Read", { exact: true })).toBeVisible();
+  await expect(advanced).toBeFocused();
+  await expect(
+    dialog.getByText("Read project context.", { exact: true }),
+  ).toBeVisible();
 
   await page.evaluate(() => {
     (
@@ -1176,7 +1206,9 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
     ).settingsControls.pluginError = "";
   });
   await dialog.getByRole("button", { name: "Retry connection" }).click();
-  await expect(dialog.getByText("Read", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByText("Read project context.", { exact: true }),
+  ).toBeVisible();
   await allow.click();
   await expect(dialog.getByRole("status")).toContainText("Connection approved");
   const approved = { requestId: "fixture-request", scopes: ["orka.read"] };
