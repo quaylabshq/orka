@@ -104,6 +104,8 @@ pub(crate) fn snapshot(db: &rusqlite::Connection, running: bool) -> db::Result<V
 }
 
 pub fn open_main(app: &tauri::AppHandle) -> tauri::Result<()> {
+    // On Wayland the active tray panel must stay mapped until the main window takes focus.
+    #[cfg(not(target_os = "linux"))]
     if let Some(panel) = app.get_webview_window(LABEL) {
         panel.hide()?;
     }
