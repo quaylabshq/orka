@@ -249,7 +249,13 @@ pub fn record_handoff(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    for source in std::iter::once(&resource["resourceId"]).chain(decision_sources) {
+    // A private Antigravity original has no server resource for a recipient to
+    // access. Its inherited and decision sources still constrain the handoff.
+    let private_antigravity = resource["source"] == "antigravity"
+        && resource["nativeSession"] == true
+        && resource["revision"].as_u64().unwrap_or(0) == 0;
+    let parent = (!private_antigravity).then_some(&resource["resourceId"]);
+    for source in parent.into_iter().chain(decision_sources) {
         if !sources.contains(source) {
             sources.push(source.clone());
         }

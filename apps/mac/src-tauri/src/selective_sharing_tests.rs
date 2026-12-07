@@ -1617,3 +1617,80 @@ async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_expli
     assert!(antigravity(&f).is_empty());
     assert!(!mirror.exists());
 }
+
+#[test]
+fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
+    use crate::antigravity_sessions::tests::{antigravity_index, antigravity_steps, user};
+
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("owner");
+    prepare(&mut f);
+    let home = f._home.path();
+    let shared = uuid::Uuid::new_v4().to_string();
+    let private = uuid::Uuid::new_v4().to_string();
+    antigravity_index(
+        home,
+        "antigravity-cli",
+        &[
+            (&shared, "Shared parent", &f.root, "antigravity-cli"),
+            (&private, "Private parent", &f.root, "antigravity-cli"),
+        ],
+    );
+    let inherited = json!(uuid::Uuid::new_v4());
+    let decision = json!(uuid::Uuid::new_v4());
+    for (conversation, native_session) in [(&shared, false), (&private, true)] {
+        let parent = json!({
+            "resourceId": uuid::Uuid::new_v4(),
+            "projectId": f.project["id"],
+            "source": "antigravity",
+            "nativeSession": native_session,
+            "revision": u64::from(!native_session),
+            "contextSources": [&inherited]
+        });
+        let handoff = f.root.join(format!("{conversation}-handoff.md"));
+        fs::write(&handoff, "Project decision").unwrap();
+        native::record_handoff(
+            &f.db,
+            &f.project,
+            &parent,
+            &handoff,
+            std::slice::from_ref(&decision),
+        )
+        .unwrap();
+        crate::session_forks::handoff(&f.db, &parent, "antigravity", "terminal", &handoff).unwrap();
+        antigravity_steps(
+            home,
+            "antigravity-cli",
+            conversation,
+            &[(14, user(&format!("Continue from {}", handoff.display())))],
+        );
+
+        let local = indexer::discover(&f.db, &f.project, "session")
+            .unwrap()
+            .into_iter()
+            .find(|item| item["nativeId"].as_str() == Some(conversation.as_str()))
+            .unwrap();
+        let mut request = input(&f);
+        request["kind"] = json!("session");
+        request["resourceId"] = local["resource"]["resourceId"].clone();
+        let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+        let prepared = db::get(
+            &f.db,
+            &format!(
+                "share-preview:{}",
+                preview["previewToken"].as_str().unwrap()
+            ),
+        )
+        .unwrap();
+        let mut expected = vec![inherited.clone()];
+        if !native_session {
+            expected.push(parent["resourceId"].clone());
+        }
+        expected.push(decision.clone());
+        assert_eq!(
+            prepared["change"]["resource"]["contextSources"],
+            json!(expected)
+        );
+    }
+}
