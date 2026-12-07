@@ -202,6 +202,6 @@ await test("full runs plan every listed test, and changed runs plan whole change
       tests: new Set(["a.spec.ts › inner too", "gone.spec.ts › old"]),
       files: new Set(["tests/ui/c.spec.ts"]),
     }),
-    ["a.spec.ts › inner too", "c.spec.ts"],
+    ["a.spec.ts › inner too", "c.spec.ts › new"],
   );
 });

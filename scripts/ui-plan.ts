@@ -250,23 +250,14 @@ export function plannedUnits(
   const fileOf = (id: string) => id.split(" › ")[0];
   if (selection.everything)
     return [...new Set(listed)].map((id) => ({ line: id, ms: ms(id) }));
-  const listedFiles = new Set(listed.map(fileOf));
-  const whole = [...selection.files]
-    .map((file) => file.slice(testDir.length))
-    .filter((file) => listedFiles.has(file));
-  const wholeSet = new Set(whole);
-  const present = new Set(listed);
-  return [
-    ...whole.map((file) => ({
-      line: file,
-      ms: listed
-        .filter((id) => fileOf(id) === file)
-        .reduce((sum, id) => sum + ms(id), 0),
-    })),
-    ...[...selection.tests]
-      .filter((id) => present.has(id) && !wholeSet.has(fileOf(id)))
-      .map((id) => ({ line: id, ms: ms(id) })),
-  ];
+  const whole = new Set(
+    [...selection.files].map((file) => file.slice(testDir.length)),
+  );
+  const planned = new Set([
+    ...listed.filter((id) => whole.has(fileOf(id))),
+    ...listed.filter((id) => selection.tests.has(id)),
+  ]);
+  return [...planned].map((id) => ({ line: id, ms: ms(id) }));
 }
 
 /** Problems with a sharded run: shards that disagree on the plan, or planned tests nobody ran. */
