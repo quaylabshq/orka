@@ -1,19 +1,21 @@
 #!/bin/bash
+# Runs every frontend check in parallel and reports all failures, including any check that runs past its budget.
+# Budgets are wall time while sharing a 4-core runner with the other checks; lower them as checks get faster, never raise them.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 checks=(
-  "repository|bun run check:repository"
-  "lint|bun lint"
-  "format|bun fmt --check"
-  "types|bun check"
-  "unit tests|bun test --isolate=modules --parallel --timings=tests/timings.json"
-  "build|bun run build"
+  "repository|1000|bun run check:repository"
+  "lint|5000|bun lint"
+  "format|1000|bun fmt --check"
+  "types|5000|bun check"
+  "unit tests|30000|bun test --isolate=modules --parallel --timings=tests/timings.json"
+  "build|15000|bun run build"
 )
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 pids=()
 for index in "${!checks[@]}"; do
-  command=${checks[$index]#*|}
+  command=${checks[$index]#*|*|}
   (
     start=$(date +%s%N)
     bash -c "$command" >"$logs/$index.log" 2>&1
@@ -23,24 +25,21 @@ for index in "${!checks[@]}"; do
   pids+=($!)
 done
 wait "${pids[@]}"
-failed=0
+errors=()
 for index in "${!checks[@]}"; do
-  name=${checks[$index]%%|*}
+  IFS="|" read -r name budget command <<<"${checks[$index]}"
   read -r status millis <"$logs/$index.result"
   if [ "$status" -ne 0 ]; then
-    failed=1
-    echo "::group::✗ $name failed (${millis} ms): ${checks[$index]#*|}"
+    errors+=("$name failed::$command")
+    echo "::group::✗ $name failed (${millis} ms): $command"
     cat "$logs/$index.log"
     echo "::endgroup::"
+  elif [ "$millis" -gt "$budget" ]; then
+    errors+=("$name is over budget::$command took ${millis} ms; its budget is ${budget} ms")
+    echo "✗ $name (${millis} ms, budget ${budget} ms)"
   else
-    echo "✓ $name (${millis} ms)"
+    echo "✓ $name (${millis} ms, budget ${budget} ms)"
   fi
 done
-if [ "$failed" -ne 0 ]; then
-  echo
-  for index in "${!checks[@]}"; do
-    read -r status _ <"$logs/$index.result"
-    [ "$status" -ne 0 ] && echo "::error title=${checks[$index]%%|*} failed::${checks[$index]#*|}"
-  done
-fi
-exit "$failed"
+for error in "${errors[@]}"; do echo "::error title=${error%%::*}::${error#*::}"; done
+[ "${#errors[@]}" -eq 0 ]

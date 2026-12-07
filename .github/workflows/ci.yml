@@ -5,6 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
+  actions: read
   contents: read
 concurrency:
   group: checks-${{ github.ref }}
@@ -43,6 +44,9 @@ jobs:
       - run: npm run test:images -- oss orka-test:oss compose.yml
       - run: npm run test:self-hosted
       - run: ORKA_TEST_OPERATOR_IMAGE=orka-test:oss npm run test:self-hosted
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 720
   frontend-quality:
     name: Frontend validation
     runs-on: ubuntu-24.04
@@ -62,6 +66,9 @@ jobs:
         with:
           browser: webkit
       - run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 120
   frontend-ui-1:
     name: Frontend Chromium (1/6)
     runs-on: ubuntu-24.04
@@ -81,6 +88,9 @@ jobs:
         with:
           browser: chromium
       - run: bun run test:ui --shard="$SHARD"
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 720
   frontend-ui-2:
     name: Frontend Chromium (2/6)
     runs-on: ubuntu-24.04
@@ -149,6 +159,9 @@ jobs:
           filter: blob:none
           persist-credentials: false
       - run: scripts/test-macos-recovery.sh
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 180
   mac-rust:
     name: macOS Rust checks
     runs-on: macos-15
@@ -192,6 +205,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 600
   mac-app:
     name: macOS packaging and app checks
     runs-on: macos-15
@@ -237,6 +253,9 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
+      - uses: ./.github/actions/budget
+        with:
+          seconds: 360
   mac:
     name: macOS desktop
     needs: [mac-rust, mac-app]

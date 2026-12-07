@@ -4,7 +4,7 @@ Orka is an alpha macOS desktop application. Discuss substantial behavior or prot
 
 ## Setup
 
-Run commands from the repository root. Install bun with `scripts/install-bun.sh ~/.bun/bin` (the pinned build in `package.json`), Node.js 24+ for Playwright (CI uses `.node-version`), Rust, and Apple's Command Line Tools, then run `bun install`. No private repository, registry credentials, Docker stack, or database is required for desktop development. See [local development](docs/development.md).
+Run commands from the repository root. Install bun with `scripts/install-bun.sh ~/.bun/bin` (the pinned build in `package.json`), Node.js 24+ for Playwright (CI uses `.node-version`), Rust, Apple's Command Line Tools and [hk](https://hk.jdx.dev) 2.15+ (`brew install hk`), then run `bun install`. It installs git hooks: pre-commit formats and lints staged files, and pre-push runs `scripts/ci-checks.sh`, the same check CI runs. No private repository, registry credentials, Docker stack, or database is required for desktop development. See [local development](docs/development.md).
 
 The self-hosted server is a separate workspace in `server/`. Follow its
 [development and verification instructions](server/README.md#direct-compose-and-development).
