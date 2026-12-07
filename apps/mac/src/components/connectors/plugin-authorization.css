@@ -190,6 +190,7 @@
 }
 
 .connector-consent-popover {
+  z-index: 20;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   width: var(--radix-popover-trigger-width);
@@ -216,7 +217,9 @@
 }
 
 .connector-permission {
-  @apply flex min-h-6 flex-row items-start gap-2;
+  @apply m-0 flex min-h-6 flex-row items-start gap-2;
+  font: inherit;
+  letter-spacing: inherit;
 }
 
 .connector-permission input {

@@ -125,6 +125,7 @@ function ConsentPermissions({
             <Popover.Close asChild>
               <IconButton
                 icon={XIcon}
+                size="sm"
                 variant="tertiary"
                 aria-label="Close permissions"
               />

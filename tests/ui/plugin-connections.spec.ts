@@ -143,6 +143,7 @@ test("consent remains fixed while loading and fits a compact window", async ({
     panel.getByRole("button", { name: "Close permissions" }),
   ).toBeFocused();
   await expect(panel).toBeInViewport({ ratio: 1 });
+  await expect(panel.getByRole("checkbox").last()).toBeInViewport({ ratio: 1 });
   const panelBox = await panel.boundingBox();
   expect(panelBox!.y + panelBox!.height).toBeLessThan(triggerBox!.y);
   expect(await dialog.boundingBox()).toEqual(initial);
@@ -152,6 +153,10 @@ test("consent remains fixed while loading and fits a compact window", async ({
   await expect(panel).toHaveCount(0);
   await expect(advanced).toBeFocused();
   await expect(dialog).toBeVisible();
+  await advanced.click();
+  await panel.getByRole("button", { name: "Close permissions" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(advanced).toBeFocused();
   await expect(
     dialog.getByRole("button", { name: "Allow connection", exact: true }),
   ).toBeInViewport({ ratio: 1 });
