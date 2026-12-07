@@ -16,6 +16,11 @@ Run `npm run lint`, `npm test` and `npm run test:ui`. The [literal check](../../
 
 Add every new or changed dialog, confirmation, empty, loading or error state to the [state gate](../../tests/ui/state-gate.spec.ts). Give it the trigger and applicable focus behavior.
 
+When an error offers a recovery action alongside usable content, give it a
+distinct surface and visible separation from that content. Exercise the failure
+in the state gate and check that the recovery action is reachable. Include the
+error state in the design captures at both window sizes.
+
 ## Updating a baseline
 
 Lower a baseline when removing an exception. Move static baseline entries when their source file moves. Raising a baseline is Tier C and needs a reason in the PR.
