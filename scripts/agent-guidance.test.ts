@@ -190,27 +190,31 @@ function lintCopies(files: string[], edit: (config: LintConfig) => void) {
   }
 }
 
-void test("lint allowlists only hold files that still need them", () => {
-  const exempt = rendererFiles.flatMap((file) =>
-    allowlists
-      .filter((rule) => ruleFor(file, rule) === "off")
-      .map((rule) => ({ file, rule })),
-  );
-  const reported = new Set(
-    lintCopies([...new Set(exempt.map(({ file }) => file))], (config) => {
-      for (const override of config.overrides)
-        for (const rule of allowlists)
-          if (override.rules[rule] === "off") override.rules[rule] = "error";
-    }).map(({ code, filename }) => `${filename}: orka/${code.slice(5, -1)}`),
-  );
-  assert.deepEqual(
-    exempt
-      .map(({ file, rule }) => `${file}: ${rule}`)
-      .filter((entry) => !reported.has(entry)),
-    [],
-    "Remove these files from the rule's allowlist in .oxlintrc.json.",
-  );
-});
+void test(
+  "lint allowlists only hold files that still need them",
+  { timeout: 15_000 },
+  () => {
+    const exempt = rendererFiles.flatMap((file) =>
+      allowlists
+        .filter((rule) => ruleFor(file, rule) === "off")
+        .map((rule) => ({ file, rule })),
+    );
+    const reported = new Set(
+      lintCopies([...new Set(exempt.map(({ file }) => file))], (config) => {
+        for (const override of config.overrides)
+          for (const rule of allowlists)
+            if (override.rules[rule] === "off") override.rules[rule] = "error";
+      }).map(({ code, filename }) => `${filename}: orka/${code.slice(5, -1)}`),
+    );
+    assert.deepEqual(
+      exempt
+        .map(({ file, rule }) => `${file}: ${rule}`)
+        .filter((entry) => !reported.has(entry)),
+      [],
+      "Remove these files from the rule's allowlist in .oxlintrc.json.",
+    );
+  },
+);
 
 void test("lint suppressions stay at their reviewed baseline", () => {
   const suppressions = tracked
