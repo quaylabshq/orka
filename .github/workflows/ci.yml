@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   server:
@@ -222,6 +222,8 @@ jobs:
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
       - run: scripts/test-macos-recovery.sh
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       - run: npm ci
       - run: npm run licenses:check
       # Native fixtures share process-wide environment variables and file locks.
