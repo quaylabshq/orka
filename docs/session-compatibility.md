@@ -115,9 +115,10 @@ OpenCode.
 The Antigravity app, CLI and IDE keep their data in `~/.gemini/antigravity`,
 `~/.gemini/antigravity-cli` and `~/.gemini/antigravity-ide`. Each folder has a
 `conversation_summaries.db` index and one SQLite file per conversation in
-`conversations/<id>.db`, whose steps are protobuf messages. Orka opens these
-files read-only and never writes them. The indexes can disagree about which
-surface owns a conversation, so Orka uses the folder that holds its step file.
+`conversations/<id>.db`, whose steps are protobuf messages. Orka reads a
+private copy of each database and its write-ahead log to leave the provider
+files and directory untouched. The indexes can disagree about which surface
+owns a conversation, so Orka uses the folder that holds its step file.
 
 Orka decodes only the steps it understands: your inputs, Antigravity's replies
 and reasoning, and tool calls with their arguments. Checkpoints, browser state,
