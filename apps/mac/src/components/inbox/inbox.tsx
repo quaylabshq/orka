@@ -49,12 +49,12 @@ import "./inbox.css";
 const filterOptions: SegmentedOption<InboxFilter>[] = [
   { value: "all", label: "All" },
   { value: "open", label: "Open" },
-  { value: "claimed", label: "Claimed" },
+  { value: "claimed", label: "Assigned" },
   { value: "done", label: "Done" },
 ];
 const statusLabel: Record<InboxStatus, string> = {
   open: "Open",
-  claimed: "Claimed",
+  claimed: "Assigned",
   done: "Done",
 };
 
@@ -328,7 +328,7 @@ function MessageReader({
                         disabled={mutation.isPending}
                         onClick={() => change("release")}
                       >
-                        Release claim
+                        Unassign
                       </Button>
                       <Button
                         size="sm"
@@ -375,8 +375,8 @@ function MessageReader({
                   {message.status === "claimed" && (
                     <span>
                       {message.claimedByYou
-                        ? "Claimed by you"
-                        : `Claimed by ${message.claimedByName ?? "a team member"}`}
+                        ? "Assigned to you"
+                        : `Assigned to ${message.claimedByName ?? "a team member"}`}
                     </span>
                   )}
                 </p>

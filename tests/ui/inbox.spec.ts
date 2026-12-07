@@ -455,24 +455,27 @@ test("keeps a long message and an isolated sender within the compact inbox", asy
   expect(await fits()).toBe(true);
 });
 
-test("claims, releases, and completes a message using the latest revision", async ({
+test("assigns, unassigns, and completes a message using the latest revision", async ({
   page,
 }) => {
   await inboxFixture(page);
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   const row = page.getByRole("button", { name: /Review the onboarding copy/ });
+  const reader = page.getByRole("region", { name: "Reading pane" });
   await row.click();
   await expect(
     page.getByRole("button", { name: "Back to Inbox" }),
   ).toBeFocused();
   await expect(
-    page
-      .getByRole("region", { name: "Reading pane" })
-      .getByText(/The new welcome screen is ready/),
+    reader.getByText(/The new welcome screen is ready/),
   ).toBeVisible();
   await page.getByRole("button", { name: "Assign to me" }).click();
-  await expect(page.getByText("Claimed by you")).toBeVisible();
-  await page.getByRole("button", { name: "Release claim" }).click();
+  await expect(reader.getByText("Assigned", { exact: true })).toBeVisible();
+  await expect(reader.getByText("Assigned to you")).toBeVisible();
+  await expect(row.getByText("Assigned", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Unassign", exact: true }).click();
+  await expect(reader.getByText("Open", { exact: true })).toBeVisible();
+  await expect(reader.getByText("Assigned to you")).toHaveCount(0);
   await page.getByRole("button", { name: "Assign to me" }).click();
   await page.getByRole("button", { name: "Mark complete" }).click();
   await expect(
@@ -555,18 +558,25 @@ for (const { change, before, after, metadata: expectedMetadata } of [
   });
 }
 
-test("reloads the winner of a competing claim", async ({ page }) => {
+test("reloads an assignment made by another team member", async ({ page }) => {
   await inboxFixture(page, { conflict: true });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
-  await page
-    .getByRole("button", { name: /Review the onboarding copy/ })
-    .click();
+  const row = page.getByRole("button", { name: /Review the onboarding copy/ });
+  await row.click();
   await page.getByRole("button", { name: "Assign to me" }).click();
-  await expect(page.getByText("Claimed by Cameron Lee")).toBeVisible();
+  await expect(page.getByText("Assigned to Cameron Lee")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("This message changed");
   await expect(page.getByRole("button", { name: "Assign to me" })).toHaveCount(
     0,
   );
+  await expect(
+    page.getByRole("button", { name: "Unassign", exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Assigned", exact: true }).click();
+  await expect(row).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Pick up the export investigation/ }),
+  ).toHaveCount(0);
 });
 
 test("sends an author and JSON metadata while keeping the signed-in sender visible", async ({
