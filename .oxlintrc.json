@@ -26,8 +26,8 @@
     "artifacts/**",
     ".runtime/**",
     "server/**",
-    ".agents/skills/fluid-functionalism/**",
-    ".claude/skills/fluid-functionalism/**"
+    ".agents/**",
+    ".claude/**"
   ],
   "rules": {
     "accessor-pairs": "error",
