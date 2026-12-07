@@ -122,7 +122,7 @@ test("opening, quitting and Escape use native lifecycle actions", async ({
 test("the system tray uses an opaque sync overview and the shared actions", async ({
   page,
 }) => {
-  await page.goto("/?menu-bar=1&system-tray=1");
+  await page.goto("/?menu-bar=1&system-tray=windows");
   await page.evaluate(() => {
     const { state } = window.menuBarFixture;
     state.sync = { online: false, error: "Network unavailable" };
@@ -132,6 +132,8 @@ test("the system tray uses an opaque sync overview and the shared actions", asyn
 
   const panel = page.getByRole("main", { name: "Orka system tray" });
   await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 18)");
+  await expect(panel).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
+  await expect(panel).toHaveCSS("border-bottom-left-radius", "0px");
   await expect(panel.getByRole("status")).toHaveText(
     "Offline. Changes stay on this device.",
   );

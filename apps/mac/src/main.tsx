@@ -12,14 +12,15 @@ import { DesktopWindow } from "./components/ui/desktop-window.js";
 
 const query = new URLSearchParams(window.location.search);
 const menuBar = query.has("menu-bar");
-const systemTray = menuBar && query.has("system-tray");
+const trayPlatform = menuBar ? query.get("system-tray") : null;
 if (menuBar) document.documentElement.classList.add("menu-bar-window");
-if (systemTray) document.documentElement.classList.add("system-tray-window");
+if (trayPlatform !== null)
+  document.documentElement.dataset.systemTray = trayPlatform;
 
 createRoot(document.getElementById("root")!).render(
   <MotionConfig reducedMotion="user">
     {menuBar ? (
-      <MenuBar systemTray={systemTray} />
+      <MenuBar systemTray={trayPlatform !== null} />
     ) : (
       <DevelopmentTools>
         <DesktopWindow>

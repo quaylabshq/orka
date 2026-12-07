@@ -20,12 +20,9 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     let overview = MenuItem::with_id(app, OVERVIEW, "Sync overview", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&overview])?;
     // Create the WebView during setup to avoid WebView2 reentrancy from a tray event.
-    let panel = panel_builder(
-        app,
-        "Orka sync overview",
-        "index.html?menu-bar=1&system-tray=1",
-    )
-    .background_color(Color(18, 18, 18, 255));
+    let location = format!("index.html?menu-bar=1&system-tray={}", std::env::consts::OS);
+    let panel = panel_builder(app, "Orka sync overview", &location)
+        .background_color(Color(18, 18, 18, 255));
     #[cfg(target_os = "linux")]
     let panel = {
         let panel = panel.focused(true);

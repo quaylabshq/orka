@@ -25,14 +25,19 @@ html.menu-bar-window,
   outline: none;
 }
 
-html.system-tray-window {
+html[data-system-tray] {
   background: var(--surface-secondary);
 }
 
-.system-tray-window .menu-bar-panel {
+[data-system-tray] .menu-bar-panel {
   background: var(--surface-secondary);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+[data-system-tray="windows"] .menu-bar-panel {
+  border-color: transparent;
+  border-radius: 0;
 }
 
 .menu-bar-heading {
