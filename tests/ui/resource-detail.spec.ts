@@ -2176,7 +2176,13 @@ test("a terminal choice that cannot be saved reports the error", async ({
   await expect(
     page.getByText("Couldn’t save the terminal choice"),
   ).toBeVisible();
-  // The choice still applies to this menu.
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Choose how to open session" })
+    .click();
   await expect(
     page.getByRole("combobox", { name: "Terminal application" }),
   ).toHaveText("Warp");
