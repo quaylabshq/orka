@@ -117,9 +117,17 @@ test("routes explicitly and retries an unconfirmed send without duplicating it",
   await dialog
     .getByRole("combobox", { name: "Destination" })
     .selectOption(firstTeam);
+  await dialog.getByText("Author and metadata", { exact: true }).click();
+  const metadata = dialog.getByRole("textbox", { name: "Metadata (optional)" });
+  await metadata.fill(
+    '{"repository":"docs","review":[{"state":"draft","id":1},2,3]}',
+  );
   await send.click();
   await expect(dialog.getByRole("alert")).toContainText(
     "Couldn’t confirm delivery",
+  );
+  await metadata.fill(
+    '{ "review": [ { "id": 1, "state": "draft" }, 2, 3 ], "repository": "docs" }',
   );
   await send.click();
   await expect(dialog).toHaveCount(0);
@@ -136,7 +144,13 @@ test("routes explicitly and retries an unconfirmed send without duplicating it",
   expect(sends[0]).toMatchObject({
     accountId: "account",
     serviceOrigin: "https://inbox.example.test",
-    input: { projectId: firstTeam },
+    input: {
+      projectId: firstTeam,
+      metadata: {
+        repository: "docs",
+        review: [{ id: 1, state: "draft" }, 2, 3],
+      },
+    },
   });
 });
 
@@ -152,6 +166,123 @@ test("reloads the winner of a competing claim", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Claim message" })).toHaveCount(
     0,
   );
+});
+
+test("sends an author and JSON metadata while keeping the signed-in sender visible", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "New message" }).click();
+  const dialog = page.getByRole("dialog", { name: "New message" });
+  await dialog
+    .getByRole("combobox", { name: "Destination" })
+    .selectOption(firstTeam);
+  const title = dialog.getByRole("textbox", { name: "Title" });
+  await title.fill("Review the release notes");
+  await dialog
+    .getByRole("textbox", { name: "Message" })
+    .fill("Check the sample notes for stale links.");
+  const author = dialog.getByRole("textbox", {
+    name: "Author name (optional)",
+  });
+  await expect(author).toBeHidden();
+  await dialog.getByText("Author and metadata", { exact: true }).press("Enter");
+  await author.fill("Release assistant");
+  const input = dialog.getByRole("textbox", { name: "Metadata (optional)" });
+  const send = dialog.getByRole("button", { name: "Send message" });
+  await input.fill("[]");
+  await send.click();
+  await expect(input).toBeFocused();
+  await expect(dialog.getByText("Enter a valid JSON object.")).toBeVisible();
+  await expect(title).toHaveValue("Review the release notes");
+
+  await input.fill('{"runId":1e400}');
+  await send.click();
+  await expect(
+    dialog.getByText("Enter large numbers as JSON strings."),
+  ).toBeVisible();
+
+  await input.fill('{"projectName":"Different project"}');
+  await send.click();
+  await expect(
+    dialog.getByText(
+      "Orka fills in the project ID and name for team messages.",
+    ),
+  ).toBeVisible();
+  const metadata = {
+    repositoryName: "docs",
+    review: { references: ["readme.md", "unbroken".repeat(620)], draft: true },
+  };
+  await input.fill(JSON.stringify(metadata));
+  await send.click();
+  await expect(dialog).toHaveCount(0);
+  const calls = await page.evaluate(() =>
+    (window as unknown as InboxFixture).inboxState.calls.filter(
+      ({ action }) => action === "send",
+    ),
+  );
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.input).toMatchObject({
+    projectId: firstTeam,
+    author: "Release assistant",
+    metadata,
+  });
+
+  await page
+    .getByRole("button", {
+      name: /Review the release notes Team · Studio Release assistant · Sent by You/,
+    })
+    .click();
+  await expect(
+    page.getByText("By Release assistant", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Sent by You", { exact: true })).toBeVisible();
+  await page.getByText("Metadata", { exact: true }).press("Enter");
+  const json = page.locator(".inbox-metadata-json");
+  await expect(json).toContainText('"projectName": "Studio"');
+  expect(JSON.parse((await json.textContent()) ?? "")).toEqual({
+    ...metadata,
+    projectId: firstTeam,
+    projectName: "Studio",
+  });
+  expect(
+    await page
+      .locator(".inbox-content")
+      .evaluate((element) => element.scrollWidth <= element.clientWidth),
+  ).toBe(true);
+});
+
+test("sends and reads a message when the service has the original Inbox fields", async ({
+  page,
+}) => {
+  await inboxFixture(page, { legacyDetails: true });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "New message" }).click();
+  const dialog = page.getByRole("dialog", { name: "New message" });
+  await expect(
+    dialog.getByText("Author and metadata", { exact: true }),
+  ).toHaveCount(0);
+  await dialog
+    .getByRole("combobox", { name: "Destination" })
+    .selectOption("private");
+  await dialog
+    .getByRole("textbox", { name: "Title" })
+    .fill("Legacy Inbox message");
+  await dialog
+    .getByRole("textbox", { name: "Message" })
+    .fill("Read this private handoff.");
+  await dialog.getByRole("button", { name: "Send message" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page
+    .getByRole("button", { name: /Legacy Inbox message Private Cloud/ })
+    .click();
+  await expect(
+    page.getByText("Read this private handoff.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Sent by You", { exact: true })).toBeVisible();
+  await expect(page.getByText("Metadata", { exact: true })).toHaveCount(0);
 });
 
 test("explains Inbox availability on older services", async ({ page }) => {
