@@ -143,18 +143,22 @@ jobs:
           path: artifacts/ui-map.json
       - name: Plan this shard
         id: plan
-        env:
-          CHANGED: ${{ github.event_name == 'pull_request' && '--changed' || '' }}
         run: |
-          if [ -n "$CHANGED" ] && [ -f artifacts/ui-map.json ]; then
+          changed=
+          # PRs targeting main need the full suite before merge.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request &&
+                -n "${GITHUB_BASE_REF:-}" && "$GITHUB_BASE_REF" != main ]]; then
+            changed=--changed
+          fi
+          if [ -n "$changed" ] && [ -f artifacts/ui-map.json ]; then
             if ! git fetch --no-tags --filter=blob:none --depth=1 origin "$(jq -r .commit artifacts/ui-map.json)"; then
               echo "::warning::Could not fetch the UI map source. Running the full suite."
-              CHANGED=
+              changed=
               mv artifacts/ui-map.json "$RUNNER_TEMP/unavailable-ui-map.json"
             fi
           fi
           mkdir -p artifacts/ui-plan
-          bun scripts/ui-plan.ts --shards 6 --shard "$SHARD" $CHANGED --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
+          bun scripts/ui-plan.ts --shards 6 --shard "$SHARD" $changed --out "$RUNNER_TEMP/tests.txt" --summary artifacts/ui-plan/plan.json
           echo "tests=$(grep -c . "$RUNNER_TEMP/tests.txt")" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/playwright
         if: steps.plan.outputs.tests != '0'
