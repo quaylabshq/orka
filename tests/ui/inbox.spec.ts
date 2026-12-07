@@ -38,7 +38,7 @@ test("opens a chronological conversation and loads older replies", async ({
   ).toHaveCount(0);
   await expect(replies).toBeFocused();
   await expect(
-    page.getByRole("button", { name: "Claim message" }),
+    page.getByRole("button", { name: "Assign to me" }),
   ).toBeVisible();
   expect(
     await page
@@ -117,7 +117,7 @@ test("leaves the existing reader available on a service without replies", async 
     page.getByRole("heading", { name: "Review the onboarding copy" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Claim message" }),
+    page.getByRole("button", { name: "Assign to me" }),
   ).toBeVisible();
   await expect(
     page.getByRole("textbox", { name: "Write a reply" }),
@@ -231,7 +231,7 @@ for (const action of ["read", "replies"] as const)
     ).toBeVisible();
     await expect(page.getByText("Onboarding follow-up 1.")).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Claim message" }),
+      page.getByRole("button", { name: "Assign to me" }),
     ).toHaveCount(0);
     await expect(
       page.getByRole("textbox", { name: "Write a reply" }),
@@ -350,10 +350,10 @@ test("claims, releases, and completes a message using the latest revision", asyn
     page.getByRole("button", { name: "Back to Inbox" }),
   ).toBeFocused();
   await expect(page.getByText(/The new welcome screen is ready/)).toBeVisible();
-  await page.getByRole("button", { name: "Claim message" }).click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
   await expect(page.getByText("Claimed by you")).toBeVisible();
   await page.getByRole("button", { name: "Release claim" }).click();
-  await page.getByRole("button", { name: "Claim message" }).click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
   await page.getByRole("button", { name: "Mark complete" }).click();
   await expect(
     page.locator("article").getByText("Done", { exact: true }),
@@ -441,10 +441,10 @@ test("reloads the winner of a competing claim", async ({ page }) => {
   await page
     .getByRole("button", { name: /Review the onboarding copy/ })
     .click();
-  await page.getByRole("button", { name: "Claim message" }).click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
   await expect(page.getByText("Claimed by Cameron Lee")).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("This message changed");
-  await expect(page.getByRole("button", { name: "Claim message" })).toHaveCount(
+  await expect(page.getByRole("button", { name: "Assign to me" })).toHaveCount(
     0,
   );
 });

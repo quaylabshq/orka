@@ -308,7 +308,7 @@ function MessageReader({
                 disabled={mutation.isPending}
                 onClick={() => change("claim")}
               >
-                Claim message
+                Assign to me
               </Button>
             )}
             {message.status === "claimed" && message.claimedByYou && (
