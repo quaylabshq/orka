@@ -119,15 +119,11 @@ export function InboxComposer({
             {destinations.privateAvailable && (
               <option value={PRIVATE}>Private Cloud</option>
             )}
-            {destinations.projects.length > 0 && (
-              <optgroup label="Team Cloud">
-                {destinations.projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
+            {destinations.projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                Team · {project.name}
+              </option>
+            ))}
           </select>
         </Field>
         <TextField

@@ -131,6 +131,7 @@
   @apply grid gap-4;
 }
 
-.inbox-destination {
+.ui-field .inbox-destination {
+  appearance: auto;
   color-scheme: dark;
 }
