@@ -5,6 +5,7 @@ export type ListsScene = {
   solo?: boolean;
   oneRepository?: boolean;
   removedRepository?: boolean;
+  mergedRepository?: boolean;
   sessions?: number;
   empty?: boolean;
   disconnected?: boolean;
@@ -63,6 +64,9 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
         : { path: `${home}/code/${name}`, folderState: "connected" }),
       ...(scene.removedRepository && index === 1
         ? { removedAt: "2026-11-20T10:00:00Z" }
+        : {}),
+      ...(scene.mergedRepository && index === 1
+        ? { mergedIntoSourceId: repositories[0] }
         : {}),
     }));
     const hour = 60;

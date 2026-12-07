@@ -108,6 +108,38 @@ fn sync_run(repair: bool) -> Value {
     closed(properties, &required)
 }
 
+fn inbox_message(detail: bool) -> Value {
+    let mut properties = json!({
+        "id":{"type":"string","format":"uuid"},
+        "projectId":nullable("string"),"projectName":nullable("string"),
+        "title":{"type":"string"},"preview":{"type":"string"},
+        "createdAt":{"type":"string"},
+        "status":{"type":"string","enum":["open","claimed","done"]},
+        "revision":{"type":"integer","minimum":1},
+        "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
+        "claimedByYou":{"type":"boolean"}
+    });
+    let mut required = vec![
+        "id",
+        "projectId",
+        "projectName",
+        "title",
+        "preview",
+        "createdAt",
+        "status",
+        "revision",
+        "authorName",
+        "claimedByName",
+        "claimedByYou",
+    ];
+    if detail {
+        properties["body"] = json!({"type":"string"});
+        properties["metadata"] = json!({"type":"object"});
+        required.push("body");
+    }
+    closed(properties, &required)
+}
+
 /// The `outputSchema` advertised for a desktop-local tool, or `None` for tools
 /// whose contract comes from the service catalog.
 pub(crate) fn for_tool(name: &str) -> Option<Value> {
@@ -248,6 +280,20 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
             }),
             &["opened"],
         ),
+        "list_inbox_messages" => closed(
+            json!({
+                "items":{"type":"array","items":inbox_message(false)},
+                "nextCursor":nullable("string"),
+                "projects":{"type":"array","items":closed(
+                    json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"}}),
+                    &["id","name"]
+                )},
+                "privateAvailable":{"type":"boolean"},
+                "detailsSupported":{"type":"boolean"}
+            }),
+            &["items", "nextCursor", "projects", "privateAvailable"],
+        ),
+        "read_inbox_message" | "send_inbox_message" | "update_inbox_message" => inbox_message(true),
         "get_sync_status" => sync_status(),
         "retry_sync" => sync_run(false),
         "repair_sync" => sync_run(true),

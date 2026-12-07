@@ -9,15 +9,18 @@ import type {
   EffectiveAccess,
   RolePolicies,
 } from "@portable/protocol";
-export type ResourceSource = Resource["source"] | "pi";
+/** Agents whose sessions are shared only as explicitly selected snapshots. */
+export type SnapshotSource = "pi" | "opencode" | "antigravity";
+export type ResourceSource = Resource["source"] | SnapshotSource;
 export type WorkspaceResource =
   | Resource
   | (Omit<Resource, "source" | "kind"> & {
-      source: "pi";
+      source: SnapshotSource;
       kind: "session";
     });
 export type ProjectResource = WorkspaceResource & {
   repositoryName?: string;
+  repositorySourceId?: string;
   local?: true;
   localChanges?: boolean;
   /** A native transcript that can be read here and exceeds the sharing limit. */
@@ -55,6 +58,7 @@ export interface Project {
     id: string;
     name: string;
     removedAt?: string | null;
+    mergedIntoSourceId?: string | null;
     path?: string | null;
     folderState?: "connected" | "reconnect" | "locate" | "repository-conflict";
     remoteKey?: string;

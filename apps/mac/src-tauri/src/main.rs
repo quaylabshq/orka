@@ -1,4 +1,6 @@
 mod account_profile;
+mod agent_sessions;
+mod antigravity_sessions;
 mod attention;
 mod auth;
 mod bundles;
@@ -19,6 +21,7 @@ mod global_skills;
 mod governance;
 mod handoffs;
 mod history;
+mod inbox;
 mod indexer;
 #[cfg(target_os = "linux")]
 mod linux_platform;
@@ -30,6 +33,7 @@ mod memory_upload_review;
 mod menu_bar;
 mod native;
 mod onboarding;
+mod opencode_sessions;
 mod packages;
 mod pi_sessions;
 mod plans;
@@ -417,6 +421,7 @@ fn main() {
                 plugin_update::update_orka_plugins,
                 plugin_update::install_orka_plugin,
                 commands::snapshot,
+                inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
                 local_resources::local_resource_catalog,
                 resource_commands::resource_command,
