@@ -338,9 +338,9 @@ struct ClaudeMemoryScan {
 }
 
 impl ClaudeMemoryScan {
-    fn new(project: &Value) -> Self {
+    fn new(sources: &[Value]) -> Self {
         let mut scan = Self::default();
-        for source in crate::sources::views(project) {
+        for source in sources {
             let Some(path) = source["path"].as_str() else {
                 continue;
             };
@@ -348,11 +348,10 @@ impl ClaudeMemoryScan {
             let memory = ClaudeMemory::resolve(Path::new(path));
             if let Ok(memory) = &memory {
                 let pinned = source["repository"]["id"].as_str().and_then(|repository| {
-                    project["sources"]
-                        .as_array()?
+                    sources
                         .iter()
                         .filter(|other| other["repository"]["id"] == repository)
-                        .filter_map(|other| other["id"].as_str())
+                        .filter_map(|other| other["sourceId"].as_str())
                         .min()
                 });
                 let priority = if pinned.is_some() {
@@ -824,7 +823,8 @@ fn collect_with_session(
     if let Some(native_id) = native_id {
         if let Some(b) = db::rows(
             db,
-            "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? != 'pi' AND json_extract(value,'$.base.source') IS NULL))",
+            // Legacy bindings predate the provider field and must keep matching.
+            "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? IN ('codex','claude') AND json_extract(value,'$.base.source') IS NULL))",
             &[&project_id, &native_id, &project["sourceId"].as_str().unwrap_or(""), &source, &source],
         )?
         .first()
@@ -869,7 +869,10 @@ fn collect_with_session(
         } else {
             None
         };
-        resource["contextSources"] = if source == "pi" || oversized.is_some() {
+        resource["contextSources"] = if (crate::agent_sessions::snapshot_source(source)
+            && source != "antigravity")
+            || oversized.is_some()
+        {
             json!([])
         } else {
             scanned_sources(db, project, logical, native_id)?
@@ -1294,6 +1297,7 @@ fn discover_current(
         &generation,
         propagate_source_error,
         progress,
+        crate::sources::views(project),
     )?;
     // Sharing may use only fresh, publishable discoveries. Oversized rows and
     // older entries retained after incomplete scans are for local reading.
@@ -1335,7 +1339,15 @@ pub fn discover_library(
     project: &Value,
     kind: &str,
 ) -> Result<Vec<String>> {
-    refresh_catalog(db, project, kind, &Uuid::new_v4().to_string(), false, None)
+    refresh_catalog(
+        db,
+        project,
+        kind,
+        &Uuid::new_v4().to_string(),
+        false,
+        None,
+        crate::sources::registered_views(project),
+    )
 }
 
 fn refresh_catalog(
@@ -1345,6 +1357,7 @@ fn refresh_catalog(
     generation: &str,
     propagate_source_error: bool,
     progress: DiscoveryProgress<'_>,
+    sources: Vec<Value>,
 ) -> Result<Vec<String>> {
     if !matches!(kind, "memory" | "skill" | "session" | "plan") {
         return Err("Choose memories, skills, sessions, or plans".into());
@@ -1355,8 +1368,8 @@ fn refresh_catalog(
         history::clear_missing_session_errors(db)?;
     }
     let mut errors = Vec::new();
-    let claude_scan = (kind == "memory").then(|| ClaudeMemoryScan::new(project));
-    for mut source in crate::sources::views(project) {
+    let claude_scan = (kind == "memory").then(|| ClaudeMemoryScan::new(&sources));
+    for mut source in sources {
         if !source["path"].is_string() {
             continue;
         }
@@ -1374,15 +1387,22 @@ fn refresh_catalog(
         let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
         let previous = db::rows(&tx, "SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=?", &[&id,&kind,&source_id])?;
         let scan = scan_source(&tx, &source, false, progress, claude_scan.as_ref());
+        let scan_prefix = format!("{scan_id}:scan:");
         let failures = db::rows(
             &tx,
-            "SELECT json_object('error',error) FROM errors WHERE source GLOB ? OR (? AND source GLOB ?)",
+            "SELECT json_object('source',source,'error',error) FROM errors WHERE source GLOB ? OR (? AND source GLOB ?)",
             &[
-                &format!("{scan_id}:scan:*"),
+                &format!("{scan_prefix}*"),
                 &reads_history,
                 &format!("{}*", history::UNATTRIBUTED_SESSION_PREFIX),
             ],
         )?;
+        let mut unavailable_snapshots: BTreeSet<_> = failures
+            .iter()
+            .filter_map(|failure| failure["source"].as_str()?.strip_prefix(&scan_prefix))
+            .filter(|tool| crate::agent_sessions::snapshot_source(*tool))
+            .collect();
+        let mut can_prune = unavailable_snapshots.len() == failures.len();
         let mut messages = failures
             .iter()
             .filter_map(|value| value["error"].as_str().map(str::to_owned))
@@ -1404,6 +1424,11 @@ fn refresh_catalog(
                                 }))
                 });
                 if previously_discovered && !directory.is_dir() {
+                    if crate::agent_sessions::snapshot_source(tool) {
+                        unavailable_snapshots.insert(tool);
+                    } else {
+                        can_prune = false;
+                    }
                     messages.push(format!(
                         "{tool} history is unavailable; keeping previously discovered items"
                     ));
@@ -1412,8 +1437,11 @@ fn refresh_catalog(
         }
         match scan {
             Ok(()) => {
-                if messages.is_empty() {
-                    tx.execute("DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=?",params![id,kind,source_id,generation]).map_err(|e|e.to_string())?;
+                if can_prune {
+                    tx.execute(
+                        "DELETE FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND coalesce(json_extract(value,'$.generation'),'')!=? AND coalesce(json_extract(value,'$.resource.source'),'') NOT IN (SELECT value FROM json_each(?))",
+                        params![id, kind, source_id, generation, json!(unavailable_snapshots).to_string()],
+                    ).map_err(|e| e.to_string())?;
                 }
                 restore_catalog_metadata(&tx, id, previous)?;
                 tx.commit().map_err(|e| e.to_string())?;
@@ -1596,17 +1624,22 @@ fn collect_session_embedded_plans(
     Ok(())
 }
 
+/// Pi, OpenCode and Antigravity histories are private catalogs. Each session is shared
+/// only as an explicitly selected snapshot, so they are read only when
+/// building that catalog.
 fn session_directories(
     codex: &Path,
     claude: &Path,
-    include_pi: bool,
+    include_snapshots: bool,
 ) -> Result<Vec<(&'static str, PathBuf)>> {
     let mut directories = vec![
         ("codex", codex.join("sessions")),
         ("claude", claude.join("projects")),
     ];
-    if include_pi {
+    if include_snapshots {
         directories.push(("pi", crate::pi_sessions::directory()?));
+        directories.push(("opencode", crate::opencode_sessions::directory()?));
+        directories.push(("antigravity", crate::antigravity_sessions::directory()?));
     }
     Ok(directories)
 }
@@ -1693,9 +1726,10 @@ pub(crate) fn scan_with_status(
 ) -> Result<bool> {
     let mut failures = Vec::new();
     let mut complete = true;
-    let claude_scan =
-        crate::projects::sharing_allowed(project, "memory").then(|| ClaudeMemoryScan::new(project));
-    for source in crate::sources::views(project) {
+    let sources = crate::sources::views(project);
+    let claude_scan = crate::projects::sharing_allowed(project, "memory")
+        .then(|| ClaudeMemoryScan::new(&sources));
+    for source in sources {
         let result = scan_source(db, &source, report_progress, None, claude_scan.as_ref());
         let key = format!(
             "{}:source:{}",
@@ -2472,18 +2506,32 @@ fn scan_source(
             crate::worktrees::SessionScope::new(db, project, &root, &sources, &home)?;
         let topology = session_scope.cache_scope()?;
         let governed_sync = project["governed"] == true && project["catalogOnly"] != true;
-        let (handoff_scope, _) = session_handoff_scope(db, project_id, governed_sync)?;
+        let include_snapshots =
+            project["catalogOnly"] == true && crate::projects::sharing_allowed(project, "session");
+        let governed_snapshot_handoffs = include_snapshots && project["governed"] == true;
+        let (handoff_scope, _) =
+            session_handoff_scope(db, project_id, governed_sync || governed_snapshot_handoffs)?;
         let share_plans = crate::projects::sharing_allowed(project, "plan");
         let needs_session_blobs =
             project["catalogOnly"] != true && crate::projects::sharing_allowed(project, "session");
         let codex_index = history::CodexSegmentIndex::new(&codex);
         let mut plan_dirs: HashMap<(PathBuf, &'static str), Result<PathBuf>> = HashMap::new();
         let mut last_history_progress = None;
-        let include_pi =
-            project["catalogOnly"] == true && crate::projects::sharing_allowed(project, "session");
-        for (tool, directory) in session_directories(&codex, &claude, include_pi)? {
+        if include_snapshots {
+            let relevant = |cwd: &Path| session_scope.checkout_scope(cwd).is_some();
+            if let Err(err) = crate::opencode_sessions::refresh(db, &root, &relevant) {
+                // Previously mirrored sessions stay listed; nothing is removed.
+                error(db, &format!("{scan_id}:scan:opencode"), &err)?;
+                sessions_complete = false;
+            }
+            if let Err(err) = crate::antigravity_sessions::refresh(db, &relevant) {
+                error(db, &format!("{scan_id}:scan:antigravity"), &err)?;
+                sessions_complete = false;
+            }
+        }
+        for (tool, directory) in session_directories(&codex, &claude, include_snapshots)? {
             if !directory.exists() {
-                if tool != "pi" {
+                if !crate::agent_sessions::snapshot_source(tool) {
                     sessions_complete = false;
                 }
                 continue;
@@ -2555,7 +2603,9 @@ fn scan_source(
                                         let ancestors_valid = tool != "codex"
                                             || cached.ancestors_match(&codex_index, &checkout);
                                         let need_plans =
-                                            tool != "pi" && !checkout.historical && share_plans;
+                                            !crate::agent_sessions::snapshot_source(tool)
+                                                && !checkout.historical
+                                                && share_plans;
                                         let current_plans_dir = if need_plans {
                                             resolve_plans_dir(&mut plan_dirs, &checkout.scope, tool)
                                                 .ok()
@@ -2674,17 +2724,19 @@ fn scan_source(
                         }
                     }
                 }
-                let unrelated_prefix = if matches!(tool, "codex" | "pi") {
-                    match history::session_route_prefix(e.path(), tool) {
-                        Some((Some(id), cwd)) => {
-                            session_scope.for_session(tool, &id, &cwd)?.is_none()
+                // Codex, Pi, OpenCode and Antigravity put the working directory in the first record.
+                let unrelated_prefix =
+                    if matches!(tool, "codex" | "pi" | "opencode" | "antigravity") {
+                        match history::session_route_prefix(e.path(), tool) {
+                            Some((Some(id), cwd)) => {
+                                session_scope.for_session(tool, &id, &cwd)?.is_none()
+                            }
+                            Some((None, cwd)) => session_scope.checkout_scope(&cwd).is_none(),
+                            None => false,
                         }
-                        Some((None, cwd)) => session_scope.checkout_scope(&cwd).is_none(),
-                        None => false,
-                    }
-                } else {
-                    false
-                };
+                    } else {
+                        false
+                    };
                 if unrelated_prefix {
                     if let Some(cache) = &negative {
                         cache.remember(db, e.path())?;
@@ -2835,6 +2887,9 @@ fn scan_source(
                 }
                 session_scope.pin(&checkout, tool, &id)?;
                 let handoff = crate::session_forks::handoff_origin(db, project, tool, &records)?;
+                if governed_snapshot_handoffs && tool == "antigravity" && handoff.is_some() {
+                    native::bind_handoff(db, project_id, &id, &records)?;
+                }
                 let logical = if let Some(origin) = &handoff {
                     format!(
                         "{tool}/forks/{}/{}/{id}",
@@ -2878,7 +2933,10 @@ fn scan_source(
                 let mut cached_plans_dir = None;
                 let mut cached_plan_refs = Vec::new();
                 let mut cached_embedded_plans = Vec::new();
-                if tool != "pi" && !checkout.historical && share_plans {
+                if !crate::agent_sessions::snapshot_source(tool)
+                    && !checkout.historical
+                    && share_plans
+                {
                     let mut has_plan_file = false;
                     let mut plan_refs_ok = false;
                     match resolve_plans_dir(&mut plan_dirs, checkout_scope, tool) {
