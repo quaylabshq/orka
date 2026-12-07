@@ -361,7 +361,7 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [diff](https://www.npmjs.com/package/diff/v/9.0.0) | 9.0.0 | BSD-3-Clause |
 | [dlv](https://www.npmjs.com/package/dlv/v/1.1.3) | 1.1.3 | MIT |
 | [dom-accessibility-api](https://www.npmjs.com/package/dom-accessibility-api/v/0.5.16) | 0.5.16 | MIT |
-| [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.17) | 3.4.17 | (MPL-2.0 OR Apache-2.0) |
+| [dompurify](https://www.npmjs.com/package/dompurify/v/3.5.1) | 3.5.1 | (MPL-2.0 OR Apache-2.0) |
 | [electron-to-chromium](https://www.npmjs.com/package/electron-to-chromium/v/1.5.444) | 1.5.444 | ISC |
 | [elkjs](https://www.npmjs.com/package/elkjs/v/0.9.3) | 0.9.3 | EPL-2.0 |
 | [entities](https://www.npmjs.com/package/entities/v/9.0.0) | 9.0.0 | BSD-2-Clause |
