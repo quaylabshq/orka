@@ -154,7 +154,7 @@ void test("lint suppressions stay at their reviewed baseline", () => {
       (path) =>
         /\.(?:[cm]?js|tsx?)$/.test(path) &&
         !path.startsWith("server/") &&
-        path !== "tests/agent-guidance.test.ts",
+        path !== "scripts/agent-guidance.test.ts",
     )
     .flatMap((path) =>
       [...read(path).matchAll(/eslint-disable[\w-]*/g)].map(() => path),

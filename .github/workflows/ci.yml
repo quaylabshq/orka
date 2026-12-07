@@ -1,6 +1,7 @@
 name: Checks
 on:
   pull_request:
+    types: [opened, reopened, synchronize, edited]
   push:
     branches: [main]
   workflow_dispatch:
@@ -57,11 +58,35 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          if git diff --name-only "$BASE"...HEAD -- 'apps/mac/src/*.tsx' 'apps/mac/src/*.css' | grep -q .; then
-            grep -Eq '^Design tier: (A|B|C)\b' <<< "$BODY" || {
-              echo "::error::Renderer files changed. Add 'Design tier: A', 'B' or 'C' to the description: A uses only existing tokens and components, B adds a screen, state or primary copy from them, C adds a token, shared component or pattern, or raises a design baseline."
-              exit 1
+          changed=$(git diff --name-only "$BASE"...HEAD -- apps/mac/src)
+          if [[ -z "$changed" ]]; then
+            exit 0
+          fi
+          if ! awk '
+            { sub(/\r$/, "") }
+            match($0, /^ *(~~~+|```+)/) && substr($0, 1, 4) != "    " {
+              marker = substr($0, 1, RLENGTH)
+              sub(/^ +/, "", marker)
+              if (fence == "") {
+                fence = substr(marker, 1, 1)
+                width = length(marker)
+                next
+              }
+              if (substr(marker, 1, 1) == fence && length(marker) >= width &&
+                  substr($0, RLENGTH + 1) ~ /^[[:space:]]*$/) {
+                fence = ""
+                next
+              }
             }
+            fence == "" && /^Design tier:/ {
+              fields++
+              if (/^Design tier: [ABC]([[:space:]]+<!--.*-->)?[[:space:]]*$/)
+                valid++
+            }
+            END { exit !(fields == 1 && valid == 1) }
+          ' <<< "$BODY"; then
+            echo "::error::Renderer files changed. Set exactly one Design tier field to A, B, or C in the pull request description."
+            exit 1
           fi
   frontend-quality:
     name: Frontend validation
@@ -136,6 +161,7 @@ jobs:
   frontend:
     # Require each shard directly because a matrix result can hide a runner cancellation.
     needs:
+      - pull-request-description
       - frontend-quality
       - frontend-ui-1
       - frontend-ui-2
@@ -147,11 +173,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
-      - name: Require frontend validation and every browser shard
+      - name: Require the design tier check, frontend validation, and every browser shard
         env:
-          RESULTS: ${{ toJSON(needs.*.result) }}
+          EVENT: ${{ github.event_name }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          jq -e 'length == 7 and all(.[]; . == "success")' <<< "$RESULTS"
+          jq -e --arg event "$EVENT" '
+            ."pull-request-description".result ==
+              (if $event == "pull_request" then "success" else "skipped" end)
+            and
+              (del(."pull-request-description") | length == 7 and all(.[]; .result == "success"))
+          ' <<< "$NEEDS"
   mac-recovery:
     name: macOS recovery (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
