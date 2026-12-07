@@ -9,21 +9,34 @@ test("opens a chronological conversation and loads older replies", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
-  await inboxFixture(page, { threadReplies: 3 });
+  await inboxFixture(page, { threadReplies: 5 });
   const longReply = "unbroken".repeat(190);
   await page.evaluate((body) => {
-    (window as unknown as InboxFixture).inboxState.replies[2].body = body;
+    (window as unknown as InboxFixture).inboxState.replies[4].body = body;
   }, longReply);
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   const row = page.getByRole("button", {
-    name: /^Review the onboarding copy .*3 replies$/,
+    name: /^Review the onboarding copy .*5 replies$/,
   });
   await expect(row.locator("time")).toHaveAttribute("title", /^Last reply /);
   await row.click();
   const replies = page.getByRole("list", { name: "Replies" });
   await expect(replies.getByRole("listitem")).toHaveText([
+    /Onboarding follow-up 4\./,
+    /Onboarding follow-up 5\./,
+  ]);
+  const disclosure = page.getByRole("button", {
+    name: "Show 3 earlier replies",
+  });
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await disclosure.click();
+  const hide = page.getByRole("button", { name: "Hide earlier replies" });
+  await expect(hide).toHaveAttribute("aria-expanded", "true");
+  await expect(replies.getByRole("listitem")).toHaveText([
     /Onboarding follow-up 2\./,
     /Onboarding follow-up 3\./,
+    /Onboarding follow-up 4\./,
+    /Onboarding follow-up 5\./,
   ]);
   const older = page.getByRole("button", { name: "Load older replies" });
   await older.focus();
@@ -32,11 +45,21 @@ test("opens a chronological conversation and loads older replies", async ({
     new RegExp(longReply),
     /Onboarding follow-up 2\./,
     /Onboarding follow-up 3\./,
+    /Onboarding follow-up 4\./,
+    /Onboarding follow-up 5\./,
   ]);
   await expect(
     page.getByRole("button", { name: "Load older replies" }),
   ).toHaveCount(0);
   await expect(replies).toBeFocused();
+  await expect(
+    page.getByRole("textbox", { name: "Write a reply" }),
+  ).toBeInViewport();
+  await hide.click();
+  await expect(replies.getByRole("listitem")).toHaveText([
+    /Onboarding follow-up 4\./,
+    /Onboarding follow-up 5\./,
+  ]);
   await expect(
     page.getByRole("button", { name: "Assign to me" }),
   ).toBeVisible();
@@ -46,6 +69,47 @@ test("opens a chronological conversation and loads older replies", async ({
       .evaluate((canvas) => canvas.scrollWidth <= canvas.clientWidth),
   ).toBe(true);
 });
+
+for (const [width, height] of [
+  [900, 640],
+  [1160, 800],
+])
+  test(`keeps the Inbox list usable alongside the reader at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await inboxFixture(page);
+    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    const list = page.getByRole("list", { name: "Inbox messages" });
+    const first = list.getByRole("button", {
+      name: /^Review the onboarding copy/,
+    });
+    const second = list.getByRole("button", {
+      name: /^Pick up the export investigation/,
+    });
+    const reader = page.getByRole("region", { name: "Reading pane" });
+    await first.click();
+    await expect(first).toHaveAttribute("aria-current", "true");
+    await expect(second).toBeInViewport();
+    await expect(
+      reader.getByRole("heading", { name: "Review the onboarding copy" }),
+    ).toBeVisible();
+    await expect(reader.getByText("Team Cloud · Studio")).toBeVisible();
+    const listBox = await list.boundingBox();
+    const readerBox = await reader.boundingBox();
+    expect(listBox).not.toBeNull();
+    expect(readerBox).not.toBeNull();
+    expect(listBox!.x + listBox!.width).toBeLessThan(readerBox!.x);
+    await second.click();
+    await expect(second).toHaveAttribute("aria-current", "true");
+    await expect(first).not.toHaveAttribute("aria-current", "true");
+    await expect(
+      reader.getByRole("heading", { name: "Pick up the export investigation" }),
+    ).toBeVisible();
+    await reader.getByRole("button", { name: "Back to Inbox" }).click();
+    await expect(second).not.toHaveAttribute("aria-current", "true");
+    await expect(second).toBeFocused();
+  });
 
 test("retries an unconfirmed reply without duplicating it and moves the thread to the top", async ({
   page,
@@ -103,6 +167,58 @@ test("retries an unconfirmed reply without duplicating it and moves the thread t
   ).toHaveAccessibleName(
     /Pick up the export investigation Private Cloud Sent by You 1 reply/,
   );
+});
+
+test("refreshes the selected message and its replies from the Inbox toolbar", async ({
+  page,
+}) => {
+  await inboxFixture(page, { threadReplies: 1 });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  const row = page.getByRole("button", { name: /^Review the onboarding copy/ });
+  await row.click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(reader.getByText("Onboarding follow-up 1.")).toBeVisible();
+  await page.evaluate(() => {
+    const state = (window as unknown as InboxFixture).inboxState;
+    state.items[0].body = "Updated onboarding plan.";
+    state.replies[0].body = "Updated reply.";
+  });
+  await page
+    .getByRole("button", { name: "Refresh Inbox", exact: true })
+    .click();
+  await expect(reader.getByText("Updated onboarding plan.")).toBeVisible();
+  await expect(reader.getByText("Updated reply.")).toBeVisible();
+  await expect(row).toHaveAttribute("aria-current", "true");
+});
+
+test("scrolls a completed long post with the keyboard even when it has no replies or metadata", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { legacyThreads: true });
+  await page.evaluate(() => {
+    const message = (window as unknown as InboxFixture).inboxState.items[0];
+    message.status = "done";
+    message.metadata = {};
+    message.body = "Notes from the onboarding review.\n\n".repeat(45);
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  const scroll = page.getByRole("region", {
+    name: "Message and replies",
+    exact: true,
+  });
+  await expect(
+    scroll.getByRole("heading", { name: "Review the onboarding copy" }),
+  ).toBeVisible();
+  await scroll.focus();
+  await expect(scroll).toBeFocused();
+  await scroll.press("PageDown");
+  await expect
+    .poll(() => scroll.evaluate((panel) => panel.scrollTop))
+    .toBeGreaterThan(0);
 });
 
 test("leaves the existing reader available on a service without replies", async ({
@@ -201,7 +317,7 @@ test("keeps server order when a retried reply is older than the latest page", as
     /Later reply one\./,
     /Later reply two\./,
   ]);
-  await page.getByRole("button", { name: "Load older replies" }).click();
+  await page.getByRole("button", { name: "Show earlier replies" }).click();
   await expect(replies.getByRole("listitem")).toHaveText([
     new RegExp(draft),
     /Later reply one\./,
@@ -349,7 +465,11 @@ test("claims, releases, and completes a message using the latest revision", asyn
   await expect(
     page.getByRole("button", { name: "Back to Inbox" }),
   ).toBeFocused();
-  await expect(page.getByText(/The new welcome screen is ready/)).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Reading pane" })
+      .getByText(/The new welcome screen is ready/),
+  ).toBeVisible();
   await page.getByRole("button", { name: "Assign to me" }).click();
   await expect(page.getByText("Claimed by you")).toBeVisible();
   await page.getByRole("button", { name: "Release claim" }).click();
@@ -521,12 +641,14 @@ test("sends an author and JSON metadata while keeping the signed-in sender visib
       name: /Review the release notes Team · Studio By Release assistant Sent by You/,
     })
     .click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(reader.locator(".inbox-post .inbox-avatar")).toHaveText("RA");
   await expect(
-    page.getByText("By Release assistant", { exact: true }),
+    reader.getByText("By Release assistant", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Sent by You", { exact: true })).toBeVisible();
-  await page.getByText("Metadata", { exact: true }).press("Enter");
-  const json = page.locator(".inbox-metadata-json");
+  await expect(reader.getByText("Sent by You", { exact: true })).toBeVisible();
+  await reader.getByText("Metadata", { exact: true }).press("Enter");
+  const json = reader.locator(".inbox-metadata-json");
   await expect(json).toContainText('"projectName": "Studio"');
   expect(JSON.parse((await json.textContent()) ?? "")).toEqual({
     ...metadata,
@@ -564,11 +686,12 @@ test("sends and reads a message when the service has the original Inbox fields",
   await page
     .getByRole("button", { name: /Legacy Inbox message Private Cloud/ })
     .click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
   await expect(
-    page.getByText("Read this private handoff.", { exact: true }),
+    reader.getByText("Read this private handoff.", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("Sent by You", { exact: true })).toBeVisible();
-  await expect(page.getByText("Metadata", { exact: true })).toHaveCount(0);
+  await expect(reader.getByText("Sent by You", { exact: true })).toBeVisible();
+  await expect(reader.getByText("Metadata", { exact: true })).toHaveCount(0);
 });
 
 test("explains Inbox availability on older services", async ({ page }) => {

@@ -127,6 +127,12 @@ export function useInboxMessage(account: InboxAccount, id: string) {
   });
 }
 
+export function useRefreshInbox() {
+  const scope = useWorkspaceScope();
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({ queryKey: ["inbox", scope] });
+}
+
 export function useInboxReplies(
   account: InboxAccount,
   messageId: string,

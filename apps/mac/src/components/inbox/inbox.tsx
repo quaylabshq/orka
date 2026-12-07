@@ -17,9 +17,13 @@ import {
 import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import { InboxComposer } from "./inbox-composer.js";
-import { InboxThread } from "./inbox-thread.js";
 import {
-  InboxBackIcon,
+  InboxAvatar,
+  InboxReplyComposer,
+  InboxThread,
+} from "./inbox-thread.js";
+import {
+  InboxCloseIcon,
   InboxComposeIcon,
   InboxPrivateIcon,
   InboxRefreshIcon,
@@ -32,6 +36,7 @@ import {
   useInbox,
   useInboxMessage,
   useInboxReplies,
+  useRefreshInbox,
   useUpdateInboxMessage,
   type InboxAccount,
   type InboxAction,
@@ -53,9 +58,17 @@ const statusLabel: Record<InboxStatus, string> = {
   done: "Done",
 };
 
-function MessageScope({ message, id }: { message: InboxMessage; id?: string }) {
+function MessageScope({
+  message,
+  id,
+  compact,
+}: {
+  message: InboxMessage;
+  id?: string;
+  compact?: boolean;
+}) {
   const label = message.projectId
-    ? `Team · ${message.projectName ?? "Project"}`
+    ? `${compact ? "Team" : "Team Cloud"} · ${message.projectName ?? "Project"}`
     : "Private Cloud";
   return (
     <span
@@ -78,12 +91,14 @@ function InboxMessageRow({
   index,
   register,
   now,
+  selected,
   onRead,
 }: {
   message: InboxMessage;
   index: number;
   register: ReturnType<typeof useFluidHover>["registerItem"];
   now: Date;
+  selected: boolean;
   onRead: (id: string) => void;
 }) {
   const label = useId();
@@ -101,6 +116,7 @@ function InboxMessageRow({
         id={`inbox-message-${message.id}`}
         type="button"
         className="inbox-row"
+        aria-current={selected || undefined}
         aria-labelledby={[
           label,
           destination,
@@ -118,7 +134,7 @@ function InboxMessageRow({
           </span>
           <span className="inbox-row-preview">{message.preview}</span>
           <span className="inbox-row-source">
-            <MessageScope message={message} id={destination} />
+            <MessageScope message={message} id={destination} compact />
             {message.author && (
               <span
                 id={authorId}
@@ -159,9 +175,11 @@ function InboxMessageRow({
 
 function InboxList({
   messages,
+  selectedId,
   onRead,
 }: {
   messages: InboxMessage[];
+  selectedId: string | null;
   onRead: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -178,6 +196,7 @@ function InboxList({
             index={index}
             register={hover.registerItem}
             now={now}
+            selected={selectedId === message.id}
             onRead={onRead}
           />
         ))}
@@ -221,9 +240,10 @@ function MessageReader({
   const gone =
     rootUnavailable || (threadsSupported && inboxAccessLost(replies.error));
   const pending = messageQuery.isFetching && !messageQuery.isFetchedAfterMount;
+  const subject = useId();
   const back = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
-  const status = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLSpanElement>(null);
   const restoreActionFocus = useRef(false);
   useEffect(() => back.current?.focus(), []);
   useEffect(() => {
@@ -240,122 +260,155 @@ function MessageReader({
     mutation.mutate({ action, expectedRevision: message.revision });
   };
   return (
-    <div className="inbox-content">
-      <div className="inbox-toolbar">
-        <Button ref={back} size="sm" variant="tertiary" onClick={onBack}>
-          <Icon icon={InboxBackIcon} /> Back to Inbox
-        </Button>
+    <section className="inbox-reader-pane" aria-label="Reading pane">
+      <IconButton
+        className="inbox-reader-close"
+        ref={back}
+        icon={InboxCloseIcon}
+        size="sm"
+        variant="tertiary"
+        aria-label="Back to Inbox"
+        title="Back to Inbox"
+        onClick={onBack}
+      />
+      <div
+        className="inbox-reader-scroll"
+        role="region"
+        aria-label="Message and replies"
+        tabIndex={0}
+      >
+        {pending ? (
+          <InboxLoading title="Loading message" id="inbox-message" />
+        ) : gone || !message ? (
+          <EmptyState
+            title={gone ? "Message unavailable" : "Couldn’t load message"}
+            description={
+              gone ? "It may no longer be shared with you." : undefined
+            }
+            announce
+            actions={
+              !gone && (
+                <Button size="sm" onClick={() => void messageQuery.refetch()}>
+                  Try again
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <article className="inbox-reader" aria-labelledby={subject}>
+            <header className="inbox-reader-header">
+              <div className="inbox-reader-scope">
+                <MessageScope message={message} />
+              </div>
+              <div className="inbox-reader-subject">
+                <h2 id={subject}>{message.title}</h2>
+                <div ref={actions} className="inbox-reader-actions">
+                  <span
+                    ref={status}
+                    className="inbox-row-status"
+                    data-status={message.status}
+                    role="status"
+                    tabIndex={-1}
+                  >
+                    {statusLabel[message.status]}
+                  </span>
+                  {message.status === "open" && (
+                    <Button
+                      size="sm"
+                      disabled={mutation.isPending}
+                      onClick={() => change("claim")}
+                    >
+                      Assign to me
+                    </Button>
+                  )}
+                  {message.status === "claimed" && message.claimedByYou && (
+                    <>
+                      <Button
+                        size="sm"
+                        disabled={mutation.isPending}
+                        onClick={() => change("release")}
+                      >
+                        Release claim
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={mutation.isPending}
+                        onClick={() => change("complete")}
+                      >
+                        Mark complete
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+              {mutation.isError && (
+                <p className="inbox-action-error" role="alert">
+                  {inboxFailure(mutation.error, "conflict")
+                    ? "This message changed. The latest status is shown above."
+                    : "Couldn’t update the message. Try again."}
+                </p>
+              )}
+            </header>
+            <div className="inbox-post">
+              <InboxAvatar name={message.author || message.authorName} />
+              <div className="inbox-message-content">
+                <p className="inbox-reader-meta">
+                  {message.author ? (
+                    <>
+                      <strong>
+                        By <bdi>{message.author}</bdi>
+                      </strong>
+                      <span>
+                        Sent by <bdi>{message.authorName}</bdi>
+                      </span>
+                    </>
+                  ) : (
+                    <strong>
+                      <bdi>{message.authorName}</bdi>
+                    </strong>
+                  )}
+                  <UpdatedTime
+                    value={message.createdAt}
+                    now={new Date()}
+                    label="Sent"
+                  />
+                  {message.status === "claimed" && (
+                    <span>
+                      {message.claimedByYou
+                        ? "Claimed by you"
+                        : `Claimed by ${message.claimedByName ?? "a team member"}`}
+                    </span>
+                  )}
+                </p>
+                <p className="inbox-reader-body">{message.body}</p>
+                {message.metadata &&
+                  Object.keys(message.metadata).length > 0 && (
+                    <details className="inbox-details">
+                      <summary>Metadata</summary>
+                      <pre className="inbox-metadata-json">
+                        {JSON.stringify(message.metadata, null, 2)}
+                      </pre>
+                    </details>
+                  )}
+              </div>
+            </div>
+            {threadsSupported && (
+              <InboxThread
+                replyCount={message.replyCount ?? 0}
+                replies={replies}
+              />
+            )}
+          </article>
+        )}
       </div>
-      {pending ? (
-        <InboxLoading title="Loading message" id="inbox-message" />
-      ) : gone || !message ? (
-        <EmptyState
-          title={gone ? "Message unavailable" : "Couldn’t load message"}
-          description={
-            gone ? "It may no longer be shared with you." : undefined
-          }
-          announce
-          actions={
-            !gone && (
-              <Button size="sm" onClick={() => void messageQuery.refetch()}>
-                Try again
-              </Button>
-            )
-          }
+      {!pending && !gone && threadsSupported && message && (
+        <InboxReplyComposer
+          account={account}
+          messageId={message.id}
+          disabled={!replies.data}
         />
-      ) : (
-        <article className="inbox-reader">
-          <div
-            ref={status}
-            className="inbox-reader-facts"
-            role="status"
-            tabIndex={-1}
-          >
-            <MessageScope message={message} />
-            <span className="inbox-row-status" data-status={message.status}>
-              {statusLabel[message.status]}
-            </span>
-          </div>
-          <h2>{message.title}</h2>
-          <p className="inbox-reader-meta">
-            {message.author && (
-              <span>
-                By <bdi>{message.author}</bdi>
-              </span>
-            )}
-            <span>
-              Sent by <bdi>{message.authorName}</bdi>
-            </span>
-            <UpdatedTime
-              value={message.createdAt}
-              now={new Date()}
-              label="Sent"
-            />
-            {message.status === "claimed" && (
-              <span>
-                {message.claimedByYou
-                  ? "Claimed by you"
-                  : `Claimed by ${message.claimedByName ?? "a team member"}`}
-              </span>
-            )}
-          </p>
-          <p className="inbox-reader-body">{message.body}</p>
-          <div ref={actions} className="inbox-reader-actions">
-            {message.status === "open" && (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={mutation.isPending}
-                onClick={() => change("claim")}
-              >
-                Assign to me
-              </Button>
-            )}
-            {message.status === "claimed" && message.claimedByYou && (
-              <>
-                <Button
-                  size="sm"
-                  disabled={mutation.isPending}
-                  onClick={() => change("release")}
-                >
-                  Release claim
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={mutation.isPending}
-                  onClick={() => change("complete")}
-                >
-                  Mark complete
-                </Button>
-              </>
-            )}
-          </div>
-          {mutation.isError && (
-            <p className="inbox-action-error" role="alert">
-              {inboxFailure(mutation.error, "conflict")
-                ? "This message changed. The latest status is shown above."
-                : "Couldn’t update the message. Try again."}
-            </p>
-          )}
-          {message.metadata && Object.keys(message.metadata).length > 0 && (
-            <details className="inbox-details">
-              <summary>Metadata</summary>
-              <pre className="inbox-metadata-json">
-                {JSON.stringify(message.metadata, null, 2)}
-              </pre>
-            </details>
-          )}
-          {threadsSupported && (
-            <InboxThread
-              account={account}
-              messageId={message.id}
-              replies={replies}
-            />
-          )}
-        </article>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -365,6 +418,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
   const [composing, setComposing] = useState(false);
   const returnTo = useRef<string | null>(null);
   const refresh = useRef<HTMLButtonElement>(null);
+  const refreshInbox = useRefreshInbox();
   const query = useInbox(account, filter);
   const destinations = query.data?.pages[0];
   // A message can reappear at a pagination boundary when the status filter changes.
@@ -388,14 +442,6 @@ export function Inbox({ account }: { account: InboxAccount }) {
       returnTo.current = null;
     }
   }, [selectedId]);
-  if (selectedId && !accessLost)
-    return (
-      <MessageReader
-        account={account}
-        id={selectedId}
-        onBack={() => setSelectedId(null)}
-      />
-    );
   return (
     <div className="inbox-content">
       <div className="inbox-toolbar">
@@ -404,7 +450,12 @@ export function Inbox({ account }: { account: InboxAccount }) {
           className="inbox-status-filter"
           value={filter}
           options={filterOptions}
-          onChange={setFilter}
+          onChange={(next) => {
+            if (next === filter) return;
+            returnTo.current = null;
+            setSelectedId(null);
+            setFilter(next);
+          }}
           disabled={unavailable || accessLost}
         />
         <div className="inbox-toolbar-actions">
@@ -415,7 +466,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
             aria-label="Refresh Inbox"
             title="Refresh Inbox"
             disabled={query.isFetching || accessLost}
-            onClick={() => void query.refetch()}
+            onClick={refreshInbox}
           />
           <Button
             variant="primary"
@@ -432,72 +483,92 @@ export function Inbox({ account }: { account: InboxAccount }) {
           </Button>
         </div>
       </div>
-      {pending ? (
-        <InboxLoading title="Loading Inbox" id="inbox-list" />
-      ) : query.isError && (!messages.length || unavailable || accessLost) ? (
-        <EmptyState
-          title={
-            unavailable
-              ? "Inbox unavailable on this service"
-              : "Couldn’t load Inbox"
-          }
-          description={
-            unavailable ? "Update your Orka service to use Inbox." : undefined
-          }
-          announce
-          actions={
-            !accessLost &&
-            !unavailable && (
-              <Button size="sm" onClick={() => void query.refetch()}>
-                Try again
-              </Button>
-            )
-          }
-        />
-      ) : messages.length === 0 ? (
-        <EmptyState
-          icon={InboxTrayIcon}
-          title={
-            filter === "all"
-              ? "No messages yet"
-              : `No ${statusLabel[filter].toLowerCase()} messages`
-          }
-          description={
-            filter === "all"
-              ? "Send a message to leave a handoff for yourself or your team."
-              : undefined
-          }
-          announce
-        />
-      ) : (
-        <>
-          {query.isRefetchError && (
-            <p role="alert" className="inbox-action-error">
-              Couldn’t refresh Inbox. Try again.
-            </p>
+      <div className="inbox-workspace">
+        <div className="inbox-list-pane">
+          {pending ? (
+            <InboxLoading title="Loading Inbox" id="inbox-list" />
+          ) : query.isError &&
+            (!messages.length || unavailable || accessLost) ? (
+            <EmptyState
+              title={
+                unavailable
+                  ? "Inbox unavailable on this service"
+                  : "Couldn’t load Inbox"
+              }
+              description={
+                unavailable
+                  ? "Update your Orka service to use Inbox."
+                  : undefined
+              }
+              announce
+              actions={
+                !accessLost &&
+                !unavailable && (
+                  <Button size="sm" onClick={() => void query.refetch()}>
+                    Try again
+                  </Button>
+                )
+              }
+            />
+          ) : messages.length === 0 ? (
+            <EmptyState
+              icon={InboxTrayIcon}
+              title={
+                filter === "all"
+                  ? "No messages yet"
+                  : `No ${statusLabel[filter].toLowerCase()} messages`
+              }
+              description={
+                filter === "all"
+                  ? "Send a message to leave a handoff for yourself or your team."
+                  : undefined
+              }
+              announce
+            />
+          ) : (
+            <>
+              {query.isRefetchError && (
+                <p role="alert" className="inbox-action-error">
+                  Couldn’t refresh Inbox. Try again.
+                </p>
+              )}
+              <InboxList
+                messages={messages}
+                selectedId={selectedId}
+                onRead={(id) => {
+                  returnTo.current = id;
+                  setSelectedId(id);
+                }}
+              />
+              {query.hasNextPage && (
+                <Button
+                  size="sm"
+                  disabled={query.isFetching}
+                  onClick={() => void query.fetchNextPage()}
+                >
+                  {query.isFetchingNextPage
+                    ? "Loading…"
+                    : query.isFetchNextPageError
+                      ? "Retry loading messages"
+                      : "Load more"}
+                </Button>
+              )}
+            </>
           )}
-          <InboxList
-            messages={messages}
-            onRead={(id) => {
-              returnTo.current = id;
-              setSelectedId(id);
-            }}
+        </div>
+        {selectedId && !accessLost ? (
+          <MessageReader
+            key={selectedId}
+            account={account}
+            id={selectedId}
+            onBack={() => setSelectedId(null)}
           />
-          {query.hasNextPage && (
-            <Button
-              size="sm"
-              disabled={query.isFetching}
-              onClick={() => void query.fetchNextPage()}
-            >
-              {query.isFetchingNextPage
-                ? "Loading…"
-                : query.isFetchNextPageError
-                  ? "Retry loading messages"
-                  : "Load more"}
-            </Button>
-          )}
-        </>
-      )}
+        ) : messages.length > 0 && !accessLost ? (
+          <section className="inbox-reader-pane" aria-label="Reading pane">
+            <EmptyState title="Select a message" />
+          </section>
+        ) : null}
+      </div>
       {composing && destinations && !accessLost && (
         <InboxComposer
           account={account}

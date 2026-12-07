@@ -2,10 +2,12 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createRequestId } from "../../lib/request-id.js";
 import { CollectionSkeleton } from "../library/collection-skeleton.js";
 import { Button } from "../ui/button.js";
+import { Icon } from "../ui/icon.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { Textarea } from "../ui/textarea.js";
 import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
+import { InboxDestinationIcon } from "./inbox-icons.js";
 import {
   inboxAccessLost,
   useReplyToInboxMessage,
@@ -15,7 +17,21 @@ import {
 
 const REPLY_LIMIT = 8000;
 
-function ReplyComposer({
+export function InboxAvatar({ name }: { name: string }) {
+  const words = name.trim().split(/\s+/);
+  const first = Array.from(words[0] ?? "")[0] ?? "?";
+  const last =
+    words.length > 1
+      ? (Array.from(words[words.length - 1] ?? "")[0] ?? "")
+      : "";
+  return (
+    <span className="inbox-avatar" aria-hidden="true">
+      {(first + last).toLocaleUpperCase()}
+    </span>
+  );
+}
+
+export function InboxReplyComposer({
   account,
   messageId,
   disabled,
@@ -77,9 +93,11 @@ function ReplyComposer({
     >
       <Textarea
         ref={input}
-        label="Write a reply"
+        aria-label="Write a reply"
+        placeholder="Write a reply…"
         value={draft}
-        rows={3}
+        rows={1}
+        size="sm"
         readOnly={locked}
         error={validation ?? sendError}
         onChange={(event) => {
@@ -101,15 +119,14 @@ function ReplyComposer({
 }
 
 export function InboxThread({
-  account,
-  messageId,
+  replyCount,
   replies,
 }: {
-  account: InboxAccount;
-  messageId: string;
+  replyCount: number;
   replies: ReturnType<typeof useInboxReplies>;
 }) {
-  const heading = useId();
+  const listId = useId();
+  const [showEarlier, setShowEarlier] = useState(false);
   const older = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLOListElement>(null);
   const restoreOlderFocus = useRef(false);
@@ -126,14 +143,61 @@ export function InboxThread({
       ),
     ).values(),
   ).reverse();
+  const count = Math.max(replyCount, entries.length);
+  const participants = [
+    ...new Set(entries.map(({ authorName }) => authorName).reverse()),
+  ].slice(0, 3);
+  const hiddenCount = Math.max(count - 2, 0);
+  const incompleteCount = replies.hasNextPage && replyCount <= entries.length;
+  const earlierLabel = incompleteCount
+    ? "Show earlier replies"
+    : `Show ${hiddenCount} earlier ${hiddenCount === 1 ? "reply" : "replies"}`;
+  const visible = showEarlier ? entries : entries.slice(-2);
   const now = new Date();
 
   return (
-    <section className="inbox-thread" aria-labelledby={heading}>
-      <h3 id={heading}>Replies</h3>
+    <section className="inbox-thread" aria-label="Replies">
+      <div className="inbox-thread-summary">
+        {participants.length > 0 && (
+          <div className="inbox-thread-people" aria-hidden="true">
+            {participants.map((name) => (
+              <InboxAvatar name={name} key={name} />
+            ))}
+          </div>
+        )}
+        <h3>
+          {count === 0 || incompleteCount
+            ? "Replies"
+            : count === 1
+              ? "1 reply"
+              : `${count} replies`}
+        </h3>
+        {replies.data && (hiddenCount > 0 || replies.hasNextPage) && (
+          <Button
+            size="sm"
+            variant="tertiary"
+            className="inbox-thread-disclosure"
+            aria-expanded={showEarlier}
+            aria-controls={listId}
+            onClick={() => {
+              setShowEarlier(!showEarlier);
+              if (
+                !showEarlier &&
+                entries.length <= 2 &&
+                replies.hasNextPage &&
+                !replies.isFetching
+              )
+                void replies.fetchNextPage();
+            }}
+          >
+            {showEarlier ? "Hide earlier replies" : earlierLabel}
+            <Icon icon={InboxDestinationIcon} size="xs" />
+          </Button>
+        )}
+      </div>
       {replies.isPending && (
         <LoadingRegion
-          id={`${heading}-loading`}
+          id={`${listId}-loading`}
           label="Loading replies"
           loading
           skeleton={<CollectionSkeleton />}
@@ -157,7 +221,7 @@ export function InboxThread({
             Try again
           </Button>
         )}
-      {replies.hasNextPage && (
+      {showEarlier && replies.hasNextPage && (
         <Button
           ref={older}
           size="sm"
@@ -175,29 +239,36 @@ export function InboxThread({
               : "Load older replies"}
         </Button>
       )}
-      {entries.length > 0 && (
+      {visible.length > 0 && (
         <ol
+          id={listId}
           ref={list}
           className="inbox-replies"
           aria-label="Replies"
           tabIndex={-1}
         >
-          {entries.map((reply) => (
-            <li className="inbox-thread-reply" key={reply.id}>
-              <p className="inbox-reader-meta">
-                <bdi>{reply.authorName}</bdi>
-                <UpdatedTime value={reply.createdAt} now={now} label="Sent" />
-              </p>
-              <p className="inbox-reader-body">{reply.body}</p>
+          {visible.map((reply) => (
+            <li className="inbox-thread-entry" key={reply.id}>
+              <div className="inbox-thread-reply">
+                <InboxAvatar name={reply.authorName} />
+                <div className="inbox-message-content">
+                  <p className="inbox-reader-meta">
+                    <strong>
+                      <bdi>{reply.authorName}</bdi>
+                    </strong>
+                    <UpdatedTime
+                      value={reply.createdAt}
+                      now={now}
+                      label="Sent"
+                    />
+                  </p>
+                  <p className="inbox-reply-body">{reply.body}</p>
+                </div>
+              </div>
             </li>
           ))}
         </ol>
       )}
-      <ReplyComposer
-        account={account}
-        messageId={messageId}
-        disabled={!replies.data}
-      />
     </section>
   );
 }

@@ -35,6 +35,7 @@ export async function inboxFixture(
     legacyDetails?: boolean;
     legacyThreads?: boolean;
     threadReplies?: number;
+    replyPageSize?: number;
     replyRead?: "error" | "loading";
     failReplyOnce?: boolean;
   } = {},
@@ -270,7 +271,10 @@ export async function inboxFixture(
               const start = input.cursor
                 ? thread.findIndex(({ id }) => id === input.cursor) + 1
                 : 0;
-              const items = thread.slice(start, start + 2);
+              const items = thread.slice(
+                start,
+                start + (options.replyPageSize ?? 2),
+              );
               return {
                 items,
                 nextCursor:
