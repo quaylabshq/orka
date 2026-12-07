@@ -17,7 +17,7 @@ Run the checks relevant to your changes:
 
 ```sh
 bun run check:repository
-bun run lint
+bun lint
 bun fmt --check
 bun run typecheck
 bun run test
@@ -34,11 +34,11 @@ Browser tests use Google Chrome on macOS and Playwright Chromium on Linux. Nativ
 
 ## Change conventions
 
-- Run `bun fmt` and keep `bun run lint` and `bun fmt --check` passing.
+- Run `bun fmt` and keep `bun lint` and `bun fmt --check` passing.
 - Keep native request lifetimes and account/project workflows in their dedicated hooks. Bind asynchronous results to the selected resource and revision, clear stale content, and provide retries for failed reads.
 - Call native commands through `invoke` in `apps/mac/src/components/platform/product-command.ts`. When you register a command in `main.rs`, add its name to `native-command.ts`; lint and `bun run test` enforce both.
-- Renderer components live in feature folders under `apps/mac/src/components`. App entry points compose features. Shared controls in `ui` and the native bridge in `platform` stay below feature code. `featureDependencies` in `eslint.config.js` lists allowed folder dependencies. The file-level exceptions preserve the loading region's dependency on the Settings permission draft helper and the snapshot's type-only dependency on the onboarding model. Put new components in a configured feature folder and explain any new dependency.
-- `scripts/lint-rules.js` holds renderer rules that each encode a recurring review finding. When a rule reports, use the component or classifier it names. Add a file to an allowlist in `eslint.config.js` only with a stated reason.
+- Renderer components live in feature folders under `apps/mac/src/components`. App entry points compose features. Shared controls in `ui` and the native bridge in `platform` stay below feature code. The `orka/feature-boundaries` options in `.oxlintrc.json` list allowed folder dependencies. The file-level exceptions preserve the loading region's dependency on the Settings permission draft helper and the snapshot's type-only dependency on the onboarding model. Put new components in a configured feature folder and explain any new dependency.
+- `scripts/lint-rules.js` holds renderer rules that each encode a recurring review finding. When a rule reports, use the component or classifier it names. Add a file to an allowlist in `.oxlintrc.json` only with a stated reason.
 - Keep changes focused and reuse existing protocol schemas, native contracts, and UI components.
 - Read the [style guide](docs/design-system/style-guide.md) and the [design gate](docs/design-system/design-gate.md) before changing the interface, then the [components](docs/design-system/components.md). State the design tier in the pull request.
 - Preserve app identifiers, Keychain services, account storage, and sync contracts unless an explicit migration accompanies the change.
