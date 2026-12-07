@@ -1398,7 +1398,7 @@ fn refresh_catalog(
         let mut unavailable_snapshots: BTreeSet<_> = failures
             .iter()
             .filter_map(|failure| failure["source"].as_str()?.strip_prefix(&scan_prefix))
-            .filter(|tool| crate::agent_sessions::snapshot_source(tool))
+            .filter(|tool| crate::agent_sessions::snapshot_source(*tool))
             .collect();
         let mut can_prune = unavailable_snapshots.len() == failures.len();
         let mut messages = failures
