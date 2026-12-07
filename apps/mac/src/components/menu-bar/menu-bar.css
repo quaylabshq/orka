@@ -36,7 +36,7 @@ html[data-system-tray] {
 }
 
 [data-system-tray="windows"] .menu-bar-panel {
-  border-color: transparent;
+  border: 0;
   border-radius: 0;
 }
 

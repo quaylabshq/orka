@@ -132,7 +132,7 @@ test("the system tray uses an opaque sync overview and the shared actions", asyn
 
   const panel = page.getByRole("main", { name: "Orka system tray" });
   await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 18)");
-  await expect(panel).toHaveCSS("border-left-color", "rgba(0, 0, 0, 0)");
+  await expect(panel).toHaveCSS("border-left-width", "0px");
   await expect(panel).toHaveCSS("border-bottom-left-radius", "0px");
   await expect(panel.getByRole("status")).toHaveText(
     "Offline. Changes stay on this device.",
