@@ -219,15 +219,15 @@ export function InboxReplyComposer({
         readOnly={locked}
         error={validation ?? sendError}
         onKeyDown={(event) => {
+          const composing =
+            event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
           if (
             event.key !== "Enter" ||
             event.shiftKey ||
             event.altKey ||
             event.ctrlKey ||
             event.metaKey ||
-            event.nativeEvent.isComposing ||
-            // WebKit can clear isComposing before the IME commit keydown.
-            event.nativeEvent.keyCode === 229
+            composing
           )
             return;
           event.preventDefault();
