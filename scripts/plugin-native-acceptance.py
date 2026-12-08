@@ -197,6 +197,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path.split("?", 1)[0] == "/v2/inbox":
             query = parse_qs(self.path.partition("?")[2])
             assert query["details"] == query["threads"] == query["agent"] == query["agentIdentity"] == ["1"]
+            assert query["images"] == ["1"]
             source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if self.command == "POST":
                 assert "agentAssignment" not in query
@@ -249,6 +250,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             query = parse_qs(query)
             assert query.pop("agent") == ["1"]
             assert query.pop("agentIdentity") == ["1"]
+            assert query.pop("images") == ["1"]
             source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if path.endswith("/replies"):
                 if not inbox_threads_supported:
