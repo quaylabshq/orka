@@ -9,7 +9,7 @@ const HINTS: [&str; 4] = [
     "openWorldHint",
 ];
 
-const EXPECTED: [(&str, &str, &str); 32] = [
+const EXPECTED: [(&str, &str, &str); 35] = [
     ("get_connection_status", "Check connection status", "TFTF"),
     ("list_local_resources", "List local resources", "TFTF"),
     ("preview_share", "Preview a share", "FFFF"),
@@ -22,8 +22,10 @@ const EXPECTED: [(&str, &str, &str); 32] = [
     ("repair_sync", "Repair sync", "FTFT"),
     ("list_inbox_messages", "List inbox messages", "TFTF"),
     ("read_inbox_message", "Read inbox message", "TFTF"),
+    ("list_inbox_replies", "List inbox replies", "TFTF"),
     ("send_inbox_message", "Send inbox message", "FFTF"),
     ("update_inbox_message", "Update inbox message", "FFFF"),
+    ("reply_to_inbox_message", "Reply to inbox message", "FFTF"),
     ("get_profile", "Get profile", "TFTF"),
     ("list_projects", "List projects", "TFTF"),
     ("get_project_context", "Get project context", "TFTF"),
@@ -35,6 +37,7 @@ const EXPECTED: [(&str, &str, &str); 32] = [
     ("get_resource_history", "Get resource history", "TFTF"),
     ("compare_revisions", "Compare revisions", "TFTF"),
     ("list_skills", "List shared skills", "TFTF"),
+    ("get-feedback", "Send Orka feedback", "FFFF"),
     ("create_memory", "Create memory", "FFTF"),
     ("update_plan", "Update plan", "FTTF"),
     ("get_permissions", "Get permissions", "TFTF"),

@@ -24,7 +24,7 @@ func (s AuthSettings) dashboardRequest(r *http.Request, path string) *http.Reque
 	allowed := false
 	switch r.Method {
 	case http.MethodGet:
-		allowed = includes([]string{"/v2/instance", "/auth/authorize", "/auth/callback", "/auth/verify", "/authorize"}, path) || invitePath.MatchString(path)
+		allowed = includes([]string{"/v2/instance", "/auth/authorize", "/auth/callback", "/auth/verify", "/authorize", feedbackPath}, path) || invitePath.MatchString(path)
 	case http.MethodPost:
 		allowed = includes([]string{"/auth/otp", "/auth/token", "/auth/logout", "/mcp/connect"}, path)
 	}

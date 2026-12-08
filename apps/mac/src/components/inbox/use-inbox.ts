@@ -9,7 +9,9 @@ import { useWorkspaceScope } from "../platform/workspace-cache.js";
 
 export type InboxStatus = "open" | "claimed" | "done";
 export type InboxFilter = "all" | InboxStatus;
-export type InboxAction = "claim" | "release" | "complete";
+export type InboxAction =
+  | { action: "claim" | "release" | "complete" }
+  | { action: "assign"; agentConnectionId: string };
 
 export interface InboxAccount {
   accountId: string;
@@ -23,17 +25,58 @@ export interface InboxMessage {
   title: string;
   preview: string;
   createdAt: string;
+  lastActivityAt?: string;
+  replyCount?: number;
   status: InboxStatus;
   revision: number;
   author?: string | null;
   authorName: string;
+  sourceAgent?: string;
+  sourceAgentFromConnection?: boolean;
   claimedByName: string | null;
   claimedByYou: boolean;
+  assignedAgentName?: string;
+}
+
+export interface InboxAssignableAgent {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+type InboxImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+
+export interface InboxImage {
+  id: string;
+  name: string;
+  contentType: InboxImageType;
+}
+
+export interface InboxImageUpload extends Omit<InboxImage, "id"> {
+  data: string;
 }
 
 export interface InboxDetail extends InboxMessage {
   body: string;
   metadata?: Record<string, unknown>;
+  assignableAgents?: InboxAssignableAgent[];
+  images?: InboxImage[];
+}
+
+export interface InboxReply {
+  id: string;
+  messageId: string;
+  body: string;
+  authorName: string;
+  sourceAgent?: string;
+  sourceAgentFromConnection?: boolean;
+  createdAt: string;
+  images?: InboxImage[];
+}
+
+interface ReplyPage {
+  items: InboxReply[];
+  nextCursor: string | null;
 }
 
 interface InboxPage {
@@ -42,11 +85,13 @@ interface InboxPage {
   projects: { id: string; name: string }[];
   privateAvailable: boolean;
   detailsSupported?: boolean;
+  threadsSupported?: boolean;
+  imagesSupported?: boolean;
 }
 
 export type InboxDestinations = Pick<
   InboxPage,
-  "projects" | "privateAvailable" | "detailsSupported"
+  "projects" | "privateAvailable" | "detailsSupported" | "imagesSupported"
 >;
 
 interface SendMessage {
@@ -56,10 +101,16 @@ interface SendMessage {
   body: string;
   author?: string;
   metadata?: Record<string, unknown>;
+  images?: InboxImageUpload[];
 }
 
 type InboxFailure =
-  "unsupported" | "unavailable" | "conflict" | "scope_changed";
+  | "unsupported"
+  | "unavailable"
+  | "conflict"
+  | "scope_changed"
+  | "images_too_large"
+  | "invalid_submission";
 
 export function inboxFailure(failure: unknown, code: InboxFailure) {
   return (
@@ -70,9 +121,16 @@ export function inboxFailure(failure: unknown, code: InboxFailure) {
   );
 }
 
+export function inboxAccessLost(failure: unknown) {
+  return (
+    inboxFailure(failure, "unavailable") ||
+    inboxFailure(failure, "scope_changed")
+  );
+}
+
 function inboxRequest<T>(
   account: InboxAccount,
-  action: "list" | "read" | "send" | "update",
+  action: "list" | "read" | "send" | "update" | "replies" | "reply" | "image",
   input: object,
 ) {
   return invoke<T>("inbox_command", { ...account, action, input });
@@ -104,6 +162,72 @@ export function useInboxMessage(account: InboxAccount, id: string) {
   });
 }
 
+export function useInboxImage(
+  account: InboxAccount,
+  messageId: string,
+  imageId: string,
+) {
+  const scope = useWorkspaceScope();
+  return useQuery({
+    queryKey: ["inbox", scope, "image", messageId, imageId],
+    queryFn: () =>
+      inboxRequest<string>(account, "image", { messageId, imageId }),
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+export function useRefreshInbox() {
+  const scope = useWorkspaceScope();
+  const client = useQueryClient();
+  return () => void client.invalidateQueries({ queryKey: ["inbox", scope] });
+}
+
+export function useInboxReplies(
+  account: InboxAccount,
+  messageId: string,
+  enabled: boolean,
+) {
+  const scope = useWorkspaceScope();
+  return useInfiniteQuery({
+    queryKey: ["inbox", scope, "replies", messageId],
+    enabled,
+    queryFn: ({ pageParam }) =>
+      inboxRequest<ReplyPage>(account, "replies", {
+        messageId,
+        ...(pageParam ? { cursor: pageParam } : {}),
+      }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useReplyToInboxMessage(
+  account: InboxAccount,
+  messageId: string,
+) {
+  const scope = useWorkspaceScope();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (reply: {
+      id: string;
+      body: string;
+      images?: InboxImageUpload[];
+    }) => inboxRequest<InboxReply>(account, "reply", { messageId, ...reply }),
+    onSuccess: () => {
+      // A retried reply may have been accepted before the current reply pages.
+      // Refetch with the server's cursors to keep the timeline in order.
+      void client.invalidateQueries({ queryKey: ["inbox", scope] });
+    },
+    onError: (failure) => {
+      if (inboxAccessLost(failure))
+        void client.invalidateQueries({ queryKey: ["inbox", scope] });
+    },
+  });
+}
+
 export function useSendInboxMessage(account: InboxAccount) {
   const scope = useWorkspaceScope();
   const client = useQueryClient();
@@ -122,12 +246,14 @@ export function useUpdateInboxMessage(account: InboxAccount, id: string) {
   const detailKey = ["inbox", scope, "message", id];
   const listKey = ["inbox", scope, "list"];
   return useMutation({
-    mutationFn: (input: { action: InboxAction; expectedRevision: number }) =>
+    mutationFn: (input: InboxAction & { expectedRevision: number }) =>
       inboxRequest<InboxDetail>(account, "update", { id, ...input }),
-    onSuccess: async (message) => {
+    onSuccess: async (message, { action }) => {
       await client.cancelQueries({ queryKey: detailKey, exact: true });
       client.setQueryData(detailKey, message);
       void client.invalidateQueries({ queryKey: listKey });
+      if (action === "release")
+        void client.invalidateQueries({ queryKey: detailKey, exact: true });
     },
     onError: (failure) => {
       if (

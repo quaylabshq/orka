@@ -312,9 +312,9 @@ const featureBoundaries = {
     schema: [allowlist, allowlist, allowlist],
     messages: {
       boundary:
-        "{{from}} may not import from {{to}}. Move the shared piece down into ui, platform or lib, or add the dependency to featureDependencies in eslint.config.js with a reason.",
+        "{{from}} may not import from {{to}}. Move the shared piece down into ui, platform or lib, or add the dependency to the orka/feature-boundaries options in .oxlintrc.config.js with a reason.",
       unconfigured:
-        "{{file}} must live in a renderer folder listed in featureDependencies in eslint.config.js.",
+        "{{file}} must live in a renderer folder listed in the orka/feature-boundaries options in .oxlintrc.config.js.",
     },
   },
   create(context) {
@@ -456,7 +456,36 @@ const webkitBaseline = {
   },
 };
 
+const explanatoryComment = {
+  meta: {
+    type: "suggestion",
+    docs: {
+      description:
+        "Reports comments that explain code, for the renderer comment baseline in scripts/agent-guidance.test.ts.",
+    },
+    schema: [],
+  },
+  create(context) {
+    const provenance =
+      /^(?:\/\/\/?|\/\*)\s*(?:eslint-|oxlint-|@ts-|prettier-ignore|global\s|<reference)|@license|SPDX-License|Copyright|\badapted\b/i;
+    const sourceLink = /^(?:\/\/|\/\*)\s*https?:\/\/\S+\s*(?:\*\/)?$/;
+    return {
+      Program() {
+        for (const comment of context.sourceCode.getAllComments()) {
+          const text =
+            comment.type === "Line"
+              ? `//${comment.value}`
+              : `/*${comment.value}*/`;
+          if (provenance.test(text) || sourceLink.test(text.trim())) continue;
+          context.report({ node: comment, message: text });
+        }
+      },
+    };
+  },
+};
+
 export default {
+  meta: { name: "orka" },
   rules: {
     "no-error-text-match": noErrorTextMatch,
     "no-direct-web-link": noDirectWebLink,
@@ -464,5 +493,6 @@ export default {
     "no-color-literal": noColorLiteral,
     "feature-boundaries": featureBoundaries,
     "webkit-baseline": webkitBaseline,
+    "explanatory-comment": explanatoryComment,
   },
 };

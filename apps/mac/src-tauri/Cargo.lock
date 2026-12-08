@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "portable-workspace-mac"
-version = "0.3.29"
+version = "0.3.32"
 dependencies = [
  "age",
  "base64 0.23.1",
