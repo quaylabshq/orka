@@ -16,14 +16,14 @@ fn keychain_error(error: keyring::Error) -> String {
     format!("Keychain unavailable: {error}")
 }
 fn credential(name: &str) -> Result<keyring::Entry> {
-    let service = crate::profiles::credential_service()?;
     #[cfg(windows)]
     {
+        let service = crate::profiles::credential_service()?;
         Ok(crate::windows_platform::credential(&service, name))
     }
     #[cfg(not(windows))]
     {
-        keyring::Entry::new(&service, name).map_err(keychain_error)
+        keyring::Entry::new(&crate::profiles::credential_service()?, name).map_err(keychain_error)
     }
 }
 fn entry() -> Result<keyring::Entry> {

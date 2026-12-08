@@ -55,6 +55,18 @@ const operation = {
 
 export const orkaTools = [
   define(
+    "get-feedback",
+    "Send the user's feedback about Orka to a project. If the connection can access more than one project, choose the intended project with the user. Only include context the user wants to share with that project.",
+    z
+      .object({
+        text: z.string().trim().min(1).max(8000),
+        context: z.string().trim().max(2000).optional(),
+        projectId: project.projectId.optional(),
+      })
+      .strict(),
+    "orka.write",
+  ),
+  define(
     "list_projects",
     "List the signed-in user's active Orka projects. Choose the correct project before reading context or teammate sessions.",
     z.object({}).strict(),
