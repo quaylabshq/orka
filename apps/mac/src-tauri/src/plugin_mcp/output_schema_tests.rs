@@ -1,7 +1,7 @@
 use super::output_schema::{conforms, for_tool};
 use super::*;
 
-const LOCAL: [&str; 14] = [
+const LOCAL: [&str; 16] = [
     "get_connection_status",
     "list_local_resources",
     "preview_share",
@@ -14,8 +14,10 @@ const LOCAL: [&str; 14] = [
     "repair_sync",
     "list_inbox_messages",
     "read_inbox_message",
+    "list_inbox_replies",
     "send_inbox_message",
     "update_inbox_message",
+    "reply_to_inbox_message",
 ];
 
 fn declared(schema: &Value, path: &str) {
@@ -39,7 +41,7 @@ fn declared(schema: &Value, path: &str) {
 fn local_tools_advertise_object_output_schemas_and_shared_tools_do_not() {
     let definitions = tools();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 32);
+    assert_eq!(definitions.len(), 35);
     for tool in definitions {
         let name = tool["name"].as_str().unwrap();
         if LOCAL.contains(&name) {
@@ -151,6 +153,34 @@ fn every_share_receipt_variant_conforms() {
     ] {
         check_output("share_selected", &receipt).unwrap();
     }
+}
+
+#[test]
+fn inbox_accepts_assignment_fields_without_opening_the_result_schema() {
+    let row = json!({"id":"10000000-0000-4000-8000-000000000001","projectId":null,
+        "projectName":null,"title":"Review deployment","preview":"Review the changes.",
+        "createdAt":"2026-11-20T10:30:00Z","status":"open","revision":1,
+        "authorName":"Avery Patel","sourceAgent":"codex","claimedByName":null,"claimedByYou":false});
+    let mut detail = row.clone();
+    detail["body"] = json!("Review the changes.");
+    check_output("read_inbox_message", &detail).unwrap();
+    detail["assignableAgents"] = json!([{"id":"10000000-0000-4000-8000-000000000002",
+        "name":"Claude","createdAt":"2026-11-20T10:00:00Z"}]);
+    check_output("read_inbox_message", &detail).unwrap();
+    detail["assignableAgents"][0]["secret"] = json!("unexpected");
+    assert!(check_output("read_inbox_message", &detail).is_err());
+
+    let mut assigned = row;
+    assigned["status"] = json!("claimed");
+    assigned["assignedAgentName"] = json!("Claude");
+    check_output(
+        "list_inbox_messages",
+        &json!({"items":[assigned],"nextCursor":null,
+        "projects":[],"privateAvailable":true}),
+    )
+    .unwrap();
+    assigned["body"] = json!("Review the changes.");
+    check_output("update_inbox_message", &assigned).unwrap();
 }
 
 #[test]

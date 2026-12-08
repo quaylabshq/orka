@@ -91,7 +91,11 @@ pub(crate) fn launch_locks(directory: &Path) -> std::io::Result<Option<(File, Fi
         builder.mode(0o700);
     }
     builder.create(directory)?;
-    let _ = crate::compat::set_permissions_owner_rwx(directory);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))?;
+    }
     let lock = |name| {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
