@@ -63,6 +63,30 @@ async function checkPrependAnchor(
   await expect(text).not.toContainText("Synthetic transcript begins");
 
   const scroller = view.locator(".detail-reader");
+  const lastBlock = text.locator(".transcript-block pre").filter({
+    hasText: "Exact last line",
+  });
+  // Rendering the end range precedes the virtualizer's scroll correction.
+  // Start the backward scroll only after the last line has landed in view.
+  await expect
+    .poll(() =>
+      lastBlock.evaluate(async (block) => {
+        const reader = block.closest(".detail-reader")!;
+        const top = reader.scrollTop;
+        const height = reader.scrollHeight;
+        for (let frame = 0; frame < 4; frame++) {
+          await new Promise<void>((resolve) =>
+            requestAnimationFrame(() => resolve()),
+          );
+          if (reader.scrollTop !== top || reader.scrollHeight !== height)
+            return false;
+        }
+        const bottom = block.getBoundingClientRect().bottom;
+        const viewport = reader.getBoundingClientRect();
+        return top > 0 && bottom > viewport.top && bottom <= viewport.bottom;
+      }),
+    )
+    .toBe(true);
   await scroller.evaluate((reader, atHeader) => {
     if (atHeader) {
       reader.scrollTop = 0;

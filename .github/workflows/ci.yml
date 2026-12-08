@@ -10,6 +10,8 @@ permissions:
   actions: read
   contents: read
 concurrency:
+  # A new run supersedes only earlier runs of the same PR. Main, merge queue
+  # and manual runs each get their own group and complete independently.
   group: checks-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
@@ -111,17 +113,33 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
-      - uses: ./.github/actions/playwright
-        with:
-          browser: webkit
-          run-frontend-checks: "true"
-      - name: Run the WebKit compatibility tests against the validated build
-        env:
-          ORKA_UI_REUSE_BUILD: "1"
-        run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
+      - run: scripts/ci-checks.sh
       - uses: ./.github/actions/budget
         with:
           seconds: 120
+  frontend-webkit:
+    name: Frontend WebKit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/setup
+      - name: Run the WebKit compatibility tests against the production build
+        # Match Playwright in bun.lock. The image ships the browser and system
+        # libraries together, avoiding a live install from the apt mirror.
+        run: |
+          docker run --rm --init --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work" \
+            --mount "type=bind,src=$RUNNER_TEMP/bun,dst=/ci-bun,readonly" \
+            --workdir /work --env CI=1 --env PATH=/ci-bun:/usr/local/bin:/usr/bin:/bin \
+            mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f \
+            bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
   frontend-ui-1:
     name: Frontend Chromium (1/6)
     runs-on: ubuntu-24.04
@@ -170,7 +188,7 @@ jobs:
         id: chromium
         if: steps.plan.outputs.tests != '0'
         env:
-          ORKA_UI_MAP: ${{ github.event_name == 'push' && '1' || '' }}
+          ORKA_UI_MAP: ${{ github.ref == 'refs/heads/main' && '1' || '' }}
         run: |
           ORKA_UI_DIAGNOSTICS="$RUNNER_TEMP/chromium-summary.json" \
             bunx playwright test --test-list "$RUNNER_TEMP/tests.txt" --reporter=list,./tests/ui/support/plan-reporter.ts,./scripts/ci-ui-diagnostics.mjs
@@ -203,7 +221,7 @@ jobs:
       # Main also records coverage for the selection map, which makes each test slower.
       - uses: ./.github/actions/budget
         with:
-          seconds: ${{ github.event_name == 'push' && 1080 || 720 }}
+          seconds: ${{ github.ref == 'refs/heads/main' && 1080 || 720 }}
   frontend-ui-2:
     name: Frontend Chromium (2/6)
     runs-on: ubuntu-24.04
@@ -244,17 +262,18 @@ jobs:
     needs:
       - pull-request-description
       - frontend-quality
+      - frontend-webkit
       - frontend-ui-1
       - frontend-ui-2
       - frontend-ui-3
       - frontend-ui-4
       - frontend-ui-5
       - frontend-ui-6
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - name: Require the design tier check, frontend validation, and every browser shard
+      - name: Require the design tier check, frontend validation, WebKit, and every Chromium shard
         env:
           EVENT: ${{ github.event_name }}
           NEEDS: ${{ toJSON(needs) }}
@@ -263,7 +282,7 @@ jobs:
             ."pull-request-description".result ==
               (if $event == "pull_request" then "success" else "skipped" end)
             and
-              (del(."pull-request-description") | length == 7 and all(.[]; .result == "success"))
+              (del(."pull-request-description") | length == 8 and all(.[]; .result == "success"))
           ' <<< "$NEEDS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -279,7 +298,8 @@ jobs:
         run: bun scripts/ui-plan.ts --shards 6 --verify "$RUNNER_TEMP/ui-plan"
   ui-map:
     name: Record which tests run which code
-    if: github.event_name == 'push'
+    # A manual run on main exercises the same coverage checks as a push.
+    if: github.ref == 'refs/heads/main'
     needs:
       [
         frontend-ui-1,
@@ -304,6 +324,7 @@ jobs:
           path: ${{ runner.temp }}/ui-plan
       - run: bun scripts/ui-plan.ts --merge "$RUNNER_TEMP/ui-plan" --commit "$GITHUB_SHA" --out artifacts/ui-map.json
       - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: github.event_name == 'push'
         with:
           key: ui-map-${{ github.sha }}
           path: artifacts/ui-map.json
@@ -324,8 +345,11 @@ jobs:
       - uses: ./.github/actions/budget
         with:
           seconds: 180
-  mac-rust:
-    name: macOS Rust checks
+  mac:
+    # Keep the required context on the runner that performs the checks. One
+    # ARM allocation covers Rust and packaging, with no downstream gate left
+    # waiting on a second queue or reporting failure after PR cancellation.
+    name: macOS desktop
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -345,8 +369,10 @@ jobs:
         id: cargo
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          key: ${{ runner.os }}-${{ runner.arch }}-native-checks-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-native-checks-${{ steps.rust.outputs.cachekey }}-
+          key: ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-native-desktop-${{ steps.rust.outputs.cachekey }}-
+            ${{ runner.os }}-${{ runner.arch }}-native-checks-${{ steps.rust.outputs.cachekey }}-
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
@@ -357,47 +383,15 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       - run: bun run licenses:check
       # Native fixtures share process-wide environment variables and file locks.
-      - run: cargo fmt --check && cargo test --locked -- --test-threads=1 && cargo clippy --locked --all-targets -- -D warnings
+      - name: Run macOS Rust checks
+        run: cargo fmt --check && cargo test --locked -- --test-threads=1 && cargo clippy --locked --all-targets -- -D warnings
         working-directory: apps/mac/src-tauri
-      - name: Seed the Cargo cache from main
-        if: github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          key: ${{ steps.cargo.outputs.cache-primary-key }}
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            apps/mac/src-tauri/target/
       - uses: ./.github/actions/budget
         with:
           seconds: 600
-  mac-app:
-    name: macOS packaging and app checks
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          filter: blob:none
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-      - uses: ./.github/actions/setup
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        id: rust
-      - name: Restore Cargo dependencies and build outputs
-        id: cargo
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          key: ${{ runner.os }}-${{ runner.arch }}-native-app-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('apps/mac/src-tauri/Cargo.lock', 'apps/mac/src-tauri/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-${{ runner.arch }}-native-app-${{ steps.rust.outputs.cachekey }}-
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            apps/mac/src-tauri/target/
+      - name: Start the macOS packaging and app checks budget
+        id: app-start
+        run: echo "seconds=$(date +%s)" >> "$GITHUB_OUTPUT"
       - name: Test the plugin package and macOS resolver
         run: bun test --isolate=modules ./tests/plugin-package.test.ts ./tests/plugin-resolver.test.ts
       - run: bun run package:local
@@ -420,17 +414,4 @@ jobs:
       - uses: ./.github/actions/budget
         with:
           seconds: 360
-  mac:
-    name: macOS desktop
-    needs: [mac-rust, mac-app]
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - name: Require Rust, package and app checks
-        env:
-          RUST_RESULT: ${{ needs.mac-rust.result }}
-          APP_RESULT: ${{ needs.mac-app.result }}
-        run: |
-          test "$RUST_RESULT" = success
-          test "$APP_RESULT" = success
+          started-at: ${{ steps.app-start.outputs.seconds }}

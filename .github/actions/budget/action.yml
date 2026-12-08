@@ -1,9 +1,12 @@
 name: Job budget
-description: Fails the job when it has run longer than its budget, counted from when a runner picked it up.
+description: Enforces a time budget from runner assignment or an explicit start time.
 inputs:
   seconds:
     description: The most seconds the job may run. Lower it as the job gets faster, never raise it.
     required: true
+  started-at:
+    description: Optional Unix timestamp in seconds for a phase within this job.
+    required: false
 runs:
   using: composite
   steps:
@@ -11,11 +14,15 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         BUDGET: ${{ inputs.seconds }}
+        STARTED_AT: ${{ inputs.started-at }}
       run: |
-        started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-          --jq ".jobs[] | select(.runner_name == \"$RUNNER_NAME\" and .status == \"in_progress\") | .started_at | fromdateiso8601")
+        started=$STARTED_AT
         if [ -z "$started" ]; then
-          echo "::error title=Job budget::Could not find this job's start time"
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq ".jobs[] | select(.runner_name == \"$RUNNER_NAME\" and .status == \"in_progress\") | .started_at | fromdateiso8601")
+        fi
+        if [[ ! "$started" =~ ^[0-9]+$ ]]; then
+          echo "::error title=Job budget::Could not find a valid start time"
           exit 1
         fi
         elapsed=$(( $(date +%s) - started ))
