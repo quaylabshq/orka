@@ -372,9 +372,7 @@ if (import.meta.main) {
   );
   if (list.status !== 0)
     throw new Error(`playwright --list failed: ${list.stderr}`);
-  const listed = listTests(list.stdout).filter(
-    (id) => !id.startsWith("webkit-baseline.spec.ts"),
-  );
+  const listed = listTests(list.stdout);
   let selection: Selection = { everything: true, reason: "full run" };
   if (args.has("changed")) {
     if (!map) selection = { everything: true, reason: `no map at ${mapPath}` };
