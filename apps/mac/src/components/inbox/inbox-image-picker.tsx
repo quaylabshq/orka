@@ -142,7 +142,7 @@ export function InboxImagePicker({
         <ul aria-label="Selected images">
           {selection.files.map(({ id, file }) => (
             <li key={id}>
-              <span>{file.name}</span>
+              <bdi title={file.name}>{file.name}</bdi>
               <IconButton
                 icon={XIcon}
                 type="button"

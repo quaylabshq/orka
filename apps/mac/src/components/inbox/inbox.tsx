@@ -476,7 +476,12 @@ function MessageReader({
                 {hasMetadata && (
                   <details className="inbox-details">
                     <summary>Metadata</summary>
-                    <pre className="inbox-metadata-json">
+                    <pre
+                      className="inbox-metadata-json"
+                      role={showDetails ? "region" : undefined}
+                      aria-label={showDetails ? "Message metadata" : undefined}
+                      tabIndex={showDetails ? 0 : undefined}
+                    >
                       {JSON.stringify(metadata, null, 2)}
                     </pre>
                   </details>

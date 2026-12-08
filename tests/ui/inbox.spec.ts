@@ -214,6 +214,51 @@ test("sends images in new messages and replies from the Inbox", async ({
   expect(calls[1].input).toEqual(calls[2].input);
 });
 
+test("keeps a compact thread readable with four long attachment names in the reply", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { imagesSupported: true });
+  await page.evaluate(() => {
+    (window as unknown as InboxFixture).inboxState.items[0].title =
+      "Release review ".repeat(10).trim();
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: /^Release review/ }).click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  const draft = reader.getByRole("textbox", { name: "Write a reply" });
+  const text = "Validation notes for the release.\n\n".repeat(50);
+  await draft.fill(text);
+  const files = Array.from({ length: 4 }, (_, index) => ({
+    ...sampleImageUpload,
+    name: `release-${index}-${"x".repeat(140)}.png`,
+  }));
+  await reader.locator('input[type="file"]').setInputFiles(files);
+  const attachments = reader.getByRole("list", { name: "Selected images" });
+  await expect(attachments.getByRole("listitem")).toHaveCount(4);
+  const scroll = reader.getByRole("region", { name: "Message and replies" });
+  await expect(
+    reader.getByText(/The new welcome screen is ready/),
+  ).toBeInViewport();
+  expect((await scroll.boundingBox())!.height).toBeGreaterThan(100);
+  await expect(
+    reader.getByRole("button", { name: "Send reply" }),
+  ).toBeInViewport();
+  const last = files.at(-1)!;
+  await expect(attachments.getByText(last.name)).toHaveAttribute(
+    "title",
+    last.name,
+  );
+  await attachments
+    .getByRole("button", { name: `Remove ${last.name}` })
+    .click();
+  await expect(attachments.getByRole("listitem")).toHaveCount(3);
+  await expect(
+    reader.getByRole("button", { name: "Attach images" }),
+  ).toBeFocused();
+  await expect(draft).toHaveValue(text);
+});
+
 test("opens a chronological conversation and loads older replies", async ({
   page,
 }) => {
@@ -441,6 +486,34 @@ test("preserves the selected thread, draft and keyboard focus across resizing", 
   await expect(
     reader.getByRole("button", { name: "Back to Inbox" }),
   ).toBeFocused();
+});
+
+test("keeps compact replies near the original message when expanding long metadata", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { threadReplies: 2 });
+  await page.evaluate(() => {
+    (window as unknown as InboxFixture).inboxState.items[0].metadata = {
+      notes: "Release validation. ".repeat(160),
+    };
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  const replies = page.getByRole("heading", { name: "2 replies" });
+  await expect(replies).toBeVisible();
+  const repliesTop = (await replies.boundingBox())!.y;
+  await page.getByText("Metadata", { exact: true }).click();
+  const metadata = page.getByRole("region", { name: "Message metadata" });
+  await expect(metadata).toBeVisible();
+  expect(
+    await metadata.evaluate(
+      (element) => element.scrollHeight - element.clientHeight,
+    ),
+  ).toBeGreaterThan(100);
+  expect((await replies.boundingBox())!.y).toBeCloseTo(repliesTop, 0);
 });
 
 test("identifies source agents without hiding the author or sender", async ({
