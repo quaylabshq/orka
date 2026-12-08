@@ -30,6 +30,7 @@ assert.deepEqual(
     "031_inbox_replies.sql",
     "032_inbox_source_agent.sql",
     "033_inbox_agent_identity.sql",
+    "035_feedback.sql",
   ],
 );
 const forbidden = files.filter((path) => {

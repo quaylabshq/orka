@@ -479,7 +479,7 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
     assert_eq!(
         plugin_connection::authorize(&active, secret, &["orka.read"])
             .unwrap()
-            .inbox_source_agent,
+            .source_agent,
         Some("codex")
     );
     assert!(plugin_connection::plugin_connection_attention(true, None)
@@ -490,7 +490,7 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
     assert_eq!(
         plugin_connection::authorize(&resumed, secret, &["orka.read"])
             .unwrap()
-            .inbox_source_agent,
+            .source_agent,
         Some("claude")
     );
     assert!(plugin_connection::plugin_connection_attention(true, None)
@@ -513,7 +513,7 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
         assert_eq!(
             plugin_connection::authorize(&id, secret, &["orka.read"])
                 .unwrap()
-                .inbox_source_agent,
+                .source_agent,
             Some(source)
         );
     }
@@ -525,6 +525,93 @@ fn sign_in_connector_fixture(f: &Fixture) {
         "user":{"id":account_id},"access_token":"fixture","refresh_token":"fixture"
     }))
     .unwrap();
+}
+
+#[tokio::test]
+async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+    let f = Fixture::new();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    crate::env::test_support::install_memory_keychain();
+    db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
+    sign_in_connector_fixture(&f);
+    let args =
+        json!({"text":"Synthetic feedback","context":"Test session","projectId":f.project["id"]});
+    let confirmation =
+        json!({"message":"Feedback sent to your Orka project.","projectId":f.project["id"]});
+    let expected = json!({"name":"get-feedback","arguments":args});
+    let receipt = json!({"structuredContent":confirmation,"content":[{"type":"text","text":confirmation.to_string()}]});
+    let service = tokio::spawn(async move {
+        for client in [None, Some("codex"), Some("claude")] {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let route = if client.is_some() {
+                "POST /v2/connector/tools HTTP/1.1"
+            } else {
+                "GET /v2/instance HTTP/1.1"
+            };
+            assert_eq!(line.trim_end(), route);
+            let mut headers = std::collections::HashMap::new();
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
+            }
+            assert_eq!(headers["authorization"], "Bearer fixture");
+            assert_eq!(
+                headers.get("x-orka-feedback-client").map(String::as_str),
+                client
+            );
+            let payload = if client.is_some() {
+                let mut body = vec![0; headers["content-length"].parse().unwrap()];
+                stream.read_exact(&mut body).await.unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
+                receipt.to_string()
+            } else {
+                json!({"desktopConnector":1}).to_string()
+            };
+            let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+            stream
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .unwrap();
+        }
+    });
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let secret = "f".repeat(64);
+    for app in [AssistantApp::Codex, AssistantApp::ClaudeCode] {
+        let id = Uuid::new_v4().to_string();
+        let request =
+            plugin_connection::initialize_session(&id, &secret, "Fixture", &peer, Some(app))
+                .unwrap();
+        assert_eq!(
+            plugin_connection::plugin_authorization(
+                "approve".into(),
+                json!({"requestId":request["requestId"],"scopes":["orka.read","orka.write"]}),
+            )
+            .await
+            .unwrap(),
+            json!({"approved":true})
+        );
+        let result = crate::plugin_mcp::call_session(&id, &secret, "get-feedback", &args)
+            .await
+            .unwrap();
+        assert_eq!(result["structuredContent"], confirmation);
+    }
+    service.await.unwrap();
 }
 
 #[tokio::test]

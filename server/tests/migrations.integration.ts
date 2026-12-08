@@ -61,6 +61,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "031_inbox_replies.sql",
       "032_inbox_source_agent.sql",
       "033_inbox_agent_identity.sql",
+      "035_feedback.sql",
     ],
   );
   await database(async (pool) => {
@@ -83,6 +84,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "031_inbox_replies.sql",
       "032_inbox_source_agent.sql",
       "033_inbox_agent_identity.sql",
+      "035_feedback.sql",
     ]);
     assert.equal(
       (
@@ -90,7 +92,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
           "select count(*) from pg_tables where schemaname='orka'",
         )
       ).rows[0].count,
-      "50",
+      "51",
     );
     const project = randomUUID(),
       owner = randomUUID();
@@ -125,6 +127,7 @@ await test("a fresh server installs the baseline and GitHub migration atomically
       "031_inbox_replies.sql",
       "032_inbox_source_agent.sql",
       "033_inbox_agent_identity.sql",
+      "035_feedback.sql",
     ]);
   });
 });
@@ -216,6 +219,7 @@ await test("an existing baseline upgrades GitHub tables without replacing projec
       "031_inbox_replies.sql",
       "032_inbox_source_agent.sql",
       "033_inbox_agent_identity.sql",
+      "035_feedback.sql",
     ]);
     assert.equal(
       (
@@ -321,6 +325,7 @@ await test("baseline failure rolls back its DDL and ledger without touching pre-
       "031_inbox_replies.sql",
       "032_inbox_source_agent.sql",
       "033_inbox_agent_identity.sql",
+      "035_feedback.sql",
     ]);
   });
 });
@@ -365,6 +370,7 @@ await test("resetting a completed historical ledger is explicit and preserves ap
       "031_inbox_replies.sql",
       "032_inbox_source_agent.sql",
       "033_inbox_agent_identity.sql",
+      "035_feedback.sql",
     ]);
     assert.equal(
       (

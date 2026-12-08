@@ -108,6 +108,7 @@ Reads require `orka.read`. Shared writes and local maintenance require `orka.wri
 | Shared context            | `get_profile`, `list_projects`, `get_project_context`, `list_team_members`, `list_sessions`, `fetch_resource`, `prepare_claude_handoff`, `search_resources` |
 | History and shared skills | `get_resource_history`, `compare_revisions`, `list_skills`                                                                                                  |
 | Shared writes and reviews | `create_memory`, `update_plan`, `resolve_conflict`, `get_permissions`, `update_permissions`, `list_requests`, `review_request`                              |
+| Orka feedback             | `get-feedback`                                                                                                                                              |
 | Private local snapshots   | `list_local_resources`, `preview_share`, `share_selected`                                                                                                   |
 | Local installation        | `list_local_skills`, `install_skill`                                                                                                                        |
 | Session opening           | `open_session`                                                                                                                                              |
@@ -123,6 +124,10 @@ Session conflicts remain separately reviewable until resolved.
 Supply exact project/repository IDs returned by tools. The desktop derives account and service internally. Do not pass account IDs, desktop tokens or connection proofs. Use `list_skills` for accepted shared skills and `list_local_skills` for local/global/shared install packages. Installation uses the returned `origin`, `skillId`, `snapshotHash` and shared `expectedRevision`; it preserves supporting files, executable flags and divergent destination files. Installing does not execute a skill or enable sharing.
 
 Keep operation IDs when retrying uncertain writes. Reread stale revisions before reconciling. Report `queued`, `approval_required` and `conflict` accurately; scheduling work is not completed synchronization. Retry/repair preserve pending bytes and request identities.
+
+## Orka feedback
+
+With Write access and a compatible service, use `get-feedback` to send text the user wants to share with their Orka project. Pass `text` and optionally `context` about a resource or session. If the account can access more than one project, pass the intended `projectId` from `list_projects`. The service records the signed-in account and the assistant when Orka can verify it. The tool confirms delivery. Project members can read feedback in the Orka Dashboard.
 
 ## Cloud inbox
 

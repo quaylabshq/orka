@@ -177,7 +177,7 @@ pub(crate) struct Binding {
     #[serde(default)]
     pub(crate) session_id: Option<String>,
     #[serde(skip)]
-    pub(crate) inbox_source_agent: Option<&'static str>,
+    pub(crate) source_agent: Option<&'static str>,
     #[serde(skip)]
     pub(crate) inbox_write_allowed: bool,
 }
@@ -197,7 +197,7 @@ impl Binding {
             device_id: db::device(&db)?,
             generation: generation()?,
             session_id: None,
-            inbox_source_agent: None,
+            source_agent: None,
             inbox_write_allowed: false,
         })
     }
@@ -488,7 +488,7 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
     }
     binding.session_id = value["id"].as_str().map(String::from);
     binding.inbox_write_allowed = has_scope(INBOX_SCOPE) && has_scope("orka.write");
-    binding.inbox_source_agent = match value["assistantApp"].as_str() {
+    binding.source_agent = match value["assistantApp"].as_str() {
         Some("codex") => Some("codex"),
         Some("claude_code" | "claude_desktop") => Some("claude"),
         Some("opencode") => Some("opencode"),
