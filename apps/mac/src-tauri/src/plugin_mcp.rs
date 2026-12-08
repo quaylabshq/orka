@@ -20,7 +20,7 @@ pub fn tools() -> Value {
     ];
     for (name, description, extra, required) in [
         ("list_local_resources", "Find local memories, skills, plans, or sessions, including categories with automatic sharing off. Returns metadata only; do not infer the current session from recency.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"sourceId":{"type":"string","format":"uuid"},"nativeId":{"type":"string"},"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0}}), vec!["kind"]),
-        ("preview_share", "Freeze one selected local snapshot and inspect its title, files, size, and token before an explicitly requested team share. Check the preview format before sharing. Compact snapshots contain the readable conversation and any opted-in tool details. A Pi preview with piScope includes the complete saved tree, including hidden tool records and reasoning. Future turns are excluded.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"resourceId":{"type":"string","format":"uuid"}}), vec!["kind","resourceId"]),
+        ("preview_share", "Freeze one selected local snapshot and inspect its title, files, size, note and token before an explicitly requested team share. Tell the user about any project-relative file paths disclosed in the preview note before calling share_selected. Compact snapshots contain the readable conversation and any opted-in tool details. A Pi preview with piScope includes the complete saved tree, including hidden tool records and reasoning. Future turns are excluded.", json!({"kind":{"type":"string","enum":["memory","skill","plan","session"]},"resourceId":{"type":"string","format":"uuid"}}), vec!["kind","resourceId"]),
         ("share_selected", "Publish the exact previewed snapshot only when the user explicitly asks to share or update it. If the Pi preview includes piScope, tell the user that team members with access will receive the complete tree and ask for consent unless the user explicitly authorized that scope. Automatic-sharing settings remain unchanged. Report the receipt status: published, queued, conflict, approval_required, or review_closed. For review_closed, report result.request.status (approved, rejected or stale).", json!({"previewToken":{"type":"string","format":"uuid"},"acknowledgedPiPreviewToken":{"type":"string","format":"uuid","description":"For a Pi session only, repeat this exact previewToken after the user authorizes sharing the complete frozen tree."}}), vec!["previewToken"]),
         ("list_local_skills", "Discover complete local, global agent, and cached shared skill packages on this machine. Shared cache may be stale; list_skills checks current shared access. Returns metadata and hashes, never publishes content.", json!({"sourceId":{"type":"string","format":"uuid"},"query":{"type":"string","maxLength":200},"offset":{"type":"integer","minimum":0,"maximum":2147483647}}), vec![]),
         ("install_skill", "Install a complete selected skill package into the selected project (Codex and Claude mirrors) or this machine's Codex or Claude skill home. Requires an explicit user installation request and the reviewed snapshotHash. Shared skills also require expectedRevision and fresh server authorization. Reinstalling matching content replaces the package directory. Differing existing skill directories are preserved.", json!({"skillId":{"type":"string","maxLength":128},"origin":{"type":"string","enum":["local","global","shared"]},"sourceId":{"type":"string","format":"uuid"},"target":{"type":"string","enum":["project","codex","claude"]},"snapshotHash":{"type":"string","maxLength":64},"expectedRevision":{"type":"integer","minimum":1}}), vec!["skillId","origin","target","snapshotHash"]),
@@ -84,8 +84,10 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
         "repair_sync" => ("Repair sync", false, true, false, true),
         "list_inbox_messages" => ("List inbox messages", true, false, true, false),
         "read_inbox_message" => ("Read inbox message", true, false, true, false),
+        "list_inbox_replies" => ("List inbox replies", true, false, true, false),
         "send_inbox_message" => ("Send inbox message", false, false, true, false),
         "update_inbox_message" => ("Update inbox message", false, false, false, false),
+        "reply_to_inbox_message" => ("Reply to inbox message", false, false, true, false),
         "get_profile" => ("Get profile", true, false, true, false),
         "list_projects" => ("List projects", true, false, true, false),
         "get_project_context" => ("Get project context", true, false, true, false),
@@ -190,17 +192,25 @@ pub(crate) async fn call_session(
         return plugin_connection::session_status(id, secret)
             .and_then(|status| structured(name, status));
     }
-    if let Some((action, input)) = inbox_tools::request(name, arguments)? {
+    if let Some(request) = inbox_tools::request(name, arguments)? {
+        let action = request.action;
         let scope = plugin_connection::INBOX_SCOPE;
-        let scopes: &[&str] = if matches!(action, "send" | "update") {
+        let scopes: &[&str] = if matches!(action, "send" | "update" | "reply") {
             &[scope, "orka.write"]
         } else {
             &[scope]
         };
         let binding = plugin_connection::authorize(id, secret, scopes)?;
-        let result =
-            crate::inbox::run(action, &binding.account_id, &binding.service_origin, &input).await?;
+        let mut result = crate::inbox::run(
+            action,
+            &binding.account_id,
+            &binding.service_origin,
+            &request.input,
+            crate::inbox::InboxClient::Connector(request.source_agent(binding.inbox_source_agent)),
+        )
+        .await?;
         binding.check_current()?;
+        inbox_tools::limit_assignment_access(action, binding.inbox_write_allowed, &mut result);
         return structured(name, result);
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
