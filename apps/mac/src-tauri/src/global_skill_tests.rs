@@ -20,6 +20,16 @@ fn scan(f: &Fixture) -> Value {
     serde_json::to_value(global_skills::scan(&f.db, &f.project).unwrap()).unwrap()
 }
 
+/// Puts a stand-in executable where Orka looks for an assistant's CLI.
+pub(super) fn assistant_cli(f: &Fixture, executable: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = f._home.path().join(".local/bin").join(executable);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "#!/bin/sh\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
 fn mock_skill_refresh(f: &Fixture) {
     use std::os::unix::fs::PermissionsExt;
     let bin = f._home.path().join(".local/bin");
@@ -273,10 +283,12 @@ fn global_skills_scan_attributes_each_assistants_folders_and_the_shared_agents_f
     let result = scan(&f);
     assert!(result["errors"].as_array().unwrap().is_empty());
     assert_eq!(result["skills"].as_array().unwrap().len(), 9, "{result}");
+    // No assistant is installed in this home. Each folder still belongs to
+    // its assistant, and the shared folder stays Codex's.
     for (name, expected) in [
         ("codex-own", json!(["codex"])),
         ("claude-own", json!(["claude"])),
-        ("shared", json!(["codex", "opencode", "pi", "antigravity"])),
+        ("shared", json!(["codex"])),
         ("opencode-own", json!(["opencode"])),
         ("opencode-singular", json!(["opencode"])),
         ("pi-own", json!(["pi"])),
@@ -299,12 +311,47 @@ fn global_skills_scan_attributes_each_assistants_folders_and_the_shared_agents_f
     assert!(result["errors"].as_array().unwrap().is_empty());
     assert_eq!(result["skills"].as_array().unwrap().len(), 9, "{result}");
     assert_eq!(sources(&result, "pi-own"), json!(["opencode", "pi"]));
-    assert_eq!(
-        sources(&result, "shared"),
-        json!(["codex", "opencode", "pi", "antigravity", "claude"])
-    );
+    assert_eq!(sources(&result, "shared"), json!(["codex", "claude"]));
     assert!(f.outbox().is_empty());
     assert!(f.resources().is_empty());
+}
+
+#[test]
+fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_installed_here() {
+    let f = Fixture::new();
+    global(&f, ".agents", "shared");
+    global(&f, ".config/opencode", "opencode-own");
+    let shared = || sources(&scan(&f), "shared");
+
+    // Codex alone, and no assistant at all, look as they did when only Codex
+    // was known.
+    assert_eq!(shared(), json!(["codex"]));
+    let codex = assistant_cli(&f, "codex");
+    assert_eq!(shared(), json!(["codex"]));
+    f.mock_claude();
+    assert_eq!(shared(), json!(["codex"]));
+
+    fs::remove_file(codex).unwrap();
+    assistant_cli(&f, "pi");
+    assert_eq!(shared(), json!(["pi"]));
+    assistant_cli(&f, "opencode");
+    assert_eq!(shared(), json!(["opencode", "pi"]));
+    assistant_cli(&f, "codex");
+    assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
+    let antigravity = assistant_cli(&f, "agy");
+    assert_eq!(shared(), json!(["codex", "opencode", "pi", "antigravity"]));
+
+    // A file that cannot run is not an installed assistant.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(antigravity, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
+
+    // An assistant's own folder is its own whether or not it is installed.
+    fs::remove_dir_all(f._home.path().join(".local/bin")).unwrap();
+    let result = scan(&f);
+    assert_eq!(sources(&result, "opencode-own"), json!(["opencode"]));
+    assert_eq!(sources(&result, "shared"), json!(["codex"]));
+    assert!(result["errors"].as_array().unwrap().is_empty());
 }
 
 #[test]

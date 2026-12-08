@@ -131,6 +131,10 @@ fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_
     let shared = home.join(".agents/skills/shared-example");
     fs::create_dir_all(&shared).unwrap();
     fs::write(shared.join("SKILL.md"), "Shared folder fixture").unwrap();
+    // The shared folder lists the assistants installed here, as the picker does.
+    for executable in ["opencode", "pi"] {
+        super::global_skill_tests::assistant_cli(&f, executable);
+    }
     let list = operations::skills(&f.db, &f.project, &input(&f)).unwrap();
     crate::plugin_mcp::check_output("list_local_skills", &list).unwrap();
     assert!(list["errors"].as_array().unwrap().is_empty(), "{list}");
@@ -149,10 +153,7 @@ fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_
         providers("example"),
         [r#"["antigravity"]"#, r#"["opencode"]"#, r#"["pi"]"#]
     );
-    assert_eq!(
-        providers("shared-example"),
-        [r#"["codex","opencode","pi","antigravity"]"#]
-    );
+    assert_eq!(providers("shared-example"), [r#"["opencode","pi"]"#]);
     assert!(f.outbox().is_empty());
 }
 

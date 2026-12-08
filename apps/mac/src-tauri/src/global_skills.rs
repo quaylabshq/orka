@@ -42,7 +42,7 @@ pub struct Scan {
 /// Assistants whose own global skill folders Orka reads and installs into.
 pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "antigravity"];
 
-/// Assistants that load `~/.agents/skills`. Claude Code does not.
+/// Assistants that can load `~/.agents/skills`. Claude Code does not.
 const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
 
 /// OpenCode's configuration folder. `XDG_CONFIG_HOME` moves it the way
@@ -82,24 +82,44 @@ pub(crate) fn assistant_skills(
     })
 }
 
-/// Every global skill folder with the assistants that load it.
-fn roots() -> Result<Vec<(Vec<&'static str>, PathBuf)>> {
+/// Whether this assistant's executable is on this machine, found by the same
+/// lookup that offers the assistant for sessions.
+fn present(assistant: &str) -> bool {
+    let found = native::installed(assistant).unwrap_or_default();
+    // Tests see only the assistants inside their temporary home.
+    if cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some() {
+        return db::home().is_ok_and(|home| found.iter().any(|binary| binary.starts_with(&home)));
+    }
+    !found.is_empty()
+}
+
+/// The assistants on this machine that load `~/.agents/skills`. When none is
+/// found, its skills stay Codex's, as they were when Orka knew only Codex.
+fn agents_folder_readers() -> Vec<&'static str> {
+    let readers: Vec<_> = AGENTS_FOLDER_READERS
+        .into_iter()
+        .filter(|assistant| present(assistant))
+        .collect();
+    if readers.is_empty() {
+        vec!["codex"]
+    } else {
+        readers
+    }
+}
+
+/// Every global skill folder with the assistant it belongs to. The shared
+/// `~/.agents/skills` belongs to none.
+fn roots() -> Result<Vec<(Option<&'static str>, PathBuf)>> {
     let mut roots = Vec::new();
     for assistant in ASSISTANTS {
         let (home, installed, also_read) = assistant_skills(assistant)?;
         for folder in std::iter::once(&installed).chain(also_read) {
-            roots.push((vec![assistant], home.join(folder)));
+            roots.push((Some(assistant), home.join(folder)));
         }
     }
     // The first root to reach a skill names it, so the shared folder stays
     // where it has always been scanned: right after Codex's own.
-    roots.insert(
-        1,
-        (
-            AGENTS_FOLDER_READERS.to_vec(),
-            db::home()?.join(".agents/skills"),
-        ),
-    );
+    roots.insert(1, (None, db::home()?.join(".agents/skills")));
     Ok(roots)
 }
 
@@ -176,7 +196,7 @@ fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
 pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
     let mut skills: BTreeMap<PathBuf, GlobalSkill> = BTreeMap::new();
     let mut errors = Vec::new();
-    for (readers, root) in roots()? {
+    for (owner, root) in roots()? {
         match fs::metadata(&root) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
@@ -185,6 +205,7 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
             }
             Ok(_) => (),
         }
+        let readers = owner.map_or_else(agents_folder_readers, |assistant| vec![assistant]);
         let mut entries = WalkDir::new(&root).follow_links(true).into_iter();
         while let Some(entry) = entries.next() {
             let entry = match entry {
