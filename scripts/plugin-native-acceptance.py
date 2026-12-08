@@ -1,4 +1,5 @@
 import argparse, base64, hashlib, http.server, json, os, pathlib, queue, sqlite3, subprocess, tempfile, threading, uuid, socket, struct, time, sys, signal, fcntl
+from urllib.parse import parse_qs
 
 parser = argparse.ArgumentParser(
     description="Exercise local Orka plugin operations with disposable native and HTTP fixtures."
@@ -13,6 +14,14 @@ parser.add_argument("--service-fixture", type=pathlib.Path)
 parser.add_argument(
     "--pi", type=pathlib.Path,
     help="Also check an installed Pi CLI against the synthetic service.",
+)
+parser.add_argument(
+    "--opencode", type=pathlib.Path,
+    help="Also check that an installed OpenCode CLI registers the bridge in an isolated home.",
+)
+parser.add_argument(
+    "--agy", type=pathlib.Path,
+    help="Also check that an installed Antigravity CLI registers the bridge in an isolated home.",
 )
 options = parser.parse_args()
 if options.pi and options.service_fixture:
@@ -40,7 +49,11 @@ if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
 active_user = uid
-scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session"]
+scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox"]
+inbox_messages = {}
+inbox_details_supported = False
+inbox_threads_supported = False
+inbox_replies = {}
 
 def compact(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -179,8 +192,99 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.respond({})
             else:
                 self.respond(blobs[digest], raw=True)
+        elif self.path.split("?", 1)[0] == "/v2/inbox":
+            query = parse_qs(self.path.partition("?")[2])
+            assert query["details"] == query["threads"] == query["agent"] == query["agentIdentity"] == ["1"]
+            source_agent = self.headers.get("X-Orka-Inbox-Agent")
+            if self.command == "POST":
+                fields = {"id", "projectId", "title", "body"}
+                if inbox_details_supported:
+                    fields.update(("author", "metadata"))
+                assert set(body).issubset(fields)
+                ident = str(uuid.uuid4())
+                project = body.get("projectId")
+                assert project is None or project == pid
+                message = {
+                    "id": ident, "projectId": project,
+                    "projectName": "Native fixture" if project else None,
+                    "title": body["title"], "preview": body["body"], "body": body["body"],
+                    "createdAt": "2026-01-01T00:00:00Z", "status": "open", "revision": 1,
+                    "authorName": "Fixture member", "claimedByName": None, "claimedByYou": False,
+                }
+                if source_agent:
+                    message["sourceAgent"] = source_agent
+                if inbox_details_supported:
+                    metadata = dict(body.get("metadata", {}))
+                    if project:
+                        metadata.update(projectId=project, projectName="Native fixture")
+                    message.update(author=body.get("author"), metadata=metadata)
+                if inbox_threads_supported:
+                    message.update(replyCount=0, lastActivityAt=message["createdAt"])
+                inbox_messages[ident] = message
+                self.respond(message)
+            else:
+                assert source_agent is None
+                self.respond({
+                    "items": [
+                        {key: value for key, value in item.items() if key not in {"body", "metadata"}}
+                        for item in sorted(
+                            inbox_messages.values(),
+                            key=lambda item: item.get("lastActivityAt", item["createdAt"]),
+                            reverse=True,
+                        )
+                    ],
+                    "nextCursor": None, "privateAvailable": True,
+                    "projects": [{"id": pid, "name": "Native fixture"}],
+                    **({"detailsSupported": True} if inbox_details_supported else {}),
+                    **({"threadsSupported": True} if inbox_threads_supported else {}),
+                })
+        elif self.path.startswith("/v2/inbox/"):
+            path, _, query = self.path.partition("?")
+            query = parse_qs(query)
+            assert query.pop("agent") == ["1"]
+            assert query.pop("agentIdentity") == ["1"]
+            source_agent = self.headers.get("X-Orka-Inbox-Agent")
+            if path.endswith("/replies"):
+                if not inbox_threads_supported:
+                    self.respond({"error": "Inbox replies unavailable"}, 404)
+                    return
+                message_id = path.split("/")[-2]
+                message = inbox_messages[message_id]
+                replies = inbox_replies.setdefault(message_id, {})
+                if self.command == "POST":
+                    assert set(body) == {"id", "body"}
+                    request_id = str(uuid.UUID(body["id"]))
+                    assert request_id == body["id"]
+                    if request_id not in replies:
+                        reply = {
+                            "id": str(uuid.uuid4()), "messageId": message_id,
+                            "body": body["body"], "authorName": "Fixture member",
+                            "createdAt": f"2026-01-01T00:00:0{len(replies) + 1}Z",
+                        }
+                        if source_agent:
+                            reply["sourceAgent"] = source_agent
+                        replies[request_id] = reply
+                        message.update(replyCount=len(replies), lastActivityAt=reply["createdAt"])
+                    self.respond(replies[request_id])
+                else:
+                    assert source_agent is None
+                    items = list(reversed(replies.values()))
+                    cursor = "older&more=1"
+                    if query:
+                        assert query == {"cursor": [cursor]}
+                        self.respond({"items": items[1:], "nextCursor": None})
+                    else:
+                        self.respond({"items": items[:1], "nextCursor": cursor if len(items) > 1 else None})
+                return
+            assert source_agent is None
+            assert query == {"details": ["1"], "threads": ["1"]}
+            message = inbox_messages[path.rsplit("/", 1)[1]]
+            if self.command == "POST":
+                assert body == {"action": "claim", "expectedRevision": message["revision"]}
+                message.update(status="claimed", revision=2, claimedByName="Fixture member", claimedByYou=True)
+            self.respond(message)
         elif self.path == "/v2/instance":
-            self.respond({"desktopConnector": desktop_connector_capability})
+            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1})
         elif self.path == "/v2/projects/capabilities":
             self.respond({"deviceHardware": 0, "selectedSharing": 1})
         elif self.path == "/v2/devices":
@@ -569,6 +673,39 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert "list_projects" in compact(servers), servers
             print("Pi installed the Orka package and discovered the native bridge tools")
 
+        # OpenCode and Antigravity list servers without starting them, so check the
+        # exact registered command. The bridge itself is exercised below.
+        bridge = [str(BINARY), "--orka-plugin"]
+        config = home / ".config"
+        cli_env = dict(
+            HOME=str(home), PATH=os.defpath, XDG_CONFIG_HOME=str(config),
+            XDG_DATA_HOME=str(home / ".local/share"),
+            XDG_STATE_HOME=str(home / ".local/state"),
+            XDG_CACHE_HOME=str(home / ".cache"),
+        )
+        if options.opencode:
+            result = subprocess.run(
+                [str(options.opencode.absolute()), "mcp", "add", "--global", "orka", "--", *bridge],
+                cwd=project, text=True, capture_output=True, timeout=60,
+                env=cli_env,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            registered = json.loads((config / "opencode/opencode.json").read_text())
+            entry = registered["mcp"]["servers"]["orka"]
+            assert entry == {"type": "local", "command": bridge}, registered
+            print("OpenCode registered the native bridge")
+        if options.agy:
+            result = subprocess.run(
+                [str(options.agy.absolute()), "mcp", "add", "orka", *bridge],
+                cwd=project, text=True, capture_output=True, timeout=60,
+                env=cli_env,
+            )
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            registered = json.loads((home / ".gemini/config/mcp_config.json").read_text())
+            entry = registered["mcpServers"]["orka"]
+            assert [entry["command"], *entry["args"]] == bridge, registered
+            print("Antigravity registered the native bridge")
+
         def ipc(value=None, raw=None):
             with socket.socket(socket.AF_UNIX) as channel:
                 channel.settimeout(5)
@@ -676,7 +813,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         listed = bridge.rpc("tools/list")
         assert "error" not in listed, listed
         catalog = listed["result"]["tools"]
-        assert len(catalog) == 28 and len({t["name"] for t in catalog}) == 28
+        assert len(catalog) == 34 and len({t["name"] for t in catalog}) == 34
         assert all(
             "connectionProof" not in compact(t)
             and "accountId" not in t["inputSchema"]["properties"]
@@ -693,6 +830,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert readonly.tool("get_profile")["accountId"] == uid
         before = len(requests)
         readonly.tool("retry_sync", {"projectId": pid}, error="orka.write")
+        readonly.tool("list_inbox_messages", error="orka.inbox")
         open_session = {
             "projectId": pid,
             "resourceId": str(uuid.uuid4()),
@@ -715,6 +853,64 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         writer_without_launch.tool("open_session", open_session, error="orka.open_session")
         writer_without_launch.close()
         approve(bridge)
+        draft = {"id": str(uuid.uuid4()), "title": "Review build", "body": "Check the fixture."}
+        inbox_reader = Bridge("Inbox reader")
+        approve(inbox_reader, ["orka.read", "orka.inbox"])
+        old_list = inbox_reader.tool("list_inbox_messages")
+        assert old_list["items"] == [] and {"detailsSupported", "threadsSupported"}.isdisjoint(old_list)
+        before = len(requests)
+        inbox_reader.tool("send_inbox_message", dict(draft, audience="private"), error="orka.write")
+        assert len(requests) == before
+        private = bridge.tool("send_inbox_message", dict(draft, audience="private"))
+        assert {"author", "metadata", "sourceAgent"}.isdisjoint(private)
+        inbox_reader.tool("list_inbox_replies", {"messageId": private["id"]}, error="404")
+        inbox_details_supported = True
+        inbox_threads_supported = True
+        inbox_messages[private["id"]].update(replyCount=0, lastActivityAt=private["createdAt"])
+        authored = dict(draft, id=str(uuid.uuid4()), audience="team", projectId=pid, author="Release assistant")
+        before = len(requests)
+        bridge.tool("send_inbox_message", dict(authored, metadata=[]), error="Invalid tool argument: metadata")
+        assert len(requests) == before
+        metadata = {"repositoryName": "sample", "review": {"files": ["README.md"], "draft": True}}
+        team = bridge.tool("send_inbox_message", dict(authored, metadata=metadata, sourceAgent="release-bot"))
+        assert private["projectId"] is None and team["projectId"] == pid
+        assert team["author"] == "Release assistant" and team["authorName"] == "Fixture member"
+        assert team["sourceAgent"] == "release-bot"
+        assert team["metadata"] == dict(metadata, projectId=pid, projectName="Native fixture")
+        messages = inbox_reader.tool("list_inbox_messages", {"status": "open"})
+        assert messages["detailsSupported"] is True and messages["threadsSupported"] is True
+        assert [item["id"] for item in messages["items"]] == [private["id"], team["id"]]
+        assert all("body" not in item and "metadata" not in item for item in messages["items"])
+        assert messages["items"][1]["author"] == "Release assistant"
+        read = inbox_reader.tool("read_inbox_message", {"id": team["id"]})
+        assert read["body"] == draft["body"] and read["metadata"] == team["metadata"]
+        assert read["sourceAgent"] == team["sourceAgent"]
+        claimed = bridge.tool("update_inbox_message", {
+            "id": team["id"], "action": "claim", "expectedRevision": team["revision"],
+        })
+        assert claimed["status"] == "claimed" and claimed["revision"] == 2
+        thread = {"messageId": team["id"]}
+        draft_reply = dict(thread, id=str(uuid.uuid4()), body="The build is ready.", sourceAgent="release-bot")
+        before = len(requests)
+        readonly.tool("list_inbox_replies", thread, error="orka.inbox")
+        inbox_reader.tool("reply_to_inbox_message", draft_reply, error="orka.write")
+        assert len(requests) == before
+        assert inbox_reader.tool("list_inbox_replies", thread) == {"items": [], "nextCursor": None}
+        first_reply = bridge.tool("reply_to_inbox_message", draft_reply)
+        assert first_reply["messageId"] == team["id"] and first_reply["authorName"] == "Fixture member"
+        assert first_reply["sourceAgent"] == "release-bot"
+        assert bridge.tool("reply_to_inbox_message", draft_reply) == first_reply
+        second_reply = bridge.tool(
+            "reply_to_inbox_message", dict(draft_reply, id=str(uuid.uuid4()), body="Checks passed.")
+        )
+        latest = inbox_reader.tool("list_inbox_replies", thread)
+        assert latest["items"] == [second_reply]
+        older = inbox_reader.tool("list_inbox_replies", dict(thread, cursor=latest["nextCursor"]))
+        assert older == {"items": [first_reply], "nextCursor": None}
+        newest_thread = inbox_reader.tool("list_inbox_messages")["items"][0]
+        assert newest_thread["id"] == team["id"] and newest_thread["replyCount"] == 2
+        assert newest_thread["lastActivityAt"] == second_reply["createdAt"] and newest_thread["revision"] == 2
+        inbox_reader.close()
         bridge.tool("open_session", open_session, error="Resource unavailable")
         assert bridge.tool("get_profile")["accountId"] == uid
         assert bridge.tool("list_projects")["items"][0]["id"] == pid
@@ -1031,7 +1227,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert not (pathlib.Path(location) / "broker.sock").exists()
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
-        assert len(listed["result"]["tools"]) == 28, listed
+        assert len(listed["result"]["tools"]) == 34, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
@@ -1046,7 +1242,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         with (home / "orka/workspace.lock").open("rb") as workspace_lock:
             fcntl.flock(workspace_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             busy = Bridge("Busy desktop")
-            assert len(busy.rpc("tools/list")["result"]["tools"]) == 28
+            assert len(busy.rpc("tools/list")["result"]["tools"]) == 34
             assert busy.tool("get_connection_status")["state"] == "busy"
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:

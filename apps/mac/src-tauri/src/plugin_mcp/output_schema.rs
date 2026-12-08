@@ -6,6 +6,7 @@
 //! desktop. Shared connector tools get their contracts from the service catalog
 //! (`connector-tools.json`) and are intentionally absent here.
 
+use super::inbox_tools::source_agent_schema;
 use crate::db::Result;
 use serde_json::{json, Value};
 
@@ -106,6 +107,57 @@ fn sync_run(repair: bool) -> Value {
         required.push("repair");
     }
     closed(properties, &required)
+}
+
+fn inbox_message(detail: bool) -> Value {
+    let mut properties = json!({
+        "id":{"type":"string","format":"uuid"},
+        "projectId":nullable("string"),"projectName":nullable("string"),
+        "title":{"type":"string"},"preview":{"type":"string"},
+        "createdAt":{"type":"string"},
+        "lastActivityAt":{"type":"string"},
+        "replyCount":{"type":"integer","minimum":0},
+        "status":{"type":"string","enum":["open","claimed","done"]},
+        "revision":{"type":"integer","minimum":1},
+        "author":nullable("string"),"authorName":{"type":"string"},"claimedByName":nullable("string"),
+        "sourceAgent":source_agent_schema(),
+        "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
+        "claimedByYou":{"type":"boolean"}
+    });
+    let mut required = vec![
+        "id",
+        "projectId",
+        "projectName",
+        "title",
+        "preview",
+        "createdAt",
+        "status",
+        "revision",
+        "authorName",
+        "claimedByName",
+        "claimedByYou",
+    ];
+    if detail {
+        properties["body"] = json!({"type":"string"});
+        properties["metadata"] = json!({"type":"object"});
+        required.push("body");
+    }
+    closed(properties, &required)
+}
+
+fn inbox_reply() -> Value {
+    closed(
+        json!({
+            "id":{"type":"string","format":"uuid"},
+            "messageId":{"type":"string","format":"uuid"},
+            "body":{"type":"string"},
+            "authorName":{"type":"string"},
+            "sourceAgent":source_agent_schema(),
+            "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
+            "createdAt":{"type":"string"}
+        }),
+        &["id", "messageId", "body", "authorName", "createdAt"],
+    )
 }
 
 /// The `outputSchema` advertised for a desktop-local tool, or `None` for tools
@@ -248,6 +300,29 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
             }),
             &["opened"],
         ),
+        "list_inbox_messages" => closed(
+            json!({
+                "items":{"type":"array","items":inbox_message(false)},
+                "nextCursor":nullable("string"),
+                "projects":{"type":"array","items":closed(
+                    json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"}}),
+                    &["id","name"]
+                )},
+                "privateAvailable":{"type":"boolean"},
+                "detailsSupported":{"type":"boolean"},
+                "threadsSupported":{"type":"boolean"}
+            }),
+            &["items", "nextCursor", "projects", "privateAvailable"],
+        ),
+        "read_inbox_message" | "send_inbox_message" | "update_inbox_message" => inbox_message(true),
+        "list_inbox_replies" => closed(
+            json!({
+                "items":{"type":"array","items":inbox_reply()},
+                "nextCursor":nullable("string")
+            }),
+            &["items", "nextCursor"],
+        ),
+        "reply_to_inbox_message" => inbox_reply(),
         "get_sync_status" => sync_status(),
         "retry_sync" => sync_run(false),
         "repair_sync" => sync_run(true),

@@ -79,6 +79,7 @@ const overlayOwners = component(
   "workspace/project-navigation.tsx",
   "projects/repository-filter.tsx",
   "library/resource-actions.tsx",
+  "connectors/plugin-authorization.tsx",
   "sync/sync-menu.tsx",
 );
 
@@ -92,6 +93,7 @@ const featureDependencies = {
   connectors: shared,
   dev: shared,
   "menu-bar": shared,
+  inbox: [...shared, "library"],
   updates: shared,
   account: [...shared, "projects"],
   access: [...shared, "library", "projects", "reader", "sharing", "workspace"],
@@ -172,8 +174,8 @@ export default defineConfig(
       "artifacts/**",
       ".runtime/**",
       "server/**",
-      ".agents/skills/fluid-functionalism/**",
-      ".claude/skills/fluid-functionalism/**",
+      ".agents/**",
+      ".claude/**",
     ],
   },
   {

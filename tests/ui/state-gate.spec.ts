@@ -1,7 +1,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { settled } from "./fixtures/design-measure.js";
+import {
+  inboxAgents,
+  inboxFixture,
+  type InboxFixture,
+} from "./fixtures/inbox.js";
 import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
+import {
+  failHomeSessionTitle,
+  metadataLoadingFixture,
+} from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
 import { duplicateSourceRows, settingsFixture } from "./fixtures/settings.js";
@@ -11,7 +20,7 @@ import {
 } from "./fixtures/skills-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
 
-type Kind = "dialog" | "empty" | "error" | "loading";
+type Kind = "dialog" | "empty" | "error" | "loading" | "menu";
 type State = {
   kind: Kind;
   open: (page: Page) => Promise<Locator>;
@@ -45,7 +54,169 @@ const repositoryPanel = (page: Page) =>
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
+const connectorConsent = async (page: Page) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await settingsFixture(page, {
+    openSettings: false,
+    pluginRequestId: "fixture-request",
+    pluginFirstConnection: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Connect to Orka" });
+  await expect(
+    dialog.getByRole("button", { name: "Advanced permissions" }),
+  ).toBeVisible();
+  return dialog;
+};
+
 const states: Record<string, State> = {
+  "connector: approval": {
+    kind: "dialog",
+    trapFocus: true,
+    open: connectorConsent,
+  },
+  "connector: light approval": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await page.emulateMedia({ colorScheme: "light" });
+      return dialog;
+    },
+  },
+  "connector: advanced permissions": {
+    kind: "dialog",
+    opener: (page) =>
+      page.getByRole("button", { name: "Advanced permissions" }),
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await dialog
+        .getByRole("button", { name: "Advanced permissions" })
+        .click();
+      return dialog.getByRole("dialog", { name: "Advanced permissions" });
+    },
+  },
+  "inbox: new message": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "New message" }),
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      return page.getByRole("dialog", { name: "New message" });
+    },
+  },
+  "inbox: optional message details": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => page.getByRole("button", { name: "New message" }),
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      const dialog = page.getByRole("dialog", { name: "New message" });
+      await dialog.getByText("Author and metadata", { exact: true }).click();
+      return dialog;
+    },
+  },
+  "inbox: assign to agent": {
+    kind: "menu",
+    opener: (page) => page.getByRole("button", { name: "Assign to agent" }),
+    open: async (page) => {
+      await inboxFixture(page, { assignableAgents: inboxAgents });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      const picker = page.getByRole("button", { name: "Assign to agent" });
+      await picker.focus();
+      await picker.press("Enter");
+      return page.getByRole("menu", { name: "Assign to agent" });
+    },
+  },
+  "inbox: agent disconnected during assignment": {
+    kind: "error",
+    open: async (page) => {
+      await inboxFixture(page, { assignableAgents: inboxAgents });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      const picker = page.getByRole("button", { name: "Assign to agent" });
+      await picker.click();
+      await page.evaluate(() => {
+        (
+          window as unknown as InboxFixture
+        ).inboxState.assignableAgents?.shift();
+      });
+      await page.getByRole("menuitem", { name: inboxAgents[0].name }).click();
+      const error = page
+        .getByRole("alert")
+        .filter({ hasText: "That agent is no longer available." });
+      await expect(error).toBeVisible();
+      await picker.click({ trial: true });
+      return error;
+    },
+  },
+  "inbox: empty": {
+    kind: "empty",
+    open: async (page) => {
+      await inboxFixture(page, { scene: "empty" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content .empty-state");
+    },
+  },
+  "inbox: failed load": {
+    kind: "error",
+    errorHeading: /Couldn’t load Inbox/,
+    open: async (page) => {
+      await inboxFixture(page, { scene: "error" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content");
+    },
+  },
+  "inbox: loading": {
+    kind: "loading",
+    open: async (page) => {
+      await inboxFixture(page, { scene: "loading" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      return page.locator(".inbox-content");
+    },
+  },
+  "inbox: empty thread": {
+    kind: "empty",
+    open: async (page) => {
+      await inboxFixture(page);
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      return page.getByRole("region", { name: "Replies" });
+    },
+  },
+  "inbox: replies loading": {
+    kind: "loading",
+    open: async (page) => {
+      await inboxFixture(page, { replyRead: "loading" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      return page.getByRole("region", { name: "Replies" });
+    },
+  },
+  "inbox: replies failed read": {
+    kind: "error",
+    errorHeading: /^Replies$/,
+    open: async (page) => {
+      await inboxFixture(page, { replyRead: "error" });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      return page.getByRole("region", { name: "Replies" });
+    },
+  },
   "settings: connect local folders": {
     kind: "dialog",
     trapFocus: true,
@@ -222,6 +393,42 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "home: session titles unavailable": {
+    kind: "error",
+    open: async (page) => {
+      await metadataLoadingFixture(page);
+      await failHomeSessionTitle(page);
+      const updates = page.getByRole("region", { name: "Recent Updates" });
+      await expect(updates.getByRole("status")).toHaveText(
+        "Some session titles are unavailable.",
+      );
+      const status = updates.locator(".home-updates-status");
+      const list = updates.getByRole("list", {
+        name: "Recently updated resources",
+      });
+      await expect(status).toBeVisible();
+      await expect(list).toBeVisible();
+      await expect(status).not.toHaveCSS(
+        "background-color",
+        "rgba(0, 0, 0, 0)",
+      );
+      await expect(status).not.toHaveCSS(
+        "background-color",
+        await list.evaluate(
+          (element) => getComputedStyle(element).backgroundColor,
+        ),
+      );
+      const statusBox = await status.boundingBox();
+      const listBox = await list.boundingBox();
+      expect(
+        listBox!.y - statusBox!.y - statusBox!.height,
+      ).toBeGreaterThanOrEqual(12);
+      await status
+        .getByRole("button", { name: "Retry", exact: true })
+        .click({ trial: true });
+      return status;
+    },
+  },
   "memories: empty": {
     kind: "empty",
     open: (page) => collection(page, "Memories", { empty: true }),
@@ -340,7 +547,8 @@ async function behavior(page: Page, state: State, surface: Locator) {
       .getByRole("button", { name: "Try again", exact: true })
       .click({ trial: true });
   }
-  if (state.kind === "dialog") {
+  if (state.kind === "dialog" || state.kind === "menu") {
+    const kind = state.kind;
     await expect(surface).toHaveAccessibleName(/\S/);
     const box = await surface.boundingBox();
     if (
@@ -350,10 +558,10 @@ async function behavior(page: Page, state: State, surface: Locator) {
       box.x + box.width > viewport.width + 1 ||
       box.y + box.height > viewport.height + 1
     )
-      found.push("dialog does not fit inside the window");
+      found.push(`${kind} does not fit inside the window`);
     const hasFocus = () =>
       surface.evaluate((node) => node.contains(document.activeElement));
-    if (!(await hasFocus())) found.push("focus is not inside the dialog");
+    if (!(await hasFocus())) found.push(`focus is not inside the ${kind}`);
     if (state.trapFocus) {
       const tabs = surface.locator(
         ':is(button, a[href], input, select, textarea, [tabindex]):not(:disabled, [tabindex="-1"]):visible',
@@ -370,7 +578,7 @@ async function behavior(page: Page, state: State, surface: Locator) {
       .waitFor({ state: "hidden", timeout: 2000 })
       .then(() => true)
       .catch(() => false);
-    if (!closed) found.push("Escape does not close the dialog");
+    if (!closed) found.push(`Escape does not close the ${kind}`);
     else if (state.opener) {
       const opener = state.opener(page);
       const returned = await expect
@@ -385,7 +593,7 @@ async function behavior(page: Page, state: State, surface: Locator) {
         .then(() => true)
         .catch(() => false);
       if (!returned)
-        found.push("focus does not return to what opened the dialog");
+        found.push(`focus does not return to what opened the ${kind}`);
     }
   }
   if (state.kind === "empty" || state.kind === "error") {
@@ -450,6 +658,6 @@ for (const [name, state] of Object.entries(states))
       const known = readBaseline()[key] ?? [];
       expect(
         found.filter((entry) => !known.includes(entry)),
-        "This state regressed: it renders a value outside the design system or lost a behavior it had. See docs/design-system/design-gate.md.",
+        "This state regressed: it renders a value outside the design system or lost a behavior it had.",
       ).toEqual([]);
     });

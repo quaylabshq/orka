@@ -1,6 +1,7 @@
 use crate::{db::Result, plugin_broker, plugin_connection, plugin_operations, selective_sharing};
 
 mod decision_context;
+mod inbox_tools;
 mod output_schema;
 #[cfg(test)]
 pub(crate) use output_schema::check as check_output;
@@ -35,6 +36,7 @@ pub fn tools() -> Value {
         let annotations = tool_annotations(name);
         result.push(json!({"name":name,"title":annotations["title"],"annotations":annotations,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false}}));
     }
+    result.extend(inbox_tools::definitions());
     for tool in &mut result {
         let name = tool["name"].as_str().unwrap_or_default().to_owned();
         tool["outputSchema"] = output_schema::for_tool(&name).expect("Local tool output schema");
@@ -42,12 +44,16 @@ pub fn tools() -> Value {
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .expect("Bundled connector catalog");
     for mut tool in shared {
+        // Newer protocol bundles include Pi and OpenCode. Keep the pinned catalog
+        // intact and require the service's capability before forwarding.
         if tool["name"] == "list_sessions" {
             let providers = tool["inputSchema"]["properties"]["provider"]["enum"]
                 .as_array_mut()
                 .expect("Bundled session provider filter");
-            if !providers.contains(&json!("pi")) {
-                providers.push(json!("pi"));
+            for source in crate::agent_sessions::SOURCES {
+                if !providers.contains(&json!(source)) {
+                    providers.push(json!(source));
+                }
             }
         }
         if tool["name"] == "prepare_claude_handoff" {
@@ -76,6 +82,12 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
         // A repeat can process another batch, and sync can also call Codex.
         "retry_sync" => ("Retry sync", false, true, false, true),
         "repair_sync" => ("Repair sync", false, true, false, true),
+        "list_inbox_messages" => ("List inbox messages", true, false, true, false),
+        "read_inbox_message" => ("Read inbox message", true, false, true, false),
+        "list_inbox_replies" => ("List inbox replies", true, false, true, false),
+        "send_inbox_message" => ("Send inbox message", false, false, true, false),
+        "update_inbox_message" => ("Update inbox message", false, false, false, false),
+        "reply_to_inbox_message" => ("Reply to inbox message", false, false, true, false),
         "get_profile" => ("Get profile", true, false, true, false),
         "list_projects" => ("List projects", true, false, true, false),
         "get_project_context" => ("Get project context", true, false, true, false),
@@ -115,6 +127,7 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
         }
         if rule["type"] == "string" && !value.is_string()
             || rule["type"] == "integer" && value.as_u64().is_none()
+            || rule["type"] == "object" && !value.is_object()
         {
             return Err(format!("Invalid tool argument: {key}"));
         }
@@ -179,6 +192,30 @@ pub(crate) async fn call_session(
         return plugin_connection::session_status(id, secret)
             .and_then(|status| structured(name, status));
     }
+    if let Some(request) = inbox_tools::request(name, arguments)? {
+        let action = request.action;
+        let scope = plugin_connection::INBOX_SCOPE;
+        let scopes: &[&str] = if matches!(action, "send" | "update" | "reply") {
+            &[scope, "orka.write"]
+        } else {
+            &[scope]
+        };
+        let binding = plugin_connection::authorize(id, secret, scopes)?;
+        let result = crate::inbox::run(
+            action,
+            &binding.account_id,
+            &binding.service_origin,
+            &request.input,
+            crate::inbox::InboxClient::Connector(
+                binding
+                    .inbox_source_agent
+                    .or(request.declared_agent.as_deref()),
+            ),
+        )
+        .await?;
+        binding.check_current()?;
+        return structured(name, result);
+    }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .map_err(|_| "Invalid connector catalog")?;
     let scope = shared
@@ -190,7 +227,7 @@ pub(crate) async fn call_session(
             "share_selected" | "install_skill" | "retry_sync" | "repair_sync" => "orka.write",
             _ => "orka.read",
         });
-    let binding = plugin_connection::authorize(id, secret, scope)?;
+    let binding = plugin_connection::authorize(id, secret, &[scope])?;
     let outcome = async {
         if shared.iter().any(|t| t["name"] == name) {
             let _operation = crate::projects::lock()?;
@@ -224,7 +261,8 @@ pub(crate) async fn call_session(
                     .map_err(|_| "Connector capability unavailable")?
                     .insert(binding.generation.clone());
             }
-            if name == "list_sessions" && arguments["provider"] == "pi" {
+            let provider = arguments["provider"].as_str().unwrap_or("");
+            if name == "list_sessions" && crate::agent_sessions::capability(provider).is_some() {
                 let capabilities = crate::sync::api_at(
                     &binding.account_id,
                     &binding.service_origin,
@@ -234,8 +272,11 @@ pub(crate) async fn call_session(
                 )
                 .await?;
                 binding.check_current()?;
-                if capabilities["piSessions"] != 1 {
-                    return Err("Update the Orka service to list shared Pi sessions.".into());
+                if !crate::agent_sessions::supported(provider, &capabilities) {
+                    return Err(format!(
+                        "Update the Orka service to list shared {} sessions.",
+                        crate::agent_sessions::name(provider)
+                    ));
                 }
             }
             return if name == "prepare_claude_handoff" {

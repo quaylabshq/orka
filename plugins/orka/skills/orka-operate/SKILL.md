@@ -1,6 +1,6 @@
 ---
 name: orka-operate
-description: Operate Orka resources, revision history, skills, permissions, requests and local sync when the user asks to save or change knowledge, install a skill, review access or recover synchronization.
+description: Operate Orka resources, revision history, skills, permissions, requests and local sync when the user asks to save or change knowledge, install a skill, review access, send an inbox handoff, or recover synchronization.
 ---
 
 # Operate Orka
@@ -31,6 +31,12 @@ orka_type: decision
 Decision: <decision or invariant>
 Reason: <why this choice was made>
 ```
+
+## Inbox handoffs
+
+When asked to send a message, use `list_inbox_messages` to resolve the available destinations and `send_inbox_message` to deliver it. Choose `audience: "private"` or `audience: "team"` with the selected `projectId`. Pass the requested title and body. On a compatible service, include the requested `author` display name and pass known context such as `repositoryName` in the `metadata` JSON object. Orka records the signed-in sender and fills in the team project details. Use a fresh request UUID in `id` for a new send and reuse it when retrying the same message. Inbox sends need the approved inbox permission and Write access.
+
+When asked to reply, identify the original message and use `list_inbox_replies` with its `messageId` to read the thread. Use `reply_to_inbox_message` with that `messageId`, the reply `body`, and a fresh request UUID in `id`. Reuse that UUID for the same reply after an uncertain result. Replies need Write access and use the original message's destination.
 
 ## Skills
 

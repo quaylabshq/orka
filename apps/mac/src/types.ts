@@ -9,11 +9,13 @@ import type {
   EffectiveAccess,
   RolePolicies,
 } from "@portable/protocol";
-export type ResourceSource = Resource["source"] | "pi";
+/** Agents whose sessions are shared only as explicitly selected snapshots. */
+export type SnapshotSource = "pi" | "opencode" | "antigravity";
+export type ResourceSource = Resource["source"] | SnapshotSource;
 export type WorkspaceResource =
   | Resource
   | (Omit<Resource, "source" | "kind"> & {
-      source: "pi";
+      source: SnapshotSource;
       kind: "session";
     });
 export type ProjectResource = WorkspaceResource & {
@@ -136,6 +138,8 @@ export interface Snapshot {
     selfHostedUrl?: string;
   } | null;
   projects: Project[];
+  lastProjectId?: string | null;
+  projectSelectionEpoch?: number;
   inactive?: Project[];
   deletedProjects?: Project[];
   archivedProjects?: Project[];

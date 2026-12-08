@@ -29,6 +29,8 @@ pub enum Tool {
     Codex,
     Claude,
     Pi,
+    OpenCode,
+    Antigravity,
 }
 
 impl Tool {
@@ -37,6 +39,8 @@ impl Tool {
             "codex" => Ok(Self::Codex),
             "claude" => Ok(Self::Claude),
             "pi" => Ok(Self::Pi),
+            "opencode" => Ok(Self::OpenCode),
+            "antigravity" => Ok(Self::Antigravity),
             _ => Err("Unsupported session tool".into()),
         }
     }
@@ -45,6 +49,8 @@ impl Tool {
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Pi => "pi",
+            Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity",
         }
     }
     fn label(self) -> &'static str {
@@ -52,6 +58,8 @@ impl Tool {
             Self::Codex => "Codex",
             Self::Claude => "Claude Desktop",
             Self::Pi => "Pi",
+            Self::OpenCode => "OpenCode",
+            Self::Antigravity => "Antigravity",
         }
     }
     fn cli_label(self) -> &'static str {
@@ -59,39 +67,71 @@ impl Tool {
             Self::Codex => "Codex CLI",
             Self::Claude => "Claude Code CLI",
             Self::Pi => "Pi",
+            Self::OpenCode => "OpenCode",
+            Self::Antigravity => "Antigravity CLI",
         }
     }
     fn other(self) -> Option<Self> {
         match self {
             Self::Codex => Some(Self::Claude),
             Self::Claude => Some(Self::Codex),
-            Self::Pi => None,
+            Self::Pi | Self::OpenCode | Self::Antigravity => None,
         }
     }
-    fn home(self) -> Result<(&'static str, PathBuf)> {
-        Ok(match self {
+    /// The variable that points the CLI at the history Orka reads, if any.
+    fn home(self) -> Result<Option<(&'static str, PathBuf)>> {
+        Ok(Some(match self {
             Self::Codex => ("CODEX_HOME", native::codex_home()?),
             Self::Claude => ("CLAUDE_CONFIG_DIR", native::claude_home()?),
             Self::Pi => (
                 "PI_CODING_AGENT_DIR",
                 crate::pi_sessions::agent_directory()?,
             ),
-        })
+            Self::OpenCode => ("XDG_DATA_HOME", crate::opencode_sessions::data_home()?),
+            // Antigravity keeps its data in fixed folders under ~/.gemini.
+            Self::Antigravity => return Ok(None),
+        }))
     }
+    /// Agents that open only their own sessions, and only in a terminal.
+    fn terminal_only(self) -> bool {
+        matches!(self, Self::Pi | Self::OpenCode | Self::Antigravity)
+    }
+    /// Agents Orka can't write a session into. Their conversations continue
+    /// as a new conversation started from a Markdown handoff.
+    fn handoff_only(self) -> bool {
+        self == Self::Antigravity
+    }
+
     /// The native home a launched CLI needs explicitly. Without one it uses its
     /// own default, which matters for Claude Code: setting CLAUDE_CONFIG_DIR,
     /// even to ~/.claude, moves its global settings, MCP servers and sign-in.
-    fn home_override(self) -> Result<(&'static str, Option<PathBuf>)> {
-        let (key, home) = self.home()?;
-        let default = dirs::home_dir().map(|user| {
-            user.join(match self {
-                Self::Codex => ".codex",
-                Self::Claude => ".claude",
-                Self::Pi => ".pi/agent",
-            })
-        });
+    fn home_override(self) -> Result<Option<(&'static str, Option<PathBuf>)>> {
+        let Some((key, home)) = self.home()? else {
+            return Ok(None);
+        };
+        let default = match self {
+            Self::Codex => ".codex",
+            Self::Claude => ".claude",
+            Self::Pi => ".pi/agent",
+            Self::OpenCode => ".local/share",
+            Self::Antigravity => return Ok(None),
+        };
+        let default = dirs::home_dir().map(|user| user.join(default));
         let configured = std::env::var_os(key).is_some_and(|value| !value.is_empty());
-        Ok((key, explicit_home(configured, home, default.as_deref())))
+        Ok(Some((
+            key,
+            explicit_home(configured, home, default.as_deref()),
+        )))
+    }
+    /// The variable a launch script sets or clears for the CLI's home, if any.
+    fn home_key(self) -> Option<&'static str> {
+        match self {
+            Self::Codex => Some("CODEX_HOME"),
+            Self::Claude => Some("CLAUDE_CONFIG_DIR"),
+            Self::Pi => Some("PI_CODING_AGENT_DIR"),
+            Self::OpenCode => Some("XDG_DATA_HOME"),
+            Self::Antigravity => None,
+        }
     }
 }
 
@@ -106,8 +146,9 @@ pub(crate) fn explicit_home(
 /// Give a CLI the same native home Orka reads, without overriding its default.
 pub(crate) fn native_home(command: &mut Command, tool: Tool) -> Result<&mut Command> {
     Ok(match tool.home_override()? {
-        (key, Some(home)) => command.env(key, home),
-        (key, None) => command.env_remove(key),
+        Some((key, Some(home))) => command.env(key, home),
+        Some((key, None)) => command.env_remove(key),
+        None => command,
     })
 }
 
@@ -125,15 +166,18 @@ impl LaunchIntent<'_> {
             Self::Start => String::new(),
             Self::Resume(id) => format!(
                 "{} {}",
-                if tool == Tool::Codex {
-                    "resume"
-                } else {
-                    "--resume"
+                match tool {
+                    Tool::Codex => "resume",
+                    Tool::OpenCode => "--session",
+                    _ => "--resume",
                 },
                 shell_quote(id)
             ),
             Self::PiSession { path, .. } => {
                 format!("--session {}", shell_quote(&path.to_string_lossy()))
+            }
+            Self::Handoff(prompt) if tool == Tool::Antigravity => {
+                format!("--prompt-interactive {}", shell_quote(prompt))
             }
             Self::Handoff(prompt) => shell_quote(prompt),
         }
@@ -141,7 +185,7 @@ impl LaunchIntent<'_> {
 }
 
 pub(crate) fn original_desktop(tool: Tool, records: &[Value]) -> bool {
-    if tool == Tool::Pi {
+    if tool.terminal_only() {
         return false;
     }
     if tool == Tool::Codex {
@@ -418,8 +462,16 @@ fn revalidate(db: &Connection, scope: &Value, original: &Session) -> Result<()> 
     Ok(())
 }
 
-fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
-    let binary = native::binary(tool.name())?;
+pub(crate) fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
+    // An older OpenCode found first must not hide a supported one.
+    let supported = match tool {
+        Tool::OpenCode => crate::opencode_sessions::binary(),
+        _ => None,
+    };
+    let binary = match supported {
+        Some(binary) => binary,
+        None => native::binary(tool.name())?,
+    };
     if fs::metadata(&binary)
         .map_err(|e| e.to_string())?
         .permissions()
@@ -441,6 +493,34 @@ fn cli(tool: Tool, desktop: bool) -> Result<PathBuf> {
         )?;
         if !help.status.success() || !String::from_utf8_lossy(&help.stdout).contains("--session ") {
             return Err("Install a Pi CLI that supports opening a session file.".into());
+        }
+    }
+    if tool == Tool::OpenCode {
+        let help = output(
+            Command::new(&binary)
+                .env("PATH", native::cli_path(&binary))
+                .arg("--help"),
+            Duration::from_secs(10),
+        )?;
+        let help = String::from_utf8_lossy(&help.stdout);
+        if !help.contains("--session") || !help.contains("--standalone") {
+            return Err("Install OpenCode 2.4 or later to open sessions.".into());
+        }
+    }
+    if tool == Tool::Antigravity {
+        // `agy --help` prints its usage to standard error.
+        let help = output(
+            Command::new(&binary)
+                .env("PATH", native::cli_path(&binary))
+                .arg("--help"),
+            Duration::from_secs(10),
+        )?;
+        if !String::from_utf8_lossy(&[help.stdout, help.stderr].concat())
+            .contains("--prompt-interactive")
+        {
+            return Err(
+                "Install an Antigravity CLI (agy) that supports --prompt-interactive.".into(),
+            );
         }
     }
     Ok(binary)
@@ -515,6 +595,8 @@ impl Host for MacHost {
     fn fork(&self, db: &Connection, project: &Value, resource: &Value) -> Result<Value> {
         if resource["source"] == "pi" {
             crate::pi_sessions::fork(db, project, resource)
+        } else if resource["source"] == "opencode" {
+            crate::opencode_sessions::fork(db, project, resource)
         } else {
             native::fork_session(db, project, resource)
         }
@@ -564,6 +646,9 @@ impl Host for MacHost {
         {
             return true;
         }
+        // OpenCode's server accepts several clients on one session, and its
+        // database is not a transcript file another process holds open.
+        let paths = if tool == Tool::OpenCode { &[] } else { paths };
         native::active_for_resume(db, id, tool.name(), paths)
     }
     fn open_url(&self, tool: Tool, url: &str) -> Result<()> {
@@ -653,7 +738,11 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     let db = db::open()?;
     let session = session(&db, id)?;
     let compact = crate::team_compact_session::compact(&session.resource);
-    let existing = session_forks::resumable(&db, &session.resource)?;
+    let existing = if session.tool.handoff_only() {
+        None
+    } else {
+        session_forks::resumable(&db, &session.resource)?
+    };
     let folder = root(&session);
     let records = session_forks::reading_resource(&db, &session.resource)
         .and_then(|snapshot| snapshot.records().map(|records| records.into_owned()));
@@ -697,10 +786,12 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
     } else {
         [false, true]
     };
-    let providers = if compact && session.tool == Tool::Pi {
+    let providers = if compact && matches!(session.tool, Tool::Pi | Tool::OpenCode) {
         let mut providers = vec![Tool::Codex, Tool::Claude];
         if existing.is_some() {
-            providers.insert(0, Tool::Pi);
+            providers.insert(0, session.tool);
+        } else if session.tool == Tool::OpenCode {
+            providers.push(Tool::OpenCode);
         }
         providers
     } else {
@@ -712,7 +803,7 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
         .into_iter()
         .flat_map(|tool| surfaces.map(|is_desktop| (tool, is_desktop)))
     {
-        if tool == Tool::Pi && is_desktop {
+        if tool.terminal_only() && is_desktop {
             continue;
         }
         if !is_desktop && !host.cli_installed(tool) {
@@ -731,6 +822,10 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
             if !installed {
                 continue;
             }
+            let compact_copy_reason = (tool == Tool::OpenCode && compact).then(|| {
+                "Copy the conversation to start a new OpenCode session with this context."
+                    .to_owned()
+            });
             let base_reason = folder
                 .as_ref()
                 .err()
@@ -741,17 +836,29 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
                         .then(|| host.desktop_home(tool).err())
                         .flatten()
                 });
-            let snapshot_error = if tool == Tool::Pi {
+            let snapshot_error = if tool.terminal_only() && !tool.handoff_only() {
                 records.as_ref().err()
             } else {
                 handoff_error.as_ref()
             };
-            let fork_reason = base_reason.clone().or_else(|| snapshot_error.cloned());
+            let fork_reason = if tool.handoff_only() {
+                Some(format!(
+                    "{} conversations continue as a new conversation",
+                    tool.label()
+                ))
+            } else {
+                compact_copy_reason
+                    .clone()
+                    .or_else(|| base_reason.clone())
+                    .or_else(|| snapshot_error.cloned())
+            };
             let reason = base_reason.or_else(|| {
                 if tool == session.tool && existing.is_some() {
                     resume_error.clone()
                 } else {
-                    snapshot_error.cloned()
+                    compact_copy_reason
+                        .clone()
+                        .or_else(|| snapshot_error.cloned())
                 }
             });
             options.push(LaunchOption {
@@ -764,7 +871,10 @@ pub(crate) fn options_with(id: &str, host: &impl Host) -> Result<Vec<LaunchOptio
                 is_default: false,
                 fork_available: fork_reason.is_none(),
                 fork_reason,
-                mode: if tool == session.tool && (!compact || existing.is_some()) {
+                mode: if tool == session.tool
+                    && !tool.handoff_only()
+                    && (!compact || existing.is_some())
+                {
                     if existing.is_some() {
                         "resume"
                     } else {
@@ -883,8 +993,8 @@ pub(crate) fn snapshot_handoff_prompt(
     revision: &Value,
 ) -> Result<Value> {
     let resource = &snapshot.resource;
-    let source = if resource["source"] == "pi" {
-        "Pi"
+    let source = if crate::agent_sessions::snapshot_source(&resource["source"]) {
+        crate::agent_sessions::name(resource["source"].as_str().unwrap_or(""))
     } else {
         Tool::parse(resource["source"].as_str().unwrap_or(""))?.name()
     };
@@ -917,11 +1027,6 @@ pub(crate) fn terminal_script(
     cleanup: &[&Path],
     started: Option<&Path>,
 ) -> String {
-    let home_key = match tool {
-        Tool::Codex => "CODEX_HOME",
-        Tool::Claude => "CLAUDE_CONFIG_DIR",
-        Tool::Pi => "PI_CODING_AGENT_DIR",
-    };
     let cleanup: String = cleanup
         .iter()
         .map(|path| format!(" {}", shell_quote(&path.to_string_lossy())))
@@ -940,12 +1045,15 @@ pub(crate) fn terminal_script(
     };
     let command = terminal_command(binary, tool, intent, claim.as_deref());
     // The terminal's login shell may set its own value; use Orka's native home.
-    let home = native_home.map_or_else(
-        || format!("unset {home_key}"),
-        |home| format!("export {home_key}={}", shell_quote(&home.to_string_lossy())),
-    );
+    let home = match (tool.home_key(), native_home) {
+        (None, _) => String::new(),
+        (Some(key), None) => format!("unset {key}\n"),
+        (Some(key), Some(home)) => {
+            format!("export {key}={}\n", shell_quote(&home.to_string_lossy()))
+        }
+    };
     format!(
-        "#!/bin/sh\nset -eu\n{before}cd -- {}\n{home}\nexport PATH={}\n{command}\n",
+        "#!/bin/sh\nset -eu\n{before}cd -- {}\n{home}export PATH={}\n{command}\n",
         shell_quote(&root.to_string_lossy()),
         shell_quote(&native::cli_path(binary).to_string_lossy()),
     )
@@ -1128,7 +1236,7 @@ fn launch_terminal(
         .map_err(|e| e.to_string())?;
     let nonce = Uuid::new_v4();
     let script = directory.join(format!("{nonce}.command"));
-    let (home_key, native_home) = tool.home_override()?;
+    let native_home = tool.home_override()?.and_then(|(_, home)| home);
     let mut configs = None;
     let mut script_created = false;
     let started = directory.join(format!("{nonce}.started"));
@@ -1224,12 +1332,15 @@ fn launch_terminal(
                 intent.arguments(tool)
             )
         };
-        let home = native_home.map_or_else(
-            || format!("-u {home_key}"),
-            |home| format!("{home_key}={}", shell_quote(&home.to_string_lossy())),
-        );
+        let home = match (tool.home_key(), &native_home) {
+            (None, _) => String::new(),
+            (Some(key), None) => format!("-u {key} "),
+            (Some(key), Some(home)) => {
+                format!("{key}={} ", shell_quote(&home.to_string_lossy()))
+            }
+        };
         return Ok(Some(format!(
-            "cd -- {} && /usr/bin/env {home} PATH={} {command}",
+            "cd -- {} && /usr/bin/env {home}PATH={} {command}",
             shell_quote(&root.to_string_lossy()),
             shell_quote(&native::cli_path(binary).to_string_lossy()),
         )));
@@ -1339,10 +1450,19 @@ fn launch_checked(
         authorize(&session.resource)
     };
     let compact = crate::team_compact_session::compact(&session.resource);
-    if (!compact && session.tool == Tool::Pi || tool == Tool::Pi)
+    if (!compact && session.tool.terminal_only() || tool.terminal_only())
         && (session.tool != tool || destination == Destination::Desktop)
     {
-        return Err("Pi sessions can only be opened in Pi in a terminal.".into());
+        let only = if session.tool.terminal_only() {
+            session.tool
+        } else {
+            tool
+        };
+        return Err(format!(
+            "{} sessions can only be opened in {} in a terminal.",
+            only.label(),
+            only.label()
+        ));
     }
     let _lock = projects::launch_lock()?;
     if !host.installed(destination, tool) {
@@ -1362,10 +1482,13 @@ fn launch_checked(
         .ok_or("Connect this session's repository on this Mac")?;
     let continue_from_context =
         compact && (force_fork || session_forks::resumable(&db, &session.resource)?.is_none());
-    if tool == Tool::Pi && continue_from_context {
-        return Err("Copy the conversation to start a new Pi session with this context.".into());
+    if tool.terminal_only() && !tool.handoff_only() && continue_from_context {
+        return Err(format!(
+            "Copy the conversation to start a new {} session with this context.",
+            tool.label()
+        ));
     }
-    if tool != session.tool || continue_from_context {
+    if tool != session.tool || continue_from_context || tool.handoff_only() {
         let directory = root.join(".orka/handoffs");
         let snapshot = session_forks::reading_resource(&db, &session.resource)?;
         let records = snapshot.records()?;
@@ -1452,6 +1575,21 @@ fn launch_checked(
                 &root,
                 binary.as_deref(),
             )?;
+            if tool == Tool::Antigravity {
+                return Ok(json!({
+                    "opened": false,
+                    "launchRequested": manual.is_none() && destination != Destination::Iterm2,
+                    "manualCommand": manual,
+                    "destinationLabel": destination.label(tool),
+                    "handoff": path,
+                    "instruction": if destination == Destination::Iterm2 {
+                        "Review the command in iTerm2. Running it requests a new Antigravity conversation."
+                            .into()
+                    } else {
+                        format!("Requested a new Antigravity conversation in {}. Check the terminal for startup or errors.", destination.label(tool))
+                    },
+                }));
+            }
             return Ok(
                 json!({"opened":manual.is_none(),"manualCommand":manual,"destinationLabel":destination.label(tool),"handoff":path,"instruction":if destination == Destination::Iterm2 {
                 format!("Review the command in iTerm2. Running it starts a new {} conversation with context immediately.", tool.cli_label())
@@ -1483,7 +1621,7 @@ fn launch_checked(
     let forked = existing.is_none();
     let binding = if let Some(resource) = &existing {
         session_forks::binding(&db, resource)?
-    } else if tool == Tool::Pi {
+    } else if tool.terminal_only() {
         let local = session_forks::resumable(&db, &session.resource)?;
         host.fork(
             &db,
@@ -1499,7 +1637,13 @@ fn launch_checked(
         .as_str()
         .ok_or("The local session fork did not return an ID")?
         .to_owned();
-    Uuid::parse_str(&native_id).map_err(|_| "Invalid native session ID")?;
+    if tool == Tool::OpenCode {
+        if !crate::session_translation::opencode_session_id(&native_id) {
+            return Err("Invalid native session ID".into());
+        }
+    } else {
+        Uuid::parse_str(&native_id).map_err(|_| "Invalid native session ID")?;
+    }
     let target = if let Some(resource) = existing {
         resource
     } else {
@@ -1553,6 +1697,20 @@ fn launch_checked(
     // Codex Desktop opens the thread by ID and keeps its own folder.
     let folder = if destination == Destination::Desktop && tool == Tool::Codex {
         root.clone()
+    } else if tool == Tool::OpenCode {
+        // OpenCode reopens a session from the folder it was started in, which
+        // can be a subfolder or worktree of the connected checkout.
+        crate::local_resources::launch_folder(&db, &target, None)
+            .ok()
+            .flatten()
+            .map(|folder| folder.path)
+            .or_else(|| {
+                session_forks::binding(&db, &target).ok()?["paths"][0]
+                    .as_str()
+                    .and_then(|path| crate::opencode_sessions::mirrored_cwd(Path::new(path)))
+                    .filter(|cwd| cwd.is_dir())
+            })
+            .unwrap_or_else(|| root.clone())
     } else {
         launch_folder(&db, &target, &root)
     };

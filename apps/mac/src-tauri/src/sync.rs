@@ -97,7 +97,21 @@ pub(crate) async fn api_at(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value> {
-    let request = request_at(owner, origin, method, path).await?;
+    api_at_with_header(owner, origin, method, path, body, None).await
+}
+
+pub(crate) async fn api_at_with_header(
+    owner: &str,
+    origin: &str,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    header: Option<(&'static str, &str)>,
+) -> Result<Value> {
+    let mut request = request_at(owner, origin, method, path).await?;
+    if let Some((name, value)) = header {
+        request = request.header(name, value);
+    }
     send_api_request(request, body).await
 }
 
@@ -1572,10 +1586,13 @@ fn materialize_install(
             Some("codex") if !b["nativeId"].is_string() => {
                 crate::history::History::resource(resource)?;
             }
-            Some("pi") if !b["nativeId"].is_string() => {
+            Some(source)
+                if crate::agent_sessions::snapshot_source(source) && !b["nativeId"].is_string() =>
+            {
                 crate::history::resource_records(resource)?;
             }
-            Some("codex" | "pi") => (),
+            Some("codex") => (),
+            Some(source) if crate::agent_sessions::snapshot_source(source) => (),
             _ => return Err("Unknown session tool".into()),
         }
         if b["nativeId"].is_string() {
@@ -3737,8 +3754,10 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
     consolidation_pending(queued, error)
         || error.starts_with("Local upload: ")
         || (queued["path"] == crate::selective_sharing::QUEUE_PATH
-            && queued["value"]["resource"]["source"] == "pi"
-            && error == crate::selective_sharing::PI_SERVICE_UPGRADE)
+            && queued["value"]["resource"]["source"]
+                .as_str()
+                .and_then(crate::agent_sessions::service_upgrade)
+                .is_some_and(|upgrade| error == upgrade))
 }
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
@@ -4823,8 +4842,14 @@ mod queue_tests {
         let mut pi = queued(1, "session");
         pi["path"] = json!(crate::selective_sharing::QUEUE_PATH);
         pi["value"]["resource"]["source"] = json!("pi");
-        let upgrade = crate::selective_sharing::PI_SERVICE_UPGRADE;
+        let upgrade = crate::agent_sessions::service_upgrade("pi").unwrap();
+        let upgrade = upgrade.as_str();
         assert!(defer_upload(&pi, upgrade));
+        pi["value"]["resource"]["source"] = json!("opencode");
+        assert!(!defer_upload(&pi, upgrade));
+        let opencode = crate::agent_sessions::service_upgrade("opencode").unwrap();
+        assert!(defer_upload(&pi, &opencode));
+        pi["value"]["resource"]["source"] = json!("pi");
         assert!(!defer_upload(&pi, "Service unreachable"));
         pi["path"] = json!("/v2/sync/push");
         assert!(!defer_upload(&pi, upgrade));
