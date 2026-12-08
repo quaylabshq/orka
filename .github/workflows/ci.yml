@@ -269,7 +269,7 @@ jobs:
       - frontend-ui-4
       - frontend-ui-5
       - frontend-ui-6
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
