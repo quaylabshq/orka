@@ -392,14 +392,13 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn opencode_is_verified_under_either_cli_identifier_and_only_from_its_team() {
+    fn opencode_is_named_by_either_cli_identifier_under_its_team() {
         let (_, identifiers, team) = AssistantApp::SIGNED
             .into_iter()
             .find(|(app, ..)| *app == AssistantApp::OpenCode)
             .unwrap();
         assert_eq!(team, "5NZ4Q7NXJ4");
         let named: SecRequirement = identifiers.parse().unwrap();
-        let trusted = AssistantApp::requirement(identifiers, team).unwrap();
         let directory = tempfile::tempdir().unwrap();
         for (identifier, is_named) in [
             ("opencode", true),
@@ -408,15 +407,11 @@ mod tests {
             ("opencode-cli-helper", false),
             ("ai.opencode.desktop", false),
         ] {
-            let code = locally_signed(directory.path(), identifier);
             assert_eq!(
-                code.check_validity(Flags::empty(), &named).is_ok(),
+                locally_signed(directory.path(), identifier)
+                    .check_validity(Flags::empty(), &named)
+                    .is_ok(),
                 is_named,
-                "{identifier}"
-            );
-            // A matching name without OpenCode's Developer ID is never trusted.
-            assert!(
-                code.check_validity(Flags::empty(), &trusted).is_err(),
                 "{identifier}"
             );
         }
@@ -424,13 +419,26 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn every_assistant_requirement_parses() {
-        // One that doesn't parse would quietly stop that assistant verifying.
+    fn a_matching_name_without_the_assistants_developer_id_is_never_trusted() {
+        let directory = tempfile::tempdir().unwrap();
         for (app, identifiers, team) in AssistantApp::SIGNED {
-            assert!(
-                AssistantApp::requirement(identifiers, team).is_some(),
-                "{app:?}"
-            );
+            let named: SecRequirement = identifiers.parse().unwrap();
+            // One that doesn't parse would quietly stop that assistant verifying.
+            let trusted =
+                AssistantApp::requirement(identifiers, team).unwrap_or_else(|| panic!("{app:?}"));
+            // The quoted names. An alternative outside parentheses would be
+            // trusted here, because the team check would no longer apply to it.
+            for identifier in identifiers.split('"').skip(1).step_by(2) {
+                let code = locally_signed(directory.path(), identifier);
+                assert!(
+                    code.check_validity(Flags::empty(), &named).is_ok(),
+                    "{app:?} {identifier}"
+                );
+                assert!(
+                    code.check_validity(Flags::empty(), &trusted).is_err(),
+                    "{app:?} {identifier}"
+                );
+            }
         }
     }
 

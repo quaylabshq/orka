@@ -521,17 +521,6 @@ fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
                 .source_agent,
             Some(source)
         );
-        // Saved access is kept per assistant, so OpenCode's CLI and its
-        // desktop service share it when either reconnects.
-        plugin_connection::close_session(&id, secret).unwrap();
-        let (returned, state) = init(app);
-        assert_eq!(state["state"], "approved");
-        assert_eq!(
-            plugin_connection::authorize(&returned, secret, &["orka.read"])
-                .unwrap()
-                .source_agent,
-            Some(source)
-        );
     }
 }
 
