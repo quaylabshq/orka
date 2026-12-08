@@ -309,7 +309,9 @@ function MessageReader({
           {readable && (
             <>
               <div className="inbox-reader-subject">
-                <h2 id={subject}>{readable.title}</h2>
+                <h2 id={subject} title={readable.title}>
+                  {readable.title}
+                </h2>
                 <span
                   ref={status}
                   className="inbox-row-status"

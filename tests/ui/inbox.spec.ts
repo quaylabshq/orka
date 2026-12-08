@@ -214,17 +214,18 @@ test("sends images in new messages and replies from the Inbox", async ({
   expect(calls[1].input).toEqual(calls[2].input);
 });
 
-test("keeps a compact thread readable with four long attachment names in the reply", async ({
+test("keeps a long subject and four reply attachments from crowding out the thread", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await inboxFixture(page, { imagesSupported: true });
   await page.evaluate(() => {
-    (window as unknown as InboxFixture).inboxState.items[0].title =
-      "Release review ".repeat(10).trim();
+    (window as unknown as InboxFixture).inboxState.items[0].title = "W".repeat(
+      160,
+    );
   });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
-  await page.getByRole("button", { name: /^Release review/ }).click();
+  await page.getByRole("button", { name: /^WWWW/ }).click();
   const reader = page.getByRole("region", { name: "Reading pane" });
   const draft = reader.getByRole("textbox", { name: "Write a reply" });
   const text = "Validation notes for the release.\n\n".repeat(50);
@@ -240,6 +241,29 @@ test("keeps a compact thread readable with four long attachment names in the rep
   await expect(
     reader.getByText(/The new welcome screen is ready/),
   ).toBeInViewport();
+  expect((await scroll.boundingBox())!.height).toBeGreaterThan(100);
+  await expect(
+    reader.getByRole("button", { name: "Send reply" }),
+  ).toBeInViewport();
+  await page.setViewportSize({ width: 1056, height: 640 });
+  await expect(page.locator(".inbox-content")).toHaveAttribute(
+    "data-layout",
+    "reading",
+  );
+  const toolbar = page.locator(".inbox-toolbar");
+  const filters = (await toolbar
+    .getByRole("group", { name: "Message status" })
+    .boundingBox())!;
+  const refresh = (await toolbar
+    .getByRole("button", { name: "Refresh Inbox" })
+    .boundingBox())!;
+  expect(filters.y + filters.height / 2).toBeCloseTo(
+    refresh.y + refresh.height / 2,
+    0,
+  );
+  await expect(
+    reader.getByRole("heading", { name: "W".repeat(160) }),
+  ).toHaveAttribute("title", "W".repeat(160));
   expect((await scroll.boundingBox())!.height).toBeGreaterThan(100);
   await expect(
     reader.getByRole("button", { name: "Send reply" }),
