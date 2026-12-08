@@ -167,10 +167,30 @@ jobs:
         with:
           browser: chromium
       - name: Run the planned tests
+        id: chromium
         if: steps.plan.outputs.tests != '0'
         env:
           ORKA_UI_MAP: ${{ github.event_name == 'push' && '1' || '' }}
-        run: bunx playwright test --test-list "$RUNNER_TEMP/tests.txt" --reporter=list,./tests/ui/support/plan-reporter.ts
+        run: |
+          ORKA_UI_DIAGNOSTICS="$RUNNER_TEMP/chromium-summary.json" \
+            bunx playwright test --test-list "$RUNNER_TEMP/tests.txt" --reporter=list,./tests/ui/support/plan-reporter.ts,./scripts/ci-ui-diagnostics.mjs
+      - name: Stage sanitized Chromium diagnostics
+        id: diagnostics
+        if: ${{ failure() && steps.chromium.outcome == 'failure' }}
+        run: |
+          output="$(mktemp -d "$RUNNER_TEMP/ui-diagnostics.XXXXXX")/summary.json"
+          if node scripts/ci-ui-diagnostics.mjs "$RUNNER_TEMP/chromium-summary.json" "$output"; then
+            printf 'path=%s\n' "$output" >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Chromium failure diagnostics were unavailable or invalid.'
+          fi
+      - if: ${{ failure() && steps.diagnostics.outputs.path != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-diagnostics-${{ github.job }}-attempt-${{ github.run_attempt }}
+          path: ${{ steps.diagnostics.outputs.path }}
+          retention-days: 14
+          if-no-files-found: error
       - name: Record that this shard ran nothing
         if: steps.plan.outputs.tests == '0'
         run: echo "[]" > artifacts/ui-plan/ran.json
@@ -178,6 +198,7 @@ jobs:
         with:
           name: ui-plan-${{ env.SHARD }}
           path: artifacts/ui-plan/
+          overwrite: true
           retention-days: 3
       # Main also records coverage for the selection map, which makes each test slower.
       - uses: ./.github/actions/budget
