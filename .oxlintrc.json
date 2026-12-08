@@ -949,10 +949,19 @@
       "files": [
         "apps/mac/src/components/updates/desktop-updates.tsx",
         "apps/mac/src/components/account/onboarding-auth-layout.tsx",
-        "apps/mac/src/components/reader/resource-content.tsx"
+        "apps/mac/src/components/ui/web-link.tsx"
       ],
       "rules": {
         "orka/no-direct-web-link": "off"
+      }
+    },
+    {
+      "files": ["apps/mac/src/components/inbox/inbox-entry-content.tsx"],
+      "rules": {
+        "jsx-a11y/no-noninteractive-tabindex": [
+          "error",
+          { "roles": ["region", "group"] }
+        ]
       }
     },
     {

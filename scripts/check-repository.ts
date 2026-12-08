@@ -74,6 +74,7 @@ assert.deepEqual(
     "packages/server-core/migrations/031_inbox_replies.sql",
     "packages/server-core/migrations/032_inbox_source_agent.sql",
     "packages/server-core/migrations/033_inbox_agent_identity.sql",
+    "packages/server-core/migrations/035_feedback.sql",
   ],
 );
 assert.equal(

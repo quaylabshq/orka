@@ -44,10 +44,23 @@ export interface InboxAssignableAgent {
   createdAt: string;
 }
 
+type InboxImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+
+export interface InboxImage {
+  id: string;
+  name: string;
+  contentType: InboxImageType;
+}
+
+export interface InboxImageUpload extends Omit<InboxImage, "id"> {
+  data: string;
+}
+
 export interface InboxDetail extends InboxMessage {
   body: string;
   metadata?: Record<string, unknown>;
   assignableAgents?: InboxAssignableAgent[];
+  images?: InboxImage[];
 }
 
 export interface InboxReply {
@@ -58,6 +71,7 @@ export interface InboxReply {
   sourceAgent?: string;
   sourceAgentFromConnection?: boolean;
   createdAt: string;
+  images?: InboxImage[];
 }
 
 interface ReplyPage {
@@ -72,11 +86,12 @@ interface InboxPage {
   privateAvailable: boolean;
   detailsSupported?: boolean;
   threadsSupported?: boolean;
+  imagesSupported?: boolean;
 }
 
 export type InboxDestinations = Pick<
   InboxPage,
-  "projects" | "privateAvailable" | "detailsSupported"
+  "projects" | "privateAvailable" | "detailsSupported" | "imagesSupported"
 >;
 
 interface SendMessage {
@@ -86,10 +101,16 @@ interface SendMessage {
   body: string;
   author?: string;
   metadata?: Record<string, unknown>;
+  images?: InboxImageUpload[];
 }
 
 type InboxFailure =
-  "unsupported" | "unavailable" | "conflict" | "scope_changed";
+  | "unsupported"
+  | "unavailable"
+  | "conflict"
+  | "scope_changed"
+  | "images_too_large"
+  | "invalid_submission";
 
 export function inboxFailure(failure: unknown, code: InboxFailure) {
   return (
@@ -109,7 +130,7 @@ export function inboxAccessLost(failure: unknown) {
 
 function inboxRequest<T>(
   account: InboxAccount,
-  action: "list" | "read" | "send" | "update" | "replies" | "reply",
+  action: "list" | "read" | "send" | "update" | "replies" | "reply" | "image",
   input: object,
 ) {
   return invoke<T>("inbox_command", { ...account, action, input });
@@ -138,6 +159,21 @@ export function useInboxMessage(account: InboxAccount, id: string) {
     queryFn: () => inboxRequest<InboxDetail>(account, "read", { id }),
     staleTime: 0,
     refetchOnWindowFocus: true,
+  });
+}
+
+export function useInboxImage(
+  account: InboxAccount,
+  messageId: string,
+  imageId: string,
+) {
+  const scope = useWorkspaceScope();
+  return useQuery({
+    queryKey: ["inbox", scope, "image", messageId, imageId],
+    queryFn: () =>
+      inboxRequest<string>(account, "image", { messageId, imageId }),
+    gcTime: 0,
+    retry: false,
   });
 }
 
@@ -175,8 +211,11 @@ export function useReplyToInboxMessage(
   const scope = useWorkspaceScope();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (reply: { id: string; body: string }) =>
-      inboxRequest<InboxReply>(account, "reply", { messageId, ...reply }),
+    mutationFn: (reply: {
+      id: string;
+      body: string;
+      images?: InboxImageUpload[];
+    }) => inboxRequest<InboxReply>(account, "reply", { messageId, ...reply }),
     onSuccess: () => {
       // A retried reply may have been accepted before the current reply pages.
       // Refetch with the server's cursors to keep the timeline in order.

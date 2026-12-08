@@ -2,6 +2,8 @@ import type { Page } from "../support/test.js";
 import type {
   InboxAssignableAgent,
   InboxDetail,
+  InboxImage,
+  InboxImageUpload,
   InboxReply,
   InboxStatus,
 } from "../../../apps/mac/src/components/inbox/use-inbox.js";
@@ -10,6 +12,13 @@ import type { Snapshot } from "../../../apps/mac/src/types.js";
 type Scene = "populated" | "empty" | "error" | "loading" | "unsupported";
 export const firstTeam = "a0000000-0000-4000-8000-000000000000";
 export const secondTeam = "b0000000-0000-4000-8000-000000000000";
+export const inboxChartPng =
+  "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";
+export const inboxChart: InboxImage = {
+  id: "c0000000-0000-4000-8000-000000000001",
+  name: "sample-chart.png",
+  contentType: "image/png",
+};
 export const inboxAgents: InboxAssignableAgent[] = [
   {
     id: "a1000000-0000-4000-8000-000000000001",
@@ -37,6 +46,7 @@ export interface InboxFixture {
     }[];
     items: InboxDetail[];
     replies: InboxReply[];
+    imageData: Record<string, string>;
     assignableAgents?: InboxAssignableAgent[];
     readFailures: Partial<
       Record<"read" | "replies", "unavailable" | "request_failed">
@@ -57,11 +67,14 @@ export async function inboxFixture(
     replyPageSize?: number;
     replyRead?: "error" | "loading";
     failReplyOnce?: boolean;
+    imagesSupported?: boolean;
+    sampleImage?: boolean;
+    imageRead?: "error" | "loading";
     assignableAgents?: InboxAssignableAgent[];
   } = {},
 ) {
   await page.addInitScript(
-    ({ options, firstTeam, secondTeam }) => {
+    ({ options, firstTeam, secondTeam, inboxChart, inboxChartPng }) => {
       const state: Snapshot = {
         user: "account",
         config: { apiUrl: "https://inbox.example.test", syncMinutes: 15 },
@@ -125,6 +138,7 @@ export async function inboxFixture(
       const inboxState: InboxFixture["inboxState"] = {
         calls: [],
         replies: [],
+        imageData: {},
         assignableAgents: options.assignableAgents,
         readFailures: {},
         items:
@@ -172,6 +186,20 @@ export async function inboxFixture(
               ],
       };
       const firstMessage = inboxState.items[0];
+      if (firstMessage && options.sampleImage) {
+        firstMessage.images = [inboxChart];
+        inboxState.imageData[inboxChart.id] =
+          `data:image/png;base64,${inboxChartPng}`;
+      }
+      function storeImages(input: Record<string, unknown>) {
+        return (input.images as InboxImageUpload[] | undefined)?.map(
+          ({ name, contentType, data }) => {
+            const id = crypto.randomUUID();
+            inboxState.imageData[id] = `data:${contentType};base64,${data}`;
+            return { id, name, contentType };
+          },
+        );
+      }
       if (firstMessage && options.threadReplies && !options.legacyThreads) {
         for (let index = 0; index < options.threadReplies; index++) {
           const createdAt = new Date(
@@ -225,6 +253,7 @@ export async function inboxFixture(
                   ...item,
                   body: undefined,
                   metadata: undefined,
+                  images: undefined,
                 }));
               return {
                 items,
@@ -233,10 +262,11 @@ export async function inboxFixture(
                 privateAvailable: true,
                 ...(!options.legacyDetails && { detailsSupported: true }),
                 ...(!options.legacyThreads && { threadsSupported: true }),
+                ...(options.imagesSupported && { imagesSupported: true }),
               };
             }
             const messageId =
-              action === "replies" || action === "reply"
+              action === "replies" || action === "reply" || action === "image"
                 ? input.messageId
                 : input.id;
             const found = inboxState.items.find(
@@ -256,6 +286,8 @@ export async function inboxFixture(
                   "2026-11-20T10:30:00Z",
                 );
               if (!found) {
+                const images = storeImages(input);
+                if (images) item.images = images;
                 if (typeof input.author === "string")
                   item.author = input.author;
                 if (input.metadata) {
@@ -273,6 +305,21 @@ export async function inboxFixture(
               return item;
             }
             if (!found) throw { code: "unavailable" };
+            if (action === "image") {
+              const id = String(input.imageId);
+              const attachments = [
+                ...(found.images ?? []),
+                ...inboxState.replies
+                  .filter((reply) => reply.messageId === found.id)
+                  .flatMap((reply) => reply.images ?? []),
+              ];
+              if (!attachments.some((image) => image.id === id))
+                throw { code: "unavailable" };
+              if (options.imageRead === "error")
+                throw { code: "request_failed" };
+              if (options.imageRead === "loading") return new Promise(() => {});
+              return inboxState.imageData[id];
+            }
             if (action === "read" || action === "replies") {
               const failure = inboxState.readFailures[action];
               if (failure) throw { code: failure };
@@ -328,6 +375,7 @@ export async function inboxFixture(
                 body,
                 authorName: "You",
                 createdAt: "2026-11-20T10:32:00Z",
+                images: storeImages(input),
               };
               inboxState.replies.unshift(reply);
               found.replyCount = (found.replyCount ?? 0) + 1;
@@ -374,7 +422,7 @@ export async function inboxFixture(
         },
       });
     },
-    { firstTeam, secondTeam, options },
+    { firstTeam, secondTeam, options, inboxChart, inboxChartPng },
   );
   await page.goto("/");
 }

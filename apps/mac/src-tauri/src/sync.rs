@@ -49,7 +49,7 @@ async fn request(owner: &str, method: &str, path: &str) -> Result<reqwest::Reque
     let base = cfg["apiUrl"].as_str().ok_or("Configure the service")?;
     request_at(owner, base, method, path).await
 }
-async fn request_at(
+pub(crate) async fn request_at(
     owner: &str,
     base: &str,
     method: &str,

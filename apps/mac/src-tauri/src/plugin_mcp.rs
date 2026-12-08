@@ -99,6 +99,7 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
         "get_resource_history" => ("Get resource history", true, false, true, false),
         "compare_revisions" => ("Compare revisions", true, false, true, false),
         "list_skills" => ("List shared skills", true, false, true, false),
+        "get-feedback" => ("Send Orka feedback", false, false, false, false),
         "create_memory" => ("Create memory", false, false, true, false),
         "update_plan" => ("Update plan", false, true, true, false),
         "get_permissions" => ("Get permissions", true, false, true, false),
@@ -128,6 +129,7 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
         if rule["type"] == "string" && !value.is_string()
             || rule["type"] == "integer" && value.as_u64().is_none()
             || rule["type"] == "object" && !value.is_object()
+            || rule["type"] == "array" && !value.is_array()
         {
             return Err(format!("Invalid tool argument: {key}"));
         }
@@ -153,6 +155,14 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
         if let Some(limit) = rule["maxLength"].as_u64() {
             if value.as_str().unwrap_or("").chars().count() as u64 > limit {
                 return Err(format!("{key} is too long"));
+            }
+        }
+        if let Some(limit) = rule["maxItems"].as_u64() {
+            if value
+                .as_array()
+                .is_some_and(|items| items.len() as u64 > limit)
+            {
+                return Err(format!("Too many items in {key}"));
             }
         }
     }
@@ -206,7 +216,7 @@ pub(crate) async fn call_session(
             &binding.account_id,
             &binding.service_origin,
             &request.input,
-            crate::inbox::InboxClient::Connector(request.source_agent(binding.inbox_source_agent)),
+            crate::inbox::InboxClient::Connector(request.source_agent(binding.source_agent)),
         )
         .await?;
         binding.check_current()?;
@@ -327,12 +337,20 @@ async fn remote_tool(
     arguments: &Value,
 ) -> Result<Value> {
     binding.check_current()?;
-    let result = crate::sync::api_at(
+    let client_header = if name == "get-feedback" {
+        binding
+            .source_agent
+            .map(|client| ("X-Orka-Feedback-Client", client))
+    } else {
+        None
+    };
+    let result = crate::sync::api_at_with_header(
         &binding.account_id,
         &binding.service_origin,
         "POST",
         "/v2/connector/tools",
         Some(&json!({"name":name,"arguments":arguments})),
+        client_header,
     )
     .await;
     binding.check_current()?;
