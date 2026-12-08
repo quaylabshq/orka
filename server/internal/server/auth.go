@@ -359,7 +359,7 @@ func (a *API) confirmEmail(w http.ResponseWriter, r *http.Request) error {
 			inputs += `<input type="hidden" name="` + key + `" value="` + html.EscapeString(verified.Get(key)) + `">`
 		}
 		form := `<form method="post" action="/auth/confirm">` + inputs + `<button type="submit">Continue to Orka</button></form>`
-		return signInPage(w, 200, "Confirm your sign-in", "Continue on the Mac where you requested this email.", form, "If you have a code in your email, you can enter it in Orka instead.")
+		return signInPage(w, 200, "Confirm your sign-in", "Continue on the device where you started signing in.", form, "If you have a code in your email, you can enter it in Orka instead.")
 	}
 
 	response, err := requestHTTP(r.Context(), http.MethodGet, strings.TrimSuffix(a.AuthURL, "/")+"/verify?"+verified.Encode(), nil,
@@ -377,7 +377,7 @@ func (a *API) confirmEmail(w http.ResponseWriter, r *http.Request) error {
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		if callback, ok := desktopSignInCallback(response.Header.Get("Location"), redirect); ok {
 			action := `<a class="button" rel="noreferrer" href="` + html.EscapeString(callback) + `">Open Orka</a>`
-			return signInPage(w, 200, "Return to Orka", "Open Orka to finish signing in on the Mac where you started.", action,
+			return signInPage(w, 200, "Return to Orka", "Open Orka to finish signing in on the device where you started.", action,
 				"If Orka doesn’t open, try Open Orka again. You can also return to the app and request a fresh email to use a code.")
 		}
 	}
