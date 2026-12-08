@@ -2172,14 +2172,14 @@ test("a terminal choice that cannot be saved reports the error", async ({
   await expect(toast.getByRole("alert")).toHaveText(
     "Couldn’t complete this action",
   );
+  // Check the unsaved choice before clicking outside the terminal menu.
+  await expect(
+    page.getByRole("combobox", { name: "Terminal application" }),
+  ).toHaveText("Warp");
   await toast.getByRole("button", { name: "View details" }).click();
   await expect(
     page.getByText("Couldn’t save the terminal choice"),
   ).toBeVisible();
-  // The choice still applies to this menu.
-  await expect(
-    page.getByRole("combobox", { name: "Terminal application" }),
-  ).toHaveText("Warp");
 });
 
 test("explicit forks can use the selected terminal without changing the opening default", async ({
