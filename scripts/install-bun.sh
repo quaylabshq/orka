@@ -18,6 +18,7 @@ if [ "$(jq -r .version "$root/scripts/bun-integrity.json")" != "$version" ]; the
 fi
 integrity=$(jq -r --arg t "$target" '.bun[$t]' "$root/scripts/bun-integrity.json")
 dest=${1:-$HOME/.bun-pinned}
+if [ "$binary" = bun.exe ]; then dest=$(cygpath -u "$dest"); fi
 mkdir -p "$dest"
 archive="$dest/bun-$target-$version.tgz"
 curl -fsSL "https://registry.npmjs.org/@oven/bun-$target/-/bun-$target-$version.tgz" -o "$archive"
@@ -31,8 +32,10 @@ rm "$archive"
 if [ "$binary" = bun ]; then
   chmod +x "$dest/bun"
   ln -sf bun "$dest/bunx"
-elif [ -n "${GITHUB_PATH:-}" ]; then
-  dest=$(cygpath -m "$dest")
 fi
-if [ -n "${GITHUB_PATH:-}" ]; then echo "$dest" >> "$GITHUB_PATH"; fi
+if [ -n "${GITHUB_PATH:-}" ]; then
+  runner_path=$dest
+  if [ "$binary" = bun.exe ]; then runner_path=$(cygpath -m "$dest"); fi
+  printf '%s\n' "$runner_path" >> "$GITHUB_PATH"
+fi
 "$dest/$binary" --version
