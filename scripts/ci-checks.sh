@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs every frontend check in parallel and reports all failures, including any check that runs past its budget.
-# Budgets are wall time on a 4-core runner. Tests and the build run at lower priority so the quick checks are timed on their own cost, not on queueing behind them.
+# Runs the quick frontend checks in parallel and reports every failure, including budget overruns.
+# Budgets measure wall time on a 4-core runner. Run the build and unit tests in sequence so they do not compete for CPU.
 # Lower budgets as checks get faster, never raise them.
 set -uo pipefail
 enforce_budget=true
@@ -15,25 +15,33 @@ checks=(
   "lint|4000|bun lint"
   "format|1000|bun fmt --check"
   "types|5000|bun check"
-  "unit tests|30000|nice -n 10 bun test --isolate=modules --parallel --timings=tests/timings.json"
-  "build|15000|nice -n 10 bun run build"
+  "build|15000|bun run build"
+  "unit tests|30000|bun test --isolate=modules --parallel --timings=tests/timings.json"
 )
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
-pids=()
+run_check() {
+  local index=$1
+  local command=${checks[$index]#*|*|}
+  local status seconds fraction
+  export LC_ALL=C
+  TIMEFORMAT='%3R'
+  { time bash -c "$command" >"$logs/$index.log" 2>&1; } 2>"$logs/$index.time"
+  status=$?
+  IFS=. read -r seconds fraction <"$logs/$index.time"
+  printf '%s %s\n' "$status" "$((10#$seconds * 1000 + 10#$fraction))" >"$logs/$index.result"
+}
+
 for index in "${!checks[@]}"; do
-  command=${checks[$index]#*|*|}
-  (
-    export LC_ALL=C
-    TIMEFORMAT='%3R'
-    { time bash -c "$command" >"$logs/$index.log" 2>&1; } 2>"$logs/$index.time"
-    status=$?
-    IFS=. read -r seconds fraction <"$logs/$index.time"
-    printf '%s %s\n' "$status" "$((10#$seconds * 1000 + 10#$fraction))" >"$logs/$index.result"
-  ) &
-  pids+=($!)
+  case "${checks[$index]%%|*}" in
+    build|"unit tests")
+      wait
+      run_check "$index"
+      ;;
+    *) run_check "$index" & ;;
+  esac
 done
-wait "${pids[@]}"
+wait
 failed=0
 for index in "${!checks[@]}"; do
   IFS="|" read -r name budget command <<<"${checks[$index]}"
