@@ -16,7 +16,7 @@ project membership, source restrictions and current resource permissions.
 | Desktop scope | Shared tools |
 | --- | --- |
 | `orka.read` | Context/session tools, `search_resources`, `get_resource_history`, `compare_revisions`, `list_skills`, `get_permissions`, `list_requests` |
-| `orka.write` | `create_memory`, `update_plan`, `resolve_conflict`, `get-feedback` |
+| `orka.write` | `create_memory`, `update_plan`, `resolve_conflict` |
 | `orka.manage` | `update_permissions`, `review_request` |
 
 Inspection through `resolve_conflict` or `review_request` still requires that
@@ -29,13 +29,10 @@ Remote MCP/OAuth grants are retired; their routes return HTTP 410. Reconnect the
 updated local plugin in Orka desktop. Old remote tokens cannot call this endpoint
 or acquire desktop approval. See [authentication](authentication.md#desktop-connector-authentication).
 
-## Send Orka feedback
+## Orka product feedback
 
-Use `get-feedback` to send feedback the user wants to share with an Orka project.
-The local plugin needs `orka.write` approval. Pass `text` and, when useful, a
-short `context` string identifying a resource or session. Pass `projectId` from
-`list_projects` when multiple destinations are available. The service confirms
-the submission and saves it to the project's feedback store.
+The public self-hosted server does not accept product feedback or send reports
+to Orka Cloud. Existing project feedback records preserve their original access.
 
 ## Discover and inspect
 

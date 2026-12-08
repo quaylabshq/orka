@@ -542,14 +542,12 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
     crate::env::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
     sign_in_connector_fixture(&f);
-    let args =
-        json!({"text":"Synthetic feedback","context":"Test session","projectId":f.project["id"]});
-    let confirmation =
-        json!({"message":"Feedback sent to your Orka project.","projectId":f.project["id"]});
+    let args = json!({"category":"blocker","text":"Synthetic feedback","context":"Test session"});
+    let confirmation = json!({"message":"Feedback sent to Orka administrators.","feedbackId":Uuid::new_v4().to_string()});
     let expected = json!({"name":"get-feedback","arguments":args});
     let receipt = json!({"structuredContent":confirmation,"content":[{"type":"text","text":confirmation.to_string()}]});
     let service = tokio::spawn(async move {
-        for client in [None, Some("codex"), Some("claude")] {
+        for client in [None, Some("codex"), None, Some("claude")] {
             let (stream, _) = listener.accept().await.unwrap();
             let mut stream = BufReader::new(stream);
             let mut line = String::new();
@@ -581,7 +579,7 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
                 assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
                 receipt.to_string()
             } else {
-                json!({"desktopConnector":1}).to_string()
+                json!({"desktopConnector":1,"feedback":2}).to_string()
             };
             let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
             stream
@@ -605,7 +603,7 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
         assert_eq!(
             plugin_connection::plugin_authorization(
                 "approve".into(),
-                json!({"requestId":request["requestId"],"scopes":["orka.read","orka.write"]}),
+                json!({"requestId":request["requestId"],"scopes":["orka.read","orka.feedback"]}),
             )
             .await
             .unwrap(),

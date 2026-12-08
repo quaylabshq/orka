@@ -56,15 +56,17 @@ const operation = {
 export const orkaTools = [
   define(
     "get-feedback",
-    "Send the user's feedback about Orka to a project. If the connection can access more than one project, choose the intended project with the user. Only include context the user wants to share with that project.",
+    "Report a broken Orka tool, missing capability, blocker, or other product feedback to Orka administrators. Describe the problem and what you expected to happen. Include only a short, sanitized summary and never include credentials, private transcripts, or raw logs.",
     z
       .object({
+        category: z.enum(["bug", "missing_feature", "blocker", "other"]),
         text: z.string().trim().min(1).max(8000),
+        tool: z.string().trim().min(1).max(100).optional(),
         context: z.string().trim().max(2000).optional(),
-        projectId: project.projectId.optional(),
+        requestId: operation.requestId.optional(),
       })
       .strict(),
-    "orka.write",
+    "orka.feedback",
   ),
   define(
     "list_projects",

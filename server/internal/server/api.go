@@ -109,7 +109,6 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			auth["browserOrigin"] = a.Settings.DashboardURL
 			if fromDashboard(r) {
 				auth["browserBridge"] = true
-				instance["feedback"] = 1
 			}
 		}
 		return instance, false, nil
@@ -252,7 +251,13 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	switch {
 	case path == "/v2/connector/tools" && method == http.MethodGet:
-		return Object{"tools": connectorTools}, false, nil
+		tools := make([]Object, 0, len(connectorTools)-1)
+		for _, tool := range connectorTools {
+			if tool["name"] != feedbackTool {
+				tools = append(tools, tool)
+			}
+		}
+		return Object{"tools": tools}, false, nil
 	case path == "/v2/connector/tools" && method == http.MethodPost:
 		input, err := parse(map[string]Field{"name": strField(1, 80), "arguments": {Kind: "any"}})
 		if err != nil {

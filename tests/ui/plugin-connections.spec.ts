@@ -1166,12 +1166,21 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   await advanced.focus();
   await page.keyboard.press("Enter");
   const checks = dialog.getByRole("checkbox");
-  await expect(checks).toHaveCount(5);
+  await expect(checks).toHaveCount(6);
   expect(await dialog.locator("footer").boundingBox()).toEqual(footer);
   const inbox = dialog.getByRole("checkbox", {
     name: /read your private cloud and team inbox/i,
   });
   await expect(inbox).toBeChecked();
+  const feedback = dialog.getByRole("checkbox", {
+    name: /report product issues/i,
+  });
+  await expect(feedback).not.toBeChecked();
+  await feedback.check();
+  await expect(
+    dialog.getByText(/can .*send product feedback to Orka administrators/i),
+  ).toBeVisible();
+  await feedback.uncheck();
   await capture(page, "consent-advanced");
   await expect(checks.nth(0)).toBeDisabled();
   const permission = dialog.locator(".connector-permission").first();

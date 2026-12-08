@@ -20,6 +20,7 @@ const scopeLabels: Record<string, string> = {
   "orka.manage": "Manage",
   "orka.open_session": "Open sessions",
   "orka.inbox": "Inbox",
+  "orka.feedback": "Product feedback",
 };
 
 export function connectionScopeLabel(scope: string) {
@@ -56,6 +57,8 @@ function describeAccess(scopes: string[]) {
     scopes.includes("orka.manage") && "manage permissions",
     scopes.includes("orka.open_session") && "open sessions",
     write && inbox && "send Inbox messages",
+    scopes.includes("orka.feedback") &&
+      "send product feedback to Orka administrators",
   ].filter((action): action is string => Boolean(action));
   const readable = inbox
     ? "Read project context and Inbox messages."
@@ -184,8 +187,9 @@ export function PluginAuthorization({
   }, []);
   const changed = request.scope !== scope;
   const scopes =
-    preview?.scopes.filter((item) => selectedScopes?.includes(item) ?? true) ??
-    [];
+    preview?.scopes.filter(
+      (item) => selectedScopes?.includes(item) ?? item !== "orka.feedback",
+    ) ?? [];
   useEffect(() => {
     if (changed) {
       onClose();

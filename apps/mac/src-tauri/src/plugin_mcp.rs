@@ -243,7 +243,7 @@ pub(crate) async fn call_session(
                 .lock()
                 .map_err(|_| "Connector capability unavailable")?
                 .contains(&binding.generation);
-            if !checked {
+            if !checked || name == "get-feedback" {
                 let instance = crate::sync::api_at(
                     &binding.account_id,
                     &binding.service_origin,
@@ -262,6 +262,9 @@ pub(crate) async fn call_session(
                 binding.check_current()?;
                 if instance["desktopConnector"] != 1 {
                     return Err("Upgrade your Orka service to use the desktop connector.".into());
+                }
+                if name == "get-feedback" && instance["feedback"] != 2 {
+                    return Err("Product feedback requires an updated Orka Cloud service.".into());
                 }
                 CAPABILITIES
                     .lock()

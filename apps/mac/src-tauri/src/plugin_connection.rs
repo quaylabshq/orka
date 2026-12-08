@@ -14,12 +14,14 @@ pub const RECONNECT: &str =
 const STATE_FILE: &str = "plugin-connection.json";
 pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
 pub(crate) const INBOX_SCOPE: &str = "orka.inbox";
-const SCOPES: [&str; 5] = [
+const FEEDBACK_SCOPE: &str = "orka.feedback";
+const SCOPES: [&str; 6] = [
     "orka.read",
     "orka.write",
     "orka.manage",
     OPEN_SESSION_SCOPE,
     INBOX_SCOPE,
+    FEEDBACK_SCOPE,
 ];
 
 fn state_lock() -> Result<fs::File> {
@@ -277,6 +279,7 @@ fn preview(value: &Value) -> Value {
             "orka.manage" => Some("Manage project permissions and review requests."),
             OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
             INBOX_SCOPE => Some("Read your Private Cloud and team inbox messages. Write access also allows sending and managing messages."),
+            FEEDBACK_SCOPE => Some("Report product issues to Orka administrators when signed in to Orka Cloud."),
             _ => None,
         })
         .collect();
@@ -714,7 +717,7 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|scope| **scope != INBOX_SCOPE)
+            .filter(|scope| **scope != INBOX_SCOPE && **scope != FEEDBACK_SCOPE)
             .collect::<Vec<_>>())
     });
     let list = scopes.as_array().ok_or("Choose connector access")?;

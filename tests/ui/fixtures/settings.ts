@@ -589,6 +589,7 @@ export async function settingsFixture(
                   "orka.manage",
                   "orka.open_session",
                   "orka.inbox",
+                  "orka.feedback",
                 ],
                 permissionDescriptions: [
                   "Read local and shared project context.",
@@ -596,6 +597,7 @@ export async function settingsFixture(
                   "Manage project permissions and review requests.",
                   "Open selected sessions in Codex or Claude.",
                   "Read your Private Cloud and team inbox messages. Write access also allows sending and managing messages.",
+                  "Report product issues to Orka administrators when signed in to Orka Cloud.",
                 ],
                 expiresAt: new Date(Date.now() + 60000).toISOString(),
                 verified: options.pluginRemembered,

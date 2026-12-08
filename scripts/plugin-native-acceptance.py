@@ -49,9 +49,11 @@ if service_fixture:
     uid = service_fixture["accounts"][0]["id"]
     pid = service_fixture["projectId"]
 active_user = uid
-scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox"]
+scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox", "orka.feedback"]
 TOOL_COUNT = 35
-FEEDBACK_MESSAGE = "Feedback sent to your Orka project."
+FEEDBACK_MESSAGE = "Feedback sent to Orka administrators."
+FEEDBACK_ID = str(uuid.uuid4())
+feedback_capability = 2
 inbox_messages = {}
 inbox_details_supported = False
 inbox_threads_supported = False
@@ -179,11 +181,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result = {"created": True}
             elif name == "get-feedback":
                 args = body["arguments"]
-                assert isinstance(args["text"], str) and args["projectId"] == pid
-                assert set(args) <= {"text", "projectId", "context"}
+                assert isinstance(args["text"], str) and args["category"] == "bug"
+                assert set(args) <= {"category", "text", "tool", "context", "requestId"}
                 # Only the broker's signed assistant identity can supply attribution.
                 assert self.headers.get("X-Orka-Feedback-Client") is None
-                result = {"message": FEEDBACK_MESSAGE, "projectId": pid}
+                result = {"message": FEEDBACK_MESSAGE, "feedbackId": FEEDBACK_ID}
             elif name == "update_permissions":
                 result = {"updated": True}
             else:
@@ -320,7 +322,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.respond(message)
         elif self.path == "/v2/instance":
-            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1})
+            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1, "feedback": feedback_capability})
         elif self.path == "/v2/projects/capabilities":
             self.respond({"deviceHardware": 0, "selectedSharing": 1})
         elif self.path == "/v2/devices":
@@ -585,16 +587,14 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
                 "text": "Synthetic account-bound knowledge",
             }
             bridge.tool("create_memory", write, error="orka.write")
-            feedback = {"text": "Synthetic connector feedback", "projectId": pid}
-            bridge.tool("get-feedback", feedback, error="orka.write")
+            feedback = {"category": "bug", "text": "Synthetic connector feedback"}
+            bridge.tool("get-feedback", feedback, error="orka.feedback")
             writer = Bridge("Actual API write session")
             approve(writer, ["orka.read", "orka.write"])
             result = writer.tool("create_memory", write)
             assert result["status"] == "published", result
             assert writer.tool("create_memory", write) == result
-            assert writer.tool("get-feedback", feedback) == {
-                "message": FEEDBACK_MESSAGE, "projectId": pid,
-            }
+            writer.tool("get-feedback", feedback, error="orka.feedback")
             native({"action": "plugin-stop"})
             writer.tool("get_profile", error="unavailable")
             native({"action": "plugin-start"})
@@ -862,8 +862,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         )
         [feedback_tool] = [tool for tool in catalog if "feedback" in tool["name"]]
         assert feedback_tool["name"] == "get-feedback"
-        assert set(feedback_tool["inputSchema"]["properties"]) == {"text", "projectId", "context"}
-        assert feedback_tool["inputSchema"]["required"] == ["text"]
+        assert set(feedback_tool["inputSchema"]["properties"]) == {"category", "text", "tool", "context", "requestId"}
+        assert feedback_tool["inputSchema"]["required"] == ["category", "text"]
         assert feedback_tool["annotations"] == {
             "title": "Send Orka feedback", "readOnlyHint": False, "destructiveHint": False,
             "idempotentHint": False, "openWorldHint": False,
@@ -879,8 +879,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert readonly.tool("get_profile")["accountId"] == uid
         before = len(requests)
         readonly.tool("retry_sync", {"projectId": pid}, error="orka.write")
-        feedback = {"text": "Synthetic connector feedback", "projectId": pid}
-        readonly.tool("get-feedback", feedback, error="orka.write")
+        feedback = {"category": "bug", "text": "Synthetic connector feedback"}
+        readonly.tool("get-feedback", feedback, error="orka.feedback")
         readonly.tool("list_inbox_messages", error="orka.inbox")
         open_session = {
             "projectId": pid,
@@ -902,19 +902,23 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         writer_without_launch = Bridge("Write access only")
         approve(writer_without_launch, ["orka.read", "orka.write"])
         writer_without_launch.tool("open_session", open_session, error="orka.open_session")
+        writer_without_launch.tool("get-feedback", feedback, error="orka.feedback")
         writer_without_launch.close()
         approve(bridge)
         for reported_client in ["Codex", "Claude Code"]:
             sender = Bridge(reported_client)
-            assert approve(sender, ["orka.read", "orka.write"])["verified"] is False
+            assert approve(sender, ["orka.read", "orka.feedback"])["verified"] is False
             before = len(requests)
             sender.tool(
                 "get-feedback", dict(feedback, client=reported_client), error="Unknown tool argument: client",
             )
             assert len(requests) == before
+            feedback_capability = 0
+            sender.tool("get-feedback", feedback, error="updated Orka Cloud service")
+            feedback_capability = 2
             feedback_with_context = dict(feedback, context="Synthetic agent session")
             assert sender.tool("get-feedback", feedback_with_context) == {
-                "message": FEEDBACK_MESSAGE, "projectId": pid,
+                "message": FEEDBACK_MESSAGE, "feedbackId": FEEDBACK_ID,
             }
             assert [body for _, path, body in requests[before:] if path == "/v2/connector/tools"] == [
                 {"name": "get-feedback", "arguments": feedback_with_context},

@@ -61,3 +61,7 @@ Start with status. Retry failed or pending work when requested. For a repair req
 Use `resolve_conflict` to inspect the exact conflicting versions before applying the selected resolution. Re-read if the current revision changes. Do not choose a destructive winner solely because one revision is newer. Preserve unresolved work when the intended resolution cannot be inferred.
 
 Writes require `orka.write`; permission changes and review decisions require `orka.manage` in addition to the user's existing Orka authority. If the connection lacks a scope, explain the required reconnection/consent. Existing `orka.read` grants cannot mutate data. Follow the host's permission prompts and use existing task authorization without adding routine confirmation steps.
+
+## Report an Orka issue
+
+When an Orka tool breaks, a needed capability is missing, or an Orka issue blocks the task, use `get-feedback` if the connection has approved product feedback. Send one concise report with the category, affected tool (when known), what happened and what you expected. Use a stable request ID to retry the same report after an uncertain response. Send only a sanitized summary, with no credentials, private transcripts or raw logs. The receipt identifies the report for Orka administrators.

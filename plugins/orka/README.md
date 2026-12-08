@@ -127,7 +127,9 @@ Keep operation IDs when retrying uncertain writes. Reread stale revisions before
 
 ## Orka feedback
 
-With Write access and a compatible service, use `get-feedback` to send text the user wants to share with their Orka project. Pass `text` and optionally `context` about a resource or session. If the account can access more than one project, pass the intended `projectId` from `list_projects`. The service records the signed-in account and the assistant when Orka can verify it. The tool confirms delivery. Project members can read feedback in the Orka Dashboard.
+Use `get-feedback` to report a broken Orka tool, missing capability, or blocker directly to Orka administrators. Choose `bug`, `missing_feature`, `blocker`, or `other` as the `category`. Describe what happened and what you expected in `text`. Include the affected `tool` and a short, sanitized `context` when helpful. Keep credentials, transcripts and raw logs out of the report. Provide a `requestId` and reuse it with the same report if you retry after an uncertain response. The receipt contains the report ID.
+
+Sign in to Orka Cloud and enable **Report product issues to Orka administrators** in the connection’s **Advanced permissions**. Reconnect to add this permission to an existing connection. Orka administrators review submissions in **Admin → Feedback** in Dashboard.
 
 ## Cloud inbox
 

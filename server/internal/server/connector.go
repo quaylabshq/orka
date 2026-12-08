@@ -32,11 +32,7 @@ func init() {
 // approvals stay on that Mac; project authorization is rechecked by Reader.
 func (a *API) connectorTool(r *http.Request, user, name string, input any) (any, error) {
 	if name == feedbackTool {
-		answer, err := a.submitFeedback(r.Context(), feedbackCaller{user: user, client: localFeedbackClient(r)}, input)
-		if err != nil {
-			return nil, err
-		}
-		return connectorToolResult(answer), nil
+		return nil, &HTTPError{Status: http.StatusNotFound, Message: "Product feedback is available on Orka Cloud."}
 	}
 	if _, known := contracts["mcp:"+name]; !known {
 		return nil, bad("Unknown Orka tool")

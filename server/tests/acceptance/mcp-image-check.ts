@@ -105,7 +105,7 @@ export async function checkMcpImage(
   const tools = (await inventory.json()) as {
     tools: { scope: string; securitySchemes?: unknown }[];
   };
-  assert.equal(tools.tools.length, 19);
+  assert.equal(tools.tools.length, 18);
   assert.ok(tools.tools.every((t) => t.securitySchemes === undefined));
   const profile = await call("get_profile");
   assert.equal(
