@@ -66,7 +66,7 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         (
             "update_inbox_message",
-            "Claim an open handoff, or assign it to a connected Hosted MCP agent only on the user's request using an agentConnectionId from read_inbox_message. Release or complete a handoff already claimed by your account. Pass the latest revision and reread after a conflict.",
+            "Claim an open handoff, or assign it to a connected Hosted MCP agent only on the user's request using an agentConnectionId from read_inbox_message. Release or complete a handoff only when claimedByYou is true. Pass the latest revision and reread after a conflict.",
             json!({
                 "id":uuid,
                 "action":{"type":"string","enum":["claim","release","complete","assign"]},
