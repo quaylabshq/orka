@@ -25,9 +25,6 @@
   "apps/mac/src/components/connectors/plugin-authorization.tsx": {
     "jsx-a11y/no-noninteractive-tabindex": {
       "count": 2
-    },
-    "typescript/no-unnecessary-type-assertion": {
-      "count": 2
     }
   },
   "apps/mac/src/components/dev/design-system.tsx": {
