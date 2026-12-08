@@ -241,7 +241,8 @@ await test("Desktop connector API preserves project ACLs, teammate sessions, pag
         annotations?: { readOnlyHint?: boolean };
       }[];
     };
-    assert.equal(tools.tools.length, 19);
+    assert.equal(tools.tools.length, 18);
+    assert.ok(!tools.tools.some((tool) => tool.name === "get-feedback"));
     assert.equal(
       tools.tools.filter((t) => t.annotations?.readOnlyHint).length,
       13,
