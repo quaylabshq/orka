@@ -1,5 +1,6 @@
 import {
   ChevronDownIcon,
+  ChevronLeftIcon,
   CpuIcon,
   InboxIcon,
   LockIcon,
@@ -23,6 +24,7 @@ export const InboxPrivateIcon = adaptIcon(LockIcon);
 export const InboxTeamIcon = adaptIcon(PeopleIcon);
 export const InboxComposeIcon = adaptIcon(PlusIcon);
 export const InboxDestinationIcon = adaptIcon(ChevronDownIcon);
+export const InboxBackIcon = adaptIcon(ChevronLeftIcon);
 export const InboxCloseIcon = adaptIcon(XIcon);
 export const InboxRefreshIcon = adaptIcon(SyncIcon);
 export const InboxAgentIcon = adaptIcon(CpuIcon);

@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useElementWidth } from "../../hooks/use-element-width.js";
 import {
   useFluidHover,
   useRegisterFluidHoverItem,
@@ -27,6 +28,7 @@ import {
   InboxThread,
 } from "./inbox-thread.js";
 import {
+  InboxBackIcon,
   InboxCloseIcon,
   InboxComposeIcon,
   InboxPrivateIcon,
@@ -49,6 +51,8 @@ import {
   type InboxStatus,
 } from "./use-inbox.js";
 import "./inbox.css";
+
+const READING_PANE_MIN_WIDTH = 800;
 
 const filterOptions: SegmentedOption<InboxFilter>[] = [
   { value: "all", label: "All" },
@@ -186,11 +190,17 @@ function InboxLoading({ title, id }: { title: string; id: string }) {
 function MessageReader({
   account,
   id,
+  focused,
+  refreshing,
   onBack,
+  onRefresh,
 }: {
   account: InboxAccount;
   id: string;
+  focused: boolean;
+  refreshing: boolean;
   onBack: () => void;
+  onRefresh: () => void;
 }) {
   const messageQuery = useInboxMessage(account, id);
   const mutation = useUpdateInboxMessage(account, id);
@@ -205,12 +215,25 @@ function MessageReader({
   const gone =
     rootUnavailable || (threadsSupported && inboxAccessLost(replies.error));
   const pending = messageQuery.isFetching && !messageQuery.isFetchedAfterMount;
+  const readable = !pending && !gone ? message : undefined;
   const subject = useId();
   const back = useRef<HTMLButtonElement>(null);
+  const threadRefresh = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const status = useRef<HTMLSpanElement>(null);
   const restoreActionFocus = useRef(false);
-  useEffect(() => back.current?.focus(), []);
+  useLayoutEffect(() => back.current?.focus(), []);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      (focused
+        ? active?.closest(".inbox-list-pane, .inbox-toolbar")
+        : active === threadRefresh.current)
+    ) {
+      back.current?.focus();
+    }
+  }, [focused]);
   useEffect(() => {
     if (!restoreActionFocus.current || mutation.isPending) return;
     restoreActionFocus.current = false;
@@ -231,16 +254,96 @@ function MessageReader({
     inboxFailure(mutation.error, "unavailable");
   return (
     <section className="inbox-reader-pane" aria-label="Reading pane">
-      <IconButton
-        className="inbox-reader-close"
-        ref={back}
-        icon={InboxCloseIcon}
-        size="sm"
-        variant="tertiary"
-        aria-label="Back to Inbox"
-        title="Back to Inbox"
-        onClick={onBack}
-      />
+      <header className="inbox-reader-header">
+        <div className="inbox-reader-topline">
+          <Button
+            className={
+              focused ? "inbox-reader-back" : "ui-icon-button inbox-reader-back"
+            }
+            ref={back}
+            size="sm"
+            variant="tertiary"
+            aria-label="Back to Inbox"
+            title="Back to Inbox"
+            onClick={onBack}
+          >
+            <Icon icon={focused ? InboxBackIcon : InboxCloseIcon} size="sm" />
+            {focused && "Back to Inbox"}
+          </Button>
+          {readable && <MessageScope message={readable} />}
+          <IconButton
+            ref={threadRefresh}
+            icon={InboxRefreshIcon}
+            size="sm"
+            aria-label="Refresh Inbox"
+            title="Refresh Inbox"
+            hidden={!focused}
+            disabled={refreshing}
+            onClick={onRefresh}
+          />
+        </div>
+        {readable && (
+          <>
+            <h2 id={subject}>{readable.title}</h2>
+            <div ref={actions} className="inbox-reader-actions">
+              <span
+                ref={status}
+                className="inbox-row-status"
+                data-status={readable.status}
+                role="status"
+                tabIndex={-1}
+              >
+                {statusLabel[readable.status]}
+              </span>
+              {readable.status === "open" && (
+                <Button
+                  size="sm"
+                  disabled={mutation.isPending}
+                  onClick={() => change({ action: "claim" })}
+                >
+                  Assign to me
+                </Button>
+              )}
+              {readable.status === "open" && assignableAgents.length > 0 && (
+                <InboxAgentMenu
+                  agents={assignableAgents}
+                  disabled={mutation.isPending}
+                  onAssign={(agentConnectionId) =>
+                    change({ action: "assign", agentConnectionId })
+                  }
+                />
+              )}
+              {readable.status === "claimed" && readable.claimedByYou && (
+                <>
+                  <Button
+                    size="sm"
+                    disabled={mutation.isPending}
+                    onClick={() => change({ action: "release" })}
+                  >
+                    Unassign
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={mutation.isPending}
+                    onClick={() => change({ action: "complete" })}
+                  >
+                    Mark complete
+                  </Button>
+                </>
+              )}
+            </div>
+            {mutation.isError && (
+              <p className="inbox-action-error" role="alert">
+                {inboxFailure(mutation.error, "conflict")
+                  ? "This message changed. The latest status is shown above."
+                  : agentUnavailable
+                    ? "That agent is no longer available."
+                    : "Couldn’t update the message. Try again."}
+              </p>
+            )}
+          </>
+        )}
+      </header>
       <div
         className="inbox-reader-scroll"
         role="region"
@@ -266,70 +369,6 @@ function MessageReader({
           />
         ) : (
           <article className="inbox-reader" aria-labelledby={subject}>
-            <header className="inbox-reader-header">
-              <div className="inbox-reader-scope">
-                <MessageScope message={message} />
-              </div>
-              <div className="inbox-reader-subject">
-                <h2 id={subject}>{message.title}</h2>
-                <div ref={actions} className="inbox-reader-actions">
-                  <span
-                    ref={status}
-                    className="inbox-row-status"
-                    data-status={message.status}
-                    role="status"
-                    tabIndex={-1}
-                  >
-                    {statusLabel[message.status]}
-                  </span>
-                  {message.status === "open" && (
-                    <Button
-                      size="sm"
-                      disabled={mutation.isPending}
-                      onClick={() => change({ action: "claim" })}
-                    >
-                      Assign to me
-                    </Button>
-                  )}
-                  {message.status === "open" && assignableAgents.length > 0 && (
-                    <InboxAgentMenu
-                      agents={assignableAgents}
-                      disabled={mutation.isPending}
-                      onAssign={(agentConnectionId) =>
-                        change({ action: "assign", agentConnectionId })
-                      }
-                    />
-                  )}
-                  {message.status === "claimed" && message.claimedByYou && (
-                    <>
-                      <Button
-                        size="sm"
-                        disabled={mutation.isPending}
-                        onClick={() => change({ action: "release" })}
-                      >
-                        Unassign
-                      </Button>
-                      <Button
-                        size="sm"
-                        disabled={mutation.isPending}
-                        onClick={() => change({ action: "complete" })}
-                      >
-                        Mark complete
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-              {mutation.isError && (
-                <p className="inbox-action-error" role="alert">
-                  {inboxFailure(mutation.error, "conflict")
-                    ? "This message changed. The latest status is shown above."
-                    : agentUnavailable
-                      ? "That agent is no longer available."
-                      : "Couldn’t update the message. Try again."}
-                </p>
-              )}
-            </header>
             <div className="inbox-post">
               <InboxAvatar
                 name={message.author || message.authorName}
@@ -397,6 +436,7 @@ function MessageReader({
 }
 
 export function Inbox({ account }: { account: InboxAccount }) {
+  const [workspace, width] = useElementWidth<HTMLDivElement>();
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
@@ -417,6 +457,9 @@ export function Inbox({ account }: { account: InboxAccount }) {
   const pending = query.isFetching && !query.isFetchedAfterMount;
   const unavailable = inboxFailure(query.error, "unsupported");
   const accessLost = inboxAccessLost(query.error);
+  const compact = width > 0 && width < READING_PANE_MIN_WIDTH;
+  const showReader = selectedId !== null && !accessLost;
+  const focused = compact && showReader;
   useEffect(() => {
     if (!selectedId && returnTo.current) {
       const previous = document.getElementById(
@@ -427,8 +470,11 @@ export function Inbox({ account }: { account: InboxAccount }) {
     }
   }, [selectedId]);
   return (
-    <div className="inbox-content">
-      <div className="inbox-toolbar">
+    <div
+      className="inbox-content"
+      data-layout={compact ? "focused" : "reading"}
+    >
+      <div className="inbox-toolbar" hidden={focused}>
         <SegmentedControl
           label="Message status"
           className="inbox-status-filter"
@@ -467,8 +513,8 @@ export function Inbox({ account }: { account: InboxAccount }) {
           </Button>
         </div>
       </div>
-      <div className="inbox-workspace">
-        <div className="inbox-list-pane">
+      <div ref={workspace} className="inbox-workspace">
+        <div className="inbox-list-pane" hidden={focused}>
           {pending ? (
             <InboxLoading title="Loading Inbox" id="inbox-list" />
           ) : query.isError &&
@@ -540,14 +586,17 @@ export function Inbox({ account }: { account: InboxAccount }) {
             </>
           )}
         </div>
-        {selectedId && !accessLost ? (
+        {showReader ? (
           <MessageReader
             key={selectedId}
             account={account}
             id={selectedId}
+            focused={focused}
+            refreshing={query.isFetching}
             onBack={() => setSelectedId(null)}
+            onRefresh={refreshInbox}
           />
-        ) : messages.length > 0 && !accessLost ? (
+        ) : !compact && messages.length > 0 && !accessLost ? (
           <section className="inbox-reader-pane" aria-label="Reading pane">
             <EmptyState title="Select a message" />
           </section>

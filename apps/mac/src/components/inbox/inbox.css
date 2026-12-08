@@ -11,7 +11,11 @@
 }
 
 .inbox-workspace {
-  @apply grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-4;
+  @apply grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 lg:gap-4;
+}
+
+.inbox-content[data-layout="focused"] .inbox-workspace {
+  @apply grid-cols-1;
 }
 
 .inbox-list-pane {
@@ -19,7 +23,7 @@
 }
 
 .inbox-list-pane:only-child {
-  @apply col-span-2;
+  @apply col-span-full;
 }
 
 .inbox-toolbar,
@@ -72,11 +76,12 @@
 }
 
 .inbox-row-heading {
-  @apply flex min-w-0 items-center gap-1.5;
+  @apply flex min-w-0 items-start gap-1.5;
 }
 
 .inbox-row-title {
-  @apply truncate text-label-sm text-foreground;
+  @apply line-clamp-2 text-label-sm text-foreground;
+  overflow-wrap: anywhere;
 }
 
 .inbox-row-attribution {
@@ -124,7 +129,11 @@
 }
 
 .inbox-reader-pane {
-  @apply relative flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line;
+  @apply flex min-h-0 min-w-0 flex-col overflow-hidden border-l border-line;
+}
+
+.inbox-content[data-layout="focused"] .inbox-reader-pane {
+  @apply border-l-0;
 }
 
 .inbox-reader-pane > .empty-state {
@@ -133,33 +142,46 @@
 
 .inbox-reader-scroll {
   @apply min-h-0 min-w-0 flex-1 overflow-auto;
+  scrollbar-gutter: stable;
 }
 
 .inbox-reader-scroll:focus-visible {
   outline-offset: -2px;
 }
 
-.inbox-reader-close {
-  @apply absolute right-3 top-3 z-10;
-}
-
 .inbox-reader {
-  @apply grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-3 p-3 lg:gap-4 lg:p-4;
+  @apply grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 p-3 lg:gap-5 lg:p-4;
 }
 
 .inbox-reader-header {
-  @apply grid min-w-0 items-start gap-2 p-0;
+  @apply grid min-w-0 shrink-0 gap-2 border-b border-line px-3 pb-3 lg:px-4 lg:pb-4;
 }
 
-.inbox-reader-scope {
-  @apply pr-10;
+.inbox-reader-topline {
+  @apply flex min-w-0 items-center justify-between gap-2;
 }
 
-.inbox-reader-subject {
-  @apply flex min-w-0 flex-wrap items-center justify-between gap-2;
+.inbox-reader-back {
+  @apply shrink-0;
 }
 
-.inbox-reader h2 {
+.inbox-content[data-layout="reading"] .inbox-reader-back {
+  @apply order-last ml-auto;
+}
+
+.inbox-content[data-layout="focused"] .inbox-reader-topline {
+  @apply justify-start;
+}
+
+.inbox-content[data-layout="focused"] .inbox-reader-back {
+  @apply mr-auto;
+}
+
+.inbox-reader-topline > .ui-icon-button {
+  @apply shrink-0;
+}
+
+.inbox-reader-header h2 {
   @apply m-0 min-w-0 text-heading-xs;
   overflow-wrap: anywhere;
 }
@@ -232,41 +254,26 @@
 }
 
 .inbox-replies {
-  @apply m-0 grid min-w-0 list-none gap-2 pl-5;
+  @apply m-0 grid min-w-0 list-none p-0;
 }
 
 .inbox-thread-entry {
   @apply relative min-w-0;
 }
 
-.inbox-thread-entry::before,
-.inbox-thread-entry::after {
-  @apply pointer-events-none absolute -left-3 border-strong opacity-40;
+.inbox-content[data-layout="reading"] .inbox-thread-entry {
+  @apply border-t border-line py-3;
+}
+
+.inbox-content[data-layout="focused"] .inbox-replies {
+  @apply gap-4;
+}
+
+.inbox-content[data-layout="focused"]
+  .inbox-thread-entry:not(:last-child)::after {
+  @apply pointer-events-none absolute -bottom-3 left-4 top-9 w-px bg-line;
+  translate: -50% 0;
   content: "";
-}
-
-.inbox-thread-entry::before {
-  @apply -top-2 bottom-0 border-l;
-}
-
-.inbox-thread-entry:first-child::before {
-  @apply top-0;
-}
-
-.inbox-thread-entry:last-child::before {
-  @apply bottom-auto h-6;
-}
-
-.inbox-thread-entry:only-child::before {
-  @apply h-4;
-}
-
-.inbox-thread-entry::after {
-  @apply top-3 h-3 w-2 rounded-bl-md border-b border-l;
-}
-
-.inbox-thread-reply {
-  @apply rounded-lg bg-raised p-2;
 }
 
 .inbox-reply-body {
@@ -275,7 +282,7 @@
 }
 
 .inbox-reply-form {
-  @apply mx-3 mb-3 grid min-w-0 shrink-0 gap-2 border border-line bg-raised p-2 lg:mx-4 lg:mb-4;
+  @apply mx-3 mt-2 mb-3 grid min-w-0 shrink-0 gap-2 border border-line bg-raised p-2 lg:mx-4 lg:mb-4;
   border-radius: var(--radius-overlay);
 }
 
@@ -303,8 +310,16 @@
   @apply max-h-32;
 }
 
-.inbox-reply-form > .ui-button {
-  @apply justify-self-end;
+.inbox-reply-actions {
+  @apply flex flex-wrap items-center justify-between gap-2 px-1.5;
+}
+
+.inbox-reply-shortcuts {
+  @apply m-0 text-body-xs text-muted;
+}
+
+.inbox-reply-actions > .ui-button {
+  @apply ml-auto;
 }
 
 .inbox-action-error {

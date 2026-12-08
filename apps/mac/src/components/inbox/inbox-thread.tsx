@@ -156,6 +156,7 @@ export function InboxReplyComposer({
   messageId: string;
   disabled: boolean;
 }) {
+  const shortcuts = useId();
   const [draft, setDraft] = useState("");
   const [validation, setValidation] = useState<string>();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -210,26 +211,52 @@ export function InboxReplyComposer({
       <Textarea
         ref={input}
         aria-label="Write a reply"
+        aria-describedby={shortcuts}
         placeholder="Write a reply…"
         value={draft}
         rows={2}
         size="sm"
         readOnly={locked}
         error={validation ?? sendError}
+        onKeyDown={(event) => {
+          if (
+            event.key !== "Enter" ||
+            event.shiftKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.nativeEvent.isComposing ||
+            // WebKit can clear isComposing before the IME commit keydown.
+            event.nativeEvent.keyCode === 229
+          )
+            return;
+          event.preventDefault();
+          if (!event.repeat && !locked)
+            event.currentTarget.form?.requestSubmit();
+        }}
         onChange={(event) => {
           setDraft(event.target.value);
           if (validation) setValidation(undefined);
           if (reply.isError) reply.reset();
         }}
       />
-      <Button
-        size="sm"
-        variant="primary"
-        type="submit"
-        disabled={!body || locked}
-      >
-        {reply.isPending ? "Sending…" : "Send reply"}
-      </Button>
+      <div className="inbox-reply-actions">
+        <p id={shortcuts} className="inbox-reply-shortcuts">
+          Enter to send · Shift+Enter for a new line
+        </p>
+        <Button
+          size="sm"
+          variant="primary"
+          type="submit"
+          disabled={!body || locked}
+        >
+          {reply.isPending
+            ? "Sending…"
+            : sendError
+              ? "Retry reply"
+              : "Send reply"}
+        </Button>
+      </div>
     </form>
   );
 }

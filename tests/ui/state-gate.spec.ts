@@ -278,6 +278,27 @@ const states: Record<string, State> = {
       return page.getByRole("region", { name: "Replies" });
     },
   },
+  "inbox: reply send failure": {
+    kind: "error",
+    open: async (page) => {
+      await inboxFixture(page, { failReplyOnce: true });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page
+        .getByRole("button", { name: /^Review the onboarding copy/ })
+        .click();
+      const input = page.getByRole("textbox", { name: "Write a reply" });
+      await expect(input).toBeEditable();
+      await input.fill("The first pass is ready.");
+      await input.press("Enter");
+      const form = page.locator(".inbox-reply-form");
+      await expect(form.getByRole("alert")).toBeVisible();
+      await expect(input).toBeFocused();
+      await form
+        .getByRole("button", { name: "Retry reply" })
+        .click({ trial: true });
+      return form;
+    },
+  },
   "settings: connect local folders": {
     kind: "dialog",
     trapFocus: true,
