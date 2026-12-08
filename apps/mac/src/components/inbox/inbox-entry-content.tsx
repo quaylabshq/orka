@@ -17,15 +17,15 @@ const inboxMarkdown: Components = {
       className="markdown-table"
       role="region"
       aria-label="Markdown table"
-      // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users must be able to scroll wide tables.
       tabIndex={0}
     >
       <table>{children}</table>
     </div>
   ),
   pre: ({ children }) => (
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users must be able to scroll long code lines.
-    <pre tabIndex={0}>{children}</pre>
+    <pre role="group" aria-label="Code block" tabIndex={0}>
+      {children}
+    </pre>
   ),
   img: ({ src, alt }) => (
     <WebLink href={typeof src === "string" ? src : undefined}>
@@ -88,7 +88,6 @@ function InboxAttachment({
             className="inbox-image-full"
             role="region"
             aria-label="Full-size image"
-            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Focus enables keyboard scrolling at full resolution.
             tabIndex={0}
           >
             <img src={src} alt={image.name} />

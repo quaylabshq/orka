@@ -956,6 +956,15 @@
       }
     },
     {
+      "files": ["apps/mac/src/components/inbox/inbox-entry-content.tsx"],
+      "rules": {
+        "jsx-a11y/no-noninteractive-tabindex": [
+          "error",
+          { "roles": ["region", "group"] }
+        ]
+      }
+    },
+    {
       "files": [
         "apps/mac/src/components/updates/desktop-updates.tsx",
         "apps/mac/src/components/skills/global-skill-import.tsx",
