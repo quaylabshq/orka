@@ -78,7 +78,15 @@ await test("a Git-quoted path forces full coverage even beside a recognized path
   const quoted = String.raw`diff --git "a/apps/mac/src/\303\251preuve.ts" "b/apps/mac/src/\303\251preuve.ts"`;
   assert.equal(
     pick(hunk(app, "@@ -25 +25 @@") + `${quoted}\nnew file mode 100644\n`),
-    "unrecognized Git diff path",
+    "removed or unrecognized Git path",
+  );
+});
+
+await test("removing a possible fixture input forces full coverage", () => {
+  const config = "apps/mac/src-tauri/tauri.conf.json";
+  assert.equal(
+    pick(`diff --git a/${config} b/${config}\ndeleted file mode 100644\n`),
+    "removed or unrecognized Git path",
   );
 });
 

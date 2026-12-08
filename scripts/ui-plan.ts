@@ -74,7 +74,7 @@ export function rerunsEverything(path: string) {
   return EVERYTHING.some((pattern) => pattern.test(path));
 }
 
-/** Changed lines in the old file's numbering, or null if a diff path could not be read. */
+/** Old-file line numbers, or null when a removed or unrecognized path needs full coverage. */
 export function changedLines(diff: string) {
   const files = new Map<string, Set<number>>();
   let lines: Set<number> | undefined;
@@ -86,7 +86,8 @@ export function changedLines(diff: string) {
       if (file[2] !== file[1]) files.set(file[2], new Set([0]));
       continue;
     }
-    if (line.startsWith("diff --git ")) return null;
+    if (line.startsWith("diff --git ") || line.startsWith("deleted file mode "))
+      return null;
     const hunk = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/.exec(line);
     if (!hunk || !lines) continue;
     const start = Number(hunk[1]);
@@ -166,7 +167,7 @@ export function select(
   dependencies: Map<string, Set<string>>,
 ): Selection {
   if (!changes)
-    return { everything: true, reason: "unrecognized Git diff path" };
+    return { everything: true, reason: "removed or unrecognized Git path" };
   const tests = new Set<string>();
   const files = new Set<string>();
   for (const [path, lines] of changes) {
