@@ -263,7 +263,7 @@ pub(crate) async fn call_session(
                 if instance["desktopConnector"] != 1 {
                     return Err("Upgrade your Orka service to use the desktop connector.".into());
                 }
-                if name == "get-feedback" && instance["feedback"] != 2 {
+                if name == "get-feedback" && instance["productFeedback"] != 1 {
                     return Err("Product feedback requires an updated Orka Cloud service.".into());
                 }
                 CAPABILITIES

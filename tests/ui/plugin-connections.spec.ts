@@ -52,7 +52,7 @@ const openConnection = async (page: Page) => {
   });
 };
 
-test("desktop consent submits all requested permissions by default", async ({
+test("desktop consent keeps product feedback off by default", async ({
   page,
 }, info) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });

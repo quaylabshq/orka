@@ -53,7 +53,7 @@ scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.i
 TOOL_COUNT = 35
 FEEDBACK_MESSAGE = "Feedback sent to Orka administrators."
 FEEDBACK_ID = str(uuid.uuid4())
-feedback_capability = 2
+feedback_capability = 1
 inbox_messages = {}
 inbox_details_supported = False
 inbox_threads_supported = False
@@ -322,7 +322,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self.respond(message)
         elif self.path == "/v2/instance":
-            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1, "feedback": feedback_capability})
+            self.respond({"desktopConnector": desktop_connector_capability, "inbox": 1, "productFeedback": feedback_capability})
         elif self.path == "/v2/projects/capabilities":
             self.respond({"deviceHardware": 0, "selectedSharing": 1})
         elif self.path == "/v2/devices":
@@ -915,7 +915,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             assert len(requests) == before
             feedback_capability = 0
             sender.tool("get-feedback", feedback, error="updated Orka Cloud service")
-            feedback_capability = 2
+            feedback_capability = 1
             feedback_with_context = dict(feedback, context="Synthetic agent session")
             assert sender.tool("get-feedback", feedback_with_context) == {
                 "message": FEEDBACK_MESSAGE, "feedbackId": FEEDBACK_ID,
