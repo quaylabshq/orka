@@ -43,7 +43,8 @@ export function DesktopWindow({ children }: { children: ReactNode }) {
     let unlisten: (() => void) | undefined;
 
     async function initialize() {
-      if ((await window.isDecorated()) !== false || !active) return;
+      const undecorated = Object.is(await window.isDecorated(), false);
+      if (!undecorated || !active) return;
       setAppWindow(window);
       async function refreshMaximized() {
         const value = await window.isMaximized();
