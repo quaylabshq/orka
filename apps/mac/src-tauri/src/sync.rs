@@ -1078,6 +1078,7 @@ async fn prepare_automatic_team_session(
     db: &rusqlite::Connection,
     owner: &str,
     origin: &str,
+    project: &Value,
     queued: &mut Value,
     caps: &Value,
 ) -> Result<Option<Value>> {
@@ -1090,8 +1091,12 @@ async fn prepare_automatic_team_session(
     let preference =
         crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await?;
     let include_tools = preference["includeToolCalls"] == true;
-    if !crate::team_compact_session::needs_replacement(&queued["value"]["resource"], include_tools)?
-    {
+    let include_files = crate::settings::automatic_session_files(db, caps["sessionFiles"] == 1)?;
+    if !crate::team_compact_session::needs_replacement(
+        &queued["value"]["resource"],
+        include_tools,
+        include_files,
+    )? {
         return Ok(None);
     }
     if caps["sessionUploadReconcile"] != 1 {
@@ -1101,11 +1106,16 @@ async fn prepare_automatic_team_session(
     let id = value["id"].as_str().ok_or("Missing request ID")?;
     let mut replacement = value.clone();
     let records = crate::history::resource_records(&replacement["resource"])?;
+    let source = if include_files {
+        crate::sources::for_resource(project, &replacement["resource"])
+    } else {
+        None
+    };
     crate::team_compact_session::prepare(
         &mut replacement["resource"],
         &records,
         include_tools,
-        caps["sessionFiles"] == 1,
+        source.as_ref().map(|source| (db, source)),
     )?;
 
     // Reconcile the old bytes before replacing their immutable request ID.
@@ -2925,6 +2935,7 @@ impl<'a> SyncPass<'a> {
                         db,
                         owner,
                         &origin,
+                        p,
                         &mut q,
                         team_session_capabilities
                             .as_ref()
