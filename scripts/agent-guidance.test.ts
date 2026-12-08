@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, normalize } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, matchesGlob, normalize } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ESLint } from "eslint";
-import ts from "typescript";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const tracked = execFileSync("git", ["ls-files", "-z"], {
@@ -61,36 +69,62 @@ void test("repository paths named in contributor guidance exist", () => {
   assert.deepEqual(missing, []);
 });
 
-void test("npm scripts named in docs exist", () => {
-  const scripts = new Set(
-    tracked
-      .filter((path) => path.endsWith("package.json"))
-      .flatMap((path) => Object.keys(JSON.parse(read(path)).scripts ?? {})),
-  );
+void test("package scripts named in docs exist", () => {
+  const scripts = (server: boolean) =>
+    new Set(
+      tracked
+        .filter(
+          (path) =>
+            path.endsWith("package.json") &&
+            path.startsWith("server/") === server,
+        )
+        .flatMap((path) => Object.keys(JSON.parse(read(path)).scripts ?? {})),
+    );
+  const known = { bun: scripts(false), npm: scripts(true) };
   const missing = docs.flatMap((doc) =>
-    [...read(doc).matchAll(/npm run ([a-z][\w:-]*)/g)]
-      .filter(([, name]) => !scripts.has(name))
-      .map(([, name]) => `${doc}: npm run ${name}`),
+    [...read(doc).matchAll(/\b(npm|bun) run ([a-z][\w:-]*)/g)]
+      .filter(([, tool, name]) => !known[tool as "bun" | "npm"].has(name))
+      .map(([command]) => `${doc}: ${command}`),
   );
-  assert.deepEqual(missing, []);
+  assert.deepEqual(
+    missing,
+    [],
+    "bun run names a desktop script and npm run a script in server/.",
+  );
 });
 
-const eslint = new ESLint({ cwd: root });
+type LintConfig = {
+  rules: Record<string, unknown>;
+  overrides: { files: string[]; rules: Record<string, unknown> }[];
+};
+const lintConfig = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+
+/** A rule's setting for one file, applying overrides in order as bun lint does. */
+function ruleFor(file: string, rule: string) {
+  let setting = lintConfig.rules[rule];
+  for (const override of lintConfig.overrides)
+    if (
+      override.files.some((glob) => matchesGlob(file, glob)) &&
+      rule in override.rules
+    )
+      setting = override.rules[rule];
+  return setting;
+}
+
 const rendererFiles = tracked.filter(
   (path) =>
     /^apps\/mac\/src\/.*\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path),
 );
-const restrictedPaths = (config: { rules?: Record<string, unknown> }) =>
+const restrictedPaths = (setting: unknown) =>
   (
-    ((config.rules?.["no-restricted-imports"] as unknown[]) ?? [])[1] as
+    (Array.isArray(setting) ? setting[1] : undefined) as
       { paths?: { name: string }[] } | undefined
   )?.paths?.map((entry) => entry.name) ?? [];
 
-void test("every renderer file keeps the dialog and native bridge import limits", async () => {
+void test("every renderer file keeps the dialog and native bridge import limits", () => {
   const lost: string[] = [];
   for (const file of rendererFiles) {
-    const config = await eslint.calculateConfigForFile(file);
-    const paths = restrictedPaths(config);
+    const paths = restrictedPaths(ruleFor(file, "no-restricted-imports"));
     const dialogOwner =
       file === "apps/mac/src/components/ui/modal.tsx" ||
       file.startsWith("apps/mac/src/components/onboarding/");
@@ -106,7 +140,7 @@ void test("every renderer file keeps the dialog and native bridge import limits"
   assert.deepEqual(
     lost,
     [],
-    "A later config block replaced these files' no-restricted-imports options. Merge the paths into one block.",
+    "A later override replaced these files' no-restricted-imports options. Merge the paths into one override.",
   );
 });
 
@@ -117,36 +151,70 @@ const allowlists = [
   "orka/no-color-literal",
 ];
 
-void test("lint allowlists only hold files that still need them", async () => {
-  const strict = new ESLint({
-    cwd: root,
-    overrideConfig: [
-      {
-        files: ["apps/mac/src/**/*.{ts,tsx}"],
-        rules: Object.fromEntries(allowlists.map((rule) => [rule, "error"])),
-      },
-    ],
-    ruleFilter: ({ ruleId }) => allowlists.includes(ruleId),
-  });
-  const stale: string[] = [];
-  for (const file of rendererFiles) {
-    const config = await eslint.calculateConfigForFile(file);
-    const exempt = allowlists.filter((rule) => {
-      const setting = config.rules?.[rule] as unknown;
-      return (Array.isArray(setting) ? setting[0] : setting) === 0;
-    });
-    if (!exempt.length) continue;
-    const [result] = await strict.lintFiles([file]);
-    const reported = new Set(result.messages.map((m) => m.ruleId));
-    for (const rule of exempt)
-      if (!reported.has(rule)) stale.push(`${file}: ${rule}`);
+/** Lints copies of files in a sandbox, under a copy of .oxlintrc.json that `edit` may change. */
+function lintCopies(files: string[], edit: (config: LintConfig) => void) {
+  const sandbox = mkdtempSync(join(tmpdir(), "orka-allowlists-"));
+  try {
+    for (const entry of [
+      "scripts",
+      "node_modules",
+      "tsconfig.json",
+      "package.json",
+    ])
+      symlinkSync(join(root, entry), join(sandbox, entry));
+    const config = structuredClone(lintConfig);
+    edit(config);
+    writeFileSync(join(sandbox, ".oxlintrc.json"), JSON.stringify(config));
+    for (const file of files) {
+      mkdirSync(dirname(join(sandbox, file)), { recursive: true });
+      cpSync(join(root, file), join(sandbox, file));
+    }
+    const result = spawnSync(
+      "bun",
+      ["lint", "--no-script", "--no-type-aware", "--format", "json", ...files],
+      { cwd: sandbox, encoding: "utf8" },
+    );
+    assert.ok(
+      result.stdout.startsWith("{"),
+      result.stderr.includes('Script not found "lint"')
+        ? "bun lint needs the bun build pinned in package.json: run scripts/install-bun.sh and put it first on PATH."
+        : result.stdout + result.stderr,
+    );
+    return (
+      JSON.parse(result.stdout) as {
+        diagnostics: { code: string; filename: string }[];
+      }
+    ).diagnostics;
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
   }
-  assert.deepEqual(
-    stale,
-    [],
-    "Remove these files from the rule's allowlist in eslint.config.js.",
-  );
-});
+}
+
+void test(
+  "lint allowlists only hold files that still need them",
+  { timeout: 15_000 },
+  () => {
+    const exempt = rendererFiles.flatMap((file) =>
+      allowlists
+        .filter((rule) => ruleFor(file, rule) === "off")
+        .map((rule) => ({ file, rule })),
+    );
+    const reported = new Set(
+      lintCopies([...new Set(exempt.map(({ file }) => file))], (config) => {
+        for (const override of config.overrides)
+          for (const rule of allowlists)
+            if (override.rules[rule] === "off") override.rules[rule] = "error";
+      }).map(({ code, filename }) => `${filename}: orka/${code.slice(5, -1)}`),
+    );
+    assert.deepEqual(
+      exempt
+        .map(({ file, rule }) => `${file}: ${rule}`)
+        .filter((entry) => !reported.has(entry)),
+      [],
+      "Remove these files from the rule's allowlist in .oxlintrc.json.",
+    );
+  },
+);
 
 void test("lint suppressions stay at their reviewed baseline", () => {
   const suppressions = tracked
@@ -157,7 +225,9 @@ void test("lint suppressions stay at their reviewed baseline", () => {
         path !== "scripts/agent-guidance.test.ts",
     )
     .flatMap((path) =>
-      [...read(path).matchAll(/eslint-disable[\w-]*/g)].map(() => path),
+      [...read(path).matchAll(/(?:eslint|oxlint)-disable[\w-]*/g)].map(
+        () => path,
+      ),
     );
   assert.deepEqual(
     suppressions,
@@ -209,56 +279,86 @@ const sourceLink = /^(?:\/\/|\/\*)\s*https?:\/\/\S+\s*(?:\*\/)?$/;
 const isProvenance = (comment: string) =>
   provenance.test(comment) || sourceLink.test(comment.trim());
 
-function explanatoryComments(path: string, text: string) {
-  if (path.endsWith(".css"))
-    return [...text.matchAll(/\/\*[\s\S]*?\*\//g)]
-      .map(([comment]) => comment)
-      .filter((comment) => !isProvenance(comment));
-  const file = ts.createSourceFile(
-    path,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    path.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
-  const found = new Map<number, string>();
-  const visit = (node: ts.Node) => {
-    for (const range of [
-      ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
-      ...(ts.getTrailingCommentRanges(text, node.end) ?? []),
-    ])
-      found.set(range.pos, text.slice(range.pos, range.end));
-    node.getChildren(file).forEach(visit);
-  };
-  visit(file);
-  return [...found.values()].filter((comment) => !isProvenance(comment));
+function cssComments(text: string) {
+  return [...text.matchAll(/\/\*[\s\S]*?\*\//g)]
+    .map(([comment]) => comment)
+    .filter((comment) => !isProvenance(comment));
 }
 
-void test("renderer code adds no explanatory comments", () => {
-  const baseline = JSON.parse(
-    read("tests/renderer-comments.baseline.json"),
-  ) as Record<string, number>;
-  const counts = Object.fromEntries(
-    tracked
-      .filter(
-        (path) =>
-          /^apps\/mac\/src\/.*\.(?:tsx?|css)$/.test(path) &&
-          !/\.test\.tsx?$/.test(path),
-      )
-      .map((path) => [path, explanatoryComments(path, read(path)).length])
-      .filter(([, count]) => count),
-  );
-  assert.deepEqual(
-    counts,
-    baseline,
-    "Put the reason in a name, a test or the pull request. Comments are kept only for license or provenance notes, invariants a reader could break, and tool directives. Lower the baseline when you remove one.",
-  );
-});
+/** Explanatory comments per renderer file, found by the orka/explanatory-comment lint rule. */
+function scriptComments(files: string[]) {
+  const counts = new Map<string, number>();
+  for (const { code, filename } of lintCopies(files, (config) => {
+    config.rules = { "orka/explanatory-comment": "error" };
+    config.overrides = [];
+  }))
+    if (code === "orka(explanatory-comment)")
+      counts.set(filename, (counts.get(filename) ?? 0) + 1);
+  return counts;
+}
 
-void test("lint skips locally installed agent skills", async () => {
-  for (const path of [
-    ".claude/skills/example/scripts/tool.ts",
-    ".agents/skills/example/scripts/tool.js",
-  ])
-    assert.ok(await eslint.isPathIgnored(path), path);
+void test(
+  "renderer code adds no explanatory comments",
+  { timeout: 15_000 },
+  () => {
+    const baseline = JSON.parse(
+      read("tests/renderer-comments.baseline.json"),
+    ) as Record<string, number>;
+    const renderer = tracked.filter(
+      (path) =>
+        /^apps\/mac\/src\/.*\.(?:tsx?|css)$/.test(path) &&
+        !/\.test\.tsx?$/.test(path),
+    );
+    const scripts = scriptComments(
+      renderer.filter((path) => !path.endsWith(".css")),
+    );
+    const counts = Object.fromEntries(
+      renderer
+        .map((path) => [
+          path,
+          path.endsWith(".css")
+            ? cssComments(read(path)).length
+            : (scripts.get(path) ?? 0),
+        ])
+        .filter(([, count]) => count),
+    );
+    assert.deepEqual(
+      counts,
+      baseline,
+      "Put the reason in a name, a test or the pull request. Comments are kept only for license or provenance notes, invariants a reader could break, and tool directives. Lower the baseline when you remove one.",
+    );
+  },
+);
+
+void test("lint skips locally installed agent skills", () => {
+  for (const [path, linted] of [
+    [".claude/skills/example/scripts/tool.ts", 0],
+    [".agents/skills/example/scripts/tool.js", 0],
+    ["tests/zz-skills-control.ts", 1],
+  ] as const) {
+    const sandbox = mkdtempSync(join(tmpdir(), "orka-skills-lint-"));
+    try {
+      for (const entry of [
+        ".oxlintrc.json",
+        "scripts",
+        "node_modules",
+        "tsconfig.json",
+        "package.json",
+      ])
+        symlinkSync(join(root, entry), join(sandbox, entry));
+      mkdirSync(dirname(join(sandbox, path)), { recursive: true });
+      writeFileSync(join(sandbox, path), "export const a = 1;\n");
+      const { stdout } = spawnSync(
+        "bun",
+        ["lint", "--no-script", "--no-type-aware", "--format", "json", path],
+        { cwd: sandbox, encoding: "utf8" },
+      );
+      const report = JSON.parse(stdout.slice(stdout.indexOf("{"))) as {
+        number_of_files: number;
+      };
+      assert.equal(report.number_of_files, linted, path);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  }
 });

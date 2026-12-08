@@ -63,16 +63,16 @@ Follow the [server guide](server/README.md) for prerequisites, [team hosting ove
 
 ## Develop
 
-On macOS, install Node.js 24+, Rust, and Apple's Command Line Tools:
+On macOS, install Node.js 24+, jq, Rust, Apple's Command Line Tools, and hk 2.15+ (`brew install hk`). Install the pinned Bun build with `scripts/install-bun.sh ~/.bun/bin`. `bun install` installs the Git hooks:
 
 ```sh
 git clone https://github.com/whysosaket/orka.git
 cd orka
-npm ci
-npm run dev:profile
+bun install
+bun run dev:profile
 ```
 
-`npm run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `npm run mac`.
+`scripts/ci-checks.sh` runs the same repository, lint, format, type, unit test and build checks as CI. The pre-push hook runs those checks without the CI runner time limits. `bun run dev` serves the interface in a browser; open `/onboarding-preview.html` there for the onboarding preview. The workspace and native features require Tauri. Build the app and DMG with `bun run mac`.
 
 [Development guide](docs/development.md) · [Contributing and checks](CONTRIBUTING.md) · [Architecture](docs/architecture.md) · [Manual builds](docs/manual-builds.md) · [Plugins](plugins/orka/README.md)
 

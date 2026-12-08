@@ -1,5 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test.describe("Retina artwork", () => {
@@ -535,17 +535,17 @@ async function fixture(
                   await new Promise((resolve) =>
                     Object.assign(window, { resolveRecheck: resolve }),
                   );
-                const missing = [
+                const missing = new Set([
                   ...(options.goneFolderPicks ?? []),
                   ...(options.missingFolderPaths ?? []),
                   ...(options.excludedHistoryPaths ?? []).filter((path) =>
                     input.historyPaths?.includes(path),
                   ),
-                ];
+                ]);
                 return Object.fromEntries(
                   input.paths.map((path: string) => [
                     path,
-                    missing.includes(path)
+                    missing.has(path)
                       ? null
                       : sessionStorage.getItem("restored-folder-access") ===
                           path ||
