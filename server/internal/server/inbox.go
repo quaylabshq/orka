@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -18,17 +19,45 @@ import (
 const inboxPath = "/v2/inbox"
 const inboxPageSize = 40
 const inboxAuthorLimit = 120
+const inboxBodyLimit = 8000
 const inboxMetadataLimit = 8192
 const inboxMetadataDepth = 64
 const inboxMetadataSafeInteger = 1<<53 - 1
 
+const (
+	inboxAgentHeader  = "X-Orka-Inbox-Agent"
+	inboxAgentClaude  = "claude"
+	inboxAgentCodex   = "codex"
+	inboxAgentCursor  = "cursor"
+	inboxAgentGrok    = "grok"
+	inboxAgentPattern = `^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`
+)
+
+var inboxAgentID = regexp.MustCompile(inboxAgentPattern)
+
+type inboxAgentAttribution struct {
+	source         string
+	fromConnection bool
+}
+
+// Keep the existing column readable by binaries from before the migration.
+func (agent inboxAgentAttribution) columns() (legacy, extended string) {
+	if agent.source == inboxAgentClaude || agent.source == inboxAgentCodex {
+		return agent.source, ""
+	}
+	return "", agent.source
+}
+
 // A nil project slice means all active project memberships for a signed-in
 // account. Hosted MCP always passes a non-nil set of consented projects.
 type inboxAccess struct {
-	user     string
-	personal bool
-	projects []string
-	details  bool
+	user                  string
+	personal              bool
+	projects              []string
+	details               bool
+	threads               bool
+	showSourceAgent       bool
+	extendedAgentIdentity bool
 }
 
 type inboxMessageInput struct {
@@ -39,6 +68,7 @@ type inboxMessageInput struct {
 	Audience  *string         `json:"audience"`
 	Author    string          `json:"author"`
 	Metadata  json.RawMessage `json:"metadata"`
+	agent     inboxAgentAttribution
 }
 
 type inboxActionInput struct {
@@ -47,27 +77,47 @@ type inboxActionInput struct {
 	ExpectedRevision int64  `json:"expectedRevision"`
 }
 
-func inboxRouteID(path string) (string, bool) {
+func inboxRouteID(path string) (id string, replies, ok bool) {
 	if path == inboxPath {
-		return "", true
+		return "", false, true
 	}
 	id, found := strings.CutPrefix(path, inboxPath+"/")
-	return strings.ToLower(id), found && validUUID(id)
+	id, replies = strings.CutSuffix(id, "/replies")
+	return strings.ToLower(id), replies, found && validUUID(id)
 }
 
 func inboxDashboardRoute(method, path string) bool {
-	_, route := inboxRouteID(path)
+	_, _, route := inboxRouteID(path)
 	return route && (method == http.MethodGet || method == http.MethodPost)
 }
 
+func validInboxSourceAgent(agent string) bool {
+	return inboxAgentID.MatchString(agent)
+}
+
+func inboxRequestSourceAgent(r *http.Request) inboxAgentAttribution {
+	values := r.Header.Values(inboxAgentHeader)
+	if !fromDashboard(r) && len(values) == 1 && validInboxSourceAgent(values[0]) {
+		return inboxAgentAttribution{source: values[0]}
+	}
+	return inboxAgentAttribution{}
+}
+
 func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user string) (any, bool, error) {
-	id, _ := inboxRouteID(path)
+	id, replies, _ := inboxRouteID(path)
 	query := r.URL.Query()
-	access := inboxAccess{user: user, personal: true, details: query.Get("details") == "1"}
+	access := inboxAccess{
+		user: user, personal: true, details: query.Get("details") == "1", threads: query.Get("threads") == "1",
+		showSourceAgent:       query.Get("agent") == "1",
+		extendedAgentIdentity: query.Get("agentIdentity") == "1",
+	}
 	ctx := r.Context()
 	switch r.Method {
 	case http.MethodGet:
 		result, err := a.Store.read(ctx, func(q *Queries) any {
+			if replies {
+				return access.replies(q, id, query.Get("cursor"))
+			}
 			if id != "" {
 				return access.message(q, id)
 			}
@@ -79,11 +129,21 @@ func (a *API) inboxRoute(w http.ResponseWriter, r *http.Request, path, user stri
 		if err != nil {
 			return nil, false, err
 		}
+		if replies {
+			var input inboxReplyInput
+			if !decodeStrictJSON(raw, &input) {
+				return nil, false, bad("Invalid inbox reply")
+			}
+			input.agent = inboxRequestSourceAgent(r)
+			result, err := a.replyToInboxMessage(ctx, access, id, input)
+			return result, false, err
+		}
 		if id == "" {
 			input, err := parseInboxMessage(raw, false)
 			if err != nil {
 				return nil, false, err
 			}
+			input.agent = inboxRequestSourceAgent(r)
 			result, err := a.sendInboxMessage(ctx, access, input)
 			return result, false, err
 		}
@@ -106,7 +166,7 @@ func parseInboxMessage(raw []byte, tool bool) (inboxMessageInput, error) {
 	}
 	input.ID = strings.ToLower(input.ID)
 	input.Title = strings.TrimSpace(input.Title)
-	if !validInboxText(input.Title, 160) || !validInboxText(input.Body, 8000) {
+	if !validInboxText(input.Title, 160) || !validInboxText(input.Body, inboxBodyLimit) {
 		return input, bad("Enter a title up to 160 characters and a message up to 8,000 characters")
 	}
 	input.Author = strings.TrimSpace(input.Author)
@@ -227,40 +287,66 @@ const inboxColumns = `i.id,i.project_id as "projectId",project.name as "projectN
 	case when i.claimed_by is not null then coalesce(claimant.display_name,'Orka member') end as "claimedByName",
 	coalesce(i.claimed_by=$1,false) as "claimedByYou"`
 
+const inboxActivityAt = "coalesce(i.last_reply_at,i.created_at)"
+
 const inboxRows = ` from orka.inbox_messages i
 	left join orka.projects project on project.id=i.project_id
 	left join orka.profiles author on author.user_id=i.author_id
 	left join orka.profiles claimant on claimant.user_id=i.claimed_by`
 
 func (access inboxAccess) columns() string {
+	columns := inboxColumns
 	if access.details {
-		return inboxColumns + ",i.author_label as author"
+		columns += ",i.author_label as author"
 	}
-	return inboxColumns
+	if access.threads {
+		columns += `,i.reply_count as "replyCount",` + inboxActivityAt + ` as "lastActivityAt"`
+	}
+	return columns + access.agentColumns("i")
 }
 
-func (access inboxAccess) list(q *Queries, status, cursor string) Object {
-	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
-		return nil
+func (access inboxAccess) agentColumns(alias string) string {
+	if !access.showSourceAgent {
+		return ""
 	}
-	var at *time.Time
-	var id *string
-	if cursor != "" {
-		if !q.Require(len(cursor) <= 128, 400, "Invalid inbox cursor") {
-			return nil
-		}
-		decoded, err := base64.RawURLEncoding.DecodeString(cursor)
-		stamp, key, found := strings.Cut(string(decoded), " ")
-		parsed, timeErr := time.Parse(time.RFC3339Nano, stamp)
-		if !q.Require(err == nil && found && timeErr == nil && validUUID(key), 400, "Invalid inbox cursor") {
-			return nil
-		}
-		at, id = &parsed, &key
+	if access.extendedAgentIdentity {
+		return `,coalesce(` + alias + `.source_agent_identity,` + alias + `.source_agent) as "sourceAgent",nullif(` + alias + `.source_agent_from_connection,false) as "sourceAgentFromConnection"`
 	}
-	rows := q.Rows(`select `+access.columns()+`,to_char(i.created_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`+inboxRows+`
-		where `+inboxVisibility+` and ($4='' or i.status=$4)
-		and ($5::timestamptz is null or (i.created_at,i.id)<($5,$6::uuid))
-		order by i.created_at desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1)
+	return `,` + alias + `.source_agent as "sourceAgent"`
+}
+
+func omitUnknownInboxSourceAgent(row Object) {
+	if row["sourceAgent"] == nil {
+		delete(row, "sourceAgent")
+	}
+	if row["sourceAgentFromConnection"] == nil {
+		delete(row, "sourceAgentFromConnection")
+	}
+}
+
+func inboxCursor(q *Queries, cursor string) (*time.Time, *string) {
+	if cursor == "" {
+		return nil, nil
+	}
+	if !q.Require(len(cursor) <= 128, 400, "Invalid inbox cursor") {
+		return nil, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+	stamp, key, found := strings.Cut(string(decoded), " ")
+	parsed, timeErr := time.Parse(time.RFC3339Nano, stamp)
+	if !q.Require(err == nil && found && timeErr == nil && validUUID(key), 400, "Invalid inbox cursor") {
+		return nil, nil
+	}
+	return &parsed, &key
+}
+
+// The cursor needs PostgreSQL's microseconds even though normal timestamps in
+// API responses are rounded to milliseconds.
+func inboxCursorColumn(column string) string {
+	return `,to_char(` + column + ` at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_at`
+}
+
+func inboxPage(rows []Object) ([]Object, any) {
 	var next any
 	if len(rows) > inboxPageSize {
 		rows = rows[:inboxPageSize]
@@ -269,11 +355,31 @@ func (access inboxAccess) list(q *Queries, status, cursor string) Object {
 	}
 	for _, row := range rows {
 		delete(row, "cursor_at")
+		omitUnknownInboxSourceAgent(row)
 	}
+	return rows, next
+}
+
+func (access inboxAccess) list(q *Queries, status, cursor string) Object {
+	if !q.Require(status == "" || includes([]string{"open", "claimed", "done"}, status), 400, "Invalid inbox status") {
+		return nil
+	}
+	at, id := inboxCursor(q, cursor)
+	order := "i.created_at"
+	if access.threads {
+		order = inboxActivityAt
+	}
+	rows, next := inboxPage(q.Rows(`select `+access.columns()+inboxCursorColumn(order)+inboxRows+`
+		where `+inboxVisibility+` and ($4='' or i.status=$4)
+		and ($5::timestamptz is null or (`+order+`,i.id)<($5,$6::uuid))
+		order by `+order+` desc,i.id desc limit $7`, access.user, access.projects, access.personal, status, at, id, inboxPageSize+1))
 	projects := q.Rows("select p.id,p.name"+inboxProjects+" order by p.name,p.id", access.user, access.projects)
 	result := Object{"items": rows, "nextCursor": next, "projects": projects, "privateAvailable": access.personal}
 	if access.details {
 		result["detailsSupported"] = true
+	}
+	if access.threads {
+		result["threadsSupported"] = true
 	}
 	return result
 }
@@ -284,6 +390,7 @@ func (access inboxAccess) message(q *Queries, id string) Object {
 		columns += ",i.metadata::text as metadata"
 	}
 	row := q.One("select "+columns+inboxRows+" where i.id=$4 and "+inboxVisibility, access.user, access.projects, access.personal, id)
+	omitUnknownInboxSourceAgent(row)
 	if !q.Require(row != nil, 404, "Inbox message unavailable") || !access.details {
 		return row
 	}
@@ -324,11 +431,12 @@ func (access inboxAccess) send(q *Queries, input inboxMessageInput) Object {
 	if !access.lockProject(q, input.ProjectID) {
 		return nil
 	}
-	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata)
-		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json) on conflict (author_id,request_id) do nothing returning id`,
-		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata))
+	legacyAgent, extendedAgent := input.agent.columns()
+	row := q.One(`insert into orka.inbox_messages (id,request_id,author_id,project_id,title,body,author_label,metadata,source_agent,source_agent_identity,source_agent_from_connection)
+		values ($1,$2,$3,$4,$5,$6,nullif($7,''),$8::json,nullif($9,''),nullif($10,''),$11) on conflict (author_id,request_id) do nothing returning id`,
+		newID(), input.ID, access.user, input.ProjectID, input.Title, input.Body, input.Author, string(input.Metadata), legacyAgent, extendedAgent, input.agent.fromConnection)
 	if row == nil && q.Err() == nil {
-		// A retry is keyed to the sender, including retries that race the first send.
+		// Retries keep the original provenance, even if the retry uses another transport.
 		row = q.One(`select id from orka.inbox_messages where author_id=$1 and request_id=$2
 			and project_id is not distinct from $3 and title=$4 and body=$5
 			and author_label is not distinct from nullif($6,'') and metadata::jsonb=$7::jsonb`,
