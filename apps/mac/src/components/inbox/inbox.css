@@ -378,16 +378,8 @@
   @apply max-w-[50%] shrink-0;
 }
 
-.inbox-reply-send {
-  @apply ml-auto flex min-w-0 items-center justify-end gap-2;
-}
-
-.inbox-reply-send > .ui-button {
-  @apply shrink-0;
-}
-
-.inbox-reply-shortcuts {
-  @apply m-0 min-w-0 text-right text-body-xs text-muted;
+.inbox-reply-actions > .ui-button {
+  @apply ml-auto shrink-0;
 }
 
 .inbox-image-picker {

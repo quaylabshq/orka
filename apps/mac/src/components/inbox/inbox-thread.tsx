@@ -167,7 +167,6 @@ export function InboxReplyComposer({
   imagesSupported: boolean;
   disabled: boolean;
 }) {
-  const shortcuts = useId();
   const [draft, setDraft] = useState("");
   const [validation, setValidation] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -241,7 +240,6 @@ export function InboxReplyComposer({
       <Textarea
         ref={input}
         aria-label="Write a reply"
-        aria-describedby={shortcuts}
         placeholder="Write a reply…"
         value={draft}
         rows={2}
@@ -279,20 +277,15 @@ export function InboxReplyComposer({
             }}
           />
         )}
-        <div className="inbox-reply-send">
-          <p id={shortcuts} className="inbox-reply-shortcuts">
-            Enter sends · Shift+Enter adds a line
-          </p>
-          <Button
-            ref={send}
-            size="sm"
-            variant="primary"
-            type="submit"
-            disabled={!body || locked}
-          >
-            {busy ? "Sending…" : sendError ? "Retry reply" : "Send reply"}
-          </Button>
-        </div>
+        <Button
+          ref={send}
+          size="sm"
+          variant="primary"
+          type="submit"
+          disabled={!body || locked}
+        >
+          {busy ? "Sending…" : sendError ? "Retry reply" : "Send reply"}
+        </Button>
       </div>
     </form>
   );
