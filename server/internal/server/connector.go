@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -22,12 +21,23 @@ func init() {
 	for _, tool := range connectorTools {
 		readOnly := text(tool["scope"]) == "orka.read"
 		tool["annotations"] = Object{"readOnlyHint": readOnly, "destructiveHint": !readOnly, "idempotentHint": true, "openWorldHint": !readOnly}
+		if tool["name"] == feedbackTool {
+			tool["title"] = "Send Orka feedback"
+			tool["annotations"] = Object{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false}
+		}
 	}
 }
 
 // The desktop authenticates this request with its current session. Connector
 // approvals stay on that Mac; project authorization is rechecked by Reader.
-func (a *API) connectorTool(ctx context.Context, user, name string, input any) (any, error) {
+func (a *API) connectorTool(r *http.Request, user, name string, input any) (any, error) {
+	if name == feedbackTool {
+		answer, err := a.submitFeedback(r.Context(), feedbackCaller{user: user, client: localFeedbackClient(r)}, input)
+		if err != nil {
+			return nil, err
+		}
+		return connectorToolResult(answer), nil
+	}
 	if _, known := contracts["mcp:"+name]; !known {
 		return nil, bad("Unknown Orka tool")
 	}
@@ -42,16 +52,20 @@ func (a *API) connectorTool(ctx context.Context, user, name string, input any) (
 	if err != nil {
 		return nil, &HTTPError{Status: 503, Message: "Configure the Orka service PUBLIC_URL before using desktop connectors"}
 	}
-	answer, err := (Reader{a.Store, user, origin}).run(ctx, name, object(parsed))
+	answer, err := (Reader{a.Store, user, origin}).run(r.Context(), name, object(parsed))
 	if err != nil {
 		return nil, err
 	}
+	return connectorToolResult(answer), nil
+}
+
+func connectorToolResult(answer any) Object {
 	structured := answer
 	switch answer.(type) {
 	case []Object, []any:
 		structured = Object{"items": answer}
 	}
-	return Object{"content": []Object{{"type": "text", "text": string(jsonBytes(structured))}}, "structuredContent": structured}, nil
+	return Object{"content": []Object{{"type": "text", "text": string(jsonBytes(structured))}}, "structuredContent": structured}
 }
 
 // Historical source links open the desktop without exposing any resource data

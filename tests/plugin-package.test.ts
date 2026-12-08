@@ -251,8 +251,8 @@ await test("desktop shared-tool catalog matches the bundled service contract", a
     native.filter((tool) => tool.name !== "get_profile"),
     service,
   );
-  assert.equal(native.length, 18);
-  assert.equal(new Set(native.map((tool) => tool.name)).size, 18);
+  assert.equal(native.length, 19);
+  assert.equal(new Set(native.map((tool) => tool.name)).size, 19);
   assert.equal(
     native.find((tool) => tool.name === "get_profile")?.scope,
     "orka.read",
