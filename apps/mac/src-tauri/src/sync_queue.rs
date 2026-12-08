@@ -1884,3 +1884,7 @@ mod tests {
         assert_eq!(SyncQueue::next(&db, i64::MAX).unwrap(), None);
     }
 }
+
+#[cfg(test)]
+#[path = "sync_queue_properties.rs"]
+mod properties;
