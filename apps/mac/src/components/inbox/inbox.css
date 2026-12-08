@@ -79,6 +79,19 @@
   @apply truncate text-label-sm text-foreground;
 }
 
+.inbox-row-attribution {
+  @apply truncate text-body-xs text-secondary;
+}
+
+.item-menu-content.inbox-agent-menu {
+  @apply text-body-sm;
+}
+
+.inbox-agent-menu .item-menu-label {
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
 .inbox-source-mark {
   @apply inline-grid shrink-0 place-items-center rounded-sm object-contain;
 }
