@@ -14,9 +14,18 @@ import { LoadingRegion } from "../ui/loading-region.js";
 import { Textarea } from "../ui/textarea.js";
 import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
+import { InboxEntryContent } from "./inbox-entry-content.js";
+import {
+  InboxImagePicker,
+  inboxImagesTooLarge,
+  inboxInvalidSubmission,
+  readInboxImages,
+  useInboxImageSelection,
+} from "./inbox-image-picker.js";
 import { InboxAgentIcon, InboxDestinationIcon } from "./inbox-icons.js";
 import {
   inboxAccessLost,
+  inboxFailure,
   useReplyToInboxMessage,
   type InboxAccount,
   type useInboxReplies,
@@ -150,27 +159,35 @@ export function InboxSender({
 export function InboxReplyComposer({
   account,
   messageId,
+  imagesSupported,
   disabled,
 }: {
   account: InboxAccount;
   messageId: string;
+  imagesSupported: boolean;
   disabled: boolean;
 }) {
   const shortcuts = useId();
   const [draft, setDraft] = useState("");
   const [validation, setValidation] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const selection = useInboxImageSelection();
   const input = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
-  const attempted = useRef<{ body: string; id: string } | null>(null);
+  const attempted = useRef<{ payload: string; id: string } | null>(null);
   const submitting = useRef(false);
   const reply = useReplyToInboxMessage(account, messageId);
   const { notify } = useToasts();
   const body = draft.trim();
-  const locked = disabled || reply.isPending;
+  const locked = disabled || busy;
   const sendError = reply.isError
     ? inboxAccessLost(reply.error)
       ? "This thread is no longer available."
-      : "Couldn’t confirm your reply. Try sending it again."
+      : inboxFailure(reply.error, "images_too_large")
+        ? inboxImagesTooLarge
+        : inboxFailure(reply.error, "invalid_submission")
+          ? inboxInvalidSubmission
+          : "Couldn’t confirm your reply. Try sending it again."
     : undefined;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -181,13 +198,24 @@ export function InboxReplyComposer({
       input.current?.focus();
       return;
     }
-    if (attempted.current?.body !== body)
-      attempted.current = { body, id: createRequestId() };
     submitting.current = true;
+    setBusy(true);
     try {
-      await reply.mutateAsync(attempted.current);
+      const images = await readInboxImages(selection.files).catch(() => {
+        selection.setError(
+          "Couldn’t read the selected images. Choose them again.",
+        );
+        return null;
+      });
+      if (!images) return;
+      const draft = { body, ...(images.length > 0 && { images }) };
+      const payload = JSON.stringify(draft);
+      if (attempted.current?.payload !== payload)
+        attempted.current = { payload, id: createRequestId() };
+      await reply.mutateAsync({ ...draft, id: attempted.current.id });
       attempted.current = null;
       setDraft("");
+      selection.clear();
       if (
         document.activeElement === document.body ||
         form.current?.contains(document.activeElement)
@@ -199,6 +227,7 @@ export function InboxReplyComposer({
       // Keep the draft and reuse the same request ID when delivery is uncertain.
     } finally {
       submitting.current = false;
+      setBusy(false);
     }
   };
 
@@ -241,30 +270,39 @@ export function InboxReplyComposer({
         }}
       />
       <div className="inbox-reply-actions">
-        <p id={shortcuts} className="inbox-reply-shortcuts">
-          Enter to send · Shift+Enter for a new line
-        </p>
-        <Button
-          size="sm"
-          variant="primary"
-          type="submit"
-          disabled={!body || locked}
-        >
-          {reply.isPending
-            ? "Sending…"
-            : sendError
-              ? "Retry reply"
-              : "Send reply"}
-        </Button>
+        {imagesSupported && (
+          <InboxImagePicker
+            selection={selection}
+            disabled={locked}
+            onEdit={() => {
+              if (reply.isError) reply.reset();
+            }}
+          />
+        )}
+        <div className="inbox-reply-send">
+          <p id={shortcuts} className="inbox-reply-shortcuts">
+            Enter to send · Shift+Enter for a new line
+          </p>
+          <Button
+            size="sm"
+            variant="primary"
+            type="submit"
+            disabled={!body || locked}
+          >
+            {busy ? "Sending…" : sendError ? "Retry reply" : "Send reply"}
+          </Button>
+        </div>
       </div>
     </form>
   );
 }
 
 export function InboxThread({
+  account,
   replyCount,
   replies,
 }: {
+  account: InboxAccount;
   replyCount: number;
   replies: ReturnType<typeof useInboxReplies>;
 }) {
@@ -423,7 +461,13 @@ export function InboxThread({
                       label="Sent"
                     />
                   </p>
-                  <p className="inbox-reply-body">{reply.body}</p>
+                  <InboxEntryContent
+                    account={account}
+                    messageId={reply.messageId}
+                    body={reply.body}
+                    images={reply.images}
+                    reply
+                  />
                 </div>
               </div>
             </li>

@@ -50,6 +50,8 @@ if service_fixture:
     pid = service_fixture["projectId"]
 active_user = uid
 scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox"]
+TOOL_COUNT = 35
+FEEDBACK_MESSAGE = "Feedback sent to your Orka project."
 inbox_messages = {}
 inbox_details_supported = False
 inbox_threads_supported = False
@@ -175,6 +177,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 }
             elif name == "create_memory":
                 result = {"created": True}
+            elif name == "get-feedback":
+                args = body["arguments"]
+                assert isinstance(args["text"], str) and args["projectId"] == pid
+                assert set(args) <= {"text", "projectId", "context"}
+                # Only the broker's signed assistant identity can supply attribution.
+                assert self.headers.get("X-Orka-Feedback-Client") is None
+                result = {"message": FEEDBACK_MESSAGE, "projectId": pid}
             elif name == "update_permissions":
                 result = {"updated": True}
             else:
@@ -197,6 +206,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path.split("?", 1)[0] == "/v2/inbox":
             query = parse_qs(self.path.partition("?")[2])
             assert query["details"] == query["threads"] == query["agent"] == query["agentIdentity"] == ["1"]
+            assert query["images"] == ["1"]
             source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if self.command == "POST":
                 assert "agentAssignment" not in query
@@ -249,6 +259,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             query = parse_qs(query)
             assert query.pop("agent") == ["1"]
             assert query.pop("agentIdentity") == ["1"]
+            assert query.pop("images") == ["1"]
             source_agent = self.headers.get("X-Orka-Inbox-Agent")
             if path.endswith("/replies"):
                 if not inbox_threads_supported:
@@ -574,11 +585,16 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
                 "text": "Synthetic account-bound knowledge",
             }
             bridge.tool("create_memory", write, error="orka.write")
+            feedback = {"text": "Synthetic connector feedback", "projectId": pid}
+            bridge.tool("get-feedback", feedback, error="orka.write")
             writer = Bridge("Actual API write session")
             approve(writer, ["orka.read", "orka.write"])
             result = writer.tool("create_memory", write)
             assert result["status"] == "published", result
             assert writer.tool("create_memory", write) == result
+            assert writer.tool("get-feedback", feedback) == {
+                "message": FEEDBACK_MESSAGE, "projectId": pid,
+            }
             native({"action": "plugin-stop"})
             writer.tool("get_profile", error="unavailable")
             native({"action": "plugin-start"})
@@ -838,12 +854,20 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         listed = bridge.rpc("tools/list")
         assert "error" not in listed, listed
         catalog = listed["result"]["tools"]
-        assert len(catalog) == 34 and len({t["name"] for t in catalog}) == 34
+        assert len(catalog) == len({t["name"] for t in catalog}) == TOOL_COUNT
         assert all(
             "connectionProof" not in compact(t)
             and "accountId" not in t["inputSchema"]["properties"]
             for t in catalog
         )
+        [feedback_tool] = [tool for tool in catalog if "feedback" in tool["name"]]
+        assert feedback_tool["name"] == "get-feedback"
+        assert set(feedback_tool["inputSchema"]["properties"]) == {"text", "projectId", "context"}
+        assert feedback_tool["inputSchema"]["required"] == ["text"]
+        assert feedback_tool["annotations"] == {
+            "title": "Send Orka feedback", "readOnlyHint": False, "destructiveHint": False,
+            "idempotentHint": False, "openWorldHint": False,
+        }
         before = len(requests)
         bridge.tool("get_profile", error="Approve")
         assert len(requests) == before
@@ -855,6 +879,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert readonly.tool("get_profile")["accountId"] == uid
         before = len(requests)
         readonly.tool("retry_sync", {"projectId": pid}, error="orka.write")
+        feedback = {"text": "Synthetic connector feedback", "projectId": pid}
+        readonly.tool("get-feedback", feedback, error="orka.write")
         readonly.tool("list_inbox_messages", error="orka.inbox")
         open_session = {
             "projectId": pid,
@@ -878,6 +904,22 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         writer_without_launch.tool("open_session", open_session, error="orka.open_session")
         writer_without_launch.close()
         approve(bridge)
+        for reported_client in ["Codex", "Claude Code"]:
+            sender = Bridge(reported_client)
+            assert approve(sender, ["orka.read", "orka.write"])["verified"] is False
+            before = len(requests)
+            sender.tool(
+                "get-feedback", dict(feedback, client=reported_client), error="Unknown tool argument: client",
+            )
+            assert len(requests) == before
+            feedback_with_context = dict(feedback, context="Synthetic agent session")
+            assert sender.tool("get-feedback", feedback_with_context) == {
+                "message": FEEDBACK_MESSAGE, "projectId": pid,
+            }
+            assert [body for _, path, body in requests[before:] if path == "/v2/connector/tools"] == [
+                {"name": "get-feedback", "arguments": feedback_with_context},
+            ]
+            sender.close()
         draft = {"id": str(uuid.uuid4()), "title": "Review build", "body": "Check the fixture."}
         inbox_reader = Bridge("Inbox reader")
         approve(inbox_reader, ["orka.read", "orka.inbox"])
@@ -1278,7 +1320,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         assert not (pathlib.Path(location) / "broker.sock").exists()
         unavailable = Bridge("Unavailable desktop")
         listed = unavailable.rpc("tools/list")
-        assert len(listed["result"]["tools"]) == 34, listed
+        assert len(listed["result"]["tools"]) == TOOL_COUNT, listed
         assert unavailable.tool("get_connection_status")["state"] == "unavailable"
         assert not (pathlib.Path(location) / "broker.sock").exists()
         native({"action": "plugin-start"})
@@ -1293,7 +1335,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         with (home / "orka/workspace.lock").open("rb") as workspace_lock:
             fcntl.flock(workspace_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             busy = Bridge("Busy desktop")
-            assert len(busy.rpc("tools/list")["result"]["tools"]) == 34
+            assert len(busy.rpc("tools/list")["result"]["tools"]) == TOOL_COUNT
             assert busy.tool("get_connection_status")["state"] == "busy"
         deadline = time.monotonic() + 8
         while not native({"action": "plugin-requests"})["value"]:

@@ -181,7 +181,7 @@
   @apply shrink-0;
 }
 
-.inbox-reader-header h2 {
+.inbox-reader-header > h2 {
   @apply m-0 min-w-0 text-heading-xs;
   overflow-wrap: anywhere;
 }
@@ -216,9 +216,69 @@
   @apply text-label-xs text-foreground;
 }
 
-.inbox-reader-body {
-  @apply m-0 whitespace-pre-wrap text-body-sm text-foreground;
+.inbox-markdown {
+  @apply m-0 max-w-full text-body-sm;
   overflow-wrap: anywhere;
+}
+
+.inbox-markdown :is(p, li) {
+  @apply whitespace-pre-wrap;
+}
+
+.inbox-markdown :is(h1, h2, h3, h4, h5, h6) {
+  @apply text-label-md;
+}
+
+.inbox-image-list {
+  @apply m-0 flex min-w-0 list-none flex-wrap gap-2 p-0;
+}
+
+.inbox-image-list > li {
+  @apply min-w-0 max-w-full;
+}
+
+.inbox-image-thumbnail {
+  @apply grid max-w-full cursor-pointer justify-items-start gap-1 border border-line bg-panel p-2 text-left text-body-xs text-secondary;
+  border-radius: var(--radius-control);
+}
+
+.inbox-image-thumbnail:hover {
+  @apply border-strong text-foreground;
+}
+
+.inbox-image-thumbnail:focus-visible,
+.inbox-image-full:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.inbox-image-thumbnail img {
+  @apply max-h-32 w-auto max-w-full object-contain;
+  border-radius: var(--radius-detail);
+}
+
+.inbox-image-thumbnail span,
+.inbox-image-status,
+.inbox-image-picker li span {
+  overflow-wrap: anywhere;
+}
+
+.inbox-image-status {
+  @apply m-0 text-body-xs text-secondary;
+}
+
+.inbox-image-placeholder {
+  @apply h-20 w-28 max-w-full bg-raised;
+  border-radius: var(--radius-detail);
+}
+
+.inbox-image-full {
+  @apply overflow-auto;
+  max-height: 60vh;
+}
+
+.inbox-image-full img {
+  @apply h-auto w-auto max-w-none;
 }
 
 .inbox-thread {
@@ -229,7 +289,7 @@
   @apply flex min-w-0 flex-wrap items-center gap-2;
 }
 
-.inbox-thread h3 {
+.inbox-thread-summary > h3 {
   @apply m-0 text-label-sm;
 }
 
@@ -277,8 +337,7 @@
 }
 
 .inbox-reply-body {
-  @apply m-0 whitespace-pre-wrap text-body-sm text-secondary;
-  overflow-wrap: anywhere;
+  @apply text-secondary;
 }
 
 .inbox-reply-form {
@@ -311,15 +370,35 @@
 }
 
 .inbox-reply-actions {
-  @apply flex flex-wrap items-center justify-between gap-2 px-1.5;
+  @apply flex min-w-0 flex-wrap items-start gap-2 px-1.5;
+}
+
+.inbox-reply-send {
+  @apply ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2;
 }
 
 .inbox-reply-shortcuts {
   @apply m-0 text-body-xs text-muted;
 }
 
-.inbox-reply-actions > .ui-button {
-  @apply ml-auto;
+.inbox-image-picker {
+  @apply grid min-w-0 justify-items-start gap-2;
+}
+
+.inbox-image-picker ul {
+  @apply m-0 grid min-w-0 max-w-full list-none gap-1 p-0;
+}
+
+.inbox-image-picker li {
+  @apply flex min-w-0 items-center gap-2 text-body-xs text-secondary;
+}
+
+.inbox-image-picker li > span {
+  overflow-wrap: anywhere;
+}
+
+.inbox-image-picker-error {
+  @apply m-0 text-body-sm text-secondary;
 }
 
 .inbox-action-error {

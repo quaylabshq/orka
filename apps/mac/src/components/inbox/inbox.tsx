@@ -19,6 +19,7 @@ import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import { InboxAgentMenu } from "./inbox-agent-menu.js";
 import { InboxComposer } from "./inbox-composer.js";
+import { InboxEntryContent } from "./inbox-entry-content.js";
 import {
   InboxAvatar,
   InboxReplyComposer,
@@ -192,6 +193,7 @@ function MessageReader({
   id,
   focused,
   refreshing,
+  imagesSupported,
   onBack,
   onRefresh,
 }: {
@@ -199,6 +201,7 @@ function MessageReader({
   id: string;
   focused: boolean;
   refreshing: boolean;
+  imagesSupported: boolean;
   onBack: () => void;
   onRefresh: () => void;
 }) {
@@ -403,7 +406,12 @@ function MessageReader({
                     )
                   )}
                 </p>
-                <p className="inbox-reader-body">{message.body}</p>
+                <InboxEntryContent
+                  account={account}
+                  messageId={message.id}
+                  body={message.body}
+                  images={message.images}
+                />
                 {message.metadata &&
                   Object.keys(message.metadata).length > 0 && (
                     <details className="inbox-details">
@@ -417,6 +425,7 @@ function MessageReader({
             </div>
             {threadsSupported && (
               <InboxThread
+                account={account}
                 replyCount={message.replyCount ?? 0}
                 replies={replies}
               />
@@ -428,6 +437,7 @@ function MessageReader({
         <InboxReplyComposer
           account={account}
           messageId={message.id}
+          imagesSupported={imagesSupported}
           disabled={!replies.data}
         />
       )}
@@ -593,6 +603,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
             id={selectedId}
             focused={focused}
             refreshing={query.isFetching}
+            imagesSupported={destinations?.imagesSupported === true}
             onBack={() => setSelectedId(null)}
             onRefresh={refreshInbox}
           />

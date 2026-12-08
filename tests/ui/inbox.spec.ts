@@ -2,9 +2,217 @@ import { expect, test } from "./support/test.js";
 import {
   firstTeam,
   inboxAgents,
+  inboxChart,
+  inboxChartPng,
   inboxFixture,
   type InboxFixture,
 } from "./fixtures/inbox.js";
+
+const sampleImageUpload = {
+  name: inboxChart.name,
+  mimeType: inboxChart.contentType,
+  buffer: Buffer.from(inboxChartPng, "base64"),
+};
+
+test("formats Inbox Markdown and links remote images without loading them", async ({
+  page,
+}) => {
+  await inboxFixture(page, { threadReplies: 1, sampleImage: true });
+  const remoteImageRequests: string[] = [];
+  await page.route("https://example.invalid/drawing.png", (route) => {
+    remoteImageRequests.push(route.request().url());
+    return route.abort();
+  });
+  await page.evaluate(() => {
+    const { items, replies } = (window as unknown as InboxFixture).inboxState;
+    items[0].body = [
+      "## Review notes",
+      "",
+      "First line",
+      "Second line with **bold**, *emphasis*, and `inline code`.",
+      "",
+      "1. Review the welcome screen",
+      "2. Check the keyboard flow",
+      "",
+      "> The sample is ready.",
+      "",
+      "```text",
+      "example output",
+      "```",
+      "",
+      "| Screen | Result |",
+      "| --- | --- |",
+      "| Welcome | Ready |",
+      "",
+      "[Reference](https://example.invalid/reference)",
+      "![External drawing](https://example.invalid/drawing.png)",
+      "[Unsupported link](javascript:disabled)",
+      "",
+      "<strong>Raw HTML</strong>",
+      "",
+      "Literal handoff status: <pending>.",
+    ].join("\n");
+    replies[0].body = "**Review complete.**\nKeyboard flow works.";
+  });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(
+    reader.getByRole("heading", { name: "Review notes" }),
+  ).toBeVisible();
+  const markdown = reader.locator(".inbox-reader-body");
+  await expect(markdown.locator("p").first()).toContainText(
+    /First line\nSecond line/,
+  );
+  await expect(markdown.locator("p").first()).toHaveCSS(
+    "white-space",
+    "pre-wrap",
+  );
+  await expect(markdown.locator("strong")).toHaveText("bold");
+  await expect(
+    markdown.getByText("Literal handoff status: <pending>."),
+  ).toBeVisible();
+  await expect(
+    markdown.getByText("<strong>Raw HTML</strong>", { exact: true }),
+  ).toBeVisible();
+  await expect(markdown.locator("pending")).toHaveCount(0);
+  await expect(markdown.locator("em")).toHaveText("emphasis");
+  await expect(markdown.locator("p code")).toHaveText("inline code");
+  await expect(markdown.getByRole("listitem")).toHaveCount(2);
+  await expect(markdown.locator("blockquote")).toHaveText(
+    "The sample is ready.",
+  );
+  await expect(markdown.locator("pre code")).toHaveText("example output");
+  await expect(markdown.getByRole("cell", { name: "Welcome" })).toBeVisible();
+  await expect(
+    markdown.getByRole("link", { name: "Reference" }),
+  ).toHaveAttribute("target", "_blank");
+  const externalImage = markdown.getByRole("link", {
+    name: "External drawing",
+  });
+  await expect(externalImage).toHaveAttribute(
+    "href",
+    "https://example.invalid/drawing.png",
+  );
+  await expect(externalImage).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(markdown.locator("img")).toHaveCount(0);
+  expect(remoteImageRequests).toEqual([]);
+  await expect(
+    markdown.getByRole("link", { name: "Unsupported link" }),
+  ).toHaveCount(0);
+  await expect(reader.locator(".inbox-reply-body strong")).toHaveText(
+    "Review complete.",
+  );
+
+  const preview = reader.getByRole("button", {
+    name: `View full size: ${inboxChart.name}`,
+  });
+  await expect(preview.getByRole("img")).toHaveJSProperty("naturalWidth", 384);
+  await preview.click();
+  const viewer = page.getByRole("dialog", { name: inboxChart.name });
+  await expect(
+    viewer.getByRole("img", { name: inboxChart.name }),
+  ).toBeVisible();
+  await expect(
+    viewer.getByRole("region", { name: "Full-size image" }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(preview).toBeFocused();
+});
+
+test("sends images in new messages and replies from the Inbox", async ({
+  page,
+}) => {
+  await inboxFixture(page, { imagesSupported: true, failReplyOnce: true });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page.getByRole("button", { name: "New message", exact: true }).click();
+  const composer = page.getByRole("dialog", { name: "New message" });
+  await composer.getByLabel("Destination").selectOption("private");
+  await composer
+    .getByRole("textbox", { name: "Title" })
+    .fill("Synthetic chart");
+  await composer
+    .getByRole("textbox", { name: "Message" })
+    .fill("See the chart.");
+  const picker = composer.locator('input[type="file"]');
+  const selecting = page.waitForEvent("filechooser");
+  await composer.getByRole("button", { name: "Attach images" }).click();
+  const chooser = await selecting;
+  expect(chooser.isMultiple()).toBe(true);
+  await chooser.setFiles({
+    ...sampleImageUpload,
+    name: "too-big.png",
+    buffer: Buffer.alloc(768 * 1024 + 1),
+  });
+  await expect(composer.getByRole("alert")).toContainText("768 KB per image");
+  const secondImage = "second-chart.png";
+  await picker.setInputFiles([
+    sampleImageUpload,
+    { ...sampleImageUpload, name: secondImage },
+  ]);
+  await expect(
+    composer
+      .getByRole("list", { name: "Selected images" })
+      .getByRole("listitem"),
+  ).toHaveCount(2);
+  await composer.getByRole("button", { name: "Send message" }).click();
+  await expect(composer).toHaveCount(0);
+  await page.getByRole("button", { name: /^Synthetic chart/ }).click();
+  const reader = page.getByRole("region", { name: "Reading pane" });
+  await expect(
+    reader.getByRole("img", { name: inboxChart.name }),
+  ).toHaveJSProperty("naturalWidth", 384);
+  await expect(reader.getByRole("img", { name: secondImage })).toHaveJSProperty(
+    "naturalWidth",
+    384,
+  );
+  await reader
+    .getByRole("textbox", { name: "Write a reply" })
+    .fill("*Updated* chart.");
+  const replyImage = "reply-chart.png";
+  await reader
+    .locator('input[type="file"]')
+    .setInputFiles({ ...sampleImageUpload, name: replyImage });
+  await reader.getByRole("textbox", { name: "Write a reply" }).press("Enter");
+  await expect(
+    reader.getByText("Couldn’t confirm your reply.", { exact: false }),
+  ).toBeVisible();
+  await reader.getByRole("button", { name: "Retry reply" }).click();
+  const reply = reader.getByRole("list", { name: "Replies" });
+  await expect(reply.getByRole("img", { name: replyImage })).toHaveJSProperty(
+    "naturalWidth",
+    384,
+  );
+  await expect(reply.locator("em")).toHaveText("Updated");
+  const calls = await page.evaluate(() =>
+    (window as unknown as InboxFixture).inboxState.calls.filter(
+      ({ action }) => action === "send" || action === "reply",
+    ),
+  );
+  expect(calls[0].input.images).toEqual([
+    {
+      name: inboxChart.name,
+      contentType: inboxChart.contentType,
+      data: inboxChartPng,
+    },
+    {
+      name: secondImage,
+      contentType: inboxChart.contentType,
+      data: inboxChartPng,
+    },
+  ]);
+  expect(calls[1].input.images).toEqual([
+    {
+      name: replyImage,
+      contentType: inboxChart.contentType,
+      data: inboxChartPng,
+    },
+  ]);
+  expect(calls[1].input).toEqual(calls[2].input);
+});
 
 test("opens a chronological conversation and loads older replies", async ({
   page,
@@ -528,7 +736,8 @@ test("refreshes the selected message and its replies in the focused thread", asy
     .click();
   await expect(reader.getByText("Updated onboarding plan.")).toBeVisible();
   await expect(reader.getByText("Updated reply.")).toBeVisible();
-  await expect(row).toHaveAttribute("aria-current", "true");
+  await reader.getByRole("button", { name: "Back to Inbox" }).click();
+  await expect(row).toBeFocused();
 });
 
 test("scrolls a completed long post with the keyboard even when it has no replies or metadata", async ({

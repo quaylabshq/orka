@@ -3,6 +3,7 @@ import { test, expect, type Locator, type Page } from "./support/test.js";
 import { settled } from "./fixtures/design-measure.js";
 import {
   inboxAgents,
+  inboxChart,
   inboxFixture,
   type InboxFixture,
 } from "./fixtures/inbox.js";
@@ -53,6 +54,16 @@ const repositoryPanel = (page: Page) =>
   page.getByRole("region", { name: "Project repositories" });
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
+
+const openInboxChart = async (page: Page, imageRead?: "error" | "loading") => {
+  await inboxFixture(page, { sampleImage: true, imageRead });
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+};
+const viewInboxChart = (page: Page) =>
+  page.getByRole("button", { name: `View full size: ${inboxChart.name}` });
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -297,6 +308,48 @@ const states: Record<string, State> = {
         .getByRole("button", { name: "Retry reply" })
         .click({ trial: true });
       return form;
+    },
+  },
+  "inbox: full-size image": {
+    kind: "dialog",
+    opener: viewInboxChart,
+    trapFocus: true,
+    open: async (page) => {
+      await openInboxChart(page);
+      await viewInboxChart(page).click();
+      return page.getByRole("dialog", { name: inboxChart.name });
+    },
+  },
+  "inbox: image loading": {
+    kind: "loading",
+    open: async (page) => {
+      await openInboxChart(page, "loading");
+      return page.getByRole("list", { name: "Image attachments" });
+    },
+  },
+  "inbox: image unavailable": {
+    kind: "error",
+    open: async (page) => {
+      await openInboxChart(page, "error");
+      return page.getByText(`Image unavailable: ${inboxChart.name}`);
+    },
+  },
+  "inbox: image exceeds upload limit": {
+    kind: "error",
+    open: async (page) => {
+      await inboxFixture(page, { imagesSupported: true });
+      await page.getByRole("button", { name: "Inbox", exact: true }).click();
+      await page.getByRole("button", { name: "New message" }).click();
+      const composer = page.getByRole("dialog", { name: "New message" });
+      await composer.locator('input[type="file"]').setInputFiles({
+        name: "too-big.png",
+        mimeType: "image/png",
+        buffer: Buffer.alloc(768 * 1024 + 1),
+      });
+      await expect(
+        composer.getByRole("button", { name: "Attach images" }),
+      ).toBeEnabled();
+      return composer.getByRole("alert");
     },
   },
   "settings: connect local folders": {
