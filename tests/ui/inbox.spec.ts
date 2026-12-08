@@ -240,6 +240,13 @@ test("assigns a specific agent and shows both parties in All and Assigned", asyn
   await page.getByRole("button", { name: "Assigned", exact: true }).click();
   await expect(row.getByText("Sent by Grok Bot")).toBeVisible();
   await expect(row.getByText(`Assigned to ${agent.name}`)).toBeVisible();
+  for (const label of ["Sent by Grok Bot", `Assigned to ${agent.name}`]) {
+    expect(
+      await row
+        .getByText(label)
+        .evaluate((text) => text.scrollWidth <= text.clientWidth),
+    ).toBe(true);
+  }
   const updates = await page.evaluate(() =>
     (window as unknown as InboxFixture).inboxState.calls.filter(
       ({ action }) => action === "update",

@@ -121,26 +121,20 @@ function InboxMessageRow({
             </span>
           </span>
           <MessageScope message={message} compact />
-          {message.assignedAgentName && (
-            <>
-              <span
-                className="inbox-row-attribution"
-                title={`Sent by ${sender}`}
-              >
-                Sent by <bdi>{sender}</bdi>
-              </span>
-              <span
-                className="inbox-row-attribution"
-                title={`Assigned to ${message.assignedAgentName}`}
-              >
-                Assigned to <bdi>{message.assignedAgentName}</bdi>
-              </span>
-            </>
-          )}
         </span>
         <span className="inbox-row-status" data-status={message.status}>
           {statusLabel[message.status]}
         </span>
+        {message.assignedAgentName && (
+          <span className="inbox-row-attribution">
+            <span>
+              Sent by <bdi>{sender}</bdi>
+            </span>
+            <span>
+              Assigned to <bdi>{message.assignedAgentName}</bdi>
+            </span>
+          </span>
+        )}
       </button>
     </li>
   );
