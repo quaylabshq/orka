@@ -303,6 +303,8 @@ function WorkspaceApp({
   const toastShowing = toasts.length > 0;
   const workspaceScope = WorkspaceCache.scope(state);
   const [inboxScope, setInboxScope] = useState<string | null>(null);
+  const [inboxHeaderActions, setInboxHeaderActions] =
+    useState<HTMLDivElement | null>(null);
   const inboxOpen = inboxScope === workspaceScope;
   const inboxAccount =
     state.user && state.config?.apiUrl
@@ -1371,7 +1373,11 @@ function WorkspaceApp({
             />
           </div>
         </motion.aside>
-        <main>
+        <main
+          data-inbox={
+            (!settings && inboxOpen && Boolean(inboxAccount)) || undefined
+          }
+        >
           <WorkspaceHeader
             leading={
               review ? (
@@ -1450,29 +1456,35 @@ function WorkspaceApp({
               ) : undefined
             }
             status={
-              <SyncMenu
-                key={`${workspaceScope}:${syncDetailsRequest}`}
-                projectId={project}
-                triggerRef={syncStatusTrigger}
-                open={syncOpen}
-                onOpenChange={setSyncOpen}
-                state={state}
-                queue={queue}
-                busy={busy}
-                actionError={
-                  error
-                    ? {
-                        title:
-                          errorFeedback?.errorTitle ??
-                          "Couldn’t complete this action",
-                        error,
-                      }
-                    : null
-                }
-                refreshError={refreshError}
-                onAction={runSyncAction}
-                onSettings={() => openSettings("sync")}
-              />
+              <>
+                <SyncMenu
+                  key={`${workspaceScope}:${syncDetailsRequest}`}
+                  projectId={project}
+                  triggerRef={syncStatusTrigger}
+                  open={syncOpen}
+                  onOpenChange={setSyncOpen}
+                  state={state}
+                  queue={queue}
+                  busy={busy}
+                  actionError={
+                    error
+                      ? {
+                          title:
+                            errorFeedback?.errorTitle ??
+                            "Couldn’t complete this action",
+                          error,
+                        }
+                      : null
+                  }
+                  refreshError={refreshError}
+                  onAction={runSyncAction}
+                  onSettings={() => openSettings("sync")}
+                  describeAttentionCount={!settings && inboxOpen}
+                />
+                {!settings && inboxOpen && inboxAccount && (
+                  <div ref={setInboxHeaderActions} />
+                )}
+              </>
             }
           />
           <DesktopUsageScreen
@@ -1527,7 +1539,11 @@ function WorkspaceApp({
               }}
             />
           ) : inboxOpen && inboxAccount ? (
-            <Inbox key={workspaceScope} account={inboxAccount} />
+            <Inbox
+              key={workspaceScope}
+              account={inboxAccount}
+              headerActions={inboxHeaderActions}
+            />
           ) : inactiveProject ? (
             <InactiveProject
               key={inactiveProject.id}

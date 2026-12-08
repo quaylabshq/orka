@@ -232,62 +232,67 @@ export function InboxReplyComposer({
   };
 
   return (
-    <form
-      ref={form}
-      className="inbox-reply-form"
-      onSubmit={(event) => void submit(event)}
-    >
-      <Textarea
-        ref={input}
-        aria-label="Write a reply"
-        placeholder="Write a reply…"
-        value={draft}
-        rows={2}
-        size="sm"
-        readOnly={locked}
-        error={validation ?? sendError}
-        onKeyDown={(event) => {
-          const composing =
-            event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
-          if (
-            event.key !== "Enter" ||
-            event.shiftKey ||
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            composing
-          )
-            return;
-          event.preventDefault();
-          if (!event.repeat) send.current?.click();
-        }}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          if (validation) setValidation(undefined);
-          if (reply.isError) reply.reset();
-        }}
-      />
-      <div className="inbox-reply-actions">
-        {imagesSupported && (
-          <InboxImagePicker
-            selection={selection}
-            disabled={locked}
-            onEdit={() => {
+    <div className="inbox-composer-dock">
+      <div className="inbox-reader-frame">
+        <form
+          ref={form}
+          className="inbox-reply-form"
+          onSubmit={(event) => void submit(event)}
+        >
+          <Textarea
+            ref={input}
+            aria-label="Write a reply"
+            placeholder="Write a reply…"
+            value={draft}
+            rows={2}
+            size="sm"
+            readOnly={locked}
+            error={validation ?? sendError}
+            onKeyDown={(event) => {
+              const composing =
+                event.nativeEvent.isComposing ||
+                event.nativeEvent.keyCode === 229;
+              if (
+                event.key !== "Enter" ||
+                event.shiftKey ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                composing
+              )
+                return;
+              event.preventDefault();
+              if (!event.repeat) send.current?.click();
+            }}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (validation) setValidation(undefined);
               if (reply.isError) reply.reset();
             }}
           />
-        )}
-        <Button
-          ref={send}
-          size="sm"
-          variant="primary"
-          type="submit"
-          disabled={!body || locked}
-        >
-          {busy ? "Sending…" : sendError ? "Retry reply" : "Send reply"}
-        </Button>
+          <div className="inbox-reply-actions">
+            {imagesSupported && (
+              <InboxImagePicker
+                selection={selection}
+                disabled={locked}
+                onEdit={() => {
+                  if (reply.isError) reply.reset();
+                }}
+              />
+            )}
+            <Button
+              ref={send}
+              size="sm"
+              variant="primary"
+              type="submit"
+              disabled={!body || locked}
+            >
+              {busy ? "Sending…" : sendError ? "Retry reply" : "Send reply"}
+            </Button>
+          </div>
+        </form>
       </div>
-    </form>
+    </div>
   );
 }
 
@@ -319,16 +324,6 @@ export function InboxThread({
     ).values(),
   ).reverse();
   const count = Math.max(replyCount, entries.length);
-  const participants = [
-    ...new Map(
-      [...entries]
-        .reverse()
-        .map((reply) => [
-          JSON.stringify([reply.authorName, reply.sourceAgent]),
-          reply,
-        ]),
-    ),
-  ].slice(0, 3);
   const hiddenCount = Math.max(count - 2, 0);
   const incompleteCount = replies.hasNextPage && replyCount <= entries.length;
   const earlierLabel = incompleteCount
@@ -340,17 +335,6 @@ export function InboxThread({
   return (
     <section className="inbox-thread" aria-label="Replies">
       <div className="inbox-thread-summary">
-        {participants.length > 0 && (
-          <div className="inbox-thread-people" aria-hidden="true">
-            {participants.map(([key, reply]) => (
-              <InboxAvatar
-                name={reply.authorName}
-                sourceAgent={reply.sourceAgent}
-                key={key}
-              />
-            ))}
-          </div>
-        )}
         <h3>
           {count === 0 || incompleteCount
             ? "Replies"
@@ -376,8 +360,8 @@ export function InboxThread({
                 void replies.fetchNextPage();
             }}
           >
-            {showEarlier ? "Hide earlier replies" : earlierLabel}
             <Icon icon={InboxDestinationIcon} size="xs" />
+            {showEarlier ? "Hide earlier replies" : earlierLabel}
           </Button>
         )}
       </div>

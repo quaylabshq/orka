@@ -101,6 +101,7 @@ export function SyncMenu({
   actionError = null,
   refreshError = "",
   triggerRef,
+  describeAttentionCount = false,
   open: controlledOpen,
   onOpenChange,
   onAction,
@@ -113,6 +114,7 @@ export function SyncMenu({
   actionError?: { title: string; error: string } | null;
   refreshError?: string;
   triggerRef?: React.Ref<HTMLButtonElement>;
+  describeAttentionCount?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onAction: (action: SyncPanelAction) => unknown;
@@ -343,6 +345,11 @@ export function SyncMenu({
           {chip.count > 0 && (
             <span className="sync-status-count" aria-hidden="true">
               {chip.count > 99 ? "99+" : chip.count}
+              {describeAttentionCount && chip.label !== "Needs you" && (
+                <span className="sync-status-count-label">
+                  {chip.count === 1 ? " needs attention" : " need attention"}
+                </span>
+              )}
             </span>
           )}
         </button>

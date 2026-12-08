@@ -225,8 +225,7 @@ test("opens a chronological conversation and loads older replies", async ({
   }, longReply);
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   const row = page.getByRole("button", {
-    name: "Review the onboarding copy Team · Studio Open",
-    exact: true,
+    name: /^Review the onboarding copy Team · Studio Open/,
   });
   await row.click();
   await expect(page.getByRole("heading", { name: "5 replies" })).toBeVisible();
@@ -305,12 +304,27 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   ).toBeVisible();
   await expect(reader.getByText("Team Cloud · Studio")).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "1px");
+  await expect(page.locator(".workspace-header")).toContainText("New message");
+  await expect(
+    page
+      .locator(".inbox-list-pane")
+      .getByRole("button", { name: "Refresh Inbox" }),
+  ).toBeVisible();
+  await expect(page.locator(".inbox-list-footer")).toHaveText("4 messages");
+  await expect(first.locator("time")).toBeVisible();
+  await expect(reader.locator(".inbox-post .inbox-markdown")).toHaveCSS(
+    "font-size",
+    "14px",
+  );
   await expect(reader.locator(".inbox-reader-refresh")).toBeHidden();
   const listBox = await list.boundingBox();
+  const listPaneBox = await page.locator(".inbox-list-pane").boundingBox();
   const readerBox = await reader.boundingBox();
   expect(listBox).not.toBeNull();
   expect(readerBox).not.toBeNull();
   expect(listBox!.x + listBox!.width).toBeLessThan(readerBox!.x);
+  expect(listPaneBox!.x + listPaneBox!.width).toBeCloseTo(readerBox!.x, 0);
+  expect(readerBox!.width).toBeGreaterThan(listPaneBox!.width * 1.8);
   const draft = reader.getByRole("textbox", { name: "Write a reply" });
   const send = reader.getByRole("button", { name: "Send reply" });
   await expect(draft).toBeInViewport();
@@ -352,7 +366,14 @@ test("focuses the thread at compact widths and keeps the subject pinned while sc
   const back = reader.getByRole("button", { name: "Back to Inbox" });
   await expect(back).toBeFocused();
   await expect(list).toBeHidden();
-  await expect(page.getByRole("button", { name: "New message" })).toBeHidden();
+  await expect(
+    page
+      .locator(".workspace-header")
+      .getByRole("button", { name: "New message" }),
+  ).toBeVisible();
+  await expect(
+    reader.getByRole("complementary", { name: "Thread details" }),
+  ).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "0px");
   const heading = reader.getByRole("heading", {
     name: "Review the onboarding copy",
@@ -677,7 +698,9 @@ test("retries an unconfirmed reply without duplicating it and moves the thread t
       .getByRole("list", { name: "Inbox messages" })
       .getByRole("button")
       .first(),
-  ).toHaveAccessibleName("Pick up the export investigation Private Cloud Open");
+  ).toHaveAccessibleName(
+    /^Pick up the export investigation Private Cloud Open/,
+  );
 });
 
 test("sends a multiline reply with Enter and leaves composition keystrokes alone", async ({
@@ -992,7 +1015,7 @@ test("keeps a long message and an isolated sender within the compact inbox", asy
       .evaluate((canvas) => canvas.scrollWidth <= canvas.clientWidth);
   expect(await fits()).toBe(true);
   await expect(row).toHaveAccessibleName(
-    `${"Title".repeat(32)} Team · ${"Project".repeat(26)} Open`,
+    new RegExp(`^${"Title".repeat(32)} Team · ${"Project".repeat(26)} Open `),
   );
   await row.click();
   await expect(page.locator(".inbox-reader-body")).toHaveText(body);
@@ -1194,8 +1217,7 @@ test("sends an author and JSON metadata while keeping the signed-in sender visib
 
   await page
     .getByRole("button", {
-      name: "Review the release notes Team · Studio Open",
-      exact: true,
+      name: /^Review the release notes Team · Studio Open/,
     })
     .click();
   const reader = page.getByRole("region", { name: "Reading pane" });

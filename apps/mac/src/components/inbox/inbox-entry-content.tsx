@@ -73,7 +73,10 @@ function InboxAttachment({
         type="button"
         className="inbox-image-thumbnail"
         aria-label={`View full size: ${image.name}`}
-        onClick={() => setFullSize(true)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setFullSize(true);
+        }}
       >
         <img src={src} alt={image.name} onError={() => setFailedImage(src)} />
         <span>{image.name}</span>
