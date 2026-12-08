@@ -68,9 +68,18 @@ await test("diff hunks become old-file line numbers, and an insertion marks both
       hunk("b.ts", "@@ -7,0 +8,2 @@") +
       hunk("c.ts", "@@ -3 +3 @@"),
   );
+  assert.ok(lines);
   assert.deepEqual([...lines.get(app)!], [5, 6]);
   assert.deepEqual([...lines.get("b.ts")!], [7, 8]);
   assert.deepEqual([...lines.get("c.ts")!], [3]);
+});
+
+await test("a Git-quoted path forces full coverage even beside a recognized path", () => {
+  const quoted = String.raw`diff --git "a/apps/mac/src/\303\251preuve.ts" "b/apps/mac/src/\303\251preuve.ts"`;
+  assert.equal(
+    pick(hunk(app, "@@ -25 +25 @@") + `${quoted}\nnew file mode 100644\n`),
+    "unrecognized Git diff path",
+  );
 });
 
 await test("a changed line belongs to the innermost function strictly around it", () => {

@@ -74,7 +74,7 @@ export function rerunsEverything(path: string) {
   return EVERYTHING.some((pattern) => pattern.test(path));
 }
 
-/** Changed lines per file, in the old file's numbering. An insertion marks the lines on both sides. */
+/** Changed lines in the old file's numbering, or null if a diff path could not be read. */
 export function changedLines(diff: string) {
   const files = new Map<string, Set<number>>();
   let lines: Set<number> | undefined;
@@ -86,6 +86,7 @@ export function changedLines(diff: string) {
       if (file[2] !== file[1]) files.set(file[2], new Set([0]));
       continue;
     }
+    if (line.startsWith("diff --git ")) return null;
     const hunk = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/.exec(line);
     if (!hunk || !lines) continue;
     const start = Number(hunk[1]);
@@ -161,9 +162,11 @@ export type Selection =
 
 export function select(
   map: UiMap,
-  changes: Map<string, Set<number>>,
+  changes: Map<string, Set<number>> | null,
   dependencies: Map<string, Set<string>>,
 ): Selection {
+  if (!changes)
+    return { everything: true, reason: "unrecognized Git diff path" };
   const tests = new Set<string>();
   const files = new Set<string>();
   for (const [path, lines] of changes) {
