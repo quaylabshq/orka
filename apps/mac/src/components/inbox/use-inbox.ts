@@ -9,8 +9,9 @@ import { useWorkspaceScope } from "../platform/workspace-cache.js";
 
 export type InboxStatus = "open" | "claimed" | "done";
 export type InboxFilter = "all" | InboxStatus;
-export type InboxAction = "claim" | "release" | "complete";
-export type InboxSourceAgent = "claude" | "codex";
+export type InboxAction =
+  | { action: "claim" | "release" | "complete" }
+  | { action: "assign"; agentConnectionId: string };
 
 export interface InboxAccount {
   accountId: string;
@@ -30,14 +31,23 @@ export interface InboxMessage {
   revision: number;
   author?: string | null;
   authorName: string;
-  sourceAgent?: InboxSourceAgent;
+  sourceAgent?: string;
+  sourceAgentFromConnection?: boolean;
   claimedByName: string | null;
   claimedByYou: boolean;
+  assignedAgentName?: string;
+}
+
+export interface InboxAssignableAgent {
+  id: string;
+  name: string;
+  createdAt: string;
 }
 
 export interface InboxDetail extends InboxMessage {
   body: string;
   metadata?: Record<string, unknown>;
+  assignableAgents?: InboxAssignableAgent[];
 }
 
 export interface InboxReply {
@@ -45,7 +55,8 @@ export interface InboxReply {
   messageId: string;
   body: string;
   authorName: string;
-  sourceAgent?: InboxSourceAgent;
+  sourceAgent?: string;
+  sourceAgentFromConnection?: boolean;
   createdAt: string;
 }
 
@@ -196,12 +207,14 @@ export function useUpdateInboxMessage(account: InboxAccount, id: string) {
   const detailKey = ["inbox", scope, "message", id];
   const listKey = ["inbox", scope, "list"];
   return useMutation({
-    mutationFn: (input: { action: InboxAction; expectedRevision: number }) =>
+    mutationFn: (input: InboxAction & { expectedRevision: number }) =>
       inboxRequest<InboxDetail>(account, "update", { id, ...input }),
-    onSuccess: async (message) => {
+    onSuccess: async (message, { action }) => {
       await client.cancelQueries({ queryKey: detailKey, exact: true });
       client.setQueryData(detailKey, message);
       void client.invalidateQueries({ queryKey: listKey });
+      if (action === "release")
+        void client.invalidateQueries({ queryKey: detailKey, exact: true });
     },
     onError: (failure) => {
       if (
