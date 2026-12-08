@@ -109,6 +109,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 			auth["browserOrigin"] = a.Settings.DashboardURL
 			if fromDashboard(r) {
 				auth["browserBridge"] = true
+				instance["feedback"] = 1
 			}
 		}
 		return instance, false, nil
@@ -155,6 +156,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	if strings.HasPrefix(path, "/auth/") && a.AuthURL != "" {
 		return nil, true, a.proxyAuth(w, r, r.URL, method)
 	}
+	if path == feedbackPath && (method != http.MethodGet || !fromDashboard(r)) {
+		return nil, false, &HTTPError{Status: http.StatusNotFound, Message: "Not found"}
+	}
 	authorization := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authorization, "Bearer ") || len(authorization) == 7 {
 		return nil, false, &HTTPError{Status: 401, Message: "Sign in required"}
@@ -166,7 +170,11 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	if !validUUID(user) {
 		return nil, false, bad("Invalid request")
 	}
-	if _, ok := inboxRouteID(path); ok {
+	if path == feedbackPath {
+		result, err := s.dashboardFeedback(r.Context(), user, r.URL.Query().Get("cursor"))
+		return result, false, err
+	}
+	if _, _, ok := inboxRouteID(path); ok {
 		return a.inboxRoute(w, r, path, user)
 	}
 	var parsed any
@@ -250,7 +258,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
-		result, err := a.connectorTool(r.Context(), user, text(input["name"]), input["arguments"])
+		result, err := a.connectorTool(r, user, text(input["name"]), input["arguments"])
 		return result, false, err
 
 	case path == "/v2/github/action" && method == http.MethodPost:

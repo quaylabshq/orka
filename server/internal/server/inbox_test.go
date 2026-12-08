@@ -12,7 +12,15 @@ import (
 	"testing"
 )
 
-func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
+type inboxHTTPFixture struct {
+	owner, member, outsider, project string
+	exec                             func(string, ...any)
+	request                          func(string, string, string, any, ...string) *httptest.ResponseRecorder
+	call                             func(string, string, string, any, int, ...string) Object
+}
+
+func newInboxHTTPFixture(t *testing.T) inboxHTTPFixture {
+	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set TEST_DATABASE_URL for a disposable PostgreSQL database")
@@ -42,7 +50,7 @@ func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
 	})
 	api := NewAPI(store, AuthSettings{Mode: "cloud", DashboardURL: "https://dashboard.example.test", dashboardKey: "inbox-test-bridge"}, "")
 	api.Authenticate = func(_ context.Context, bearer string) (string, error) { return bearer, nil }
-	request := func(method, path, user string, payload any) *httptest.ResponseRecorder {
+	request := func(method, path, user string, payload any, agentHeaders ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequestWithContext(t.Context(), method, path, bytes.NewReader(jsonBytes(payload)))
 		if user != "" {
 			r.Header.Set("Authorization", "Bearer "+user)
@@ -50,13 +58,16 @@ func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
 		if strings.HasPrefix(path, dashboardBridgePrefix) {
 			r.Header.Set("X-Orka-Dashboard-Key", api.Settings.dashboardKey)
 		}
+		for _, header := range agentHeaders {
+			r.Header.Add(inboxAgentHeader, header)
+		}
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, r)
 		return rec
 	}
-	call := func(method, path, user string, payload any, want int) Object {
+	call := func(method, path, user string, payload any, want int, agentHeaders ...string) Object {
 		t.Helper()
-		rec := request(method, path, user, payload)
+		rec := request(method, path, user, payload, agentHeaders...)
 		if rec.Code != want {
 			t.Fatalf("%s %s -> %d want %d: %s", method, path, rec.Code, want, rec.Body)
 		}
@@ -69,6 +80,122 @@ func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
 		}
 		return object(value)
 	}
+	return inboxHTTPFixture{owner: owner, member: member, outsider: outsider, project: project, exec: exec, request: request, call: call}
+}
+
+func TestInboxHTTPSourceAgent(t *testing.T) {
+	fixture := newInboxHTTPFixture(t)
+	call, owner, member := fixture.call, fixture.owner, fixture.member
+	get, post := http.MethodGet, http.MethodPost
+	const legacy = "?details=1&threads=1"
+	const optedIn = legacy + "&agent=1"
+	const extended = optedIn + "&agentIdentity=1"
+	assertAgent := func(row Object, want string) {
+		t.Helper()
+		value, present := row["sourceAgent"]
+		if want == "" && present || want != "" && value != want {
+			t.Fatalf("sourceAgent=%v present=%v want=%q in %v", value, present, want, row)
+		}
+	}
+	newDraft := func() Object {
+		return Object{"id": newID(), "title": "Delivery context", "body": "Check the build."}
+	}
+
+	humanDraft := newDraft()
+	human := call(post, inboxPath+optedIn, owner, humanDraft, 200)
+	assertAgent(human, "")
+	humanRetry := call(post, inboxPath+optedIn, owner, humanDraft, 200, inboxAgentCodex)
+	if humanRetry["id"] != human["id"] {
+		t.Fatal("retry of an older write created another message")
+	}
+	assertAgent(humanRetry, "")
+
+	agentDraft := merge(newDraft(), Object{"projectId": fixture.project, "author": "Release helper"})
+	sent := call(post, inboxPath+legacy, owner, agentDraft, 200, inboxAgentCodex)
+	assertAgent(sent, "")
+	messageID := text(sent["id"])
+	threadPath := inboxPath + "/" + messageID
+	detail := call(get, threadPath+optedIn, member, nil, 200)
+	assertAgent(detail, inboxAgentCodex)
+	if detail["authorName"] != "Ava" || detail["author"] != "Release helper" {
+		t.Fatalf("agent provenance changed the sender or author label: %v", detail)
+	}
+	assertAgent(call(get, threadPath+legacy, member, nil, 200), "")
+	agentRetry := call(post, inboxPath+optedIn, owner, agentDraft, 200, inboxAgentClaude)
+	if agentRetry["id"] != messageID {
+		t.Fatal("retry from a different agent created another message")
+	}
+	assertAgent(agentRetry, inboxAgentCodex)
+	call(post, inboxPath+optedIn, owner, merge(agentDraft, Object{"body": "Different content"}), 409, inboxAgentClaude)
+	call(get, threadPath+optedIn, fixture.outsider, nil, 404)
+	for _, options := range []struct{ query, want string }{
+		{legacy, ""}, {optedIn, inboxAgentCodex}, {extended, inboxAgentCodex},
+	} {
+		page := call(get, dashboardBridgePrefix+inboxPath+options.query, member, nil, 200)
+		items := array(page["items"])
+		if len(items) != 1 || object(items[0])["id"] != messageID {
+			t.Fatalf("did not find the team message: %v", page)
+		}
+		assertAgent(object(items[0]), options.want)
+	}
+
+	for _, headers := range [][]string{{"Codex"}, {"name with spaces"}, {inboxAgentCodex, inboxAgentClaude}} {
+		assertAgent(call(post, inboxPath+extended, owner, newDraft(), 200, headers...), "")
+	}
+	assertAgent(call(post, dashboardBridgePrefix+inboxPath+extended, owner, newDraft(), 200, inboxAgentCodex), "")
+	call(post, inboxPath+optedIn, owner, merge(newDraft(), Object{"sourceAgent": inboxAgentCodex}), 400)
+
+	replies := threadPath + "/replies"
+	agentReplyDraft := Object{"id": newID(), "body": "Build confirmed."}
+	reply := call(post, replies, member, agentReplyDraft, 200, inboxAgentClaude)
+	assertAgent(reply, "")
+	retry := call(post, replies+optedIn, member, agentReplyDraft, 200)
+	if retry["id"] != reply["id"] || retry["authorName"] != "Jo" {
+		t.Fatalf("reply retry changed identity or author: %v", retry)
+	}
+	assertAgent(retry, inboxAgentClaude)
+	call(post, replies+optedIn, member, merge(agentReplyDraft, Object{"body": "Different content"}), 409)
+	humanReplyDraft := Object{"id": newID(), "body": "Recorded by a human."}
+	humanReply := call(post, dashboardBridgePrefix+replies+optedIn, owner, humanReplyDraft, 200, inboxAgentClaude)
+	assertAgent(humanReply, "")
+	assertAgent(call(post, replies+optedIn, owner, humanReplyDraft, 200, inboxAgentCodex), "")
+	page := call(get, dashboardBridgePrefix+replies+optedIn, member, nil, 200)
+	items := array(page["items"])
+	if len(items) != 2 {
+		t.Fatalf("expected the two original replies: %v", page)
+	}
+	assertAgent(object(items[0]), "")
+	assertAgent(object(items[1]), inboxAgentClaude)
+	page = call(get, replies, member, nil, 200)
+	for _, item := range array(page["items"]) {
+		assertAgent(object(item), "")
+	}
+	call(post, replies+optedIn, member, merge(agentReplyDraft, Object{"sourceAgent": inboxAgentCodex}), 400)
+
+	customDraft := newDraft()
+	custom := call(post, inboxPath+extended, owner, customDraft, 200, "release-bot")
+	assertAgent(custom, "release-bot")
+	if custom["sourceAgentFromConnection"] != nil || custom["authorName"] != "Ava" {
+		t.Fatalf("an authenticated HTTP header should only declare the agent: %v", custom)
+	}
+	customPath := inboxPath + "/" + text(custom["id"])
+	assertAgent(call(get, customPath+optedIn, owner, nil, 200), "")
+	assertAgent(call(get, customPath+legacy+"&agentIdentity=1", owner, nil, 200), "")
+	assertAgent(call(get, customPath+extended, owner, nil, 200), "release-bot")
+	customReplyPath := customPath + "/replies"
+	customReply := call(post, customReplyPath+extended, owner,
+		Object{"id": newID(), "body": "Release checked."}, 200, "release-bot")
+	assertAgent(customReply, "release-bot")
+	for _, options := range []struct{ query, want string }{{optedIn, ""}, {extended, "release-bot"}} {
+		items := array(call(get, customReplyPath+options.query, owner, nil, 200)["items"])
+		assertAgent(object(items[0]), options.want)
+	}
+}
+
+func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
+	fixture := newInboxHTTPFixture(t)
+	owner, member, outsider, project := fixture.owner, fixture.member, fixture.outsider, fixture.project
+	exec, call, request := fixture.exec, fixture.call, fixture.request
 	get, post := http.MethodGet, http.MethodPost
 	bridge := dashboardBridgePrefix + inboxPath
 	const details = "?details=1"
@@ -258,4 +385,115 @@ func TestInboxHTTPVisibilityAndHandoffs(t *testing.T) {
 	if tail := array(page["items"]); len(tail) != 1 || field(tail[0], "id") != privateID || page["nextCursor"] != nil {
 		t.Fatalf("cursor lost or duplicated a message: %v", page)
 	}
+}
+
+func TestInboxHTTPThreads(t *testing.T) {
+	fixture := newInboxHTTPFixture(t)
+	owner, member, outsider, project := fixture.owner, fixture.member, fixture.outsider, fixture.project
+	call := fixture.call
+	get, post := http.MethodGet, http.MethodPost
+	const threads = "?details=1&threads=1"
+
+	private := call(post, inboxPath+threads, owner, Object{"id": newID(), "title": "Private thread", "body": "Check the notes."}, 200)
+	team := call(post, inboxPath+threads, owner, Object{"id": newID(), "projectId": project, "title": "Team thread", "body": "Check the shared task."}, 200)
+	privatePath := inboxPath + "/" + text(private["id"])
+	teamPath := inboxPath + "/" + text(team["id"])
+	privateReplies, teamReplies := privatePath+"/replies", teamPath+"/replies"
+	teamDetails := call(get, teamPath+threads, member, nil, 200)
+	if number(private["replyCount"]) != 0 || private["lastActivityAt"] != private["createdAt"] ||
+		number(teamDetails["replyCount"]) != 0 || teamDetails["lastActivityAt"] != teamDetails["createdAt"] {
+		t.Fatalf("new threads must start at their original message: %v %v", private, teamDetails)
+	}
+	empty := call(get, teamReplies, member, nil, 200)
+	if replies, ok := empty["items"].([]any); !ok || len(replies) != 0 || empty["nextCursor"] != nil {
+		t.Fatalf("empty visible threads must return an empty array: %v", empty)
+	}
+	call(get, privateReplies, member, nil, 404)
+	call(get, teamReplies, outsider, nil, 404)
+	call(get, teamReplies+"?cursor=broken", member, nil, 400)
+	call(post, teamReplies, "", Object{"id": newID(), "body": "Sign in first."}, 401)
+	call(post, teamReplies, outsider, Object{"id": newID(), "body": "No membership."}, 404)
+	for _, input := range []Object{
+		{"id": "invalid", "body": "Valid body."},
+		{"id": newID(), "body": " \n "},
+		{"id": newID(), "body": "A\x00B"},
+		{"id": newID(), "body": strings.Repeat("é", 8001)},
+		{"id": newID(), "body": "Unknown field.", "messageId": team["id"]},
+	} {
+		call(post, teamReplies, owner, input, 400)
+	}
+	call(post, teamPath, member, Object{"action": "claim", "expectedRevision": 1}, 200)
+	call(post, teamPath, member, Object{"action": "complete", "expectedRevision": 2}, 200)
+	teamInput := Object{"id": newID(), "body": "  Verified.\nThe deployment is ready.\n"}
+	firstTeamReply := call(post, dashboardBridgePrefix+teamReplies, member, teamInput, 200)
+	if len(firstTeamReply) != 5 || firstTeamReply["id"] == teamInput["id"] || !validUUID(text(firstTeamReply["id"])) ||
+		firstTeamReply["authorName"] != "Jo" || firstTeamReply["messageId"] != team["id"] || firstTeamReply["body"] != teamInput["body"] {
+		t.Fatalf("reply lost its identity, author, or text: %v", firstTeamReply)
+	}
+	teamDetails = call(get, teamPath+threads, owner, nil, 200)
+	if teamDetails["status"] != "done" || number(teamDetails["revision"]) != 3 || number(teamDetails["replyCount"]) != 1 ||
+		teamDetails["lastActivityAt"] != firstTeamReply["createdAt"] {
+		t.Fatalf("reply changed handoff state or was missing from activity: %v", teamDetails)
+	}
+
+	privateInput := Object{"id": newID(), "body": "Here are the results."}
+	call(post, privateReplies, member, privateInput, 404)
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() {
+			<-start
+			results <- fixture.request(post, privateReplies, owner, privateInput)
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first.Code != 200 || second.Code != 200 || first.Body.String() != second.Body.String() {
+		t.Fatalf("concurrent retries returned different replies: %d %s / %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	call(post, privateReplies, owner, merge(privateInput, Object{"body": "Different content."}), 409)
+	call(post, teamReplies, owner, privateInput, 409)
+	privatePage := call(get, privateReplies, owner, nil, 200)
+	if len(array(privatePage["items"])) != 1 || privatePage["nextCursor"] != nil || field(array(privatePage["items"])[0], "authorName") != "Ava" {
+		t.Fatalf("private reply list duplicated a retry: %v", privatePage)
+	}
+
+	page := call(get, inboxPath+threads, owner, nil, 200)
+	rows := array(page["items"])
+	if !flag(page["threadsSupported"]) || len(rows) != 2 || field(rows[0], "id") != private["id"] ||
+		number(field(rows[0], "replyCount")) != 1 || field(rows[1], "id") != team["id"] {
+		t.Fatalf("thread list did not sort by latest activity: %v", page)
+	}
+	oldPage := call(get, inboxPath+"?details=1", owner, nil, 200)
+	oldFirst := object(array(oldPage["items"])[0])
+	if len(oldPage) != 5 || len(oldFirst) != 12 || oldFirst["id"] != team["id"] {
+		t.Fatalf("thread support changed the old list shape or sort: %v", oldPage)
+	}
+	if oldDetail := call(get, privatePath+"?details=1", owner, nil, 200); len(oldDetail) != 14 {
+		t.Fatalf("thread support changed the old detail shape: %v", oldDetail)
+	}
+
+	var latest Object
+	for range inboxPageSize {
+		latest = call(post, teamReplies, owner, Object{"id": newID(), "body": "A follow-up."}, 200)
+	}
+	page = call(get, dashboardBridgePrefix+teamReplies, member, nil, 200)
+	replies := array(page["items"])
+	if len(replies) != inboxPageSize || field(replies[0], "id") != latest["id"] || text(page["nextCursor"]) == "" {
+		t.Fatalf("expected a bounded first page of newest replies: %v", page)
+	}
+	tail := call(get, teamReplies+"?cursor="+text(page["nextCursor"]), member, nil, 200)
+	if len(array(tail["items"])) != 1 || field(array(tail["items"])[0], "id") != firstTeamReply["id"] || tail["nextCursor"] != nil {
+		t.Fatalf("loading older replies lost or duplicated a reply: %v", tail)
+	}
+	teamDetails = call(get, teamPath+threads, owner, nil, 200)
+	if number(teamDetails["replyCount"]) != inboxPageSize+1 || number(teamDetails["revision"]) != 3 {
+		t.Fatalf("thread summary diverged from its replies: %v", teamDetails)
+	}
+	fixture.exec("delete from orka.members where project_id=$1 and user_id=$2", project, member)
+	call(get, teamReplies, member, nil, 404)
+	call(post, teamReplies, member, teamInput, 404)
+	fixture.exec("update orka.projects set archived_at=now() where id=$1", project)
+	call(get, teamReplies, owner, nil, 404)
+	call(post, teamReplies, owner, Object{"id": newID(), "body": "Archived destination."}, 404)
 }
