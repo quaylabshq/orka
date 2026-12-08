@@ -174,6 +174,7 @@ export function InboxReplyComposer({
   const selection = useInboxImageSelection();
   const input = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  const send = useRef<HTMLButtonElement>(null);
   const attempted = useRef<{ payload: string; id: string } | null>(null);
   const submitting = useRef(false);
   const reply = useReplyToInboxMessage(account, messageId);
@@ -260,8 +261,7 @@ export function InboxReplyComposer({
           )
             return;
           event.preventDefault();
-          if (!event.repeat && !locked)
-            event.currentTarget.form?.requestSubmit();
+          if (!event.repeat) send.current?.click();
         }}
         onChange={(event) => {
           setDraft(event.target.value);
@@ -281,9 +281,10 @@ export function InboxReplyComposer({
         )}
         <div className="inbox-reply-send">
           <p id={shortcuts} className="inbox-reply-shortcuts">
-            Enter to send · Shift+Enter for a new line
+            Enter sends · Shift+Enter adds a line
           </p>
           <Button
+            ref={send}
             size="sm"
             variant="primary"
             type="submit"

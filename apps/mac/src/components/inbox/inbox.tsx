@@ -276,6 +276,7 @@ function MessageReader({
           {readable && <MessageScope message={readable} />}
           <IconButton
             ref={threadRefresh}
+            className="inbox-reader-refresh"
             icon={InboxRefreshIcon}
             size="sm"
             aria-label="Refresh Inbox"

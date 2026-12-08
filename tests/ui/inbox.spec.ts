@@ -283,7 +283,7 @@ test("opens a chronological conversation and loads older replies", async ({
 test("keeps the Inbox list usable alongside the reading pane", async ({
   page,
 }) => {
-  await inboxFixture(page);
+  await inboxFixture(page, { imagesSupported: true });
   await page.getByRole("button", { name: "Inbox", exact: true }).click();
   const list = page.getByRole("list", { name: "Inbox messages" });
   const first = list.getByRole("button", {
@@ -305,6 +305,7 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   ).toBeVisible();
   await expect(reader.getByText("Team Cloud · Studio")).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "1px");
+  await expect(reader.locator(".inbox-reader-refresh")).toBeHidden();
   const listBox = await list.boundingBox();
   const readerBox = await reader.boundingBox();
   expect(listBox).not.toBeNull();
@@ -316,6 +317,10 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   await expect(send).toBeInViewport();
   const draftBox = (await draft.boundingBox())!;
   const sendBox = (await send.boundingBox())!;
+  const attachBox = (await reader
+    .getByRole("button", { name: "Attach images" })
+    .boundingBox())!;
+  expect(Math.abs(sendBox.y - attachBox.y)).toBeLessThan(8);
   expect(sendBox.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height);
   expect(sendBox.x).toBeGreaterThan(draftBox.x + draftBox.width / 2);
   await second.click();

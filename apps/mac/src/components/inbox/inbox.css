@@ -161,7 +161,8 @@
   @apply flex min-w-0 items-center justify-between gap-2;
 }
 
-.inbox-reader-back {
+.inbox-reader-back,
+.inbox-reader-refresh {
   @apply shrink-0;
 }
 
@@ -177,8 +178,8 @@
   @apply mr-auto;
 }
 
-.inbox-reader-topline > .ui-icon-button {
-  @apply shrink-0;
+.inbox-reader-refresh[hidden] {
+  @apply hidden;
 }
 
 .inbox-reader-header > h2 {
@@ -332,7 +333,7 @@
 .inbox-content[data-layout="focused"]
   .inbox-thread-entry:not(:last-child)::after {
   @apply pointer-events-none absolute -bottom-3 left-4 top-9 w-px bg-line;
-  translate: -50% 0;
+  transform: translateX(-50%);
   content: "";
 }
 
@@ -370,15 +371,23 @@
 }
 
 .inbox-reply-actions {
-  @apply flex min-w-0 flex-wrap items-start gap-2 px-1.5;
+  @apply flex min-w-0 items-start gap-2 px-1.5;
+}
+
+.inbox-reply-actions > .inbox-image-picker {
+  @apply max-w-[50%] shrink-0;
 }
 
 .inbox-reply-send {
-  @apply ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2;
+  @apply ml-auto flex min-w-0 items-center justify-end gap-2;
+}
+
+.inbox-reply-send > .ui-button {
+  @apply shrink-0;
 }
 
 .inbox-reply-shortcuts {
-  @apply m-0 text-body-xs text-muted;
+  @apply m-0 min-w-0 text-right text-body-xs text-muted;
 }
 
 .inbox-image-picker {
