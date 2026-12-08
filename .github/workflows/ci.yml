@@ -110,12 +110,14 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
-      - name: Repository, lint, format, types, unit tests and build
-        run: scripts/ci-checks.sh
       - uses: ./.github/actions/playwright
         with:
           browser: webkit
-      - run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
+          run-frontend-checks: "true"
+      - name: Run the WebKit compatibility tests against the validated build
+        env:
+          ORKA_UI_REUSE_BUILD: "1"
+        run: bunx playwright test --config playwright.production.config.ts --project=webkit tests/ui/webkit-baseline.spec.ts
       - uses: ./.github/actions/budget
         with:
           seconds: 120
