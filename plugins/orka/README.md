@@ -67,6 +67,8 @@ opencode mcp add --global orka -- \
   /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
+If you installed only the OpenCode desktop app, there is no `opencode` command on your `PATH`. Use the CLI inside the app in its place, here and for `service restart` below: `/Applications/OpenCode.app/Contents/Resources/opencode-cli`, or the same path under `~/Applications` if the app is installed there. The app and the standalone CLI read the same configuration. Orka recognizes both as OpenCode, so access you approve is remembered for either.
+
 OpenCode loads skills from `~/.agents/skills/`. To install the workflow skills, extract the Orka plugin ZIP and copy each folder from `orka/skills/` into `~/.agents/skills/`. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. For a different app location, replace the executable path.
 
 Restart OpenCode or its background service (`opencode service restart`). Ask OpenCode to check the Orka connection, then approve the request in Orka under **Settings → Connections → Review request**. To remove the setup, delete the `orka` entry from `~/.config/opencode/opencode.json` and the copied skill folders.

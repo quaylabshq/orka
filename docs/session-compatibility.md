@@ -70,8 +70,12 @@ OpenCode stores sessions in its own database. Orka reads them only through
 OpenCode's `session list` and `session export` commands, run with
 `--standalone` so Orka never starts or reuses OpenCode's background service.
 Orka finds `opencode` in `~/.opencode/bin`, the usual install folders and
-`PATH`. It runs the list again only when `opencode.db` or its write-ahead log
-changes (under `XDG_DATA_HOME`, or `~/.local/share/opencode`). It exports again
+`PATH`. If none of those has OpenCode 2.4 or later, Orka uses the CLI inside the
+OpenCode desktop app (`OpenCode.app/Contents/Resources/opencode-cli` in
+`/Applications` or `~/Applications`), so the app alone is enough. That CLI takes
+the same commands and reads the same sessions. Orka runs the list again only
+when `opencode.db` or its write-ahead log changes (under `XDG_DATA_HOME`, or
+`~/.local/share/opencode`). It exports again
 only when the session's `updated` time changes. Each export is saved
 as a private JSONL mirror in the Orka profile (`opencode-sessions/<id>.jsonl`,
 mode 0600). The mirror has a header with the session ID, directory and exported
