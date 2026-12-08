@@ -18,6 +18,7 @@ import { useToasts } from "../ui/toasts.js";
 import { UpdatedTime } from "../ui/updated-time.js";
 import { InboxAgentMenu } from "./inbox-agent-menu.js";
 import { InboxComposer } from "./inbox-composer.js";
+import { InboxEntryContent } from "./inbox-entry-content.js";
 import {
   InboxAvatar,
   InboxReplyComposer,
@@ -186,10 +187,12 @@ function InboxLoading({ title, id }: { title: string; id: string }) {
 function MessageReader({
   account,
   id,
+  imagesSupported,
   onBack,
 }: {
   account: InboxAccount;
   id: string;
+  imagesSupported: boolean;
   onBack: () => void;
 }) {
   const messageQuery = useInboxMessage(account, id);
@@ -364,7 +367,12 @@ function MessageReader({
                     )
                   )}
                 </p>
-                <p className="inbox-reader-body">{message.body}</p>
+                <InboxEntryContent
+                  account={account}
+                  messageId={message.id}
+                  body={message.body}
+                  images={message.images}
+                />
                 {message.metadata &&
                   Object.keys(message.metadata).length > 0 && (
                     <details className="inbox-details">
@@ -378,6 +386,7 @@ function MessageReader({
             </div>
             {threadsSupported && (
               <InboxThread
+                account={account}
                 replyCount={message.replyCount ?? 0}
                 replies={replies}
               />
@@ -389,6 +398,7 @@ function MessageReader({
         <InboxReplyComposer
           account={account}
           messageId={message.id}
+          imagesSupported={imagesSupported}
           disabled={!replies.data}
         />
       )}
@@ -545,6 +555,7 @@ export function Inbox({ account }: { account: InboxAccount }) {
             key={selectedId}
             account={account}
             id={selectedId}
+            imagesSupported={destinations?.imagesSupported === true}
             onBack={() => setSelectedId(null)}
           />
         ) : messages.length > 0 && !accessLost ? (
