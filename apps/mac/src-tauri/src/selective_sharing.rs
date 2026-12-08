@@ -233,11 +233,15 @@ pub(crate) fn preview_from_local_with_progress(
     let change = json!({"version":2,"id":change_id,"projectId":project["id"],"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
     let edited_at =
         crate::memory_upload_review::edit_time_from_paths(&local["resource"], &local["paths"]);
+    // The shared files of a compact or redacted snapshot differ from the
+    // agent's own session, so the preview keeps the manifest it was made from.
+    let native_manifest = (local["resource"]["nativeSession"] == true)
+        .then(|| indexer::manifest_hash(&local["resource"]["files"]));
     let expires = chrono::Utc::now().timestamp() + 600;
     db::set(
         db,
         &format!("share-preview:{token}"),
-        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
+        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"nativeManifest":native_manifest,"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
     )?;
     let bytes: u64 = resource["files"]
         .as_array()
@@ -469,6 +473,9 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     }
     let hash = payload_hash(change, require_approval, legacy_consent);
     let mut receipt = json!({"requestId":id,"projectId":project["id"],"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"payloadHash":hash,"requireApproval":require_approval,"status":"queued","automaticSharingChanged":false,"paths":preview["paths"],"nativeId":preview["nativeId"],"localResourceId":preview["localResourceId"],"path":preview["path"],"folderIdentity":preview["folderIdentity"]});
+    if preview["nativeManifest"].is_string() {
+        receipt["nativeManifest"] = preview["nativeManifest"].clone();
+    }
     let edited_at = if prior.is_null() {
         &preview["memoryEditedAtMs"]
     } else {
@@ -726,7 +733,7 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         return Err(SELECTED_SHARING_UPGRADE.into());
     }
     let source = queued["value"]["resource"]["source"].as_str().unwrap_or("");
-    if !crate::agent_sessions::supported(source, &capabilities) {
+    if !crate::agent_sessions::accepted(&queued["value"]["resource"], &capabilities) {
         return Err(crate::agent_sessions::service_upgrade(source).unwrap_or_default());
     }
     let device = queued["value"]["deviceId"]
@@ -875,14 +882,26 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
                 return Err("Conflict receipt did not retain the selected snapshot".into());
             }
             crate::memory_upload_review::apply_memory_event(db, &result["receipt"], outcome)?;
-            if status == "published"
-                && !crate::agent_sessions::snapshot_source(&actual["source"])
-                && actual["resourceId"] == receipt["localResourceId"]
-                && actual["files"] == selected["files"]
-                && receipt["paths"]
+            let snapshot = crate::agent_sessions::snapshot_source(&actual["source"]);
+            // What the binding last saw on this Mac. A snapshot source needs the
+            // manifest of the agent's own session, which a receipt queued by an
+            // earlier version does not have.
+            let seen = if snapshot {
+                receipt["nativeId"]
+                    .as_str()
+                    .and(receipt["nativeManifest"].as_str())
+                    .map(str::to_owned)
+            } else {
+                receipt["paths"]
                     .as_array()
                     .is_some_and(|paths| !paths.is_empty())
-            {
+                    .then(|| indexer::manifest_hash(&selected["files"]))
+            };
+            if let Some(hash) = seen.filter(|_| {
+                status == "published"
+                    && actual["resourceId"] == receipt["localResourceId"]
+                    && actual["files"] == selected["files"]
+            }) {
                 let project =
                     governance::project(db, queued["project"].as_str().ok_or("Missing project")?)?;
                 if sources::for_resource(&project, actual).is_some_and(|source| {
@@ -891,19 +910,19 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
                 }) {
                     let resource_id = actual["resourceId"].as_str().ok_or("Missing resource")?;
                     let mut binding = indexer::binding(db, resource_id)?;
-                    let hash = indexer::manifest_hash(&selected["files"]);
                     binding["base"] = actual.clone();
-                    binding["paths"] = receipt["paths"].clone();
+                    if !snapshot {
+                        binding["paths"] = receipt["paths"].clone();
+                    } else if !binding["paths"].is_array() {
+                        // The agent keeps the session. Orka holds no file whose
+                        // absence could be read as a deletion.
+                        binding["paths"] = json!([]);
+                    }
                     binding["nativeId"] = receipt["nativeId"].clone();
                     binding["lastSeenHash"] = json!(hash);
                     binding["writeGuard"] = json!(hash);
-                    binding["guards"] = json!(vec![
-                        hash;
-                        receipt["paths"]
-                            .as_array()
-                            .ok_or("Missing paths")?
-                            .len()
-                    ]);
+                    binding["guards"] =
+                        json!(vec![hash; binding["paths"].as_array().map_or(0, Vec::len)]);
                     binding["reviewedRevision"] = actual["revision"].clone();
                     binding["installationState"] = json!("current");
                     db::upsert(

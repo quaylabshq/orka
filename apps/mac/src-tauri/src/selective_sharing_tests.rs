@@ -1721,3 +1721,718 @@ fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
         );
     }
 }
+
+/// One Pi, OpenCode or Antigravity session for the fixture's project, kept the
+/// way its agent keeps it, so a test can share it and then continue it.
+struct AgentSession {
+    source: &'static str,
+    id: String,
+    _opencode: Option<OpenCodeOverride>,
+}
+
+impl AgentSession {
+    fn start(f: &Fixture, source: &'static str) -> Self {
+        let opencode = (source == "opencode").then(|| {
+            std::env::set_var("ORKA_TEST_OPENCODE", fake_opencode(f._home.path()));
+            OpenCodeOverride
+        });
+        let session = Self {
+            source,
+            id: if source == "opencode" {
+                "ses_shared1".into()
+            } else {
+                uuid::Uuid::new_v4().to_string()
+            },
+            _opencode: opencode,
+        };
+        session.write(f, &["First turn"]);
+        session
+    }
+
+    /// Replace the agent's history with these prompts, each with its answer.
+    fn write(&self, f: &Fixture, prompts: &[&str]) {
+        let home = f._home.path();
+        let answer = |prompt: &str| format!("Answer to {prompt}");
+        match self.source {
+            "pi" => {
+                let mut records =
+                    vec![json!({"type":"session","version":3,"id":self.id,"cwd":f.root})];
+                let mut parent = Value::Null;
+                for (turn, prompt) in prompts.iter().enumerate() {
+                    for (role, text) in
+                        [("user", prompt.to_string()), ("assistant", answer(prompt))]
+                    {
+                        let id = json!(format!("{role}-{turn}"));
+                        records.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":role,"content":text}}));
+                        parent = id;
+                    }
+                }
+                let directory = crate::pi_sessions::directory().unwrap();
+                fs::create_dir_all(&directory).unwrap();
+                fs::write(
+                    directory.join(format!("{}.jsonl", self.id)),
+                    native::encode(&records),
+                )
+                .unwrap();
+            }
+            "opencode" => {
+                let fixtures = home.join("opencode-fixtures");
+                let updated = prompts.len();
+                let messages: Vec<_> = prompts
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(turn, prompt)| {
+                        [
+                            json!({"id":format!("msg_user{turn}"),"type":"user","text":prompt}),
+                            json!({"id":format!("msg_reply{turn}"),"type":"assistant","content":[{"type":"text","text":answer(prompt)}]}),
+                        ]
+                    })
+                    .collect();
+                fs::write(
+                    fixtures.join(format!("{}.json", self.id)),
+                    json!({"info":{"id":self.id,"title":"Agent session","location":{"directory":f.root},"time":{"updated":updated}},"messages":messages}).to_string(),
+                )
+                .unwrap();
+                fs::write(
+                    fixtures.join("list.json"),
+                    json!([{"id":self.id,"title":"Listed","updated":updated,"directory":f.root}])
+                        .to_string(),
+                )
+                .unwrap();
+                self.touch_opencode(f, &"1".repeat(updated));
+            }
+            _ => {
+                use crate::antigravity_sessions::tests::{
+                    antigravity_index, antigravity_steps, reply, user,
+                };
+                antigravity_index(
+                    home,
+                    "antigravity-cli",
+                    &[(
+                        self.id.as_str(),
+                        "Agent session",
+                        f.root.as_path(),
+                        "antigravity-cli",
+                    )],
+                );
+                let steps: Vec<_> = prompts
+                    .iter()
+                    .flat_map(|prompt| [(14, user(prompt)), (15, reply(&answer(prompt), ""))])
+                    .collect();
+                antigravity_steps(home, "antigravity-cli", &self.id, &steps);
+            }
+        }
+    }
+
+    /// OpenCode is only listed again after its database changes.
+    fn touch_opencode(&self, f: &Fixture, contents: &str) {
+        let database = f._home.path().join(".local/share/opencode/opencode.db");
+        fs::create_dir_all(database.parent().unwrap()).unwrap();
+        fs::write(database, contents).unwrap();
+    }
+
+    /// The agent no longer has the session.
+    fn remove(&self, f: &Fixture) {
+        let home = f._home.path();
+        match self.source {
+            "pi" => fs::remove_file(
+                crate::pi_sessions::directory()
+                    .unwrap()
+                    .join(format!("{}.jsonl", self.id)),
+            )
+            .unwrap(),
+            "opencode" => {
+                fs::write(home.join("opencode-fixtures/list.json"), "[]").unwrap();
+                self.touch_opencode(f, "removed");
+            }
+            _ => {
+                crate::antigravity_sessions::tests::antigravity_index(home, "antigravity-cli", &[])
+            }
+        }
+    }
+
+    /// The session as a fresh discovery finds it on this Mac.
+    fn discovered(&self, f: &Fixture) -> Option<Value> {
+        indexer::discover(&f.db, &f.project, "session")
+            .unwrap()
+            .into_iter()
+            .find(|item| item["nativeId"] == self.id)
+    }
+
+    fn resource_id(&self, f: &Fixture) -> String {
+        self.discovered(f).unwrap()["resource"]["resourceId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    /// The hash of the agent's own copy, which a compact snapshot does not have.
+    fn native_manifest(&self, f: &Fixture) -> String {
+        indexer::manifest_hash(&self.discovered(f).unwrap()["resource"]["files"])
+    }
+
+    /// The session's row in the Library after a refresh.
+    fn listed(&self, f: &Fixture) -> Option<Value> {
+        crate::local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["source"] == self.source)
+            .cloned()
+    }
+}
+
+fn share_request(f: &Fixture, resource_id: &str, compact: bool) -> Value {
+    let mut request = input(f);
+    request["kind"] = json!("session");
+    request["resourceId"] = json!(resource_id);
+    if compact {
+        request["compactSession"] = json!(true);
+    }
+    request
+}
+
+fn queued_share(f: &Fixture, request_id: &Value) -> Value {
+    db::rows(
+        &f.db,
+        "SELECT json_object('id',id,'project',project,'path',path,'value',json(value),'error',error) FROM outbox WHERE id=?",
+        &[&request_id.as_str()],
+    )
+    .unwrap()
+    .remove(0)
+}
+
+/// Preview and queue one explicit share from the given base revision. A full
+/// Pi tree is acknowledged for this preview.
+fn queue_share(f: &Fixture, resource_id: &str, compact: bool, base: u64) -> Value {
+    let mut request = share_request(f, resource_id, compact);
+    let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    assert_eq!(preview["baseRevision"], base);
+    request["previewToken"] = preview["previewToken"].clone();
+    request["acknowledgedPiPreviewToken"] = preview["previewToken"].clone();
+    let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+    queued_share(f, &receipt["requestId"])
+}
+
+fn accepted_revision(f: &Fixture, queued: &Value, revision: u64) -> Value {
+    let mut published = queued["value"]["resource"].clone();
+    published["projectId"] = f.project["id"].clone();
+    published["revision"] = json!(revision);
+    published["owner"] = db::get(&f.db, "user").unwrap();
+    published
+}
+
+/// Share explicitly and settle the queued row the way an accepted upload does.
+fn publish(f: &Fixture, resource_id: &str, compact: bool, revision: u64) -> Value {
+    let queued = queue_share(f, resource_id, compact, revision - 1);
+    let published = accepted_revision(f, &queued, revision);
+    selective_sharing::complete(
+        &f.db,
+        &queued,
+        &json!({"status":"published","receipt":{"event":{"resource":published,"conflicts":[]}}}),
+    )
+    .unwrap();
+    published
+}
+
+/// Turn on automatic session sharing for the project, as Settings saves it.
+/// A scan treats a session it no longer finds as removed only when the Codex
+/// and Claude history folders are both there to read.
+fn share_sessions_automatically(f: &mut Fixture) {
+    fs::create_dir_all(native::claude_home().unwrap().join("projects")).unwrap();
+    f.project["sharing"]["session"] = json!(true);
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+}
+
+fn queued_for(f: &Fixture, source: &str) -> Vec<Value> {
+    f.outbox()
+        .into_iter()
+        .filter(|change| change["resource"]["source"] == source)
+        .collect()
+}
+
+fn bindings_for(f: &Fixture, source: &str) -> Vec<Value> {
+    db::rows(
+        &f.db,
+        "SELECT value FROM bindings WHERE json_extract(value,'$.base.source')=?",
+        &[&source],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_shared_agent_session_shows_local_edits_only_after_new_turns_and_updates_in_place() {
+    for source in crate::agent_sessions::SOURCES {
+        for compact in [false, true] {
+            let case = format!("{source}, compact {compact}");
+            let mut f = Fixture::new();
+            prepare(&mut f);
+            f.db = db::open().unwrap();
+            let session = AgentSession::start(&f, source);
+            let id = session.resource_id(&f);
+            let first = publish(&f, &id, compact, 1);
+
+            // The share leaves a binding that knows which native session it
+            // came from, without claiming any file of the agent's.
+            let binding = indexer::binding(&f.db, &id).unwrap();
+            assert_eq!(binding["base"], first, "{case}");
+            assert_eq!(binding["nativeId"], session.id, "{case}");
+            assert_eq!(
+                binding["lastSeenHash"],
+                session.native_manifest(&f),
+                "{case}"
+            );
+            assert_eq!(binding["paths"], json!([]), "{case}");
+
+            // Nothing changed, so no scan or pull offers or queues another
+            // share, even once other sessions are shared automatically.
+            share_sessions_automatically(&mut f);
+            for _ in 0..2 {
+                let row = session.listed(&f).unwrap();
+                assert_eq!(row["resourceId"], id, "{case}");
+                assert_eq!(row["revision"], 1, "{case}");
+                assert!(
+                    row["localChanges"].is_null() && row["local"].is_null(),
+                    "{case}"
+                );
+                indexer::scan(&f.db, &f.project).unwrap();
+                sync::materialize(&f.db, &f.project, &first).unwrap();
+                assert_eq!(indexer::binding(&f.db, &id).unwrap(), binding, "{case}");
+            }
+            assert_eq!(queued_for(&f, "codex").len(), 1, "{case}");
+            assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{case}");
+
+            session.write(&f, &["First turn", "Second turn"]);
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["resourceId"], id, "{case}");
+            assert_eq!(row["localChanges"], true, "{case}");
+            assert_eq!(row["sharedRevision"], 1, "{case}");
+
+            // The update is the next revision of the same session.
+            let second = publish(&f, &id, compact, 2);
+            assert_eq!(second["resourceId"], first["resourceId"], "{case}");
+            assert_eq!(second["logicalPath"], first["logicalPath"], "{case}");
+            assert_ne!(second["files"], first["files"], "{case}");
+            let shared: Vec<_> = f
+                .resources()
+                .into_iter()
+                .filter(|resource| resource["source"] == source)
+                .collect();
+            assert_eq!(shared, std::slice::from_ref(&second), "{case}");
+            let bindings = bindings_for(&f, source);
+            assert_eq!(bindings.len(), 1, "{case}");
+            assert_eq!(bindings[0]["base"], second, "{case}");
+            assert_eq!(
+                bindings[0]["lastSeenHash"],
+                session.native_manifest(&f),
+                "{case}"
+            );
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["revision"], 2, "{case}");
+            assert!(row["localChanges"].is_null(), "{case}");
+            indexer::scan(&f.db, &f.project).unwrap();
+            assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn an_agent_session_shared_by_an_earlier_version_is_adopted_by_its_next_update() {
+    for source in crate::agent_sessions::SOURCES {
+        for compact in [false, true] {
+            let case = format!("{source}, compact {compact}");
+            let mut f = Fixture::new();
+            prepare(&mut f);
+            f.db = db::open().unwrap();
+            let session = AgentSession::start(&f, source);
+            let id = session.resource_id(&f);
+            // An earlier version queued the share without the session's own
+            // manifest and kept no binding when it was accepted. Its next pull
+            // cached the snapshot without a native identity.
+            let queued = queue_share(&f, &id, compact, 0);
+            let key = format!("selected-share:{}", queued["id"].as_str().unwrap());
+            let mut receipt = db::get(&f.db, &key).unwrap();
+            receipt.as_object_mut().unwrap().remove("nativeManifest");
+            db::set(&f.db, &key, &receipt).unwrap();
+            let first = accepted_revision(&f, &queued, 1);
+            selective_sharing::complete(
+                &f.db,
+                &queued,
+                &json!({"status":"published","receipt":{"event":{"resource":first,"conflicts":[]}}}),
+            )
+            .unwrap();
+            assert_eq!(bindings_for(&f, source), Vec::<Value>::new(), "{case}");
+            share_sessions_automatically(&mut f);
+            sync::materialize(&f.db, &f.project, &first).unwrap();
+            let earlier = indexer::binding(&f.db, &id).unwrap();
+            assert!(earlier["nativeId"].is_null(), "{case}");
+            assert_eq!(earlier["paths"], json!([]), "{case}");
+
+            session.write(&f, &["First turn", "Second turn"]);
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["resourceId"], id, "{case}");
+            assert_eq!(row["localChanges"], true, "{case}");
+            assert_eq!(row["sharedRevision"], 1, "{case}");
+
+            let second = publish(&f, &id, compact, 2);
+            assert_eq!(second["resourceId"], first["resourceId"], "{case}");
+            assert_eq!(second["logicalPath"], first["logicalPath"], "{case}");
+            let bindings = bindings_for(&f, source);
+            assert_eq!(bindings.len(), 1, "{case}");
+            let adopted = &bindings[0];
+            assert_eq!(adopted["base"], second, "{case}");
+            assert_eq!(adopted["nativeId"], session.id, "{case}");
+            assert_eq!(
+                adopted["lastSeenHash"],
+                session.native_manifest(&f),
+                "{case}"
+            );
+            assert_eq!(adopted["paths"], json!([]), "{case}");
+
+            for _ in 0..2 {
+                indexer::scan(&f.db, &f.project).unwrap();
+                sync::materialize(&f.db, &f.project, &second).unwrap();
+                assert_eq!(&indexer::binding(&f.db, &id).unwrap(), adopted, "{case}");
+                assert!(
+                    session.listed(&f).unwrap()["localChanges"].is_null(),
+                    "{case}"
+                );
+            }
+            assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_shared_agent_session_stays_shared_and_readable_after_its_local_copy_disappears() {
+    for source in crate::agent_sessions::SOURCES {
+        for compact in [false, true] {
+            let case = format!("{source}, compact {compact}");
+            let mut f = Fixture::new();
+            prepare(&mut f);
+            f.db = db::open().unwrap();
+            let session = AgentSession::start(&f, source);
+            let id = session.resource_id(&f);
+            let shared = publish(&f, &id, compact, 1);
+
+            session.remove(&f);
+            assert!(session.discovered(&f).is_none(), "{case}");
+            assert!(session.listed(&f).is_none(), "{case}");
+            share_sessions_automatically(&mut f);
+            for _ in 0..2 {
+                indexer::scan(&f.db, &f.project).unwrap();
+                sync::materialize(&f.db, &f.project, &shared).unwrap();
+            }
+            assert_eq!(queued_for(&f, "codex").len(), 1, "{case}");
+            assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{case}");
+            let kept = crate::local_resources::resource(&f.db, &id).unwrap();
+            assert_eq!(kept["revision"], 1, "{case}");
+            assert_eq!(kept["deleted"], false, "{case}");
+            assert_eq!(kept["files"], shared["files"], "{case}");
+            assert!(
+                kept["localChanges"].is_null() && kept["local"].is_null(),
+                "{case}"
+            );
+            let read = crate::session_forks::reading_resource(&f.db, &kept).unwrap();
+            let transcript = json!(read.records().unwrap()).to_string();
+            assert!(transcript.contains("Answer to First turn"), "{case}");
+        }
+    }
+}
+
+#[test]
+fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_lost_mirror() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    f.db = db::open().unwrap();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let teammate = uuid::Uuid::new_v4().to_string();
+    let parent = json!({"resourceId":uuid::Uuid::new_v4(),"projectId":project,"kind":"session","source":"opencode","logicalPath":"opencode/ses_teammate1","title":"Teammate session","owner":teammate,"revision":3,"deleted":false,"files":[]});
+    db::upsert(
+        &f.db,
+        "resources",
+        parent["resourceId"].as_str().unwrap(),
+        &project,
+        &parent,
+    )
+    .unwrap();
+    // Opening a teammate's session imports a copy into OpenCode under a new ID
+    // and records its mirror.
+    let copy = AgentSession::start(&f, "opencode");
+    let mirror = PathBuf::from(copy.discovered(&f).unwrap()["paths"][0].as_str().unwrap());
+    let mut base = parent.clone();
+    base["resourceId"] = json!(uuid::Uuid::new_v4());
+    let recorded = crate::session_forks::record(
+        &f.db,
+        &parent,
+        &json!({"base":base,"nativeId":copy.id,"paths":[mirror]}),
+        "terminal",
+    )
+    .unwrap();
+    let id = copy.resource_id(&f);
+    assert_eq!(recorded["resourceId"], id);
+
+    copy.write(&f, &["First turn", "Continued here"]);
+    let shared = publish(&f, &id, true, 1);
+    assert_ne!(shared["resourceId"], parent["resourceId"]);
+    assert_eq!(shared["logicalPath"], format!("opencode/{}", copy.id));
+    assert_eq!(
+        crate::local_resources::resource(&f.db, parent["resourceId"].as_str().unwrap()).unwrap()
+            ["revision"],
+        3
+    );
+
+    copy.remove(&f);
+    assert!(copy.discovered(&f).is_none());
+    assert!(!mirror.exists());
+    share_sessions_automatically(&mut f);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_for(&f, "codex").len(), 1);
+    assert_eq!(queued_for(&f, "opencode"), Vec::<Value>::new());
+    assert_eq!(
+        crate::local_resources::resource(&f.db, &id).unwrap()["deleted"],
+        false
+    );
+    // Reopening the copy from its parent still finds the mirror path.
+    let binding = indexer::binding(&f.db, &id).unwrap();
+    assert_eq!(binding["base"], shared);
+    assert_eq!(binding["paths"], json!([mirror]));
+}
+
+#[test]
+fn updating_a_shared_pi_session_still_needs_the_full_tree_acknowledgement() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    f.db = db::open().unwrap();
+    let session = AgentSession::start(&f, "pi");
+    let id = session.resource_id(&f);
+    publish(&f, &id, false, 1);
+    let path = crate::pi_sessions::directory()
+        .unwrap()
+        .join(format!("{}.jsonl", session.id));
+    let mut records = native::complete_records(&fs::read(&path).unwrap()).unwrap();
+    records.push(json!({"type":"message","id":"abandoned","parentId":"user-0","message":{"role":"assistant","content":"Abandoned answer"}}));
+    records.push(json!({"type":"message","id":"next","parentId":"assistant-0","message":{"role":"user","content":"Second turn"}}));
+    fs::write(&path, native::encode(&records)).unwrap();
+    assert_eq!(session.listed(&f).unwrap()["localChanges"], true);
+
+    let mut full = share_request(&f, &id, false);
+    let preview = selective_sharing::preview(&f.db, &f.project, &full).unwrap();
+    assert_eq!(preview["baseRevision"], 1);
+    assert_eq!(
+        preview["piScope"],
+        json!({"entries":4,"offBranchEntries":1})
+    );
+    full["previewToken"] = preview["previewToken"].clone();
+    for acknowledged in [Value::Null, json!(uuid::Uuid::new_v4())] {
+        full["acknowledgedPiPreviewToken"] = acknowledged;
+        assert!(selective_sharing::queue(&f.db, &f.project, &full)
+            .unwrap_err()
+            .contains("Confirm sharing the complete Pi session"));
+    }
+    assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
+
+    // The compact update shares only the current branch and needs no
+    // acknowledgement.
+    let compact = queue_share_unacknowledged(&f, &id);
+    let turns =
+        json!(crate::history::resource_records(&compact["value"]["resource"]).unwrap()).to_string();
+    assert!(turns.contains("Second turn") && !turns.contains("Abandoned answer"));
+
+    full["acknowledgedPiPreviewToken"] = preview["previewToken"].clone();
+    assert_eq!(
+        selective_sharing::queue(&f.db, &f.project, &full).unwrap()["status"],
+        "queued"
+    );
+}
+
+fn queue_share_unacknowledged(f: &Fixture, resource_id: &str) -> Value {
+    let mut request = share_request(f, resource_id, true);
+    let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    assert!(preview["piScope"].is_null());
+    request["previewToken"] = preview["previewToken"].clone();
+    let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+    queued_share(f, &receipt["requestId"])
+}
+
+#[test]
+fn a_teammate_receives_an_agent_session_update_as_the_same_session() {
+    for compact in [false, true] {
+        let f = Fixture::new();
+        let teammate = uuid::Uuid::new_v4().to_string();
+        let id = uuid::Uuid::new_v4().to_string();
+        let native_id = uuid::Uuid::new_v4().to_string();
+        let revision = |number: u64, prompts: &[&str]| {
+            let mut records =
+                vec![json!({"type":"session","version":3,"id":native_id,"cwd":f.root})];
+            let mut parent = Value::Null;
+            for (turn, prompt) in prompts.iter().enumerate() {
+                for role in ["user", "assistant"] {
+                    let entry = json!(format!("{role}-{turn}"));
+                    records.push(json!({"type":"message","id":entry,"parentId":parent,"message":{"role":role,"content":prompt}}));
+                    parent = entry;
+                }
+            }
+            let bytes = native::encode(&records);
+            let mut resource = json!({"resourceId":id,"projectId":f.project["id"],"kind":"session","source":"pi","logicalPath":format!("pi/{native_id}"),"title":"Explore Pi","owner":teammate,"revision":number,"deleted":false,"files":[{"path":"session.jsonl","hash":db::blob(&bytes).unwrap(),"size":bytes.len(),"executable":false}]});
+            if compact {
+                crate::team_compact_session::prepare(&mut resource, &records, false, None).unwrap();
+            }
+            resource
+        };
+        for (number, prompts) in [
+            (1, &["First turn"][..]),
+            (2, &["First turn", "Second turn"]),
+        ] {
+            let resource = revision(number, prompts);
+            sync::apply_event(&f.db, &json!({"resource":resource,"conflicts":[]})).unwrap();
+            sync::materialize(&f.db, &f.project, &resource).unwrap();
+        }
+        let received = f.resources();
+        assert_eq!(received.len(), 1, "compact {compact}");
+        assert_eq!(received[0]["revision"], 2);
+        let bindings = bindings_for(&f, "pi");
+        assert_eq!(bindings.len(), 1, "compact {compact}");
+        assert_eq!(bindings[0]["base"], received[0]);
+        assert_eq!(bindings[0]["previous"]["revision"], 1);
+        let turns = json!(crate::history::resource_records(&received[0]).unwrap()).to_string();
+        assert!(turns.contains("Second turn"), "compact {compact}");
+    }
+}
+
+#[tokio::test]
+async fn sync_keeps_an_agent_session_queued_until_the_service_stores_it_and_sends_other_work() {
+    use super::handoff_tests::{signed_in, Service};
+    const CAPABILITIES: &str = "GET /v2/projects/capabilities";
+    const STAGE: &str = "POST /v2/cloud/team-session-blobs";
+    const SHARE: &str = "POST /v2/sharing/selected?memoryDecision=1";
+    const PUSH: &str = "POST /v2/sync/push";
+    for source in crate::agent_sessions::SOURCES {
+        let mut f = Fixture::new();
+        prepare(&mut f);
+        f.db = db::open().unwrap();
+        f.project["sharing"]["plan"] = json!(true);
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        let session = AgentSession::start(&f, source);
+        // The service stores what this Mac prepares, which is the same snapshot
+        // whenever the same session is prepared.
+        let prepared = {
+            let request = share_request(&f, &session.resource_id(&f), true);
+            let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+            let token = preview["previewToken"].as_str().unwrap();
+            db::get(&f.db, &format!("share-preview:{token}")).unwrap()["change"].clone()
+        };
+        let published = accepted_revision(&f, &json!({"value":prepared}), 1);
+        let other = json!({"resourceId":uuid::Uuid::new_v4(),"kind":"plan","source":"codex","logicalPath":"codex/other-work.md","title":"Other work","deleted":false,"files":[]});
+        let mut other_published = other.clone();
+        other_published["projectId"] = json!(project);
+        other_published["revision"] = json!(1);
+        other_published["owner"] = db::get(&f.db, "user").unwrap();
+
+        let older = json!({"selectedSharing":1,"teamCompactSessions":1});
+        let mut released = older.clone();
+        released[crate::agent_sessions::capability(source).unwrap()] = json!(1);
+        let mut current = released.clone();
+        current["assistantSources"] = json!(1);
+        let capabilities = |value: &Value| (CAPABILITIES.to_owned(), 200, value.clone());
+        let service = Service::start(
+            vec![
+                capabilities(&older),
+                capabilities(&released),
+                capabilities(&current),
+                ("POST /v2/devices".into(), 200, json!({})),
+                (
+                    STAGE.into(),
+                    200,
+                    json!({"sessionFormat":"orka-transcript-v1","file":prepared["resource"]["files"][0]}),
+                ),
+                (
+                    SHARE.into(),
+                    200,
+                    json!({"status":"published","receipt":{"event":{"resource":published,"conflicts":[]}}}),
+                ),
+                (
+                    PUSH.into(),
+                    200,
+                    json!({"event":{"resource":other_published,"conflicts":[]}}),
+                ),
+            ],
+            None,
+        )
+        .await;
+        let account = signed_in(&mut f, &service.url);
+        let owner = account["accountId"].as_str().unwrap().to_owned();
+        let mut request = share_request(&f, &session.resource_id(&f), true);
+        request["accountId"] = account["accountId"].clone();
+        request["serviceOrigin"] = account["serviceOrigin"].clone();
+        let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+        request["previewToken"] = preview["previewToken"].clone();
+        let receipt = selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+        let queued = queued_share(&f, &receipt["requestId"]);
+        assert_eq!(
+            queued["value"]["resource"], prepared["resource"],
+            "{source}"
+        );
+        indexer::queue(
+            &f.db,
+            &project,
+            "/v2/sync/push",
+            &json!({"version":2,"id":uuid::Uuid::new_v4(),"deviceId":db::device(&f.db).unwrap(),"projectId":project,"baseRevision":0,"resource":other}),
+        )
+        .unwrap();
+        let upgrade = crate::agent_sessions::service_upgrade(source).unwrap();
+        let sent = |route: &str| {
+            service
+                .routes()
+                .iter()
+                .filter(|seen| *seen == route)
+                .count()
+        };
+        let waiting = |passes: usize| {
+            // Only the question of what the service accepts was sent for the
+            // session. The row keeps the state the app already shows for a
+            // service that needs an update.
+            assert_eq!(sent(CAPABILITIES), passes, "{source}");
+            assert_eq!(service.routes().len(), passes + 1, "{source}");
+            let row = queued_share(&f, &receipt["requestId"]);
+            assert_eq!(row["error"], upgrade, "{source}");
+            assert_eq!(row["value"], queued["value"], "{source}");
+            assert_eq!(
+                selective_sharing::queued_receipt(row["id"].as_str().unwrap(), &upgrade)["reason"],
+                "unsupported"
+            );
+        };
+
+        // A service that does not know the source is sent nothing for the
+        // session, and the upload queued behind it still goes through.
+        assert!(sync::drain_outbox_once(&owner, &f.project).await.unwrap());
+        waiting(1);
+        assert_eq!(sent(PUSH), 1, "{source}");
+        assert_eq!(f.outbox().len(), 1, "{source}");
+        assert!(f.resources().contains(&other_published), "{source}");
+
+        // Neither is one that knows the source but cannot store its compact
+        // transcript. Pi's compact transcript needs nothing further.
+        if source != "pi" {
+            assert!(sync::drain_outbox_once(&owner, &f.project).await.unwrap());
+            waiting(2);
+        }
+
+        // Once the service can store it, the next pass sends it.
+        assert!(!sync::drain_outbox_once(&owner, &f.project).await.unwrap());
+        assert_eq!(
+            (sent(STAGE), sent(SHARE), sent(PUSH)),
+            (1, 1, 1),
+            "{source}"
+        );
+        assert!(f.outbox().is_empty(), "{source}");
+        assert!(f.resources().contains(&published), "{source}");
+    }
+}

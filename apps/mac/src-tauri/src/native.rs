@@ -819,6 +819,11 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
     if active_record(db, id) {
         return true;
     }
+    if crate::agent_sessions::snapshot_source(tool) {
+        // The probe below watches Claude's folder, which says nothing about
+        // another agent's session.
+        return false;
+    }
     if tool == "codex" {
         return match Rpc::connect().and_then(|mut r| r.call("thread/loaded/list", json!({}))) {
             Ok(v) => v["data"]

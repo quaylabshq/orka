@@ -49,6 +49,18 @@ pub(crate) fn supported(source: &str, capabilities: &Value) -> bool {
     capability(source).is_none_or(|key| capabilities[key] == 1)
 }
 
+/// Whether the service stores this session as it would be sent. A compact
+/// OpenCode or Antigravity transcript also needs `assistantSources`: a service
+/// without it answers that upload with a server error, which sync would treat
+/// as an outage and hold every project for.
+pub(crate) fn accepted(resource: &Value, capabilities: &Value) -> bool {
+    let source = resource["source"].as_str().unwrap_or("");
+    supported(source, capabilities)
+        && (!matches!(source, "opencode" | "antigravity")
+            || !crate::team_compact_session::compact(resource)
+            || capabilities["assistantSources"] == 1)
+}
+
 #[test]
 fn snapshot_sources_need_their_service_capability() {
     assert!(snapshot_source("pi") && snapshot_source("opencode") && snapshot_source("antigravity"));
@@ -64,4 +76,29 @@ fn snapshot_sources_need_their_service_capability() {
         "opencode",
         &serde_json::json!({"openCodeSessions": 1})
     ));
+}
+
+#[test]
+fn compact_opencode_and_antigravity_sessions_also_need_assistant_sources() {
+    use serde_json::json;
+    let sources = json!({"piSessions": 1, "openCodeSessions": 1, "antigravitySessions": 1});
+    let mut every = sources.clone();
+    every["assistantSources"] = json!(1);
+    for source in ["codex", "claude", "pi", "opencode", "antigravity"] {
+        let full = json!({"source": source});
+        let compact = json!({"source": source, "sessionFormat": "orka-transcript-v1"});
+        assert!(accepted(&full, &sources), "{source}");
+        assert_eq!(
+            accepted(&compact, &sources),
+            !matches!(source, "opencode" | "antigravity"),
+            "{source}"
+        );
+        assert!(accepted(&compact, &every), "{source}");
+        // `assistantSources` does not replace the source's own capability.
+        assert_eq!(
+            accepted(&compact, &json!({"assistantSources": 1})),
+            !snapshot_source(source),
+            "{source}"
+        );
+    }
 }

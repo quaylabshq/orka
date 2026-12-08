@@ -26,6 +26,16 @@ pub(crate) fn pull_applied_resources(project: &str) -> usize {
     PULL_APPLIED_RESOURCES.with_borrow(|counts| counts.get(project).copied().unwrap_or(0))
 }
 
+/// One pass over a project's queued uploads, for tests whose rows are queued by
+/// another module. Returns whether a row is left for the next pass.
+#[cfg(test)]
+pub(crate) async fn drain_outbox_once(owner: &str, project: &Value) -> Result<bool> {
+    let mut db = db::open()?;
+    let mut pass = SyncPass::new(&mut db, owner, None);
+    let flow = pass.drain_outbox(project).await?;
+    Ok(flow.is_break() || !pass.deferred.is_empty())
+}
+
 pub(crate) const SESSION_CONFLICT_CHANGED: &str = "409: Conflict changed; refresh before resolving";
 pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
@@ -4868,6 +4878,13 @@ mod queue_tests {
         assert!(!defer_upload(&pi, upgrade));
         let opencode = crate::agent_sessions::service_upgrade("opencode").unwrap();
         assert!(defer_upload(&pi, &opencode));
+        // A compact snapshot waits on the same message.
+        pi["value"]["resource"]["sessionFormat"] = json!("orka-transcript-v1");
+        assert!(defer_upload(&pi, &opencode));
+        pi["value"]["resource"]["source"] = json!("antigravity");
+        assert!(!defer_upload(&pi, &opencode));
+        let antigravity = crate::agent_sessions::service_upgrade("antigravity").unwrap();
+        assert!(defer_upload(&pi, &antigravity));
         pi["value"]["resource"]["source"] = json!("pi");
         assert!(!defer_upload(&pi, "Service unreachable"));
         pi["path"] = json!("/v2/sync/push");

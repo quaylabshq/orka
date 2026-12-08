@@ -162,6 +162,36 @@ Antigravity app has no documented way to start a conversation with a prompt, so
 the app isn't offered. Antigravity conversations continue only in Antigravity,
 and Codex or Claude sessions don't continue in Antigravity.
 
+## Updating a shared Pi, OpenCode or Antigravity session
+
+Sharing one of these sessions records which session on this Mac the snapshot
+came from and what that session contained. The session stays with its agent.
+If the session or Orka's mirror of it later disappears, nothing is deleted for
+the team and the shared snapshot stays readable on this Mac.
+
+When the session gets new turns, the next refresh of the private Sessions
+collection marks it **Local edits**, the same state a changed, explicitly shared
+Codex or Claude session shows. **Share with team…** then publishes the next
+revision of the same session, at the same path, and teammates receive it as an
+update. A session that has not changed is not marked and nothing is sent, with
+automatic session sharing on or off. New turns are still shared only when you
+choose to share them.
+
+A session shared by an earlier version of Orka is picked up the first time it
+is shared again. Until then, a compact snapshot of it stays marked **Local
+edits**, because the earlier version did not record what the session contained
+when it was shared.
+
+Updating a Pi session follows the same consent as the first share. A compact
+snapshot sends the current branch. The complete Pi session needs **Include the
+complete Pi session** for each preview.
+
+A compact OpenCode or Antigravity snapshot also needs `assistantSources: 1` from
+the service. Without it, or without the capability for the session's own
+source, the uploader sends nothing, the snapshot stays queued on the Mac as
+waiting for a service update, and sync sends it once the service has been
+updated. Other sessions and projects keep syncing meanwhile.
+
 ## Codex multi-agent rollout replacements
 
 Codex can enter multi-agent v2 by writing a replacement rollout with the same

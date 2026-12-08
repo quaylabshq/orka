@@ -7,12 +7,12 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 type Requests = Arc<Mutex<Vec<(String, Value, Vec<u8>)>>>;
 /// A status of 0 closes the connection after reading the request, like a lost acknowledgement.
 const DROP: u16 = 0;
-type Hook = Box<dyn Fn(&str) + Send + Sync>;
+pub(super) type Hook = Box<dyn Fn(&str) + Send + Sync>;
 
 /// A loopback Orka service that records each request before answering it.
 /// Repeated routes answer in order; the last one keeps answering.
-struct Service {
-    url: String,
+pub(super) struct Service {
+    pub(super) url: String,
     requests: Requests,
     task: tokio::task::JoinHandle<()>,
 }
@@ -24,7 +24,7 @@ impl Drop for Service {
 }
 
 impl Service {
-    async fn start(mut routes: Vec<(String, u16, Value)>, hook: Option<Hook>) -> Self {
+    pub(super) async fn start(mut routes: Vec<(String, u16, Value)>, hook: Option<Hook>) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let requests = Requests::default();
@@ -90,7 +90,7 @@ impl Service {
         }
     }
 
-    fn routes(&self) -> Vec<String> {
+    pub(super) fn routes(&self) -> Vec<String> {
         self.requests
             .lock()
             .unwrap()
@@ -109,7 +109,7 @@ impl Service {
             .collect()
     }
 
-    fn body(&self, route: &str) -> Option<Value> {
+    pub(super) fn body(&self, route: &str) -> Option<Value> {
         self.requests
             .lock()
             .unwrap()
@@ -120,7 +120,7 @@ impl Service {
 }
 
 /// Bind the fixture to a service before any blob is written: blobs are scoped by service.
-fn signed_in(f: &mut Fixture, url: &str) -> Value {
+pub(super) fn signed_in(f: &mut Fixture, url: &str) -> Value {
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
     crate::env::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap();

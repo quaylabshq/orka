@@ -3194,7 +3194,11 @@ fn scan_source(
                 }
                 return Ok(());
             }
-            if kind == "session" && !sessions_complete {
+            if kind == "session"
+                && (!sessions_complete || crate::agent_sessions::snapshot_source(&base["source"]))
+            {
+                // A snapshot source's session belongs to its agent. Losing the
+                // local mirror never deletes what was shared.
                 return Ok(());
             }
             if kind == "memory"
