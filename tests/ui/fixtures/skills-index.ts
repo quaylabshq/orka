@@ -428,6 +428,14 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
         ? { rolePolicies: { member: {} } }
         : {}),
     };
+    // The first catalog skills live in the other assistants' folders and in
+    // the folder those assistants share with Codex.
+    const otherFolders: [string[], string][] = [
+      [["opencode"], ".config/opencode"],
+      [["codex", "opencode", "pi", "antigravity"], ".agents"],
+      [["pi"], ".pi/agent"],
+      [["antigravity"], ".gemini/config"],
+    ];
     const globals = [
       {
         id: "g-review",
@@ -462,18 +470,22 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
         fileCount: 0,
         error: "Package contains symlink",
       },
-      ...catalog.slice(8, 22).map(([name, description, source], index) => ({
-        id: `g-${index}`,
-        name,
-        sources: [source === "shared" ? "codex" : source],
-        markdown: `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}`,
-        fileCount: 1 + (index % 4),
-      })),
+      ...catalog.slice(8, 22).map(([name, description, source], index) => {
+        const [sources, home] = otherFolders[index] ?? [];
+        return {
+          id: `g-${index}`,
+          name,
+          sources: sources ?? [source === "shared" ? "codex" : source],
+          ...(home ? { path: `/Users/test/${home}/skills/${name}` } : {}),
+          markdown: `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}`,
+          fileCount: 1 + (index % 4),
+        };
+      }),
     ].map((skill: any) => ({
       exists: false,
       error: null,
-      ...skill,
       path: `/Users/test/.${skill.sources[0]}/skills/${skill.name}`,
+      ...skill,
     }));
     let added = false;
     const hold = (key: string) =>

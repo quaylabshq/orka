@@ -74,6 +74,45 @@ async function fixture(page: Page, mode = "normal") {
       ...skill,
       path: `/Users/test/.${skill.sources[0]}/skills/${skill.name}`,
     }));
+    // Global skills from the other assistants' folders and the folder they share.
+    const otherAssistants = [
+      {
+        id: "opencode",
+        name: "incident-summary",
+        sources: ["opencode"],
+        path: "/Users/test/.config/opencode/skills/incident-summary",
+        markdown:
+          "---\nname: Incident summary\ndescription: Summarize an incident for the team.\n---\n# Incident",
+        fileCount: 2,
+      },
+      {
+        id: "pi",
+        name: "migration-writer",
+        sources: ["pi"],
+        path: "/Users/test/.pi/agent/skills/migration-writer",
+        markdown:
+          "---\nname: Migration writer\ndescription: Write a reversible migration.\n---\n# Migration",
+        fileCount: 1,
+      },
+      {
+        id: "antigravity",
+        name: "onboarding-check",
+        sources: ["antigravity"],
+        path: "/Users/test/.gemini/config/skills/onboarding-check",
+        markdown:
+          "---\nname: Onboarding check\ndescription: Walk through first-run setup.\n---\n# Onboarding",
+        fileCount: 1,
+      },
+      {
+        id: "agents",
+        name: "team-update",
+        sources: ["codex", "opencode", "pi", "antigravity"],
+        path: "/Users/test/.agents/skills/team-update",
+        markdown:
+          "---\nname: Team update\ndescription: Draft a short update for the team.\n---\n# Update",
+        fileCount: 4,
+      },
+    ].map((skill) => ({ exists: false, error: null, ...skill }));
     Object.assign(window, {
       invokeCalls: calls,
       isTauri: true,
@@ -236,7 +275,7 @@ async function fixture(page: Page, mode = "normal") {
               skills:
                 mode === "empty"
                   ? []
-                  : skills
+                  : [...skills, ...otherAssistants]
                       .filter(
                         (skill) =>
                           !(
@@ -417,7 +456,7 @@ for (const viewport of [
     await expect(pick(page, "Writing guide")).toBeVisible();
     await expect(pick(page, "existing")).toHaveCount(0);
     await expect(pick(page, "unsafe")).toHaveCount(0);
-    await expect(dialog.getByText("22 global skills")).toBeVisible();
+    await expect(dialog.getByText("26 global skills")).toBeVisible();
     const add = dialog.getByRole("button", { name: "Add skills", exact: true });
     await expect(add).toBeDisabled();
     await pick(page, "Code review").check();
@@ -435,6 +474,73 @@ for (const viewport of [
     await page.screenshot({
       path: `artifacts/add-skills-${viewport.width}.png`,
     });
+  });
+}
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`skills from other assistants name them and are added the same way at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await fixture(page);
+    await trigger(page).click();
+    const dialog = popover(page);
+    const search = dialog.getByRole("searchbox", {
+      name: "Search global skills",
+    });
+    const row = (name: string) =>
+      dialog.locator(".add-skills-row", { hasText: name });
+    const shared = "Codex, OpenCode, Pi, and Antigravity";
+    for (const [name, assistants, logos] of [
+      ["Code review", "Codex", 1],
+      ["Incident summary", "OpenCode", 0],
+      ["Migration writer", "Pi", 0],
+      ["Onboarding check", "Antigravity", 0],
+      ["Team update", shared, 1],
+    ] as const) {
+      const marks = row(name).getByRole("img", {
+        name: assistants,
+        exact: true,
+      });
+      await expect(marks).toHaveCount(1);
+      await expect(marks.locator("img")).toHaveCount(logos);
+      await expect(marks.locator("svg")).toHaveCount(
+        assistants === "Codex" ? 0 : 1,
+      );
+    }
+    const peek = dialog.getByRole("tooltip");
+    await pick(page, "Code review").focus();
+    await expect(peek).toContainText("/Users/test/.codex/skills/review");
+    await expect(peek.getByText("Codex", { exact: true })).toHaveCount(0);
+    await search.fill("update");
+    await pick(page, "Team update").focus();
+    await expect(peek).toContainText("/Users/test/.agents/skills/team-update");
+    await expect(peek.getByText(shared, { exact: true })).toBeVisible();
+    const peekBox = (await peek.boundingBox())!;
+    expect(peekBox.x).toBeGreaterThanOrEqual(0);
+    expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(viewport.height);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({
+      path: `artifacts/add-skills-assistants-${viewport.width}.png`,
+    });
+    await search.fill("incident");
+    await pick(page, "Incident summary").focus();
+    await expect(peek.getByText("OpenCode", { exact: true })).toBeVisible();
+    await pick(page, "Incident summary").check();
+    await search.fill("");
+    await pick(page, "Team update").check();
+    await dialog
+      .getByRole("button", { name: "Add 2 skills", exact: true })
+      .click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("2 skills added to Orka")).toBeVisible();
+    expect((await calls(page, "add_global_skills"))[0].args.skillIds).toEqual([
+      "opencode",
+      "agents",
+    ]);
   });
 }
 
@@ -459,7 +565,7 @@ test("search matches names and reveals skills that cannot be added", async ({
   await expect(pick(page, "unsafe")).toBeDisabled();
   await expect(dialog.getByText("Can’t be added")).toBeVisible();
   await search.fill("guide");
-  await expect(dialog.getByText("1 of 22 match")).toBeVisible();
+  await expect(dialog.getByText("1 of 26 match")).toBeVisible();
 });
 
 test("the picker ranks cached usage first and applies a fresh ranking", async ({
@@ -727,7 +833,7 @@ test("without a folder the popover offers to connect one; an empty scan says so"
     popover(page).getByRole("heading", { name: "Nothing to add" }),
   ).toBeVisible();
   await expect(
-    popover(page).getByText("No global skills found in Codex or Claude."),
+    popover(page).getByText("No global skills found on this Mac."),
   ).toBeVisible();
 });
 

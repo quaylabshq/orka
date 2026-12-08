@@ -632,7 +632,7 @@ const emptyDescriptions: Record<Resource["kind"], string> = {
   session: "Start a chat in Claude Code or Codex from a connected folder.",
   memory: "Project instructions and memories found by Orka appear here.",
   plan: "Plans saved by your coding tools for this project appear here.",
-  skill: "Add a skill from Codex or Claude.",
+  skill: "Add a skill from your coding tools.",
 };
 
 const connectPurposes: Partial<Record<Resource["kind"], string>> = {

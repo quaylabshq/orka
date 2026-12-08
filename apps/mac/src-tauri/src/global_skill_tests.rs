@@ -2,7 +2,11 @@ use super::*;
 use crate::global_skills;
 
 fn global(f: &Fixture, tool: &str, name: &str) -> PathBuf {
-    let path = f._home.path().join(tool).join("skills").join(name);
+    global_in(f, &format!("{tool}/skills"), name)
+}
+
+fn global_in(f: &Fixture, folder: &str, name: &str) -> PathBuf {
+    let path = f._home.path().join(folder).join(name);
     fs::create_dir_all(&path).unwrap();
     fs::write(
         path.join("SKILL.md"),
@@ -237,6 +241,148 @@ fn global_skills_scan_nested_roots_deduplicate_links_and_report_unsafe_packages_
     assert!(!db::blob_path(&hash).unwrap().exists());
     assert!(f.outbox().is_empty());
     assert!(f.resources().is_empty());
+}
+
+fn sources(scan: &Value, name: &str) -> Value {
+    scan["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|skill| skill["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is missing from {scan}"))["sources"]
+        .clone()
+}
+
+#[test]
+fn global_skills_scan_attributes_each_assistants_folders_and_the_shared_agents_folder() {
+    let f = Fixture::new();
+    let nothing = scan(&f);
+    assert!(nothing["skills"].as_array().unwrap().is_empty());
+    assert!(nothing["errors"].as_array().unwrap().is_empty());
+
+    global(&f, ".codex", "codex-own");
+    global(&f, ".claude", "claude-own");
+    global(&f, ".agents", "shared");
+    global(&f, ".config/opencode", "opencode-own");
+    global_in(&f, ".config/opencode/skill", "opencode-singular");
+    let pi = global(&f, ".pi/agent", "pi-own");
+    global(&f, ".gemini/config", "antigravity-own");
+    global(&f, ".gemini/antigravity-cli", "antigravity-cli");
+    global(&f, ".gemini", "antigravity-home");
+
+    let result = scan(&f);
+    assert!(result["errors"].as_array().unwrap().is_empty());
+    assert_eq!(result["skills"].as_array().unwrap().len(), 9, "{result}");
+    for (name, expected) in [
+        ("codex-own", json!(["codex"])),
+        ("claude-own", json!(["claude"])),
+        ("shared", json!(["codex", "opencode", "pi", "antigravity"])),
+        ("opencode-own", json!(["opencode"])),
+        ("opencode-singular", json!(["opencode"])),
+        ("pi-own", json!(["pi"])),
+        ("antigravity-own", json!(["antigravity"])),
+        ("antigravity-cli", json!(["antigravity"])),
+        ("antigravity-home", json!(["antigravity"])),
+    ] {
+        assert_eq!(sources(&result, name), expected, "{name}");
+    }
+
+    // One folder reached through several assistants stays one skill.
+    let home = f._home.path();
+    std::os::unix::fs::symlink(&pi, home.join(".config/opencode/skills/pi-own")).unwrap();
+    std::os::unix::fs::symlink(
+        home.join(".agents/skills/shared"),
+        home.join(".claude/skills/shared"),
+    )
+    .unwrap();
+    let result = scan(&f);
+    assert!(result["errors"].as_array().unwrap().is_empty());
+    assert_eq!(result["skills"].as_array().unwrap().len(), 9, "{result}");
+    assert_eq!(sources(&result, "pi-own"), json!(["opencode", "pi"]));
+    assert_eq!(
+        sources(&result, "shared"),
+        json!(["codex", "opencode", "pi", "antigravity", "claude"])
+    );
+    assert!(f.outbox().is_empty());
+    assert!(f.resources().is_empty());
+}
+
+#[test]
+fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirrors() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let path = global(&f, ".config/opencode", "example");
+    fs::create_dir(path.join("scripts")).unwrap();
+    fs::write(path.join("scripts/run.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(
+        path.join("scripts/run.sh"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    fs::write(path.join("asset.bin"), [0, 255, 31]).unwrap();
+    let before = packages::directory(&path).unwrap();
+    let divergent = global(&f, ".pi/agent", "example");
+    fs::write(divergent.join("SKILL.md"), "# Pi keeps a different copy\n").unwrap();
+    let secret = global(&f, ".gemini/config", "secret");
+    fs::write(secret.join(".env"), "PRIVATE=value").unwrap();
+    let linked = global(&f, ".gemini/antigravity-cli", "linked");
+    std::os::unix::fs::symlink(path.join("SKILL.md"), linked.join("outside.md")).unwrap();
+    let large = global(&f, ".gemini", "large");
+    fs::write(large.join("data.bin"), vec![0; 1_000_001]).unwrap();
+    let id = |name: &str, source: &str| {
+        scan(&f)["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|skill| skill["name"] == name && skill["sources"] == json!([source]))
+            .unwrap_or_else(|| panic!("{name} is not listed for {source}"))["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    let result = global_skills::add(&f.db, &f.project, &id("example", "opencode")).unwrap();
+    assert_eq!(result["status"], "queued");
+    let mirrors = [".agents/skills/example", ".claude/skills/example"];
+    for folder in mirrors {
+        assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
+    }
+    assert!(!f.root.join(".opencode").exists());
+    assert!(!f.root.join(".pi").exists());
+    assert_eq!(packages::directory(&path).unwrap(), before);
+    assert_eq!(f.outbox().len(), 1);
+
+    // Another assistant's different copy of the same folder name is refused.
+    let copies = scan(&f);
+    assert!(copies["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|skill| skill["name"] == "example")
+        .all(|skill| skill["exists"] == true));
+    assert!(global_skills::add(&f.db, &f.project, &id("example", "pi"))
+        .unwrap_err()
+        .contains("already"));
+    for folder in mirrors {
+        assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
+    }
+
+    let secret_files = if crate::env::enabled() {
+        "ENV"
+    } else {
+        "Secret files"
+    };
+    for (name, expected) in [
+        ("secret", secret_files),
+        ("linked", "symlink"),
+        ("large", "size limits"),
+    ] {
+        let error = global_skills::add(&f.db, &f.project, &id(name, "antigravity")).unwrap_err();
+        assert!(error.contains(expected), "{name}: {error}");
+        assert!(!f.root.join(".agents/skills").join(name).exists());
+        assert!(!f.root.join(".claude/skills").join(name).exists());
+    }
+    assert_eq!(f.outbox().len(), 1);
 }
 
 #[test]

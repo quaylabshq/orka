@@ -270,7 +270,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                     "title":nullable("string"),
                     "logicalPath":nullable("string"),
                     "revision":{},
-                    "providers":{},
+                    "providers":{"type":"array","items":{"type":"string"},"description":"For a global skill, the assistants that load it: codex, claude, opencode, pi or antigravity."},
                     "files":objects(),
                     "snapshotHash":{"type":"string"}
                 }), &["skillId","origin","sourceId","title","logicalPath","files","snapshotHash"])},
@@ -284,7 +284,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
         "install_skill" => closed(
             json!({
                 "status":{"type":"string","enum":["installed"]},
-                "target":{"type":"string","enum":["project","codex","claude"]},
+                "target":{"type":"string","enum":crate::plugin_operations::install_targets()},
                 "paths":strings(),
                 "files":{"type":"integer","minimum":1},
                 "snapshotHash":{"type":"string"},

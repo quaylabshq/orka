@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result},
-    governance, indexer, native, packages, projects, skill_usage,
+    governance, indexer, native, packages, pi_sessions, projects, skill_usage,
     sync_queue::{Priority, SyncQueue},
 };
 use rusqlite::Connection;
@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
+    ffi::OsString,
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -38,12 +39,84 @@ pub struct Scan {
     usage: Option<skill_usage::Usage>,
 }
 
-fn roots() -> Result<Vec<(String, PathBuf)>> {
-    Ok(vec![
-        ("codex".into(), native::codex_home()?.join("skills")),
-        ("codex".into(), db::home()?.join(".agents/skills")),
-        ("claude".into(), native::claude_home()?.join("skills")),
-    ])
+/// Assistants whose own global skill folders Orka reads and installs into.
+pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "antigravity"];
+
+/// Assistants that load `~/.agents/skills`. Claude Code does not.
+const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
+
+/// OpenCode's configuration folder. `XDG_CONFIG_HOME` moves it the way
+/// `XDG_DATA_HOME` moves the data folder Orka reads its sessions from.
+fn opencode_config(configured: Option<OsString>, home: &Path) -> PathBuf {
+    match configured.filter(|path| !path.is_empty()) {
+        Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
+        _ => home.join(".config"),
+    }
+    .join("opencode")
+}
+
+/// An assistant's home, the global skill folder inside it that Orka installs
+/// into, and the other folders there that the assistant also reads.
+pub(crate) fn assistant_skills(
+    assistant: &str,
+) -> Result<(PathBuf, &'static str, &'static [&'static str])> {
+    let home = db::home()?;
+    Ok(match assistant {
+        "codex" => (native::codex_home()?, "skills", &[]),
+        "claude" => (native::claude_home()?, "skills", &[]),
+        "opencode" => {
+            // Tests never read the developer's own OpenCode configuration.
+            let test_home = cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some();
+            let configured = std::env::var_os("XDG_CONFIG_HOME").filter(|_| !test_home);
+            // OpenCode still reads the folder's older singular name.
+            (opencode_config(configured, &home), "skills", &["skill"])
+        }
+        "pi" => (pi_sessions::agent_directory()?, "skills", &[]),
+        // The app and the CLI both read `config/skills`; only the CLI reads the rest.
+        "antigravity" => (
+            home.join(".gemini"),
+            "config/skills",
+            &["antigravity-cli/skills", "skills"],
+        ),
+        _ => return Err("Unsupported coding agent".into()),
+    })
+}
+
+/// Every global skill folder with the assistants that load it.
+fn roots() -> Result<Vec<(Vec<&'static str>, PathBuf)>> {
+    let mut roots = Vec::new();
+    for assistant in ASSISTANTS {
+        let (home, installed, also_read) = assistant_skills(assistant)?;
+        for folder in std::iter::once(&installed).chain(also_read) {
+            roots.push((vec![assistant], home.join(folder)));
+        }
+    }
+    // The first root to reach a skill names it, so the shared folder stays
+    // where it has always been scanned: right after Codex's own.
+    roots.insert(
+        1,
+        (
+            AGENTS_FOLDER_READERS.to_vec(),
+            db::home()?.join(".agents/skills"),
+        ),
+    );
+    Ok(roots)
+}
+
+#[test]
+fn opencode_configuration_follows_only_an_absolute_xdg_config_home() {
+    let home = Path::new("/Users/opencode");
+    let default = home.join(".config/opencode");
+    assert_eq!(opencode_config(None, home), default);
+    assert_eq!(opencode_config(Some("".into()), home), default);
+    assert_eq!(
+        opencode_config(Some("relative/config".into()), home),
+        default
+    );
+    assert_eq!(
+        opencode_config(Some("/custom/config".into()), home),
+        Path::new("/custom/config/opencode")
+    );
 }
 
 fn inspect(path: &Path) -> Result<(String, usize)> {
@@ -103,7 +176,7 @@ fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
 pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
     let mut skills: BTreeMap<PathBuf, GlobalSkill> = BTreeMap::new();
     let mut errors = Vec::new();
-    for (source, root) in roots()? {
+    for (readers, root) in roots()? {
         match fs::metadata(&root) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
@@ -133,8 +206,10 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                 }
             };
             if let Some(skill) = skills.get_mut(&path) {
-                if !skill.sources.contains(&source) {
-                    skill.sources.push(source.clone());
+                for reader in &readers {
+                    if !skill.sources.iter().any(|source| source == reader) {
+                        skill.sources.push(reader.to_string());
+                    }
                 }
                 continue;
             }
@@ -144,7 +219,7 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                 exists: !available(db, project, &name)?,
                 name,
                 path,
-                sources: vec![source.clone()],
+                sources: readers.iter().map(|reader| reader.to_string()).collect(),
                 markdown: String::new(),
                 file_count: 0,
                 error: None,

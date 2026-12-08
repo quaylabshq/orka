@@ -70,6 +70,37 @@ fn local_tools_advertise_object_output_schemas_and_shared_tools_do_not() {
 }
 
 #[test]
+fn install_skill_accepts_and_reports_the_same_targets_and_names_each_assistant() {
+    let definitions = tools();
+    let tool = definitions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "install_skill")
+        .unwrap();
+    let targets = json!([
+        "project",
+        "codex",
+        "claude",
+        "opencode",
+        "pi",
+        "antigravity"
+    ]);
+    assert_eq!(tool["inputSchema"]["properties"]["target"]["enum"], targets);
+    assert_eq!(
+        tool["outputSchema"]["properties"]["target"]["enum"],
+        targets
+    );
+    let description = tool["description"].as_str().unwrap();
+    for assistant in ["Codex", "Claude", "OpenCode", "Pi", "Antigravity"] {
+        assert!(
+            description.contains(assistant),
+            "{assistant}: {description}"
+        );
+    }
+}
+
+#[test]
 fn helper_fallback_statuses_conform() {
     for value in [
         local_status("busy", BUSY.into()),
