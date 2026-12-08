@@ -13,6 +13,28 @@ pub(super) fn source_agent_schema() -> Value {
         "description":"Lowercase agent ID, such as codex or release-bot."})
 }
 
+pub(super) fn image_content_type_schema() -> Value {
+    json!({"type":"string","enum":crate::inbox::IMAGE_TYPES})
+}
+
+fn image_input_schema() -> Value {
+    json!({
+        "type":"array",
+        "maxItems":4,
+        "description":"Optional PNG, JPEG, GIF or WebP images. Up to 768 KiB per image and 1 MiB combined. Only available when list_inbox_messages reports imagesSupported.",
+        "items":{
+            "type":"object",
+            "additionalProperties":false,
+            "required":["name","contentType","data"],
+            "properties":{
+                "name":{"type":"string","minLength":1,"maxLength":160},
+                "contentType":image_content_type_schema(),
+                "data":{"type":"string","maxLength":(crate::inbox::IMAGE_LIMIT.div_ceil(3) * 4),"description":"Standard padded base64 image bytes."}
+            }
+        }
+    })
+}
+
 pub(super) struct InboxRequest {
     pub(super) action: &'static str,
     pub(super) input: Value,
@@ -60,7 +82,8 @@ pub(super) fn definitions() -> Vec<Value> {
                 "body":{"type":"string","maxLength":8000},
                 "author":{"type":"string","maxLength":120,"description":"Display name shown alongside the signed-in sender."},
                 "metadata":{"type":"object","description":"JSON object up to 8192 bytes. Orka fills in projectId and projectName for a team destination."},
-                "sourceAgent":source_agent_schema()
+                "sourceAgent":source_agent_schema(),
+                "images":image_input_schema()
             }),
             json!(["id","audience","title","body"]),
         ),
@@ -78,7 +101,7 @@ pub(super) fn definitions() -> Vec<Value> {
         (
             "reply_to_inbox_message",
             "Reply to an inbox message in its existing destination. Use a new request UUID and reuse it only to retry the same reply.",
-            json!({"messageId":uuid,"id":uuid,"body":{"type":"string","maxLength":8000},"sourceAgent":source_agent_schema()}),
+            json!({"messageId":uuid,"id":uuid,"body":{"type":"string","maxLength":8000},"sourceAgent":source_agent_schema(),"images":image_input_schema()}),
             json!(["messageId","id","body"]),
         ),
     ]
@@ -241,5 +264,34 @@ fn separates_declared_agent_from_inbox_write_body() {
         assert_eq!(result.source_agent(Some("codex")), Some("codex"));
         assert!(result.input.get("sourceAgent").is_none());
         assert!(request(name, &json!({"sourceAgent":"invalid agent"})).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn inbox_write_tools_accept_optional_images() {
+    let id = "10000000-0000-4000-8000-000000000001";
+    let mut send = json!({"id":id,"audience":"private","title":"Update","body":"See the image"});
+    let mut reply = json!({"id":id,"messageId":id,"body":"See the image"});
+    for (name, input) in [
+        ("send_inbox_message", &mut send),
+        ("reply_to_inbox_message", &mut reply),
+    ] {
+        let tools = definitions();
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let schema = &tool["inputSchema"];
+        super::validate(schema, input).unwrap();
+        input["images"] = json!([{
+            "name":"chart.png",
+            "contentType":"image/png",
+            "data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jX2gAAAAASUVORK5CYII="
+        }]);
+        super::validate(schema, input).unwrap();
+        assert_eq!(
+            request(name, input).unwrap().unwrap().input["images"],
+            input["images"]
+        );
+        input["images"] = json!("not an image array");
+        assert!(super::validate(schema, input).is_err());
     }
 }

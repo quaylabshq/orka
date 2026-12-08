@@ -129,6 +129,7 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
         if rule["type"] == "string" && !value.is_string()
             || rule["type"] == "integer" && value.as_u64().is_none()
             || rule["type"] == "object" && !value.is_object()
+            || rule["type"] == "array" && !value.is_array()
         {
             return Err(format!("Invalid tool argument: {key}"));
         }
@@ -154,6 +155,14 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
         if let Some(limit) = rule["maxLength"].as_u64() {
             if value.as_str().unwrap_or("").chars().count() as u64 > limit {
                 return Err(format!("{key} is too long"));
+            }
+        }
+        if let Some(limit) = rule["maxItems"].as_u64() {
+            if value
+                .as_array()
+                .is_some_and(|items| items.len() as u64 > limit)
+            {
+                return Err(format!("Too many items in {key}"));
             }
         }
     }

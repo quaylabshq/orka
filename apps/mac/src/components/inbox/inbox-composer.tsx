@@ -6,6 +6,13 @@ import { Icon } from "../ui/icon.js";
 import { Modal } from "../ui/modal.js";
 import { Textarea } from "../ui/textarea.js";
 import { TextField } from "../ui/text-field.js";
+import {
+  InboxImagePicker,
+  inboxImagesTooLarge,
+  inboxInvalidSubmission,
+  readInboxImages,
+  useInboxImageSelection,
+} from "./inbox-image-picker.js";
 import { InboxDestinationIcon } from "./inbox-icons.js";
 import {
   inboxFailure,
@@ -93,6 +100,8 @@ export function InboxComposer({
   const [body, setBody] = useState("");
   const [author, setAuthor] = useState("");
   const [metadata, setMetadata] = useState("");
+  const [busy, setBusy] = useState(false);
+  const selection = useInboxImageSelection();
   const [validation, setValidation] = useState<{
     field: "author" | "metadata";
     message: string;
@@ -137,24 +146,34 @@ export function InboxComposer({
       return;
     }
     setValidation(undefined);
-    const draft = {
-      projectId: destination === PRIVATE ? undefined : destination,
-      title: title.trim(),
-      body: body.trim(),
-      ...(label && { author: label }),
-      ...(parsed && { metadata: parsed }),
-    };
-    const payload = JSON.stringify(draft);
-    if (attempted.current?.payload !== payload)
-      attempted.current = { payload, id: createRequestId() };
     submitting.current = true;
+    setBusy(true);
     try {
+      const images = await readInboxImages(selection.files).catch(() => {
+        selection.setError(
+          "Couldn’t read the selected images. Choose them again.",
+        );
+        return null;
+      });
+      if (!images) return;
+      const draft = {
+        projectId: destination === PRIVATE ? undefined : destination,
+        title: title.trim(),
+        body: body.trim(),
+        ...(label && { author: label }),
+        ...(parsed && { metadata: parsed }),
+        ...(images.length > 0 && { images }),
+      };
+      const payload = JSON.stringify(draft);
+      if (attempted.current?.payload !== payload)
+        attempted.current = { payload, id: createRequestId() };
       await mutation.mutateAsync({ ...draft, id: attempted.current.id });
       onSent();
     } catch {
       // Mutation state carries the failure and the request ID is kept for retry.
     } finally {
       submitting.current = false;
+      setBusy(false);
     }
   };
   const close = () => {
@@ -163,7 +182,11 @@ export function InboxComposer({
   const sendError = mutation.isError
     ? inboxFailure(mutation.error, "unavailable")
       ? "This destination is no longer available."
-      : "Couldn’t confirm delivery. Retry to check this message."
+      : inboxFailure(mutation.error, "images_too_large")
+        ? inboxImagesTooLarge
+        : inboxFailure(mutation.error, "invalid_submission")
+          ? inboxInvalidSubmission
+          : "Couldn’t confirm delivery. Retry to check this message."
     : undefined;
   const edit = (change: (value: string) => void, value: string) => {
     if (mutation.isError) mutation.reset();
@@ -173,12 +196,12 @@ export function InboxComposer({
     <Modal
       title="New message"
       onClose={close}
-      closeDisabled={mutation.isPending}
+      closeDisabled={busy}
       error={sendError}
       fullWidthError
       footer={
         <>
-          <Button size="sm" onClick={close} disabled={mutation.isPending}>
+          <Button size="sm" onClick={close} disabled={busy}>
             Cancel
           </Button>
           <Button
@@ -186,9 +209,9 @@ export function InboxComposer({
             variant="primary"
             form={formId}
             type="submit"
-            disabled={!canSend || mutation.isPending}
+            disabled={!canSend || busy}
           >
-            {mutation.isPending ? "Sending…" : "Send message"}
+            {busy ? "Sending…" : "Send message"}
           </Button>
         </>
       }
@@ -198,17 +221,13 @@ export function InboxComposer({
         className="inbox-compose"
         onSubmit={(event) => void submit(event)}
       >
-        <Field
-          id={destinationId}
-          label="Destination"
-          disabled={mutation.isPending}
-        >
+        <Field id={destinationId} label="Destination" disabled={busy}>
           <select
             id={destinationId}
             className="ui-field__input inbox-destination"
             value={destination}
             required
-            disabled={mutation.isPending}
+            disabled={busy}
             onChange={(event) => edit(setDestination, event.target.value)}
           >
             <option value="" disabled>
@@ -234,7 +253,7 @@ export function InboxComposer({
           value={title}
           maxLength={160}
           required
-          disabled={mutation.isPending}
+          disabled={busy}
           onChange={(event) => edit(setTitle, event.target.value)}
         />
         <Textarea
@@ -242,9 +261,18 @@ export function InboxComposer({
           value={body}
           maxLength={8000}
           required
-          disabled={mutation.isPending}
+          disabled={busy}
           onChange={(event) => edit(setBody, event.target.value)}
         />
+        {destinations.imagesSupported && (
+          <InboxImagePicker
+            selection={selection}
+            disabled={busy}
+            onEdit={() => {
+              if (mutation.isError) mutation.reset();
+            }}
+          />
+        )}
         {(destinations.detailsSupported || author || metadata) && (
           <details ref={details} className="inbox-details">
             <summary>Author and metadata</summary>
@@ -260,7 +288,7 @@ export function InboxComposer({
                 }
                 value={author}
                 maxLength={AUTHOR_LIMIT * 2}
-                disabled={mutation.isPending}
+                disabled={busy}
                 onChange={(event) => {
                   if (validation?.field === "author") setValidation(undefined);
                   edit(setAuthor, event.target.value);
@@ -280,7 +308,7 @@ export function InboxComposer({
                 value={metadata}
                 rows={3}
                 spellCheck={false}
-                disabled={mutation.isPending}
+                disabled={busy}
                 onChange={(event) => {
                   if (validation?.field === "metadata")
                     setValidation(undefined);

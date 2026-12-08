@@ -2,17 +2,20 @@ use crate::{
     db::{self, Result},
     sync,
 };
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 const PATH: &str = "/v2/inbox";
-const DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1";
+const DETAILS_QUERY: &str = "details=1&threads=1&agent=1&agentIdentity=1&images=1";
 const ASSIGNMENT_DETAILS_QUERY: &str =
-    "details=1&threads=1&agent=1&agentIdentity=1&agentAssignment=1";
-const AGENT_QUERY: &str = "agent=1&agentIdentity=1";
+    "details=1&threads=1&agent=1&agentIdentity=1&agentAssignment=1&images=1";
+const REPLY_QUERY: &str = "agent=1&agentIdentity=1&images=1";
 const AGENT_HEADER: &str = "X-Orka-Inbox-Agent";
 const SCOPE_CHANGED: &str = "Account or service changed. Reopen Inbox.";
+pub(crate) const IMAGE_LIMIT: usize = 768 * 1024;
+pub(crate) const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 fn check_context(account_id: &str, service_origin: &str) -> Result<()> {
     let db = db::open()?;
@@ -81,6 +84,16 @@ pub(crate) async fn run(
     client: InboxClient<'_>,
 ) -> Result<Value> {
     check_context(account_id, service_origin)?;
+    if action == "image" {
+        let path = format!(
+            "{PATH}/{}/images/{}",
+            message_id(input, "messageId")?,
+            message_id(input, "imageId")?,
+        );
+        let result = read_image(account_id, service_origin, &path).await;
+        check_context(account_id, service_origin)?;
+        return result.map(|image| json!(image));
+    }
     let details_query = client.details_query(action, input);
     let source_agent = match client {
         InboxClient::Desktop => None,
@@ -119,20 +132,26 @@ pub(crate) async fn run(
             "GET",
             list_path(
                 &format!("{PATH}/{}/replies", message_id(input, "messageId")?),
-                Some(AGENT_QUERY),
+                Some(REPLY_QUERY),
                 input,
                 &["cursor"],
             )?,
             None,
         ),
-        "reply" => (
-            "POST",
-            format!(
-                "{PATH}/{}/replies?{AGENT_QUERY}",
-                message_id(input, "messageId")?
-            ),
-            Some(json!({"id":input["id"],"body":input["body"]})),
-        ),
+        "reply" => {
+            let mut body = json!({"id":input["id"],"body":input["body"]});
+            if let Some(images) = input.get("images") {
+                body["images"] = images.clone();
+            }
+            (
+                "POST",
+                format!(
+                    "{PATH}/{}/replies?{REPLY_QUERY}",
+                    message_id(input, "messageId")?
+                ),
+                Some(body),
+            )
+        }
         _ => return Err("Unknown inbox action".into()),
     };
     let header = source_agent
@@ -151,6 +170,47 @@ pub(crate) async fn run(
     response
 }
 
+async fn read_image(account_id: &str, service_origin: &str, path: &str) -> Result<String> {
+    let mut response = sync::request_at(account_id, service_origin, "GET", path)
+        .await?
+        .send()
+        .await
+        .map_err(|_| "Could not load inbox image")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "{}: Inbox image unavailable",
+            response.status().as_u16()
+        ));
+    }
+    let mime = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| IMAGE_TYPES.into_iter().find(|mime| *mime == value))
+        .ok_or("Unsupported inbox image")?;
+    if response
+        .content_length()
+        .is_some_and(|n| n > IMAGE_LIMIT as u64)
+    {
+        return Err("Inbox image is too large".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Could not load inbox image")?
+    {
+        if bytes.len() + chunk.len() > IMAGE_LIMIT {
+            return Err("Inbox image is too large".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Err("Inbox image is empty".into());
+    }
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
 #[derive(Serialize)]
 pub struct InboxError {
     code: &'static str,
@@ -161,6 +221,7 @@ fn error_code(action: &str, error: &str) -> &'static str {
         ("list", Some("404")) => "unsupported",
         (_, Some("401" | "403" | "404")) => "unavailable",
         (_, Some("409")) => "conflict",
+        ("send" | "reply", Some("413")) => "images_too_large",
         _ => match error {
             SCOPE_CHANGED
             | "Sync authentication: Account or service changed; sync will restart with its own cache"
@@ -189,7 +250,10 @@ pub async fn inbox_command(
     )
     .await
     .map_err(|error| InboxError {
-        code: error_code(&action, &error),
+        code: match (action.as_str(), input.get("images"), error.split_once(": ")) {
+            ("send" | "reply", Some(_), Some(("400", _))) => "invalid_submission",
+            _ => error_code(&action, &error),
+        },
     })
 }
 

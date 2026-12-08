@@ -6,7 +6,7 @@
 //! desktop. Shared connector tools get their contracts from the service catalog
 //! (`connector-tools.json`) and are intentionally absent here.
 
-use super::inbox_tools::source_agent_schema;
+use super::inbox_tools::{image_content_type_schema, source_agent_schema};
 use crate::db::Result;
 use serde_json::{json, Value};
 
@@ -109,6 +109,13 @@ fn sync_run(repair: bool) -> Value {
     closed(properties, &required)
 }
 
+fn inbox_images() -> Value {
+    json!({"type":"array","items":closed(
+        json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"},"contentType":image_content_type_schema()}),
+        &["id", "name", "contentType"]
+    )})
+}
+
 fn inbox_message(detail: bool) -> Value {
     let mut properties = json!({
         "id":{"type":"string","format":"uuid"},
@@ -141,6 +148,7 @@ fn inbox_message(detail: bool) -> Value {
     if detail {
         properties["body"] = json!({"type":"string"});
         properties["metadata"] = json!({"type":"object"});
+        properties["images"] = inbox_images();
         properties["assignableAgents"] = json!({"type":"array","items":closed(
             json!({"id":{"type":"string","format":"uuid"},"name":{"type":"string"},"createdAt":{"type":"string"}}),
             &["id", "name", "createdAt"]
@@ -159,7 +167,8 @@ fn inbox_reply() -> Value {
             "authorName":{"type":"string"},
             "sourceAgent":source_agent_schema(),
             "sourceAgentFromConnection":{"type":"boolean","enum":[true]},
-            "createdAt":{"type":"string"}
+            "createdAt":{"type":"string"},
+            "images":inbox_images()
         }),
         &["id", "messageId", "body", "authorName", "createdAt"],
     )
@@ -315,7 +324,8 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                 )},
                 "privateAvailable":{"type":"boolean"},
                 "detailsSupported":{"type":"boolean"},
-                "threadsSupported":{"type":"boolean"}
+                "threadsSupported":{"type":"boolean"},
+                "imagesSupported":{"type":"boolean"}
             }),
             &["items", "nextCursor", "projects", "privateAvailable"],
         ),
