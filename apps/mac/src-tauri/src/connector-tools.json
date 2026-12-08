@@ -10,6 +10,36 @@
     }
   },
   {
+    "name": "get-feedback",
+    "description": "Send the user's feedback about Orka to a project. If the connection can access more than one project, choose the intended project with the user. Only include context the user wants to share with that project.",
+    "scope": "orka.write",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "context": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "projectId": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Exact project ID returned by list_projects."
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "list_projects",
     "description": "List the signed-in user's active Orka projects. Choose the correct project before reading context or teammate sessions.",
     "scope": "orka.read",

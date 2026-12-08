@@ -16,18 +16,26 @@ project membership, source restrictions and current resource permissions.
 | Desktop scope | Shared tools |
 | --- | --- |
 | `orka.read` | Context/session tools, `search_resources`, `get_resource_history`, `compare_revisions`, `list_skills`, `get_permissions`, `list_requests` |
-| `orka.write` | `create_memory`, `update_plan`, `resolve_conflict` |
+| `orka.write` | `create_memory`, `update_plan`, `resolve_conflict`, `get-feedback` |
 | `orka.manage` | `update_permissions`, `review_request` |
 
 Inspection through `resolve_conflict` or `review_request` still requires that
 tool's write/manage approval even when that individual call does not mutate.
 Approval does not override session ownership, current permissions or review.
-Both server editions share the same handlers and operation receipts from shipped
-migration `004_mcp_operations.sql`. No new migration is required.
+Both server editions share the same handlers and operation receipts for governed
+resource changes from migration `004_mcp_operations.sql`.
 
 Remote MCP/OAuth grants are retired; their routes return HTTP 410. Reconnect the
 updated local plugin in Orka desktop. Old remote tokens cannot call this endpoint
 or acquire desktop approval. See [authentication](authentication.md#desktop-connector-authentication).
+
+## Send Orka feedback
+
+Use `get-feedback` to send feedback the user wants to share with an Orka project.
+The local plugin needs `orka.write` approval. Pass `text` and, when useful, a
+short `context` string identifying a resource or session. Pass `projectId` from
+`list_projects` when multiple destinations are available. The service confirms
+the submission and saves it to the project's feedback store.
 
 ## Discover and inspect
 

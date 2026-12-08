@@ -1,8 +1,8 @@
 {
   "repository": "https://github.com/whysosaket/orka-api",
-  "commit": "6b0dea985b7b61dea9183a9dd1f44e740d9d7b1c",
+  "commit": "9ef8ca7a3bdef5724a02b1fa9d66b3a8378dd8a4",
   "candidate": false,
-  "sourceTreeSha256": "83008157b140952ee08b46740b56973d2ac3b0106dbd5ce677294f3365bb9a32",
+  "sourceTreeSha256": "a2ef34e5babe93e6285a080424dd15535f74a6f8cc634b80146956705a6ae260",
   "files": [
     {
       "path": ".dockerignore",
@@ -181,7 +181,7 @@
     },
     {
       "path": "docs/mcp-operations.md",
-      "sha256": "4af2e657455d121fb046f327da666342477c64ae6a871cbe0c39d39d6185958f",
+      "sha256": "b3dfe12966d190a2ad1dc90b4396076753f5e8bf2337fcc01e2eb65f237fb01e",
       "mode": 420
     },
     {
@@ -256,7 +256,7 @@
     },
     {
       "path": "internal/server/api.go",
-      "sha256": "2b238864894eb82b3faf4fb65e518f2696d2052558ec8c400b30943d5e3447cc",
+      "sha256": "4311f2ceb7006904a80623ad18ff556da51b836fb456f66608443287363618ca",
       "mode": 420
     },
     {
@@ -291,7 +291,7 @@
     },
     {
       "path": "internal/server/connector.go",
-      "sha256": "31a1e75b0f8b6c38d47e2c084904a0e41b4091a0a8df37b881fce0dbae28e58b",
+      "sha256": "44bf50195ad495a212a6a6cb91c968126131eb9611076066e79f517f0fb3cd55",
       "mode": 420
     },
     {
@@ -306,7 +306,7 @@
     },
     {
       "path": "internal/server/contracts.json",
-      "sha256": "fd494bb4930e2a9839968a861ee89c44d1d246477b19005c8fea188cf30f5026",
+      "sha256": "66ed7ab97b76d1112303503e5c37343a3272d9c4a0a58dea5240297e075fa4fa",
       "mode": 420
     },
     {
@@ -316,7 +316,7 @@
     },
     {
       "path": "internal/server/dashboard.go",
-      "sha256": "5b9a087412e02ea2c2c31ac46cb1dc32609ebd765406dc432112868e55de7c6f",
+      "sha256": "5f334c20210081bcccb7dbc4a2e487cc8f1cd195d52f2c24b45e0e75768e4f07",
       "mode": 420
     },
     {
@@ -332,6 +332,16 @@
     {
       "path": "internal/server/env.go",
       "sha256": "d28ac4c7ec1a612d9c32b3489228044f0862b058dd57cea82870f6a061e46aaf",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/feedback_test.go",
+      "sha256": "ea6ff7958991cd665e58dab405e34ee2f768e9b8404c169daaa1312893a20449",
+      "mode": 420
+    },
+    {
+      "path": "internal/server/feedback.go",
+      "sha256": "0bde239c8d5af9afbcde69a43609bd79d685167ccac74f8799d6743d7b708a90",
       "mode": 420
     },
     {
@@ -355,13 +365,18 @@
       "mode": 420
     },
     {
+      "path": "internal/server/inbox_replies.go",
+      "sha256": "4704fb5805c5e7f1740f83c32cf9099db95baf4cf623536d5f99fa600b27a1e8",
+      "mode": 420
+    },
+    {
       "path": "internal/server/inbox_test.go",
-      "sha256": "f5f9da262b03935d1d546591d28b94f067db651fabe55809f821027ce0340a59",
+      "sha256": "79177b79e8561fb59b96c043ee4e14a65ab247e56f37ce9b734695fe6f52b813",
       "mode": 420
     },
     {
       "path": "internal/server/inbox.go",
-      "sha256": "a7975d42108596d1d63a361369bc8e09304542e0c47c3c2e5ad419ea72aa3ffe",
+      "sha256": "13f1c3878920453cab947523fdee12573524e372e3a88869db5805e769886dd3",
       "mode": 420
     },
     {
@@ -396,7 +411,7 @@
     },
     {
       "path": "internal/server/mcp-tools.json",
-      "sha256": "bcc7d0a0d67c0b8b0f2268e3b3585b8a5ad5c86997463681cb49fa542da6f021",
+      "sha256": "813b75dc3772db42f804078cdd7ac30941188f41dd82f29f414b36bcb9d4a8a9",
       "mode": 420
     },
     {
@@ -686,7 +701,7 @@
     },
     {
       "path": "packages/protocol/src/mcp.ts",
-      "sha256": "2f070dfaed7a1dea766657b0d532ac38c607e80c4d2c7a232395d09ef1c78dc7",
+      "sha256": "569149fd3735af78c36df25d60564d67ffe9ebd2d70eba1ba9a321bc2ca8d33e",
       "mode": 420
     },
     {
@@ -780,13 +795,33 @@
       "mode": 420
     },
     {
+      "path": "packages/server-core/migrations/031_inbox_replies.sql",
+      "sha256": "6fa2b3c495583a26f8ee51ea04a6cfd50d7cde402acc5e0a6de5accbbbe31436",
+      "mode": 420
+    },
+    {
+      "path": "packages/server-core/migrations/032_inbox_source_agent.sql",
+      "sha256": "94bccf10cef71479f03e0846d67cf57b78e1ce5b2da58bec1d53141d7a15f090",
+      "mode": 420
+    },
+    {
+      "path": "packages/server-core/migrations/033_inbox_agent_identity.sql",
+      "sha256": "b9fa38b09f8178d313a2357817f41712d73718bbfe8795979a1329bfc8b10516",
+      "mode": 420
+    },
+    {
+      "path": "packages/server-core/migrations/035_feedback.sql",
+      "sha256": "ca84d97e82054521cd12a24c8803b07de2759611d168c87963aeee3e7960a34b",
+      "mode": 420
+    },
+    {
       "path": "packages/server-core/migrations/assets.go",
       "sha256": "c251e8ed88aad92c47371cd7fa6f1ccc56bdb7f4660a9f41398b6e0876318127",
       "mode": 420
     },
     {
       "path": "README.md",
-      "sha256": "c77f2f5b23d6de24fc499fa042d261b4c809ed31b5a775bb5fbd6d401d24b067",
+      "sha256": "7ef3d5b8db90ee94545a72ff59a1b253666701a02c53cc3f2a3e6eb57f7ecfca",
       "mode": 420
     },
     {
@@ -796,7 +831,7 @@
     },
     {
       "path": "scripts/check-repository.ts",
-      "sha256": "d5f86e4b99fd8a84701241d201088c408e48a75df633b4da5617a01d9d71b77c",
+      "sha256": "cc857f57e8a16a7dd37fe6995c1c73587d20b96560e22fb6a5d6f5cd947b1a94",
       "mode": 420
     },
     {
@@ -886,7 +921,7 @@
     },
     {
       "path": "tests/acceptance/mcp-image-check.ts",
-      "sha256": "51177ea5bfdc536eaac0fbcd74a7fd5b1919ffae2ebb415fbda6f34cf9c09b7d",
+      "sha256": "2b3dd3ac5fa7435e55ccc585d2f258a257da3c948c68d400a9bbf1c09f87c3e2",
       "mode": 420
     },
     {
@@ -896,7 +931,7 @@
     },
     {
       "path": "tests/acceptance/self-hosted-e2e.ts",
-      "sha256": "2c054ad2ccecbd3edf3f594eb0c1880ced21fbc7b2d05a4cd0dccbcf926f24a1",
+      "sha256": "b6f747f442b7d9e9fbfa161919d797aaf06cdbf3f7f7af0b0ac5f41fed37bdf7",
       "mode": 420
     },
     {
@@ -1046,7 +1081,7 @@
     },
     {
       "path": "tests/mcp.integration.ts",
-      "sha256": "4dd31a9a8576b11f70501cee96732a493c00d58633c05a549b3c6ad6b7b70a71",
+      "sha256": "fd487816aa805228057a9cb21460354504a375a14a9a1b525283858ca7fa5170",
       "mode": 420
     },
     {
@@ -1061,7 +1096,7 @@
     },
     {
       "path": "tests/migrations.integration.ts",
-      "sha256": "7ff50f58051a7d1efd04a8fb05a8fab739ff9aebd17ccf4f4772c445e60f2131",
+      "sha256": "7425619fa0555e4f539e09418d1c1dc2b208bc979dc08b264c66297f8419d53e",
       "mode": 420
     },
     {
@@ -1076,7 +1111,7 @@
     },
     {
       "path": "tests/plugin-connection.integration.ts",
-      "sha256": "e7bddf1d2576a368257b5db4211780dc14c6931d1b6d0ff43d2acbbf05b2fc7f",
+      "sha256": "66a12d9a812ab4a690afb80cc0b3301206046ce943aa4115d1a837d7368f46cf",
       "mode": 420
     },
     {
