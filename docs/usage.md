@@ -285,15 +285,17 @@ On a computer with the Orka app installed, thencee syncs through the app rather 
 - `--wait` sets how long to wait for another sync or project operation: 0 to 3600 seconds, 300 by default.
 - `--json` prints one line on stdout: `{"ok":true,"account","service","projects":[{"id","name","pulled","pushed","conflicts","errors"}],"durationMs"}`, or `{"ok":false,"error":{"code","message"}}`. A mismatch also gives `appAccount` or `appService`, and `expected`.
 
-| Exit | Meaning                                               | `error.code`                           |
-| ---- | ----------------------------------------------------- | -------------------------------------- |
-| 0    | Synced                                                |                                        |
-| 1    | The sync failed                                       | `sync_failed`                          |
-| 2    | Unknown or invalid flags                              | `usage`                                |
-| 3    | No account is signed in, or the service signed it out | `not_signed_in`                        |
-| 4    | Another account or service is selected                | `account_mismatch`, `service_mismatch` |
-| 5    | An update is installing                               | `update_in_progress`                   |
-| 6    | Another sync or project operation outlasted `--wait`  | `busy`                                 |
+| Exit | Meaning                                                | `error.code`                           |
+| ---- | ------------------------------------------------------ | -------------------------------------- |
+| 0    | Synced                                                 |                                        |
+| 1    | The sync failed, or Orka refused to start this version | `sync_failed`, `launch_refused`        |
+| 2    | Unknown or invalid flags                               | `usage`                                |
+| 3    | No account is signed in, or the service signed it out  | `not_signed_in`                        |
+| 4    | Another account or service is selected                 | `account_mismatch`, `service_mismatch` |
+| 5    | An update is installing                                | `update_in_progress`                   |
+| 6    | Another sync or project operation outlasted `--wait`   | `busy`                                 |
+
+Orka refuses to start a version that was withdrawn or that crashed twice in ten minutes. With flags, that exits 1 with `launch_refused`: open Orka to update or recover it. Exit 5 is only for an update that is installing.
 
 After a pass that ran, Orka sends one `POST /v2/sync/report` to a service that advertises `syncHeartbeat: 1`, so the account's sync status shows the run. A failed report doesn't change the exit code. A bare `--orka-sync` runs as before, without these checks or the report.
 

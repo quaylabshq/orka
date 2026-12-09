@@ -294,6 +294,51 @@ fn sign_in(f: &mut Fixture, origin: &str) -> String {
     owner
 }
 
+/// The test host, with an app update installing while `installing` is set.
+/// Only the thread that puts it in place sees it.
+struct Updates {
+    installing: AtomicBool,
+}
+
+impl Updates {
+    fn replace() -> (&'static Self, crate::host::Replaced) {
+        let updates: &'static Self = Box::leak(Box::new(Self {
+            installing: AtomicBool::new(false),
+        }));
+        (updates, crate::host::replace(updates))
+    }
+}
+
+impl crate::host::Host for Updates {
+    fn tokens(&self) -> &dyn crate::host::TokenSource {
+        crate::test_host().tokens()
+    }
+    fn account_changing(&self, reason: &str) -> db::Result<()> {
+        crate::test_host().account_changing(reason)
+    }
+    fn account_changed(&self) {
+        crate::test_host().account_changed();
+    }
+    fn env_enabled(&self) -> bool {
+        crate::test_host().env_enabled()
+    }
+    fn clear_env(&self) {
+        crate::test_host().clear_env();
+    }
+    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
+        crate::test_host().record_usage(account, origin, name);
+    }
+    fn update_pending(&self) -> bool {
+        self.installing.load(Ordering::Relaxed)
+    }
+    fn profile(&self) -> &str {
+        crate::test_host().profile()
+    }
+    fn executable(&self) -> std::io::Result<PathBuf> {
+        crate::test_host().executable()
+    }
+}
+
 fn exit(result: &Result<Value, Failure>) -> (i32, Value) {
     match result {
         Ok(synced) => (0, synced.clone()),
@@ -432,14 +477,27 @@ fn a_mismatched_account_or_service_exits_4_without_a_lock_or_a_write() {
 }
 
 #[test]
-fn an_installing_update_exits_5_with_flags() {
+fn only_an_installing_update_exits_5() {
     let mut f = Fixture::new();
     let owner = sign_in(&mut f, "https://api.example.com");
     let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (updates, _host) = Updates::replace();
+
+    // The launch gate refused with no update installing: the launcher
+    // withdrew this version, or it crashed twice in ten minutes.
     let (code, output) = exit(&request.execute(|| Ok(None::<()>)));
-    assert_eq!(code, 5);
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(output["error"]["code"], "launch_refused");
+    assert_eq!(
+        output["error"]["message"],
+        "Open Orka to update or recover it."
+    );
+
+    updates.installing.store(true, Ordering::Relaxed);
+    let (code, output) = exit(&request.execute(|| Ok(None::<()>)));
+    assert_eq!(code, 5, "{output}");
     assert_eq!(output["error"]["code"], "update_in_progress");
-    // Without flags, main keeps the old silent exit 0 during an update.
+    // Without flags, main keeps the old silent exit 0 either way.
     assert_eq!(flags(&args(&[])), None);
 }
 

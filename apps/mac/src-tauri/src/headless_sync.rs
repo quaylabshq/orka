@@ -91,6 +91,9 @@ enum Failure {
     ServiceMismatch { app: String, expected: String },
     /// 5: an update is installing.
     UpdateInProgress,
+    /// 1: the launcher refused this version, with no update installing: it
+    /// was withdrawn, or it crashed twice in ten minutes.
+    LaunchRefused,
     /// 6: another sync or project operation outlasted `--wait`.
     Busy,
 }
@@ -98,7 +101,7 @@ enum Failure {
 impl Failure {
     fn exit_code(&self) -> i32 {
         match self {
-            Self::Failed(_) => 1,
+            Self::Failed(_) | Self::LaunchRefused => 1,
             Self::Usage(_) => 2,
             Self::NotSignedIn => 3,
             Self::AccountMismatch { .. } | Self::ServiceMismatch { .. } => 4,
@@ -121,6 +124,7 @@ impl Failure {
                 format!("Orka is connected to {app}, not {expected}.")
             }
             Self::UpdateInProgress => "Orka is installing an update. Try again in a minute.".into(),
+            Self::LaunchRefused => "Open Orka to update or recover it.".into(),
             Self::Busy => sync::SYNC_BUSY.into(),
         }
     }
@@ -133,6 +137,7 @@ impl Failure {
             Self::AccountMismatch { .. } => "account_mismatch",
             Self::ServiceMismatch { .. } => "service_mismatch",
             Self::UpdateInProgress => "update_in_progress",
+            Self::LaunchRefused => "launch_refused",
             Self::Busy => "busy",
         };
         let mut error = json!({"code": code, "message": self.message()});
@@ -261,13 +266,18 @@ impl Request {
     }
 
     /// Checks the account and service, passes the launch gate, then syncs.
-    /// `launch` takes the storage and update locks, and gives `None` while
-    /// an update installs.
+    /// `launch` takes the storage and update locks, and gives `None` when the
+    /// update check refuses the launch: while an update installs, or when the
+    /// launcher withdrew this version or it crashed twice in ten minutes.
     fn execute<G>(&self, launch: impl FnOnce() -> db::Result<Option<G>>) -> Result<Value, Failure> {
         let scope = self.guard()?;
-        let _launch = launch()
-            .map_err(Failure::Failed)?
-            .ok_or(Failure::UpdateInProgress)?;
+        let _launch = match launch().map_err(Failure::Failed)? {
+            Some(launch) => launch,
+            None if crate::host::get().update_pending() => {
+                return Err(Failure::UpdateInProgress);
+            }
+            None => return Err(Failure::LaunchRefused),
+        };
         let started = Instant::now();
         let mut headless = sync::Headless::until(started + self.wait());
         let runtime =
