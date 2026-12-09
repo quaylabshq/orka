@@ -852,6 +852,78 @@ fn taking_the_staged_version_of_your_file_keeps_it_yours() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
+/// A committed file at the staged copy's place is never replaced.
+#[test]
+fn staging_never_replaces_a_tracked_incoming_file() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "Committed rules.\n");
+    checkout.write(
+        "AGENTS.md.incoming",
+        "A committed file that uses this name.\n",
+    );
+    git(&checkout.root, &["add", "AGENTS.md", "AGENTS.md.incoming"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Mine"]);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed = run.json()["failed"].clone();
+    assert_eq!(failed[0]["path"], "AGENTS.md");
+    assert!(
+        failed[0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Git tracks AGENTS.md.incoming, so thencee left it alone"),
+        "{failed}"
+    );
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "A committed file that uses this name.\n"
+    );
+    assert_eq!(git(&checkout.root, &["status", "--porcelain"]), "");
+}
+
+/// Your edits to a staged copy stay: a pull with nothing new leaves them, and
+/// a newer team version isn't written over them.
+#[test]
+fn edits_to_a_staged_copy_are_kept() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My own rules.\n");
+    pull(&home, &checkout);
+    checkout.write(
+        "AGENTS.md.incoming",
+        "Half-merged: my rules plus the team's.\n",
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["stagedBefore"], true);
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "Half-merged: my rules plus the team's.\n"
+    );
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout.contains(
+            "Couldn't write:\n  AGENTS.md: AGENTS.md.incoming changed since thencee staged it, so thencee left it alone"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "Half-merged: my rules plus the team's.\n"
+    );
+
+    // A staged copy nobody changed takes the newer version.
+    fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newest team rules.\n");
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")

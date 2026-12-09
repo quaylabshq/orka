@@ -339,14 +339,24 @@ fn apply_unit(
         .iter()
         .map(|f| (f.path.clone(), f.hash.clone()))
         .collect();
+    let staging = |reason, beside| -> Result<Outcome> {
+        let again = match stage(root, unit, content, before, tracked)? {
+            Staged::Written => false,
+            Staged::Already => staged_before(unit, before),
+            // Nothing new since the last pull: your edits to its copy stay.
+            Staged::Kept(_) if staged_before(unit, before) => true,
+            Staged::Kept(why) => return Ok(Outcome::Failed(not_staged(unit, why))),
+        };
+        Ok(Outcome::Staged(Staging {
+            reason,
+            beside,
+            again,
+        }))
+    };
     let local = local(root, &unit.path, unit.folder)?;
     let Local::Files(current) = &local else {
         if unit.review {
-            return Ok(Outcome::Staged(Staging {
-                reason: Reason::Review,
-                beside: false,
-                again: !stage(root, unit, content)? && staged_before(unit, before),
-            }));
+            return staging(Reason::Review, false);
         }
         write(root, unit, content, &BTreeMap::new())?;
         return Ok(Outcome::Added);
@@ -370,11 +380,7 @@ fn apply_unit(
         None
     };
     if let Some(reason) = reason {
-        return Ok(Outcome::Staged(Staging {
-            reason,
-            beside: true,
-            again: !stage(root, unit, content)? && staged_before(unit, before),
-        }));
+        return staging(reason, true);
     }
     write(root, unit, content, current)?;
     Ok(Outcome::Updated)
@@ -464,14 +470,47 @@ fn write(
     Ok(())
 }
 
-/// Writes the incoming version where `Unit::incoming` says, replacing an
-/// earlier staged copy. Returns false when that copy is already this version,
-/// which it leaves alone.
-fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<bool> {
+/// What staging found where `Unit::incoming` says.
+enum Staged {
+    /// It wrote the incoming version there.
+    Written,
+    /// The copy there already is the incoming version.
+    Already,
+    /// The copy there is tracked by Git, isn't one thencee staged, or changed
+    /// since it did, so it stays as it is.
+    Kept(Reason),
+}
+
+/// Writes the incoming version where `Unit::incoming` says. It replaces only
+/// a copy that an earlier pull staged and nobody changed since, the same
+/// check that decides whether a staged copy may be removed.
+fn stage(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    before: &BTreeMap<String, String>,
+    tracked: &BTreeSet<String>,
+) -> Result<Staged> {
     let wanted = unit.incoming_files();
-    let current = local(root, &unit.incoming(), unit.folder);
-    if matches!(current, Ok(Local::Files(current)) if current == targets(&wanted)) {
-        return Ok(false);
+    let incoming_path = unit.incoming();
+    if let Local::Files(current) = local(root, &incoming_path, unit.folder)? {
+        if current == targets(&wanted) {
+            return Ok(Staged::Already);
+        }
+        let prefix = format!("{incoming_path}/");
+        let staged = recorded(before, &incoming_path);
+        if tracked
+            .iter()
+            .any(|path| *path == incoming_path || path.starts_with(&prefix))
+        {
+            return Ok(Staged::Kept(Reason::Tracked));
+        }
+        if staged.is_empty() {
+            return Ok(Staged::Kept(Reason::Unrecorded));
+        }
+        if current != staged {
+            return Ok(Staged::Kept(Reason::Changed));
+        }
     }
     let bytes = wanted
         .iter()
@@ -487,7 +526,18 @@ fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result
     for (file, bytes) in wanted.iter().zip(bytes) {
         files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
     }
-    Ok(true)
+    Ok(Staged::Written)
+}
+
+/// Why a newer incoming version couldn't be staged.
+fn not_staged(unit: &Unit, why: Reason) -> String {
+    let incoming = unit.incoming();
+    let found = match why {
+        Reason::Tracked => format!("Git tracks {incoming}"),
+        Reason::Changed => format!("{incoming} changed since thencee staged it"),
+        _ => format!("{incoming} is already there and thencee didn't write it"),
+    };
+    format!("{found}, so thencee left it alone and didn't stage the new team version. Move it aside and pull again.")
 }
 
 #[derive(Debug, PartialEq, Eq)]
