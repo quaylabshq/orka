@@ -190,7 +190,13 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     } else {
         kind
     };
-    let include_tools = kind == "session" && input["includeToolCalls"] == true;
+    // Orka reads no tool calls from these sessions, so it records no consent for them.
+    let include_tools = kind == "session"
+        && input["includeToolCalls"] == true
+        && !matches!(
+            resource["source"].as_str(),
+            Some("opencode" | "antigravity")
+        );
     let content = match kind {
         "session" => {
             let provider = match resource["source"].as_str() {

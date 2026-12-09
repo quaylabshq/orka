@@ -69,6 +69,71 @@ test("review and save a session as Only me with an explicit tool choice", async 
   expect(actions.some((call) => call.args.action === "share")).toBe(false);
 });
 
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`saves OpenCode and Antigravity sessions without a tool choice at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await resourceLibraryFixture(page, {
+      privateCloud: true,
+      openCodeSession: true,
+      antigravitySession: true,
+    });
+    for (const [title, name] of [
+      ["Private OpenCode session", "OpenCode"],
+      ["Fixture conversation", "Antigravity"],
+    ]) {
+      const before = await page.evaluate(
+        () => (window as unknown as LibraryWindow).library.calls.length,
+      );
+      await openSessionMenu(page, title);
+      await page
+        .getByRole("menuitem", { name: "Save as Only me…", exact: true })
+        .click();
+
+      const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+      await expect(
+        dialog.getByText(
+          `Copies don’t include tool calls from ${name} sessions.`,
+        ),
+      ).toBeVisible();
+      await expect(dialog.getByRole("switch")).toHaveCount(0);
+      const box = (await dialog.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+      await dialog
+        .getByRole("button", { name: "Save as Only me", exact: true })
+        .click();
+      await expect(dialog).toBeHidden();
+
+      const calls = (
+        await page.evaluate(
+          () => (window as unknown as LibraryWindow).library.calls,
+        )
+      ).slice(before);
+      expect(
+        calls.some((call) => call.args.action === "cloud-session-preferences"),
+      ).toBe(false);
+      const sent = calls.filter((call) =>
+        ["preview-private-cloud", "save-private-cloud"].includes(
+          String(call.args.action),
+        ),
+      );
+      expect(sent.map((call) => call.args.action)).toEqual([
+        "preview-private-cloud",
+        "save-private-cloud",
+      ]);
+      for (const call of sent)
+        expect(call.args.input).toMatchObject({ includeToolCalls: false });
+    }
+  });
+}
+
 test("Only me saving is unavailable on older services and on a teammate’s session", async ({
   page,
 }) => {

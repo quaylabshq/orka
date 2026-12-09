@@ -362,5 +362,13 @@
   "browser handoff: service needs an update @ compact": [
     "radius: 11px",
     "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 900px inset"
+  ],
+  "save as Only me: OpenCode session @ regular": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px"
+  ],
+  "save as Only me: OpenCode session @ compact": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px"
   ]
 }

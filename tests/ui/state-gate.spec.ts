@@ -745,6 +745,29 @@ const states: Record<string, State> = {
       return dialog;
     },
   },
+  "save as Only me: OpenCode session": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => actions(page, "Private OpenCode session"),
+    open: async (page) => {
+      await resourceLibraryFixture(page, {
+        privateCloud: true,
+        openCodeSession: true,
+      });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await actions(page, "Private OpenCode session").click();
+      await page
+        .getByRole("menuitem", { name: "Save as Only me…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+      await expect(
+        dialog.getByText(
+          "Copies don’t include tool calls from OpenCode sessions.",
+        ),
+      ).toBeVisible();
+      return dialog;
+    },
+  },
   "add global skills: list": {
     kind: "dialog",
     opener: addSkills,

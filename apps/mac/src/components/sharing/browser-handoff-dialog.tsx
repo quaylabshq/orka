@@ -17,6 +17,7 @@ import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { Modal } from "../ui/modal.js";
 import { invoke } from "../platform/product-command.js";
+import { readsToolCalls } from "../projects/source-label.js";
 import { fileSize } from "./share-dialog.js";
 import { Switch } from "../ui/switch.js";
 import { TextField } from "../ui/text-field.js";
@@ -681,7 +682,7 @@ export function BrowserHandoffDialog({
   const sessionTitle = candidates?.session.title || resource.title;
   const source = candidates?.session.source ?? resource.source;
   const sessionSource = handoffSourceLabel(source);
-  const toolCallsRead = source !== "opencode" && source !== "antigravity";
+  const toolCallsRead = readsToolCalls(source);
   const expiresLabel = formatHandoffDate(receipt?.expiresAt);
 
   const footer = showReceipt ? (

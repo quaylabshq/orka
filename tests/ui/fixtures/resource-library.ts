@@ -60,6 +60,7 @@ export async function resourceLibraryFixture(
     compactTeamPreviewDisabled?: boolean;
     browserHandoffSkills?: boolean;
     piSession?: boolean;
+    openCodeSession?: boolean;
     antigravitySession?: boolean;
     localSkill?: boolean;
   } = {},
@@ -217,6 +218,22 @@ export async function resourceLibraryFixture(
                     kind: "session" as const,
                     source: "pi" as const,
                     logicalPath: "pi/fixture",
+                  },
+                ]
+              : []),
+            ...(options.openCodeSession && kind === "session"
+              ? [
+                  {
+                    ...resource(
+                      "session",
+                      "opencode",
+                      "Private OpenCode session",
+                      "user",
+                      { local: true, revision: 0 },
+                    ),
+                    kind: "session" as const,
+                    source: "opencode" as const,
+                    logicalPath: "opencode/fixture",
                   },
                 ]
               : []),

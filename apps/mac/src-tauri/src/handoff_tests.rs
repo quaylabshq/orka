@@ -3113,19 +3113,21 @@ async fn only_me_copies_keep_the_readable_pi_opencode_and_antigravity_conversati
             assert_eq!(body["id"], session);
             assert_eq!(body["kind"], "session");
             assert_eq!(body["expectedRevision"], 0);
-            assert_eq!(body["toolDetailsConsent"] == "selected", include_tools);
+            // Only a source whose tool calls Orka reads can record consent for them.
+            let with_tools = include_tools && source == "pi";
+            assert_eq!(
+                body["toolDetailsConsent"] == "selected",
+                with_tools,
+                "{source}"
+            );
             // What the service validates, stores and serves back to the person.
             let content = &body["content"];
             assert_eq!(content["format"], "orka-transcript-v1");
             assert_eq!(content["provider"], source);
-            assert_eq!(content["includeToolCalls"], include_tools);
+            assert_eq!(content["includeToolCalls"], with_tools, "{source}");
             let turns = content["turns"].as_array().unwrap();
             assert_eq!(readable_turns(turns), expected, "{source}");
-            assert_eq!(
-                tool_calls(turns),
-                usize::from(include_tools && source == "pi"),
-                "{source}"
-            );
+            assert_eq!(tool_calls(turns), usize::from(with_tools), "{source}");
             assert!(
                 !content.to_string().to_lowercase().contains("hidden"),
                 "{source}: {content}"
