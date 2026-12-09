@@ -241,9 +241,11 @@ pub fn too_broad(root: &Path, home: Option<&Path>) -> Option<&'static str> {
         }
     }
     let depth = root.components().count();
-    if (root.starts_with("/Volumes") && depth <= 3)
-        || (cfg!(target_os = "macos") && is_mount_root(root))
-    {
+    if root.starts_with("/Volumes") && depth <= 3 {
+        return Some("It is the top of a drive.");
+    }
+    #[cfg(target_os = "macos")]
+    if is_mount_root(root) {
         return Some("It is the top of a drive.");
     }
     if root.starts_with("/System")
@@ -283,23 +285,19 @@ pub fn too_broad(root: &Path, home: Option<&Path>) -> Option<&'static str> {
     None
 }
 
-/// Mirrors the non-macOS `sources::is_mount_root`: a different device from its parent.
+/// The top of a drive on macOS: a folder on a different device from its
+/// parent, where the app's macOS `sources::is_mount_root` asks `statfs` for
+/// the mount point. Only on macOS: Linux and Windows containers often
+/// bind-mount a checkout, which would look like the top of a drive.
+#[cfg(target_os = "macos")]
 fn is_mount_root(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let Some(parent) = path.parent() else {
-            return true;
-        };
-        match (fs::metadata(path), fs::metadata(parent)) {
-            (Ok(path), Ok(parent)) => path.dev() != parent.dev(),
-            _ => false,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        false
+    use std::os::unix::fs::MetadataExt;
+    let Some(parent) = path.parent() else {
+        return true;
+    };
+    match (fs::metadata(path), fs::metadata(parent)) {
+        (Ok(path), Ok(parent)) => path.dev() != parent.dev(),
+        _ => false,
     }
 }
 
