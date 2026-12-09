@@ -570,8 +570,9 @@ fn governed_projects_review_instruction_files() {
             .unwrap();
         resource["files"][0]["hash"].as_str().unwrap().to_owned()
     };
-    // The app waits for a review before it installs instruction files;
-    // thencee stages them for the same review.
+    // The app waits for a review before it installs instruction files,
+    // whatever your role; thencee stages them for the same review. Here you
+    // are the project's Owner.
     want.insert("AGENTS.md.incoming".into(), blob(AGENTS));
     want.insert("docs/CLAUDE.md.incoming".into(), blob(DOCS));
     assert_eq!(files(&checkout.root), want);

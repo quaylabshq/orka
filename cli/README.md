@@ -83,10 +83,12 @@ In the checkout, `pull` uses the same layout as Orka for Mac, with `.thencee/` i
 
 | Shared item       | Destination                                                                                                                                                                                                                                        |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Memory            | `.thencee/memory/`, with an index in `.thencee/memory/index.md`. Projects with owner review keep each memory in `.thencee/memory/resources/<id>/content.md`.                                                                                       |
-| Instruction files | Their place in the checkout, such as `AGENTS.md` or `docs/CLAUDE.md`. Projects with owner review stage them as `<file>.incoming` for you to check.                                                                                                 |
+| Memory            | `.thencee/memory/`, with an index in `.thencee/memory/index.md`. Governed projects keep each memory in `.thencee/memory/resources/<id>/content.md`.                                                                                                |
+| Instruction files | Their place in the checkout, such as `AGENTS.md` or `docs/CLAUDE.md`. Governed projects stage them as `<file>.incoming` for you to review, whatever your role, as Orka for Mac holds them for review.                                              |
 | Skills            | `.agents/skills/<name>/` and `.claude/skills/<name>/`                                                                                                                                                                                              |
 | Plans             | Codex and Claude plans in `.codex/plans/` or `.claude/plans/` (or Claude's `plansDirectory` setting). Pi, OpenCode and Antigravity plans, and any other path, in `.thencee/plans/`. Plans from an assistant thencee doesn't know yet are left out. |
+
+Projects created on a current Orka service are governed; some older projects aren't.
 
 Unlike the app, thencee doesn't write into Claude Code's own memory folder outside the checkout.
 
