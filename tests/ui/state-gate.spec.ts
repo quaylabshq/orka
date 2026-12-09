@@ -614,6 +614,20 @@ const states: Record<string, State> = {
       return page.getByRole("dialog", { name: "Share with team" });
     },
   },
+  "save as Only me: preview": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) => actions(page, "Private session notes"),
+    open: async (page) => {
+      await resourceLibraryFixture(page, { privateCloud: true });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await actions(page, "Private session notes").click();
+      await page.getByRole("menuitem", { name: "Save as Only me…" }).click();
+      const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+      await expect(dialog.getByText(/before compression/)).toBeVisible();
+      return dialog;
+    },
+  },
   "add global skills: list": {
     kind: "dialog",
     opener: addSkills,

@@ -1,44 +1,6 @@
 use super::*;
 use crate::memory_upload_review::{CONTEXT_LIMIT, LOCAL_REVIEW};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-
-/// One real HTTP exchange per expected queue operation. A repeat of a pending
-/// push or a changed request body fails at the transport boundary.
-async fn serve(
-    listener: tokio::net::TcpListener,
-    expected: Vec<(&'static str, Value, u16, Value)>,
-) {
-    for (route, expected_body, status, response) in expected {
-        let (socket, _) = listener.accept().await.unwrap();
-        let mut socket = BufReader::new(socket);
-        let mut line = String::new();
-        socket.read_line(&mut line).await.unwrap();
-        assert_eq!(line.trim_end(), format!("{route} HTTP/1.1"));
-        let mut length = 0;
-        loop {
-            line.clear();
-            assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-            if line == "\r\n" {
-                break;
-            }
-            if let Some((name, value)) = line.split_once(':') {
-                if name.eq_ignore_ascii_case("content-length") {
-                    length = value.trim().parse().unwrap();
-                }
-            }
-        }
-        let mut bytes = vec![0; length];
-        socket.read_exact(&mut bytes).await.unwrap();
-        let actual = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).unwrap()
-        };
-        assert_eq!(actual, expected_body);
-        let body = response.to_string();
-        socket.write_all(format!("HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
-    }
-}
+use crate::tests::serve;
 
 #[test]
 fn learned_memory_sync_keeps_frozen_request_across_restart_permissions_and_owner_decision() {

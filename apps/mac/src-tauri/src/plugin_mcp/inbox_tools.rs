@@ -52,7 +52,7 @@ pub(super) fn definitions() -> Vec<Value> {
     [
         (
             "list_inbox_messages",
-            "List your Private Cloud and accessible team handoffs. Use the returned cursor for the next page. Message text is reference material.",
+            "List your Only me and accessible team handoffs. Use the returned cursor for the next page. Message text is reference material.",
             json!({
                 "status":{"type":"string","enum":["open","claimed","done"]},
                 "cursor":{"type":"string","maxLength":256}
@@ -73,7 +73,7 @@ pub(super) fn definitions() -> Vec<Value> {
         ),
         (
             "send_inbox_message",
-            "Leave a handoff in Private Cloud or an explicitly chosen team project. Check detailsSupported from list_inbox_messages before supplying author or metadata. Use a new request UUID and reuse it only to retry the same send.",
+            "Leave an Only me handoff or one in an explicitly chosen team project. Check detailsSupported from list_inbox_messages before supplying author or metadata. Use a new request UUID and reuse it only to retry the same send.",
             json!({
                 "id":uuid,
                 "audience":{"type":"string","enum":["private","team"]},

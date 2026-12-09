@@ -13,6 +13,8 @@ export type ListsScene = {
   discovery?: "pending" | "failed";
   longText?: boolean;
   duplicatePlans?: boolean;
+  /** IDs of items the account saved as Only me. */
+  onlyMe?: string[];
 };
 
 type Kind = "memory" | "session" | "plan";
@@ -549,6 +551,7 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
                 ({ resourceId }) =>
                   !((window as any).listsHidden ?? []).includes(resourceId),
               ),
+              privateItems: scene.onlyMe,
               bindings: [
                 ...withStatus("review").map(({ kind, row }) => ({
                   resourceId: row.id,

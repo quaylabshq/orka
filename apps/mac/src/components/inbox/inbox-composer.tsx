@@ -234,7 +234,7 @@ export function InboxComposer({
               Choose a destination
             </option>
             {destinations.privateAvailable && (
-              <option value={PRIVATE}>Private Cloud</option>
+              <option value={PRIVATE}>Only me</option>
             )}
             {destinations.projects.map((project) => (
               <option key={project.id} value={project.id}>

@@ -213,6 +213,18 @@ test("the Location filter and each row's leading icon use the same words", async
   ]);
 });
 
+test("an item saved as Only me says so on its row and in the Location filter", async ({
+  page,
+}) => {
+  await open(page, "Plans", { onlyMe: ["plan-8"] });
+  const saved = rows(page).filter({ hasText: "Add skills popover build" });
+  await expect(saved.getByLabel("Only me")).toBeVisible();
+  await expect(rows(page).getByLabel("On this Mac")).toHaveCount(2);
+  await pick(page, "Location", "Only me");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(saved).toHaveCount(1);
+});
+
 test("a fork Orka made and has not shared yet reads On this Mac, on its row and in the Location filter", async ({
   page,
 }) => {

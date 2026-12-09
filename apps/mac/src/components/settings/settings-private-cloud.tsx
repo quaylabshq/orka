@@ -76,18 +76,18 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
   return (
     <section
       className="settings-group settings-private-cloud"
-      aria-label="Private Cloud"
+      aria-label="Only me items"
     >
       <div className="settings-row">
         <div>
-          <h3>Save all to Private Cloud</h3>
+          <h3>Save all as Only me</h3>
           <p id="private-cloud-bulk-hint">
-            Make a one-time copy of your eligible items from projects connected
-            to this Mac.
+            Make a one-time Only me copy of your items the team doesn’t have,
+            from projects connected to this Mac.
           </p>
         </div>
         <Switch
-          aria-label="Save all to Private Cloud"
+          aria-label="Save all as Only me"
           aria-describedby="private-cloud-bulk-hint"
           aria-controls="private-cloud-bulk-options"
           checked={showBulk}
@@ -97,7 +97,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
       </div>
       {preference.error && (
         <div className="settings-row">
-          <p role="alert">Couldn’t load Private Cloud settings.</p>
+          <p role="alert">Couldn’t load Only me settings.</p>
           <Button onClick={() => void preference.refresh()}>Try again</Button>
         </div>
       )}
@@ -110,8 +110,8 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
             <div>
               <h3>Allow read-only access via MCP</h3>
               <p id="private-cloud-mcp-hint">
-                Applies to all your Private Cloud copies. Each agent still needs
-                your approval.
+                Applies to all your Only me items. Each agent still needs your
+                approval.
               </p>
             </div>
             <Switch
@@ -128,7 +128,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
             <div>
               <p>
                 Save your sessions, skills, memories, plans, and instructions.
-                Existing cloud copies are kept.
+                Items already saved are kept.
               </p>
               {result && (
                 <p role="status">

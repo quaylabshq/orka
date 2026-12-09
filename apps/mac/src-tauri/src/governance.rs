@@ -1285,6 +1285,9 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     if action == "catalog" {
         db::set(&db, &format!("governance:{project_id}"), &result)?;
     }
+    if action == "private-saving" {
+        set_private_saving(&db, project_id, result["privateSaving"] == true)?;
+    }
     if !matches!(
         action.as_str(),
         "catalog"
@@ -1299,4 +1302,15 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
         SyncQueue::request(&db, project_id, Priority::User, "governance")?;
     }
     Ok(result)
+}
+
+/// Shows a project's Only me saving choice on this Mac until the next sync
+/// reloads the project list.
+pub(crate) fn set_private_saving(db: &Connection, project_id: &str, enabled: bool) -> Result<()> {
+    db.execute(
+        "UPDATE projects SET value=json_set(value,'$.privateSaving',json(?)) WHERE id=?",
+        (json!(enabled).to_string(), project_id),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
 }

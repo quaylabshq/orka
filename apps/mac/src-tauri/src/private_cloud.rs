@@ -5,13 +5,20 @@ use crate::{
     sync,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const ITEMS: &str = "/v2/cloud/private-items";
+const FILED: &str = "/v2/cloud/private-items/projects";
+const FILED_LIMIT: usize = 500;
 const PREFERENCES: &str = "/v2/cloud/session-preferences";
 const SNAPSHOT_CHANGED: &str = "This item changed. Review the updated copy before saving.";
+const TEAM_ITEM: &str = "The team already has this item.";
+/// The account's Only me items as the service last listed them.
+const LISTING: &str = "privateItems";
+const LISTING_MINUTES: i64 = 15;
 
 pub(crate) fn transcript(records: &[Value], provider: &str, include_tools: bool) -> Result<Value> {
     let mut turns = handoffs::transcript(records, include_tools)?;
@@ -80,9 +87,12 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
         || resource["deleted"] == true
         || resource["oversizedLocalSession"].is_object()
     {
-        return Err("This item is unavailable for Private Cloud.".into());
+        return Err("This item can’t be saved as Only me.".into());
     }
     if bulk {
+        if resource["local"] != true {
+            return Err(TEAM_ITEM.into());
+        }
         let source = crate::sources::for_resource(&project, &resource)
             .ok_or("Connect this item's source folder to this Mac.")?;
         crate::sources::validate(&source)?;
@@ -143,7 +153,7 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
             }
             json!({"text":text})
         }
-        _ => return Err("This category is unavailable for Private Cloud.".into()),
+        _ => return Err("This category can’t be saved as Only me.".into()),
     };
     let title = resource["title"]
         .as_str()
@@ -176,7 +186,7 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     let mut body = snapshot(input, false)?;
     let bytes = serde_json::to_vec(&body).map_err(|error| error.to_string())?;
     let digest = db::digest(&bytes);
-    let id = body["id"].as_str().ok_or("Missing item")?;
+    let id = body["id"].as_str().ok_or("Missing item")?.to_owned();
     if action == "preview-private-cloud" {
         let path = format!("{ITEMS}/{id}?metadata=1");
         let (revision, saved) = match sync::api_at(owner, origin, "GET", &path, None).await {
@@ -206,6 +216,9 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
         return Err(SNAPSHOT_CHANGED.into());
     }
     body["expectedRevision"] = json!(input["expectedRevision"].as_u64().ok_or(SNAPSHOT_CHANGED)?);
+    if one_space(owner, origin).await? {
+        body["projectId"] = input["projectId"].clone();
+    }
     resource_commands::context(&db::open()?, input)?;
     let saved = sync::api_at(
         owner,
@@ -215,8 +228,189 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
         Some(&body),
     )
     .await;
-    resource_commands::context(&db::open()?, input)?;
-    saved.map(|record| json!({"id":record["id"],"revision":record["revision"]}))
+    let db = db::open()?;
+    resource_commands::context(&db, input)?;
+    if saved.as_ref().is_err_and(|error| error == SAVING_OFF) {
+        let project = input["projectId"].as_str().ok_or("Choose a project")?;
+        crate::governance::set_private_saving(&db, project, false)?;
+    }
+    let record = saved.map_err(refusal)?;
+    remember(&db, owner, origin, &id)?;
+    Ok(json!({"id":record["id"],"revision":record["revision"]}))
+}
+
+/// Whether the service files Only me items under a project. An earlier service
+/// rejects the field. A failed check stops the save: an item sent without its
+/// project would skip the project's Owner switch.
+async fn one_space(owner: &str, origin: &str) -> Result<bool> {
+    Ok(
+        sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await?["oneSpace"]
+            == 1,
+    )
+}
+
+/// The refusal of a save into a project whose Owner turned Only me saving off.
+/// This Mac learns of the switch from it before the next sync.
+const SAVING_OFF: &str = "403: The project owner turned off Only me saving for this project";
+
+/// A refused save in plain words. The service adds a code to access refusals.
+fn refusal(error: String) -> String {
+    let Some(reason) = error.strip_prefix("403: ") else {
+        return error;
+    };
+    match reason.split_once(": ").map(|(code, _)| code) {
+        Some("not_member") => "You’re no longer a member of this project.".into(),
+        Some("project_archived") => "This project was archived.".into(),
+        Some("project_deleted") => "This project was deleted.".into(),
+        _ => reason.to_owned(),
+    }
+}
+
+fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
+    let scope = json!([owner, origin.trim_end_matches('/')]);
+    let listing = db::get(db, LISTING)?;
+    Ok(if listing["scope"] == scope {
+        listing
+    } else {
+        json!({"scope":scope,"ids":[]})
+    })
+}
+
+/// Adds a saved item to the list, and notes when, so a listing that started
+/// before the save keeps it.
+fn remember(db: &Connection, owner: &str, origin: &str, id: &str) -> Result<()> {
+    let mut listing = listing(db, owner, origin)?;
+    let ids = listing["ids"]
+        .as_array_mut()
+        .ok_or("Invalid Only me list")?;
+    if !ids.iter().any(|known| known == id) {
+        ids.push(json!(id));
+    }
+    listing["savedAt"][id] = json!(db::now());
+    db::set(db, LISTING, &listing)
+}
+
+/// IDs of the signed-in account's Only me items, for the Library.
+pub(crate) fn saved(db: &Connection) -> Result<Value> {
+    let (user, config) = (db::get(db, "user")?, db::get(db, "config")?);
+    let (Some(owner), Some(origin)) = (user.as_str(), config["apiUrl"].as_str()) else {
+        return Ok(json!([]));
+    };
+    Ok(listing(db, owner, origin)?["ids"].take())
+}
+
+/// Items saved before projects, grouped under the project that holds them on
+/// this Mac. An item that no project or several projects hold stays unfiled.
+fn unfiled(db: &Connection, items: &[Value]) -> Result<BTreeMap<String, Vec<String>>> {
+    let ids: Vec<_> = items
+        .iter()
+        .filter(|item| item["projectId"].is_null())
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    let mut holders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for row in db::rows(
+        db,
+        &format!(
+            "SELECT json_array(item, project) FROM (
+               SELECT id AS item, project FROM local_resources
+               UNION SELECT id, project FROM resources
+               UNION SELECT json_extract(value,'$.resource.resourceId'), project FROM drafts)
+             WHERE item IN (SELECT value FROM json_each(?1))
+               AND project IN (SELECT id FROM projects WHERE {})",
+            projects::ACTIVE
+        ),
+        &[&json!(ids).to_string()],
+    )? {
+        if let (Some(id), Some(project)) = (row[0].as_str(), row[1].as_str()) {
+            holders
+                .entry(id.to_owned())
+                .or_default()
+                .insert(project.to_owned());
+        }
+    }
+    let mut projects: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, holders) in holders {
+        let mut holders = holders.into_iter();
+        if let (Some(project), None) = (holders.next(), holders.next()) {
+            projects.entry(project).or_default().push(id);
+        }
+    }
+    Ok(projects)
+}
+
+/// Refreshes this Mac's list of the account's Only me items and files the ones
+/// saved before projects, on a service that files them. The list is reused for
+/// a while between syncs.
+pub(crate) async fn reconcile(
+    db: &Connection,
+    capabilities: &Value,
+    owner: &str,
+    origin: &str,
+) -> Result<()> {
+    if capabilities["oneSpace"] != 1 {
+        return Ok(());
+    }
+    let mut listing = listing(db, owner, origin)?;
+    let last = listing["listedAt"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+    if last.is_some_and(|at| {
+        chrono::Utc::now().signed_duration_since(at) < chrono::Duration::minutes(LISTING_MINUTES)
+    }) {
+        return Ok(());
+    }
+    // A failed listing waits as long as a successful one before the next try.
+    let started = db::now();
+    listing["listedAt"] = json!(started);
+    db::set(db, LISTING, &listing)?;
+    let items = saved_items(owner, origin).await?;
+    for (project, ids) in unfiled(db, &items)? {
+        for ids in ids.chunks(FILED_LIMIT) {
+            // A project that refuses leaves its items in the personal space.
+            let _ = sync::api_at(
+                owner,
+                origin,
+                "POST",
+                FILED,
+                Some(&json!({"projectId":project,"ids":ids})),
+            )
+            .await;
+        }
+    }
+    record_listing(db, owner, origin, &ids(&items), &started)
+}
+
+fn ids(items: &[Value]) -> BTreeSet<String> {
+    items
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Records a complete listing that started at `started`. Items saved since
+/// then stay listed.
+fn record_listing(
+    db: &Connection,
+    owner: &str,
+    origin: &str,
+    ids: &BTreeSet<String>,
+    started: &str,
+) -> Result<()> {
+    let mut listing = listing(db, owner, origin)?;
+    let since = |at: &Value| at.as_str().is_some_and(|at| at >= started);
+    let saved: serde_json::Map<String, Value> = listing["savedAt"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, at)| since(at))
+        .map(|(id, at)| (id.clone(), at.clone()))
+        .collect();
+    let mut ids = ids.clone();
+    ids.extend(saved.keys().cloned());
+    listing["ids"] = json!(ids);
+    listing["savedAt"] = json!(saved);
+    listing["listedAt"] = json!(started);
+    db::set(db, LISTING, &listing)
 }
 
 const SETTINGS: &str = "/v2/cloud/private-cloud-settings";
@@ -248,6 +442,9 @@ fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, S
         let Some(project_id) = project["id"].as_str() else {
             continue;
         };
+        if project["privateSaving"] == false {
+            continue;
+        }
         for kind in ["memory", "plan", "session", "skill"] {
             match crate::indexer::discover(&db, &project, kind) {
                 Ok(entries) => {
@@ -282,8 +479,8 @@ fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, S
     Ok((items, scan_errors))
 }
 
-async fn saved_private_ids(owner: &str, origin: &str) -> Result<BTreeSet<String>> {
-    let mut saved = BTreeSet::new();
+async fn saved_items(owner: &str, origin: &str) -> Result<Vec<Value>> {
+    let mut saved = Vec::new();
     let mut cursor = String::new();
     loop {
         check_account(owner, origin)?;
@@ -291,22 +488,16 @@ async fn saved_private_ids(owner: &str, origin: &str) -> Result<BTreeSet<String>
             "https://localhost/",
             [("limit", "100"), ("cursor", cursor.as_str())],
         )
-        .map_err(|_| "Invalid Private Cloud cursor")?
+        .map_err(|_| "Invalid Only me list cursor")?
         .query()
         .unwrap_or_default()
         .to_owned();
-        let page = sync::api_at(owner, origin, "GET", &format!("{ITEMS}?{query}"), None).await?;
-        for item in page["items"]
-            .as_array()
-            .ok_or("Invalid Private Cloud list")?
-        {
-            if let Some(id) = item["id"].as_str() {
-                saved.insert(id.to_owned());
-            }
-        }
+        let mut page =
+            sync::api_at(owner, origin, "GET", &format!("{ITEMS}?{query}"), None).await?;
+        saved.append(page["items"].as_array_mut().ok_or("Invalid Only me list")?);
         match page["nextCursor"].as_str() {
             Some(next) if !next.is_empty() && next != cursor => cursor = next.to_owned(),
-            Some(_) => return Err("Invalid Private Cloud cursor".into()),
+            Some(_) => return Err("Invalid Only me list cursor".into()),
             None => return Ok(saved),
         }
     }
@@ -340,10 +531,10 @@ pub(crate) async fn bulk_command(
     }
 
     static BULK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _guard = BULK
-        .try_lock()
-        .map_err(|_| "A Private Cloud save is already running.")?;
-    let mut saved_ids = saved_private_ids(owner, origin).await?;
+    let _guard = BULK.try_lock().map_err(|_| "A save is already running.")?;
+    let started = db::now();
+    let mut saved_ids = ids(&saved_items(owner, origin).await?);
+    let one_space = one_space(owner, origin).await?;
     let include_tools = preferences("cloud-session-preferences", owner, origin, None).await?
         ["includeToolCalls"]
         == true;
@@ -365,16 +556,25 @@ pub(crate) async fn bulk_command(
         let snapshot = tauri::async_runtime::spawn_blocking(move || snapshot(&selection, true))
             .await
             .map_err(|error| error.to_string())?;
-        let Ok(snapshot) = snapshot else {
-            failed += 1;
-            continue;
+        let mut snapshot = match snapshot {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                if error == TEAM_ITEM {
+                    skipped += 1;
+                } else {
+                    failed += 1;
+                }
+                continue;
+            }
         };
-        let snapshot_id = snapshot["id"]
-            .as_str()
-            .ok_or("Missing Private Cloud item ID")?;
+        let snapshot_id = snapshot["id"].as_str().ok_or("Missing item ID")?.to_owned();
+        let snapshot_id = snapshot_id.as_str();
         if saved_ids.contains(snapshot_id) {
             skipped += 1;
             continue;
+        }
+        if one_space {
+            snapshot["projectId"] = json!(project_id);
         }
         check_account(owner, origin)?;
         match sync::api_at(
@@ -395,7 +595,13 @@ pub(crate) async fn bulk_command(
             _ => failed += 1,
         }
     }
-    check_account(owner, origin)?;
+    record_listing(
+        &check_account(owner, origin)?,
+        owner,
+        origin,
+        &saved_ids,
+        &started,
+    )?;
     Ok(json!({"saved":saved,"skipped":skipped,"failed":failed,"scanErrors":scan_errors}))
 }
 

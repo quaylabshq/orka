@@ -2757,6 +2757,8 @@ impl<'a> SyncPass<'a> {
         let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
+        // Only me items are listed for the Library. A failure leaves the last list.
+        let _ = crate::private_cloud::reconcile(db, &capabilities, owner, origin).await;
         crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
             crate::sources::post_remote_pin(owner, origin, &body).await
         })

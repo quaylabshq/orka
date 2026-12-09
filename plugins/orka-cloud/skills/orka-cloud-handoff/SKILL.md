@@ -1,6 +1,6 @@
 ---
 name: orka-cloud-handoff
-description: Continue work from a shared Orka team or Private Cloud session, or send or assign an explicitly requested inbox handoff through Hosted MCP.
+description: Continue work from an Orka session shared with the team or saved as Only me, or send or assign an explicitly requested inbox handoff through Hosted MCP.
 ---
 
 # Hand off work through Orka Cloud
