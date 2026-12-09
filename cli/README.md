@@ -47,7 +47,7 @@ thencee never prints a credential. In a sandbox an assistant can also run `thenc
 
 ## Commands
 
-Every command takes `--json` and then prints one JSON object with `"ok"`; failures add `"error": {"code", "message"}`.
+Every command takes `--json` and then prints one JSON object with `"ok"`. Every failure adds `"error": {"code", "message"}`, including a `status` or `pull` that fails with a report to show, which keeps the rest of its fields.
 
 | Command                                                                            | What it does                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

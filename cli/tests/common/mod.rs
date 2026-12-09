@@ -168,6 +168,20 @@ pub struct Run {
 }
 
 impl Run {
+    /// Checks a failure's `--json`: no `ok`, and the error's code and the
+    /// start of its message.
+    pub fn fails_with(&self, code: &str, message: &str) {
+        let json = self.json();
+        assert_eq!(json["ok"], false, "{json}");
+        assert_eq!(json["error"]["code"], code, "{json}");
+        assert!(
+            json["error"]["message"]
+                .as_str()
+                .is_some_and(|text| text.starts_with(message)),
+            "{json}"
+        );
+    }
+
     pub fn json(&self) -> Value {
         serde_json::from_str(&self.stdout)
             .unwrap_or_else(|_| panic!("not JSON: {}{}", self.stdout, self.stderr))

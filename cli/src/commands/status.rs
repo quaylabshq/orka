@@ -5,7 +5,7 @@ use crate::api::{self, Api};
 use crate::config::{self, Link};
 use crate::credentials::{self, Origin, SIGN_IN};
 use crate::desktop::{self, Found};
-use crate::error::{Kind, Result};
+use crate::error::{Error, Kind, Result};
 use crate::paths::display;
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -24,14 +24,15 @@ pub fn status() -> Result<Output> {
     let linked = super::linked_here()?;
     let Some(credential) = credentials::current(&config, keyring.as_ref(), linked.as_deref())?
     else {
-        lines.push(if config.session.is_some() {
+        let problem = if config.session.is_some() {
             format!("The stored thencee credential is missing. {SIGN_IN}")
         } else {
             format!("Not signed in. {SIGN_IN}")
-        });
+        };
+        lines.push(problem.clone());
         json["signedIn"] = json!(false);
         json["state"] = json!("signed_out");
-        return Ok(finish(lines, json, &links, desktop.as_ref()).with_code(Kind::SignIn));
+        return Ok(finish(lines, json, &links, desktop.as_ref()).failing(Error::sign_in(problem)));
     };
     let session = config
         .session
@@ -117,19 +118,20 @@ pub fn status() -> Result<Output> {
         lines.push(format!("Expires: {}", describe_expiry(expiry)));
     }
     lines.push(format!("Credential: {}", credential.origin.describe()));
-    match state {
-        "live" => {}
-        "revoked" | "unavailable" => lines.push(said.clone()),
-        "expired" => lines.push(format!(
+    // What the state means, which is also why status failed, if it did.
+    let note = match state {
+        "live" => None,
+        "revoked" | "unavailable" => Some(said.clone()),
+        "expired" => Some(format!(
             "This sign-in expired on {}. {SIGN_IN}",
             describe_date(expires_at.as_deref().unwrap_or_default())
         )),
-        "unreachable" => lines.push(format!(
+        "unreachable" => Some(format!(
             "Couldn't reach {}, so thencee couldn't check the credential in {}.",
             credential.server,
             credentials::TOKEN_VARIABLE
         )),
-        _ => lines.push(match &checked_at {
+        _ => Some(match &checked_at {
             Some(at) => format!(
                 "Couldn't reach {}; this is the cached state from {at}.",
                 credential.server
@@ -139,7 +141,8 @@ pub fn status() -> Result<Output> {
                 credential.server
             ),
         }),
-    }
+    };
+    lines.extend(note.clone());
     let days = expires_at.as_deref().and_then(days_left);
     if state == "live" || state == "cached" {
         if let Some(days) = days.filter(|days| (1..=3).contains(days)) {
@@ -168,9 +171,13 @@ pub fn status() -> Result<Output> {
     json["credential"] = json!(credential.origin.key());
     json["checkedAt"] = json!(checked_at);
     let output = finish(lines, json, &links, desktop.as_ref());
-    Ok(match state {
-        "revoked" | "expired" => output.with_code(Kind::SignIn),
-        "unavailable" | "unreachable" => output.with_code(Kind::Failed),
+    let kind = match state {
+        "revoked" | "expired" => Some(Kind::SignIn),
+        "unavailable" | "unreachable" => Some(Kind::Failed),
+        _ => None,
+    };
+    Ok(match (kind, note) {
+        (Some(kind), Some(message)) => output.failing(Error { kind, message }),
         _ => output,
     })
 }

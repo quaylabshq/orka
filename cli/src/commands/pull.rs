@@ -3,7 +3,7 @@ use crate::api::Api;
 use crate::apply::{self, Outcome, State};
 use crate::config;
 use crate::desktop;
-use crate::error::{Error, Kind, Result};
+use crate::error::{Error, Result};
 use crate::files::digest;
 use crate::git;
 use crate::layout::{self, Target, Unit};
@@ -579,6 +579,10 @@ fn summary(
     if failed.is_empty() {
         output
     } else {
-        output.with_code(Kind::Failed)
+        output.failing(Error::failed(format!(
+            "Couldn't write {} shared item{}. See \"failed\" for why.",
+            failed.len(),
+            if failed.len() == 1 { "" } else { "s" }
+        )))
     }
 }

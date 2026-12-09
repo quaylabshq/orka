@@ -64,7 +64,10 @@ fn print(output: Output, json: bool) -> i32 {
     let written = if json {
         let mut value = output.json;
         if let Value::Object(fields) = &mut value {
-            fields.insert("ok".into(), json!(output.code == 0));
+            fields.insert("ok".into(), json!(output.error.is_none()));
+            if let Some(error) = &output.error {
+                fields.insert("error".into(), described(error));
+            }
         }
         writeln!(stdout, "{}", escaped(&value.to_string()))
     } else {
@@ -72,17 +75,19 @@ fn print(output: Output, json: bool) -> i32 {
     };
     // A closed pipe (`thencee status | head`) isn't worth a panic.
     let _ = written.and_then(|()| stdout.flush());
-    output.code
+    output.error.map_or(0, |error| error.kind.exit_code())
+}
+
+/// A failure as `--json` gives it.
+fn described(error: &Error) -> Value {
+    json!({"code":error.kind.code(),"message":error.message})
 }
 
 fn fail(error: Error, json: bool) -> i32 {
     if json {
         println!(
             "{}",
-            escaped(
-                &json!({"ok":false,"error":{"code":error.kind.code(),"message":error.message}})
-                    .to_string()
-            )
+            escaped(&json!({"ok":false,"error":described(&error)}).to_string())
         );
     } else {
         eprintln!("thencee: {}", printable(&error.message));

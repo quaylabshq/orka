@@ -127,6 +127,9 @@ fn login_status_and_logout() {
     assert!(!home.state("credentials.json").exists());
     assert!(home.read_state("config.json")["session"].is_null());
     assert_eq!(home.run(&home.path, &["status"]).code, 3);
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 3);
+    run.fails_with("sign_in_required", "Not signed in. Ask your assistant");
 }
 
 #[test]
@@ -441,6 +444,7 @@ fn a_token_and_an_unreachable_server_fail() {
     let run = home.run_with(&home.path, &["status", "--json"], &variables);
     assert_eq!(run.code, 1, "{}", run.stdout);
     run.shows_no_secret();
+    run.fails_with("failed", "Couldn't reach http://127.0.0.1:9");
     assert_eq!(run.json()["state"], "unreachable");
     assert_eq!(run.json()["signedIn"], false);
     let run = home.run_with(&home.path, &["status"], &variables);
@@ -668,6 +672,10 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
     home.sign_in(&revoked.origin, grant());
     let run = home.run(&home.path, &["status", "--json"]);
     assert_eq!(run.code, 3);
+    run.fails_with(
+        "sign_in_required",
+        "This thencee sign-in expired or was revoked.",
+    );
     let ended = run.json();
     assert_eq!(ended["state"], "revoked");
     for key in ["grant", "expiresAt", "expiresInDays"] {
@@ -701,7 +709,13 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
         run.stdout
     );
     assert!(!run.stdout.contains("Expires:") && !run.stdout.contains("Access:"));
-    let ended = home.run(&home.path, &["status", "--json"]).json();
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 3);
+    run.fails_with(
+        "sign_in_required",
+        "This sign-in expired on 1 Jan 2020 at 00:00 UTC.",
+    );
+    let ended = run.json();
     assert_eq!(ended["state"], "expired");
     for key in ["grant", "expiresAt", "expiresInDays"] {
         assert_eq!(ended[key], Value::Null, "{key}");
@@ -732,6 +746,7 @@ fn a_server_that_turned_sign_in_off_is_not_a_sign_out() {
     home.sign_in(&server.origin, grant());
     let run = home.run(&home.path, &["status", "--json"]);
     assert_eq!(run.code, 1);
+    run.fails_with("failed", "This server has turned off thencee sign-in.");
     let status = run.json();
     assert_eq!(status["state"], "unavailable");
     assert_eq!(status["signedIn"], true);

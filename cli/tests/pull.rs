@@ -1034,6 +1034,10 @@ fn edits_to_a_staged_skill_keep_it_whole() {
     checkout.write(&format!("{incoming}/SKILL.md"), "Half-merged review.\n");
 
     project.update(SKILL, &[("SKILL.md", "Newer team review.\n")]);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1);
+    run.fails_with("failed", "Couldn't write 1 shared item.");
+    assert_eq!(run.json()["failed"][0]["path"], ".agents/skills/review");
     let run = home.run(&checkout.root, &["pull"]);
     assert_eq!(run.code, 1);
     assert!(

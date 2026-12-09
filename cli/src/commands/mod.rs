@@ -17,17 +17,19 @@ pub use status::status;
 use crate::api::Api;
 use crate::config::{self, Config};
 use crate::credentials::{self, Credential, Origin, SIGN_IN};
-use crate::error::{Error, Kind, Result};
+use crate::error::{Error, Result};
 use crate::git;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
-/// What a command prints: text for people, JSON for `--json`, and the exit code.
+/// What a command prints: text for people, JSON for `--json`, and, when it
+/// failed although it has a report to show, why.
 pub struct Output {
     pub text: String,
     pub json: Value,
-    pub code: i32,
+    /// Sets the exit code, and the `error` that `--json` adds.
+    pub error: Option<Error>,
 }
 
 impl Output {
@@ -35,12 +37,12 @@ impl Output {
         Self {
             text: text.into(),
             json,
-            code: 0,
+            error: None,
         }
     }
 
-    pub fn with_code(mut self, kind: Kind) -> Self {
-        self.code = kind.exit_code();
+    pub fn failing(mut self, error: Error) -> Self {
+        self.error = Some(error);
         self
     }
 }
