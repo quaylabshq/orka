@@ -977,7 +977,8 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
         })]
     );
 
-    // A project's error leaves the pass synced, and the report counts it.
+    // A project's error leaves the pass done, but the report says it failed
+    // and gives the first project error.
     service.fail("/v2/sync/pull", 404);
     let (code, output) = exit(
         &parse(&["--json", "--expect-account", &owner])
@@ -985,14 +986,12 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
             .execute(proceed),
     );
     assert_eq!(code, 0, "{output}");
-    assert_eq!(
-        output["projects"][0]["errors"].as_array().unwrap().len(),
-        1,
-        "{output}"
-    );
-    let synced = service.reports().pop().unwrap();
-    assert_eq!(synced["projects"][0]["failed"], 1);
-    assert_eq!(synced["outcome"], "synced");
+    let errors = output["projects"][0]["errors"].as_array().unwrap().clone();
+    assert_eq!(errors.len(), 1, "{output}");
+    let failed = service.reports().pop().unwrap();
+    assert_eq!(failed["projects"][0]["failed"], 1);
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(failed["error"], errors[0]);
     service.recover();
 
     service.fail("/v2/sync/pull", 503);

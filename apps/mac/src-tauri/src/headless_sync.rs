@@ -368,8 +368,14 @@ async fn report(scope: &Scope, projects: &[Value], error: Option<&str>) {
 /// The report of a run: the API's `syncReportRequest`, in
 /// `packages/protocol/src/sync.ts` of orka-api. `written` counts what the pull
 /// brought and applied, and `failed` the project's open errors. The app keeps
-/// no count of unchanged or held files, so those stay 0.
+/// no count of unchanged or held files, so those stay 0. A pass that left a
+/// project with errors failed too, and reports the first of them.
 fn report_body(device: &str, projects: &[Value], error: Option<&str>) -> Value {
+    let error = error.or_else(|| {
+        projects
+            .iter()
+            .find_map(|project| project["errors"].get(0)?.as_str())
+    });
     let projects = projects
         .iter()
         .take(1000)
