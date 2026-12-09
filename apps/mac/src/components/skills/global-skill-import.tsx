@@ -339,14 +339,13 @@ function AddSkills({
       (scan?.skills ?? [])
         .map((skill) => {
           const { name, description } = readSkillMarkdown(skill.markdown);
+          const count = scan?.usage?.counts[skill.id];
           return {
             ...skill,
             folder: skill.name,
             name: name || skill.name,
             description,
-            count: usageCounted(skill.sources)
-              ? scan?.usage?.counts[skill.id]
-              : undefined,
+            count: count || usageCounted(skill.sources) ? count : undefined,
           };
         })
         .sort(

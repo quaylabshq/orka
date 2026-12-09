@@ -349,8 +349,10 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
     assistant_cli(&f, "codex");
     assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
     assert_eq!(gemini(), None);
+    // Antigravity reads `.agents/skills` only inside a project, so its CLI
+    // claims `~/.gemini/skills` but not the shared folder.
     let antigravity = assistant_cli(&f, "agy");
-    assert_eq!(shared(), json!(["codex", "opencode", "pi", "antigravity"]));
+    assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
     assert_eq!(gemini(), Some(json!(["antigravity"])));
 
     // A file that cannot run is not an installed assistant.

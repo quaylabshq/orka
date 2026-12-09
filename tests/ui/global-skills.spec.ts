@@ -106,7 +106,7 @@ async function fixture(page: Page, mode = "normal") {
       {
         id: "agents",
         name: "team-update",
-        sources: ["codex", "opencode", "pi", "antigravity"],
+        sources: ["codex", "opencode", "pi"],
         path: "/Users/test/.agents/skills/team-update",
         markdown:
           "---\nname: Team update\ndescription: Draft a short update for the team.\n---\n# Update",
@@ -322,7 +322,7 @@ async function fixture(page: Page, mode = "normal") {
                     codex: 8,
                     agents: 2,
                     opencode: 0,
-                    pi: 0,
+                    pi: 5,
                     antigravity: 0,
                   }
                 : {},
@@ -502,7 +502,7 @@ for (const viewport of [
     });
     const row = (name: string) =>
       dialog.locator(".add-skills-row", { hasText: name });
-    const shared = "Codex, OpenCode, Pi, and Antigravity";
+    const shared = "Codex, OpenCode, and Pi";
     for (const [name, assistants, logos] of [
       ["Code review", "Codex", 1],
       ["Incident summary", "OpenCode", 0],
@@ -529,7 +529,7 @@ for (const viewport of [
     await expect(peek).toContainText("/Users/test/.agents/skills/team-update");
     await expect(peek.getByText(shared, { exact: true })).toBeVisible();
     await expect(pick(page, "Team update")).toHaveAccessibleDescription(
-      new RegExp(`^Team update ${shared} Draft (?!.*Antigravity)`),
+      new RegExp(`^Team update ${shared} Draft (?!.*OpenCode)`),
     );
     const peekBox = (await peek.boundingBox())!;
     expect(peekBox.x).toBeGreaterThanOrEqual(0);
@@ -666,7 +666,7 @@ test("clearing a no-match search shows rankings that arrived during hover", asyn
   await expect(names.first()).toHaveText("Extra skill 0");
 });
 
-test("only skills that Codex or Claude load show how many chats used them", async ({
+test("chat counts show for skills that Codex or Claude load and for any skill a chat used", async ({
   page,
 }) => {
   await fixture(page, "usage-ready");
@@ -675,22 +675,20 @@ test("only skills that Codex or Claude load show how many chats used them", asyn
   const names = dialog.locator(".add-skills-name");
   await expect(names.first()).toHaveText("Extra skill 0");
   const order = await names.allTextContents();
-  expect(order.slice(0, 4)).toEqual([
+  expect(order.slice(0, 5)).toEqual([
     "Extra skill 0",
     "Writing guide",
     "Code review",
+    "Migration writer",
     "Team update",
   ]);
-  expect(order.slice(-3)).toEqual([
-    "Incident summary",
-    "Migration writer",
-    "Onboarding check",
-  ]);
+  expect(order.slice(-2)).toEqual(["Incident summary", "Onboarding check"]);
   const search = dialog.getByRole("searchbox", {
     name: "Search global skills",
   });
   const peek = dialog.getByRole("tooltip");
   for (const [name, usage] of [
+    ["Migration writer", "Detected in 5 chats"],
     ["Team update", "Detected in 2 chats"],
     ["Extra skill 1", "Detected in 0 chats"],
   ]) {
@@ -700,7 +698,6 @@ test("only skills that Codex or Claude load show how many chats used them", asyn
   }
   for (const [name, description] of [
     ["Incident summary", "Summarize an incident"],
-    ["Migration writer", "Write a reversible migration."],
     ["Onboarding check", "Walk through first-run setup."],
   ]) {
     await search.fill(name);

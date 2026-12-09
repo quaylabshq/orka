@@ -270,7 +270,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                     "title":nullable("string"),
                     "logicalPath":nullable("string"),
                     "revision":{},
-                    "providers":{"type":"array","items":{"type":"string"},"description":"For a global skill, the assistants that the folders it was found in belong to: codex, claude, opencode, pi or antigravity. An assistant's own folder names only that assistant, even when another assistant also loads it. The shared ~/.agents/skills folder names whichever of codex, opencode, pi and antigravity are installed on this machine, or codex when none is found."},
+                    "providers":{"type":"array","items":{"type":"string"},"description":"For a global skill, the assistants that the folders it was found in belong to: codex, claude, opencode, pi or antigravity. An assistant's own folder names only that assistant, even when another assistant also loads it. The shared ~/.agents/skills folder names whichever of codex, opencode and pi are installed on this machine, or codex when none is found."},
                     "files":objects(),
                     "snapshotHash":{"type":"string"}
                 }), &["skillId","origin","sourceId","title","logicalPath","files","snapshotHash"])},

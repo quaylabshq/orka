@@ -432,7 +432,7 @@ export async function skillsIndexFixture(page: Page, scene: SkillsScene = {}) {
     // the folder those assistants share with Codex.
     const otherFolders: [string[], string][] = [
       [["opencode"], ".config/opencode"],
-      [["codex", "opencode", "pi", "antigravity"], ".agents"],
+      [["codex", "opencode", "pi"], ".agents"],
       [["pi"], ".pi/agent"],
       [["antigravity"], ".gemini/config"],
     ];

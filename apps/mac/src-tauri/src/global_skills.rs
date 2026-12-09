@@ -42,8 +42,9 @@ pub struct Scan {
 /// Assistants whose own global skill folders Orka reads and installs into.
 pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "antigravity"];
 
-/// Assistants that can load `~/.agents/skills`. Claude Code does not.
-const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
+/// Assistants that load `~/.agents/skills`. Claude Code does not, and
+/// Antigravity reads `.agents/skills` only inside a project.
+const AGENTS_FOLDER_READERS: [&str; 3] = ["codex", "opencode", "pi"];
 
 /// Where an assistant keeps its global skills.
 pub(crate) struct SkillFolders {
@@ -64,7 +65,10 @@ pub(crate) fn assistant_skills(assistant: &str) -> Result<SkillFolders> {
     })
 }
 
-/// An assistant's global skill folders for this home and environment.
+/// An assistant's global skill folders in `home`, with `var` reading the
+/// variables that move OpenCode's and Pi's folders. Codex's and Claude's
+/// homes still come from the process environment, and Antigravity's folders
+/// depend on whether its CLI is found.
 fn folders(
     assistant: &str,
     home: &Path,
@@ -101,10 +105,11 @@ fn folders(
         }
         "antigravity" => {
             // `~/.gemini` is Gemini CLI's too, so Antigravity's home is its own
-            // configuration folder. Its app and CLI both read the skills there.
-            // The app also reads its older data folder's, and the CLI its own
-            // data folder's and `~/.gemini/skills`. Gemini CLI reads that last
-            // folder too, so it is Antigravity's only when its CLI is installed.
+            // configuration folder, whose skills its app, CLI and IDE all read.
+            // The IDE also reads the legacy `antigravity/skills`, and the CLI
+            // its own data folder's and `~/.gemini/skills`. Gemini CLI reads
+            // that last folder too, so it is Antigravity's only when its CLI
+            // is installed.
             let gemini = home.join(".gemini");
             let mut also_read = vec![
                 gemini.join("antigravity/skills"),

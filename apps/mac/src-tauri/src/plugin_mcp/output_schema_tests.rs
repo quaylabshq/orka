@@ -108,7 +108,7 @@ fn list_local_skills_describes_which_assistants_a_global_skill_names() {
     for fact in [
         "codex, claude, opencode, pi or antigravity",
         "names only that assistant, even when another assistant also loads it",
-        "or codex when none is found",
+        "names whichever of codex, opencode and pi are installed on this machine, or codex when none is found",
     ] {
         assert!(description.contains(fact), "{fact}: {description}");
     }
