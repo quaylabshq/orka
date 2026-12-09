@@ -500,32 +500,43 @@ fn pull_writes_what_the_app_writes() {
     assert!(!block.contains(&"/AGENTS.md.incoming".to_owned()));
 }
 
+/// Git still sees what thencee didn't write: a committed copy of a shared
+/// skill, and, once thencee holds files in the checkout, a file of yours
+/// that already has the text of an item the team adds.
 #[test]
 fn git_still_sees_what_thencee_did_not_write() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    // A committed copy of the shared skill, and an AGENTS.md of yours that
-    // already has the shared text.
+    // A committed copy of the shared skill.
     for (path, text) in project.texts(SKILL) {
         checkout.write(&format!(".agents/skills/review/{path}"), &text);
     }
     git(&checkout.root, &["add", ".agents"]);
     git(&checkout.root, &["commit", "--quiet", "-m", "Skill"]);
-    checkout.write("AGENTS.md", &project.text(AGENTS));
     let output = pull(&home, &checkout);
     // One copy is yours and unchanged; thencee adds the other.
     assert_eq!(output["kinds"]["skills"], counts(1, 0, 0, 0));
-    assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
+
+    let rules = "Rules for the library.\n";
+    checkout.write("lib/AGENTS.md", rules);
+    project.add(
+        AGENTS,
+        "3c000000-0000-4000-8000-000000000003",
+        "instructions/lib/AGENTS.md",
+        &[("content.md", rules)],
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kinds"]["instructions"], counts(0, 0, 3, 0));
 
     let block = exclude_block(&checkout);
     assert!(block.contains(&"/.claude/skills/review/".to_owned()));
     assert!(!block.contains(&"/.agents/skills/review/".to_owned()));
-    assert!(!block.contains(&"/AGENTS.md".to_owned()));
+    assert!(!block.contains(&"/lib/AGENTS.md".to_owned()));
     // A new file of yours in the committed skill folder still shows.
     checkout.write(".agents/skills/review/notes.md", "Mine.\n");
     assert_eq!(
         untracked(&checkout),
-        [".agents/skills/review/notes.md", "AGENTS.md"]
+        [".agents/skills/review/notes.md", "lib/AGENTS.md"]
     );
 }
 
@@ -1718,6 +1729,32 @@ fn a_missing_worktree_is_named_until_repaired() {
     let output = pull(&home, &checkout);
     assert_eq!(output["warnings"], json!([]));
     assert_eq!(shown(&moved), "?? AGENTS.md\n");
+}
+
+/// A checkout moved by hand with its Git folder, as a main checkout is, has
+/// no record at its new place. Its first pull there takes each file that is
+/// exactly what it would write as its own, so nothing it wrote shows, and
+/// later team versions replace them.
+#[test]
+fn a_checkout_moved_with_its_git_folder_takes_back_its_files() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let moved = checkout.root.with_file_name("app-renamed");
+    fs::rename(&checkout.root, &moved).unwrap();
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    let output = home.run(&moved, &["pull", "--json"]).json();
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(shown(&moved), "");
+    assert_eq!(would_add(&moved), Vec::<String>::new());
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let output = home.run(&moved, &["pull", "--json"]).json();
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        "Newer team rules.\n"
+    );
 }
 
 /// A worktree's record follows it through `git worktree move`: pulls in
