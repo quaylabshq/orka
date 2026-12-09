@@ -167,8 +167,13 @@ pub(crate) fn preview_with_current(
         &format!("upload-preview:{token}"),
         &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":input["projectId"],"resourceId":input["resourceId"],"uploadId":input["uploadId"],"queue":row,"current":current,"source":source,"expires":expires}),
     )?;
+    let note = if project["knowledgeRole"] == "consumer" {
+        "This queued snapshot isn’t sent while you’re a consumer. Files on this Mac are kept; later local edits are not included."
+    } else {
+        "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included."
+    };
     Ok(
-        json!({"previewToken":token,"title":selected["title"],"kind":"plan","revision":current["revision"],"before":before,"files":files,"beforeManifest":before_manifest,"afterManifest":after_manifest,"note":"Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included."}),
+        json!({"previewToken":token,"title":selected["title"],"kind":"plan","revision":current["revision"],"before":before,"files":files,"beforeManifest":before_manifest,"afterManifest":after_manifest,"note":note}),
     )
 }
 
@@ -351,15 +356,19 @@ fn memory_preview(db: &Connection, input: &Value, row: &Value) -> Result<Value> 
     let expires = chrono::Utc::now().timestamp() + 600;
     let mut preview = input.clone();
     preview["kind"] = json!("memory");
+    let project = active_context(db, input)?;
     // Keeping a private copy is also possible while the source is disconnected.
-    preview["source"] =
-        source_identity(&active_context(db, input)?, resource).unwrap_or(Value::Null);
+    preview["source"] = source_identity(&project, resource).unwrap_or(Value::Null);
     preview["queue"] = row.clone();
     preview["expires"] = json!(expires);
     db::set(db, &format!("upload-preview:{token}"), &preview)?;
+    let note = if project["knowledgeRole"] == "consumer" {
+        "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it."
+    } else {
+        "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review."
+    };
     Ok(
-        json!({"kind":"memory","previewToken":token,"title":resource["title"],"files":files,"afterManifest":manifest,
-        "note":"This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review."}),
+        json!({"kind":"memory","previewToken":token,"title":resource["title"],"files":files,"afterManifest":manifest,"note":note}),
     )
 }
 

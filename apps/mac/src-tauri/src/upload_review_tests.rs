@@ -552,6 +552,41 @@ fn oversized_memory_review_preserves_frozen_bytes_and_rechecks_sharing_before_re
     );
 }
 
+#[tokio::test]
+async fn a_consumer_reviews_queued_uploads_without_an_offer_to_send_them() {
+    let (mut f, input, current, mut frozen, _) = prepare();
+    f.project["role"] = json!("member");
+    f.project["knowledgeRoles"] = json!(true);
+    f.project["knowledgeRole"] = json!("consumer");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    assert_eq!(
+        upload_review::preview_with_current(&f.db, &input, &current).unwrap()["note"],
+        "This queued snapshot isn’t sent while you’re a consumer. Files on this Mac are kept; later local edits are not included."
+    );
+    frozen["resource"]["kind"] = json!("memory");
+    frozen["resource"]["logicalPath"] = json!("knowledge/release.md");
+    f.db.execute(
+        "UPDATE outbox SET value=?, error=? WHERE id=?",
+        rusqlite::params![
+            frozen.to_string(),
+            crate::memory_upload_review::CONTEXT_LIMIT,
+            input["uploadId"].as_str()
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        upload_review::preview(&f.db, &input).await.unwrap()["note"],
+        "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it."
+    );
+}
+
 #[test]
 fn upgraded_memory_retry_retains_original_id_route_and_snapshot() {
     let (f, mut input, _, mut frozen, _) = prepare();

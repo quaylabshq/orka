@@ -409,7 +409,9 @@ export async function syncAttentionFixture(
                       binary: false,
                     },
                   ],
-                  note: "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review.",
+                  note: options.consumer
+                    ? "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it."
+                    : "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review.",
                 };
               return {
                 previewToken: `review-${fixture.uploadPreviewCount}`,
@@ -430,7 +432,9 @@ export async function syncAttentionFixture(
                 afterManifest: [
                   { path: "content.md", hash: "queued-plan", binary: false },
                 ],
-                note: "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.",
+                note: options.consumer
+                  ? "This queued snapshot isn’t sent while you’re a consumer. Files on this Mac are kept; later local edits are not included."
+                  : "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.",
               };
             }
             if (
