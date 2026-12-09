@@ -276,6 +276,36 @@ test("unsaved permission edits wait before the review, and offline stops it", as
   });
 });
 
+test("a review that loads slowly returns focus to Review roles when it closes", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (
+          command: string,
+          args?: { action?: string },
+        ) => Promise<unknown>;
+      };
+    };
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (args?.action === "knowledge-roles-preview")
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      return invoke(command, args);
+    };
+  });
+  await button(settings, "Review roles").click();
+  await expect(reviewDialog(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(reviewDialog(page)).toBeHidden();
+  await expect(button(settings, "Review roles")).toBeFocused();
+});
+
 test("the Owner changes any role but their own", async ({ page }) => {
   const settings = await settingsFixture(page, {
     knowledgeRoles: "converted",

@@ -718,7 +718,8 @@ export const SettingsPermissions = forwardRef<
           {owner && (
             <Button
               variant="primary"
-              disabled={dirty || !online || loadingReview}
+              disabled={dirty || !online}
+              aria-disabled={loadingReview || undefined}
               onClick={() => void reviewRoles()}
             >
               {loadingReview && <ActivityIndicator />}
