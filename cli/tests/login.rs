@@ -136,10 +136,6 @@ fn login_errors_are_explained() {
         )
     };
     let said = |name: &str| errors[name]["body"]["error"].as_str().unwrap().to_owned();
-    let limit = format!(
-        "{} The ticket stays valid until it expires.",
-        said("signInLimit")
-    );
     let answers: Vec<((u16, Value), i32, String)> = vec![
         (api("invalidTicket"), 3, said("invalidTicket")),
         // A replayed ticket signed its sign-in out, and the service says so.
@@ -149,7 +145,8 @@ fn login_errors_are_explained() {
             3,
             "That ticket is used, expired or unknown. Ask your assistant for a new one.".into(),
         ),
-        (api("signInLimit"), 1, limit),
+        // The cap on one connection's or one account's sign-ins.
+        (api("signInLimit"), 1, said("signInLimit")),
         // Servers before the code say it in words.
         (
             (

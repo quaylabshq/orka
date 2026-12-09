@@ -1,5 +1,5 @@
 {
-  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at df39b93, unchanged apart from this note and the repository's formatting. Copy it again when the API's sign-in contract changes.",
+  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at a4e9244 (feat/cli-login), unchanged apart from this note and the repository's formatting. Copy it again when the API's sign-in contract changes.",
   "loginRequest": {
     "ticket": "thencee_ticket_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     "label": "work laptop",
@@ -36,6 +36,26 @@
       "kinds": ["memory", "instructions", "plan"],
       "write": false
     }
+  },
+  "connectionList": {
+    "cliLoginAvailable": true,
+    "items": [
+      {
+        "id": "1679091c-5a88-4faf-afb5-e6087eb1b2dc",
+        "mcpExpired": false,
+        "cliLogins": [
+          {
+            "id": "8f14e45f-ceea-467a-9575-6b8d7b6d3f21",
+            "label": "work laptop",
+            "platform": "linux",
+            "write": false,
+            "createdAt": "2026-12-09T18:00:00.000Z",
+            "expiresAt": "2027-01-08T18:00:00.000Z",
+            "lastUsedAt": null
+          }
+        ]
+      }
+    ]
   },
   "invalidLoginRequests": [
     {},

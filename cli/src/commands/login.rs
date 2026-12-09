@@ -70,12 +70,15 @@ pub fn login(
                 "This server doesn't offer thencee sign-in yet.",
             ))
         }
-        // Too many sign-ins on the connection or account. Servers before the
-        // `sign_in_limit` code say so in words.
+        // Too many sign-ins on the connection or account; the ticket stays
+        // unused. Servers before the `sign_in_limit` code say so in words,
+        // without saying the ticket still works.
         (429, code) if code == Some("sign_in_limit") || said.contains("thencee sign-ins") => {
-            return Err(Error::failed(format!(
-                "{said} The ticket stays valid until it expires."
-            )))
+            return Err(Error::failed(if said.contains("ticket") {
+                said
+            } else {
+                format!("{said} The ticket stays valid until it expires.")
+            }))
         }
         (429, _) => return Err(Error::failed("Too many sign-ins; try again later.")),
         (status, _) => return Err(api::failure(status, &reply.body)),
