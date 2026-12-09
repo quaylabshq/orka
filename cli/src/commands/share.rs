@@ -133,6 +133,10 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             }),
         ));
     }
+    // A consumer can't share any kind, so this comes before the grant.
+    if row["knowledgeRole"] == "consumer" {
+        return Err(consumer(row));
+    }
     // The service hides a kind the sign-in's grant leaves out from the
     // project's rules too, so the grant is checked first.
     if let Some(kinds) = signed.grant["kinds"].as_array() {
@@ -181,6 +185,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     let mut result = if require_approval {
         let request = post(
             &signed,
+            row,
             "/v2/governance/action",
             &json!({"action":"submit","input":{"projectId":project_id,"change":change}}),
             &id,
@@ -189,6 +194,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     } else {
         post(
             &signed,
+            row,
             &selected_path(&capabilities, &change, local.edited_at),
             &change,
             &id,
@@ -473,10 +479,23 @@ fn register_device(signed: &Signed, device: &str) -> Result<()> {
     signed.api.post("/v2/devices", &registration).map(|_| ())
 }
 
-/// Posts a change. A refusal is final and an unsent request changed nothing;
-/// when the request may have arrived without an answer, running the command
-/// again is safe because the service knows the request ID.
-fn post(signed: &Signed, path: &str, body: &Value, id: &str) -> Result<Value> {
+/// Why a consumer can't share. Only the Owner changes an Admin's role.
+fn consumer(project: &Value) -> Error {
+    let ask = if project["role"] == "admin" {
+        "its Owner"
+    } else {
+        "its Owner or an Admin"
+    };
+    Error::failed(format!(
+        "You're a consumer in {}, so you can pull its shared items but can't share. Ask {ask} to make you a contributor.",
+        one_line(project["name"].as_str().unwrap_or("this project"))
+    ))
+}
+
+/// Posts a change to `project`. A refusal is final and an unsent request
+/// changed nothing; when the request may have arrived without an answer,
+/// running the command again is safe because the service knows the request ID.
+fn post(signed: &Signed, project: &Value, path: &str, body: &Value, id: &str) -> Result<Value> {
     let unconfirmed = |error: Error| {
         Error::failed(format!(
             "{} thencee couldn't confirm the share. It's safe to run the same command again; the request ID stays {id}.",
@@ -487,6 +506,10 @@ fn post(signed: &Signed, path: &str, body: &Value, id: &str) -> Result<Value> {
         Ok(reply) if (200..300).contains(&reply.status) => Ok(reply.body),
         Ok(reply) if reply.status >= 500 => {
             Err(unconfirmed(crate::api::failure(reply.status, &reply.body)))
+        }
+        // The role may have changed since the project list was read.
+        Ok(reply) if reply.status == 403 && reply.body["code"] == "knowledge_role_consumer" => {
+            Err(consumer(project))
         }
         Ok(reply) => Err(crate::api::failure(reply.status, &reply.body)),
         Err((Delivery::Unsent, error)) => Err(Error::failed(format!(

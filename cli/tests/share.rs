@@ -34,6 +34,8 @@ struct Service {
     catalog: Arc<Mutex<Value>>,
     /// Whether device registration is refused.
     refuse_devices: Arc<AtomicBool>,
+    /// The project list.
+    projects: Arc<Mutex<Value>>,
 }
 
 impl Service {
@@ -64,11 +66,14 @@ impl Service {
             .collect();
         let feed = Arc::new(Mutex::new(existing));
         let submitted: Arc<Mutex<Option<Value>>> = Arc::default();
-        let projects = json!([{"id":project,"name":"Team","governed":governed,"role":role,"sources":[{"id":source,"name":"app","remoteKey":remote_key("github.com/org/app")}]}]);
+        let projects = Arc::new(Mutex::new(
+            json!([{"id":project,"name":"Team","governed":governed,"role":role,"sources":[{"id":source,"name":"app","remoteKey":remote_key("github.com/org/app")}]}]),
+        ));
+        let listed = projects.clone();
         let server = Server::start(move |request| {
             let path = request.path();
             match (request.method.as_str(), path) {
-                ("GET", "/v2/projects") => reply(200, projects.clone()),
+                ("GET", "/v2/projects") => reply(200, listed.lock().unwrap().clone()),
                 ("GET", "/v2/projects/capabilities") => {
                     reply(200, json!({"selectedSharing":1,"memoryHold":1}))
                 }
@@ -147,6 +152,7 @@ impl Service {
             grant,
             catalog,
             refuse_devices,
+            projects,
         }
     }
 
@@ -589,6 +595,40 @@ fn kinds_outside_the_grant_are_the_sign_ins() {
         .all(|request| request.method != "PUT"
             && request.path() != "/v2/sharing/selected"
             && request.json()["action"] != "submit"));
+}
+
+/// A consumer is told so, whether the project list or the service says it.
+#[test]
+fn consumers_are_told_to_ask_for_contributor() {
+    let member = "You're a consumer in Team, so you can pull its shared items but can't share. Ask its Owner or an Admin to make you a contributor.";
+    let admin = "You're a consumer in Team, so you can pull its shared items but can't share. Ask its Owner to make you a contributor.";
+    for (role, message) in [("member", member), ("admin", admin)] {
+        // The service refuses with its unchanged words and a code.
+        let refusal = json!({"error":"Resource access denied","code":"knowledge_role_consumer"});
+        let service = Service::start(true, role, Answer::Fail(403, refusal));
+        let (home, checkout) = setup(&service, true);
+        let path = place(&home, &checkout, &service.case("skill"));
+        let run = home.run(&checkout.root, &["share", &path]);
+        assert_eq!(run.code, 1);
+        assert_eq!(run.stderr.trim_end(), format!("thencee: {message}"));
+        assert_eq!(service.server.find("POST", "/v2/sharing/selected").len(), 1);
+
+        // A project list that names the role stops the share before sending.
+        let service = Service::start(true, role, Answer::Publish);
+        service.projects.lock().unwrap()[0]["knowledgeRole"] = json!("consumer");
+        let (home, checkout) = setup(&service, true);
+        let path = place(&home, &checkout, &service.case("skill"));
+        let run = home.run(&checkout.root, &["share", &path, "--json"]);
+        assert_eq!(run.code, 1);
+        assert_eq!(run.json()["error"]["message"], message);
+        assert!(service
+            .server
+            .requests()
+            .iter()
+            .all(|request| request.method != "PUT"
+                && request.path() != "/v2/sharing/selected"
+                && request.json()["action"] != "submit"));
+    }
 }
 
 #[test]
