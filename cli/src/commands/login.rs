@@ -132,8 +132,11 @@ pub fn login(
     // when it can't be. Only then is the old one revoked.
     let old = config
         .session
-        .as_ref()
-        .and_then(|current| Some((current, vault.load(current.store).ok()??)))
+        .clone()
+        .and_then(|current| {
+            let old = vault.load(current.store).ok()??;
+            Some((current, old))
+        })
         .filter(|(_, old)| *old != secret);
     let store = match vault.save(&secret) {
         Ok(store) => store,
@@ -150,6 +153,29 @@ pub fn login(
             )));
         }
     };
+    // The settings name the server the stored credential is for, so they're
+    // saved at once: a slow or interrupted revoke below never leaves the new
+    // credential paired with the old server.
+    let grant = granted["grant"].clone();
+    config.session = Some(Session {
+        server: server.clone(),
+        account_id: account.clone(),
+        display_name: None,
+        credential_id: granted["credentialId"].as_str().map(str::to_owned),
+        expires_at: expires_at.clone(),
+        grant: grant.clone(),
+        label: label.filter(|label| !label.is_empty()),
+        store,
+        signed_in_at: now(),
+        checked_at: Some(now()),
+    });
+    if let Err(error) = config::save(&config) {
+        revoke_new();
+        return Err(Error::failed(format!(
+            "Couldn't save thencee's settings, so thencee signed the new sign-in out again. {}",
+            error.message
+        )));
+    }
     if let Some((current, old)) = old {
         let revoked = Api::new(&current.server, Some(&old))
             .ok()
@@ -167,20 +193,10 @@ pub fn login(
         .get("/v2/profile")
         .ok()
         .and_then(|profile| profile["displayName"].as_str().map(str::to_owned));
-    let grant = granted["grant"].clone();
-    config.session = Some(Session {
-        server: server.clone(),
-        account_id: account.clone(),
-        display_name: display_name.clone(),
-        credential_id: granted["credentialId"].as_str().map(str::to_owned),
-        expires_at: expires_at.clone(),
-        grant: grant.clone(),
-        label: label.filter(|label| !label.is_empty()),
-        store,
-        signed_in_at: now(),
-        checked_at: Some(now()),
-    });
-    config::save(&config)?;
+    if let (Some(session), Some(_)) = (config.session.as_mut(), &display_name) {
+        session.display_name = display_name.clone();
+        config::save(&config)?;
+    }
     if credentials::token_variable_set() {
         warnings.push(format!(
             "{} is set, so thencee keeps using it instead of this sign-in until you unset it.",

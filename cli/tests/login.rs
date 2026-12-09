@@ -304,6 +304,98 @@ fn another_account_needs_replace() {
 
 /// A sign-in answer without its account or expiry leaves no live credential
 /// that nobody holds.
+/// Ctrl-C while the old server is slow to revoke leaves the new sign-in
+/// whole, so its credential never goes to the old server.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_replace_keeps_the_new_server() {
+    use std::process::{Command, Stdio};
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::{Duration, Instant};
+    let home = Home::new();
+    let contract = contract();
+    let status = contract["credentialStatus"].clone();
+    let asked = Arc::new(AtomicBool::new(false));
+    let revoking = asked.clone();
+    let old = Server::start(
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/v2/cli/login") => {
+                let mut login = contract["loginResponse"].clone();
+                login["credential"] = json!(CREDENTIAL);
+                login["accountId"] = json!(ACCOUNT);
+                reply(201, login)
+            }
+            ("DELETE", "/v2/cli/credential") => {
+                // An old server that is slow to answer.
+                revoking.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(20));
+                reply(200, json!({"ok":true}))
+            }
+            ("GET", "/v2/cli/credential") => reply(200, status.clone()),
+            _ => reply(200, json!({})),
+        },
+    );
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &old.origin],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let new = service(ACCOUNT, OTHER_CREDENTIAL);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_thencee"))
+        .args([
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &new.origin,
+            "--replace",
+        ])
+        .current_dir(&home.path)
+        .env("THENCEE_TEST_HOME", &home.path)
+        .env("HOME", &home.path)
+        .env("XDG_CONFIG_HOME", home.path.join(".config"))
+        .env_remove("THENCEE_TOKEN")
+        .env_remove("THENCEE_SERVER")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !asked.load(Ordering::SeqCst) {
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("login --replace never asked the old server to revoke");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    child.wait().unwrap();
+    assert_eq!(
+        home.read_state("config.json")["session"]["server"],
+        new.origin
+    );
+
+    let run = home.run(&home.path, &["status"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout.contains(&format!("Server: {}\n", new.origin)),
+        "{}",
+        run.stdout
+    );
+    assert!(old
+        .requests()
+        .iter()
+        .all(|request| request.bearer() != Some(OTHER_CREDENTIAL)));
+}
+
 #[test]
 fn incomplete_sign_ins_are_revoked() {
     for missing in ["accountId", "expiresAt"] {
