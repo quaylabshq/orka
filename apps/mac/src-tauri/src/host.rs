@@ -16,6 +16,10 @@ pub(crate) type Completion = Box<dyn FnOnce() + Send>;
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 
+/// A usage event sent at most once per account, key and window:
+/// `(name, key, window)`.
+pub(crate) type LimitedSignal = (String, String, std::time::Duration);
+
 /// Supplies the bearer token for an account at a service origin.
 pub(crate) trait TokenSource: Sync {
     /// A current token, refreshed first when it is about to expire.
@@ -35,8 +39,14 @@ pub(crate) trait Host: Sync {
     fn env_enabled(&self) -> bool;
     /// Discards the ENV drafts held in memory.
     fn clear_env(&self);
-    /// Records a usage event for `account` at the service `origin`.
-    fn record_usage(&self, account: &str, origin: &str, name: &'static str);
+    /// Records usage events for `account` at the service `origin` in one batch.
+    fn record_usage(
+        &self,
+        account: &str,
+        origin: &str,
+        names: &[&str],
+        limited: Option<LimitedSignal>,
+    );
     /// Whether an app update is being installed, so background sync waits.
     fn update_pending(&self) -> bool;
     /// The profile this process runs. Hook and agent commands pass it back

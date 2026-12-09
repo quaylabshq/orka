@@ -62,7 +62,7 @@ impl Host for FakeHost {
         false
     }
     fn clear_env(&self) {}
-    fn record_usage(&self, _: &str, _: &str, _: &'static str) {}
+    fn record_usage(&self, _: &str, _: &str, _: &[&str], _: Option<LimitedSignal>) {}
     fn update_pending(&self) -> bool {
         false
     }
