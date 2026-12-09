@@ -45,6 +45,18 @@ pub(crate) struct Job {
     attempts: u32,
 }
 
+impl Job {
+    /// Why the job was queued: the reason of its highest-priority request.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Whether someone asked for the job, in the app or through an assistant.
+    pub(crate) fn asked(&self) -> bool {
+        self.priority == Priority::User as i64
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum Outcome {
     Synced,

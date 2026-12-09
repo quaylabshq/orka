@@ -281,17 +281,18 @@ fn queue(f: &Fixture) -> Vec<(String, i64, String)> {
 }
 
 /// A job for `project`, queued for `reason`, as the worker claims it.
-fn job(project: &str, reason: &str) -> Job {
+fn job(project: &str, priority: Priority, reason: &str) -> Job {
     let scratch = tempfile::tempdir().unwrap();
     let db = db::open_at(scratch.path()).unwrap();
-    SyncQueue::request(&db, project, Priority::User, reason).unwrap();
+    SyncQueue::request(&db, project, priority, reason).unwrap();
     SyncQueue::next(&db, SyncQueue::now()).unwrap().unwrap()
 }
 
 /// Finishes `project`'s requested job with `result`, as the worker does, and
 /// settles its queued row as `settle` would.
 fn finish(f: &Fixture, project: &str, result: Result<Outcome>) {
-    finished(&f.db, &job(project, REQUESTED), &result).unwrap();
+    let job = job(project, Priority::User, REQUESTED);
+    finished(&f.db, &job, &result).unwrap();
     if matches!(
         result,
         Ok(Outcome::Synced | Outcome::Skipped | Outcome::Captured | Outcome::Cancelled)
@@ -585,4 +586,94 @@ async fn a_project_the_account_joined_refreshes_the_project_list_once() {
     f.db.execute("DELETE FROM sync_queue", []).unwrap();
     next(&mut heartbeat, &service, json!({"joined": [joined]})).await;
     assert_eq!(queue(&f), []);
+}
+
+#[tokio::test]
+async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    service.takes_heartbeats();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.heartbeats()[0].get("lastRun"), None);
+
+    let run = |project: &str, priority, reason, result| {
+        finished(&f.db, &job(project, priority, reason), &result).unwrap();
+    };
+    let started = db::now();
+    run(WORKSPACE, Priority::Timer, "timer", Ok(Outcome::Synced));
+    run(&id, Priority::Timer, "timer", Ok(Outcome::Synced));
+    run(&id, Priority::Local, "remote-change", Ok(Outcome::Deferred));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    let finished_at = sent["lastRun"]["finishedAt"].as_str().unwrap().to_owned();
+    assert!(finished_at >= started && finished_at <= db::now());
+    assert_eq!(
+        sent["lastRun"],
+        json!({
+            "finishedAt": finished_at,
+            "outcome": "synced",
+            "trigger": "timer",
+            "projects": 1,
+            "error": null
+        })
+    );
+    // The service keeps the run it took, so later heartbeats don't repeat it.
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({}))
+            .await
+            .get("lastRun"),
+        None
+    );
+
+    // A job that was stopped or had nothing to sync isn't a run.
+    run(&id, Priority::User, "sync now", Ok(Outcome::Cancelled));
+    run(&other, Priority::Timer, "timer", Ok(Outcome::Skipped));
+    run(&other, Priority::Timer, "timer", Ok(Outcome::Yielded));
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({}))
+            .await
+            .get("lastRun"),
+        None
+    );
+
+    // A run says what asked for it and its first error, until a heartbeat
+    // takes it.
+    run(
+        &id,
+        Priority::User,
+        "sync now",
+        Err("503: Service unavailable".into()),
+    );
+    run(
+        &other,
+        Priority::User,
+        REQUESTED,
+        Err("Network error".into()),
+    );
+    run(WORKSPACE, Priority::Timer, "timer", Ok(Outcome::Synced));
+    due(&mut heartbeat);
+    service.reply(503, json!({"error": "Service unavailable"}));
+    heartbeat.beat().await;
+    let failed = service.heartbeats()[0]["lastRun"].clone();
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(failed["trigger"], "request");
+    assert_eq!(failed["projects"], 2);
+    assert_eq!(failed["error"], "503: Service unavailable");
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["lastRun"],
+        failed
+    );
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({}))
+            .await
+            .get("lastRun"),
+        None
+    );
+
+    // Someone asking in the app is a manual run.
+    run(&id, Priority::User, "sync now", Ok(Outcome::Synced));
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["lastRun"]["trigger"],
+        "manual"
+    );
 }

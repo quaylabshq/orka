@@ -3,8 +3,8 @@
 //! how far each has pulled. The answer names the projects that changed since
 //! and those the account joined, and hands out the sync requests made for
 //! this Mac. Each queues the jobs that bring this Mac up to date, and the next
-//! heartbeats report how each request ended. The bodies are
-//! `syncHeartbeatRequest` and `syncHeartbeatResponse` in orka-api's
+//! heartbeats report how each request ended and the jobs that ran since. The
+//! bodies are `syncHeartbeatRequest` and `syncHeartbeatResponse` in orka-api's
 //! `packages/protocol/src/sync.ts`.
 
 use crate::{
@@ -30,6 +30,8 @@ const MAX_PROJECTS: usize = 1000;
 const MAX_COMPLETED: usize = 100;
 /// The sync requests collected and not yet reported, by ID.
 const REQUESTS: &str = "remoteSyncRequests";
+/// The jobs finished since the last heartbeat the service took, as one run.
+const RUN: &str = "syncHeartbeatRun";
 /// The reason a sync request queues its projects with.
 const REQUESTED: &str = "remote";
 /// How long the service waits for a request's outcome before it times it out.
@@ -81,13 +83,9 @@ impl Heartbeat {
         if !self.accepts(owner, origin).await? {
             return Ok(None);
         }
-        let (body, reported) = {
+        let body = {
             let db = scope.open()?;
             let completed = completions(&db, SyncQueue::now())?;
-            let reported = completed
-                .iter()
-                .filter_map(|outcome| outcome["requestId"].as_str().map(str::to_owned))
-                .collect::<Vec<_>>();
             let mut body = json!({
                 "deviceId": device,
                 "appVersion": env!("CARGO_PKG_VERSION"),
@@ -96,7 +94,10 @@ impl Heartbeat {
             if !completed.is_empty() {
                 body["completed"] = json!(completed);
             }
-            (body, reported)
+            if let Ok(run) = serde_json::from_value::<Run>(db::get(&db, RUN)?) {
+                body["lastRun"] = run.report();
+            }
+            body
         };
         let answer = api_at(owner, origin, "POST", PATH, Some(&body))
             .await
@@ -109,7 +110,7 @@ impl Heartbeat {
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
             let db = scope.open()?;
-            answered(&db, &reported, &answer)?;
+            answered(&db, &body, &answer)?;
             self.refresh(&db, owner, &answer["joined"])?;
         }
         Ok(Some(spacing(&answer)))
@@ -146,9 +147,10 @@ impl Heartbeat {
     }
 }
 
-/// Records how `job` ended for each sync request waiting on its project. Jobs
-/// run one at a time, between heartbeats, so a job that finishes after a
-/// request was collected also started after it.
+/// Records how `job` ended for each sync request waiting on its project, and
+/// adds a job that ran to the run the next heartbeat reports. Jobs run one at
+/// a time, between heartbeats, so a job that finishes after a request was
+/// collected also started after it.
 pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<()> {
     let Some(verdict) = Verdict::of(result) else {
         return Ok(());
@@ -165,6 +167,11 @@ pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> 
     }
     if waited {
         store(&tx, &requests)?;
+    }
+    if let Verdict::Synced | Verdict::Failed(_) = verdict {
+        let mut run = serde_json::from_value::<Run>(db::get(&tx, RUN)?).unwrap_or_default();
+        run.add(job, &verdict);
+        db::set(&tx, RUN, &json!(run))?;
     }
     tx.commit().map_err(|e| e.to_string())
 }
@@ -189,6 +196,65 @@ impl<'a> Verdict<'a> {
             Ok(Outcome::Skipped | Outcome::Captured) => Some(Self::Missing),
             Ok(Outcome::Yielded) => None,
         }
+    }
+}
+
+/// What asked for a run, from the least to the most specific.
+#[derive(Clone, Copy, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Trigger {
+    /// The schedule, or a change here or on the service.
+    #[default]
+    Timer,
+    /// Someone in the app.
+    Manual,
+    /// A sync request.
+    Request,
+}
+
+/// The jobs that ran since the last heartbeat the service took.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Run {
+    finished_at: String,
+    trigger: Trigger,
+    /// The projects whose jobs ran.
+    projects: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl Run {
+    fn add(&mut self, job: &Job, verdict: &Verdict) {
+        self.finished_at = db::now();
+        self.trigger = self.trigger.max(if job.reason() == REQUESTED {
+            Trigger::Request
+        } else if job.asked() {
+            Trigger::Manual
+        } else {
+            Trigger::Timer
+        });
+        if job.project != WORKSPACE
+            && self.projects.len() < MAX_PROJECTS
+            && !self.projects.contains(&job.project)
+        {
+            self.projects.push(job.project.clone());
+        }
+        if let Verdict::Failed(error) = verdict {
+            self.error
+                .get_or_insert_with(|| shorten(error, ERROR_LIMIT));
+        }
+    }
+
+    /// The run as the protocol's `syncRun`.
+    fn report(&self) -> Value {
+        json!({
+            "finishedAt": self.finished_at,
+            "outcome": if self.error.is_some() { "failed" } else { "synced" },
+            "trigger": self.trigger,
+            "projects": self.projects.len(),
+            "error": self.error,
+        })
     }
 }
 
@@ -284,13 +350,17 @@ fn completions(db: &Connection, now: i64) -> Result<Vec<Value>> {
         .collect())
 }
 
-/// Forgets the requests the service took outcomes for, queues the projects
-/// of each request the answer hands out, and syncs the projects that changed.
-fn answered(db: &Connection, reported: &[String], answer: &Value) -> Result<()> {
+/// Forgets the outcomes and the run the service took with `sent`, queues the
+/// projects of each request the answer hands out, and syncs the projects that
+/// changed.
+fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
     let tx = immediate(db)?;
     let mut requests = load(&tx)?;
-    for id in reported {
-        requests.remove(id);
+    for outcome in sent["completed"].as_array().into_iter().flatten() {
+        requests.remove(outcome["requestId"].as_str().unwrap_or_default());
+    }
+    if sent.get("lastRun").is_some() {
+        forget(&tx, RUN)?;
     }
     for project in ids(&answer["changed"]) {
         if crate::projects::is_active(&tx, project)? {
@@ -331,12 +401,16 @@ fn load(db: &Connection) -> Result<BTreeMap<String, Request>> {
 
 fn store(db: &Connection, requests: &BTreeMap<String, Request>) -> Result<()> {
     if requests.is_empty() {
-        db.execute("DELETE FROM meta WHERE key=?", [REQUESTS])
-            .map(drop)
-            .map_err(|e| e.to_string())
+        forget(db, REQUESTS)
     } else {
         db::set(db, REQUESTS, &json!(requests))
     }
+}
+
+fn forget(db: &Connection, key: &str) -> Result<()> {
+    db.execute("DELETE FROM meta WHERE key=?", [key])
+        .map(drop)
+        .map_err(|e| e.to_string())
 }
 
 /// Queues `project` unless a job for it waits already. A waiting job brings
