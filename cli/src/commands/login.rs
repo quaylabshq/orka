@@ -11,11 +11,22 @@ const TICKET_REFUSED: &str =
 
 const INCOMPLETE: &str = "The server's answer left out the account or the expiry, so thencee signed the new sign-in out again. The ticket is used up; ask your assistant for a new one.";
 
-/// The platform the service records with a sign-in: Rust's names, which are
-/// `macos`, `linux` and `windows` on the supported systems.
-pub fn platform() -> &'static str {
-    std::env::consts::OS
+/// The service's name for this system. It accepts only these three, so
+/// thencee never sends another.
+pub fn platform() -> Option<&'static str> {
+    platform_of(std::env::consts::OS)
 }
+
+fn platform_of(os: &str) -> Option<&'static str> {
+    match os {
+        "macos" => Some("macos"),
+        "linux" => Some("linux"),
+        "windows" => Some("windows"),
+        _ => None,
+    }
+}
+
+pub const UNSUPPORTED: &str = "thencee supports macOS, Linux and Windows.";
 
 pub fn login(
     ticket: String,
@@ -50,8 +61,11 @@ pub fn login(
         }
     }
 
-    let mut body =
-        json!({"ticket":ticket,"platform":platform(),"clientVersion":env!("CARGO_PKG_VERSION")});
+    let mut body = json!({"ticket":ticket,"clientVersion":env!("CARGO_PKG_VERSION")});
+    // The sign-in's platform is optional; on another system it's left out.
+    if let Some(platform) = platform() {
+        body["platform"] = json!(platform);
+    }
     if let Some(label) = label.as_ref().filter(|label| !label.is_empty()) {
         body["label"] = json!(label);
     }
@@ -204,8 +218,19 @@ pub fn login(
 
 #[cfg(test)]
 mod tests {
+    use super::platform_of;
+
     #[test]
-    fn platforms_use_plain_names() {
-        assert!(["macos", "linux", "windows"].contains(&super::platform()));
+    fn platforms_use_the_services_names() {
+        assert_eq!(platform_of("macos"), Some("macos"));
+        assert_eq!(platform_of("linux"), Some("linux"));
+        assert_eq!(platform_of("windows"), Some("windows"));
+        for other in [
+            "freebsd", "openbsd", "netbsd", "ios", "android", "illumos", "",
+        ] {
+            assert_eq!(platform_of(other), None, "{other}");
+        }
+        // Every system thencee is built for has one.
+        assert!(super::platform().is_some());
     }
 }

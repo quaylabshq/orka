@@ -415,16 +415,16 @@ pub fn selected_path(capabilities: &Value, change: &Value, edited_at: Option<i64
 }
 
 /// Registers this machine as a device of the account, as `sync::send_registration`
-/// does, naming it for the platform.
+/// does, naming it for the platform. The service needs one of its platforms.
 fn register_device(signed: &Signed, device: &str) -> Result<()> {
-    let os = match std::env::consts::OS {
+    let platform =
+        super::login::platform().ok_or_else(|| Error::failed(super::login::UNSUPPORTED))?;
+    let os = match platform {
         "macos" => "macOS",
         "windows" => "Windows",
-        "linux" => "Linux",
-        other => other,
+        _ => "Linux",
     };
-    let registration =
-        json!({"id":device,"name":format!("thencee on {os}"),"platform":super::login::platform()});
+    let registration = json!({"id":device,"name":format!("thencee on {os}"),"platform":platform});
     signed.api.post("/v2/devices", &registration).map(|_| ())
 }
 
