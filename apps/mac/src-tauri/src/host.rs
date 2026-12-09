@@ -1,0 +1,110 @@
+//! The calls the sync engine makes into the app that runs it. Each entry
+//! point registers its host once at startup, before any data access.
+
+use crate::db::Result;
+use serde_json::Value;
+use std::{future::Future, path::PathBuf, pin::Pin, sync::OnceLock};
+
+/// Receives progress updates from a long-running command.
+pub(crate) trait Progress: Send + Sync {
+    fn report(&self, update: Value);
+}
+
+/// Tells the app, once, that a step it waits for has finished.
+pub(crate) type Completion = Box<dyn FnOnce() + Send>;
+
+/// A bearer token on its way from a `TokenSource`.
+pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
+
+/// Supplies the bearer token for an account at a service origin.
+pub(crate) trait TokenSource: Sync {
+    /// A current token, refreshed first when it is about to expire.
+    fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> TokenFuture<'a>;
+    /// The saved token while it is current. Never refreshes it.
+    fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>>;
+}
+
+pub(crate) trait Host: Sync {
+    fn tokens(&self) -> &dyn TokenSource;
+    /// Runs before the signed-in account or the service changes. An error
+    /// stops the change.
+    fn account_changing(&self, reason: &str) -> Result<()>;
+    /// Runs after the signed-in account or the service changed.
+    fn account_changed(&self);
+    /// Whether this build offers ENVs.
+    fn env_enabled(&self) -> bool;
+    /// Discards the ENV drafts held in memory.
+    fn clear_env(&self);
+    /// Records a usage event for `account` at the service `origin`.
+    fn record_usage(&self, account: &str, origin: &str, name: &'static str);
+    /// Whether an app update is being installed, so background sync waits.
+    fn update_pending(&self) -> bool;
+    /// The profile this process runs. Hook and agent commands pass it back
+    /// with `--profile`, and device IDs and service names include it.
+    fn profile(&self) -> &str;
+    /// The program that hooks and agents run to call back into the app.
+    fn executable(&self) -> std::io::Result<PathBuf>;
+}
+
+static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
+
+#[cfg(test)]
+thread_local! {
+    /// The host a test put in place of the registered one on this thread.
+    static REPLACED: std::cell::Cell<Option<&'static dyn Host>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn register(host: &'static dyn Host) {
+    let _ = HOST.set(host);
+}
+
+fn registered_host() -> Option<&'static dyn Host> {
+    #[cfg(test)]
+    {
+        if let Some(host) = REPLACED.with(std::cell::Cell::get) {
+            return Some(host);
+        }
+        // Tests have no entry point, so the crate supplies their host.
+        HOST.get_or_init(crate::test_host);
+    }
+    HOST.get().copied()
+}
+
+/// Uses `host` in place of the registered host until the guard is dropped.
+/// Only the calling thread sees it, so tests running in parallel keep the
+/// registered host, and code that should see `host` must run on this thread.
+#[cfg(test)]
+pub(crate) fn replace(host: &'static dyn Host) -> Replaced {
+    Replaced(
+        REPLACED.with(|replaced| replaced.replace(Some(host))),
+        std::marker::PhantomData,
+    )
+}
+
+/// Restores the host that `replace` took the place of. It can't move to
+/// another thread, whose host it would restore instead.
+#[cfg(test)]
+pub(crate) struct Replaced(
+    Option<&'static dyn Host>,
+    std::marker::PhantomData<*const ()>,
+);
+
+#[cfg(test)]
+impl Drop for Replaced {
+    fn drop(&mut self) {
+        REPLACED.with(|replaced| replaced.set(self.0));
+    }
+}
+
+pub(crate) fn registered() -> bool {
+    registered_host().is_some()
+}
+
+pub(crate) fn get() -> &'static dyn Host {
+    registered_host().expect("Register the host before running the sync engine")
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod host_tests;

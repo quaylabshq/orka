@@ -839,7 +839,7 @@ pub fn active_for_resume(
     {
         crate::linux_platform::active_files::any(paths)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         !paths.is_empty()
             && Command::new("/usr/sbin/lsof")
@@ -847,6 +847,11 @@ pub fn active_for_resume(
                 .args(paths)
                 .output()
                 .is_ok_and(|output| !output.stdout.is_empty())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = paths;
+        false
     }
 }
 
@@ -873,7 +878,7 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
             crate::linux_platform::active_files::within(&home.join("projects"))
         })
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         let home = claude_home().ok();
         if let Some(home) = home {
@@ -887,6 +892,10 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
                 }
             }
         }
+        false
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
         false
     }
 }
@@ -967,7 +976,7 @@ impl Hooks {
         format!(
             "{} --profile {} {} {tool}",
             Self::quote(&executable.to_string_lossy()),
-            Self::quote(crate::profiles::current()),
+            Self::quote(crate::host::get().profile()),
             Self::FLAG
         )
     }
@@ -975,7 +984,7 @@ impl Hooks {
         let scope = db::CacheScope::current()?
             .claude_worktree_scope()
             .ok_or("Sign in to Orka before setting up its Claude worktree plugin")?;
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         let executable = executable
             .to_str()
             .ok_or("Orka's installation path is not valid UTF-8")?;
@@ -986,7 +995,7 @@ impl Hooks {
         let command = format!(
             "{} --profile {} --orka-claude-worktree-hook {scope}",
             Self::quote(executable),
-            Self::quote(crate::profiles::current()),
+            Self::quote(crate::host::get().profile()),
         );
         let handler = json!([{"hooks":[{"type":"command","command":command,"timeout":3}]}]);
         let contents = json!({
@@ -1102,7 +1111,7 @@ impl Hooks {
 
     pub fn install(root: &Path) -> Result<()> {
         let base = root.canonicalize().map_err(|e| e.to_string())?;
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         use crate::{
             git_artifacts::{self, Excludes, ProtectionError},
             onboarding::discovery,
@@ -1216,7 +1225,7 @@ impl Hooks {
         }
     }
     pub fn inspect(root: &Path) -> Result<HookStatus> {
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         Ok(HookStatus {
             files: Self::FILES.map(|(tool, file)| {
                 let file = root.join(file);
@@ -1255,7 +1264,7 @@ impl Hooks {
                 for hook in hooks {
                     if let Some((path, profile)) = Self::parts(hook, tool) {
                         owned = true;
-                        if profile != Self::quote(crate::profiles::current()) {
+                        if profile != Self::quote(crate::host::get().profile()) {
                             return HookState::WrongProfile;
                         }
                         if path != Self::quote(&executable.to_string_lossy()) {
@@ -1696,6 +1705,7 @@ fn deliver_hook_context(
     Ok(json!({}))
 }
 
+#[cfg(unix)]
 fn hook_parent_pid(tool: &str) -> Result<Value> {
     let mut pid = std::process::id();
     let mut found = false;
@@ -1723,9 +1733,18 @@ fn hook_parent_pid(tool: &str) -> Result<Value> {
     Ok(if found { json!(pid) } else { Value::Null })
 }
 
+/// Windows has no `/bin/ps`. Starting it failed with ERROR_PATH_NOT_FOUND
+/// (3) and the hook stopped with that error, as it still does until Windows
+/// hooks are supported.
+#[cfg(not(unix))]
+fn hook_parent_pid(_tool: &str) -> Result<Value> {
+    Err(std::io::Error::from_raw_os_error(3).to_string())
+}
+
 /// Whether the process `ps` names `command` is the one that runs `tool`'s
 /// hooks. Antigravity's CLI is installed as `agy`, and its release archive
 /// names it `antigravity`; the app runs hooks from its language server.
+#[cfg(unix)]
 fn runs_hooks(tool: &str, command: &str) -> bool {
     if tool != "antigravity" {
         return command.contains(tool);

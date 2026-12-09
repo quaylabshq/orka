@@ -662,7 +662,7 @@ pub fn local_skill(db: &Connection, id: &str) -> Result<Option<Value>> {
 
 #[tauri::command]
 pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -> Result<Scan> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let scope = db::CacheScope::current()?;
         let db = scope.open()?;
         let project = governance::project(&db, &project_id)?;
@@ -681,7 +681,7 @@ pub async fn add_global_skill(
     skill_id: String,
     source_id: Option<String>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         add_source_when_ready(
             &project_id,
             &skill_id,
@@ -699,7 +699,7 @@ pub async fn add_global_skills(
     skill_ids: Vec<String>,
     source_id: Option<String>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         add_many_when_ready(
             &project_id,
             &skill_ids,

@@ -1,4 +1,4 @@
-use crate::{auth, db, sync};
+use crate::{db, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -293,7 +293,10 @@ async fn submit_usage(
         return false;
     }
 
-    let Ok(Some(token)) = auth::fresh_token_for_service(&account_id, &service_origin) else {
+    let Ok(Some(token)) = crate::host::get()
+        .tokens()
+        .fresh_token(&account_id, &service_origin)
+    else {
         return false;
     };
     if !db::matches_cloud_account(&account_id, &service_origin).unwrap_or(false) {

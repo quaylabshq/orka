@@ -16,7 +16,9 @@ async fn rollout_token(owner: Option<String>) -> Option<String> {
     if config["apiUrl"] != ROLLOUT_ORIGIN || config["mode"] == "self-hosted" {
         return None;
     }
-    crate::auth::token_for_service(&owner, ROLLOUT_ORIGIN)
+    crate::host::get()
+        .tokens()
+        .token(&owner, ROLLOUT_ORIGIN)
         .await
         .ok()
         .filter(|token| !token.is_empty() && token.len() <= 8192)

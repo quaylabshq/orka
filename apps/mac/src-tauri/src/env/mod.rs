@@ -316,7 +316,12 @@ async fn api(ctx: &Context, keys: &Keys, operation: &str, input: Value) -> Resul
         .map_err(|_| "Cannot connect to ENV service")?
         .post(format!("{}/v2/env/action", ctx.origin))
         .header("X-Orka-Governance", "1")
-        .bearer_auth(auth::token_for_service(&ctx.owner, &ctx.origin).await?)
+        .bearer_auth(
+            crate::host::get()
+                .tokens()
+                .token(&ctx.owner, &ctx.origin)
+                .await?,
+        )
         .json(&json!({"call":call,"signature":signature}))
         .send()
         .await

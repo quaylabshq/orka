@@ -692,11 +692,10 @@ pub(crate) async fn bulk_command(
         == true;
     let owner_scope = owner.to_owned();
     let origin_scope = origin.to_owned();
-    let (items, scan_errors) = tauri::async_runtime::spawn_blocking(move || {
-        discover_bulk_items(&owner_scope, &origin_scope)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (items, scan_errors) =
+        tokio::task::spawn_blocking(move || discover_bulk_items(&owner_scope, &origin_scope))
+            .await
+            .map_err(|error| error.to_string())??;
     let (mut saved, mut skipped, mut failed) = (0, 0, 0);
     let mut switched_off = BTreeSet::new();
     let mut outdated_sources = BTreeSet::new();
@@ -707,7 +706,7 @@ pub(crate) async fn bulk_command(
             continue;
         }
         let selection = json!({"accountId":owner,"serviceOrigin":origin,"projectId":project_id,"resourceId":id,"includeToolCalls":include_tools});
-        let snapshot = tauri::async_runtime::spawn_blocking(move || snapshot(&selection, true))
+        let snapshot = tokio::task::spawn_blocking(move || snapshot(&selection, true))
             .await
             .map_err(|error| error.to_string())?;
         let mut snapshot = match snapshot {

@@ -998,11 +998,10 @@ pub(crate) async fn connect_sources_with_options(
     if paths.is_empty() || paths.len() > 100 || (source_id.is_some() && paths.len() != 1) {
         return Err("Choose between 1 and 100 source folders".into());
     }
-    let lock = tauri::async_runtime::spawn_blocking(|| {
-        projects::wait_for_lock(std::time::Duration::from_secs(30))
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let lock =
+        tokio::task::spawn_blocking(|| projects::wait_for_lock(std::time::Duration::from_secs(30)))
+            .await
+            .map_err(|error| error.to_string())??;
     connect_sources_locked(
         id, paths, source_id, context, sharing, None, first_sync, lock, options,
     )
@@ -1284,7 +1283,7 @@ pub(crate) async fn connect_sources_locked(
     let previous_sharing = project["sharing"].clone();
     if let Some(sharing) = sharing {
         project["sharing"] = json!(sharing);
-        crate::env::clear();
+        crate::host::get().clear_env();
     }
     project
         .as_object_mut()

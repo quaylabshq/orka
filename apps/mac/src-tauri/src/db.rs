@@ -4,9 +4,14 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 use uuid::Uuid;
 pub type Result<T> = std::result::Result<T, String>;
+static BASE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
+/// The outbox path of a snapshot queued for one-off sharing.
+pub const SELECTED_SHARE_PATH: &str = "/local/selected-share";
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -36,17 +41,52 @@ pub fn home() -> Result<PathBuf> {
     }
     dirs::home_dir().ok_or("Home directory unavailable".into())
 }
+/// The folder where Orka keeps the data of every profile on this machine.
+pub fn default_base_root() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|data| data.join("com.orka.v1"))
+}
+/// Sets the folder that holds the data of every profile. Each entry point
+/// calls this once at startup, before any data access.
+pub fn set_base_root(path: PathBuf) {
+    let _ = BASE_ROOT.set(path);
+}
+/// Sets the folder that holds this process's profile data, which is the
+/// base root for the default profile. Each entry point calls this once at
+/// startup, after `set_base_root`.
+pub fn set_root(path: PathBuf) {
+    let _ = ROOT.set(path);
+}
+/// The folder that holds this process's profile data. Data access fails
+/// until an entry point sets it, so a host that sets only the base root
+/// never reads the default profile's data by mistake.
 pub fn root() -> Result<PathBuf> {
-    crate::profiles::root(crate::profiles::current())
+    debug_assert!(
+        crate::host::registered(),
+        "Register the host before reading Orka data"
+    );
+    if let Some(root) = ROOT.get() {
+        return Ok(root.clone());
+    }
+    // Tests have no entry point to set it, so they use the test home.
+    #[cfg(test)]
+    if std::env::var_os("ORKA_TEST_HOME").is_some() {
+        return base_root();
+    }
+    Err(if BASE_ROOT.get().is_some() {
+        "Set the profile's data folder before reading Orka data".into()
+    } else {
+        "Application data unavailable".into()
+    })
 }
 pub fn base_root() -> Result<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(p) = std::env::var_os("ORKA_TEST_HOME") {
         return Ok(PathBuf::from(p).join("orka"));
     }
-    Ok(dirs::data_local_dir()
-        .ok_or("Application data unavailable")?
-        .join("com.orka.v1"))
+    BASE_ROOT
+        .get()
+        .cloned()
+        .ok_or_else(|| "Application data unavailable".into())
 }
 pub fn daemon_lock() -> Result<fs::File> {
     let root = root()?;
@@ -77,23 +117,22 @@ pub fn profile(id: &str) -> Result<()> {
     fs::create_dir_all(&r).map_err(|e| e.to_string())?;
     let changed = fs::read_to_string(r.join("account")).ok().as_deref() != Some(id);
     if changed {
-        crate::plugin_connection::invalidate("The Orka account changed. Reconnect the plugin.")?;
+        crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
     }
     atomic(&r.join("account"), id.as_bytes())?;
     if changed {
-        crate::transcript::close_all();
+        crate::host::get().account_changed();
     }
     Ok(())
 }
 pub fn guest() -> Result<()> {
-    crate::plugin_connection::invalidate(
-        "You signed out of Orka. Sign in and reconnect the plugin.",
-    )?;
+    crate::host::get()
+        .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
     let p = root()?.join("account");
     if p.exists() {
         fs::remove_file(p).map_err(|e| e.to_string())?;
     }
-    crate::transcript::close_all();
+    crate::host::get().account_changed();
     Ok(())
 }
 #[derive(PartialEq, Eq)]
@@ -148,7 +187,7 @@ impl CacheScope {
 
     pub(crate) fn record_usage(&self, name: &'static str) {
         if self.account != "guest" && !self.origin.is_empty() {
-            crate::desktop_usage::native_event(&self.account, &self.origin, name);
+            crate::host::get().record_usage(&self.account, &self.origin, name);
         }
     }
 
@@ -259,8 +298,98 @@ pub fn open_at(root: &Path) -> Result<Connection> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS local_resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS worktree_routes(scope TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS worktree_sessions(tool TEXT NOT NULL,native_id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tool,native_id));").map_err(|e| e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_queue(project TEXT PRIMARY KEY,priority INTEGER NOT NULL,reason TEXT NOT NULL,requested_at INTEGER NOT NULL,not_before INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);").map_err(|e|e.to_string())?;
-    crate::selective_sharing::migrate_share_destinations(&db)?;
+    migrate_share_destinations(&db)?;
     Ok(db)
+}
+
+/// The hash a selected share's receipt records for its queued change.
+pub(crate) fn payload_hash(
+    change: &Value,
+    require_approval: bool,
+    legacy_review: Option<&str>,
+) -> String {
+    if let Some(confirmation) = legacy_review {
+        digest(
+            json!(["reconcile-before-review", confirmation, change])
+                .to_string()
+                .as_bytes(),
+        )
+    } else if require_approval {
+        digest(
+            json!(["submit-for-approval", change])
+                .to_string()
+                .as_bytes(),
+        )
+    } else {
+        digest(change.to_string().as_bytes())
+    }
+}
+
+fn migrate_share_destinations(db: &Connection) -> Result<()> {
+    const LEGACY: &str = "key GLOB 'selected-share:*'
+        AND json_extract(value,'$.status')='queued'
+        AND json_type(value,'$.requireApproval') IS NULL";
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS selected_share_missing_destination ON meta(key) WHERE {LEGACY}"
+    ))
+    .map_err(|e| e.to_string())?;
+    let from = format!(
+        "FROM (SELECT key,value FROM meta WHERE {LEGACY}) m
+         JOIN outbox o ON o.id=substr(m.key,length('selected-share:')+1)
+         LEFT JOIN projects p ON p.id=o.project WHERE o.path=?1"
+    );
+    let exists: bool = db
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 {from})"),
+            [SELECTED_SHARE_PATH],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let rows = rows(
+        &tx,
+        &format!(
+            "SELECT json_object(
+            'id',o.id, 'project',o.project, 'change',json(o.value), 'receipt',json(m.value),
+            'review',json_type(p.value,'$.governed') IS NOT 'false') {from}"
+        ),
+        &[&SELECTED_SHARE_PATH],
+    )?;
+    for row in rows {
+        let change = &row["change"];
+        let mut receipt = row["receipt"].clone();
+        if receipt["requestId"] != row["id"]
+            || change["id"] != row["id"]
+            || receipt["projectId"] != row["project"]
+            || change["projectId"] != row["project"]
+            || receipt["payloadHash"] != payload_hash(change, false, None)
+        {
+            continue;
+        }
+        let review = row["review"] != 0;
+        receipt["requireApproval"] = json!(review);
+        if review {
+            receipt["legacyReview"] = json!("inferred");
+        }
+        receipt["payloadHash"] = json!(payload_hash(
+            change,
+            review,
+            receipt["legacyReview"].as_str()
+        ));
+        set(
+            &tx,
+            &format!(
+                "selected-share:{}",
+                row["id"].as_str().ok_or("Missing share request")?
+            ),
+            &receipt,
+        )?;
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 fn global_setting(key: &str) -> Result<Value> {
     match fs::read(root()?.join(format!("{key}.json"))) {
@@ -303,13 +432,12 @@ pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
         if service_changed {
-            crate::plugin_connection::invalidate(
-                "The Orka service changed. Reconnect the plugin.",
-            )?;
+            crate::host::get()
+                .account_changing("The Orka service changed. Reconnect the plugin.")?;
         }
         atomic(&r.join(format!("{key}.json")), value.to_string().as_bytes())?;
         if service_changed {
-            crate::transcript::close_all();
+            crate::host::get().account_changed();
         }
         return Ok(());
     }

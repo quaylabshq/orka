@@ -49,7 +49,7 @@ async fn create(capabilities: Value, expected: Value) {
         ],
     ));
     let project =
-        crate::commands::cloud_action_scoped("create".into(), json!({"name":"Roles"}), None, None)
+        crate::projects::cloud_action_scoped("create".into(), json!({"name":"Roles"}), None, None)
             .await
             .unwrap();
     assert_eq!(project["id"], id);

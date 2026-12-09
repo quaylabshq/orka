@@ -950,7 +950,13 @@ export function resolveSyncPanel(
       ),
     ].sort((a, b) => rowPriority(a.kind) - rowPriority(b.kind));
     return folders.length || rows.length
-      ? [{ projectId: project.id, label: projectLabel(project), folders, rows }]
+      ? [
+          {
+            projectId: project.id,
+            label: projectLabel(project),
+            rows: [...folders, ...rows],
+          },
+        ]
       : [];
   });
   const workspace: NeedsYouRow[] = [];
@@ -966,25 +972,12 @@ export function resolveSyncPanel(
       row("refresh-error", "refreshError", { error: input.refreshError }),
     );
   if (!signedOut) workspace.push(...setupRows(state));
-  const labelled = projectGroups.length > 1;
-  const groupsFor = (section: "folders" | "rows"): NeedsYouGroup[] =>
-    projectGroups.flatMap(({ projectId, label, [section]: rows }) =>
-      rows.length
-        ? [
-            {
-              projectId,
-              label: labelled || projectId !== input.projectId ? label : null,
-              rows,
-            },
-          ]
-        : [],
-    );
   const needsYou: NeedsYouGroup[] = [
-    ...groupsFor("folders"),
+    ...projectGroups.filter(({ rows }) => rows[0].kind === "folder"),
     ...(workspace.length
       ? [{ projectId: null, label: null, rows: workspace }]
       : []),
-    ...groupsFor("rows"),
+    ...projectGroups.filter(({ rows }) => rows[0].kind !== "folder"),
   ];
   const needsYouCount = needsYou.reduce((n, g) => n + g.rows.length, 0);
 

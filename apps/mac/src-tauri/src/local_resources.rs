@@ -329,7 +329,7 @@ pub async fn local_resource_catalog(
     service_origin: String,
     refresh: Option<bool>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let refresh = refresh.unwrap_or(true);
         let lock = if refresh { projects::try_lock()? } else { None };
         let db = db::open()?;

@@ -617,9 +617,8 @@ test("skill reviews from another project open first and leave retries in Up next
   const rows = dialog.locator(".sync-needs-row");
   await expect(rows).toHaveCount(3);
   await expect(
-    dialog.getByRole("button", { name: /^Show \d+ more$/ }),
-  ).toHaveCount(0);
-  await expect(dialog.locator(".sync-needs-project")).toHaveText("Docs");
+    dialog.getByRole("button", { name: "Docs 3 notifications" }),
+  ).toHaveAttribute("aria-expanded", "true");
   await expect(rows.first()).toContainText("Local copies need review");
   const action = dialog.getByRole("button", { name: "Review Writing guide" });
   await expect(action).toBeEnabled();
@@ -886,7 +885,7 @@ for (const size of [
       direction: "download",
     });
     const dialog = await openSync(page);
-    await dialog.getByRole("button", { name: "Show 21 more" }).click();
+    await dialog.getByRole("button", { name: "Orka 24 notifications" }).click();
     const firstIssue = dialog.getByText("File 0 needs review before syncing", {
       exact: true,
     });
@@ -958,7 +957,7 @@ test("an overflowing list fades as soon as it expands", async ({ page }) => {
   const dialog = await openSync(page);
   const list = dialog.getByRole("tabpanel");
   await expect(list).not.toHaveAttribute("data-fade");
-  await dialog.getByRole("button", { name: "Show 21 more" }).click();
+  await dialog.getByRole("button", { name: "Orka 24 notifications" }).click();
   await expect(list).toHaveAttribute("data-fade", "true");
   await list.evaluate((element) => element.scrollTo(0, element.scrollHeight));
   await expect(list).not.toHaveAttribute("data-fade");

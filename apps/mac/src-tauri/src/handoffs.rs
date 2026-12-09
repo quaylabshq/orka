@@ -2,11 +2,11 @@
 //! project memories and skills served by Orka at an unlisted browser link.
 //! Nothing here changes sharing, sync or governance state.
 use crate::{
-    commands::{self, SessionSnapshotSelection},
     db::{self, Result},
     governance, indexer, local_resources, memory_context, native, projects, session_presentation,
     session_redaction::SessionRedactor,
     session_translation, sync,
+    transcript::{self, SessionSnapshotSelection},
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -759,14 +759,16 @@ fn session(
         return Err(crate::history::SESSION_SIZE_ERROR.into());
     }
     let read = match snapshot {
-        Some(snapshot) => commands::validated_session_snapshot(db, id, snapshot).map_err(|e| {
-            if e == commands::SESSION_SNAPSHOT_CHANGED {
-                REVIEW_CHANGED.to_owned()
-            } else {
-                e
-            }
-        })?,
-        None => commands::inspection_source(db, id, None)?.read(db)?,
+        Some(snapshot) => {
+            transcript::validated_session_snapshot(db, id, snapshot).map_err(|e| {
+                if e == transcript::SESSION_SNAPSHOT_CHANGED {
+                    REVIEW_CHANGED.to_owned()
+                } else {
+                    e
+                }
+            })?
+        }
+        None => transcript::inspection_source(db, id, None)?.read(db)?,
     };
     if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
         return Err(SESSION_UNAVAILABLE.into());
@@ -1029,7 +1031,7 @@ pub(crate) fn candidates_with(
     let snapshot = HandoffSnapshot {
         selection: SessionSnapshotSelection::hashed(
             selection.and_then(|s| s.conflict_id.clone()),
-            commands::session_snapshot_hash(&session.resource),
+            transcript::session_snapshot_hash(&session.resource),
         ),
         title: title.clone(),
     };
@@ -1656,7 +1658,7 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
 }
@@ -1683,8 +1685,8 @@ pub async fn handoff_candidates(
 
 #[tauri::command]
 pub async fn create_handoff(input: Value) -> std::result::Result<Value, CreateHandoffError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(create_outcome(input))
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(create_outcome(input))
     })
     .await
     .map_err(|error| CreateHandoffError::from_raw(error.to_string(), true))?
@@ -1695,7 +1697,10 @@ pub async fn list_handoffs(
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || tauri::async_runtime::block_on(list_with(account_id, service_origin))).await
+    blocking(move || {
+        tokio::runtime::Handle::current().block_on(list_with(account_id, service_origin))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1704,6 +1709,8 @@ pub async fn revoke_handoff(
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || tauri::async_runtime::block_on(revoke_with(id, account_id, service_origin)))
-        .await
+    blocking(move || {
+        tokio::runtime::Handle::current().block_on(revoke_with(id, account_id, service_origin))
+    })
+    .await
 }

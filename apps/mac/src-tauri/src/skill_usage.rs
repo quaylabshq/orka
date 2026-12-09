@@ -649,7 +649,7 @@ pub fn collect_project(db: &Connection, project: &Value) -> Result<Usage> {
 
 #[tauri::command]
 pub async fn project_skill_usage(project_id: String) -> Result<Usage> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _lock = LOCK
             .lock()
             .map_err(|_| "Usage scan unavailable. Try again.")?;
@@ -663,7 +663,7 @@ pub async fn project_skill_usage(project_id: String) -> Result<Usage> {
 
 #[tauri::command]
 pub async fn global_skill_usage(project_id: String) -> Result<Usage> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _lock = LOCK
             .lock()
             .map_err(|_| "Usage scan unavailable. Try again.")?;
