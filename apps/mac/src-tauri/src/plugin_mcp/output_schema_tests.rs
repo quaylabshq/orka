@@ -108,7 +108,8 @@ fn list_local_skills_describes_which_assistants_a_global_skill_names() {
     for fact in [
         "codex, claude, opencode, pi or antigravity",
         "names only that assistant, even when another assistant also loads it",
-        "names whichever of codex, opencode and pi are installed on this machine, or codex when none is found",
+        "names whichever of codex, opencode, pi and antigravity are installed on this machine, or codex when none is found",
+        "antigravity is left out when its own folders hold a skill of the same name",
     ] {
         assert!(description.contains(fact), "{fact}: {description}");
     }

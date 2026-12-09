@@ -42,9 +42,11 @@ pub struct Scan {
 /// Assistants whose own global skill folders Orka reads and installs into.
 pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "antigravity"];
 
-/// Assistants that load `~/.agents/skills`. Claude Code does not, and
-/// Antigravity reads `.agents/skills` only inside a project.
-const AGENTS_FOLDER_READERS: [&str; 3] = ["codex", "opencode", "pi"];
+/// Assistants that load `~/.agents/skills`. Claude Code does not. Antigravity
+/// does from app 2.36.0 and CLI 1.5.16, preferring a skill of the same name in
+/// its own folders. Orka cannot cheaply tell an older Antigravity, which does
+/// not read it, so it assumes a current one.
+const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
 
 /// Where an assistant keeps its global skills.
 pub(crate) struct SkillFolders {
@@ -281,6 +283,7 @@ fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
 pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
     let mut skills: BTreeMap<PathBuf, GlobalSkill> = BTreeMap::new();
     let mut errors = Vec::new();
+    let mut antigravity_own = HashSet::new();
     for (owner, root) in roots()? {
         match fs::metadata(&root) {
             // A folder that does not exist, or whose parent is a file, holds no skills.
@@ -319,6 +322,9 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                     continue;
                 }
             };
+            if owner == Some("antigravity") {
+                antigravity_own.insert(path.clone());
+            }
             if let Some(skill) = skills.get_mut(&path) {
                 for reader in &readers {
                     if !skill.sources.iter().any(|source| source == reader) {
@@ -352,6 +358,22 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                 Err(error) => skill.error = Some(error),
             }
             skills.insert(skill.path.clone(), skill);
+        }
+    }
+    // Antigravity loads its own folders' skill over one of the same name in
+    // `~/.agents/skills`, so the shared copy is not also its. With no other
+    // reader left, that copy is Codex's, as when no reader is found.
+    let overridden: HashSet<_> = antigravity_own
+        .iter()
+        .filter_map(|path| skills.get(path))
+        .map(|skill| skill.name.clone())
+        .collect();
+    for skill in skills.values_mut() {
+        if overridden.contains(&skill.name) && !antigravity_own.contains(&skill.path) {
+            skill.sources.retain(|source| source != "antigravity");
+            if skill.sources.is_empty() {
+                skill.sources.push("codex".into());
+            }
         }
     }
     Ok(Scan {

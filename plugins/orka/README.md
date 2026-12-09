@@ -79,7 +79,7 @@ Sign in to Orka desktop first. For the `agy` CLI, run:
 agy mcp add orka /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-For the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/antigravity/mcp_config.json`:
+For the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -92,7 +92,7 @@ For the Antigravity app, open **Manage MCP servers → View raw config** and add
 }
 ```
 
-Antigravity loads global skills from `~/.gemini/config/skills/`. Copy each folder from the extracted `orka/skills/` into it. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
+Antigravity loads global skills from `~/.gemini/config/skills/`, and app 2.36.0 and CLI 1.5.16 or later also from `~/.agents/skills/`. Copy each folder from the extracted `orka/skills/` into one of them; if both hold a skill with the same name, Antigravity uses the one under `~/.gemini`. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
 
 Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the app's MCP config.
 

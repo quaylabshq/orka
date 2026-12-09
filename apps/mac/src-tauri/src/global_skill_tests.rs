@@ -349,10 +349,9 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
     assistant_cli(&f, "codex");
     assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
     assert_eq!(gemini(), None);
-    // Antigravity reads `.agents/skills` only inside a project, so its CLI
-    // claims `~/.gemini/skills` but not the shared folder.
+    // Antigravity's CLI claims the shared folder and `~/.gemini/skills`.
     let antigravity = assistant_cli(&f, "agy");
-    assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
+    assert_eq!(shared(), json!(["codex", "opencode", "pi", "antigravity"]));
     assert_eq!(gemini(), Some(json!(["antigravity"])));
 
     // A file that cannot run is not an installed assistant.
@@ -367,6 +366,37 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
     assert_eq!(sources(&result, "opencode-own"), json!(["opencode"]));
     assert_eq!(sources(&result, "shared"), json!(["codex"]));
     assert!(result["errors"].as_array().unwrap().is_empty());
+    assistant_cli(&f, "agy");
+    assert_eq!(shared(), json!(["antigravity"]));
+}
+
+#[test]
+fn global_skills_scan_leaves_antigravity_off_shared_skills_its_own_folders_replace() {
+    let f = Fixture::new();
+    let shared = |name| f._home.path().join(".agents/skills").join(name);
+    global(&f, ".agents", "kept");
+    global(&f, ".agents", "review");
+    global(&f, ".gemini/config", "review");
+    let codex = assistant_cli(&f, "codex");
+    assistant_cli(&f, "agy");
+    let at = |path: PathBuf| {
+        let path = json!(path.canonicalize().unwrap());
+        let result = scan(&f);
+        let skills = result["skills"].as_array().unwrap();
+        let skill = skills.iter().find(|skill| skill["path"] == path);
+        skill.unwrap_or_else(|| panic!("{path} is missing from {result}"))["sources"].clone()
+    };
+    assert_eq!(at(shared("kept")), json!(["codex", "antigravity"]));
+    // Antigravity loads its own `review`, so the shared one is Codex's alone.
+    assert_eq!(at(shared("review")), json!(["codex"]));
+    assert_eq!(
+        at(f._home.path().join(".gemini/config/skills/review")),
+        json!(["antigravity"])
+    );
+    // With Antigravity the only reader found, the copy it skips is Codex's.
+    fs::remove_file(codex).unwrap();
+    assert_eq!(at(shared("kept")), json!(["antigravity"]));
+    assert_eq!(at(shared("review")), json!(["codex"]));
 }
 
 #[test]
