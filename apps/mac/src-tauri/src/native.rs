@@ -94,6 +94,12 @@ pub(crate) fn installed(tool: &str) -> Result<Vec<PathBuf>> {
     }
 }
 
+/// The folders macOS apps are installed in.
+#[cfg(unix)]
+pub(crate) fn application_folders(home: &Path) -> [PathBuf; 2] {
+    [PathBuf::from("/Applications"), home.join("Applications")]
+}
+
 #[cfg(unix)]
 fn unix_binaries(tool: &str, executable: &str, home: &Path) -> Vec<PathBuf> {
     let fixed = [
@@ -149,7 +155,7 @@ fn unix_binaries(tool: &str, executable: &str, home: &Path) -> Vec<PathBuf> {
     }
     if tool == "codex" {
         candidates.extend(crate::session_launcher::bundled_cli());
-        for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+        for applications in application_folders(home) {
             candidates.push(applications.join("Codex.app/Contents/Resources/codex"));
             candidates.push(applications.join("ChatGPT.app/Contents/Resources/codex"));
         }
@@ -159,7 +165,7 @@ fn unix_binaries(tool: &str, executable: &str, home: &Path) -> Vec<PathBuf> {
         // standalone copy wins. The app runs its background service from a
         // copy in a folder named for the version, which an update replaces.
         // The path inside the app stays the same.
-        for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+        for applications in application_folders(home) {
             candidates.push(applications.join("OpenCode.app/Contents/Resources/opencode-cli"));
         }
     }

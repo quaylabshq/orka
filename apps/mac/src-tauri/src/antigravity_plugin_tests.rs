@@ -221,6 +221,34 @@ fn update_moves_the_hooks_and_connector_to_a_moved_app() {
 }
 
 #[test]
+fn update_keeps_a_skill_the_person_changed_and_replaces_orkas_other_files() {
+    let s = setup();
+    s.antigravity(ORKA).install(None);
+    let changed = s.plugin("skills/orka-operate/SKILL.md");
+    fs::write(&changed, "My own notes").unwrap();
+    fs::write(s.plugin("hooks.json"), "{}").unwrap();
+    let moved = "/Users/someone/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
+    let antigravity = s.antigravity(moved);
+    assert_eq!(antigravity.inspect(None).status, Status::UpdateAvailable);
+    let updated = antigravity.check_or_update(true, None);
+    let kept = [s.plugin("skills/orka-operate").display().to_string()];
+    assert_eq!(updated.status, Status::Updated);
+    assert_eq!(updated.kept, kept);
+    assert_eq!(fs::read_to_string(&changed).unwrap(), "My own notes");
+    assert_eq!(
+        s.json("hooks.json"),
+        hooks(&format!(
+            "'{moved}' --profile 'default' --orka-hook antigravity"
+        ))
+    );
+    assert_eq!(antigravity.inspect(None).status, Status::UpToDate);
+
+    let removed = antigravity.remove().unwrap();
+    assert_eq!(removed.kept, kept);
+    assert_eq!(fs::read_to_string(&changed).unwrap(), "My own notes");
+}
+
+#[test]
 fn another_plugin_in_orkas_folder_stops_the_install() {
     // Orka's package for Claude Code, as `agy plugin install` copies it.
     let s = setup();
@@ -269,7 +297,10 @@ fn remove_deletes_only_unchanged_files_and_then_the_folder() {
     assert_eq!(removed.status, Status::NotInstalled);
     assert!(removed.connector_removed);
     assert_eq!(removed.message, None);
-    assert_eq!(removed.kept, [changed.display().to_string()]);
+    assert_eq!(
+        removed.kept,
+        [s.plugin("skills/orka-operate").display().to_string()]
+    );
     let left: Vec<_> = walkdir::WalkDir::new(s.config.join(PLUGIN))
         .into_iter()
         .map(|entry| entry.unwrap().into_path())
@@ -290,23 +321,63 @@ fn remove_deletes_only_unchanged_files_and_then_the_folder() {
     assert_eq!(antigravity.inspect(None).status, Status::NotInstalled);
 }
 
+/// Runs `run` with Orka's home set to `home`.
+fn in_home<T>(home: &Path, run: impl FnOnce() -> T) -> T {
+    let previous = std::env::var_os("ORKA_TEST_HOME");
+    std::env::set_var("ORKA_TEST_HOME", home);
+    let result = run();
+    match previous {
+        Some(value) => std::env::set_var("ORKA_TEST_HOME", value),
+        None => std::env::remove_var("ORKA_TEST_HOME"),
+    }
+    result
+}
+
 #[test]
 fn antigravity_is_found_by_its_cli_or_configuration_folder() {
     let s = setup();
     let cli = PathBuf::from("/Users/someone/.local/bin/agy");
-    assert_eq!(found(None, &s.config), Some(s.config.clone()));
-    assert_eq!(found(Some(cli.clone()), &s.config), Some(cli.clone()));
-    // Gemini CLI also keeps its settings in `~/.gemini`.
-    let gemini = tempfile::tempdir().unwrap();
-    fs::create_dir(gemini.path().join(".gemini")).unwrap();
-    let unused = gemini.path().join(".gemini/config");
-    assert_eq!(found(None, &unused), None);
-    assert_eq!(found(Some(cli.clone()), &unused), Some(cli));
+    assert_eq!(found(None, vec![s.config.clone()]), Some(s.config.clone()));
+    assert_eq!(
+        found(Some(cli.clone()), vec![s.config.clone()]),
+        Some(cli.clone())
+    );
+    let missing = s.config.with_file_name("missing");
+    assert_eq!(found(Some(cli.clone()), vec![missing.clone()]), Some(cli));
+    assert_eq!(found(None, vec![missing]), None);
 
     let missing = Antigravity::new(None, s.config.clone(), ORKA, "default").unwrap();
     assert_eq!(missing.inspect(None).status, Status::NotFound);
     assert_eq!(missing.install(None).status, Status::NotFound);
     assert!(!s.config.join(PLUGIN).exists());
+}
+
+#[test]
+fn antigravity_is_found_by_its_app_or_its_data_folder() {
+    let _lock = crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let signs = in_home(&home, || signs().unwrap());
+    assert!(signs.contains(&PathBuf::from("/Applications/Antigravity.app")));
+    // Only the signs in the temporary home, whatever this Mac has installed.
+    let own: Vec<_> = signs
+        .into_iter()
+        .filter(|sign| sign.starts_with(&home))
+        .collect();
+    // Gemini CLI also keeps its settings in `~/.gemini`.
+    fs::create_dir_all(home.join(".gemini/tmp")).unwrap();
+    fs::write(home.join(".gemini/settings.json"), "{}").unwrap();
+    assert_eq!(found(None, own.clone()), None);
+    for sign in [
+        home.join("Applications/Antigravity.app"),
+        home.join(".gemini/antigravity"),
+    ] {
+        fs::create_dir_all(&sign).unwrap();
+        assert_eq!(found(None, own.clone()), Some(sign.clone()));
+        fs::remove_dir_all(&sign).unwrap();
+    }
 }
 
 #[test]
@@ -319,13 +390,9 @@ fn antigravity_is_found_by_the_agy_cli_alone() {
     fs::create_dir_all(cli.parent().unwrap()).unwrap();
     fs::write(&cli, "#!/bin/sh\n").unwrap();
     fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let previous = std::env::var_os("ORKA_TEST_HOME");
-    std::env::set_var("ORKA_TEST_HOME", home.path());
-    let status = Antigravity::current().map(|antigravity| antigravity.inspect(None).status);
-    match previous {
-        Some(value) => std::env::set_var("ORKA_TEST_HOME", value),
-        None => std::env::remove_var("ORKA_TEST_HOME"),
-    }
+    let status = in_home(home.path(), || {
+        Antigravity::current().map(|antigravity| antigravity.inspect(None).status)
+    });
     assert_eq!(status.unwrap(), Status::NotInstalled);
     assert!(!home.path().join(".gemini").exists());
 }

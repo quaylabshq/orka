@@ -31,7 +31,7 @@ const BUNDLED_SKILLS: &str = "orka/skills/";
 pub(super) struct Setup {
     /// A version of the assistant's CLI that loads Orka's plugin. For
     /// Antigravity, whose plugin carries its connector, what Orka found of it:
-    /// the CLI or the configuration folder its app and CLI create.
+    /// the CLI, the app, or a folder only Antigravity creates.
     pub cli: Option<PathBuf>,
     /// Only versions too old for Orka's plugin are installed.
     pub outdated: bool,
@@ -748,10 +748,16 @@ fn resolved_parent(path: &Path) -> Option<PathBuf> {
     Some(parent.join(path.file_name()?))
 }
 
-/// The skill folder, like `skills/orka-operate`, that holds `path`.
+/// The skill folder, like `skills/orka-operate`, or
+/// `plugins/orka/skills/orka-operate` in a plugin, that holds `path`.
 fn skill_folder(path: &str) -> Option<&str> {
-    let name = path.strip_prefix("skills/")?;
-    Some(&path[.."skills/".len() + name.find('/')?])
+    let skills = if path.starts_with("skills/") {
+        0
+    } else {
+        path.find("/skills/")? + 1
+    };
+    let name = skills + "skills/".len();
+    Some(&path[..name + path[name..].find('/')?])
 }
 
 fn in_kept(kept: &BTreeSet<String>, path: &str) -> bool {

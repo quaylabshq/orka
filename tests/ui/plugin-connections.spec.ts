@@ -1296,9 +1296,7 @@ for (const viewport of [
           ),
         ],
         removeDelay: 600,
-        removeKept: [
-          "~/.gemini/config/plugins/orka/skills/orka-operate/SKILL.md",
-        ],
+        removeKept: ["~/.gemini/config/plugins/orka/skills/orka-operate"],
         removeConnector: true,
       },
     });
@@ -1330,7 +1328,7 @@ for (const viewport of [
     await expect(removing).toHaveText("Removing…");
     await expect(update).toBeDisabled();
     const removed =
-      "Removed Orka’s plugin, skills and connector from Antigravity, except ~/.gemini/config/plugins/orka/skills/orka-operate/SKILL.md, which differs from Orka’s copy.";
+      "Removed Orka’s plugin, skills and connector from Antigravity, except ~/.gemini/config/plugins/orka/skills/orka-operate, which differs from Orka’s copy.";
     await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
     await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
     await expect(plugins).toContainText("AntigravityNot installed");

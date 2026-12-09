@@ -11,6 +11,9 @@
 //! - the `orka-hook.json` sidecar, which records every file Orka wrote with
 //!   its digest.
 //!
+//! Antigravity is listed once its CLI or app is installed, or once it has
+//! created its configuration or data folders.
+//!
 //! Antigravity names a plugin after its folder, so a plugin someone installed
 //! as `orka`, such as Orka's package for Claude Code, stops the install. Orka
 //! reads the global `mcp_config.json` but never edits it, nor `config.json`,
@@ -54,11 +57,28 @@ fn config_dir() -> Result<PathBuf> {
     Ok(db::home()?.join(".gemini/config"))
 }
 
-/// What shows that Antigravity is on this Mac: its CLI, or the configuration
-/// folder where it loads plugins, once any Antigravity has run. `~/.gemini`
+/// Where Antigravity shows it is on this Mac, besides its CLI: the app, and
+/// the folders only Antigravity creates, the configuration folder it loads
+/// plugins from and the app's, CLI's and IDE's data folders. `~/.gemini`
 /// alone may be Gemini CLI's.
-fn found(cli: Option<PathBuf>, config: &Path) -> Option<PathBuf> {
-    cli.or_else(|| config.is_dir().then(|| config.to_path_buf()))
+fn signs() -> Result<Vec<PathBuf>> {
+    let home = db::home()?;
+    Ok(native::application_folders(&home)
+        .into_iter()
+        .map(|folder| folder.join("Antigravity.app"))
+        .chain([config_dir()?])
+        .chain(
+            crate::antigravity_sessions::homes()?
+                .into_iter()
+                .map(|(folder, _)| folder),
+        )
+        .collect())
+}
+
+/// What shows that Antigravity is on this Mac: its CLI, or the first of
+/// `signs` that exists.
+fn found(cli: Option<PathBuf>, signs: Vec<PathBuf>) -> Option<PathBuf> {
+    cli.or_else(|| signs.into_iter().find(|sign| sign.is_dir()))
 }
 
 pub(super) struct Antigravity {
@@ -76,7 +96,7 @@ impl Antigravity {
             "Antigravity can’t run Orka from its current folder. Move Orka to Applications and reopen it.",
         )?;
         let config = config_dir()?;
-        let found = found(native::binary("antigravity").ok(), &config);
+        let found = found(native::binary("antigravity").ok(), signs()?);
         Self::new(found, config, command, profiles::current())
     }
 

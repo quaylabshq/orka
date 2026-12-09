@@ -26,7 +26,7 @@ pub(crate) fn directory() -> Result<PathBuf> {
 }
 
 /// The app, CLI and IDE each keep their own data folder and summaries index.
-fn homes() -> Result<Vec<(PathBuf, &'static str)>> {
+pub(crate) fn homes() -> Result<Vec<(PathBuf, &'static str)>> {
     let gemini = db::home()?.join(".gemini");
     Ok(vec![
         (gemini.join("antigravity"), "app"),
