@@ -1,6 +1,7 @@
 //! `--orka-sync` with flags: the guarded headless sync that thencee runs when
-//! the Orka app is installed. It runs before the Tauri builder, so it never
-//! opens a window. A bare `--orka-sync` keeps its old behaviour in `main`.
+//! the Orka app is installed, and `--orka-version`, which thencee checks
+//! first. Both run before the Tauri builder, so they never open a window. A
+//! bare `--orka-sync` keeps its old behaviour in `main`.
 use crate::{auth, db, projects, session_cleanup, sync, updates};
 use serde_json::{json, Value};
 use std::{
@@ -8,6 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 use uuid::Uuid;
+
+/// The version of the `--orka-sync` contract this app keeps: its flags, exit
+/// codes and JSON. thencee reads it with `--orka-version` before delegating.
+const SYNC_CONTRACT: u32 = 1;
 
 const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--project <uuid>] [--wait <seconds>]";
 
@@ -18,9 +23,12 @@ const MAX_WAIT: u64 = 3600;
 /// How long the run's report may take before the command gives up on it.
 const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Runs `--orka-sync` with flags and returns its exit code, or `None` for any
-/// other launch, a bare `--orka-sync` included.
+/// Runs `--orka-version`, or `--orka-sync` with flags, and returns its exit
+/// code, or `None` for any other launch, a bare `--orka-sync` included.
 pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
+    if args.get(1).is_some_and(|arg| arg == "--orka-version") {
+        return Some(print_version(&args[2..]));
+    }
     let flags = flags(args)?;
     let result = Request::parse(&flags).and_then(|request| {
         request.execute(|| {
@@ -29,6 +37,21 @@ pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
         })
     });
     Some(output(flags.iter().any(|flag| flag == "--json"), &result))
+}
+
+/// `--orka-version`: the app's version and the `--orka-sync` contract it
+/// keeps, as one JSON line on stdout.
+fn print_version(flags: &[String]) -> i32 {
+    if !flags.is_empty() {
+        eprintln!("Usage: --orka-version");
+        return 2;
+    }
+    println!("{}", version());
+    0
+}
+
+fn version() -> Value {
+    json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": SYNC_CONTRACT})
 }
 
 /// The flags after `--orka-sync`, or `None` when there are none.

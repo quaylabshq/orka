@@ -739,3 +739,15 @@ fn a_reported_error_fits_the_protocol_limit() {
     assert_eq!(body["error"], json!(short));
     assert_eq!(body["outcome"], "failed");
 }
+
+#[test]
+fn orka_version_names_the_app_version_and_sync_contract() {
+    assert_eq!(
+        version(),
+        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 1})
+    );
+    let mut launch = vec!["Orka".to_owned(), "--orka-version".to_owned()];
+    assert_eq!(run(&mut launch), Some(0));
+    launch.push("--json".into());
+    assert_eq!(run(&mut launch), Some(2));
+}
