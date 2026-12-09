@@ -11,7 +11,7 @@ static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|",
         r"AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|",
-        r"[sr]k_live_[A-Za-z0-9]{16,})"
+        r"[sr]k_live_[A-Za-z0-9]{16,}|thencee_(?:cli|ticket)_[A-Za-z0-9_-]{43})"
     ))
     .unwrap()
 });
