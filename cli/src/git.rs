@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::files::digest;
 use crate::paths::{canonical, display};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -473,38 +473,53 @@ fn blocks(lines: &[&str]) -> Vec<(usize, usize)> {
 }
 
 /// Replaces the managed block that begins with `start` in an exclude file's
-/// text, keeping everything else. A start line of that block with no end
-/// goes, and the lines after it stay.
+/// text where it stands, keeping everything else as it is, so pulls in
+/// several worktrees leave the shared file stable. A new block goes at the
+/// end after a blank line; a block that empties goes with the blank line
+/// that separates it. A start line of that block with no end goes, and the
+/// lines after it stay.
 fn with_block(text: &str, start: &str, paths: &BTreeSet<String>) -> String {
     let lines: Vec<&str> = text.lines().collect();
-    let mut dropped: BTreeSet<usize> = blocks(&lines)
+    let ours: BTreeMap<usize, usize> = blocks(&lines)
         .into_iter()
         .filter(|(first, _)| lines[*first] == start)
-        .flat_map(|(first, last)| first..=last)
         .collect();
-    dropped.extend((0..lines.len()).filter(|index| lines[*index] == start));
-    let mut kept: Vec<&str> = lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !dropped.contains(index))
-        .map(|(_, line)| *line)
-        .collect();
-    while kept.last().is_some_and(|line| line.trim().is_empty()) {
-        kept.pop();
-    }
-    let mut result = kept.join("\n");
+    let mut block = Vec::new();
     if !paths.is_empty() {
-        if !result.is_empty() {
-            result.push_str("\n\n");
-        }
-        result.push_str(start);
-        for path in paths {
-            result.push('\n');
-            result.push_str(&pattern(path));
-        }
-        result.push('\n');
-        result.push_str(BLOCK_END);
+        block.push(start.to_owned());
+        block.extend(paths.iter().map(|path| pattern(path)));
+        block.push(BLOCK_END.to_owned());
     }
+    let mut out: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let Some(&last) = ours.get(&index) else {
+            if lines[index] != start {
+                out.push(lines[index].to_owned());
+            }
+            index += 1;
+            continue;
+        };
+        index = last + 1;
+        // The block goes in the first one's place; any other copy goes.
+        if !block.is_empty() {
+            out.append(&mut block);
+        } else if out.last().is_some_and(|line| line.trim().is_empty()) {
+            out.pop();
+        } else if out.is_empty() && lines.get(index).is_some_and(|line| line.trim().is_empty()) {
+            index += 1;
+        }
+    }
+    if !block.is_empty() {
+        while out.last().is_some_and(|line| line.trim().is_empty()) {
+            out.pop();
+        }
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.append(&mut block);
+    }
+    let mut result = out.join("\n");
     if !result.is_empty() {
         result.push('\n');
     }
@@ -659,6 +674,47 @@ mod tests {
         assert_eq!(
             with_block(&fewer, &start, &BTreeSet::new()),
             "# mine\n*.log\n"
+        );
+    }
+
+    /// Pulls in two worktrees, in any order, leave the shared file as it is.
+    #[test]
+    fn blocks_stay_where_they_are() {
+        let first = block_start(Path::new("/work/app"));
+        let second = block_start(Path::new("/work/feature"));
+        let paths = BTreeSet::from(["AGENTS.md".to_owned()]);
+        let text = with_block("# mine\n", &first, &paths);
+        let both = with_block(&text, &second, &paths);
+        assert_eq!(
+            both,
+            format!(
+                "# mine\n\n{first}\n/AGENTS.md\n{BLOCK_END}\n\n{second}\n/AGENTS.md\n{BLOCK_END}\n"
+            )
+        );
+        let mut text = both.clone();
+        for start in [&first, &second, &first, &first, &second] {
+            text = with_block(&text, start, &paths);
+            assert_eq!(text, both);
+        }
+        // A block that changes stays in its place, and one that empties goes
+        // with the blank line before it.
+        let more = BTreeSet::from(["AGENTS.md".to_owned(), "CLAUDE.md".to_owned()]);
+        assert_eq!(
+            with_block(&both, &first, &more),
+            format!("# mine\n\n{first}\n/AGENTS.md\n/CLAUDE.md\n{BLOCK_END}\n\n{second}\n/AGENTS.md\n{BLOCK_END}\n")
+        );
+        assert_eq!(
+            with_block(&both, &first, &BTreeSet::new()),
+            format!("# mine\n\n{second}\n/AGENTS.md\n{BLOCK_END}\n")
+        );
+        let alone = with_block("", &first, &paths);
+        assert_eq!(
+            with_block(
+                &with_block(&alone, &second, &paths),
+                &first,
+                &BTreeSet::new()
+            ),
+            format!("{second}\n/AGENTS.md\n{BLOCK_END}\n")
         );
     }
 
