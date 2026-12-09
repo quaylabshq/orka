@@ -3775,6 +3775,11 @@ fn defer_upload(queued: &Value, error: &str) -> bool {
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
 
+/// Outbox rows `o` that sync still sends: those with no error or one it retries,
+/// a memory held for review and a session copy waiting for redaction. Bind
+/// [`crate::memory_upload_review::LOCAL_REVIEW`] as parameter 2.
+pub(crate) const UNSENT: &str = "(EXISTS(SELECT 1 FROM meta WHERE key='sessionOutboxRedaction:'||o.id) OR o.error=?2 OR o.error IS NULL OR o.error NOT GLOB '4[0-9][0-9]:*' OR substr(o.error,1,3) IN ('401','408','429'))";
+
 fn consolidation_pending(queued: &Value, error: &str) -> bool {
     if !matches!(
         queued["path"].as_str(),
@@ -3848,7 +3853,7 @@ impl<'p> ProjectOutbox<'p> {
 
     fn queued(&self, db: &rusqlite::Connection) -> Result<Vec<Value>> {
         let source = crate::sources::OUTBOX_SOURCE;
-        db::rows(db, &format!("SELECT json_object('sequence',o.rowid,'id',o.id,'project',o.project,'path',o.path,'value',json(o.value),'error',o.error,'sourceId',{source}) FROM outbox o WHERE o.project=? AND (EXISTS(SELECT 1 FROM meta WHERE key='sessionOutboxRedaction:'||o.id) OR o.error=?2 OR o.error IS NULL OR o.error NOT GLOB '4[0-9][0-9]:*' OR substr(o.error,1,3) IN ('401','408','429')) ORDER BY o.rowid"), &[&self.project,&crate::memory_upload_review::LOCAL_REVIEW])
+        db::rows(db, &format!("SELECT json_object('sequence',o.rowid,'id',o.id,'project',o.project,'path',o.path,'value',json(o.value),'error',o.error,'sourceId',{source}) FROM outbox o WHERE o.project=? AND {UNSENT} ORDER BY o.rowid"), &[&self.project,&crate::memory_upload_review::LOCAL_REVIEW])
     }
 
     fn eligible(&self, db: &rusqlite::Connection, p: &Value) -> Result<Vec<Value>> {

@@ -65,18 +65,54 @@ pub(crate) fn transcript(records: &[Value], provider: &str, include_tools: bool)
     }))
 }
 
-/// Whether sync is about to share an item: an upload queued for it that hasn't
-/// failed for good, or a draft waiting for automatic sharing.
-fn waiting_to_share(db: &Connection, project: &Value, id: &str) -> Result<bool> {
-    let project_id = project["id"].as_str().ok_or("Missing project")?;
+/// The IDs the team may hold an item under: its own and, for a memory, the one
+/// an Owner's or Admin's sharing publishes it as.
+fn team_ids(db: &Connection, project: &str, resource: &Value) -> Result<String> {
+    let id = resource["resourceId"].as_str().ok_or("Missing item")?;
+    let published = crate::context_sharing::publication_id(db, project, resource)?;
+    Ok(json!([id, published]).to_string())
+}
+
+/// Whether the team holds an item under either of its IDs.
+pub(crate) fn team_has(db: &Connection, project: &str, resource: &Value) -> Result<bool> {
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM outbox WHERE project=?1
-            AND (json_extract(value,'$.resource.resourceId')=?2 OR json_extract(value,'$.resourceId')=?2)
-            AND (error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429')))
-         OR EXISTS(SELECT 1 FROM drafts WHERE project=?1 AND json_extract(value,'$.resource.resourceId')=?2
-            AND json_extract(value,'$.status')='local' AND json_extract(value,'$.automaticSharing')=1
-            AND json_extract(value,'$.submission') IS NULL)",
-        rusqlite::params![project_id, id],
+        "SELECT EXISTS(SELECT 1 FROM resources WHERE project=?1
+            AND id IN (SELECT value FROM json_each(?2))
+            AND coalesce(json_extract(value,'$.revision'),0)>0
+            AND coalesce(json_extract(value,'$.deleted'),0)=0)",
+        rusqlite::params![project, team_ids(db, project, resource)?],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// Whether an item the team doesn't hold is on its way to it: an upload sync
+/// still sends, a draft waiting for automatic sharing or a memory review, or a
+/// request waiting for the Owner's approval.
+pub(crate) fn waiting_to_share(db: &Connection, project: &str, resource: &Value) -> Result<bool> {
+    // Uploads of an item the team doesn't hold carry it in `resource`.
+    if team_has(db, project, resource)? {
+        return Ok(false);
+    }
+    let id = resource["resourceId"].as_str().ok_or("Missing item")?;
+    db.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM outbox o WHERE o.project=?1
+                AND json_extract(o.value,'$.resource.resourceId') IN (SELECT value FROM json_each(?3))
+                AND {})
+             OR EXISTS(SELECT 1 FROM drafts WHERE project=?1 AND json_extract(value,'$.resource.resourceId')=?4
+                AND (json_extract(value,'$.status')='proposed'
+                  OR (json_extract(value,'$.status')='local' AND json_extract(value,'$.submission') IS NULL
+                    AND (json_extract(value,'$.automaticSharing')=1
+                      OR json_extract(value,'$.memoryUploadReview')=1))))",
+            sync::UNSENT
+        ),
+        rusqlite::params![
+            project,
+            crate::memory_upload_review::LOCAL_REVIEW,
+            team_ids(db, project, resource)?,
+            id
+        ],
         |row| row.get(0),
     )
     .map_err(|error| error.to_string())
@@ -113,7 +149,11 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     {
         return Err("This item can’t be saved as Only me.".into());
     }
-    if resource["revision"].as_u64().unwrap_or(0) == 0 && waiting_to_share(&db, &project, &id)? {
+    if waiting_to_share(
+        &db,
+        project["id"].as_str().ok_or("Missing project")?,
+        &resource,
+    )? {
         return Err(WAITING.into());
     }
     if bulk {
@@ -301,13 +341,18 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
 }
 
 /// Whether the signed-in account keeps an item as Only me, as the service last
-/// listed its items or this Mac saved one since.
+/// listed its items or this Mac saved one since. Until a service that keeps
+/// Only me items has listed them once, any item may be one of them.
 pub(crate) fn kept_only_me(db: &Connection, id: &str) -> Result<bool> {
     let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);
     let (Some(owner), Some(origin)) = (owner.as_str(), config["apiUrl"].as_str()) else {
         return Ok(false);
     };
-    Ok(listing(db, owner, origin)?["ids"]
+    let listing = listing(db, owner, origin)?;
+    if listing["oneSpace"] == true && listing["complete"] != true {
+        return Ok(true);
+    }
+    Ok(listing["ids"]
         .as_array()
         .is_some_and(|ids| ids.iter().any(|known| known == id)))
 }
@@ -376,17 +421,23 @@ fn unfiled(db: &Connection, items: &[Value]) -> Result<BTreeMap<String, Vec<Stri
 
 /// Refreshes this Mac's list of the account's Only me items and files the ones
 /// saved before projects, on a service that files them. The list is reused for
-/// a while between syncs.
+/// a while between syncs. It also notes whether the service keeps Only me
+/// items, so automatic sharing waits for their first listing.
 pub(crate) async fn reconcile(
     db: &Connection,
     capabilities: &Value,
     owner: &str,
     origin: &str,
 ) -> Result<()> {
-    if capabilities["oneSpace"] != 1 {
+    let mut listing = listing(db, owner, origin)?;
+    let one_space = capabilities["oneSpace"] == 1;
+    if listing["oneSpace"] != one_space {
+        listing["oneSpace"] = json!(one_space);
+        db::set(db, LISTING, &listing)?;
+    }
+    if !one_space {
         return Ok(());
     }
-    let mut listing = listing(db, owner, origin)?;
     let last = listing["listedAt"]
         .as_str()
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
@@ -446,6 +497,7 @@ fn record_listing(
     listing["ids"] = json!(ids);
     listing["savedAt"] = json!(saved);
     listing["listedAt"] = json!(started);
+    listing["complete"] = json!(true);
     db::set(db, LISTING, &listing)
 }
 
@@ -624,6 +676,8 @@ pub(crate) async fn bulk_command(
         .await
         {
             Ok(result) if result["id"] == snapshot_id => {
+                // Listed at once, so a sync during the rest of the run leaves it out.
+                remember(&check_account(owner, origin)?, owner, origin, snapshot_id)?;
                 saved_ids.insert(snapshot_id.to_owned());
                 saved += 1;
             }

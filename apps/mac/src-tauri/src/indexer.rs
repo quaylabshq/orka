@@ -926,6 +926,11 @@ fn collect_with_session(
     // An item its author keeps as Only me reaches the team only when they share it.
     if b["base"]["revision"].as_u64().unwrap_or(0) == 0
         && crate::private_cloud::kept_only_me(db, &id)?
+        && !crate::private_cloud::team_has(
+            db,
+            project_id,
+            &json!({"resourceId":id,"kind":kind,"source":source}),
+        )?
     {
         return Ok(());
     }
