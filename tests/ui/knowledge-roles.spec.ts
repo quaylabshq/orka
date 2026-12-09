@@ -166,6 +166,10 @@ for (const [size, viewport] of [
     await expect(
       settings.getByText("This project now uses knowledge roles."),
     ).toBeVisible();
+    // Review roles is gone, so focus moves to the converted view.
+    await expect(
+      settings.getByRole("heading", { name: "Permissions", exact: true }),
+    ).toBeFocused();
 
     const [submitted] = await governance(page, "knowledge-roles-confirm");
     expect(submitted).toMatchObject({

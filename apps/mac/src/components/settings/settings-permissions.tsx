@@ -280,7 +280,9 @@ export const SettingsPermissions = forwardRef<
     [notice, setNotice] = useState("");
   const active = useRef(true),
     locked = useRef(false),
-    current = useRef(record);
+    current = useRef(record),
+    heading = useRef<HTMLHeadingElement>(null),
+    focusHeading = useRef(false);
   current.current = record;
   useEffect(() => {
     active.current = true;
@@ -662,6 +664,7 @@ export const SettingsPermissions = forwardRef<
   return (
     <>
       <SettingsHeading
+        headingRef={heading}
         title="Permissions"
         description={
           converted
@@ -915,8 +918,15 @@ export const SettingsPermissions = forwardRef<
           itemName={(resourceId) => restrictedItem(resourceId).title}
           online={online}
           onClose={() => setRoleReview(null)}
+          onCloseAutoFocus={(event) => {
+            if (!focusHeading.current) return;
+            focusHeading.current = false;
+            event.preventDefault();
+            heading.current?.focus();
+          }}
           onChanged={() => void query.refresh()}
           onConverted={(conversion) => {
+            focusHeading.current = true;
             setRoleReview(null);
             setRecord(null);
             permissionDrafts.delete(scope);

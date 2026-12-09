@@ -38,6 +38,7 @@ export function ReviewRoles({
   itemName,
   online,
   onClose,
+  onCloseAutoFocus,
   onChanged,
   onConverted,
   onLost,
@@ -49,6 +50,7 @@ export function ReviewRoles({
   itemName: (resourceId: string) => string;
   online: boolean;
   onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
   onChanged: () => void;
   onConverted: (conversion?: KnowledgeRolesConversion) => void;
   onLost: () => void;
@@ -130,6 +132,7 @@ export function ReviewRoles({
       onClose={() => {
         if (!inFlight.current) onClose();
       }}
+      onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <>
           <Button size="sm" disabled={busy} onClick={onClose}>
