@@ -2,7 +2,13 @@
 //! point registers its host once at startup, before any data access.
 
 use crate::db::Result;
+use serde_json::Value;
 use std::{future::Future, pin::Pin, sync::OnceLock};
+
+/// Receives progress updates from a long-running command.
+pub(crate) trait Progress: Send + Sync {
+    fn report(&self, update: Value);
+}
 
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;

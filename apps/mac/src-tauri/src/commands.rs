@@ -1,6 +1,7 @@
 use crate::{
     auth, bundles,
     db::{self, Result},
+    host::Progress,
     indexer, native, packages, projects, session_presentation, sync,
     sync_queue::{Priority, SyncQueue, WORKSPACE},
 };
@@ -522,6 +523,12 @@ pub fn cancel_sync(project_id: String) -> Result<()> {
 pub fn sync_queue_state() -> Result<Value> {
     SyncQueue::states(&db::open()?, SyncQueue::now())
 }
+impl Progress for Channel<Value> {
+    fn report(&self, update: Value) {
+        let _ = self.send(update);
+    }
+}
+
 static PROJECT_SETUP_CANCEL: AtomicU64 = AtomicU64::new(0);
 const PROJECT_SETUP_WAIT: Duration = Duration::from_secs(10 * 60);
 
@@ -532,13 +539,18 @@ pub async fn cloud_action(
     on_progress: Option<JavaScriptChannelId>,
     webview: tauri::Webview,
 ) -> Result<Value> {
-    let progress = on_progress.map(|id| id.channel_on(webview));
-    run_cloud_action(action, input, progress.as_ref()).await
+    let progress = on_progress.map(|id| id.channel_on::<_, Value>(webview));
+    run_cloud_action(
+        action,
+        input,
+        progress.as_ref().map(|channel| channel as &dyn Progress),
+    )
+    .await
 }
 pub(crate) async fn run_cloud_action(
     action: String,
     input: Value,
-    progress: Option<&Channel<Value>>,
+    progress: Option<&dyn Progress>,
 ) -> Result<Value> {
     if action == "invite-capabilities" {
         let caps = sync::api("GET", "/v2/instance", None).await?;
@@ -550,7 +562,7 @@ pub(crate) async fn run_cloud_action(
 pub fn cancel_project_setup() {
     PROJECT_SETUP_CANCEL.fetch_add(1, Ordering::SeqCst);
 }
-async fn project_setup_lock(progress: Option<&Channel<Value>>) -> Result<fs::File> {
+async fn project_setup_lock(progress: Option<&dyn Progress>) -> Result<fs::File> {
     let Some(progress) = progress else {
         return projects::lock();
     };
@@ -559,7 +571,7 @@ async fn project_setup_lock(progress: Option<&Channel<Value>>) -> Result<fs::Fil
         return Ok(lock);
     }
     let account = setup_account()?;
-    let _ = progress.send(json!({"waiting": true}));
+    progress.report(json!({"waiting": true}));
     let lock = tauri::async_runtime::spawn_blocking(move || {
         projects::wait_for_lock_unless(PROJECT_SETUP_WAIT, || {
             PROJECT_SETUP_CANCEL.load(Ordering::SeqCst) != generation
@@ -572,7 +584,7 @@ async fn project_setup_lock(progress: Option<&Channel<Value>>) -> Result<fs::Fil
             "Your account or service changed while waiting for sync. Nothing was changed.".into(),
         );
     }
-    let _ = progress.send(json!({"waiting": false}));
+    progress.report(json!({"waiting": false}));
     Ok(lock)
 }
 fn setup_account() -> Result<(Value, Value)> {
@@ -586,7 +598,7 @@ pub(crate) async fn cloud_action_scoped(
     action: String,
     input: Value,
     scope: Option<(&str, &str)>,
-    progress: Option<&Channel<Value>>,
+    progress: Option<&dyn Progress>,
 ) -> Result<Value> {
     let adding = action == "create" || action == "join";
     let sharing = if adding {

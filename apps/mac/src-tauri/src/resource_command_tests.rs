@@ -902,7 +902,7 @@ async fn snapshot_progress_is_scoped_and_freezes_the_single_discovery() {
     db::set(&f.db, "syncProgress", &existing_sync).unwrap();
     let messages = Arc::new(Mutex::new(Vec::<Value>::new()));
     let observed = messages.clone();
-    let channel = tauri::ipc::Channel::new(move |body| {
+    let channel = tauri::ipc::Channel::<Value>::new(move |body| {
         let value = body.deserialize::<Value>().unwrap();
         if value["label"] == "Preparing snapshot for review" {
             fs::write(&source, &later).unwrap();
@@ -910,9 +910,13 @@ async fn snapshot_progress_is_scoped_and_freezes_the_single_discovery() {
         observed.lock().unwrap().push(value);
         Ok(())
     });
-    let preview = actions::run_command("preview-share".into(), input.clone(), Some(channel))
-        .await
-        .unwrap();
+    let preview = actions::run_command(
+        "preview-share".into(),
+        input.clone(),
+        Some(Box::new(channel)),
+    )
+    .await
+    .unwrap();
     assert_eq!(preview["files"], local["resource"]["files"]);
     assert_eq!(
         preview["snapshotHash"],
@@ -960,9 +964,10 @@ async fn snapshot_progress_is_scoped_and_freezes_the_single_discovery() {
         original_snapshot
     );
 
-    let disconnected =
-        tauri::ipc::Channel::new(|_| Err(tauri::Error::AssetNotFound("Closed review".into())));
-    let next = actions::run_command("preview-share".into(), input, Some(disconnected))
+    let disconnected = tauri::ipc::Channel::<Value>::new(|_| {
+        Err(tauri::Error::AssetNotFound("Closed review".into()))
+    });
+    let next = actions::run_command("preview-share".into(), input, Some(Box::new(disconnected)))
         .await
         .unwrap();
     assert_ne!(next["snapshotHash"], preview["snapshotHash"]);
@@ -982,14 +987,14 @@ async fn snapshot_progress_starts_before_the_project_lock_is_checked() {
     input["resourceId"] = local["resource"]["resourceId"].clone();
     let lock = crate::projects::lock().unwrap();
     let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
-    let channel = tauri::ipc::Channel::new(move |body| {
+    let channel = tauri::ipc::Channel::<Value>::new(move |body| {
         let _ = send.send(body.deserialize::<Value>().unwrap());
         Ok(())
     });
     let command = tokio::spawn(actions::run_command(
         "preview-share".into(),
         input,
-        Some(channel),
+        Some(Box::new(channel)),
     ));
     let first = tokio::time::timeout(std::time::Duration::from_secs(2), receive.recv())
         .await
