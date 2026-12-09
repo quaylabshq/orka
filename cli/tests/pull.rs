@@ -59,7 +59,7 @@ impl Project {
             if path == "/v2/projects" {
                 return reply(
                     200,
-                    json!([{"id":PROJECT,"name":"Team","governed":governed,"sources":[
+                    json!([{"id":PROJECT,"name":"Team","governed":governed,"role":"owner","sources":[
                         {"id":SOURCE,"name":"app","remoteKey":remote_key("github.com/org/app")},
                         {"id":"b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e","name":"api","remoteKey":remote_key("github.com/org/api")}
                     ]}]),
@@ -819,6 +819,44 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
         share("", "AGENTS.md")["contextSources"],
         sources(&[MEMORY, NOTES])
     );
+}
+
+/// An instruction file you took from a staged copy counts as a source of a
+/// share, as one a pull wrote does.
+#[test]
+fn a_taken_instruction_file_counts_as_a_source() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    let sources = |plan: &str| {
+        checkout.write(".claude/plans/next.md", plan);
+        let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let sent = project.server.find("POST", "/v2/sharing/selected");
+        sent.last().unwrap().json()["resource"]["contextSources"].clone()
+    };
+    assert!(sources("Next steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+    pull(&home, &checkout);
+    assert!(sources("More steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+
+    // It still counts while a newer version waits for review.
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    pull(&home, &checkout);
+    assert!(sources("Last steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
 }
 
 /// Taking the team version of a file you already had leaves the file yours:

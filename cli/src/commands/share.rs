@@ -286,11 +286,27 @@ pub fn resource(
 /// you write from restricted items stays restricted. The app adds the items
 /// it showed an assistant (`governance::prepare_context`, recorded as
 /// `exposedSources` and added in `indexer::scanned_sources`). thencee counts
-/// the items its pulls wrote into this checkout by the same rule: current
-/// memories nothing supersedes whose scope holds `cwd`, skills, and
-/// instruction files in `cwd` or a folder above it. Plans don't count.
+/// the items its pulls wrote into this checkout, or staged and you took, by
+/// the same rule: current memories nothing supersedes whose scope holds
+/// `cwd`, skills, and instruction files in `cwd` or a folder above it. Plans
+/// don't count.
 fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Vec<String>> {
     let pulled: State = paths::read_json(&apply::state_path(root)?)?.unwrap_or_default();
+    let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
+    // An instruction file you took since the last pull staged it: the next
+    // pull records it with the items.
+    for resource in &snapshot.resources {
+        let place = resource["logicalPath"]
+            .as_str()
+            .and_then(|path| path.strip_prefix("instructions/"));
+        let (Some(id), Some(place)) = (resource["resourceId"].as_str(), place) else {
+            continue;
+        };
+        let staged = pulled.staged.get(&format!("{place}.incoming"));
+        if resource["kind"] == "memory" && staged.is_some_and(|hash| holds(root, place, hash)) {
+            candidates.insert(id);
+        }
+    }
     let superseded: BTreeSet<&str> = snapshot
         .resources
         .iter()
@@ -299,7 +315,7 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
         .filter_map(Value::as_str)
         .collect();
     let mut sources = BTreeSet::new();
-    for id in pulled.items.values() {
+    for id in candidates {
         let Some(resource) = snapshot.get(id) else {
             continue;
         };
@@ -320,7 +336,7 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
                 }
                 None => {
                     let scope = resource["memory"]["scope"].as_str().unwrap_or("");
-                    !superseded.contains(id.as_str())
+                    !superseded.contains(id)
                         && (scope.is_empty()
                             || files::safe_relative(scope)
                                 .is_ok_and(|scope| cwd.starts_with(root.join(scope))))
@@ -329,10 +345,20 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
             _ => false,
         };
         if counts {
-            sources.insert(id.clone());
+            sources.insert(id.to_owned());
         }
     }
     Ok(sources.into_iter().collect())
+}
+
+/// Whether the checkout's file at `relative` is a regular file with `hash`.
+fn holds(root: &Path, relative: &str, hash: &str) -> bool {
+    let Ok(relative) = files::safe_relative(relative) else {
+        return false;
+    };
+    let path = root.join(relative);
+    fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
+        && fs::read(&path).is_ok_and(|bytes| files::digest(&bytes) == hash)
 }
 
 /// Whether two items have the same files: paths, contents and executable bits.

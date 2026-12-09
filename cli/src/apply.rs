@@ -36,8 +36,9 @@ pub struct State {
     /// The incoming versions it staged, with their hashes.
     #[serde(default)]
     pub staged: BTreeMap<String, String>,
-    /// The shared item behind each file or skill folder in `files`: its path
-    /// and the item's resource ID.
+    /// The shared item behind each file or skill folder in `files`, and
+    /// behind each staged copy you took, which stays yours: its path and the
+    /// item's resource ID.
     #[serde(default)]
     pub items: BTreeMap<String, String>,
 }
@@ -171,7 +172,18 @@ pub fn apply(
             }
             Outcome::Failed(_) => recorded,
         };
-        if let Some(id) = unit.resource_id.as_ref().filter(|_| !written.is_empty()) {
+        // A staged copy you took is still the item, as `share` counts it,
+        // for as long as it is here: a governed project's instruction files
+        // only ever arrive that way.
+        let id = unit.resource_id.as_ref();
+        let taken = match &outcome {
+            Outcome::Unchanged => {
+                staged_before(unit, &previous.staged) || previous.items.get(&unit.path) == id
+            }
+            Outcome::Staged(staging) => staging.beside && previous.items.get(&unit.path) == id,
+            _ => false,
+        };
+        if let Some(id) = id.filter(|_| !written.is_empty() || taken) {
             items.insert(unit.path.clone(), id.clone());
         }
         files.extend(written);
