@@ -61,13 +61,14 @@ jobs:
         with:
           filter: blob:none
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 2
       - name: Require a design tier when the renderer changes
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
           BODY: ${{ github.event.pull_request.body }}
+        # HEAD is GitHub's merge of the pull request into the current base, so HEAD^1 is that base.
+        # The event's base.sha can be older, which would count newer base commits as this PR's changes.
         run: |
-          changed=$(git diff --name-only "$BASE"...HEAD -- apps/mac/src)
+          changed=$(git diff --name-only HEAD^1 HEAD -- apps/mac/src)
           if [[ -z "$changed" ]]; then
             exit 0
           fi
