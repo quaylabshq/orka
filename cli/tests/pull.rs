@@ -1222,6 +1222,15 @@ fn a_new_skill_takes_a_deleted_skills_folder() {
         checkout.read(".agents/skills/review/SKILL.md"),
         "A better review skill.\n"
     );
+
+    checkout.write(".claude/plans/next.md", "Review the release.\n");
+    let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    let sources = sent.last().unwrap().json()["resource"]["contextSources"].clone();
+    let sources = sources.as_array().unwrap();
+    assert!(sources.contains(&json!(NEW_SKILL)), "{sources:?}");
+    assert!(!sources.contains(&json!(SKILL)), "{sources:?}");
 }
 
 /// The same when a skill is renamed and a new one takes its old name.
@@ -1880,6 +1889,23 @@ fn staged_copies_of_items_left_out_stay() {
         for (path, hash) in &staged {
             assert_eq!(now.get(path), Some(hash), "{path}");
         }
+    }
+}
+
+/// An item left out of a pull whose files you deleted is forgotten: with
+/// nothing left to keep, the pull neither lists it nor records it.
+#[test]
+fn an_item_left_out_whose_files_you_deleted_is_forgotten() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    fs::remove_file(checkout.root.join(".codex/plans/ship.md")).unwrap();
+    project.hide(SHIP);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["notInPull"], json!([]));
+    let state = pull_state(&home);
+    for map in ["files", "items"] {
+        assert!(state[map].get(".codex/plans/ship.md").is_none(), "{state}");
     }
 }
 
