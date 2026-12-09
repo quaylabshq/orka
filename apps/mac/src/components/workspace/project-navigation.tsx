@@ -41,6 +41,7 @@ type NavigationSection = (typeof sections)[number];
 type SidebarPage = ProjectPage | "inbox";
 type QueueCount = {
   count: number;
+  status: "open" | "pending";
   description: string;
 };
 
@@ -367,7 +368,6 @@ function Section({
   const descriptionId = React.useId();
   useRegisterFluidHoverItem(registerItem, index, ref);
   const Icon = item.icon;
-  const isInbox = item.kind === "inbox";
   return (
     <button
       ref={ref}
@@ -397,13 +397,12 @@ function Section({
       {queueCount && (
         <>
           <small
-            className={
-              isInbox ? "project-section-badge" : "project-section-review-count"
-            }
+            className="project-section-badge"
+            data-status={queueCount.status}
             aria-hidden="true"
           >
             {collapsed && queueCount.count > 99 ? "99+" : queueCount.count}
-            {!collapsed && isInbox && " open"}
+            {!collapsed && ` ${queueCount.status}`}
           </small>
           <span id={descriptionId} hidden>
             {queueCount.description}
@@ -457,12 +456,14 @@ export function ProjectNavigation({
     ...(openCount && {
       inbox: {
         count: openCount,
+        status: "open",
         description: `${openCount} open ${openCount === 1 ? "message" : "messages"}`,
       },
     }),
     ...(reviewCount && {
       reviews: {
         count: reviewCount,
+        status: "pending",
         description: `${reviewCount} pending ${reviewCount === 1 ? "review" : "reviews"}`,
       },
     }),

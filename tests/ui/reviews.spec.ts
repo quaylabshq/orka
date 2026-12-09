@@ -1246,10 +1246,11 @@ test("sync updates the Reviews count and the open list together", async ({
     name: "Reviews",
     exact: true,
   });
+  const badge = sidebarReviews.locator(".project-section-badge");
   const pending = req("skill-1", "release-checklist");
   const waiting = req("skill-2", "awaiting approval", { canReview: false });
   await setReviewRequests(page, [pending, waiting]);
-  await expect(sidebarReviews.locator("small")).toHaveText("1");
+  await expect(badge).toHaveText("1 pending");
   await expect(sidebarReviews).toHaveAccessibleDescription("1 pending review");
   const actionable = reviews(page).getByRole("region", { name: "To decide 1" });
   await expect(
@@ -1258,7 +1259,7 @@ test("sync updates the Reviews count and the open list together", async ({
 
   await setReviewRequests(page, [{ ...pending, status: "approved" }, waiting]);
   await expect(sidebarReviews).toBeVisible();
-  await expect(sidebarReviews.locator("small")).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
   await expect(actionable).toHaveCount(0);
 });
 test("a failed sync refresh leaves a Retry button that restores the list", async ({
