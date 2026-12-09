@@ -141,13 +141,19 @@ pub fn pull() -> Result<Output> {
     paths::write_json(&state_path, &report.state)?;
 
     let mut warnings = Vec::new();
-    let worktrees = git::worktrees(&root);
+    let checkouts = exclude::checkouts(&root);
+    let readable: Vec<PathBuf> = checkouts
+        .iter()
+        .flatten()
+        .filter(|checkout| checkout.readable)
+        .map(|checkout| checkout.path.clone())
+        .collect();
     let mut hidden = excluded(&report.state, &tracked);
-    let visible = theirs(&root, worktrees.as_deref().unwrap_or_default(), &hidden);
+    let visible = theirs(&root, &readable, &hidden);
     for (path, _) in &visible {
         hidden.remove(path);
     }
-    let exclude_file = match exclude::update(&root, &hidden, worktrees.as_deref()) {
+    let exclude_file = match exclude::update(&root, &hidden, checkouts.as_deref()) {
         Ok(file) => Some(display(&file)),
         Err(error) => {
             warnings.push(format!(

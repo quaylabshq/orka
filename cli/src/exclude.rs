@@ -4,7 +4,7 @@
 
 use crate::error::{Error, Result};
 use crate::git;
-use crate::paths::display;
+use crate::paths::{canonical, display};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -12,6 +12,7 @@ use std::{
 };
 
 const BLOCK_START: &str = "# thencee: files written by `thencee pull`";
+const BLOCK_NOTE: &str = " (managed; edits inside are replaced)";
 const BLOCK_END: &str = "# thencee: end";
 
 /// The first line of the block for the checkout at `root`. Linked worktrees
@@ -22,18 +23,72 @@ fn block_start(root: &Path) -> String {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    format!("{BLOCK_START} in {root} (managed; edits inside are replaced)")
+    format!("{BLOCK_START} in {root}{BLOCK_NOTE}")
+}
+
+/// The checkout a block's first line names.
+fn named(line: &str) -> Option<&str> {
+    line.strip_prefix(BLOCK_START)?
+        .strip_prefix(" in ")?
+        .strip_suffix(BLOCK_NOTE)
+}
+
+/// A checkout of this repository, whose block stays.
+pub struct Checkout {
+    pub path: PathBuf,
+    /// Whether its folder is there: a locked worktree's may be on a drive
+    /// that isn't mounted.
+    pub readable: bool,
+}
+
+/// The checkouts of this repository: the worktrees Git lists that are still
+/// there or that `git worktree lock` keeps, and those that blocks name and
+/// that are still checkouts of this repository. Git doesn't list a checkout
+/// whose Git folder is elsewhere, as with `--separate-git-dir` or a
+/// submodule, where it names that folder instead, nor one moved by hand.
+/// `None` when Git can't list its worktrees.
+pub fn checkouts(root: &Path) -> Option<Vec<Checkout>> {
+    let common = git::common_dir(root)?;
+    let mut found = Vec::new();
+    for worktree in git::worktrees(root)? {
+        match canonical(&worktree.path) {
+            Ok(path) if path == common => {}
+            Ok(path) => found.push(Checkout {
+                path,
+                readable: true,
+            }),
+            // With this system's separators, which Git's `C:/` lacks.
+            Err(_) if worktree.locked => found.push(Checkout {
+                path: worktree.path.components().collect(),
+                readable: false,
+            }),
+            Err(_) => {}
+        }
+    }
+    let text = fs::read_to_string(git::exclude_file(root).ok()?).unwrap_or_default();
+    for named in text.lines().filter_map(named) {
+        let Ok(path) = canonical(Path::new(named)) else {
+            continue;
+        };
+        if !found.iter().any(|checkout| checkout.path == path) && git::checkout_of(&path, &common) {
+            found.push(Checkout {
+                path,
+                readable: true,
+            });
+        }
+    }
+    Some(found)
 }
 
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
 /// of `info/exclude`, never `.gitignore`. The file is found the way the app's
 /// `env::files::exclude` finds it, so worktrees share it. The blocks of the
-/// other `worktrees` stay as they are, and those of worktrees that are gone
+/// other `checkouts` stay as they are, and those of checkouts that are gone
 /// go; without the list, every other block stays.
 pub fn update(
     root: &Path,
     paths: &BTreeSet<String>,
-    worktrees: Option<&[PathBuf]>,
+    checkouts: Option<&[Checkout]>,
 ) -> Result<PathBuf> {
     let file = git::exclude_file(root)?;
     let current = match fs::read_to_string(&file) {
@@ -46,8 +101,12 @@ pub fn update(
             )))
         }
     };
-    let live: Option<BTreeSet<String>> =
-        worktrees.map(|worktrees| worktrees.iter().map(|path| block_start(path)).collect());
+    let live: Option<BTreeSet<String>> = checkouts.map(|checkouts| {
+        checkouts
+            .iter()
+            .map(|checkout| block_start(&checkout.path))
+            .collect()
+    });
     let updated = with_block(&current, &block_start(root), paths, live.as_ref());
     if updated != current {
         if let Some(parent) = file.parent() {

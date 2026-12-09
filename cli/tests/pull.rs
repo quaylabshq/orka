@@ -1395,6 +1395,127 @@ fn blocks_of_removed_worktrees_go() {
     assert!(!text.contains("/OLD.md"), "{text}");
 }
 
+/// Adds a linked worktree beside the checkout, on a branch of its own, and
+/// links it.
+fn add_worktree(home: &Home, checkout: &Checkout, name: &str) -> std::path::PathBuf {
+    git(
+        &checkout.root,
+        &["commit", "--quiet", "--allow-empty", "-m", name],
+    );
+    let path = checkout.root.with_file_name(name);
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            name,
+            path.to_str().unwrap(),
+        ],
+    );
+    let run = home.run(&path, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    path
+}
+
+/// The first line of the block a pull in `root` writes.
+fn block(root: &Path) -> String {
+    format!(
+        "# thencee: files written by `thencee pull` in {} (managed",
+        root.display()
+    )
+}
+
+/// A worktree locked with `git worktree lock`, as one on a drive that isn't
+/// mounted is, keeps its block while its folder is missing. Unlocked, it is
+/// gone, and so is its block.
+#[test]
+fn a_missing_locked_worktree_keeps_its_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(checkout.read(".git/info/exclude").contains(&block(&other)));
+
+    // The drive is unmounted: the folder is missing, but Git keeps the
+    // worktree, because it is locked.
+    git(
+        &checkout.root,
+        &["worktree", "lock", other.to_str().unwrap()],
+    );
+    fs::rename(&other, checkout.root.with_file_name("unmounted")).unwrap();
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&other)), "{text}");
+
+    git(&checkout.root, &["worktree", "unlock", "app-other"]);
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains(&block(&other)), "{text}");
+    assert_eq!(
+        text.matches("# thencee: files written by").count(),
+        1,
+        "{text}"
+    );
+}
+
+/// For a checkout whose Git folder is elsewhere, as with `--separate-git-dir`
+/// or a submodule, Git names that folder as the worktree. A pull in another
+/// worktree still keeps the checkout's block.
+#[test]
+fn a_checkout_whose_git_folder_is_elsewhere_keeps_its_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let separate = checkout.root.with_file_name("app.git");
+    git(
+        &checkout.root,
+        &[
+            "init",
+            "--quiet",
+            "--separate-git-dir",
+            separate.to_str().unwrap(),
+        ],
+    );
+    pull(&home, &checkout);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let text = fs::read_to_string(separate.join("info/exclude")).unwrap();
+    assert!(text.contains(&block(&checkout.root)), "{text}");
+    assert!(text.contains(&block(&other)), "{text}");
+}
+
+/// A worktree moved by hand, without `git worktree move`, keeps the block it
+/// pulls at its new place, though Git still names the old one, whose block
+/// goes. One deleted by hand loses its block.
+#[test]
+fn worktrees_moved_or_deleted_by_hand() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    fs::rename(&other, &moved).unwrap();
+    // thencee keeps no record for the new place, so the files there count as
+    // yours; a newer team version is staged beside one, and recorded.
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    let run = home.run(&moved, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&moved)), "{text}");
+    assert!(!text.contains(&block(&other)), "{text}");
+
+    fs::remove_dir_all(&moved).unwrap();
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains(&block(&moved)), "{text}");
+    assert!(text.contains(&block(&checkout.root)), "{text}");
+}
+
 /// Names and titles teammates set print on one line, without characters that
 /// reorder or hide text, and `--json` escapes DEL, the C1 controls and those
 /// characters.

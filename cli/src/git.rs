@@ -377,20 +377,66 @@ pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>>
         .collect())
 }
 
-/// The checkouts of this repository, canonical: its main worktree and the
-/// linked ones that are still there. `None` when Git can't list them.
-pub fn worktrees(root: &Path) -> Option<Vec<PathBuf>> {
-    let output = git(root, &["worktree", "list", "--porcelain"]).ok()?;
+/// A worktree as `git worktree list` gives it.
+pub struct Worktree {
+    /// The folder Git names, which may be gone. For a checkout whose Git
+    /// folder is elsewhere, as with `--separate-git-dir` or a submodule, Git
+    /// names that folder instead.
+    pub path: PathBuf,
+    /// Kept by `git worktree lock`, as one on a drive that isn't mounted
+    /// should be.
+    pub locked: bool,
+}
+
+/// The worktrees of this repository: its main worktree and the linked ones.
+/// `None` when Git can't list them.
+pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
+    let output = git(root, &["worktree", "list", "--porcelain", "-z"]).ok()?;
     if !output.status.success() {
         return None;
     }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let fields: Vec<&str> = text.split('\0').collect();
     Some(
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.strip_prefix("worktree "))
-            .filter_map(|path| canonical(Path::new(path)).ok())
+        fields
+            // One record per worktree, each ending with an empty field.
+            .split(|field| field.is_empty())
+            .filter_map(|record| {
+                Some(Worktree {
+                    path: PathBuf::from(record.first()?.strip_prefix("worktree ")?),
+                    locked: record
+                        .iter()
+                        .any(|field| *field == "locked" || field.starts_with("locked ")),
+                })
+            })
             .collect(),
     )
+}
+
+/// The paths `git rev-parse` gives for `args` in `root`, canonical.
+fn rev_parse_paths(root: &Path, args: &[&str]) -> Option<Vec<PathBuf>> {
+    let mut all = vec!["rev-parse", "--path-format=absolute"];
+    all.extend(args);
+    let output = git(root, &all).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| canonical(Path::new(line)).ok())
+        .collect()
+}
+
+/// The Git folder that all worktrees of this repository share, canonical.
+pub fn common_dir(root: &Path) -> Option<PathBuf> {
+    rev_parse_paths(root, &["--git-common-dir"])?.pop()
+}
+
+/// Whether `path`, canonical, is the top of a checkout of the repository
+/// whose shared Git folder is `common`.
+pub fn checkout_of(path: &Path, common: &Path) -> bool {
+    rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
+        .is_some_and(|found| found == [common, path])
 }
 
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
