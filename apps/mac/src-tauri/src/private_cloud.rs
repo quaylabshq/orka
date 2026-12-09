@@ -102,13 +102,16 @@ pub(crate) fn team_has(db: &Connection, project: &Value, resource: &Value) -> Re
 }
 
 /// Whether an item the team doesn't hold is on its way to it: an upload sync
-/// still sends, a draft waiting for automatic sharing or a memory review, or a
-/// request waiting for the Owner's approval.
+/// still sends, a draft waiting for automatic sharing or a memory review, or
+/// this account's request waiting for the Owner's approval. A request from
+/// Share with team… leaves the outbox once sent, so the requests the last sync
+/// listed show it.
 pub(crate) fn waiting_to_share(db: &Connection, project: &Value, resource: &Value) -> Result<bool> {
     // Uploads of an item the team doesn't hold carry it in `resource`.
     if team_has(db, project, resource)? {
         return Ok(false);
     }
+    let user = db::get(db, "user")?;
     let project = project["id"].as_str().ok_or("Missing project")?;
     let id = resource["resourceId"].as_str().ok_or("Missing item")?;
     db.query_row(
@@ -120,14 +123,18 @@ pub(crate) fn waiting_to_share(db: &Connection, project: &Value, resource: &Valu
                 AND (json_extract(value,'$.status')='proposed'
                   OR (json_extract(value,'$.status')='local' AND json_extract(value,'$.submission') IS NULL
                     AND (json_extract(value,'$.automaticSharing')=1
-                      OR json_extract(value,'$.memoryUploadReview')=1))))",
+                      OR json_extract(value,'$.memoryUploadReview')=1))))
+             OR EXISTS(SELECT 1 FROM meta m, json_each(m.value) r WHERE m.key='requests:'||?1
+                AND json_extract(r.value,'$.status')='pending' AND json_extract(r.value,'$.author')=?5
+                AND json_extract(r.value,'$.resourceId') IN (SELECT value FROM json_each(?3)))",
             sync::UNSENT
         ),
         rusqlite::params![
             project,
             crate::memory_upload_review::LOCAL_REVIEW,
             team_ids(db, project, resource)?,
-            id
+            id,
+            user.as_str()
         ],
         |row| row.get(0),
     )

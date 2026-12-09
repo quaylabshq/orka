@@ -540,6 +540,19 @@ fn what_keeps_an_item_waiting_to_be_shared() {
         db::upsert(&f.db, "drafts", "draft", project, &draft).unwrap();
         assert_eq!(waiting(), waits, "{draft}");
     }
+    // So can a request from Share with team… waiting for the Owner, as the last
+    // sync listed it. A teammate's request for the same item doesn't count.
+    let user = db::get(&f.db, "user").unwrap();
+    for (request, waits) in [
+        (json!({"status":"pending","author":user}), true),
+        (json!({"status":"pending","author":"teammate"}), false),
+        (json!({"status":"rejected","author":user}), false),
+    ] {
+        let mut request = request;
+        request["resourceId"] = json!(id);
+        db::set(&f.db, &format!("requests:{project}"), &json!([request])).unwrap();
+        assert_eq!(waiting(), waits, "{request}");
+    }
     // Once the team holds this account's plan, a queued update doesn't hold back
     // a private copy. A teammate's item under the same ID doesn't count.
     f.db.execute("UPDATE outbox SET error=NULL", []).unwrap();
