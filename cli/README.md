@@ -102,7 +102,7 @@ When the Orka desktop app (Orka for Mac on macOS) is installed it keeps folders 
 
 ## Development
 
-The crate is standalone, with its own Cargo workspace and lock file. It copies small pieces of the desktop app's code (layout, hashing, payloads) and names the app function each one mirrors, until the shared engine is extracted.
+The crate is standalone, with its own Cargo workspace and lock file. Until it links the shared engine crates, which replace them, it carries copies of small pieces of the desktop app's code (layout, hashing, payloads), and each copy names the app function it mirrors.
 
 ```sh
 cd cli
@@ -112,9 +112,11 @@ cargo test
 node --test "npm/test/*.mjs"
 ```
 
-The integration tests run the binary against a local fake service. `tests/fixtures/` holds golden files that copies of the app's own functions produced; after an app change to layouts or payloads, run `cargo run --example golden -- tests/fixtures` and format the result with `bun fmt tests/fixtures`.
+The integration tests run the binary against a local fake service. `tests/fixtures/` holds golden files that `examples/golden.rs` writes from a second copy of the app's functions, so the fixtures show that thencee agrees with those copies, not that the app still works the same way.
 
-Debug builds read `THENCEE_TEST_HOME` to use another home folder and no keychain. Release builds ignore it.
+What notices the app changing is `mirror.lock`. It records a hash of every app item thencee copies or follows, and `bun run check:repository`, which runs on every pull request, fails when one of them changes. Then make the same change to thencee where it applies, regenerate the fixtures with `cargo run --example golden -- tests/fixtures` and `bun fmt tests/fixtures`, and record the new hashes with `bun scripts/cli-mirror.ts --update` from the repository root.
+
+Debug builds and unit tests read `THENCEE_TEST_HOME` to use another home folder and no keychain. Release builds ignore it, so the integration tests build only without `--release`.
 
 ## Releasing
 

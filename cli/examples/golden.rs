@@ -2,8 +2,9 @@
 //! app's own code in `apps/mac/src-tauri/src`, taken at 9a6efeb. Functions are
 //! copied as they are, named after their originals; SQLite reads become the
 //! same filter and order over a list, and blob reads a map lookup. The tests
-//! compare thencee with these files, so an app change that moves files or
-//! changes a payload shows up when this is run again:
+//! compare thencee with these files. The copies don't follow the app:
+//! `cli/mirror.lock` fails the repository check when an original changes, and
+//! then these copies and thencee's are updated together and this is run again:
 //!
 //!     cargo run --example golden -- tests/fixtures && bun fmt tests/fixtures
 

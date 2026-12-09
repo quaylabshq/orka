@@ -1,0 +1,189 @@
+// thencee, in cli/, carries copies of desktop app code until the shared
+// engine is extracted. cli/mirror.lock lists every app item it copies or
+// follows, with the SHA-256 of the item's source, so a change to one of them
+// fails this check instead of drifting unnoticed:
+//
+//   bun scripts/cli-mirror.ts            check the items
+//   bun scripts/cli-mirror.ts --update   record their current hashes
+//
+// `bun run check:repository` runs the check on every pull request.
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const LOCK = "cli/mirror.lock";
+const APP = "apps/mac/src-tauri/src";
+const REPOSITORY = fileURLToPath(new URL("..", import.meta.url));
+
+type Entry = { file: string; item: string; sha256: string };
+
+function readLock(root: string) {
+  const lines = readFileSync(join(root, LOCK), "utf8").split("\n");
+  const entries = lines.flatMap((line, index): Entry[] => {
+    if (!line.trim() || line.startsWith("#")) return [];
+    const [file, item, sha256, ...rest] = line.trim().split(/\s+/);
+    if (!sha256 || rest.length > 0 || !/^(\w+::)?\w+$/.test(item))
+      throw new Error(
+        `${LOCK}:${index + 1} isn't "<file> <item> <sha256>": ${line}`,
+      );
+    return [{ file, item, sha256 }];
+  });
+  return {
+    header: lines.filter((line) => line.startsWith("#")),
+    entries,
+  };
+}
+
+// Where the item that starts at `start` ends. Strings, characters and
+// comments are skipped, so a brace or semicolon inside one doesn't count.
+function itemEnd(text: string, start: number, constant: boolean) {
+  const raw = /b?r(#*)"/y;
+  const character = /'(?:\\.[^']*|[^'\\])'/y;
+  let depth = 0;
+  let index = start;
+  while (index < text.length) {
+    if (text.startsWith("//", index)) {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+      continue;
+    }
+    if (text.startsWith("/*", index)) {
+      const end = text.indexOf("*/", index + 2);
+      index = end < 0 ? text.length : end + 2;
+      continue;
+    }
+    raw.lastIndex = index;
+    const rawString = raw.exec(text);
+    if (rawString && !/\w/.test(text[index - 1] ?? "")) {
+      const close = `"${rawString[1]}`;
+      const end = text.indexOf(close, raw.lastIndex);
+      index = end < 0 ? text.length : end + close.length;
+      continue;
+    }
+    const at = text[index];
+    if (at === '"') {
+      index++;
+      while (index < text.length && text[index] !== '"')
+        index += text[index] === "\\" ? 2 : 1;
+      index++;
+      continue;
+    }
+    character.lastIndex = index;
+    if (at === "'" && character.exec(text)) {
+      index = character.lastIndex;
+      continue;
+    }
+    if ("([{".includes(at)) depth++;
+    else if (")]}".includes(at)) {
+      depth--;
+      // A function ends with its body; a constant with its semicolon.
+      if (at === "}" && depth === 0 && !constant) return index + 1;
+    } else if (at === ";" && depth === 0) return index + 1;
+    index++;
+  }
+  return text.length;
+}
+
+/**
+ * Every definition of `item` in a Rust file, with the attributes above it,
+ * since `#[cfg]` variants are separate definitions. `name` is a function,
+ * `NAME` a constant and `Type::name` the first such method after `impl Type`.
+ */
+export function extract(text: string, item: string): string[] {
+  const constant = /^[A-Z][A-Z0-9_]*$/.test(item);
+  let name = item;
+  let from = 0;
+  if (item.includes("::")) {
+    const [type, method] = item.split("::");
+    const impl = new RegExp(`^impl(?:<[^>]*>)? ${type}\\b`, "m").exec(text);
+    if (!impl) return [];
+    from = impl.index;
+    name = method;
+  }
+  const visibility = String.raw`^[ \t]*(?:pub(?:\([^)]*\))? )?`;
+  const pattern = new RegExp(
+    constant
+      ? `${visibility}const ${name}\\b`
+      : `${visibility}(?:const )?(?:async )?(?:unsafe )?fn ${name}\\b`,
+    "gm",
+  );
+  pattern.lastIndex = from;
+  const found: string[] = [];
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const above = text.slice(0, match.index).split("\n").slice(0, -1);
+    const attributes: string[] = [];
+    while (above.at(-1)?.trim().startsWith("#["))
+      attributes.unshift(above.pop()!);
+    const body = text.slice(match.index, itemEnd(text, match.index, constant));
+    found.push([...attributes, body].join("\n"));
+    if (item.includes("::")) break;
+  }
+  return found;
+}
+
+// The SHA-256 of the item's definitions with whitespace collapsed, so
+// reformatting alone doesn't count as a change.
+function itemHash(root: string, { file, item }: Entry) {
+  let text: string;
+  try {
+    text = readFileSync(join(root, APP, file), "utf8");
+  } catch {
+    return undefined;
+  }
+  const definitions = extract(text, item);
+  if (definitions.length === 0) return undefined;
+  return createHash("sha256")
+    .update(
+      definitions
+        .map((definition) => definition.replace(/\s+/g, " ").trim())
+        .join("\n"),
+    )
+    .digest("hex");
+}
+
+/** The items whose source no longer matches the lock. */
+export function mirrorProblems(root = REPOSITORY): string[] {
+  return readLock(root).entries.flatMap((entry) => {
+    const hash = itemHash(root, entry);
+    if (hash === undefined)
+      return [`${entry.file} ${entry.item}: not found in ${APP}/${entry.file}`];
+    return hash === entry.sha256 ? [] : [`${entry.file} ${entry.item}`];
+  });
+}
+
+export function mirrorReport(problems: string[]) {
+  return [
+    `Desktop app code that thencee copies changed (see ${LOCK}):`,
+    ...problems.map((problem) => `  ${problem}`),
+    "Make the same change to thencee's copy in cli/ where it applies; each copy names its source. Then regenerate the fixtures with `cargo run --example golden -- tests/fixtures` in cli/ and `bun fmt cli/tests/fixtures`, and record the new hashes with `bun scripts/cli-mirror.ts --update`. When an item moved or was renamed, edit its line in the lock first.",
+  ].join("\n");
+}
+
+/** Records the current hash of every item in the lock. */
+export function updateMirror(root = REPOSITORY) {
+  const { header, entries } = readLock(root);
+  const lines = entries.map((entry) => {
+    const hash = itemHash(root, entry);
+    if (hash === undefined)
+      throw new Error(
+        `${entry.item} isn't in ${APP}/${entry.file}. Fix its line in ${LOCK}.`,
+      );
+    return `${entry.file} ${entry.item} ${hash}`;
+  });
+  writeFileSync(join(root, LOCK), [...header, ...lines, ""].join("\n"));
+  return lines.length;
+}
+
+if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+  if (process.argv.includes("--update")) {
+    console.log(`Recorded ${updateMirror()} app items in ${LOCK}.`);
+  } else {
+    const problems = mirrorProblems();
+    if (problems.length > 0) {
+      console.error(mirrorReport(problems));
+      process.exit(1);
+    }
+    console.log(`The app items in ${LOCK} are unchanged.`);
+  }
+}
