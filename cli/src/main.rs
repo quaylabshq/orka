@@ -102,14 +102,16 @@ fn fail(error: Error, json: bool) -> i32 {
     error.kind.exit_code()
 }
 
-/// JSON text with DEL, the C1 controls and `hidden` characters escaped as
-/// well, so no terminal reads one as a control sequence and nothing reorders
-/// or hides the text around it. They occur only inside strings, where the
-/// escape stands for the same character; past U+FFFF it is a UTF-16 pair.
+/// JSON text with DEL, the C1 controls, `hidden` characters and variation
+/// selectors escaped as well, so no terminal reads one as a control sequence
+/// and nothing reorders, hides or restyles the text around it. They occur
+/// only inside strings, where the escape stands for the same character; past
+/// U+FFFF it is a UTF-16 pair.
 fn escaped(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
-        if ('\u{7f}'..='\u{9f}').contains(&c) || hidden(c) {
+        let selector = matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}');
+        if ('\u{7f}'..='\u{9f}').contains(&c) || hidden(c) || selector {
             for unit in c.encode_utf16(&mut [0; 2]) {
                 out.push_str(&format!("\\u{unit:04x}"));
             }
@@ -121,12 +123,16 @@ fn escaped(json: &str) -> String {
 }
 
 /// Characters that change how the text around them shows without showing
-/// themselves: bidirectional controls, invisible format characters and line
-/// separators. Joiners, which some scripts and emoji need, stay.
+/// themselves: bidirectional controls, invisible format characters, fillers
+/// that look like nothing and line separators. Joiners and variation
+/// selectors, which some scripts and emoji need, stay.
 fn hidden(c: char) -> bool {
     matches!(
         c,
-        '\u{61c}'
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
             | '\u{180e}'
             | '\u{200b}'
             | '\u{200e}'
@@ -134,8 +140,11 @@ fn hidden(c: char) -> bool {
             | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{2064}'
             | '\u{2066}'..='\u{206f}'
+            | '\u{3164}'
             | '\u{feff}'
+            | '\u{ffa0}'
             | '\u{fff9}'..='\u{fffb}'
+            | '\u{1d173}'..='\u{1d17a}'
             | '\u{e0000}'..='\u{e007f}'
     )
 }
@@ -215,6 +224,21 @@ mod tests {
         assert_eq!(
             out,
             "{\"name\":\"a\\u202a\\u202eb\\u2066\\u2069c\\u200e\\u200fd\\u061ce\\u2028\\u2029f\\udb40\\udc41g\u{200d}\"}"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["name"],
+            name
+        );
+        // So are the soft hyphen, the grapheme joiner, fillers and musical
+        // format controls. Variation selectors, which emoji need, stay in
+        // text and are escaped in JSON.
+        let name = "a\u{ad}b\u{34f}c\u{115f}\u{1160}d\u{3164}e\u{ffa0}f\u{1d173}\u{1d17a}g\u{2764}\u{fe0f}h\u{e0100}";
+        assert_eq!(printable(name), "abcdefg\u{2764}\u{fe0f}h\u{e0100}");
+        let json = serde_json::json!({ "name": name }).to_string();
+        let out = escaped(&json);
+        assert_eq!(
+            out,
+            "{\"name\":\"a\\u00adb\\u034fc\\u115f\\u1160d\\u3164e\\uffa0f\\ud834\\udd73\\ud834\\udd7ag\u{2764}\\ufe0fh\\udb40\\udd00\"}"
         );
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&out).unwrap()["name"],
