@@ -456,9 +456,18 @@ test("connections show reconnect instructions and refresh recorded approval", as
   ).toEqual([]);
 });
 
+// Desktop reports always list OpenCode; most of these tests run without it.
 const pluginReport = (
   ...hosts: PluginUpdateStatus["hosts"]
-): PluginUpdateStatus => ({ bundledVersion: "0.3.3", hosts });
+): PluginUpdateStatus => ({
+  bundledVersion: "0.3.3",
+  hosts: hosts.some(({ host }) => host === "opencode")
+    ? hosts
+    : [
+        ...hosts,
+        { host: "opencode", status: "unavailable", installedVersion: null },
+      ],
+});
 const outdatedPlugins = pluginReport(
   { host: "codex", status: "update_available", installedVersion: "0.3.0" },
   { host: "claude", status: "update_available", installedVersion: "0.3.2" },
@@ -802,6 +811,154 @@ test("rechecks plugin status without changing disabled or unavailable installs",
   expect(
     calls.filter(({ command }) => command === "update_orka_plugins"),
   ).toHaveLength(0);
+});
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`updates, removes and reinstalls the OpenCode setup at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const current = {
+      installedVersion: "0.3.3",
+      status: "up_to_date",
+    } as const;
+    const settings = await settingsFixture(page, {
+      noProjects: true,
+      pluginUpdates: {
+        status: pluginReport(
+          { host: "codex", ...current },
+          { host: "claude", ...current },
+          {
+            host: "opencode",
+            status: "update_available",
+            installedVersion: "0.3.2",
+          },
+        ),
+        results: [
+          pluginReport(
+            { host: "codex", ...current },
+            { host: "claude", ...current },
+            { host: "opencode", status: "updated", installedVersion: "0.3.3" },
+          ),
+        ],
+        removeDelay: 600,
+      },
+    });
+    await settings
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+    const plugins = page.getByRole("region", {
+      name: "Orka plugin",
+      exact: true,
+    });
+    const update = plugins.getByRole("button", { name: "Update Orka Plugin" });
+    const remove = plugins.getByRole("button", {
+      name: "Remove Orka plugin from OpenCode",
+      exact: true,
+    });
+    await expect(plugins).toContainText("OpenCode0.3.2 · Update available");
+    await expect(remove).toBeEnabled();
+    await expect(
+      plugins.getByRole("button", { name: /^Remove Orka plugin from/ }),
+    ).toHaveCount(1);
+    await update.click();
+    await expect(plugins).toContainText("Reopen OpenCode to use the update.");
+    await expect(plugins).toContainText("OpenCode0.3.3 · Updated");
+    await capture(page, "plugin-opencode-updated");
+
+    await remove.press("Enter");
+    const removing = plugins.getByRole("button", {
+      name: "Removing Orka plugin from OpenCode",
+      exact: true,
+    });
+    await expect(removing).toBeDisabled();
+    await expect(removing).toHaveText("Removing…");
+    await expect(update).toBeDisabled();
+    const removed =
+      "Removed Orka’s plugin and skills from OpenCode. The orka connector stays in OpenCode’s configuration until you delete it there.";
+    await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
+    await expect(plugins).toContainText("OpenCodeNot installed");
+    await expect(remove).toHaveCount(0);
+    expect(
+      await plugins.evaluate(
+        ({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth,
+      ),
+    ).toBe(true);
+    await plugins.scrollIntoViewIfNeeded();
+    await capture(page, "plugin-opencode-removed");
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
+    await plugins
+      .getByRole("button", {
+        name: "Install Orka plugin for OpenCode",
+        exact: true,
+      })
+      .click();
+    await expect(plugins).toContainText("Reopen OpenCode to use the plugin.");
+    await expect(plugins.getByText(removed, { exact: true })).toHaveCount(0);
+    await expect(remove).toBeEnabled();
+    expect(
+      (await settingsCalls(page)).filter(({ command }) =>
+        [
+          "update_orka_plugins",
+          "remove_orka_plugin",
+          "install_orka_plugin",
+        ].includes(command),
+      ),
+    ).toEqual([
+      { command: "update_orka_plugins", args: {} },
+      { command: "remove_orka_plugin", args: { host: "opencode" } },
+      { command: "install_orka_plugin", args: { host: "opencode" } },
+    ]);
+  });
+}
+
+test("can retry removing the OpenCode setup after a failure", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "opencode", status: "up_to_date", installedVersion: "0.3.3" },
+      ),
+      removeError: true,
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  const remove = plugins.getByRole("button", {
+    name: "Remove Orka plugin from OpenCode",
+    exact: true,
+  });
+  await remove.click();
+  await expect(plugins.getByRole("alert")).toHaveText(
+    "Couldn’t remove the Orka plugin from OpenCode.",
+  );
+  await expect(plugins).toContainText("OpenCode0.3.3 · Up to date");
+  await expect(
+    plugins.getByRole("button", { name: "Update Orka Plugin" }),
+  ).toBeDisabled();
+  await remove.click();
+  await expect(plugins.getByRole("alert")).toHaveCount(0);
+  await expect(plugins).toContainText("OpenCodeNot installed");
 });
 
 test("connector installation instructions open the maintained guide and recover from browser failure", async ({
@@ -1354,6 +1511,7 @@ async function connectorAnchors(panel: Locator) {
 const missingPlugins = pluginReport(
   { host: "codex", status: "not_installed", installedVersion: null },
   { host: "claude", status: "not_installed", installedVersion: null },
+  { host: "opencode", status: "not_installed", installedVersion: null },
 );
 const connectionFailure = "Service unavailable. Try again.";
 const connectorLayouts: {
@@ -1411,6 +1569,11 @@ const connectorLayouts: {
           {
             host: "claude",
             status: "marketplace_conflict",
+            installedVersion: null,
+          },
+          {
+            host: "opencode",
+            status: "host_update_required",
             installedVersion: null,
           },
         ),
@@ -1479,7 +1642,7 @@ for (const viewport of [
             if (failed || retry)
               await expect(
                 panel.getByRole("button", { name: /^Install Orka plugin for/ }),
-              ).toHaveCount(failed ? 0 : 2);
+              ).toHaveCount(failed ? 0 : 3);
           }
         };
         const order: ConnectorCheck[] = [

@@ -773,10 +773,24 @@ pub fn transcript(records: &[Value]) -> String {
         .collect()
 }
 
+/// How long an OpenCode turn counts as running without hearing its Stop.
+const OPENCODE_TURN_LEASE: chrono::Duration = chrono::Duration::minutes(30);
+
 fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
     if let Ok(rows) = db::rows(db, "SELECT value FROM active WHERE native_id=?", &[&id]) {
         if let Some(v) = rows.first() {
-            if let Some(pid) = v["pid"].as_u64() {
+            // OpenCode's hooks run under a background service that every
+            // session shares and that outlives them, and it reports a
+            // session's end only when the session is deleted. Its row
+            // therefore covers one turn: from the prompt to Stop, while that
+            // process runs, and for at most the lease if Stop never arrives.
+            let opencode = v["source"] == "opencode";
+            let current = !opencode
+                || v["updatedAt"]
+                    .as_str()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| chrono::Utc::now() - at.to_utc() < OPENCODE_TURN_LEASE);
+            if let Some(pid) = v["pid"].as_u64().filter(|_| current) {
                 #[cfg(unix)]
                 let running = Command::new("/bin/ps")
                     .args(["-p", &pid.to_string(), "-o", "pid="])
@@ -788,7 +802,7 @@ fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
                     return true;
                 }
             }
-            if v["pid"].is_null() {
+            if v["pid"].is_null() && !opencode {
                 return true;
             }
             let _ = db.execute("DELETE FROM active WHERE native_id=?", [id]);
@@ -1333,7 +1347,10 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
         Some(route)
     };
     let event = input["hook_event_name"].as_str().unwrap_or("SessionStart");
-    let pid = if worktree_only || event == "SessionEnd" {
+    // OpenCode reports a session's end only when it is deleted, so each Stop
+    // closes its session the way SessionEnd does for the other tools.
+    let ends = event == "SessionEnd" || (tool == "opencode" && event == "Stop");
+    let pid = if worktree_only || ends {
         Value::Null
     } else {
         hook_parent_pid(tool)?
@@ -1353,7 +1370,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     };
     let project = &project;
     let project_id = project["id"].as_str().ok_or("Missing project")?;
-    if matches!(tool, "claude" | "codex") {
+    if matches!(tool, "claude" | "codex" | "opencode") {
         let now = json!(db::now());
         db::set(db, &format!("hookSeen:{tool}"), &now)?;
         if let Some(key) = hook_seen_key(tool, project) {
@@ -1361,7 +1378,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
         }
     }
     if !worktree_only {
-        if event == "SessionEnd" {
+        if ends {
             if !capture_only || id != "unknown" {
                 db::set(
                     db,
@@ -1424,6 +1441,13 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     Ok(context)
 }
 
+/// The most hook context, in bytes, one OpenCode session receives: the
+/// bridge note (about 1 KB) and three full deliveries of four 1,000-character
+/// excerpts, or roughly 4,000 tokens re-sent on every call. Later prompts get
+/// no new excerpts; the bridge note says how to ask Orka for more.
+const OPENCODE_CONTEXT_BUDGET: usize = 16_000;
+const OPENCODE_CONTEXT_USED: &str = "openCodeContextBytes";
+
 fn deliver_hook_context(
     db: &mut rusqlite::Connection,
     tool: &str,
@@ -1436,16 +1460,29 @@ fn deliver_hook_context(
     let project_id = project["id"].as_str().ok_or("Missing project")?;
     let event = input["hook_event_name"].as_str().unwrap_or("SessionStart");
     let delivery_key = format!("contextDelivery:{project_id}:{tool}:{id}");
+    let header =
+        "Shared Orka project memory. Source labels are preserved; consult linked files for details.\n";
+    let trailer = format!("\nNative provider: {tool}; sessionId: {id}.\n");
     for _ in 0..2 {
         let delivered = db::get(db, &delivery_key)?;
-        let (text, sources, fingerprints) = crate::governance::prepare_context(
+        // OpenCode keeps every turn's context and sends all of it on every
+        // model call, so a session gets a fixed total instead of a per-turn one.
+        let used = delivered[OPENCODE_CONTEXT_USED].as_u64().unwrap_or(0) as usize;
+        let limit = (tool == "opencode")
+            .then(|| OPENCODE_CONTEXT_BUDGET.saturating_sub(used + header.len() + trailer.len()));
+        let (text, sources, mut fingerprints) = crate::governance::prepare_context(
             db,
             project,
             equivalent_cwd,
             Some(input["prompt"].as_str().unwrap_or("")),
             (id != "unknown").then_some(&delivered),
             event == "SessionStart" && input["source"] == "resume",
+            limit,
         )?;
+        if limit.is_some() && !text.is_empty() {
+            fingerprints[OPENCODE_CONTEXT_USED] =
+                json!(used + header.len() + text.len() + trailer.len());
+        }
         let transaction = db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
@@ -1509,9 +1546,8 @@ fn deliver_hook_context(
         if text.is_empty() {
             return Ok(json!({}));
         }
-        let content = format!("{text}\nNative provider: {tool}; sessionId: {id}.\n");
         return Ok(
-            json!({"hookSpecificOutput":{"hookEventName":event,"additionalContext":format!("Shared Orka project memory. Source labels are preserved; consult linked files for details.\n{content}")}}),
+            json!({"hookSpecificOutput":{"hookEventName":event,"additionalContext":format!("{header}{text}{trailer}")}}),
         );
     }
     Ok(json!({}))

@@ -580,6 +580,43 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: plugin removal failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "opencode",
+                status: "up_to_date",
+                installedVersion: "0.3.3",
+              },
+            ],
+          },
+          removeError: true,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      const remove = surface.getByRole("button", {
+        name: "Remove Orka plugin from OpenCode",
+        exact: true,
+      });
+      await remove.click();
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Couldn’t remove the Orka plugin from OpenCode.",
+      );
+      await remove.click({ trial: true });
+      return surface;
+    },
+  },
   "home: session titles unavailable": {
     kind: "error",
     open: async (page) => {

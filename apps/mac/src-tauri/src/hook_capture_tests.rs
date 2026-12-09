@@ -273,3 +273,6 @@ fn hook_activity_is_recorded_per_source_folder_and_tool_wide() {
     assert!(db::get(&f.db, "hookSeen:codex:two").unwrap().is_null());
     assert_eq!(db::get(&f.db, "hookSeen:codex").unwrap(), legacy);
 }
+
+#[path = "opencode_hook_tests.rs"]
+mod opencode;

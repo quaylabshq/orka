@@ -124,7 +124,7 @@ fn supported(binary: &Path) -> bool {
 }
 
 /// Whether only copies too old for Orka are installed.
-fn only_unsupported() -> bool {
+pub(crate) fn only_unsupported() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
         return false;

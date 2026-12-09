@@ -7,6 +7,7 @@ import { invoke } from "../platform/product-command.js";
 const hostNames = {
   codex: "Codex",
   claude: "Claude Code",
+  opencode: "OpenCode",
 } as const;
 
 type PluginHost = keyof typeof hostNames;
@@ -62,6 +63,7 @@ const sampleReport: PluginUpdateStatus = {
   hosts: [
     { host: "codex", status: "up_to_date", installedVersion: "0.0.0" },
     { host: "claude", status: "up_to_date", installedVersion: "0.0.0" },
+    { host: "opencode", status: "up_to_date", installedVersion: "0.0.0" },
   ],
 };
 
@@ -74,16 +76,22 @@ const unavailableReport: PluginUpdateStatus = {
   })),
 };
 
-type Action = "check" | "update";
+type Action = "check" | "update" | "remove";
 
 interface PluginState {
   report: PluginUpdateStatus | null;
   pending: Action | PluginHost | null;
   failed: Action | null;
+  removed: boolean;
 }
 
 // Native plugin operations outlive the Settings card that starts them.
-let pluginState: PluginState = { report: null, pending: null, failed: null };
+let pluginState: PluginState = {
+  report: null,
+  pending: null,
+  failed: null,
+  removed: false,
+};
 const listeners = new Set<() => void>();
 const getPluginState = () => pluginState;
 
@@ -97,9 +105,11 @@ function setPluginState(changes: Partial<PluginState>) {
   for (const listener of listeners) listener();
 }
 
-async function run(action: Action) {
+const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
+
+async function run(action: "check" | "update") {
   if (pluginState.pending) return;
-  setPluginState({ pending: action, failed: null });
+  setPluginState({ pending: action, failed: null, removed: false });
   try {
     const result = await invoke<PluginUpdateStatus>(
       action === "check" ? "plugin_update_status" : "update_orka_plugins",
@@ -136,7 +146,7 @@ async function run(action: Action) {
 async function install(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
-  setPluginState({ pending: host });
+  setPluginState({ pending: host, removed: false });
   const result = await invoke<PluginHostUpdate>("install_orka_plugin", {
     host,
   }).catch((): PluginHostUpdate => ({
@@ -154,8 +164,29 @@ async function install(host: PluginHost) {
   setPluginState({ report: { ...report, hosts }, pending: null });
 }
 
+async function remove() {
+  const { report, pending, failed } = pluginState;
+  if (!report || pending || failed === "check") return;
+  setPluginState({ pending: "remove", failed: null, removed: false });
+  try {
+    const result = await invoke<PluginHostUpdate>("remove_orka_plugin", {
+      host: "opencode",
+    });
+    const hosts = report.hosts.map((entry) =>
+      entry.host === result.host ? result : entry,
+    );
+    setPluginState({
+      report: { ...report, hosts },
+      pending: null,
+      removed: true,
+    });
+  } catch {
+    setPluginState({ pending: null, failed: "remove" });
+  }
+}
+
 export function SettingsPluginUpdates() {
-  const { report, pending, failed } = useSyncExternalStore(
+  const { report, pending, failed, removed } = useSyncExternalStore(
     subscribe,
     getPluginState,
   );
@@ -175,6 +206,10 @@ export function SettingsPluginUpdates() {
   const installed = report?.hosts
     .filter(({ status }) => status === "installed")
     .map(({ host }) => hostNames[host]);
+  const removable = ({ host, installedVersion, status }: PluginHostUpdate) =>
+    host === "opencode" &&
+    installedVersion !== null &&
+    status !== "default_profile_required";
   let buttonText = "Update Orka Plugin";
   if (pending === "update") buttonText = "Updating…";
   else if (failed === "check") buttonText = "Retry check";
@@ -203,7 +238,15 @@ export function SettingsPluginUpdates() {
         <Button
           className="connector-action-button"
           size="sm"
-          disabled={pending !== null || !(hasUpdate || hasFailure || failed)}
+          disabled={
+            pending !== null ||
+            !(
+              hasUpdate ||
+              hasFailure ||
+              failed === "check" ||
+              failed === "update"
+            )
+          }
           onClick={() => void run(failed === "check" ? "check" : "update")}
         >
           {pending === "update" && <ActivityIndicator />}
@@ -226,6 +269,22 @@ export function SettingsPluginUpdates() {
                     {installedVersion ? `${installedVersion} · ` : ""}
                     {statusLabels[status]}
                   </span>
+                  {removable({ host, installedVersion, status }) && (
+                    <Button
+                      className="connector-action-button"
+                      size="sm"
+                      disabled={pending !== null || failed === "check"}
+                      aria-label={
+                        pending === "remove"
+                          ? `Removing Orka plugin from ${hostNames[host]}`
+                          : `Remove Orka plugin from ${hostNames[host]}`
+                      }
+                      onClick={() => void remove()}
+                    >
+                      {pending === "remove" && <ActivityIndicator />}
+                      {pending === "remove" ? "Removing…" : "Remove"}
+                    </Button>
+                  )}
                   {(status === "not_installed" ||
                     status === "install_error") && (
                     <Button
@@ -258,17 +317,30 @@ export function SettingsPluginUpdates() {
       {reopen?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">
-            Reopen {reopen.join(" and ")} to use the update.
+            Reopen {listFormat.format(reopen)} to use the update.
           </p>
         </div>
       ) : null}
       {installed?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">
-            Reopen {installed.join(" and ")} to use the plugin.
+            Reopen {listFormat.format(installed)} to use the plugin.
           </p>
         </div>
       ) : null}
+      {removed && (
+        <div className="connector-card-section">
+          <p aria-live="polite">
+            Removed Orka’s plugin and skills from OpenCode. The orka connector
+            stays in OpenCode’s configuration until you delete it there.
+          </p>
+        </div>
+      )}
+      {failed === "remove" && (
+        <div className="connector-card-section">
+          <p role="alert">Couldn’t remove the Orka plugin from OpenCode.</p>
+        </div>
+      )}
       {failed === "update" && (
         <div className="connector-card-section">
           <p role="alert">Couldn’t finish updating the Orka plugin.</p>

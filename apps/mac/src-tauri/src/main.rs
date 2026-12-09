@@ -279,6 +279,8 @@ fn main() {
             })(),
             "resource-command"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(resource_commands::run_command(input["operation"].as_str().unwrap_or("").into(),input["input"].clone(),None)),
             "menu-bar-snapshot"=>menu_bar::menu_bar_snapshot(),
+            #[cfg(unix)]
+            "opencode-plugin"=>plugin_update::test_opencode(input["operation"].as_str().unwrap_or("")),
             "session-launch-options"=>session_launcher::options(input["id"].as_str().unwrap_or("")).and_then(|options|serde_json::to_value(options).map_err(|e|e.to_string())),
             "session-handoff-prompt"=>session_launcher::handoff_prompt(input["id"].as_str().unwrap_or("")),
             "resume-session"=>session_launcher::Tool::parse(input["tool"].as_str().unwrap_or("")).and_then(|tool| {
@@ -430,6 +432,7 @@ fn main() {
                 plugin_update::plugin_update_status,
                 plugin_update::update_orka_plugins,
                 plugin_update::install_orka_plugin,
+                plugin_update::remove_orka_plugin,
                 commands::snapshot,
                 commands::remember_project,
                 inbox::inbox_command,

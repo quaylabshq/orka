@@ -31,7 +31,7 @@ bun run dev:profile
 
 Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes.
 
-Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup.
+Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup. OpenCode 2.4 or later gets the same hooks from one global plugin: select **Install** next to OpenCode in **Settings → Connections**, as described in the [plugin guide](../plugins/orka/README.md#connect-opencode).
 
 Storage starts fresh at `~/Library/Application Support/com.orka.v1/`. Older development caches and the old `workspace` database schema remain untouched. Accounts have separate SQLite caches; credentials live in macOS Keychain. Do not run the previous development sync agent alongside v1.
 
@@ -94,6 +94,14 @@ facts can be delivered again. Both legacy and governed projects use this path.
 The bridge's `context` action accepts a `query` for explicit task-specific retrieval.
 Matching is conservative lexical retrieval, so a task with no clear match receives
 no automatic memory excerpts.
+
+OpenCode receives the same context through Orka's global OpenCode plugin. The
+plugin attaches it to the prompt's message, and OpenCode then sends every turn's
+context with each later model call. Orka therefore adds at most 16,000 bytes to
+one OpenCode session: the bridge note and about three full sets of excerpts.
+OpenCode reports a session's end only when the session is deleted, so Orka treats
+an OpenCode session as in use only while a turn runs, for at most 30 minutes
+without hearing that the turn ended.
 
 Codex summaries use their source thread identity, and summaries already represented
 by accepted consolidated entries remain supporting evidence rather than separate
