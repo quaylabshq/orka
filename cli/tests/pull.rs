@@ -1133,6 +1133,39 @@ fn worktrees_keep_their_own_exclude_blocks() {
     );
 }
 
+/// Names and titles teammates set print on one line, without characters that
+/// reorder or hide text, and `--json` escapes DEL and the C1 controls.
+#[test]
+fn teammates_names_print_on_one_line() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let name = "Team\nRemoved 9 files.\u{202e}txt.exe\u{7f}";
+    let mut links = home.read_state("links.json");
+    links["links"][0]["projectName"] = json!(name);
+    fs::write(home.state("links.json"), links.to_string()).unwrap();
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with("Pulled Team Removed 9 files.txt.exe (repository “app”) into "),
+        "{}",
+        run.stdout
+    );
+    let run = home.run(&checkout.root, &["status"]);
+    assert!(
+        run.stdout.contains(" → Team Removed 9 files.txt.exe ("),
+        "{}",
+        run.stdout
+    );
+    let run = home.run(&checkout.root, &["status", "--json"]);
+    assert!(
+        run.stdout.contains("\\u007f") && !run.stdout.contains('\u{7f}'),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.json()["links"][0]["projectName"], name);
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")

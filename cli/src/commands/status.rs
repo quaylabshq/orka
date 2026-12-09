@@ -1,4 +1,6 @@
-use super::{days_left, describe_date, describe_expiry, describe_grant, in_days, now, Output};
+use super::{
+    days_left, describe_date, describe_expiry, describe_grant, in_days, now, one_line, Output,
+};
 use crate::api::{self, Api};
 use crate::config::{self, Link};
 use crate::credentials::{self, Origin, SIGN_IN};
@@ -100,7 +102,7 @@ pub fn status() -> Result<Output> {
             .as_ref()
             .and_then(|session| session.display_name.as_deref());
         lines.push(match name {
-            Some(name) => format!("Account: {name} ({account})"),
+            Some(name) => format!("Account: {} ({account})", one_line(name)),
             None => format!("Account: {account}"),
         });
     }
@@ -169,7 +171,7 @@ fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&
             lines.push(format!(
                 "  {} → {} ({}){}",
                 link.root,
-                link.project_name,
+                one_line(&link.project_name),
                 link.project_id,
                 if link.server == json["server"].as_str().unwrap_or(&link.server) {
                     String::new()

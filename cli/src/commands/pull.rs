@@ -1,4 +1,4 @@
-use super::{current_checkout, linked_here, now, Output, Signed};
+use super::{current_checkout, linked_here, now, one_line, Output, Signed};
 use crate::api::Api;
 use crate::apply::{self, Outcome, State};
 use crate::config;
@@ -350,11 +350,11 @@ fn summary(
     let repository = link
         .source_name
         .as_deref()
-        .map(|name| format!(" (repository “{name}”)"))
+        .map(|name| format!(" (repository “{}”)", one_line(name)))
         .unwrap_or_default();
     let mut text = format!(
         "Pulled {}{repository} into {}.\n",
-        link.project_name,
+        one_line(&link.project_name),
         display(root)
     );
     let mut kinds = serde_json::Map::new();
@@ -463,7 +463,11 @@ fn summary(
     if !plan.skipped.is_empty() {
         text.push_str("Skipped:\n");
         for skipped in &plan.skipped {
-            text.push_str(&format!("  {}: {}\n", skipped.title, skipped.reason));
+            text.push_str(&format!(
+                "  {}: {}\n",
+                one_line(&skipped.title),
+                skipped.reason
+            ));
         }
     }
     if !failed.is_empty() {

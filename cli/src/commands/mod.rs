@@ -45,6 +45,15 @@ impl Output {
     }
 }
 
+/// A title or name someone else set, on one line: line breaks and tabs
+/// become spaces, so it can't start a line of its own. Printing drops other
+/// control and hidden characters.
+pub fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect()
+}
+
 pub fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }

@@ -1,4 +1,6 @@
-use super::{current_checkout, linked_here, now, project_summary, projects, Output, Signed};
+use super::{
+    current_checkout, linked_here, now, one_line, project_summary, projects, Output, Signed,
+};
 use crate::config::{self, Link};
 use crate::desktop;
 use crate::error::{Error, Result};
@@ -72,13 +74,13 @@ pub fn link(project: Option<String>) -> Result<Output> {
     let repository = link
         .source_name
         .as_deref()
-        .map(|name| format!(" (repository “{name}”)"))
+        .map(|name| format!(" (repository “{}”)", one_line(name)))
         .unwrap_or_default();
     Ok(Output::new(
         format!(
             "Linked {} to {}{repository}.\nRun `thencee pull` to write its shared items here.\n",
             display(&root),
-            link.project_name
+            one_line(&link.project_name)
         ),
         json!({"link":link,"project":project_summary(chosen)}),
     ))
@@ -90,7 +92,7 @@ fn list<'a>(projects: impl Iterator<Item = &'a Value>) -> String {
             format!(
                 "  {}  {}",
                 project["id"].as_str().unwrap_or_default(),
-                project["name"].as_str().unwrap_or("Untitled project")
+                one_line(project["name"].as_str().unwrap_or("Untitled project"))
             )
         })
         .collect::<Vec<_>>()

@@ -1,4 +1,4 @@
-use super::{connections_page, describe_expiry, describe_grant, now, Output};
+use super::{connections_page, describe_expiry, describe_grant, now, one_line, Output};
 use crate::api::{self, Api};
 use crate::config::{self, Session};
 use crate::credentials::{self, Secret, Vault};
@@ -216,7 +216,7 @@ pub fn login(
 
     let who = display_name
         .as_deref()
-        .map(|name| format!("{name} ({account})"))
+        .map(|name| format!("{} ({account})", one_line(name)))
         .unwrap_or_else(|| format!("account {account}"));
     let mut text = format!(
         "Signed in to {server} as {who}.\nAccess: {}.\nExpires {}. thencee doesn't renew it; ask your assistant for a new ticket before then.\nThe credential is stored in {}.\n",

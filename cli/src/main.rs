@@ -66,7 +66,7 @@ fn print(output: Output, json: bool) -> i32 {
         if let Value::Object(fields) = &mut value {
             fields.insert("ok".into(), json!(output.code == 0));
         }
-        writeln!(stdout, "{value}")
+        writeln!(stdout, "{}", escaped(&value.to_string()))
     } else {
         write!(stdout, "{}", printable(&output.text))
     };
@@ -79,7 +79,10 @@ fn fail(error: Error, json: bool) -> i32 {
     if json {
         println!(
             "{}",
-            json!({"ok":false,"error":{"code":error.kind.code(),"message":error.message}})
+            escaped(
+                &json!({"ok":false,"error":{"code":error.kind.code(),"message":error.message}})
+                    .to_string()
+            )
         );
     } else {
         eprintln!("thencee: {}", printable(&error.message));
@@ -87,10 +90,46 @@ fn fail(error: Error, json: bool) -> i32 {
     error.kind.exit_code()
 }
 
+/// JSON text with DEL and the C1 controls escaped as well, so no terminal
+/// reads one as a control sequence. They occur only inside strings, where the
+/// escape stands for the same character.
+fn escaped(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for c in json.chars() {
+        if ('\u{7f}'..='\u{9f}').contains(&c) {
+            out.push_str(&format!("\\u{:04x}", u32::from(c)));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Characters that change how the text around them shows without showing
+/// themselves: bidirectional controls, invisible format characters and line
+/// separators. Joiners, which some scripts and emoji need, stay.
+fn hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{61c}'
+            | '\u{180e}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
 /// Text without terminal control. Messages carry the service's words and
-/// teammates' titles, so escape sequences and control characters other than
-/// newlines and tabs are dropped: nothing can move the cursor, recolour the
-/// terminal or rewrite what thencee printed. JSON output escapes them anyway.
+/// teammates' titles, so escape sequences, control characters other than
+/// newlines and tabs, and `hidden` characters are dropped: nothing can move
+/// the cursor, recolour the terminal, reorder a line or rewrite what thencee
+/// printed. Titles and names are kept on one line before they get here.
 fn printable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -113,7 +152,7 @@ fn printable(text: &str) -> String {
             },
             '\u{9b}' => true,
             '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => false,
-            c if c.is_control() => continue,
+            c if c.is_control() || hidden(c) => continue,
             c => {
                 out.push(c);
                 continue;
@@ -142,7 +181,18 @@ fn printable(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::printable;
+    use super::{escaped, printable};
+
+    #[test]
+    fn hidden_characters_are_dropped_and_json_escapes_c1() {
+        assert_eq!(
+            printable("Team\u{202e}gnp.exe\u{2066}\u{200b} line\u{2028}two"),
+            "Teamgnp.exe linetwo"
+        );
+        assert_eq!(printable("family 👩\u{200d}💻"), "family 👩\u{200d}💻");
+        let json = serde_json::json!({"name":"a\u{7f}b\u{9b}2Jc\u{a0}d"}).to_string();
+        assert_eq!(escaped(&json), "{\"name\":\"a\\u007fb\\u009b2Jc\u{a0}d\"}");
+    }
 
     #[test]
     fn terminal_control_is_dropped() {

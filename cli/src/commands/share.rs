@@ -1,4 +1,4 @@
-use super::{checkout_of, current_checkout, projects, writable, Output, Signed};
+use super::{checkout_of, current_checkout, one_line, projects, writable, Output, Signed};
 use crate::api::{Delivery, READ_ONLY};
 use crate::apply::{self, State};
 use crate::config;
@@ -113,12 +113,16 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         .and_then(|existing| existing["revision"].as_u64())
         .unwrap_or(0);
     let title = resource["title"].as_str().unwrap_or("Untitled").to_owned();
-    let project_name = row["name"].as_str().unwrap_or("the project");
+    // For the text: names and titles stay on one line.
+    let (shown, project_name) = (
+        one_line(&title),
+        one_line(row["name"].as_str().unwrap_or("the project")),
+    );
     // As the app lists it (`local_resources::normalize`), an item whose files
     // are the shared revision's has nothing to share.
     if current.is_some_and(|shared| shared["deleted"] == false && same_files(shared, &resource)) {
         return Ok(Output::new(
-            format!("Already shared; no changes to “{title}” in {project_name}.\n"),
+            format!("Already shared; no changes to “{shown}” in {project_name}.\n"),
             json!({
                 "status": "already_shared",
                 "project": {"id": project_id, "name": row["name"]},
@@ -145,7 +149,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     if matches!(mode.as_deref(), Some("read" | "hidden")) {
         return Err(Error::failed(format!(
             "{} doesn't let you share {}. Ask a project owner for access.",
-            row["name"].as_str().unwrap_or("This project"),
+            one_line(row["name"].as_str().unwrap_or("This project")),
             category_words(&resource)
         )));
     }
@@ -213,22 +217,22 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     }
     let status = outcome(&change, &result)?;
     let text = match status.as_str() {
-        "published" => format!("Shared “{title}” with {project_name}.\n"),
+        "published" => format!("Shared “{shown}” with {project_name}.\n"),
         "approval_required" => format!(
-            "“{title}” is waiting for a project owner's review in {project_name}. Request {id}.\n"
+            "“{shown}” is waiting for a project owner's review in {project_name}. Request {id}.\n"
         ),
         "conflict" => format!(
-            "“{title}” changed in {project_name} since your copy, so the service kept both versions as a conflict. Resolve it before you count this as an update.\n"
+            "“{shown}” changed in {project_name} since your copy, so the service kept both versions as a conflict. Resolve it before you count this as an update.\n"
         ),
         "held" => format!(
-            "The service kept “{title}” aside without publishing it, because it disagrees with a newer memory. No owner decision is needed.\n"
+            "The service kept “{shown}” aside without publishing it, because it disagrees with a newer memory. No owner decision is needed.\n"
         ),
-        "rejected" => format!("{project_name} rejected “{title}”.\n"),
+        "rejected" => format!("{project_name} rejected “{shown}”.\n"),
         "review_closed" => format!(
-            "The review for “{title}” is already closed: {}. See Reviews → History in Orka.\n",
+            "The review for “{shown}” is already closed: {}. See Reviews → History in Orka.\n",
             result["request"]["status"].as_str().unwrap_or("closed")
         ),
-        other => format!("The service answered “{other}” for “{title}”.\n"),
+        other => format!("The service answered “{}” for “{shown}”.\n", one_line(other)),
     };
     Ok(Output::new(
         text,
