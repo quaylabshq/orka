@@ -124,6 +124,8 @@ async function fixture(
     pauseCheckpoints?: boolean;
     pauseInvites?: boolean;
     emailInvites?: boolean;
+    /** The service asks the inviter to choose each teammate's role. */
+    knowledgeRoles?: boolean;
     repositoryEnabled?: boolean;
   } = {},
 ) {
@@ -490,7 +492,10 @@ async function fixture(
               command === "cloud_action" &&
               args.action === "invite-capabilities"
             )
-              return { email: options.emailInvites ?? false };
+              return {
+                email: options.emailInvites ?? false,
+                ...(options.knowledgeRoles && { knowledgeRoles: true }),
+              };
             if (command === "cloud_action" && args.action === "invite") {
               if (inviteControls.paused)
                 await new Promise<void>((resolve) =>
@@ -2636,6 +2641,35 @@ test("email invites are primary during onboarding", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Open Orka", exact: true }),
   ).toBeEnabled();
+});
+
+test("onboarding invites ask for each teammate’s role", async ({ page }) => {
+  await fixture(page, {
+    step: "invite",
+    emailInvites: true,
+    knowledgeRoles: true,
+    projectNames: ["Orka"],
+  });
+  await page
+    .getByRole("button", { name: "Invite teammate", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await dialog.getByLabel("Email address").fill("teammate@example.com");
+  const send = dialog.getByRole("button", { name: "Send invite", exact: true });
+  await expect(send).toBeDisabled();
+  await dialog.getByRole("combobox", { name: "Role", exact: true }).click();
+  await page
+    .getByRole("option", { name: "Contributor: can publish to the team" })
+    .click();
+  await send.click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Invite sent to teammate@example.com",
+  );
+  expect(
+    (await calls(page))
+      .filter((call) => call.args.action === "invite")
+      .map((call) => call.args.input.knowledgeRole),
+  ).toEqual(["contributor"]);
 });
 
 test("pending invite blocks closing and duplicate submissions", async ({

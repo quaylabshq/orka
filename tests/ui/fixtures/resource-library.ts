@@ -34,6 +34,8 @@ export async function resourceLibraryFixture(
     defer?: boolean;
     team?: boolean;
     restricted?: boolean;
+    /** The project uses knowledge roles, and this person is a Member with this role. */
+    knowledgeRole?: "contributor" | "consumer";
     memoryAccess?: Pick<
       NonNullable<ProjectResource["access"]>,
       "mode" | "create"
@@ -284,6 +286,29 @@ export async function resourceLibraryFixture(
                   : {}),
               })),
           ];
+    // A contributor publishes in every category but ENV; a consumer reads.
+    const roleAccess = Object.fromEntries(
+      ["instructions", "memory", "skill", "plan", "session"].map((category) => [
+        category,
+        options.knowledgeRole === "contributor"
+          ? { mode: "publish", create: "publish" }
+          : { mode: "read", create: "hidden" },
+      ]),
+    );
+    const rolePolicies = {
+      admin: {
+        memory: "write",
+        session: "write",
+        plan: "write",
+        skill: "write",
+      },
+      member: {
+        memory: "read",
+        session: "read",
+        plan: "write",
+        skill: "write",
+      },
+    };
     Object.assign(window, {
       library,
       isTauri: true,
@@ -294,13 +319,25 @@ export async function resourceLibraryFixture(
         invoke: async (command: string, args: Record<string, unknown> = {}) => {
           library.calls.push({ command, args });
           if (command === "governance_command" && args.action === "catalog")
-            return {
-              requests: [],
-              members: [],
-              governed: options.restricted ?? false,
-              owner: !options.restricted,
-              role: options.restricted ? "member" : "owner",
-            };
+            return options.knowledgeRole
+              ? {
+                  requests: [],
+                  members: [],
+                  governed: true,
+                  owner: false,
+                  role: "member",
+                  rolePolicies,
+                  knowledgeRoles: true,
+                  knowledgeRole: options.knowledgeRole,
+                  access: roleAccess,
+                }
+              : {
+                  requests: [],
+                  members: [],
+                  governed: options.restricted ?? false,
+                  owner: !options.restricted,
+                  role: options.restricted ? "member" : "owner",
+                };
           if (command === "snapshot")
             return {
               user: library.user,
@@ -317,8 +354,17 @@ export async function resourceLibraryFixture(
                 {
                   id: "project",
                   name: "Library",
-                  role: options.restricted ? "member" : "owner",
-                  governed: options.restricted,
+                  role:
+                    options.restricted || options.knowledgeRole
+                      ? "member"
+                      : "owner",
+                  governed:
+                    options.restricted || Boolean(options.knowledgeRole),
+                  ...(options.knowledgeRole && {
+                    rolePolicies,
+                    knowledgeRoles: true,
+                    knowledgeRole: options.knowledgeRole,
+                  }),
                   privateSaving: library.privateSaving,
                   sharing: {
                     memory: false,
@@ -355,13 +401,15 @@ export async function resourceLibraryFixture(
                 {
                   projectId: "project",
                   catalog: {
-                    access: options.restricted
-                      ? {
-                          memory: options.memoryAccess ?? { mode: "hidden" },
-                          session: { mode: "hidden" },
-                          plan: { mode: "hidden" },
-                        }
-                      : {},
+                    access: options.knowledgeRole
+                      ? roleAccess
+                      : options.restricted
+                        ? {
+                            memory: options.memoryAccess ?? { mode: "hidden" },
+                            session: { mode: "hidden" },
+                            plan: { mode: "hidden" },
+                          }
+                        : {},
                     members: [
                       ...(options.team
                         ? [{ id: "user", role: "owner", name: "Alex" }]
