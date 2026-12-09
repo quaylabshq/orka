@@ -98,7 +98,7 @@ A pull removes only files that thencee wrote, when their item was deleted or mov
 
 ## The desktop app on the same machine
 
-When the Orka desktop app (Orka for Mac on macOS) is installed it keeps folders in sync, so thencee doesn't write into them: `link` and `pull` stop with exit code 4, name what they found and ask you to connect the folder in the app. `status`, `login`, `logout` and `share` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications`, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka` on Windows, and the app's data folder. The data folder can stay behind after you uninstall the app; if you don't need its data, removing it lets thencee write again.
+When the Orka desktop app (Orka for Mac on macOS) is installed it keeps folders in sync, so thencee doesn't write into them: `link` and `pull` stop with exit code 4, name what they found and ask you to connect the folder in the app. `status`, `login`, `logout` and `share` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications` on macOS, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka\uninstall.exe` on Windows, and the app's data folder, `com.orka.v1` in the system's local data folder. The data folder can stay behind after you uninstall the app; if you don't need its data, removing it lets thencee write again.
 
 ## Development
 
