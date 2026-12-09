@@ -1410,11 +1410,15 @@ fn antigravity_hook(input: &Value) -> Result<Value> {
 
 /// The context of a turn's first model call, after the resume step for a
 /// conversation Orka reaches mid-way. That step has already recorded its
-/// delivery, so its context goes out even when the prompt's step fails.
+/// delivery, so its context goes out even when the prompt's step fails,
+/// whose error goes to stderr like any other hook's.
 fn with_resume(resume: Option<Value>, prompt: Result<Value>) -> Result<Vec<Value>> {
     match (resume, prompt) {
         (resume, Ok(prompt)) => Ok(resume.into_iter().chain([prompt]).collect()),
-        (Some(resume), Err(_)) => Ok(vec![resume]),
+        (Some(resume), Err(error)) => {
+            eprintln!("Orka hook: {error}");
+            Ok(vec![resume])
+        }
         (None, Err(error)) => Err(error),
     }
 }

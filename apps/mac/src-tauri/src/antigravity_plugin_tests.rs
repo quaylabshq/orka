@@ -418,6 +418,33 @@ fn install_after_a_remove_that_kept_an_edited_skill_keeps_it() {
 }
 
 #[test]
+fn an_edited_connector_left_by_remove_doesnt_stop_the_install() {
+    let s = setup();
+    s.antigravity(ORKA).install(None);
+    let connector = s.plugin("mcp_config.json");
+    fs::write(&connector, "{\"mcpServers\":{}}\n").unwrap();
+    s.antigravity(ORKA).remove().unwrap();
+    assert!(connector.is_file());
+    // The person now runs Orka from their global configuration, so this
+    // setup has no connector of its own.
+    fs::write(
+        s.config.join("mcp_config.json"),
+        global(&format!(
+            r#"{{"command": "{ORKA}", "args": ["--orka-plugin"]}}"#
+        )),
+    )
+    .unwrap();
+    let installed = s.antigravity(ORKA).install(None);
+    assert_eq!(
+        installed.status,
+        Status::Installed,
+        "{:?}",
+        installed.message
+    );
+    assert!(s.plugin("hooks.json").is_file());
+}
+
+#[test]
 fn remove_deletes_only_unchanged_files_and_then_the_folder() {
     let s = setup();
     let settings = s.config.join("config.json");

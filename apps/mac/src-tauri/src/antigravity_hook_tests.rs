@@ -148,6 +148,54 @@ fn a_conversation_orka_has_not_reached_gets_resume_context_once() {
 }
 
 #[test]
+fn a_resumed_conversation_gets_its_resume_context_when_the_prompt_step_fails() {
+    let f = Fixture::new();
+    memory(
+        &f,
+        "Ingestion",
+        &crate::memory_context::format_decision(
+            "Keep async ingestion and cap parallelism",
+            "Unbounded workers exhausted the pool",
+        ),
+    );
+    // A memory the prompt matches that Orka can't name a path for, which
+    // fails the prompt's step after the resume step recorded its delivery.
+    let mut broken = memory(
+        &f,
+        "Signing notarization",
+        "Signing notarization requires the Developer ID certificate.",
+    );
+    broken["logicalPath"] = json!("../outside.md");
+    let id = broken["resourceId"].as_str().unwrap().to_owned();
+    db::upsert(
+        &f.db,
+        "resources",
+        &id,
+        f.project["id"].as_str().unwrap(),
+        &broken,
+    )
+    .unwrap();
+
+    let conversation = "5f0c3b0e-2a7d-4c1b-8f1e-3a9d6b2c7e03";
+    let output = native::hook(
+        "antigravity",
+        json!({
+            "conversationId": conversation,
+            "rootConversationId": conversation,
+            "hookEventName": "PreInvocation",
+            "invocationNum": 0,
+            "cwd": f.root,
+            "lastUserInput": "Check signing notarization",
+        }),
+    )
+    .unwrap();
+    let steps = injected(&output);
+    assert_eq!(steps.len(), 1, "{output}");
+    assert!(steps[0].contains("Keep async ingestion and cap parallelism"));
+    assert_ne!(delivery(&f, conversation), Value::Null);
+}
+
+#[test]
 fn subagents_and_incomplete_calls_get_nothing() {
     let f = Fixture::new();
     set_lifecycle(&f, json!({"governed":true}));

@@ -213,21 +213,27 @@ impl Assistant for Antigravity {
     /// Antigravity names a plugin after its folder, so `plugins/orka` holds
     /// another plugin when its `plugin.json` isn't Orka's, such as Orka's
     /// package for Claude Code that `agy plugin install` copied there.
-    /// Without a `plugin.json`, a folder that holds only names Orka writes
-    /// and Finder's `.DS_Store` is what an earlier Remove left.
+    /// Without a `plugin.json`, a folder that holds only names Orka writes,
+    /// `orka-*` skill folders and Finder's `.DS_Store` is Orka's.
     fn plugin_folder(&self, base: &Path) -> Option<PluginFolder> {
         let folder = base.join(PLUGIN);
         let orkas = match std::fs::read_to_string(folder.join("plugin.json")) {
             Ok(manifest) => jsonc(&manifest).is_some_and(|manifest| {
                 manifest["$schema"] == SCHEMA
                     && manifest["name"] == SERVER
+                    && manifest["displayName"] == "Orka"
+                    && manifest["logo"] == "assets/icon.png"
                     && manifest["author"]["name"] == "Orka"
             }),
             Err(_) => {
+                // The connector's file counts even while a global server
+                // leaves it out of this setup.
                 let ours: Vec<_> = self
                     .setup
                     .files
                     .keys()
+                    .map(String::as_str)
+                    .chain([CONNECTOR])
                     .filter_map(|path| path.strip_prefix(PLUGIN)?.split('/').nth(1))
                     .collect();
                 names(&folder).all(|name| {

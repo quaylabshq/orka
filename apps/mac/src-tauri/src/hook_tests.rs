@@ -254,22 +254,3 @@ fn antigravity_hooks_belong_to_its_cli_or_language_server() {
     assert!(runs_hooks("pi", "/opt/homebrew/bin/pi"));
     assert!(!runs_hooks("pi", "/bin/zsh"));
 }
-
-#[test]
-fn a_resumed_antigravity_turn_keeps_its_resume_context_when_the_prompt_step_fails() {
-    let note = json!({"hookSpecificOutput":{"additionalContext":"Bridge note"}});
-    let memory = json!({"hookSpecificOutput":{"additionalContext":"Memory"}});
-    assert_eq!(
-        with_resume(Some(note.clone()), Err("Database locked".into())),
-        Ok(vec![note.clone()])
-    );
-    assert_eq!(
-        with_resume(Some(note.clone()), Ok(memory.clone())),
-        Ok(vec![note, memory.clone()])
-    );
-    assert_eq!(with_resume(None, Ok(memory.clone())), Ok(vec![memory]));
-    assert_eq!(
-        with_resume(None, Err("Database locked".into())),
-        Err("Database locked".into())
-    );
-}
