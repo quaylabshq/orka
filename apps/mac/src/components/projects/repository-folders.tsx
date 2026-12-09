@@ -29,14 +29,19 @@ export function RepositoryFolders({
   const [separateOnUnavailable, setSeparateOnUnavailable] = useState(false);
   const linkHintId = useId();
   const separateHintId = useId();
+  const [reviewRound, setReviewRound] = useState(0);
   const [review, setReview] = useState<{
     scope: string;
     notes: Record<string, string>;
+    blocked: ReadonlySet<string>;
   }>();
-  const pending = selection.folders.filter(
-    (path) => !results[path] || results[path].error,
-  );
   const reviewPaths = JSON.stringify(selection.folders);
+  const reviewScope = `${projectId}:${reviewRound}:${reviewPaths}`;
+  const checking = reviewPaths !== "[]" && review?.scope !== reviewScope;
+  const pending = selection.folders.filter(
+    (path) =>
+      !review?.blocked.has(path) && (!results[path] || results[path].error),
+  );
 
   useEffect(() => {
     if (reviewPaths === "[]") return;
@@ -44,7 +49,7 @@ export function RepositoryFolders({
     void call<
       {
         path: string;
-        state: "matches" | "new" | "verify";
+        state: "matches" | "new" | "verify" | "blocked";
         source?: { name: string };
         message?: string;
       }[]
@@ -52,7 +57,12 @@ export function RepositoryFolders({
       .then((rows) => {
         if (canceled) return;
         setReview({
-          scope: reviewPaths,
+          scope: reviewScope,
+          blocked: new Set(
+            rows
+              .filter((row) => row.state === "blocked")
+              .map((row) => row.path),
+          ),
           notes: Object.fromEntries(
             rows.map((row) => [
               row.path,
@@ -65,11 +75,22 @@ export function RepositoryFolders({
           ),
         });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (canceled) return;
+        setReview((previous) => ({
+          scope: reviewScope,
+          notes: Object.fromEntries(
+            Object.entries(previous?.notes ?? {}).filter(([path]) =>
+              previous?.blocked.has(path),
+            ),
+          ),
+          blocked: previous?.blocked ?? new Set(),
+        }));
+      });
     return () => {
       canceled = true;
     };
-  }, [call, projectId, reviewPaths]);
+  }, [call, projectId, reviewPaths, reviewScope]);
 
   async function run(action: () => Promise<unknown>) {
     setError("");
@@ -94,7 +115,10 @@ export function RepositoryFolders({
             projectId,
             path,
             ...(rememberGitHub && { rememberGitHub: true }),
-            ...(separateOnUnavailable && { separateOnUnavailable: true }),
+            ...(separateOnUnavailable &&
+              results[path]?.error && {
+                separateOnUnavailable: true,
+              }),
           })
         ) {
           connected = true;
@@ -108,7 +132,11 @@ export function RepositoryFolders({
       setResults({ ...next });
     }
     if (connected) recordConnected();
-    await refresh();
+    try {
+      await refresh();
+    } finally {
+      setReviewRound((round) => round + 1);
+    }
   }
 
   return (
@@ -129,7 +157,7 @@ export function RepositoryFolders({
           <Button
             size="sm"
             variant="primary"
-            disabled={busy || pending.length === 0}
+            disabled={busy || checking || pending.length === 0}
             onClick={() => void run(connect)}
           >
             {busy && <ActivityIndicator />}
@@ -141,8 +169,9 @@ export function RepositoryFolders({
       <SourceFolders
         selection={selection}
         busy={busy}
-        folderNotes={review?.scope === reviewPaths ? review.notes : undefined}
+        folderNotes={review?.scope === reviewScope ? review.notes : undefined}
         folderResults={results}
+        blockedFolders={review?.blocked}
         run={(action) => void run(action)}
       />
       {pending.length > 0 && (
@@ -162,25 +191,27 @@ export function RepositoryFolders({
               aria-describedby={linkHintId}
             />
           </div>
-          {pending.some((path) => results[path]?.error) && (
-            <div className="repository-folder-option">
-              <div>
-                <label htmlFor={`${separateHintId}-switch`}>
-                  Allow separate sources
-                </label>
-                <p id={separateHintId}>For different repositories only.</p>
+          {!busy &&
+            !checking &&
+            pending.some((path) => results[path]?.error) && (
+              <div className="repository-folder-option">
+                <div>
+                  <label htmlFor={`${separateHintId}-switch`}>
+                    Allow separate sources
+                  </label>
+                  <p id={separateHintId}>For different repositories only.</p>
+                </div>
+                <Switch
+                  id={`${separateHintId}-switch`}
+                  checked={separateOnUnavailable}
+                  disabled={busy}
+                  onChange={(event) =>
+                    setSeparateOnUnavailable(event.target.checked)
+                  }
+                  aria-describedby={separateHintId}
+                />
               </div>
-              <Switch
-                id={`${separateHintId}-switch`}
-                checked={separateOnUnavailable}
-                disabled={busy}
-                onChange={(event) =>
-                  setSeparateOnUnavailable(event.target.checked)
-                }
-                aria-describedby={separateHintId}
-              />
-            </div>
-          )}
+            )}
         </div>
       )}
     </Modal>

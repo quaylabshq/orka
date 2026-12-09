@@ -1,5 +1,6 @@
 import { expect, test } from "./support/test.js";
 import {
+  coveringSource,
   duplicateSourceRows,
   settingsCalls,
   settingsFixture,
@@ -12,6 +13,89 @@ const desktop = {
   folderState: "repository-conflict",
   remoteKey: "a".repeat(64),
 } as const;
+
+test("covered local folders are unavailable before connecting the remaining folders", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [coveringSource],
+    repositoryRecovery: "folder-overlap",
+  });
+  await settings.getByRole("button", { name: "Add local folders" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect local folders" });
+  await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+  const covered = dialog.getByRole("checkbox", { name: /^notes-app/ });
+  const connect = dialog.getByRole("button", { name: "Connect folders" });
+  await covered.click();
+  await expect(covered).toBeDisabled();
+  await expect(covered).toBeFocused();
+  await covered.press("Space");
+  await expect(covered).not.toBeChecked();
+  await expect(connect).toBeDisabled();
+  await expect(
+    dialog.getByText("A connected source folder already covers this location"),
+  ).toBeVisible();
+
+  await dialog.getByRole("checkbox", { name: /^docs/ }).check();
+  await expect(dialog.getByText("New source", { exact: true })).toBeVisible();
+  await connect.click();
+  await expect(dialog.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole("switch", { name: "Allow separate sources" }),
+  ).toHaveCount(0);
+  expect(
+    (await settingsCalls(page))
+      .filter(({ args }) => args.action === "connect-source-folder")
+      .map(({ args }) => args.input.path),
+  ).toEqual(["/Projects/docs"]);
+});
+
+test("a failed recheck keeps known covered folders unavailable", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    sourceRows: [coveringSource],
+    repositoryRecovery: "folder-overlap",
+    failFolderReviewAfterFirst: true,
+  });
+  await settings.getByRole("button", { name: "Add local folders" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect local folders" });
+  await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+  const covered = dialog.getByRole("checkbox", { name: /^notes-app/ });
+  await covered.click();
+  await expect(covered).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: /^docs/ }).check();
+  await expect(
+    dialog.getByRole("button", { name: "Connect folders" }),
+  ).toBeEnabled();
+  await expect(covered).toBeDisabled();
+  await expect(covered).not.toBeChecked();
+  await expect(
+    dialog.getByText("A connected source folder already covers this location"),
+  ).toBeVisible();
+});
+
+test("a folder that becomes covered after review does not offer a separate connection", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    repositoryRecovery: "folder-overlap-after-review",
+  });
+  await settings.getByRole("button", { name: "Add local folders" }).click();
+  const dialog = page.getByRole("dialog", { name: "Connect local folders" });
+  await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+  const covered = dialog.getByRole("checkbox", { name: /^notes-app/ });
+  await covered.check();
+  await expect(dialog.getByText("New source", { exact: true })).toBeVisible();
+  const connect = dialog.getByRole("button", { name: "Connect folders" });
+  await connect.click();
+  await expect(covered).toBeDisabled();
+  await expect(covered).not.toBeChecked();
+  await expect(connect).toBeDisabled();
+  await expect(
+    dialog.getByRole("switch", { name: "Allow separate sources" }),
+  ).toHaveCount(0);
+});
 
 test("adding local folders keeps the folders that connect when one needs attention", async ({
   page,

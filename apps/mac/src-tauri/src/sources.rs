@@ -686,21 +686,34 @@ pub(crate) fn check_checkout_location(
     source_id: Option<&str>,
     root: &Path,
 ) -> Result<()> {
-    for project in db::rows(db, "SELECT value FROM projects", &[])? {
-        for view in registered_views(&project) {
+    let projects = db::rows(db, "SELECT value FROM projects", &[])?;
+    match checkout_location_conflict(&projects, project_id, source_id, root) {
+        Some(message) => Err(message.into()),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn checkout_location_conflict(
+    projects: &[Value],
+    project_id: &str,
+    source_id: Option<&str>,
+    root: &Path,
+) -> Option<&'static str> {
+    for project in projects {
+        for view in registered_views(project) {
             let Some(path) = view["path"].as_str().map(Path::new) else {
                 continue;
             };
             if project["id"] == project_id && path == root {
                 if source_id.is_some_and(|id| view["sourceId"] != id) {
-                    return Err("This folder is already connected to another source. Choose a different checkout.".into());
+                    return Some("This folder is already connected to another source. Choose a different checkout.");
                 }
             } else if root.starts_with(path) || path.starts_with(root) {
-                return Err("A connected source folder already covers this location".into());
+                return Some("A connected source folder already covers this location");
             }
         }
     }
-    Ok(())
+    None
 }
 
 fn registration_id(sources: &[Value], pending: &Value, root: &Path) -> String {
