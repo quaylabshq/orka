@@ -1659,12 +1659,16 @@ fn worktrees_moved_or_deleted_by_hand() {
     assert_eq!(home.run(&other, &["pull"]).code, 0);
     let moved = checkout.root.with_file_name("app-moved");
     fs::rename(&other, &moved).unwrap();
-    // thencee keeps no record for the new place, so the files there count as
-    // yours; a newer team version is staged beside one, and recorded.
+    // Its record is named by its Git folder, which it keeps, so a newer team
+    // version replaces what thencee wrote there.
     project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
     assert_eq!(home.run(&moved, &["link"]).code, 0);
     let run = home.run(&moved, &["pull"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        "Newer team rules.\n"
+    );
     pull(&home, &checkout);
     let text = checkout.read(".git/info/exclude");
     assert!(text.contains(&block(&moved)), "{text}");
@@ -1680,6 +1684,43 @@ fn worktrees_moved_or_deleted_by_hand() {
 /// What `git status` shows as untracked in `root`, every file listed.
 fn shown(root: &Path) -> String {
     git(root, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+/// A worktree's record follows it through `git worktree move`: pulls in
+/// other worktrees still tell what thencee wrote there from what is yours,
+/// and its own next pull, once linked at the new place, updates what thencee
+/// wrote instead of staging beside it.
+#[test]
+fn a_worktree_keeps_its_record_through_git_worktree_move() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "move",
+            other.to_str().unwrap(),
+            moved.to_str().unwrap(),
+        ],
+    );
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    assert_eq!(shown(&checkout.root), "");
+    assert_eq!(shown(&moved), "");
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    let output = home.run(&moved, &["pull", "--json"]).json();
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        "Newer team rules.\n"
+    );
 }
 
 /// What `git add -A`, which assistants run, would add in `root`.

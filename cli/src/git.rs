@@ -95,6 +95,13 @@ fn resolved(path: &Path) -> PathBuf {
     canonical(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The Git folder of the checkout at `root`: its `.git` folder, or the one
+/// its `.git` file names, as a linked worktree's does. `git worktree move`
+/// and `git worktree repair` keep a worktree's.
+pub fn git_dir(root: &Path) -> Option<PathBuf> {
+    git_dirs(root).map(|(directory, _)| directory)
+}
+
 /// Mirrors `discovery::git_dirs`: the checkout's Git folder and the common
 /// folder it shares with other worktrees.
 fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {

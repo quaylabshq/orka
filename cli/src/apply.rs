@@ -12,6 +12,7 @@
 
 use crate::error::{Error, Result};
 use crate::files::{self, digest};
+use crate::git;
 use crate::layout::{Target, Unit, INCOMING_SKILLS};
 use crate::paths::{self, display};
 use serde::{Deserialize, Serialize};
@@ -47,11 +48,15 @@ pub struct State {
     pub items: BTreeMap<String, String>,
 }
 
+/// Where the record of the last pull in the checkout at `root` is kept. It
+/// is named by the checkout's Git folder, so a worktree's record follows it
+/// through `git worktree move` and `git worktree repair`, or by the
+/// checkout's path when it has no Git folder thencee can read.
 pub fn state_path(root: &Path) -> Result<PathBuf> {
-    Ok(paths::state_root()?.join("state").join(format!(
-        "{}.json",
-        digest(root.to_string_lossy().as_bytes())
-    )))
+    let key = git::git_dir(root).unwrap_or_else(|| root.to_path_buf());
+    Ok(paths::state_root()?
+        .join("state")
+        .join(format!("{}.json", digest(key.to_string_lossy().as_bytes()))))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
