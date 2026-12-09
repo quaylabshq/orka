@@ -24,6 +24,22 @@ fn parse(flags: &[&str]) -> Result<Request, Failure> {
     Request::parse(&args(flags)[2..])
 }
 
+/// Runs the app with `launch` the way `main` does, and gives the exit code
+/// with what it printed on stdout and stderr.
+fn printed(launch: &[&str]) -> (Option<i32>, String, String) {
+    let mut launch: Vec<String> = std::iter::once(&"Orka")
+        .chain(launch)
+        .map(|arg| arg.to_string())
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = run_to(&mut launch, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
 /// A launch gate that fails the test if anything gets as far as the locks.
 fn no_launch() -> db::Result<Option<()>> {
     panic!("the launch gate took the storage and update locks")
@@ -1151,8 +1167,101 @@ fn orka_version_names_the_app_version_and_sync_contract() {
         version(),
         json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 1})
     );
-    let mut launch = vec!["Orka".to_owned(), "--orka-version".to_owned()];
-    assert_eq!(run(&mut launch), Some(0));
-    launch.push("--json".into());
-    assert_eq!(run(&mut launch), Some(2));
+    assert_eq!(
+        printed(&["--orka-version"]),
+        (
+            Some(0),
+            format!(
+                "{{\"syncContract\":1,\"version\":\"{}\"}}\n",
+                env!("CARGO_PKG_VERSION")
+            ),
+            String::new()
+        )
+    );
+    assert_eq!(
+        printed(&["--orka-version", "--json"]),
+        (Some(2), String::new(), "Usage: --orka-version\n".into())
+    );
+}
+
+#[test]
+fn each_failure_prints_one_json_line_on_stdout_and_exits_with_its_code() {
+    let failures = [
+        (Failure::Failed("Service unavailable".into()), 1),
+        (Failure::LaunchRefused, 1),
+        (Failure::Usage("--json is given twice.".into()), 2),
+        (Failure::NotSignedIn, 3),
+        (
+            Failure::AccountMismatch {
+                app: Uuid::new_v4().to_string(),
+                expected: Uuid::new_v4().to_string(),
+            },
+            4,
+        ),
+        (
+            Failure::ServiceMismatch {
+                app: "https://api.example.com".into(),
+                expected: "https://other.example.com".into(),
+            },
+            4,
+        ),
+        (Failure::UpdateInProgress, 5),
+        (Failure::Busy(sync::SYNC_BUSY), 6),
+        (Failure::Busy(session_cleanup::MAINTENANCE_RUNNING), 6),
+    ];
+    for (failure, code) in failures {
+        let json = failure.json();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            output(true, &Err(failure), &mut out, &mut err),
+            code,
+            "{json}"
+        );
+        assert_eq!(String::from_utf8(out).unwrap(), format!("{json}\n"));
+        assert!(err.is_empty(), "{json}");
+    }
+
+    // Without --json, the message goes to stderr.
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(
+        output(false, &Err(Failure::NotSignedIn), &mut out, &mut err),
+        3
+    );
+    assert!(out.is_empty());
+    assert_eq!(
+        String::from_utf8(err).unwrap(),
+        "Orka sync: Orka isn't signed in on this computer. Open Orka and sign in.\n"
+    );
+
+    let synced = json!({"ok": true, "projects": []});
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(output(true, &Ok(synced.clone()), &mut out, &mut err), 0);
+    assert_eq!(String::from_utf8(out).unwrap(), format!("{synced}\n"));
+    assert!(err.is_empty());
+}
+
+#[test]
+fn orka_sync_with_flags_prints_its_result_on_stdout() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let other = Uuid::new_v4().to_string();
+    let (code, out, err) = printed(&["--orka-sync", "--json", "--expect-account", &other]);
+    assert_eq!(code, Some(4), "{out}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    let printed_json: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(printed_json["error"]["code"], "account_mismatch");
+    assert_eq!(printed_json["error"]["appAccount"], owner);
+    assert!(err.is_empty(), "{err}");
+
+    let (code, out, err) = printed(&["--orka-sync", "--json", "--wait"]);
+    assert_eq!(code, Some(2), "{out}");
+    let printed_json: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(printed_json["error"]["code"], "usage");
+    assert!(err.is_empty(), "{err}");
+
+    // A bare --orka-sync is left to main.
+    assert_eq!(
+        printed(&["--orka-sync"]),
+        (None, String::new(), String::new())
+    );
 }

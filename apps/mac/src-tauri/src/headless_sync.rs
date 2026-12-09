@@ -6,6 +6,7 @@ use crate::{auth, db, projects, session_cleanup, sync, updates};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
+    io::Write,
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -26,8 +27,13 @@ const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Runs `--orka-version`, or `--orka-sync` with flags, and returns its exit
 /// code, or `None` for any other launch, a bare `--orka-sync` included.
 pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
+    run_to(args, &mut std::io::stdout(), &mut std::io::stderr())
+}
+
+/// [`run`], printing to `out` and `err` in place of stdout and stderr.
+fn run_to(args: &mut Vec<String>, out: &mut impl Write, err: &mut impl Write) -> Option<i32> {
     if args.get(1).is_some_and(|arg| arg == "--orka-version") {
-        return Some(print_version(&args[2..]));
+        return Some(print_version(&args[2..], out, err));
     }
     let flags = flags(args)?;
     let result = Request::parse(&flags).and_then(|request| {
@@ -36,17 +42,18 @@ pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
             Ok(updates::initialize(args)?.map(|launch| (storage, launch)))
         })
     });
-    Some(output(flags.iter().any(|flag| flag == "--json"), &result))
+    let json = flags.iter().any(|flag| flag == "--json");
+    Some(output(json, &result, out, err))
 }
 
 /// `--orka-version`: the app's version and the `--orka-sync` contract it
 /// keeps, as one JSON line on stdout.
-fn print_version(flags: &[String]) -> i32 {
+fn print_version(flags: &[String], out: &mut impl Write, err: &mut impl Write) -> i32 {
     if !flags.is_empty() {
-        eprintln!("Usage: --orka-version");
+        let _ = writeln!(err, "Usage: --orka-version");
         return 2;
     }
-    println!("{}", version());
+    let _ = writeln!(out, "{}", version());
     0
 }
 
@@ -487,26 +494,20 @@ fn summary(
 }
 
 /// Prints the result, as one JSON line on stdout with `--json`, and returns
-/// the exit code.
-fn output(json: bool, result: &Result<Value, Failure>) -> i32 {
-    match result {
-        Ok(synced) => {
-            if json {
-                println!("{synced}");
-            } else {
-                println!("Orka sync completed");
-            }
-            0
-        }
-        Err(failure) => {
-            if json {
-                println!("{}", failure.json());
-            } else {
-                eprintln!("Orka sync: {}", failure.message());
-            }
-            failure.exit_code()
-        }
-    }
+/// the exit code. A print that fails leaves the exit code as it is.
+fn output(
+    json: bool,
+    result: &Result<Value, Failure>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> i32 {
+    let _ = match result {
+        Ok(synced) if json => writeln!(out, "{synced}"),
+        Ok(_) => writeln!(out, "Orka sync completed"),
+        Err(failure) if json => writeln!(out, "{}", failure.json()),
+        Err(failure) => writeln!(err, "Orka sync: {}", failure.message()),
+    };
+    result.as_ref().map_or_else(Failure::exit_code, |_| 0)
 }
 
 #[cfg(all(test, unix))]
