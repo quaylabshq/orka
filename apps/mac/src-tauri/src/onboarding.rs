@@ -1,9 +1,8 @@
 pub(crate) mod discovery;
 mod install;
 use crate::{
-    commands,
     db::{self, Result},
-    native, sync,
+    native, projects, sync,
 };
 use fs2::FileExt;
 use serde_json::{json, Value};
@@ -379,7 +378,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
             request["requestId"] = json!(request_id);
         }
         let result =
-            commands::cloud_action_scoped("create".into(), request, Some(scope), None).await?;
+            projects::cloud_action_scoped("create".into(), request, Some(scope), None).await?;
         let id = result["id"]
             .as_str()
             .ok_or("The service did not return a project")?

@@ -64,7 +64,7 @@ async fn private_session_refresh_read_and_export_leave_transcripts_in_the_native
     let first_snapshot = &first["sessionSnapshot"];
     assert_eq!(
         first_snapshot["snapshotHash"],
-        commands::session_snapshot_hash(&stored)
+        crate::transcript::session_snapshot_hash(&stored)
     );
     let cached_page = commands::session_messages(id.into(), None, Some(1), Some(1))
         .await

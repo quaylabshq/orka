@@ -2,11 +2,11 @@
 //! project memories and skills served by Orka at an unlisted browser link.
 //! Nothing here changes sharing, sync or governance state.
 use crate::{
-    commands::{self, SessionSnapshotSelection},
     db::{self, Result},
     governance, indexer, local_resources, memory_context, native, projects, session_presentation,
     session_redaction::SessionRedactor,
     session_translation, sync,
+    transcript::{self, SessionSnapshotSelection},
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -752,14 +752,16 @@ fn session(
         return Err(crate::history::SESSION_SIZE_ERROR.into());
     }
     let read = match snapshot {
-        Some(snapshot) => commands::validated_session_snapshot(db, id, snapshot).map_err(|e| {
-            if e == commands::SESSION_SNAPSHOT_CHANGED {
-                REVIEW_CHANGED.to_owned()
-            } else {
-                e
-            }
-        })?,
-        None => commands::inspection_source(db, id, None)?.read(db)?,
+        Some(snapshot) => {
+            transcript::validated_session_snapshot(db, id, snapshot).map_err(|e| {
+                if e == transcript::SESSION_SNAPSHOT_CHANGED {
+                    REVIEW_CHANGED.to_owned()
+                } else {
+                    e
+                }
+            })?
+        }
+        None => transcript::inspection_source(db, id, None)?.read(db)?,
     };
     if read.resource["deleted"] == true || read.resource["access"]["mode"] == "hidden" {
         return Err(SESSION_UNAVAILABLE.into());
@@ -1022,7 +1024,7 @@ pub(crate) fn candidates_with(
     let snapshot = HandoffSnapshot {
         selection: SessionSnapshotSelection::hashed(
             selection.and_then(|s| s.conflict_id.clone()),
-            commands::session_snapshot_hash(&session.resource),
+            transcript::session_snapshot_hash(&session.resource),
         ),
         title: title.clone(),
     };
