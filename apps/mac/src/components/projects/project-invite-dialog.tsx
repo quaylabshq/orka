@@ -18,6 +18,7 @@ export function ProjectInviteDialog({
   title = "Invite member",
   projectId,
   projectName,
+  knowledgeRoles = false,
   onClose,
   onCloseAutoFocus,
   onDelivery,
@@ -25,12 +26,13 @@ export function ProjectInviteDialog({
   title?: string;
   projectId: string;
   projectName: string;
+  knowledgeRoles?: boolean;
   onClose: () => void;
   onCloseAutoFocus?: (event: Event) => void;
   onDelivery?: (email: string, delivered: boolean) => void;
 }) {
   const [emailAvailable, setEmailAvailable] = useState<boolean | null>(null);
-  const [rolesOffered, setRolesOffered] = useState(false);
+  const [rolesOffered, setRolesOffered] = useState(knowledgeRoles);
   const [role, setRole] = useState<KnowledgeRole | "">("");
   const [mode, setMode] = useState<"email" | "link">("email");
   const formId = useId();
@@ -49,7 +51,7 @@ export function ProjectInviteDialog({
       .then((capabilities) => {
         if (!active) return;
         setEmailAvailable(capabilities.email);
-        setRolesOffered(capabilities.knowledgeRoles === true);
+        setRolesOffered(knowledgeRoles || capabilities.knowledgeRoles === true);
         if (!capabilities.email) setMode("link");
       })
       .catch(() => {
@@ -63,7 +65,7 @@ export function ProjectInviteDialog({
     return () => {
       active = false;
     };
-  }, []);
+  }, [knowledgeRoles]);
 
   const submit = async () => {
     if (inFlight.current || emailAvailable === null || (rolesOffered && !role))

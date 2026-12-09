@@ -593,6 +593,9 @@ export function SettingsMembers({
           title="Invite member"
           projectId={projectId}
           projectName={project.name}
+          knowledgeRoles={Boolean(
+            query.data?.knowledgeRoles ?? project.knowledgeRoles,
+          )}
           onDelivery={(email, confirmed) =>
             markDeliveryUnconfirmed(email, !confirmed)
           }

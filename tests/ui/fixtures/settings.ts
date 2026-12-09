@@ -76,6 +76,7 @@ export async function settingsFixture(
     /** Fourteen more Admins and Members. */
     manySeats?: boolean;
     failEmailInvite?: boolean;
+    failInviteCapabilities?: boolean;
     emailInviteError?: string;
     revokeMissing?: boolean;
     update?: UpdateStatus;
@@ -1504,11 +1505,14 @@ export async function settingsFixture(
           if (
             command === "cloud_action" &&
             args.action === "invite-capabilities"
-          )
+          ) {
+            if (options.failInviteCapabilities)
+              throw new Error("Cloud unavailable; local work stays queued");
             return {
               email: options.emailInvites ?? false,
               ...(options.knowledgeRoles && { knowledgeRoles: true }),
             };
+          }
           if (
             command === "cloud_action" &&
             args.action === "invite" &&

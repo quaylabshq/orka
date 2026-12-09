@@ -697,6 +697,32 @@ test("an invite needs a role, and a link carries the role it was made with", asy
   ]);
 });
 
+test("a converted project still asks for a role when invite options can’t load", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "converted",
+    emailInvites: true,
+    failInviteCapabilities: true,
+  });
+  await button(settings, "Members").click();
+  await button(settings, "Invite member").click();
+  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn’t check email delivery. You can still create an invite link.",
+  );
+  await expect(button(dialog, "Copy invite link")).toBeDisabled();
+  await choose(dialog, "Role", "Contributor: can publish to the team");
+  await button(dialog, "Copy invite link").click();
+  await expect(dialog.getByLabel("Invite link")).toBeVisible();
+  const invites = (await settingsCalls(page)).filter(
+    (call) => call.command === "cloud_action" && call.args.action === "invite",
+  );
+  expect(invites.map((call) => call.args.input)).toEqual([
+    { projectId: "one", knowledgeRole: "contributor" },
+  ]);
+});
+
 test("Members show each person’s role and each invite’s role, and Resend keeps it", async ({
   page,
 }) => {
