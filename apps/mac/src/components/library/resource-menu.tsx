@@ -709,7 +709,7 @@ function ResourceMenuTarget({
             "session_prompt_copied",
           ),
       });
-    if (!oversized && shared && !resource.localChanges)
+    if (!oversized && shared && !resource.localChanges && !isConsumer(project))
       items.push({
         id: "copy",
         label: "Create copy",

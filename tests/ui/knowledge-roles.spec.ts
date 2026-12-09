@@ -698,6 +698,24 @@ test("a consumer can’t share with the team but can still save as Only me", asy
   ).toBeVisible();
 });
 
+test("a consumer can’t create a copy of a team session", async ({ page }) => {
+  await resourceLibraryFixture(page, { knowledgeRole: "consumer" });
+  await openMenu(page, /^Sessions/, "Mira's session");
+  await expect(
+    page.getByRole("menuitem", { name: "Copy link", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Create copy", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await resourceLibraryFixture(page, { knowledgeRole: "contributor" });
+  await openMenu(page, /^Sessions/, "Mira's session");
+  await expect(
+    page.getByRole("menuitem", { name: "Create copy", exact: true }),
+  ).toBeVisible();
+});
+
 test("a share refused because the role changed says why", async ({ page }) => {
   await resourceLibraryFixture(page, { knowledgeRole: "contributor" });
   await openMenu(page, /^Sessions/, "Private session notes");
