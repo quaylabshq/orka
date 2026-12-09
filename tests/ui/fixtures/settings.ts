@@ -1286,6 +1286,8 @@ export async function settingsFixture(
                     (category) => reasons[category] !== "publish",
                   ),
                   losesSuggest: Object.values(reasons).includes("suggest"),
+                  deletesToday:
+                    member.role === "admin" || classified === "contributor",
                   losesDelete:
                     member.role === "member" && classified === "contributor",
                   narrowedItems: member.id === "member" ? ["source-one"] : [],

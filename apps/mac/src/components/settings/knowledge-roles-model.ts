@@ -21,6 +21,7 @@ export interface KnowledgeRoleSeatPreview {
   gainsRead: KnowledgeRoleCategory[];
   gainsPublishing: KnowledgeRoleCategory[];
   losesSuggest: boolean;
+  deletesToday?: boolean;
   losesDelete: boolean;
   narrowedItems: string[];
   previousEnv: Access;
@@ -108,6 +109,18 @@ export function roleEnv(
 const envName = ({ mode, create }: Access) =>
   `${accessNames[mode]}${create === "hidden" ? "" : ", can add"}`;
 
+const publishesToday = (seat: KnowledgeRoleSeatPreview) =>
+  Object.entries(seat.access).some(
+    ([category, access]) => category !== "env" && access.mode === "publish",
+  );
+
+function losesDeletion(seat: KnowledgeRoleSeatPreview, role: KnowledgeRole) {
+  const keeps = seat.role === "admin" && role === "contributor";
+  if (seat.deletesToday !== undefined) return seat.deletesToday && !keeps;
+  if (role === seat.proposed || seat.role === "member") return seat.losesDelete;
+  return !keeps && publishesToday(seat);
+}
+
 export function seatNotes(
   seat: KnowledgeRoleSeatPreview,
   role: KnowledgeRole,
@@ -126,7 +139,7 @@ export function seatNotes(
     notes.push(
       `Can no longer edit ${seat.narrowedItems.length === 1 ? "1 item" : `${seat.narrowedItems.length} items`} shared with them by a rule`,
     );
-  if (seat.losesDelete && (role === seat.proposed || seat.role === "member"))
+  if (losesDeletion(seat, role))
     notes.push("Can no longer delete shared items");
   if (envEnabled) {
     const env = roleEnv(seat, role);

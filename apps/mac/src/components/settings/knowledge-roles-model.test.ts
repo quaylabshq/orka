@@ -9,6 +9,7 @@ import {
 } from "./knowledge-roles-model.js";
 
 const reads = { mode: "read", create: "hidden" } as const;
+const publishes = { mode: "publish", create: "publish" } as const;
 const seat = (
   overrides: Partial<KnowledgeRoleSeatPreview> = {},
 ): KnowledgeRoleSeatPreview => ({
@@ -117,13 +118,27 @@ describe("knowledge role review", () => {
       "Gains publishing for memories and sessions",
       "Can no longer delete shared items",
     ]);
-    // An Admin keeps it as a contributor. The service decides the rest for
-    // the proposed role only.
-    const admin = seat({ role: "admin", losesDelete: true });
+    // An Admin who publishes today keeps it only as a contributor. A service
+    // without deletesToday reports deletion for the proposed role only.
+    const admin = seat({
+      role: "admin",
+      access: { ...seat().access, memory: publishes },
+      classified: "contributor",
+      proposed: "contributor",
+    });
     expect(seatNotes(admin, "consumer", false)).toEqual([
       "Can no longer delete shared items",
     ]);
     expect(seatNotes(admin, "contributor", false)).toEqual([]);
+    const ruled = seat({
+      role: "admin",
+      proposed: "consumer",
+      losesDelete: true,
+    });
+    expect(seatNotes(ruled, "consumer", false)).toEqual([
+      "Can no longer delete shared items",
+    ]);
+    expect(seatNotes(ruled, "contributor", false)).toEqual([]);
     expect(
       seatNotes(
         seat({ proposed: "contributor", losesDelete: true }),
@@ -134,6 +149,42 @@ describe("knowledge role review", () => {
     expect(
       seatNotes(seat({ narrowedItems: ["a"] }), "consumer", false),
     ).toEqual(["Can no longer edit 1 item shared with them by a rule"]);
+  });
+
+  it("decides deletion with deletesToday for the chosen role", () => {
+    // An Admin who only adds sessions publishes nothing yet still deletes
+    // their own sessions today.
+    const adds = seat({
+      role: "admin",
+      access: {
+        ...seat().access,
+        session: { mode: "read", create: "publish" },
+      },
+      classified: "contributor",
+      proposed: "contributor",
+      deletesToday: true,
+    });
+    expect(seatNotes(adds, "consumer", false)).toEqual([
+      "Can no longer delete shared items",
+    ]);
+    expect(seatNotes(adds, "contributor", false)).toEqual([]);
+    // Only the Owner and Admins who contribute delete after the conversion.
+    const member = seat({
+      proposed: "contributor",
+      losesDelete: true,
+      deletesToday: true,
+    });
+    for (const role of ["contributor", "consumer"] as const)
+      expect(seatNotes(member, role, false)).toEqual([
+        "Can no longer delete shared items",
+      ]);
+    expect(
+      seatNotes(
+        seat({ role: "admin", deletesToday: false }),
+        "consumer",
+        false,
+      ),
+    ).toEqual([]);
   });
 
   it("shows ENV for the chosen role and who receives ENV sets when ENV is on", () => {
