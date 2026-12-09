@@ -68,12 +68,19 @@ fn flags(args: &[String]) -> Option<Vec<String>> {
     (!flags.is_empty()).then_some(flags)
 }
 
-/// A service URL the way the app stores one: checked like `db::validate_url`,
-/// without a trailing slash.
+/// A service URL normalized as thencee's `config::server()` does: checked like
+/// `db::validate_url`, with its scheme and host in lowercase, and without a
+/// default port or trailing slash.
 fn service_url(raw: &str) -> Option<String> {
     db::validate_url(raw.trim())
         .ok()
         .map(|url| url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// The app's service URL as `--json` prints it: normalized like
+/// `--expect-service`, though settings keep the URL as typed.
+fn shown_service(stored: &str) -> String {
+    service_url(stored).unwrap_or_else(|| stored.to_owned())
 }
 
 /// Why `--orka-sync` with flags didn't sync. Each kind has its own exit code.
@@ -246,7 +253,7 @@ impl Request {
         if let Some(expected) = &self.service {
             if service_url(&service).as_ref() != Some(expected) {
                 return Err(Failure::ServiceMismatch {
-                    app: service,
+                    app: shown_service(&service),
                     expected: expected.clone(),
                 });
             }
@@ -311,7 +318,7 @@ impl Request {
         Ok(json!({
             "ok": true,
             "account": scope.account,
-            "service": scope.service,
+            "service": shown_service(&scope.service),
             "projects": projects.into_iter().map(|run| run.summary).collect::<Vec<_>>(),
             "durationMs": u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
         }))

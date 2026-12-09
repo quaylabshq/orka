@@ -500,6 +500,45 @@ fn a_mismatched_account_or_service_exits_4_without_a_lock_or_a_write() {
 }
 
 #[test]
+fn a_service_url_as_settings_keep_it_matches_and_prints_normalized() {
+    let mut f = Fixture::new();
+    // Settings keep the URL as typed, less a trailing slash.
+    let owner = sign_in(&mut f, "https://API.example.com:443");
+    let expect = |service: &str| {
+        parse(&[
+            "--json",
+            "--expect-account",
+            &owner,
+            "--expect-service",
+            service,
+        ])
+        .unwrap()
+    };
+    assert!(expect("https://api.example.com").guard().is_ok());
+    let (code, output) = exit(&expect("https://other.example.com").execute(no_launch));
+    assert_eq!(code, 4, "{output}");
+    assert_eq!(output["error"]["appService"], "https://api.example.com");
+}
+
+#[test]
+fn a_pass_prints_the_service_normalized() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin.replace("http://", "HTTP://"));
+    let request = parse(&[
+        "--json",
+        "--expect-account",
+        &owner,
+        "--expect-service",
+        &service.origin,
+    ])
+    .unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["service"], service.origin);
+}
+
+#[test]
 fn only_an_installing_update_exits_5() {
     let mut f = Fixture::new();
     let owner = sign_in(&mut f, "https://api.example.com");
