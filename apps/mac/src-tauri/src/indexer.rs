@@ -870,7 +870,7 @@ fn collect_with_session(
             None
         };
         resource["contextSources"] = if (crate::agent_sessions::snapshot_source(source)
-            && source != "antigravity")
+            && !matches!(source, "antigravity" | "opencode"))
             || oversized.is_some()
         {
             json!([])

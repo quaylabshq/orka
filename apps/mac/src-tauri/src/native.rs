@@ -1446,12 +1446,13 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     Ok(context)
 }
 
-/// The most hook context, in bytes, one OpenCode session receives: the
-/// bridge note (about 1 KB) and three full deliveries of four 1,000-character
-/// excerpts, or roughly 4,000 tokens re-sent on every call. Later prompts get
-/// no new excerpts; the bridge note says how to ask Orka for more.
-const OPENCODE_CONTEXT_BUDGET: usize = 16_000;
-const OPENCODE_CONTEXT_USED: &str = "openCodeContextBytes";
+/// The most hook context, in bytes, one session receives from an assistant
+/// that keeps every turn's context, such as OpenCode: the bridge note (about
+/// 1 KB) and three full deliveries of four 1,000-character excerpts, or
+/// roughly 4,000 tokens re-sent on every call. Later prompts get no new
+/// excerpts; the bridge note says how to ask Orka for more.
+const HOOK_CONTEXT_BUDGET: usize = 16_000;
+const HOOK_CONTEXT_USED: &str = "hookContextBytes";
 
 fn deliver_hook_context(
     db: &mut rusqlite::Connection,
@@ -1472,9 +1473,9 @@ fn deliver_hook_context(
         let delivered = db::get(db, &delivery_key)?;
         // OpenCode keeps every turn's context and sends all of it on every
         // model call, so a session gets a fixed total instead of a per-turn one.
-        let used = delivered[OPENCODE_CONTEXT_USED].as_u64().unwrap_or(0) as usize;
+        let used = delivered[HOOK_CONTEXT_USED].as_u64().unwrap_or(0) as usize;
         let limit = (tool == "opencode")
-            .then(|| OPENCODE_CONTEXT_BUDGET.saturating_sub(used + header.len() + trailer.len()));
+            .then(|| HOOK_CONTEXT_BUDGET.saturating_sub(used + header.len() + trailer.len()));
         let (text, sources, mut fingerprints) = crate::governance::prepare_context(
             db,
             project,
@@ -1485,7 +1486,7 @@ fn deliver_hook_context(
             limit,
         )?;
         if limit.is_some() && !text.is_empty() {
-            fingerprints[OPENCODE_CONTEXT_USED] =
+            fingerprints[HOOK_CONTEXT_USED] =
                 json!(used + header.len() + text.len() + trailer.len());
         }
         let transaction = db

@@ -158,7 +158,7 @@ fn opencode_context_stays_within_its_session_budget() {
     // Codex and Claude Code keep their per-prompt limits only.
     assert!(codex > 16_000, "{codex}");
     let record = delivery(&f, "opencode", "ses_budget_opencode");
-    assert_eq!(record["openCodeContextBytes"], json!(opencode));
+    assert_eq!(record["hookContextBytes"], json!(opencode));
     // An excerpt left out is not marked as delivered.
     let marked = record
         .as_object()

@@ -1505,6 +1505,74 @@ async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_
     assert!(!mirror.exists());
 }
 
+#[test]
+fn a_shared_opencode_session_lists_the_memories_orka_delivered_into_it() {
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    let project_id = f.project["id"].as_str().unwrap().to_owned();
+    db::upsert(&f.db, "projects", &project_id, "", &f.project).unwrap();
+    let memory = uuid::Uuid::new_v4().to_string();
+    let content = "Signing notarization requires the Developer ID certificate.";
+    db::upsert(
+        &f.db,
+        "resources",
+        &memory,
+        &project_id,
+        &json!({"resourceId":memory,"projectId":project_id,"kind":"memory","source":"codex","logicalPath":format!("codex/entries/{memory}.md"),"title":"Signing notarization","files":[{"path":"content.md","hash":db::blob(content.as_bytes()).unwrap(),"size":content.len(),"executable":false}],"deleted":false,"revision":1,"updatedAt":db::now()}),
+    )
+    .unwrap();
+    let hook = |event: &str, prompt: &str| {
+        crate::native::hook(
+            "opencode",
+            json!({"cwd":f.root,"session_id":"ses_here1","hook_event_name":event,"prompt":prompt}),
+        )
+        .unwrap()
+    };
+    let delivered = hook("UserPromptSubmit", "Check signing notarization");
+    assert!(
+        delivered.to_string().contains("Developer ID"),
+        "{delivered}"
+    );
+    // The turn ends, so only the session's record lists the memory.
+    hook("Stop", "");
+
+    let home = f._home.path().to_path_buf();
+    let fixtures = home.join("opencode-fixtures");
+    std::env::set_var("ORKA_TEST_OPENCODE", fake_opencode(&home));
+    let _restore = OpenCodeOverride;
+    let database = home.join(".local/share/opencode/opencode.db");
+    fs::create_dir_all(database.parent().unwrap()).unwrap();
+    fs::write(&database, "1").unwrap();
+    let root = f.root.canonicalize().unwrap();
+    fs::write(
+        fixtures.join("list.json"),
+        json!([{"id":"ses_here1","title":"Listed","updated":1,"directory":root}]).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        fixtures.join("ses_here1.json"),
+        json!({
+            "info": {"id": "ses_here1", "title": "Sign the build", "location": {"directory": root}, "time": {"updated": 1}},
+            "messages": [
+                {"id": "msg_1", "type": "user", "text": "Check signing notarization"},
+                {"id": "msg_2", "type": "assistant", "content": [{"type": "text", "text": "It needs the Developer ID certificate."}]}
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let found: Vec<_> = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .filter(|item| item["resource"]["source"] == "opencode")
+        .collect();
+    assert_eq!(found.len(), 1);
+    // The indexer's ID for the session is the one the plugin sends.
+    assert_eq!(found[0]["nativeId"], "ses_here1");
+    assert_eq!(found[0]["resource"]["contextSources"], json!([memory]));
+}
+
 #[tokio::test]
 async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_explicit_snapshot() {
     use crate::antigravity_sessions::tests::{
