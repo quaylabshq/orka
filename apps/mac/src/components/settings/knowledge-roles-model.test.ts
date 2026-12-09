@@ -110,11 +110,20 @@ describe("knowledge role review", () => {
       "Can no longer edit 2 items shared with them by a rule",
       "Can no longer delete shared items",
     ]);
-    // The service decides deletion for the proposed role only.
+    // Only the Owner and Admins who contribute delete after the conversion,
+    // so a Member loses deletion with either role.
     expect(seatNotes(changes, "contributor", false)).toEqual([
       "Will now read: Sessions, Plans",
       "Gains publishing for memories and sessions",
+      "Can no longer delete shared items",
     ]);
+    // An Admin keeps it as a contributor. The service decides the rest for
+    // the proposed role only.
+    const admin = seat({ role: "admin", losesDelete: true });
+    expect(seatNotes(admin, "consumer", false)).toEqual([
+      "Can no longer delete shared items",
+    ]);
+    expect(seatNotes(admin, "contributor", false)).toEqual([]);
     expect(
       seatNotes(
         seat({ proposed: "contributor", losesDelete: true }),

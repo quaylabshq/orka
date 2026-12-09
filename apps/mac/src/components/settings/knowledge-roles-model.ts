@@ -126,7 +126,7 @@ export function seatNotes(
     notes.push(
       `Can no longer edit ${seat.narrowedItems.length === 1 ? "1 item" : `${seat.narrowedItems.length} items`} shared with them by a rule`,
     );
-  if (role === seat.proposed && seat.losesDelete)
+  if (seat.losesDelete && (role === seat.proposed || seat.role === "member"))
     notes.push("Can no longer delete shared items");
   if (envEnabled) {
     const env = roleEnv(seat, role);
