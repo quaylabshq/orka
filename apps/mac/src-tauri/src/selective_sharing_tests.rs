@@ -1633,6 +1633,71 @@ fn a_shared_pi_session_lists_the_memories_orka_delivered_into_it() {
     assert_eq!(found[0]["resource"]["contextSources"], json!([memory]));
 }
 
+#[test]
+fn a_shared_antigravity_conversation_lists_the_memories_orka_delivered_into_it() {
+    use crate::antigravity_sessions::tests::{antigravity_index, antigravity_steps, reply, user};
+    let mut f = Fixture::new();
+    f.project["governed"] = json!(true);
+    let project_id = f.project["id"].as_str().unwrap().to_owned();
+    db::upsert(&f.db, "projects", &project_id, "", &f.project).unwrap();
+    let memory = uuid::Uuid::new_v4().to_string();
+    let content = "Signing notarization requires the Developer ID certificate.";
+    db::upsert(
+        &f.db,
+        "resources",
+        &memory,
+        &project_id,
+        &json!({"resourceId":memory,"projectId":project_id,"kind":"memory","source":"codex","logicalPath":format!("codex/entries/{memory}.md"),"title":"Signing notarization","files":[{"path":"content.md","hash":db::blob(content.as_bytes()).unwrap(),"size":content.len(),"executable":false}],"deleted":false,"revision":1,"updatedAt":db::now()}),
+    )
+    .unwrap();
+    // Hooks name the conversation Antigravity indexes.
+    let id = "0b6f6a43-0f5c-4d9f-9d3c-7d7b2c4e1a01";
+    let hook = |event: &str, extra: Value| {
+        let mut input = json!({"conversationId":id,"rootConversationId":id,"hookEventName":event,"cwd":f.root,"workspacePaths":[f.root]});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        crate::native::hook("antigravity", input).unwrap()
+    };
+    hook("SessionStart", json!({}));
+    let delivered = hook(
+        "PreInvocation",
+        json!({"invocationNum":0,"lastUserInput":"Check signing notarization"}),
+    );
+    assert!(
+        delivered.to_string().contains("Developer ID"),
+        "{delivered}"
+    );
+    // The turn ends, so only the conversation's record lists the memory.
+    hook("Stop", json!({"fullyIdle":true}));
+
+    let home = f._home.path().to_path_buf();
+    let root = f.root.canonicalize().unwrap();
+    antigravity_index(
+        &home,
+        "antigravity-cli",
+        &[(id, "Sign the build", &root, "antigravity-cli")],
+    );
+    antigravity_steps(
+        &home,
+        "antigravity-cli",
+        id,
+        &[
+            (14, user("Check signing notarization")),
+            (15, reply("It needs the Developer ID certificate.", "")),
+        ],
+    );
+    let found: Vec<_> = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .filter(|item| item["resource"]["source"] == "antigravity")
+        .collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["nativeId"], id);
+    assert_eq!(found[0]["resource"]["contextSources"], json!([memory]));
+}
+
 #[tokio::test]
 async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_explicit_snapshot() {
     use crate::antigravity_sessions::tests::{

@@ -366,5 +366,17 @@
   ],
   "settings: OpenCode install failed with a reason @ compact": [
     "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity install failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity install failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity removal failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity removal failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
   ]
 }

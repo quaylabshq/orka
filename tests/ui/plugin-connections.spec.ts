@@ -491,15 +491,15 @@ test("connections show reconnect instructions and refresh recorded approval", as
   ).toEqual([]);
 });
 
-// Desktop reports always list OpenCode and Pi; most of these tests run
-// without them.
+// Desktop reports always list OpenCode, Pi and Antigravity; most of these
+// tests run without them.
 const pluginReport = (
   ...hosts: PluginUpdateStatus["hosts"]
 ): PluginUpdateStatus => ({
   bundledVersion: "0.3.3",
   hosts: [
     ...hosts,
-    ...(["opencode", "pi"] as const)
+    ...(["opencode", "pi", "antigravity"] as const)
       .filter((host) => !hosts.some((entry) => entry.host === host))
       .map((host) => ({
         host,
@@ -1255,6 +1255,217 @@ test("asks for a newer Pi before installing", async ({ page }) => {
   await expect(
     plugins.getByRole("button", { name: /Orka plugin for Pi$/ }),
   ).toHaveCount(0);
+});
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`updates, removes and reinstalls the Antigravity plugin at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const current = {
+      installedVersion: "0.3.3",
+      status: "up_to_date",
+    } as const;
+    const settings = await settingsFixture(page, {
+      noProjects: true,
+      pluginUpdates: {
+        status: pluginReport(
+          { host: "codex", ...current },
+          { host: "claude", ...current },
+          {
+            host: "antigravity",
+            status: "update_available",
+            installedVersion: "0.3.2",
+            removable: true,
+          },
+        ),
+        results: [
+          pluginReport(
+            { host: "codex", ...current },
+            { host: "claude", ...current },
+            {
+              host: "antigravity",
+              status: "updated",
+              installedVersion: "0.3.3",
+              removable: true,
+            },
+          ),
+        ],
+        removeDelay: 600,
+        removeKept: [
+          "~/.gemini/config/plugins/orka/skills/orka-operate/SKILL.md",
+        ],
+        removeConnector: true,
+      },
+    });
+    await settings
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+    const plugins = page.getByRole("region", {
+      name: "Orka plugin",
+      exact: true,
+    });
+    const update = plugins.getByRole("button", { name: "Update Orka Plugin" });
+    const remove = plugins.getByRole("button", {
+      name: "Remove Orka plugin from Antigravity",
+      exact: true,
+    });
+    await expect(plugins).toContainText("Antigravity0.3.2 · Update available");
+    await update.click();
+    await expect(plugins).toContainText(
+      "Reopen Antigravity to use the update.",
+    );
+    await expect(plugins).toContainText("Antigravity0.3.3 · Updated");
+
+    await remove.press("Enter");
+    const removing = plugins.getByRole("button", {
+      name: "Removing Orka plugin from Antigravity",
+      exact: true,
+    });
+    await expect(removing).toBeDisabled();
+    await expect(removing).toHaveText("Removing…");
+    await expect(update).toBeDisabled();
+    const removed =
+      "Removed Orka’s plugin, skills and connector from Antigravity, except ~/.gemini/config/plugins/orka/skills/orka-operate/SKILL.md, which differs from Orka’s copy.";
+    await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
+    await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
+    await expect(plugins).toContainText("AntigravityNot installed");
+    await expect(remove).toHaveCount(0);
+    expect(
+      await plugins.evaluate(
+        ({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth,
+      ),
+    ).toBe(true);
+    await plugins.scrollIntoViewIfNeeded();
+    await capture(page, "plugin-antigravity-removed");
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
+    await plugins
+      .getByRole("button", {
+        name: "Install Orka plugin for Antigravity",
+        exact: true,
+      })
+      .click();
+    await expect(plugins).toContainText(
+      "Reopen Antigravity to use the plugin.",
+    );
+    await expect(plugins.getByText(removed, { exact: true })).toHaveCount(0);
+    await expect(remove).toBeEnabled();
+    expect(
+      (await settingsCalls(page)).filter(({ command }) =>
+        [
+          "update_orka_plugins",
+          "remove_orka_plugin",
+          "install_orka_plugin",
+        ].includes(command),
+      ),
+    ).toEqual([
+      { command: "update_orka_plugins", args: {} },
+      { command: "remove_orka_plugin", args: { host: "antigravity" } },
+      { command: "install_orka_plugin", args: { host: "antigravity" } },
+    ]);
+  });
+}
+
+test("says when Antigravity keeps the person’s own orka connector", async ({
+  page,
+}) => {
+  const kept =
+    "The orka connector stays in Antigravity’s configuration until you remove it there.";
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        {
+          host: "antigravity",
+          status: "up_to_date",
+          installedVersion: "0.3.3",
+          removable: true,
+        },
+      ),
+      removeMessage: kept,
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await plugins
+    .getByRole("button", {
+      name: "Remove Orka plugin from Antigravity",
+      exact: true,
+    })
+    .click();
+  await expect(
+    plugins.getByText(
+      `Removed Orka’s plugin and skills from Antigravity. ${kept}`,
+      {
+        exact: true,
+      },
+    ),
+  ).toBeVisible();
+});
+
+test("explains why the Antigravity plugin couldn’t install", async ({
+  page,
+}) => {
+  const message =
+    "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Orka didn’t install. Move it away, then try again.";
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        {
+          host: "antigravity",
+          status: "not_installed",
+          installedVersion: null,
+        },
+      ),
+      installError: { message },
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await page.setViewportSize({ width: 900, height: 640 });
+  await plugins
+    .getByRole("button", {
+      name: "Install Orka plugin for Antigravity",
+      exact: true,
+    })
+    .click();
+  await expect(plugins.getByRole("alert")).toHaveText(message);
+  await expectPathsWrapAtSlashes(plugins.getByRole("alert"));
+  await expect(plugins).toContainText("AntigravityCouldn’t install");
+  await plugins
+    .getByRole("button", {
+      name: "Retry install for Antigravity",
+      exact: true,
+    })
+    .click();
+  await expect(plugins.getByRole("alert")).toHaveCount(0);
+  await expect(plugins).toContainText("Reopen Antigravity to use the plugin.");
 });
 
 test("can retry removing the OpenCode setup after a failure", async ({

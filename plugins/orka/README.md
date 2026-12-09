@@ -23,7 +23,7 @@ The bridge forwards requests over a private, profile-local Unix socket. It does 
 ## Connect
 
 1. Install an updated Orka desktop and sign in normally. The service must advertise `desktopConnector: 1` at `/v2/instance` for shared tools.
-2. In the default Orka profile, open **Settings → Connections** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. OpenCode and Pi have their own steps in [Connect OpenCode](#connect-opencode) and [Connect Pi](#connect-pi). For Antigravity, follow [its connection steps](#connect-antigravity).
+2. In the default Orka profile, open **Settings → Connections** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. OpenCode, Pi and Antigravity have their own steps in [Connect OpenCode](#connect-opencode), [Connect Pi](#connect-pi) and [Connect Antigravity](#connect-antigravity).
 3. When a verified assistant connects for the first time, Orka opens the approval dialog. Review the account and service, then choose **Allow connection**. All requested permissions are selected. Use **Advanced permissions** to turn off access before approving. Other setups can open **Settings → Connections → Review request**.
 
 Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and Antigravity when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connections**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
@@ -34,7 +34,7 @@ Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and 
 
 ### Update from Orka desktop
 
-Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace, and to the OpenCode and Pi setups it installed. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
+Open **Settings → Connections** and select **Update Orka Plugin** when an update is available. Orka applies the package bundled with your desktop build to existing Codex and user-scope Claude Code installs from Orka’s local `orka-production` marketplace, and to the OpenCode, Pi and Antigravity setups it installed. This works wherever Orka is installed and requires the assistant’s plugin-management CLI to be available. Packages up to 0.3.3 that point at `/Applications/Orka.app` are updated to the bundled resolver.
 
 After the update, reopen the assistants shown as updated to load the new skills. For Pi, restart it or run `/reload`. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 
@@ -58,7 +58,7 @@ The context extension gives Pi the same automatic context as Claude Code and Cod
 
 **Update Orka Plugin** also refreshes the Pi setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left. It runs `pi mcp remove orka` first while the `orka` entry runs Orka for your profile, including from an earlier location, and if a file then can't be removed, **Update Orka Plugin** adds the connector back. An entry that runs anything else, or Orka for another profile, stays. If you delete the entry yourself, Orka leaves it deleted: Pi still shows as up to date and **Install** isn't offered. To add it back, select **Remove**, then **Install**. Restart Pi or run `/reload` after an update or removal.
 
-`skills/` and `extensions/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, OpenCode's `skills/`, `~/.claude` or `~/.codex`, where Orka's Pi skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes the files it can reach and the connector, and keeps its record of the rest, so you can select **Remove** again after you move that link.
+`skills/` and `extensions/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, OpenCode's configuration folder, `~/.gemini`, `~/.claude` or `~/.codex`, where Orka's Pi skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes the files it can reach and the connector, and keeps its record of the rest, so you can select **Remove** again after you move that link.
 
 If you followed earlier instructions that ran `pi install` on the extracted Orka plugin, run `pi remove /absolute/path/to/extracted/orka` after installing, so Pi doesn't load two copies of the skills. The `orka` connector you added then keeps working, and Orka leaves it as it is.
 
@@ -87,7 +87,7 @@ The context plugin gives OpenCode the same automatic context as Claude Code and 
 
 **Update Orka Plugin** also refreshes the OpenCode setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left. OpenCode has no command that removes an MCP server, so the `orka` entry stays in your OpenCode configuration until you delete it there. If you delete it yourself, Orka leaves it deleted: OpenCode still shows as up to date and **Install** isn't offered. To add it back, select **Remove**, then **Install**.
 
-`skills/` and `plugins/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, Pi's `skills/`, `~/.claude` or `~/.codex`, where Orka's OpenCode skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes the files it can reach and keeps its record of the rest, so you can select **Remove** again after you move that link.
+`skills/` and `plugins/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, Pi's agent folder, `~/.gemini`, `~/.claude` or `~/.codex`, where Orka's OpenCode skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes the files it can reach and keeps its record of the rest, so you can select **Remove** again after you move that link.
 
 If you followed earlier instructions that copied Orka's skills into `~/.agents/skills/`, delete those `orka-*` folders after installing. Codex reads that folder too, and OpenCode would otherwise load both copies.
 
@@ -102,13 +102,29 @@ If you installed only the OpenCode desktop app, there is no `opencode` command o
 
 ## Connect Antigravity
 
-Sign in to Orka desktop first. For the `agy` CLI, run:
+Sign in to Orka desktop first. In the default Orka profile, open **Settings → Connections** and select **Install** next to Antigravity. Orka lists Antigravity once the `agy` CLI is installed or `~/.gemini/config` exists, which Antigravity creates when it first runs. That one action writes one global plugin, `~/.gemini/config/plugins/orka/`, the folder the Antigravity app, IDE and CLI load plugins from:
+
+- `hooks.json` runs Orka when a conversation starts, before each model call and when a turn stops;
+- `mcp_config.json` adds the bridge, which Antigravity names `orka_orka`. If `~/.gemini/config/mcp_config.json` already has an `orka` server, such as one you added with `agy mcp add`, Orka leaves that one in charge and adds no second connector;
+- `skills/` holds the workflow skills, beside `plugin.json`, its icon, and an `orka-hook.json` file that records what Orka wrote.
+
+Orka never edits `~/.gemini/config/mcp_config.json`, or `~/.gemini/config/config.json`, where Antigravity keeps whether a plugin is turned on. Installing again leaves an unchanged setup alone. Reopen Antigravity, ask it to check the Orka connection, then approve the request in Orka under **Settings → Connections → Review request**.
+
+The hooks give Antigravity the same automatic context as Claude Code and Codex hooks. A new conversation learns how to ask Orka for more, and the first model call of each turn gets the shared memory that matches your prompt, as a system message that Antigravity keeps in the conversation. A conversation Orka hasn't reached before, such as one resumed with `agy --conversation`, which starts no session, first gets what a resumed Claude Code session gets. Later model calls in a turn and subagents get nothing. If Orka is slow or fails, Antigravity stops waiting for it after five seconds and the turn continues without context. Antigravity sends all added context with every request, so Orka adds at most 16,000 bytes to one conversation. After that, Antigravity can still ask the bridge for task-specific context. Like a Claude Code transcript, a shared Antigravity conversation lists the memories Orka delivered into it, so the service shows it only to people who can read those memories.
+
+**Update Orka Plugin** also refreshes the plugin, including the app path if Orka has moved, and adds or takes away the plugin's connector when an `orka` server leaves or joins `~/.gemini/config/mcp_config.json`. Update replaces any file in the plugin's folder that you changed. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left; the folder goes once it is empty. An `orka` server in `~/.gemini/config/mcp_config.json` stays until you run `agy mcp remove orka` or delete it there.
+
+Antigravity names a plugin after its folder, so Orka installs only into an empty or missing `plugins/orka/`. If you ran `agy plugin install` on Orka's package, it is already installed as `orka` and **Install** says so: run `agy plugin uninstall orka` first. If you copied Orka's skills into `~/.gemini/config/skills/` or `~/.agents/skills/` by hand, delete those `orka-*` folders after installing, so Antigravity doesn't load two copies. `plugins/` can be a link to a folder you own, but not into a folder another assistant reads, such as `~/.agents/skills`, OpenCode's configuration folder, Pi's agent folder, `~/.claude` or `~/.codex`. Orka doesn't follow any other link in its folder. If one is in the way, **Install** and **Remove** say which one to move away.
+
+This setup was checked with the `agy` 1.5.27 CLI: the plugin, its hooks, skills and connector load, and Orka's context reaches the model. The Antigravity app and the IDE weren't checked. They load plugins from the same folder, but whether they run its hooks the same way, and which of their processes Orka sees, is unverified. Orka doesn't check Antigravity's version. Its hooks need the event details that CLI 1.5.4 added, so an older CLI gets the connector and skills without automatic context.
+
+**Install** is the supported way to add the skills and automatic context. If you can't use it, for example with a named Orka profile, you can register just the bridge by hand:
 
 ```sh
 agy mcp add orka /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-For the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/antigravity/mcp_config.json`:
+In the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/config/mcp_config.json`:
 
 ```json
 {
@@ -121,9 +137,7 @@ For the Antigravity app, open **Manage MCP servers → View raw config** and add
 }
 ```
 
-Antigravity loads skills from `~/.agents/skills/` and `~/.gemini/config/skills/`. Copy each folder from the extracted `orka/skills/` into one of them. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
-
-Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the app's MCP config.
+For a named Orka profile, add `--profile <name>` after `--orka-plugin`. Antigravity then has Orka's tools, but not the workflow skills or automatic context. To remove it, run `agy mcp remove orka` or delete the entry.
 
 OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your private Sessions collection, and you can share one from there. Connecting the plugin doesn't change which sessions are shared.
 

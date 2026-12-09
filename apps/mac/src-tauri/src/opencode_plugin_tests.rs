@@ -1,6 +1,6 @@
 use super::super::{global::shown, Status};
 use super::*;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     io::Read,
     os::unix::fs::{symlink, PermissionsExt},
@@ -700,6 +700,8 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         ("skills", ".claude/skills/mine", ".claude/skills"),
         ("plugins", ".codex/plugins", ".codex"),
         ("skills", ".claude", ".claude"),
+        ("plugins", ".pi/agent/extensions", ".pi/agent"),
+        ("skills", ".gemini/config/plugins/orka/skills", ".gemini"),
     ];
     let results = cases.map(|(link, target, _)| {
         let s = setup();
@@ -762,7 +764,7 @@ fn a_linked_skills_folder_never_leads_into_pis_but_may_be_opencodes_own() {
     assert_eq!(
         into_pi.message.unwrap(),
         format!(
-            "Orka won’t write into {}, because it links into ~/.pi/agent/skills, which another assistant also reads. Link it to a different folder, then try again.",
+            "Orka won’t write into {}, because it links into ~/.pi/agent, which another assistant also reads. Link it to a different folder, then try again.",
             s.config.join("skills").display()
         )
     );

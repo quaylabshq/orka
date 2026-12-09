@@ -464,6 +464,11 @@ export async function settingsFixture(
           { host: "claude", status: "not_installed", installedVersion: null },
           { host: "opencode", status: "not_installed", installedVersion: null },
           { host: "pi", status: "not_installed", installedVersion: null },
+          {
+            host: "antigravity",
+            status: "not_installed",
+            installedVersion: null,
+          },
         ],
       },
       pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
@@ -775,7 +780,7 @@ export async function settingsFixture(
               status: "installed" as const,
               installedVersion: report.bundledVersion,
               kept: options.pluginUpdates?.installKept,
-              removable: ["opencode", "pi"].includes(args.host),
+              removable: ["opencode", "pi", "antigravity"].includes(args.host),
             };
             report.hosts = report.hosts.map((entry) =>
               entry.host === args.host

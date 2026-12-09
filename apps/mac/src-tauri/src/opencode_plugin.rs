@@ -14,13 +14,12 @@
 //! command that removes an MCP server, so Remove leaves the connector
 //! registration in place, and once the person deletes it Orka doesn't add it
 //! back.
-use super::global::{self, bundled_files, Assistant, Problem, Words};
+use super::global::{self, bundled_files, jsonc, Assistant, Problem, Words};
 use crate::{
     db::{self, Result},
     native, opencode_sessions, profiles,
     session_launcher::{self, Tool},
 };
-use serde_json::Value;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -158,68 +157,6 @@ impl Assistant for OpenCode {
         }
         Ok(())
     }
-}
-
-/// Reads JSON with comments and trailing commas, which OpenCode accepts.
-fn jsonc(text: &str) -> Option<Value> {
-    // Each pass copies strings unchanged and acts only outside them.
-    fn pass(
-        text: &str,
-        mut act: impl FnMut(char, &mut std::iter::Peekable<std::str::Chars>, &mut String),
-    ) -> String {
-        let mut output = String::with_capacity(text.len());
-        let mut chars = text.chars().peekable();
-        let mut quoted = false;
-        while let Some(char) = chars.next() {
-            if quoted {
-                output.push(char);
-                if char == '\\' {
-                    output.extend(chars.next());
-                } else if char == '"' {
-                    quoted = false;
-                }
-            } else if char == '"' {
-                quoted = true;
-                output.push(char);
-            } else {
-                act(char, &mut chars, &mut output);
-            }
-        }
-        output
-    }
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let uncommented = pass(text, |char, chars, output| match (char, chars.peek()) {
-        ('/', Some('/')) => {
-            for next in chars.by_ref() {
-                if next == '\n' {
-                    output.push('\n');
-                    break;
-                }
-            }
-        }
-        ('/', Some('*')) => {
-            chars.next();
-            let mut previous = ' ';
-            for next in chars.by_ref() {
-                if previous == '*' && next == '/' {
-                    break;
-                }
-                previous = next;
-            }
-            output.push(' ');
-        }
-        _ => output.push(char),
-    });
-    let json = pass(&uncommented, |char, chars, output| {
-        let trailing = char == ',' && {
-            let mut ahead = chars.clone().skip_while(|next| next.is_whitespace());
-            matches!(ahead.next(), Some('}' | ']'))
-        };
-        if !trailing {
-            output.push(char);
-        }
-    });
-    serde_json::from_str(&json).ok()
 }
 
 #[cfg(test)]

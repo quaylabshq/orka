@@ -788,13 +788,11 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         std::env::set_var(name, value);
     }
     let cases = [
-        (
-            "skills",
-            ".config/opencode/skills",
-            ".config/opencode/skills",
-        ),
+        ("skills", ".config/opencode/skills", ".config/opencode"),
+        ("extensions", ".config/opencode/plugins", ".config/opencode"),
         ("skills", ".agents/skills", ".agents/skills"),
         ("extensions", ".claude/extensions", ".claude"),
+        ("skills", ".gemini/config/plugins/orka/skills", ".gemini"),
     ];
     let results = cases.map(|(link, target, _)| {
         let s = setup();

@@ -11,7 +11,8 @@ pub async fn plugin_update_status() -> Result<Value> {
             { "host": Tool::Codex, "status": "unavailable", "installedVersion": null },
             { "host": Tool::Claude, "status": "unavailable", "installedVersion": null },
             { "host": Tool::OpenCode, "status": "unavailable", "installedVersion": null },
-            { "host": Tool::Pi, "status": "unavailable", "installedVersion": null }
+            { "host": Tool::Pi, "status": "unavailable", "installedVersion": null },
+            { "host": Tool::Antigravity, "status": "unavailable", "installedVersion": null }
         ],
     }))
 }

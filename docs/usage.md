@@ -31,7 +31,7 @@ bun run dev:profile
 
 Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes.
 
-Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup. OpenCode 2.4 or later gets the same hooks from one global plugin: select **Install** next to OpenCode in **Settings → Connections**, as described in the [plugin guide](../plugins/orka/README.md#connect-opencode). Pi 1.6 or later gets them from one global extension, installed the same way from its own row ([Connect Pi](../plugins/orka/README.md#connect-pi)).
+Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup. OpenCode 2.4 or later gets the same hooks from one global plugin: select **Install** next to OpenCode in **Settings → Connections**, as described in the [plugin guide](../plugins/orka/README.md#connect-opencode). Pi 1.6 or later gets them from one global extension, installed the same way from its own row ([Connect Pi](../plugins/orka/README.md#connect-pi)). Antigravity gets them from one global plugin, installed the same way ([Connect Antigravity](../plugins/orka/README.md#connect-antigravity)).
 
 Storage starts fresh at `~/Library/Application Support/com.orka.v1/`. Older development caches and the old `workspace` database schema remain untouched. Accounts have separate SQLite caches; credentials live in macOS Keychain. Do not run the previous development sync agent alongside v1.
 
@@ -118,6 +118,19 @@ resuming it doesn't deliver the same context again. A Pi session counts as in us
 while its Pi process runs; Pi doesn't report its end when it is interrupted or
 crashes, so Orka checks the process instead. Pi runs started from another Pi,
 such as subagents, get no context and don't count as separate sessions.
+
+Antigravity receives the same context through Orka's global Antigravity plugin,
+as a system message before the first model call of each turn. Antigravity keeps
+those messages in the conversation and sends them with every later request, so
+one conversation also gets at most 16,000 bytes. Antigravity starts no session
+when a conversation is resumed in a new process, so a conversation Orka hasn't
+delivered to yet first gets what a resumed session gets. Antigravity reports no
+end, so Orka treats a conversation as in use only while a turn runs in a live
+Antigravity process, for at most 30 minutes without hearing that the turn
+stopped. Subagents get no context and don't count as separate sessions. A shared
+Antigravity conversation lists the memories Orka delivered into it. Only the
+`agy` CLI has been checked: the Antigravity app and IDE load the same plugin, but
+how they run its hooks is unverified.
 
 Codex summaries use their source thread identity, and summaries already represented
 by accepted consolidated entries remain supporting evidence rather than separate

@@ -279,3 +279,6 @@ mod opencode;
 
 #[path = "pi_hook_tests.rs"]
 mod pi;
+
+#[path = "antigravity_hook_tests.rs"]
+mod antigravity;

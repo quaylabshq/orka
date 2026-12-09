@@ -9,6 +9,7 @@ const hostNames = {
   claude: "Claude Code",
   opencode: "OpenCode",
   pi: "Pi",
+  antigravity: "Antigravity",
 } as const;
 
 type PluginHost = keyof typeof hostNames;
@@ -72,6 +73,7 @@ const sampleReport: PluginUpdateStatus = {
     { host: "claude", status: "up_to_date", installedVersion: "0.0.0" },
     { host: "opencode", status: "up_to_date", installedVersion: "0.0.0" },
     { host: "pi", status: "up_to_date", installedVersion: "0.0.0" },
+    { host: "antigravity", status: "up_to_date", installedVersion: "0.0.0" },
   ],
 };
 
@@ -145,9 +147,10 @@ function removedNote({
   connectorRemoved,
 }: PluginHostUpdate) {
   const except = kept.length ? `, except ${keptPaths(kept)}` : "";
-  return host === "pi"
-    ? `Removed Orka’s ${connectorRemoved ? "extension, skills and connector" : "extension and skills"} from Pi${except}.${message ? ` ${message}` : ""}`
-    : `Removed Orka’s plugin and skills from ${hostNames[host]}${except}. The orka connector stays in ${hostNames[host]}’s configuration until you delete it there.`;
+  if (host === "opencode")
+    return `Removed Orka’s plugin and skills from OpenCode${except}. The orka connector stays in OpenCode’s configuration until you delete it there.`;
+  const plugin = host === "pi" ? "extension" : "plugin";
+  return `Removed Orka’s ${connectorRemoved ? `${plugin}, skills and connector` : `${plugin} and skills`} from ${hostNames[host]}${except}.${message ? ` ${message}` : ""}`;
 }
 
 async function run(action: "check" | "update") {

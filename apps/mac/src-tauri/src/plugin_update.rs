@@ -19,6 +19,8 @@ use std::{
 };
 use zip::ZipArchive;
 
+#[path = "antigravity_plugin.rs"]
+mod antigravity;
 #[path = "global_setup.rs"]
 mod global;
 #[path = "opencode_plugin.rs"]
@@ -889,6 +891,12 @@ fn plugin_updates(update: bool) -> Result<PluginUpdates> {
         Ok(pi) => pi.check_or_update(update, blocked),
         Err(_) => HostStatus::new(Tool::Pi, Status::Unavailable, None),
     });
+    updates
+        .hosts
+        .push(match antigravity::Antigravity::current() {
+            Ok(antigravity) => antigravity.check_or_update(update, blocked),
+            Err(_) => HostStatus::new(Tool::Antigravity, Status::Unavailable, None),
+        });
     Ok(updates)
 }
 
@@ -926,7 +934,11 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
             .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
         }
         Tool::Antigravity => {
-            return Err("This assistant does not support plugin installation here.".into())
+            return tauri::async_runtime::spawn_blocking(|| {
+                Ok(antigravity::Antigravity::current()?.install(packaged_install_blocked()))
+            })
+            .await
+            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
         }
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -940,11 +952,11 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
     .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
 }
 
-/// Removes what Orka installed for OpenCode or Pi. Codex and Claude Code
-/// manage their plugins themselves.
+/// Removes what Orka installed for OpenCode, Pi or Antigravity. Codex and
+/// Claude Code manage their plugins themselves.
 #[tauri::command]
 pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
-    if !matches!(host, Tool::OpenCode | Tool::Pi) {
+    if !matches!(host, Tool::OpenCode | Tool::Pi | Tool::Antigravity) {
         return Err("This assistant does not support plugin removal here.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -954,6 +966,7 @@ pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
         }
         match host {
             Tool::Pi => pi::Pi::current()?.remove(),
+            Tool::Antigravity => antigravity::Antigravity::current()?.remove(),
             _ => opencode::OpenCode::current()?.remove(),
         }
     })
@@ -987,6 +1000,21 @@ pub fn test_pi(operation: &str) -> Result<Value> {
         "update" => pi.check_or_update(true, None),
         "remove" => pi.remove()?,
         _ => return Err("Unknown Pi operation".into()),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+/// Runs an Antigravity setup operation as Settings does, without the packaged
+/// app checks, for acceptance runs of a debug build in an isolated home.
+#[cfg(debug_assertions)]
+pub fn test_antigravity(operation: &str) -> Result<Value> {
+    let antigravity = antigravity::Antigravity::current()?;
+    let status = match operation {
+        "status" => antigravity.inspect(None),
+        "install" => antigravity.install(None),
+        "update" => antigravity.check_or_update(true, None),
+        "remove" => antigravity.remove()?,
+        _ => return Err("Unknown Antigravity operation".into()),
     };
     serde_json::to_value(status).map_err(|e| e.to_string())
 }

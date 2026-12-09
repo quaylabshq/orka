@@ -663,6 +663,87 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: Antigravity install failed with a reason": {
+    kind: "error",
+    open: async (page) => {
+      const message =
+        "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Orka didn’t install. Move it away, then try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "antigravity",
+                status: "not_installed",
+                installedVersion: null,
+              },
+            ],
+          },
+          installError: { message },
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", {
+          name: "Install Orka plugin for Antigravity",
+          exact: true,
+        })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText(message);
+      await surface
+        .getByRole("button", {
+          name: "Retry install for Antigravity",
+          exact: true,
+        })
+        .click({ trial: true });
+      return surface;
+    },
+  },
+  "settings: Antigravity removal failed with a reason": {
+    kind: "error",
+    open: async (page) => {
+      const reason =
+        "Orka won’t delete files in ~/.gemini/config/plugins/orka/skills, because it’s a link or a file, not a folder. Move it away, then try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "antigravity",
+                status: "not_found",
+                installedVersion: "0.3.3",
+                removable: true,
+              },
+            ],
+          },
+          removeError: reason,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      const remove = surface.getByRole("button", {
+        name: "Remove Orka plugin from Antigravity",
+        exact: true,
+      });
+      await remove.click();
+      await expect(surface.getByRole("alert")).toHaveText(reason);
+      await remove.click({ trial: true });
+      return surface;
+    },
+  },
   "home: session titles unavailable": {
     kind: "error",
     open: async (page) => {

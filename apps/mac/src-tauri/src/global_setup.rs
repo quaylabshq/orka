@@ -1,7 +1,7 @@
-//! Orka's setup in an assistant's global folder, shared by OpenCode and Pi:
-//! the hook plugin and its `orka-hook.json` sidecar in `<plugins>/orka/`, the
-//! workflow skills as `skills/<name>/`, and the `orka` connector registered
-//! with the assistant's own CLI.
+//! Orka's setup in an assistant's global folder, shared by OpenCode, Pi and
+//! Antigravity: the hook plugin and its `orka-hook.json` sidecar in
+//! `<plugins>/orka/`, the workflow skills, and the `orka` connector, which
+//! OpenCode's and Pi's own CLIs register and Antigravity's plugin carries.
 //!
 //! The sidecar records every file Orka wrote with its digest. A file in the
 //! way is replaced only when it is Orka's, and removal deletes only unchanged
@@ -15,6 +15,7 @@ use crate::{
 };
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -28,7 +29,9 @@ const BUNDLED_SKILLS: &str = "orka/skills/";
 
 /// One assistant on this Mac and what this Orka installs for it.
 pub(super) struct Setup {
-    /// A version of the assistant's CLI that loads Orka's plugin.
+    /// A version of the assistant's CLI that loads Orka's plugin. For
+    /// Antigravity, whose plugin carries its connector, what Orka found of it:
+    /// the CLI or the configuration folder its app and CLI create.
     pub cli: Option<PathBuf>,
     /// Only versions too old for Orka's plugin are installed.
     pub outdated: bool,
@@ -223,6 +226,12 @@ pub(super) trait Assistant {
 
     /// Adds the `orka` connector that runs `command`, or replaces it.
     fn register(&self, cli: &Path, command: &[String]) -> std::result::Result<(), Problem>;
+
+    /// A folder under `base` that holds another plugin under Orka's name, as
+    /// a whole, while Orka has recorded no setup. Orka adds no files to it.
+    fn other_plugin(&self, _base: &Path) -> Option<PathBuf> {
+        None
+    }
 
     /// The installed state, read from the sidecar, the files and the
     /// assistant's configuration. `blocked` explains why this Orka cannot
@@ -466,6 +475,12 @@ pub(super) trait Assistant {
     /// file is kept as it is. Anything else in the way stops the install.
     fn plan(&self, base: &Path, recorded: &Recorded) -> std::result::Result<Plan, Problem> {
         let mut plan = Plan::default();
+        if let Some(folder) = self
+            .other_plugin(base)
+            .filter(|_| matches!(recorded, Recorded::Missing))
+        {
+            return Err(Problem::OtherPlugin(folder));
+        }
         for (path, bytes) in &self.setup().files {
             let (root, target) = owned(base, path)?;
             let current = match fs::symlink_metadata(&target) {
@@ -702,10 +717,12 @@ fn linked_folder(link: &Path) -> std::result::Result<PathBuf, Problem> {
         .into_iter()
         .map(|(_, root)| Ok(root))
         .chain([
-            // OpenCode's and Pi's skill folders, which aren't global skill
-            // roots yet.
-            super::opencode::config_dir().map(|config| config.join("skills")),
-            crate::pi_sessions::agent_directory().map(|agent| agent.join("skills")),
+            // The folders where OpenCode, Pi and Antigravity load plugins and
+            // skills from. Antigravity's are in `~/.gemini`, which Gemini CLI
+            // also reads.
+            super::opencode::config_dir(),
+            crate::pi_sessions::agent_directory(),
+            db::home().map(|home| home.join(".gemini")),
             native::codex_home(),
             native::claude_home(),
         ]);
@@ -750,6 +767,69 @@ pub(super) fn shown(path: &Path) -> String {
         Some(relative) => Path::new("~").join(relative).display().to_string(),
         None => path.display().to_string(),
     }
+}
+
+/// Reads JSON with comments and trailing commas, which OpenCode and
+/// Antigravity accept.
+pub(super) fn jsonc(text: &str) -> Option<Value> {
+    // Each pass copies strings unchanged and acts only outside them.
+    fn pass(
+        text: &str,
+        mut act: impl FnMut(char, &mut std::iter::Peekable<std::str::Chars>, &mut String),
+    ) -> String {
+        let mut output = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+        let mut quoted = false;
+        while let Some(char) = chars.next() {
+            if quoted {
+                output.push(char);
+                if char == '\\' {
+                    output.extend(chars.next());
+                } else if char == '"' {
+                    quoted = false;
+                }
+            } else if char == '"' {
+                quoted = true;
+                output.push(char);
+            } else {
+                act(char, &mut chars, &mut output);
+            }
+        }
+        output
+    }
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let uncommented = pass(text, |char, chars, output| match (char, chars.peek()) {
+        ('/', Some('/')) => {
+            for next in chars.by_ref() {
+                if next == '\n' {
+                    output.push('\n');
+                    break;
+                }
+            }
+        }
+        ('/', Some('*')) => {
+            chars.next();
+            let mut previous = ' ';
+            for next in chars.by_ref() {
+                if previous == '*' && next == '/' {
+                    break;
+                }
+                previous = next;
+            }
+            output.push(' ');
+        }
+        _ => output.push(char),
+    });
+    let json = pass(&uncommented, |char, chars, output| {
+        let trailing = char == ',' && {
+            let mut ahead = chars.clone().skip_while(|next| next.is_whitespace());
+            matches!(ahead.next(), Some('}' | ']'))
+        };
+        if !trailing {
+            output.push(char);
+        }
+    });
+    serde_json::from_str(&json).ok()
 }
 
 /// The plugin, written as `plugin`, and the skills Orka installs, from the
