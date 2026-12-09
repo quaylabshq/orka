@@ -57,9 +57,9 @@ import { resourceKindIcons } from "./share-dialog.js";
 import { ReaderState } from "../skills/skill-state.js";
 import { projectAttention } from "../sync/sync-attention.js";
 import { useToastNotice, useToasts } from "../ui/toasts.js";
-import "./reviews-page.css";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { writeError } from "../sync/sync-issues.js";
+import "./reviews-page.css";
 
 export type ReviewsView = "open" | "history";
 const rememberedViews = new Map<string, ReviewsView>();

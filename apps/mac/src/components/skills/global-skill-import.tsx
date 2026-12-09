@@ -35,9 +35,9 @@ import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { readSkillMarkdown } from "./skill-markdown.js";
 import { useToastEscape, useToasts } from "../ui/toasts.js";
 import { useConnectProject } from "../projects/use-project-setup.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import "../ui/item-menu.css";
 import "./global-skill-import.css";
-import { isConsumer } from "../access/knowledge-roles.js";
 
 type Agent = Exclude<ResourceSource, "shared">;
 interface GlobalSkill {
