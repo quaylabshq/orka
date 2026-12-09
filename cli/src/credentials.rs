@@ -184,9 +184,15 @@ pub fn system_keyring() -> Box<dyn Keyring> {
     }
 }
 
+/// The credential as stored, with the server it is for. The two are kept
+/// together, so a sign-in interrupted between storing its credential and
+/// saving the settings can't pair the credential with another server.
 #[derive(Deserialize, Serialize)]
-struct CredentialFile {
+struct Stored {
     credential: String,
+    /// Empty in what earlier builds stored, which counts as no credential.
+    #[serde(default)]
+    server: String,
 }
 
 /// Saves and loads the credential in a keychain or, failing that, the file.
@@ -199,34 +205,60 @@ impl<'a> Vault<'a> {
         Self { keyring }
     }
 
-    /// Stores the secret and says where. The file is only used when the
-    /// keychain refuses, and is removed once the keychain holds the secret.
-    pub fn save(&self, secret: &Secret) -> Result<Store> {
-        let file = config::credentials_path()?;
-        if self.keyring.set(secret.expose()).is_ok() {
-            paths::remove_file(&file)?;
+    /// Stores the secret for `server` and says where. The file is only used
+    /// when the keychain refuses, and is removed once the keychain holds the
+    /// secret.
+    pub fn save(&self, secret: &Secret, server: &str) -> Result<Store> {
+        if self.put(Store::Keychain, secret, server).is_ok() {
+            paths::remove_file(&config::credentials_path()?)?;
             return Ok(Store::Keychain);
         }
-        paths::write_json(
-            &file,
-            &CredentialFile {
-                credential: secret.expose().to_owned(),
-            },
-        )?;
+        self.put(Store::File, secret, server)?;
         Ok(Store::File)
     }
 
-    pub fn load(&self, store: Store) -> Result<Option<Secret>> {
-        let secret = match store {
-            Store::Keychain => self.keyring.get().map_err(|error| {
-                Error::failed(format!(
-                    "Can't read the thencee credential from the system keychain: {error}"
-                ))
-            })?,
-            Store::File => paths::read_json::<CredentialFile>(&config::credentials_path()?)?
-                .map(|file| file.credential),
+    /// Stores the secret for `server` in `store` only.
+    pub fn put(&self, store: Store, secret: &Secret, server: &str) -> Result<()> {
+        let stored = Stored {
+            credential: secret.expose().to_owned(),
+            server: server.to_owned(),
         };
-        Ok(secret.filter(|secret| is_credential(secret)).map(Secret))
+        match store {
+            Store::Keychain => {
+                let text = serde_json::to_string(&stored).map_err(|error| error.to_string())?;
+                Ok(self.keyring.set(&text)?)
+            }
+            Store::File => paths::write_json(&config::credentials_path()?, &stored),
+        }
+    }
+
+    /// The credential stored for `server`. One stored for another server is
+    /// refused, so it is never sent to a server it wasn't made for.
+    pub fn load(&self, store: Store, server: &str) -> Result<Option<Secret>> {
+        let stored = match store {
+            Store::Keychain => self
+                .keyring
+                .get()
+                .map_err(|error| {
+                    Error::failed(format!(
+                        "Can't read the thencee credential from the system keychain: {error}"
+                    ))
+                })?
+                .and_then(|text| serde_json::from_str::<Stored>(&text).ok()),
+            Store::File => paths::read_json::<Stored>(&config::credentials_path()?)?,
+        };
+        let Some(stored) =
+            stored.filter(|stored| is_credential(&stored.credential) && !stored.server.is_empty())
+        else {
+            return Ok(None);
+        };
+        if stored.server != server {
+            return Err(Error::sign_in(format!(
+                "The stored thencee credential is for {}, but thencee's settings name {server}, so thencee didn't send it. {SIGN_IN}",
+                stored.server
+            )));
+        }
+        Ok(Some(Secret(stored.credential)))
     }
 
     /// Removes the secret from both places. Returns a warning when the
@@ -337,7 +369,7 @@ pub fn current(
         return Ok(None);
     };
     Ok(Vault::new(keyring)
-        .load(session.store)?
+        .load(session.store, &session.server)?
         .map(|secret| Credential {
             secret,
             server: session.server.clone(),
@@ -426,7 +458,7 @@ pub mod tests {
         let read = found(Err(failure(-25308))).unwrap_err();
         assert_eq!(read, CANT_ASK);
         let message = Vault::new(&Refusing(read))
-            .load(Store::Keychain)
+            .load(Store::Keychain, SERVER)
             .unwrap_err()
             .message;
         assert!(
@@ -457,10 +489,12 @@ pub mod tests {
         }
     }
 
+    const SERVER: &str = "https://example.com";
+
     fn session(store: Store) -> Config {
         Config {
             session: Some(config::Session {
-                server: "https://example.com".into(),
+                server: SERVER.into(),
                 account_id: "account".into(),
                 display_name: None,
                 credential_id: None,
@@ -496,11 +530,11 @@ pub mod tests {
             let keyring = FakeKeyring::working();
             let vault = Vault::new(&keyring);
             let secret = Secret::new(CREDENTIAL.into());
-            assert_eq!(vault.save(&secret).unwrap(), Store::Keychain);
+            assert_eq!(vault.save(&secret, SERVER).unwrap(), Store::Keychain);
             assert!(!home.join(".thencee/credentials.json").exists());
-            assert_eq!(vault.load(Store::Keychain).unwrap(), Some(secret));
+            assert_eq!(vault.load(Store::Keychain, SERVER).unwrap(), Some(secret));
             assert_eq!(vault.delete().unwrap(), None);
-            assert_eq!(vault.load(Store::Keychain).unwrap(), None);
+            assert_eq!(vault.load(Store::Keychain, SERVER).unwrap(), None);
         });
     }
 
@@ -510,7 +544,7 @@ pub mod tests {
             let keyring = FakeKeyring::broken();
             let vault = Vault::new(&keyring);
             let secret = Secret::new(CREDENTIAL.into());
-            assert_eq!(vault.save(&secret).unwrap(), Store::File);
+            assert_eq!(vault.save(&secret, SERVER).unwrap(), Store::File);
             let file = home.join(".thencee/credentials.json");
             #[cfg(unix)]
             {
@@ -521,7 +555,10 @@ pub mod tests {
                 assert_eq!(mode(&file), 0o600);
                 assert_eq!(mode(file.parent().unwrap()), 0o700);
             }
-            assert_eq!(vault.load(Store::File).unwrap(), Some(secret.clone()));
+            assert_eq!(
+                vault.load(Store::File, SERVER).unwrap(),
+                Some(secret.clone())
+            );
             let config = session(Store::File);
             let current = current(&config, &keyring, None).unwrap().unwrap();
             assert_eq!(current.secret, secret);
@@ -537,7 +574,7 @@ pub mod tests {
         with_home(|_| {
             let keyring = FakeKeyring::working();
             Vault::new(&keyring)
-                .save(&Secret::new(CREDENTIAL.replace('A', "B")))
+                .save(&Secret::new(CREDENTIAL.replace('A', "B")), SERVER)
                 .unwrap();
             let config = session(Store::Keychain);
             std::env::set_var(TOKEN_VARIABLE, CREDENTIAL);
@@ -551,6 +588,42 @@ pub mod tests {
             assert_eq!(
                 super::current(&config, &keyring, None).unwrap_err().kind,
                 crate::error::Kind::SignIn
+            );
+        });
+    }
+
+    /// A credential stored for another server than the settings name, as a
+    /// sign-in interrupted before saving them leaves it, is never used. Nor
+    /// is one stored without its server.
+    #[test]
+    fn a_credential_for_another_server_is_refused() {
+        with_home(|_| {
+            for store in [Store::Keychain, Store::File] {
+                let keyring = if store == Store::Keychain {
+                    FakeKeyring::working()
+                } else {
+                    FakeKeyring::broken()
+                };
+                let vault = Vault::new(&keyring);
+                let secret = Secret::new(CREDENTIAL.into());
+                vault.put(store, &secret, "https://other.example").unwrap();
+                let error = require(&session(store), &keyring, None).unwrap_err();
+                assert_eq!(error.kind, crate::error::Kind::SignIn);
+                assert!(
+                    error.message.starts_with(&format!(
+                        "The stored thencee credential is for https://other.example, but thencee's settings name {SERVER}, so thencee didn't send it."
+                    )),
+                    "{}",
+                    error.message
+                );
+                vault.put(store, &secret, SERVER).unwrap();
+                assert_eq!(vault.load(store, SERVER).unwrap(), Some(secret));
+            }
+            let keyring = FakeKeyring::working();
+            keyring.set(CREDENTIAL).unwrap();
+            assert_eq!(
+                Vault::new(&keyring).load(Store::Keychain, SERVER).unwrap(),
+                None
             );
         });
     }

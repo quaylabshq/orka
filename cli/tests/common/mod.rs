@@ -277,9 +277,21 @@ impl Home {
         .unwrap();
         fs::write(
             folder.join("credentials.json"),
-            json!({"credential":CREDENTIAL}).to_string(),
+            json!({"credential":CREDENTIAL,"server":server}).to_string(),
         )
         .unwrap();
+    }
+
+    /// Points the stored sign-in, credential and all, at another server.
+    pub fn move_sign_in(&self, server: &str) {
+        for (name, pointer) in [
+            ("config.json", "/session/server"),
+            ("credentials.json", "/server"),
+        ] {
+            let mut state = self.read_state(name);
+            *state.pointer_mut(pointer).unwrap() = json!(server);
+            fs::write(self.state(name), state.to_string()).unwrap();
+        }
     }
 
     /// Makes the desktop app look installed.

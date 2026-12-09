@@ -248,9 +248,7 @@ fn another_account_needs_replace() {
             _ => reply(200, json!({})),
         },
     );
-    let mut config = home.read_state("config.json");
-    config["session"]["server"] = json!(switched.origin);
-    std::fs::write(home.state("config.json"), config.to_string()).unwrap();
+    home.move_sign_in(&switched.origin);
     let run = home.run(
         &home.path,
         &["login", "--ticket", TICKET, "--server", &switched.origin],
@@ -576,6 +574,76 @@ fn a_credential_that_cant_be_stored_is_revoked() {
     assert_eq!(run.json()["state"], "live");
 }
 
+/// When the settings can't be saved, the new credential is revoked and the
+/// previous one is put back, so the previous sign-in keeps working.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_sign_in_whose_settings_cant_be_saved_is_undone() {
+    let home = Home::new();
+    let server = service(ACCOUNT, OTHER_CREDENTIAL);
+    home.sign_in(&server.origin, grant());
+    let locked = Locked::new(home.state("config.json"));
+    let run = home.run(
+        &home.path,
+        &[
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &server.origin,
+            "--replace",
+        ],
+    );
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains(
+            "Couldn't save thencee's settings, so thencee signed the new sign-in out again; the previous sign-in still works."
+        ),
+        "{}",
+        run.stderr
+    );
+    drop(locked);
+    assert_eq!(
+        home.read_state("credentials.json")["credential"],
+        CREDENTIAL
+    );
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json()["state"], "live");
+}
+
+/// A credential stored for another server than the settings name, as a
+/// sign-in interrupted before it saved them leaves it, never goes to the
+/// server the settings name.
+#[test]
+fn a_credential_for_another_server_is_never_sent() {
+    let home = Home::new();
+    let server = service(ACCOUNT, CREDENTIAL);
+    home.sign_in(&server.origin, grant());
+    std::fs::write(
+        home.state("credentials.json"),
+        json!({"credential":OTHER_CREDENTIAL,"server":"https://elsewhere.example"}).to_string(),
+    )
+    .unwrap();
+    for command in ["status", "logout"] {
+        let run = home.run(&home.path, &[command]);
+        run.shows_no_secret();
+        assert!(
+            format!("{}{}", run.stdout, run.stderr).contains(&format!(
+                "The stored thencee credential is for https://elsewhere.example, but thencee's settings name {}, so thencee didn't send it.",
+                server.origin
+            )),
+            "{command}: {}{}",
+            run.stdout,
+            run.stderr
+        );
+        if command == "status" {
+            assert_eq!(run.code, 3);
+        }
+    }
+    assert!(server.requests().is_empty());
+}
+
 #[test]
 fn status_is_cached_offline_and_expired_needs_sign_in() {
     let home = Home::new();
@@ -620,8 +688,8 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
         run.stdout
     );
 
+    home.move_sign_in("http://127.0.0.1:9");
     let mut config = home.read_state("config.json");
-    config["session"]["server"] = json!("http://127.0.0.1:9");
     config["session"]["expiresAt"] = json!("2020-01-01T00:00:00Z");
     std::fs::write(home.state("config.json"), config.to_string()).unwrap();
     let run = home.run(&home.path, &["status"]);

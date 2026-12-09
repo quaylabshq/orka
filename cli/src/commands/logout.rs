@@ -38,7 +38,7 @@ pub fn logout() -> Result<Output> {
     );
     // Whether the service revoked the credential now, and whether it had
     // already expired or been revoked.
-    let (revoked, already) = match vault.load(session.store) {
+    let (revoked, already) = match vault.load(session.store, &session.server) {
         Ok(Some(secret)) => {
             match Api::new(&session.server, Some(&secret))?.send(
                 Method::DELETE,

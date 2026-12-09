@@ -137,21 +137,39 @@ pub fn login(
         .session
         .clone()
         .map(|current| {
-            let old = vault.load(current.store).ok().flatten();
+            let old = vault.load(current.store, &current.server).ok().flatten();
             (current, old)
         })
         .filter(|(_, old)| old.as_ref() != Some(&secret));
-    let store = match vault.save(&secret) {
+    // After a failed sign-in, puts the previous sign-in's credential back
+    // where its settings say it is, in case the new one replaced it. Says
+    // whether that sign-in still works.
+    let restore = || match &old {
+        Some((current, Some(old))) => {
+            vault
+                .load(current.store, &current.server)
+                .ok()
+                .flatten()
+                .as_ref()
+                == Some(old)
+                || vault.put(current.store, old, &current.server).is_ok()
+        }
+        _ => false,
+    };
+    let still_works = |restored: bool| {
+        if restored {
+            "; the previous sign-in still works"
+        } else {
+            ""
+        }
+    };
+    let store = match vault.save(&secret, &server) {
         Ok(store) => store,
         Err(error) => {
             revoke_new();
             return Err(Error::failed(format!(
                 "Couldn't store the new credential, so thencee signed it out again{}. {}",
-                if config.session.is_some() {
-                    "; the previous sign-in still works"
-                } else {
-                    ""
-                },
+                still_works(restore()),
                 error.message
             )));
         }
@@ -175,7 +193,8 @@ pub fn login(
     if let Err(error) = config::save(&config) {
         revoke_new();
         return Err(Error::failed(format!(
-            "Couldn't save thencee's settings, so thencee signed the new sign-in out again. {}",
+            "Couldn't save thencee's settings, so thencee signed the new sign-in out again{}. {}",
+            still_works(restore()),
             error.message
         )));
     }
