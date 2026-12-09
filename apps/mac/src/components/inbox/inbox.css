@@ -326,7 +326,7 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-image-thumbnail:focus-visible,
-.inbox-image-full:focus-visible {
+.inbox-image-preview:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
@@ -350,13 +350,18 @@ main[data-inbox] .workspace-header .sync-status-count {
   border-radius: var(--radius-detail);
 }
 
-.inbox-image-full {
+.inbox-image-preview {
   @apply overflow-auto;
   max-height: 60vh;
 }
 
-.inbox-image-full img {
-  @apply h-auto w-auto max-w-none;
+.inbox-image-preview img {
+  @apply mx-auto h-auto w-auto max-w-full;
+  max-height: inherit;
+}
+
+.inbox-image-preview[data-actual-size] img {
+  @apply mx-0 max-h-none max-w-none;
 }
 
 .inbox-thread {

@@ -107,20 +107,86 @@ test("formats Inbox Markdown and links remote images without loading them", asyn
   );
 
   const preview = reader.getByRole("button", {
-    name: `View full size: ${inboxChart.name}`,
+    name: `Preview image: ${inboxChart.name}`,
   });
   await expect(preview.getByRole("img")).toHaveJSProperty("naturalWidth", 384);
   await preview.click();
   const viewer = page.getByRole("dialog", { name: inboxChart.name });
+  const previewImage = viewer.getByRole("img", { name: inboxChart.name });
+  await expect(previewImage).toBeVisible();
+  expect((await previewImage.boundingBox())?.width).toBe(384);
   await expect(
-    viewer.getByRole("img", { name: inboxChart.name }),
-  ).toBeVisible();
-  await expect(
-    viewer.getByRole("region", { name: "Full-size image" }),
+    viewer.getByRole("region", { name: "Image preview" }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
   await expect(preview).toBeFocused();
+});
+
+test("fits an oversized Inbox attachment inside its preview", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { sampleImage: true });
+  await page.evaluate((imageId) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1600;
+    canvas.height = 1080;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#e1eaf1";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#275572";
+    context.lineWidth = 24;
+    context.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
+    context.font = "64px sans-serif";
+    context.fillStyle = "#1d3849";
+    context.fillText("Synthetic attachment", 56, 120);
+    context.fillText("Right edge", 1240, 545);
+    context.fillText("Bottom edge", 56, 1005);
+    (window as unknown as InboxFixture).inboxState.imageData[imageId] =
+      canvas.toDataURL("image/png");
+  }, inboxChart.id);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  const preview = page.getByRole("button", {
+    name: `Preview image: ${inboxChart.name}`,
+  });
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: inboxChart.name });
+  const image = dialog.getByRole("img", { name: inboxChart.name });
+  await expect(image).toHaveJSProperty("naturalWidth", 1600);
+  const region = dialog.getByRole("region", { name: "Image preview" });
+  for (const viewport of [
+    { width: 900, height: 640 },
+    { width: 1160, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const size = (await image.boundingBox())!;
+    expect(size.width / size.height).toBeCloseTo(1600 / 1080, 2);
+    const overflow = await region.evaluate((element) => ({
+      x: element.scrollWidth - element.clientWidth,
+      y: element.scrollHeight - element.clientHeight,
+    }));
+    expect(overflow).toEqual({ x: 0, y: 0 });
+  }
+
+  const actualSize = dialog.getByRole("button", { name: "Actual size" });
+  await actualSize.press("Enter");
+  expect((await image.boundingBox())?.width).toBe(1600);
+  const fit = dialog.getByRole("button", { name: "Fit to window" });
+  await expect(fit).toBeFocused();
+  await fit.press("Enter");
+  await expect(actualSize).toBeFocused();
+  expect((await image.boundingBox())!.width).toBeLessThan(1600);
+
+  await actualSize.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeFocused();
+  await preview.press("Enter");
+  await expect(actualSize).toBeVisible();
+  expect((await image.boundingBox())!.width).toBeLessThan(1600);
 });
 
 test("sends images in new messages and replies from the Inbox", async ({

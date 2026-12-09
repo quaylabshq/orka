@@ -67,7 +67,7 @@ const openInboxChart = async (page: Page, imageRead?: "error" | "loading") => {
     .click();
 };
 const viewInboxChart = (page: Page) =>
-  page.getByRole("button", { name: `View full size: ${inboxChart.name}` });
+  page.getByRole("button", { name: `Preview image: ${inboxChart.name}` });
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
