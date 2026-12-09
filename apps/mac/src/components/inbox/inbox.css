@@ -351,17 +351,15 @@ main[data-inbox] .workspace-header .sync-status-count {
 }
 
 .inbox-image-preview {
-  @apply overflow-auto;
-  max-height: 60vh;
+  @apply flex h-[60vh] overflow-auto;
 }
 
 .inbox-image-preview img {
-  @apply mx-auto h-auto w-auto max-w-full;
-  max-height: inherit;
+  @apply m-auto h-auto max-h-full w-auto max-w-full shrink-0;
 }
 
 .inbox-image-preview[data-actual-size] img {
-  @apply mx-0 max-h-none max-w-none;
+  @apply max-h-none max-w-none;
 }
 
 .inbox-thread {

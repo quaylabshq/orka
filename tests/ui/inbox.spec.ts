@@ -172,14 +172,21 @@ test("fits an oversized Inbox attachment inside its preview", async ({
     expect(overflow).toEqual({ x: 0, y: 0 });
   }
 
+  const fittedFrame = await dialog.boundingBox();
   const actualSize = dialog.getByRole("button", { name: "Actual size" });
   await actualSize.press("Enter");
   expect((await image.boundingBox())?.width).toBe(1600);
+  expect(await dialog.boundingBox()).toEqual(fittedFrame);
   const fit = dialog.getByRole("button", { name: "Fit to window" });
   await expect(fit).toBeFocused();
+  await region.press("ArrowRight");
+  await expect
+    .poll(() => region.evaluate((element) => element.scrollLeft))
+    .toBeGreaterThan(0);
   await fit.press("Enter");
   await expect(actualSize).toBeFocused();
   expect((await image.boundingBox())!.width).toBeLessThan(1600);
+  expect(await dialog.boundingBox()).toEqual(fittedFrame);
 
   await actualSize.press("Enter");
   await page.keyboard.press("Escape");

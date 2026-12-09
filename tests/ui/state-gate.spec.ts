@@ -68,6 +68,11 @@ const openInboxChart = async (page: Page, imageRead?: "error" | "loading") => {
 };
 const viewInboxChart = (page: Page) =>
   page.getByRole("button", { name: `Preview image: ${inboxChart.name}` });
+const inboxChartPreview = async (page: Page) => {
+  await openInboxChart(page);
+  await viewInboxChart(page).click();
+  return page.getByRole("dialog", { name: inboxChart.name });
+};
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -314,14 +319,20 @@ const states: Record<string, State> = {
       return form;
     },
   },
-  "inbox: full-size image": {
+  "inbox: fitted image preview": {
+    kind: "dialog",
+    opener: viewInboxChart,
+    trapFocus: true,
+    open: inboxChartPreview,
+  },
+  "inbox: actual-size image preview": {
     kind: "dialog",
     opener: viewInboxChart,
     trapFocus: true,
     open: async (page) => {
-      await openInboxChart(page);
-      await viewInboxChart(page).click();
-      return page.getByRole("dialog", { name: inboxChart.name });
+      const preview = await inboxChartPreview(page);
+      await preview.getByRole("button", { name: "Actual size" }).click();
+      return preview;
     },
   },
   "inbox: image loading": {
