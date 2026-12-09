@@ -1,3 +1,6 @@
+import type { Project } from "../../types.js";
+import { consumerNotice, isConsumer } from "../access/knowledge-roles.js";
+
 export function localOnlyReason(
   error: string,
 ): "linkedFile" | "tooLarge" | "unsupported" | undefined {
@@ -31,4 +34,17 @@ export function serviceStatus(error: unknown): number | undefined {
 
 export function serviceMessage(error: unknown): string {
   return String(error).replace(/^(?:Error:\s*)?(?:\d{3}:\s*)?/, "");
+}
+
+export function writeError(
+  error: string,
+  project?: Pick<Project, "knowledgeRole"> | null,
+): string {
+  return isConsumer(project) &&
+    serviceStatus(error) === 403 &&
+    !/^(?:Error:\s*)?403: (?:project_archived|project_deleted|not_member):/.test(
+      error,
+    )
+    ? consumerNotice
+    : error;
 }

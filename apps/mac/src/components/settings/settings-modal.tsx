@@ -38,6 +38,7 @@ import { SettingsDeviceScreen } from "./settings-devices.js";
 import { SettingsHandoffs } from "./settings-handoffs.js";
 import { SettingsProfile } from "./settings-profile.js";
 import { SettingsMembers } from "./settings-members.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { SettingsPermissions } from "./settings-permissions.js";
 import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
 
@@ -926,6 +927,13 @@ export const SettingsModal = forwardRef<
                     </section>
                     <section id="settings-sharing" aria-label="Sharing">
                       <h3 tabIndex={-1}>Sharing</h3>
+                      {isConsumer(project) && (
+                        <p>
+                          While you’re a consumer in this project, nothing is
+                          shared from this Mac. These choices apply again if you
+                          become a contributor.
+                        </p>
+                      )}
                       <ProjectSharingChoices
                         context="settings"
                         value={sharing}

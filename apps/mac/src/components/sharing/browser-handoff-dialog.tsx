@@ -19,6 +19,10 @@ import { Icon } from "../ui/icon.js";
 import { Modal } from "../ui/modal.js";
 import { invoke } from "../platform/product-command.js";
 import { readsToolCalls } from "../projects/source-label.js";
+import {
+  consumerHandoffNotice,
+  isConsumer,
+} from "../access/knowledge-roles.js";
 import { fileSize } from "./share-dialog.js";
 import { Switch } from "../ui/switch.js";
 import { TextField } from "../ui/text-field.js";
@@ -395,7 +399,7 @@ export function BrowserHandoffDialog({
   serviceOrigin?: string;
   linkOrigin: string | null;
   supportsSkills?: boolean;
-  project?: Pick<Project, "id" | "name">;
+  project?: Pick<Project, "id" | "name" | "knowledgeRole">;
   stale: boolean;
   onOpenHandoffs?: () => void;
   onClose: () => void;
@@ -547,6 +551,7 @@ export function BrowserHandoffDialog({
   const effectiveIncludeTools = hasTools && includeToolCalls;
   const selectedProject = shareProjectId === project?.id ? project : undefined;
   const projectUnavailable = shareProjectId !== null && !selectedProject;
+  const consumer = isConsumer(project);
   const selectionSignature = JSON.stringify([
     resource.resourceId,
     orderedMemoryIds,
@@ -976,13 +981,15 @@ export function BrowserHandoffDialog({
                   >
                     {projectUnavailable
                       ? "This project is now unavailable. Turn off the restriction to choose an unlisted link."
-                      : `Recipients must sign in to ${project?.name}.`}
+                      : consumer
+                        ? consumerHandoffNotice
+                        : `Recipients must sign in to ${project?.name}.`}
                   </p>
                 </div>
                 <Switch
                   id={projectSwitchId}
                   checked={shareProjectId !== null}
-                  disabled={submitting}
+                  disabled={submitting || (consumer && shareProjectId === null)}
                   aria-describedby={projectHintId}
                   onChange={(event) => {
                     setSubmitError(null);

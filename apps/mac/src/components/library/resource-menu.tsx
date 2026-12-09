@@ -67,6 +67,7 @@ import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import {
   fileSize,
   ShareDialog,
@@ -666,6 +667,7 @@ function ResourceMenuTarget({
   ];
   if (
     !oversized &&
+    !isConsumer(project) &&
     (resource.local || resource.localChanges) &&
     resource.sharing !== "queued" &&
     resource.sharing !== "approval" &&

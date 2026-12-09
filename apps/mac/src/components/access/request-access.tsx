@@ -4,6 +4,7 @@ import type { AccessMode, Resource } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { PermissionSelect } from "./permission-select.js";
+import { consumerNotice, isConsumer } from "./knowledge-roles.js";
 import { Modal } from "../ui/modal.js";
 import {
   governanceCall,
@@ -100,7 +101,9 @@ export function RequestAccess({
   if (permissions.roleBased) {
     const notice = (
       <p className={className}>
-        The project Owner manages access for your role.
+        {isConsumer(project)
+          ? consumerNotice
+          : "The project Owner manages access for your role."}
       </p>
     );
     return renderInDialog?.(notice, busy) ?? notice;

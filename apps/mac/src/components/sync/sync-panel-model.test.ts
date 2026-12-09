@@ -952,6 +952,31 @@ describe("Needs you", () => {
     ]);
   });
 
+  test("a consumer reads why the service refused their upload", () => {
+    const rejected = (role: "consumer" | "contributor", error: string) =>
+      rows(
+        panel({
+          projects: [
+            { ...base.projects[0], knowledgeRoles: true, knowledgeRole: role },
+          ],
+          resources: [resource("a", "one", "plan", "Roadmap")],
+          outbox: [{ id: "a", project: "one", resourceId: "a", error }],
+        }),
+      ).map((row) => row.reason);
+    const refusal =
+      "403: Publishing requires permission; save a draft or submit a suggestion";
+    expect(rejected("consumer", refusal)).toEqual([
+      "Rejected by server · You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+    ]);
+    expect(rejected("contributor", refusal)).toEqual([
+      `Rejected by server · ${refusal}`,
+    ]);
+    // A lost membership keeps its own message.
+    expect(rejected("consumer", "403: not_member: Not a member")).toEqual([
+      "Rejected by server · 403: not_member: Not a member",
+    ]);
+  });
+
   test("each attention item gets exactly one kind, in the registry order", () => {
     const resources = [
       resource("plan", "one", "plan", "Release notes"),

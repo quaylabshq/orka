@@ -12,6 +12,7 @@ import {
   isFolderError,
   isTerminalUploadError,
   localOnlyReason,
+  writeError,
 } from "./sync-issues.js";
 import {
   firstSyncLabel,
@@ -562,7 +563,10 @@ function itemRow(
   );
   if (failed?.error) {
     if (isTerminalUploadError(failed.error))
-      return row(key, "uploadRejected", { ...subject, error: failed.error });
+      return row(key, "uploadRejected", {
+        ...subject,
+        error: writeError(failed.error, project),
+      });
     return {
       ...row(key, "uploadFailed", { ...subject, error: failed.error }),
       accessibleLabel: `Retry project uploads for ${projectLabel(project)}`,
