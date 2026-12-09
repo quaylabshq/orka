@@ -1024,6 +1024,33 @@ fn a_pass_that_never_ran_sends_no_report() {
 }
 
 #[test]
+fn the_report_counts_failed_items_and_the_summary_names_each_error_once() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    for resource in ["one", "two"] {
+        f.db.execute(
+            "INSERT INTO resources(id,project,value) VALUES(?1,?2,'{}')",
+            [resource, &project],
+        )
+        .unwrap();
+        f.db.execute(
+            "INSERT INTO errors(source,error) VALUES(?1,'404: Not found')",
+            [resource],
+        )
+        .unwrap();
+    }
+    let scope = parse(&["--expect-account", &owner])
+        .unwrap()
+        .guard()
+        .unwrap();
+    let projects = summary(&scope, None, &sync::Headless::until(Instant::now())).unwrap();
+    assert_eq!(projects[0].summary["errors"], json!(["404: Not found"]));
+    let report = report_body("device", &projects, None);
+    assert_eq!(report["projects"][0]["failed"], 2);
+}
+
+#[test]
 fn a_report_fits_the_protocol_limits() {
     assert_eq!(shorten("Cloud unavailable", 500), "Cloud unavailable");
     let exact = "e".repeat(500);
@@ -1036,7 +1063,12 @@ fn a_report_fits_the_protocol_limits() {
     let body = report_body("device", &[], Some(&long));
     assert_eq!(body["error"], json!(short));
     assert_eq!(body["outcome"], "failed");
-    let projects = vec![json!({"id": Uuid::new_v4().to_string(), "pulled": 0, "errors": []}); 1001];
+    let projects: Vec<ProjectRun> = (0..1001)
+        .map(|_| ProjectRun {
+            summary: json!({"id": Uuid::new_v4().to_string(), "pulled": 0, "errors": []}),
+            failed: 0,
+        })
+        .collect();
     assert_eq!(
         report_body("device", &projects, None)["projects"]
             .as_array()

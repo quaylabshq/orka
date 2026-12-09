@@ -307,11 +307,12 @@ impl Request {
         if let Some(error) = error {
             return Err(Failure::Failed(error));
         }
+        let projects = projects.map_err(Failure::Failed)?;
         Ok(json!({
             "ok": true,
             "account": scope.account,
             "service": scope.service,
-            "projects": projects.map_err(Failure::Failed)?,
+            "projects": projects.into_iter().map(|run| run.summary).collect::<Vec<_>>(),
             "durationMs": u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
         }))
     }
@@ -341,7 +342,7 @@ impl Request {
 /// status shows it. Only a service that advertises `syncHeartbeat: 1` takes
 /// reports, and only from a device it registered. This is best effort: a report
 /// that fails or takes too long changes nothing.
-async fn report(scope: &Scope, projects: &[Value], error: Option<&str>) {
+async fn report(scope: &Scope, projects: &[ProjectRun], error: Option<&str>) {
     let send = async {
         let instance = auth::capabilities(scope.service.clone()).await?;
         if instance["syncHeartbeat"] != 1 {
@@ -367,25 +368,25 @@ async fn report(scope: &Scope, projects: &[Value], error: Option<&str>) {
 
 /// The report of a run: the API's `syncReportRequest`, in
 /// `packages/protocol/src/sync.ts` of orka-api. `written` counts what the pull
-/// brought and applied, and `failed` the project's open errors. The app keeps
-/// no count of unchanged or held files, so those stay 0. A pass that left a
-/// project with errors failed too, and reports the first of them.
-fn report_body(device: &str, projects: &[Value], error: Option<&str>) -> Value {
+/// brought and applied, and `failed` the project's items with an error. The
+/// app keeps no count of unchanged or held files, so those stay 0. A pass
+/// that left a project with errors failed too, and reports the first of them.
+fn report_body(device: &str, projects: &[ProjectRun], error: Option<&str>) -> Value {
     let error = error.or_else(|| {
         projects
             .iter()
-            .find_map(|project| project["errors"].get(0)?.as_str())
+            .find_map(|run| run.summary["errors"].get(0)?.as_str())
     });
     let projects = projects
         .iter()
         .take(1000)
-        .map(|project| {
+        .map(|run| {
             json!({
-                "projectId": project["id"],
-                "written": project["pulled"],
+                "projectId": run.summary["id"],
+                "written": run.summary["pulled"],
                 "unchanged": 0,
                 "held": 0,
-                "failed": project["errors"].as_array().map_or(0, Vec::len),
+                "failed": run.failed,
             })
         })
         .collect::<Vec<_>>();
@@ -414,13 +415,20 @@ fn shorten(text: &str, limit: usize) -> String {
     format!("{kept}…")
 }
 
+/// One project's part in a pass: the summary that `--json` prints, and how
+/// many of its items failed, which the report counts.
+struct ProjectRun {
+    summary: Value,
+    failed: usize,
+}
+
 /// Each active project the pass covered, `project` or all of them: what it
-/// moved, and its open conflicts and errors.
+/// moved, its open conflicts, and its errors, each named once.
 fn summary(
     scope: &Scope,
     project: Option<&str>,
     headless: &sync::Headless,
-) -> db::Result<Vec<Value>> {
+) -> db::Result<Vec<ProjectRun>> {
     let db = scope.cache.open()?;
     let projects = db::rows(
         &db,
@@ -442,23 +450,30 @@ fn summary(
                     |row| row.get(0),
                 )
                 .map_err(|error| error.to_string())?;
-            let mut seen = HashSet::new();
-            let errors: Vec<Value> = db::rows(
+            // One row for each item with an error: the project, a source of
+            // it, or a resource.
+            let failing = db::rows(
                 &db,
                 "SELECT json_quote(error) FROM errors WHERE source=?1 OR substr(source,1,length(?1)+1)=?1||':' OR source IN (SELECT id FROM resources WHERE project=?1) ORDER BY source",
                 &[&id],
-            )?
-            .into_iter()
-            .filter(|error| seen.insert(error.to_string()))
-            .collect();
-            Ok(json!({
-                "id": id,
-                "name": projects::display_name(project),
-                "pulled": moved.pulled,
-                "pushed": moved.pushed,
-                "conflicts": conflicts,
-                "errors": errors,
-            }))
+            )?;
+            let failed = failing.len();
+            let mut seen = HashSet::new();
+            let errors: Vec<Value> = failing
+                .into_iter()
+                .filter(|error| seen.insert(error.to_string()))
+                .collect();
+            Ok(ProjectRun {
+                summary: json!({
+                    "id": id,
+                    "name": projects::display_name(project),
+                    "pulled": moved.pulled,
+                    "pushed": moved.pushed,
+                    "conflicts": conflicts,
+                    "errors": errors,
+                }),
+                failed,
+            })
         })
         .collect()
 }
