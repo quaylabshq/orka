@@ -977,6 +977,31 @@ describe("Needs you", () => {
     ]);
   });
 
+  test("a consumer's local edits stay on this Mac without asking to be shared", () => {
+    const edits = (role: "consumer" | "contributor") =>
+      rows(
+        panel({
+          projects: [
+            { ...base.projects[0], knowledgeRoles: true, knowledgeRole: role },
+          ],
+          resources: [resource("a", "one", "memory", "Saved learning")],
+          drafts: [
+            {
+              id: "draft-a",
+              projectId: "one",
+              status: "local",
+              createdAt: "2026-11-20T10:00:00Z",
+              resource: resource("a", "one", "memory", "Saved learning"),
+            },
+          ],
+        }),
+      ).map((row) => [row.kind, row.reason]);
+    expect(edits("contributor")).toEqual([
+      ["review", "Local changes ready to share"],
+    ]);
+    expect(edits("consumer")).toEqual([]);
+  });
+
   test("each attention item gets exactly one kind, in the registry order", () => {
     const resources = [
       resource("plan", "one", "plan", "Release notes"),

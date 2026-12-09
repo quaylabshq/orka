@@ -1,6 +1,7 @@
 import React from "react";
 import type { Resource } from "@portable/protocol";
 import type { LocalDraft } from "../../types.js";
+import { consumerNotice } from "../access/knowledge-roles.js";
 import { Button } from "../ui/button.js";
 import { FileReview } from "../reader/file-review.js";
 import { Modal } from "../ui/modal.js";
@@ -22,6 +23,7 @@ export interface SuggestionDetail {
 
 export function ProjectChangeReview({
   detail,
+  consumer,
   busy,
   error,
   onClose,
@@ -29,6 +31,7 @@ export function ProjectChangeReview({
   onSubmit,
 }: {
   detail: SuggestionDetail;
+  consumer: boolean;
   busy: boolean;
   error: string;
   onClose: () => void;
@@ -71,21 +74,24 @@ export function ProjectChangeReview({
           >
             Cancel
           </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={
-              busy || draft.status !== "local" || detail.sourceUnavailable
-            }
-            aria-busy={busy}
-            onClick={() => void onSubmit()}
-          >
-            {detail.canPublish ? "Publish update" : "Send for approval"}
-          </Button>
+          {!consumer && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={
+                busy || draft.status !== "local" || detail.sourceUnavailable
+              }
+              aria-busy={busy}
+              onClick={() => void onSubmit()}
+            >
+              {detail.canPublish ? "Publish update" : "Send for approval"}
+            </Button>
+          )}
         </>
       }
     >
       <div className="changes-review-body">
+        {consumer && <p>{consumerNotice}</p>}
         <div className="review-versions" aria-label="Compared versions">
           <span className="version-pill">{sharedVersion}</span>
           <span aria-hidden="true">to</span>

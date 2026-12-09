@@ -58,6 +58,8 @@ import { ReaderState } from "../skills/skill-state.js";
 import { projectAttention } from "../sync/sync-attention.js";
 import { useToastNotice, useToasts } from "../ui/toasts.js";
 import "./reviews-page.css";
+import { isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 
 export type ReviewsView = "open" | "history";
 const rememberedViews = new Map<string, ReviewsView>();
@@ -373,7 +375,7 @@ export function ReviewsPage({
       await load();
       await onRefresh();
     } catch (e) {
-      setError(String(e));
+      setError(writeError(String(e)));
     } finally {
       setBusy(false);
     }
@@ -850,6 +852,7 @@ export function ReviewsPage({
       {suggestion && (
         <ProjectChangeReview
           detail={suggestion}
+          consumer={isConsumer(project)}
           busy={busy}
           error={error}
           onClose={() => setSuggestion(null)}

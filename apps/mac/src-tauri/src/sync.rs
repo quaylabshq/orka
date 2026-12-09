@@ -39,6 +39,8 @@ pub(crate) async fn drain_outbox_once(owner: &str, project: &Value) -> Result<bo
 pub(crate) const SESSION_CONFLICT_CHANGED: &str = "409: Conflict changed; refresh before resolving";
 pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
+/// The same refusal for a consumer, who only reads in this project.
+pub(crate) const CONSUMER_PUBLISH_DENIED: &str = "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
 pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
@@ -3988,7 +3990,7 @@ impl<'a> SyncError<'a> {
         }
         match body["code"]
             .as_str()
-            .filter(|code| Self::ACCESS.contains(code))
+            .filter(|code| Self::ACCESS.contains(code) || *code == "knowledge_role_consumer")
         {
             Some(code) => format!("{status}: {code}: {message}"),
             None => format!("{status}: {message}"),

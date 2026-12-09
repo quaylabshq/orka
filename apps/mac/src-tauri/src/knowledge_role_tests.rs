@@ -4,10 +4,8 @@ use super::sharing_tests::seed;
 use super::*;
 use crate::test_http::serve;
 
-/// Creates a project against a loopback service with these capabilities, which
-/// expects this `POST /v2/projects` body.
-async fn create(capabilities: Value, expected: Value) {
-    let f = Fixture::new();
+/// Signs this Mac in to a loopback service.
+async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     db::set(
         &f.db,
@@ -21,6 +19,14 @@ async fn create(capabilities: Value, expected: Value) {
         &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
     )
     .unwrap();
+    listener
+}
+
+/// Creates a project against a loopback service with these capabilities, which
+/// expects this `POST /v2/projects` body.
+async fn create(capabilities: Value, expected: Value) {
+    let f = Fixture::new();
+    let listener = loopback(&f).await;
     let id = uuid::Uuid::new_v4().to_string();
     let created = json!({"id":id,"name":"Roles","role":"owner"});
     let server = tokio::spawn(serve(
@@ -120,4 +126,36 @@ fn a_consumers_scan_shares_nothing_and_keeps_the_sharing_choices_on_this_mac() {
         let stored = db::rows(&f.db, "SELECT value FROM projects WHERE id=?", &[&id]).unwrap();
         assert_eq!(stored[0]["sharing"], f.project["sharing"]);
     }
+}
+
+/// The service refuses a consumer's write with its usual 403 message and adds
+/// a code. The refusal keeps the code, so the app can say why, and it isn't
+/// mistaken for losing the project.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_consumer_refusal_keeps_the_service_code() {
+    let f = Fixture::new();
+    let listener = loopback(&f).await;
+    let body = json!({"action":"submit","input":{"projectId":"p","id":"draft"}});
+    let server = tokio::spawn(serve(
+        listener,
+        vec![(
+            "POST /v2/governance/action",
+            body.clone(),
+            403,
+            json!({"error":"Resource access denied","code":"knowledge_role_consumer"}),
+        )],
+    ));
+    let error = crate::sync::api("POST", "/v2/governance/action", Some(&body))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "403: knowledge_role_consumer: Resource access denied"
+    );
+    assert!(crate::sync::terminal_error(&error));
+    assert!(!crate::sync::project_held_error(&error));
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
 }
