@@ -592,6 +592,7 @@ const states: Record<string, State> = {
                 host: "opencode",
                 status: "up_to_date",
                 installedVersion: "0.3.3",
+                removable: true,
               },
             ],
           },

@@ -19,7 +19,8 @@ struct Setup {
 }
 
 /// A temporary OpenCode configuration folder and a CLI that records each
-/// call and, like OpenCode's `mcp add --global`, writes the server entry.
+/// call and, like OpenCode's `mcp add --global`, writes the server entry into
+/// `OPENCODE_CONFIG_DIR`, or else `$XDG_CONFIG_HOME/opencode`.
 fn setup() -> Setup {
     let home = tempfile::tempdir().unwrap();
     let base = home.path().canonicalize().unwrap();
@@ -31,13 +32,14 @@ fn setup() -> Setup {
         &cli,
         format!(
             r#"#!/bin/sh
-printf '%s|%s\n' "$XDG_CONFIG_HOME" "$*" >> '{}'
+printf '%s|%s|%s\n' "$XDG_CONFIG_HOME" "$OPENCODE_CONFIG_DIR" "$*" >> '{}'
 [ "$1 $2 $3 $4 $5" = "mcp add --global orka --" ] || exit 2
 shift 5
-mkdir -p "$XDG_CONFIG_HOME/opencode"
+config="${{OPENCODE_CONFIG_DIR:-$XDG_CONFIG_HOME/opencode}}"
+mkdir -p "$config"
 parts=""
 for part in "$@"; do parts="$parts${{parts:+,}}\"$part\""; done
-printf '{{"mcp":{{"servers":{{"orka":{{"type":"local","command":[%s]}}}}}}}}' "$parts" > "$XDG_CONFIG_HOME/opencode/opencode.json"
+printf '{{"mcp":{{"servers":{{"orka":{{"type":"local","command":[%s]}}}}}}}}' "$parts" > "$config/opencode.json"
 "#,
             calls.display()
         ),
@@ -115,6 +117,7 @@ fn install_writes_the_plugin_skills_and_sidecar_and_registers_once() {
     assert_eq!(sidecar["profile"], "default");
     assert_eq!(sidecar["version"], version());
     assert_eq!(sidecar["connector"], json!([ORKA, "--orka-plugin"]));
+    assert_eq!(sidecar["connected"], true);
     assert_eq!(sidecar["files"].as_object().unwrap().len(), 6);
     assert_eq!(
         sidecar["files"]["plugins/orka/index.ts"],
@@ -123,7 +126,7 @@ fn install_writes_the_plugin_skills_and_sidecar_and_registers_once() {
     assert_eq!(
         s.calls(),
         [format!(
-            "{}|mcp add --global orka -- {ORKA} --orka-plugin",
+            "{}||mcp add --global orka -- {ORKA} --orka-plugin",
             s.config.parent().unwrap().display()
         )]
     );
@@ -237,7 +240,7 @@ fn install_reports_why_it_cannot_run_without_writing() {
     let blocked = s.opencode(ORKA).install(Some(Status::AppLocationRequired));
     assert_eq!(blocked.status, Status::AppLocationRequired);
     let missing = OpenCode::new(None, false, s.config.clone(), ORKA, "default").unwrap();
-    assert_eq!(missing.install(None).status, Status::Unavailable);
+    assert_eq!(missing.install(None).status, Status::NotFound);
     let outdated = OpenCode::new(None, true, s.config.clone(), ORKA, "default").unwrap();
     assert_eq!(outdated.install(None).status, Status::HostUpdateRequired);
     assert!(!s.config.exists());
@@ -245,25 +248,219 @@ fn install_reports_why_it_cannot_run_without_writing() {
 }
 
 #[test]
-fn install_never_replaces_files_orka_did_not_write() {
+fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     let s = setup();
     let theirs = s.config.join("skills/orka-operate/SKILL.md");
     fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     fs::write(&theirs, "someone else's skill").unwrap();
-    let result = s.opencode(ORKA).install(None);
-    assert_eq!(result.status, Status::InstallError);
+    let opencode = s.opencode(ORKA);
+    let installed = opencode.install(None);
+    assert_eq!(installed.status, Status::Installed);
+    let kept = vec![shown(&s.config.join("skills/orka-operate"))];
+    assert_eq!(installed.kept, kept);
     assert_eq!(fs::read_to_string(&theirs).unwrap(), "someone else's skill");
-    assert!(!s.config.join("plugins").exists());
-    assert!(s.calls().is_empty());
+    assert!(s.config.join("plugins/orka/index.ts").is_file());
+    assert!(s
+        .config
+        .join("skills/orka-team-sessions/SKILL.md")
+        .is_file());
+    let sidecar = s.sidecar();
+    assert!(sidecar["files"]
+        .get("skills/orka-operate/SKILL.md")
+        .is_none());
+    assert_eq!(sidecar["files"].as_object().unwrap().len(), 5);
+    assert_eq!(
+        opencode.check_or_update(true, None).status,
+        Status::UpToDate
+    );
 
-    // A linked plugin folder is not followed.
+    // A skill the person edits after Orka installed it is theirs from then on.
+    let edited = s.config.join("skills/orka-team-sessions/SKILL.md");
+    fs::write(&edited, "edited").unwrap();
+    assert_eq!(
+        opencode.check_or_update(true, None).status,
+        Status::UpToDate
+    );
+    assert_eq!(fs::read_to_string(&edited).unwrap(), "edited");
+
+    // Removing keeps the edited skill, and installing again keeps it too.
+    let removed = opencode.remove().unwrap();
+    assert_eq!(
+        removed.kept,
+        [
+            shown(&s.config.join("skills/orka-operate")),
+            shown(&s.config.join("skills/orka-team-sessions")),
+        ]
+    );
+    let again = opencode.install(None);
+    assert_eq!(again.status, Status::Installed);
+    assert_eq!(again.kept.len(), 2);
+    assert_eq!(fs::read_to_string(&edited).unwrap(), "edited");
+
+    // Once the person deletes a kept folder, an update installs Orka's copy.
+    fs::remove_dir_all(edited.parent().unwrap()).unwrap();
+    assert_eq!(opencode.inspect(None).status, Status::UpdateAvailable);
+    let updated = opencode.check_or_update(true, None);
+    assert_eq!(updated.status, Status::Updated);
+    assert_eq!(updated.kept, kept);
+    assert_eq!(
+        fs::read(&edited).unwrap(),
+        bundled("orka/skills/orka-team-sessions/SKILL.md")
+    );
+    assert_eq!(s.calls().len(), 1);
+}
+
+#[test]
+fn install_explains_what_stops_it_and_writes_nothing() {
+    let message = |s: &Setup| {
+        let result = s.opencode(ORKA).install(None);
+        assert_eq!(result.status, Status::InstallError);
+        assert!(!s.config.join(SIDECAR).exists());
+        assert!(s.calls().is_empty());
+        result.message.unwrap()
+    };
+    // Another plugin under Orka's name.
+    let s = setup();
+    let plugin = s.config.join("plugins/orka/index.ts");
+    fs::create_dir_all(plugin.parent().unwrap()).unwrap();
+    fs::write(&plugin, "// someone else's plugin").unwrap();
+    assert_eq!(
+        message(&s),
+        format!(
+            "OpenCode already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+            plugin.display()
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(&plugin).unwrap(),
+        "// someone else's plugin"
+    );
+    assert!(!s.config.join("skills").exists());
+
+    // A link below the top-level folders is not followed.
     let s = setup();
     let elsewhere = s.config.parent().unwrap().join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     fs::create_dir_all(s.config.join("plugins")).unwrap();
     symlink(&elsewhere, s.config.join("plugins/orka")).unwrap();
-    assert_eq!(s.opencode(ORKA).install(None).status, Status::InstallError);
+    assert!(message(&s).starts_with(&format!(
+        "{} is a link or a file where Orka needs a folder",
+        s.config.join("plugins/orka").display()
+    )));
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+    // Nor is a linked file.
+    let s = setup();
+    let skill = s.config.join("skills/orka-operate/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(s.config.join("mine.md"), "mine").unwrap();
+    symlink(s.config.join("mine.md"), &skill).unwrap();
+    assert!(message(&s).starts_with(&format!("{} isn’t a regular file", skill.display())));
+    assert!(!s.config.join("plugins").exists());
+
+    // A folder Orka can't write to.
+    let s = setup();
+    fs::create_dir_all(&s.config).unwrap();
+    fs::set_permissions(&s.config, fs::Permissions::from_mode(0o500)).unwrap();
+    let reason = message(&s);
+    fs::set_permissions(&s.config, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(reason.starts_with("Orka couldn’t write to "), "{reason}");
+}
+
+#[test]
+fn linked_skills_and_plugins_folders_are_followed_only_to_the_persons_folders() {
+    let s = setup();
+    let dotfiles = s.config.parent().unwrap().join("dotfiles");
+    for folder in ["skills", "plugins"] {
+        fs::create_dir_all(dotfiles.join(folder)).unwrap();
+        fs::create_dir_all(&s.config).unwrap();
+        symlink(dotfiles.join(folder), s.config.join(folder)).unwrap();
+    }
+    let opencode = s.opencode(ORKA);
+    assert_eq!(opencode.install(None).status, Status::Installed);
+    assert_eq!(
+        fs::read(dotfiles.join("plugins/orka/index.ts")).unwrap(),
+        bundled("orka/opencode/index.ts")
+    );
+    assert!(dotfiles.join("skills/orka-operate/SKILL.md").is_file());
+    assert!(fs::symlink_metadata(s.config.join("skills"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(opencode.inspect(None).status, Status::UpToDate);
+    assert_eq!(opencode.remove().unwrap().status, Status::NotInstalled);
+    assert_eq!(fs::read_dir(dotfiles.join("skills")).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(dotfiles.join("plugins")).unwrap().count(), 0);
+    assert!(s.config.join("skills").is_dir());
+
+    // A link to a folder someone else owns, or to nothing, is refused.
+    for target in [Path::new("/usr/share"), &dotfiles.join("missing")] {
+        let s = setup();
+        fs::create_dir_all(&s.config).unwrap();
+        symlink(target, s.config.join("skills")).unwrap();
+        let result = s.opencode(ORKA).install(None);
+        assert_eq!(result.status, Status::InstallError);
+        assert_eq!(
+            result.message.unwrap(),
+            format!(
+                "{} links to a folder that is missing or that you don’t own, so Orka won’t install there.",
+                s.config.join("skills").display()
+            )
+        );
+        assert!(!s.config.join("plugins").exists());
+    }
+}
+
+#[test]
+fn a_connector_the_person_deleted_stays_deleted() {
+    let s = setup();
+    let opencode = s.opencode(ORKA);
+    opencode.install(None);
+    let config = s.config.join("opencode.json");
+    fs::write(&config, r#"{"mcp": {"servers": {}}}"#).unwrap();
+    assert_eq!(opencode.inspect(None).status, Status::UpToDate);
+    assert_eq!(
+        opencode.check_or_update(true, None).status,
+        Status::UpToDate
+    );
+    assert_eq!(s.calls().len(), 1);
+    assert_eq!(
+        fs::read_to_string(&config).unwrap(),
+        r#"{"mcp": {"servers": {}}}"#
+    );
+
+    // Other changes still update, without adding the connector back.
+    let mut sidecar = s.sidecar();
+    sidecar["version"] = json!("0.3.0");
+    fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
+    assert_eq!(opencode.check_or_update(true, None).status, Status::Updated);
+    assert_eq!(s.calls().len(), 1);
+    assert_eq!(s.sidecar()["connected"], true);
+
+    // Installing again after Remove is a new setup, which adds it.
+    opencode.remove().unwrap();
+    assert_eq!(opencode.install(None).status, Status::Installed);
+    assert_eq!(s.calls().len(), 2);
+}
+
+#[test]
+fn opencode_registers_the_connector_in_the_folder_orka_reads() {
+    let _lock = crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let s = setup();
+    let elsewhere = s.config.parent().unwrap().join("elsewhere");
+    let previous = std::env::var_os("OPENCODE_CONFIG_DIR");
+    std::env::set_var("OPENCODE_CONFIG_DIR", &elsewhere);
+    let result = s.opencode(ORKA).install(None);
+    match previous {
+        Some(previous) => std::env::set_var("OPENCODE_CONFIG_DIR", previous),
+        None => std::env::remove_var("OPENCODE_CONFIG_DIR"),
+    }
+    assert_eq!(result.status, Status::Installed);
+    assert!(s.calls()[0].contains("||mcp add"));
+    assert!(s.config.join("opencode.json").is_file());
+    assert!(!elsewhere.exists());
 }
 
 #[test]
@@ -282,9 +479,21 @@ fn remove_deletes_only_unchanged_files_orka_wrote() {
     let other = s.config.join("plugins/other.ts");
     fs::write(&other, "export default {}").unwrap();
 
-    let removed = opencode.remove().unwrap();
-    assert_eq!(removed.status, Status::NotInstalled);
+    // Remove stays available while OpenCode itself is missing.
+    let missing = OpenCode::new(None, false, s.config.clone(), ORKA, "default").unwrap();
+    let before = missing.inspect(None);
+    assert_eq!(before.status, Status::NotFound);
+    assert!(before.removable);
+    assert_eq!(before.installed_version, Some(version()));
+
+    let removed = missing.remove().unwrap();
+    assert_eq!(removed.status, Status::NotFound);
+    assert!(!removed.removable);
     assert_eq!(removed.installed_version, None);
+    assert_eq!(
+        removed.kept,
+        [shown(&s.config.join("skills/orka-team-sessions"))]
+    );
     assert!(!s.config.join("plugins/orka").exists());
     assert!(!s.config.join("skills/orka-project-context").exists());
     assert!(!s.config.join("skills/orka-operate/SKILL.md").exists());
@@ -294,6 +503,14 @@ fn remove_deletes_only_unchanged_files_orka_wrote() {
     // OpenCode has no command that removes a server, so the entry stays.
     assert_eq!(fs::read(s.config.join("opencode.json")).unwrap(), config);
     assert_eq!(opencode.remove().unwrap().status, Status::NotInstalled);
+
+    // An unreadable sidecar can still be removed.
+    opencode.install(None);
+    fs::write(s.config.join(SIDECAR), "not json").unwrap();
+    let damaged = opencode.inspect(None);
+    assert_eq!(damaged.status, Status::UpdateAvailable);
+    assert!(damaged.removable);
+    assert!(!opencode.remove().unwrap().removable);
 }
 
 #[test]

@@ -99,9 +99,14 @@ OpenCode receives the same context through Orka's global OpenCode plugin. The
 plugin attaches it to the prompt's message, and OpenCode then sends every turn's
 context with each later model call. Orka therefore adds at most 16,000 bytes to
 one OpenCode session: the bridge note and about three full sets of excerpts.
-OpenCode reports a session's end only when the session is deleted, so Orka treats
-an OpenCode session as in use only while a turn runs, for at most 30 minutes
-without hearing that the turn ended.
+The budget stays spent after OpenCode compacts the session, even though
+compaction drops the older context; the bridge can still answer task-specific
+requests. Shared snapshots and imported copies of an OpenCode session leave
+Orka's context out. OpenCode reports a session's end only when the session is
+deleted, so Orka treats an OpenCode session as in use only while a turn runs, for
+at most 30 minutes without hearing that the turn ended. If an Install or Update
+reloads the plugin during a turn, OpenCode may not report that turn's end, and
+the session counts as in use until those 30 minutes pass.
 
 Codex summaries use their source thread identity, and summaries already represented
 by accepted consolidated entries remain supporting evidence rather than separate

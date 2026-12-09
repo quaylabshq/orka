@@ -48,6 +48,8 @@ enum Status {
     UpdateAvailable,
     UpToDate,
     ManagedElsewhere,
+    /// The assistant's CLI isn't installed where Orka looks for it.
+    NotFound,
     Unavailable,
     Disabled,
     Updated,
@@ -68,6 +70,28 @@ pub struct HostStatus {
     host: Tool,
     status: Status,
     installed_version: Option<String>,
+    /// Why an install or update couldn't finish, written for people.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    /// Paths Orka left as they were because they differ from its copies.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    kept: Vec<String>,
+    /// Orka's setup files are present, so Remove can take them away.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    removable: bool,
+}
+
+impl HostStatus {
+    fn new(host: Tool, status: Status, installed_version: Option<String>) -> Self {
+        Self {
+            host,
+            status,
+            installed_version,
+            message: None,
+            kept: Vec::new(),
+            removable: false,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -116,11 +140,11 @@ impl Assistant {
     }
 
     fn inspect(&self, root: &Path, bundled: &Version, source: Option<&Version>) -> HostStatus {
-        let mut result = HostStatus {
-            host: self.tool,
-            status: Status::Unavailable,
-            installed_version: None,
-        };
+        let mut result = HostStatus::new(self.tool, Status::Unavailable, None);
+        if self.binary.is_none() {
+            result.status = Status::NotFound;
+            return result;
+        }
         let (args, id_key): (&[&str], _) = match self.tool {
             Tool::Codex => (
                 &["list", "--marketplace", MARKETPLACE, "--json"],
@@ -849,11 +873,7 @@ fn plugin_updates(update: bool) -> Result<PluginUpdates> {
     let mut updates = check_or_update(&root, &assistants, update, blocked)?;
     updates.hosts.push(match opencode::OpenCode::current() {
         Ok(opencode) => opencode.check_or_update(update, blocked),
-        Err(_) => HostStatus {
-            host: Tool::OpenCode,
-            status: Status::Unavailable,
-            installed_version: None,
-        },
+        Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
     });
     Ok(updates)
 }

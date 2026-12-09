@@ -20,6 +20,7 @@ interface PluginHostUpdate {
     | "up_to_date"
     | "managed_elsewhere"
     | "disabled"
+    | "not_found"
     | "unavailable"
     | "updated"
     | "error"
@@ -32,6 +33,9 @@ interface PluginHostUpdate {
     | "package_update_required"
     | "newer_package";
   installedVersion: string | null;
+  message?: string;
+  kept?: string[];
+  removable?: boolean;
 }
 
 export interface PluginUpdateStatus {
@@ -45,6 +49,7 @@ const statusLabels: Record<PluginHostUpdate["status"], string> = {
   up_to_date: "Up to date",
   managed_elsewhere: "Update from its original marketplace",
   disabled: "Enable the plugin in Codex to update it here",
+  not_found: "Not found on this Mac",
   unavailable: "Plugin controls unavailable",
   updated: "Updated",
   error: "Couldn’t update",
@@ -82,6 +87,7 @@ interface PluginState {
   report: PluginUpdateStatus | null;
   pending: Action | PluginHost | null;
   failed: Action | null;
+  reason: string | null;
   removed: boolean;
 }
 
@@ -90,6 +96,7 @@ let pluginState: PluginState = {
   report: null,
   pending: null,
   failed: null,
+  reason: null,
   removed: false,
 };
 const listeners = new Set<() => void>();
@@ -106,6 +113,11 @@ function setPluginState(changes: Partial<PluginState>) {
 }
 
 const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
+
+function keptNote(paths: readonly string[]) {
+  const one = paths.length === 1;
+  return `Kept ${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Orka’s ${one ? "copy" : "copies"}.`;
+}
 
 async function run(action: "check" | "update") {
   if (pluginState.pending) return;
@@ -167,7 +179,12 @@ async function install(host: PluginHost) {
 async function remove() {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
-  setPluginState({ pending: "remove", failed: null, removed: false });
+  setPluginState({
+    pending: "remove",
+    failed: null,
+    reason: null,
+    removed: false,
+  });
   try {
     const result = await invoke<PluginHostUpdate>("remove_orka_plugin", {
       host: "opencode",
@@ -180,13 +197,17 @@ async function remove() {
       pending: null,
       removed: true,
     });
-  } catch {
-    setPluginState({ pending: null, failed: "remove" });
+  } catch (error) {
+    setPluginState({
+      pending: null,
+      failed: "remove",
+      reason: typeof error === "string" ? error : null,
+    });
   }
 }
 
 export function SettingsPluginUpdates() {
-  const { report, pending, failed, removed } = useSyncExternalStore(
+  const { report, pending, failed, reason, removed } = useSyncExternalStore(
     subscribe,
     getPluginState,
   );
@@ -206,10 +227,15 @@ export function SettingsPluginUpdates() {
   const installed = report?.hosts
     .filter(({ status }) => status === "installed")
     .map(({ host }) => hostNames[host]);
-  const removable = ({ host, installedVersion, status }: PluginHostUpdate) =>
-    host === "opencode" &&
-    installedVersion !== null &&
-    status !== "default_profile_required";
+  const kept = report?.hosts
+    .filter(({ status }) => status === "installed" || status === "updated")
+    .flatMap((host) => host.kept ?? []);
+  const removedKept =
+    report?.hosts.find(({ host }) => host === "opencode")?.kept ?? [];
+  const messages = report?.hosts.filter(
+    ({ message, status }) =>
+      message && (status === "install_error" || status === "error"),
+  );
   let buttonText = "Update Orka Plugin";
   if (pending === "update") buttonText = "Updating…";
   else if (failed === "check") buttonText = "Retry check";
@@ -261,15 +287,21 @@ export function SettingsPluginUpdates() {
       >
         {(shown) => (
           <dl className="connector-plugin-update-status" aria-live="polite">
-            {shown.hosts.map(({ host, installedVersion, status }) => (
+            {shown.hosts.map(({ host, installedVersion, status, ...entry }) => (
               <div key={host}>
                 <dt>{hostNames[host]}</dt>
                 <dd>
-                  <span role={status === "install_error" ? "alert" : undefined}>
+                  <span
+                    role={
+                      status === "install_error" && !entry.message
+                        ? "alert"
+                        : undefined
+                    }
+                  >
                     {installedVersion ? `${installedVersion} · ` : ""}
                     {statusLabels[status]}
                   </span>
-                  {removable({ host, installedVersion, status }) && (
+                  {entry.removable && status !== "default_profile_required" && (
                     <Button
                       className="connector-action-button"
                       size="sm"
@@ -328,17 +360,32 @@ export function SettingsPluginUpdates() {
           </p>
         </div>
       ) : null}
+      {kept?.length ? (
+        <div className="connector-card-section">
+          <p aria-live="polite">{keptNote(kept)}</p>
+        </div>
+      ) : null}
+      {messages?.map(({ host, message }) => (
+        <div key={host} className="connector-card-section">
+          <p role="alert">{message}</p>
+        </div>
+      ))}
       {removed && (
         <div className="connector-card-section">
           <p aria-live="polite">
-            Removed Orka’s plugin and skills from OpenCode. The orka connector
-            stays in OpenCode’s configuration until you delete it there.
+            Removed Orka’s plugin and skills from OpenCode.
+            {removedKept.length ? ` ${keptNote(removedKept)}` : ""} The orka
+            connector stays in OpenCode’s configuration until you delete it
+            there.
           </p>
         </div>
       )}
       {failed === "remove" && (
         <div className="connector-card-section">
-          <p role="alert">Couldn’t remove the Orka plugin from OpenCode.</p>
+          <p role="alert">
+            Couldn’t remove the Orka plugin from OpenCode.
+            {reason ? ` ${reason}` : ""}
+          </p>
         </div>
       )}
       {failed === "update" && (

@@ -111,6 +111,18 @@ fn opencode_sessions_count_as_open_only_during_a_live_recent_turn() {
 }
 
 #[test]
+fn an_open_claude_transcript_does_not_make_an_opencode_session_open() {
+    let f = Fixture::new();
+    let transcripts = native::claude_home().unwrap().join("projects/repo");
+    fs::create_dir_all(&transcripts).unwrap();
+    let transcript = transcripts.join("claude-session.jsonl");
+    fs::write(&transcript, "{}\n").unwrap();
+    let _held = fs::File::open(&transcript).unwrap();
+    assert!(native::active(&f.db, "claude-session", "claude"));
+    assert!(!native::active(&f.db, "ses_opencode_idle", "opencode"));
+}
+
+#[test]
 fn opencode_context_stays_within_its_session_budget() {
     let f = Fixture::new();
     set_lifecycle(&f, json!({"governed":true}));

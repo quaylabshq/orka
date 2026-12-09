@@ -180,6 +180,31 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
 }
 
 #[test]
+fn a_missing_cli_is_reported_apart_from_a_failing_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("marketplace");
+    let (_, version) = bundle().unwrap();
+    let failing = tmp.path().join("failing");
+    let assistants = [
+        Assistant {
+            tool: Tool::Codex,
+            binary: None,
+        },
+        cli(&failing, &root, Tool::Claude, true, &version),
+    ];
+    fs::write(failing.join("fail-unfiltered"), "").unwrap();
+    let status = check_or_update(&root, &assistants, false, None).unwrap();
+    assert_eq!(
+        statuses(&status.hosts),
+        [Status::NotFound, Status::Unavailable]
+    );
+    assert_eq!(
+        install_plugin(&root, &assistants[0], None).unwrap().status,
+        Status::NotFound
+    );
+}
+
+#[test]
 fn installation_leaves_external_plugins_and_marketplaces_alone() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("marketplace");

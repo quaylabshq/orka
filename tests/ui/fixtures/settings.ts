@@ -84,10 +84,12 @@ export async function settingsFixture(
       updateDelay?: number;
       checkError?: boolean;
       installDelay?: number;
-      installError?: boolean | "unavailable";
+      installError?: boolean | "unavailable" | { message: string };
+      installKept?: string[];
       deferInstall?: boolean;
       removeDelay?: number;
-      removeError?: boolean;
+      removeError?: boolean | string;
+      removeKept?: string[];
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -749,6 +751,14 @@ export async function settingsFixture(
                   installedVersion: null,
                 };
               }
+              if (typeof failure === "object") {
+                return {
+                  host: args.host,
+                  status: "install_error",
+                  installedVersion: null,
+                  message: failure.message,
+                };
+              }
               throw "Plugin installation failed";
             }
             const report = controls.pluginUpdateStatus;
@@ -756,6 +766,8 @@ export async function settingsFixture(
               host: args.host,
               status: "installed" as const,
               installedVersion: report.bundledVersion,
+              kept: options.pluginUpdates?.installKept,
+              removable: args.host === "opencode",
             };
             report.hosts = report.hosts.map((entry) =>
               entry.host === args.host
@@ -767,13 +779,17 @@ export async function settingsFixture(
           if (command === "remove_orka_plugin") {
             await wait(options.pluginUpdates?.removeDelay ?? 0);
             if (controls.pluginRemoveError) {
+              const failure = controls.pluginRemoveError;
               controls.pluginRemoveError = false;
-              throw "Plugin removal failed";
+              throw typeof failure === "string"
+                ? failure
+                : new Error("Plugin removal failed");
             }
             const removed = {
               host: args.host,
               status: "not_installed" as const,
               installedVersion: null,
+              kept: options.pluginUpdates?.removeKept,
             };
             const report = controls.pluginUpdateStatus;
             report.hosts = report.hosts.map((entry) =>

@@ -70,16 +70,18 @@ Orka never edits OpenCode's configuration files itself and never reads OpenCode'
 
 The context plugin gives OpenCode the same automatic context as Claude Code and Codex hooks. On each prompt it asks Orka for matching shared memory and adds it to that message, so later turns and restarts keep it. Subagent sessions are skipped. If Orka is slow or fails, the prompt continues without context after at most three seconds. OpenCode keeps all added context for the life of a session, so Orka adds at most 16,000 bytes to one OpenCode session. After that, OpenCode can still ask the bridge for task-specific context.
 
-**Update Orka Plugin** also refreshes the OpenCode setup, including the app path if Orka has moved. **Remove** deletes the files Orka wrote, except any you have changed since. OpenCode has no command that removes an MCP server, so the `orka` entry stays in your OpenCode configuration until you delete it there.
+**Update Orka Plugin** also refreshes the OpenCode setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since. OpenCode has no command that removes an MCP server, so the `orka` entry stays in your OpenCode configuration until you delete it there. If you delete it yourself, Orka doesn't add it back until you select **Install** again.
 
-To set up OpenCode by hand instead, register the bridge in your global OpenCode configuration and copy each folder from the extracted `orka/skills/` into `~/.config/opencode/skills/`:
+If you followed earlier instructions that copied Orka's skills into `~/.agents/skills/`, delete those `orka-*` folders after installing. Codex reads that folder too, and OpenCode would otherwise load both copies.
+
+**Install** is the supported way to add the skills and automatic context, because Orka keeps track of the files it writes under its own names. If you can't use it, for example with a named Orka profile, you can register just the bridge by hand:
 
 ```sh
 opencode mcp add --global orka -- \
   /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-If you installed only the OpenCode desktop app, there is no `opencode` command on your `PATH`, so use `/Applications/OpenCode.app/Contents/Resources/opencode-cli` in its place. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. To add automatic context, copy `orka/opencode/index.ts` to `~/.config/opencode/plugins/orka/index.ts` and create `orka-hook.json` beside it with `{"command": "<path to the Orka executable>", "profile": "<profile>"}`. To remove a manual setup, delete those files, the copied skill folders and the `orka` entry in `~/.config/opencode/opencode.json`.
+If you installed only the OpenCode desktop app, there is no `opencode` command on your `PATH`, so use `/Applications/OpenCode.app/Contents/Resources/opencode-cli` in its place. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. OpenCode then has Orka's tools, but not the workflow skills or automatic context. Don't copy Orka's skill or plugin files into OpenCode's configuration folder yourself: **Install** would keep your copies instead of updating them. To remove a manual setup, delete the `orka` entry in `~/.config/opencode/opencode.json`.
 
 ## Connect Antigravity
 

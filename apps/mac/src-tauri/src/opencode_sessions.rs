@@ -195,10 +195,27 @@ pub(crate) fn records(export: &Value) -> Result<Vec<Value>> {
             .as_array()
             .ok_or("Missing OpenCode messages")?
             .iter()
-            .map(|message| json!({"type": "opencode.message", "message": message})),
+            .map(|message| {
+                json!({"type": "opencode.message", "message": without_orka_context(message)})
+            }),
     );
     crate::native::session_info("opencode", &records)?;
     Ok(records)
+}
+
+/// Orka's OpenCode plugin keeps the context it adds to a prompt in that
+/// message's `metadata.orka`. The context was chosen for this person, so
+/// snapshots, shares and imported copies leave it out.
+fn without_orka_context(message: &Value) -> Value {
+    let mut message = message.clone();
+    if let Some(fields) = message.as_object_mut() {
+        if let Some(metadata) = fields.get_mut("metadata").and_then(Value::as_object_mut) {
+            if metadata.remove("orka").is_some() && metadata.is_empty() {
+                fields.remove("metadata");
+            }
+        }
+    }
+    message
 }
 
 /// The `info.time.updated` stamp of a mirrored session, read from its header.
@@ -388,7 +405,7 @@ pub(crate) fn copy_export(records: &[Value], root: &Path) -> Result<Value> {
         .iter()
         .enumerate()
         .map(|(index, record)| {
-            let mut message = record["message"].clone();
+            let mut message = without_orka_context(&record["message"]);
             message["id"] = json!(new_id("msg", false, index as u64));
             message
         })
@@ -668,6 +685,31 @@ mod tests {
             shown,
             [("user", "Fix the login form"), ("assistant", "Fixed")]
         );
+    }
+
+    #[test]
+    fn orka_context_stays_out_of_snapshots_and_imported_copies() {
+        let context = json!({"orka": {"additionalContext": "Orka context for this person"}});
+        let mut exported = export();
+        exported["messages"][1]["metadata"] = context.clone();
+        exported["messages"][2]["metadata"] = json!({"orka": "added by Orka", "cost": 3});
+        let snapshot = records(&exported).unwrap();
+        let mut plain = export();
+        plain["messages"][2]["metadata"] = json!({"cost": 3});
+        assert_eq!(snapshot, records(&plain).unwrap());
+
+        // A snapshot stored before Orka left the context out is cleaned on import.
+        let mut stored = snapshot.clone();
+        stored[2]["message"]["metadata"] = context;
+        let copy = copy_export(&stored, Path::new(TEST_CWD)).unwrap();
+        assert!(!copy.to_string().contains("orka"));
+        assert_eq!(copy["messages"][2]["metadata"], json!({"cost": 3}));
+        let compact = |records: &[Value]| {
+            crate::private_cloud::transcript(records, "opencode", true).unwrap()
+        };
+        // Compact shares only carry the conversation text.
+        assert_eq!(compact(&stored), compact(&snapshot));
+        assert!(!compact(&stored).to_string().contains("Orka context"));
     }
 
     #[test]

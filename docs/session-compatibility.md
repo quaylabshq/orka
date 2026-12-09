@@ -79,7 +79,9 @@ when `opencode.db` or its write-ahead log changes (under `XDG_DATA_HOME`, or
 only when the session's `updated` time changes. Each export is saved
 as a private JSONL mirror in the Orka profile (`opencode-sessions/<id>.jsonl`,
 mode 0600). The mirror has a header with the session ID, directory and exported
-info, then one record per exported message. Orka never writes OpenCode's data.
+info, then one record per exported message, without the `orka` metadata key
+where Orka's OpenCode plugin keeps the context it added to a prompt. Imported
+copies leave that key out too. Orka never writes OpenCode's data.
 
 Top-level sessions whose directory belongs to a connected folder or one of its
 worktrees appear in the private Sessions collection. The reader shows your

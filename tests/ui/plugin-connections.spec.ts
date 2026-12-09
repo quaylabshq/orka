@@ -836,16 +836,23 @@ for (const viewport of [
             host: "opencode",
             status: "update_available",
             installedVersion: "0.3.2",
+            removable: true,
           },
         ),
         results: [
           pluginReport(
             { host: "codex", ...current },
             { host: "claude", ...current },
-            { host: "opencode", status: "updated", installedVersion: "0.3.3" },
+            {
+              host: "opencode",
+              status: "updated",
+              installedVersion: "0.3.3",
+              removable: true,
+            },
           ),
         ],
         removeDelay: 600,
+        removeKept: ["~/.config/opencode/skills/orka-operate"],
       },
     });
     await settings
@@ -879,7 +886,7 @@ for (const viewport of [
     await expect(removing).toHaveText("Removing…");
     await expect(update).toBeDisabled();
     const removed =
-      "Removed Orka’s plugin and skills from OpenCode. The orka connector stays in OpenCode’s configuration until you delete it there.";
+      "Removed Orka’s plugin and skills from OpenCode. Kept ~/.config/opencode/skills/orka-operate, which differs from Orka’s copy. The orka connector stays in OpenCode’s configuration until you delete it there.";
     await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
     await expect(plugins).toContainText("OpenCodeNot installed");
     await expect(remove).toHaveCount(0);
@@ -926,15 +933,22 @@ for (const viewport of [
 test("can retry removing the OpenCode setup after a failure", async ({
   page,
 }) => {
+  const reason =
+    "Orka couldn’t remove ~/.config/opencode/plugins/orka/index.ts. Check that you can change that folder, then try again.";
   const settings = await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
       status: pluginReport(
-        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "codex", status: "not_found", installedVersion: null },
         { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
-        { host: "opencode", status: "up_to_date", installedVersion: "0.3.3" },
+        {
+          host: "opencode",
+          status: "not_found",
+          installedVersion: null,
+          removable: true,
+        },
       ),
-      removeError: true,
+      removeError: reason,
     },
   });
   await settings
@@ -944,21 +958,71 @@ test("can retry removing the OpenCode setup after a failure", async ({
     name: "Orka plugin",
     exact: true,
   });
+  await expect(plugins).toContainText("CodexNot found on this Mac");
+  await expect(plugins).toContainText("OpenCodeNot found on this Mac");
   const remove = plugins.getByRole("button", {
     name: "Remove Orka plugin from OpenCode",
     exact: true,
   });
   await remove.click();
   await expect(plugins.getByRole("alert")).toHaveText(
-    "Couldn’t remove the Orka plugin from OpenCode.",
+    `Couldn’t remove the Orka plugin from OpenCode. ${reason}`,
   );
-  await expect(plugins).toContainText("OpenCode0.3.3 · Up to date");
   await expect(
     plugins.getByRole("button", { name: "Update Orka Plugin" }),
   ).toBeDisabled();
   await remove.click();
   await expect(plugins.getByRole("alert")).toHaveCount(0);
   await expect(plugins).toContainText("OpenCodeNot installed");
+  await expect(remove).toHaveCount(0);
+});
+
+test("explains why the OpenCode setup couldn’t install and what it kept", async ({
+  page,
+}) => {
+  const message =
+    "OpenCode already has a plugin at ~/.config/opencode/plugins/orka/index.ts that Orka didn’t install. Move it away, then try again.";
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "opencode", status: "not_installed", installedVersion: null },
+      ),
+      installError: { message },
+      installKept: ["~/.config/opencode/skills/orka-operate"],
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await plugins
+    .getByRole("button", {
+      name: "Install Orka plugin for OpenCode",
+      exact: true,
+    })
+    .click();
+  await expect(plugins.getByRole("alert")).toHaveText(message);
+  await expect(plugins).toContainText("OpenCodeCouldn’t install");
+  await plugins
+    .getByRole("button", { name: "Retry install for OpenCode", exact: true })
+    .click();
+  await expect(plugins.getByRole("alert")).toHaveCount(0);
+  await expect(plugins).toContainText("Reopen OpenCode to use the plugin.");
+  await expect(plugins).toContainText(
+    "Kept ~/.config/opencode/skills/orka-operate, which differs from Orka’s copy.",
+  );
+  await expect(
+    plugins.getByRole("button", {
+      name: "Remove Orka plugin from OpenCode",
+      exact: true,
+    }),
+  ).toBeEnabled();
 });
 
 test("connector installation instructions open the maintained guide and recover from browser failure", async ({
