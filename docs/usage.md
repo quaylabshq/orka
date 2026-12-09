@@ -148,10 +148,11 @@ The footer updates while the panel is open, stays visible below scrolling issues
 and clears when the pass finishes or fails. The header shows **Syncing…** during
 active work, so you can close and reopen the panel without losing progress.
 
-Missing source folders appear first under **Needs you**. When more than three
-items need attention, the panel shows the first three and offers to show the
-remaining items. Choose **Show fewer** to return to the first three. The count
-includes all items.
+**Needs you** groups notifications by project. Projects with missing source
+folders appear first, with **Reconnect** at the top of their lists. A project
+with more than three notifications starts collapsed. Select any project heading
+to show or hide all of its notifications. The heading shows the project's count
+even when collapsed.
 
 A resource with a failed upload, local edits, and an incoming update appears
 once, with its related details kept together. The attention count includes
