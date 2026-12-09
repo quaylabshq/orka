@@ -114,9 +114,23 @@ function setPluginState(changes: Partial<PluginState>) {
 
 const listFormat = new Intl.ListFormat("en", { type: "conjunction" });
 
-function keptNote(paths: readonly string[]) {
+function keptPaths(paths: readonly string[]) {
   const one = paths.length === 1;
-  return `Kept ${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Orka’s ${one ? "copy" : "copies"}.`;
+  return `${listFormat.format(paths)}, which ${one ? "differs" : "differ"} from Orka’s ${one ? "copy" : "copies"}`;
+}
+
+function PathText({ text }: { text: string }) {
+  return Array.from(
+    text.matchAll(/(?:~\/)?[^\s/]*\/|[^\s/]+|\s+/g),
+    ({ 0: piece, index }) =>
+      piece.endsWith("/") || text[index - 1] === "/" ? (
+        <span key={index} className="connector-path-part">
+          {piece}
+        </span>
+      ) : (
+        piece
+      ),
+  );
 }
 
 async function run(action: "check" | "update") {
@@ -198,7 +212,14 @@ async function remove() {
       removed: true,
     });
   } catch (error) {
+    const latest = await invoke<PluginUpdateStatus>("plugin_update_status")
+      .then(({ hosts }) => hosts.find(({ host }) => host === "opencode"))
+      .catch(() => undefined);
+    const hosts = report.hosts.map((entry) =>
+      latest && entry.host === latest.host ? latest : entry,
+    );
     setPluginState({
+      report: { ...report, hosts },
       pending: null,
       failed: "remove",
       reason: typeof error === "string" ? error : null,
@@ -298,8 +319,13 @@ export function SettingsPluginUpdates() {
                         : undefined
                     }
                   >
-                    {installedVersion ? `${installedVersion} · ` : ""}
+                    {installedVersion && status !== "not_found"
+                      ? `${installedVersion} · `
+                      : ""}
                     {statusLabels[status]}
+                    {status === "not_found" && entry.removable
+                      ? " · Orka plugin files remain"
+                      : ""}
                   </span>
                   {entry.removable && status !== "default_profile_required" && (
                     <Button
@@ -362,29 +388,35 @@ export function SettingsPluginUpdates() {
       ) : null}
       {kept?.length ? (
         <div className="connector-card-section">
-          <p aria-live="polite">{keptNote(kept)}</p>
+          <p aria-live="polite">
+            <PathText text={`Kept ${keptPaths(kept)}.`} />
+          </p>
         </div>
       ) : null}
       {messages?.map(({ host, message }) => (
         <div key={host} className="connector-card-section">
-          <p role="alert">{message}</p>
+          <p role="alert">
+            <PathText text={message ?? ""} />
+          </p>
         </div>
       ))}
       {removed && (
         <div className="connector-card-section">
           <p aria-live="polite">
-            Removed Orka’s plugin and skills from OpenCode.
-            {removedKept.length ? ` ${keptNote(removedKept)}` : ""} The orka
-            connector stays in OpenCode’s configuration until you delete it
-            there.
+            <PathText
+              text={`Removed Orka’s plugin and skills from OpenCode${removedKept.length ? `, except ${keptPaths(removedKept)}` : ""}.`}
+            />{" "}
+            The orka connector stays in OpenCode’s configuration until you
+            delete it there.
           </p>
         </div>
       )}
       {failed === "remove" && (
         <div className="connector-card-section">
           <p role="alert">
-            Couldn’t remove the Orka plugin from OpenCode.
-            {reason ? ` ${reason}` : ""}
+            <PathText
+              text={reason ?? "Couldn’t remove the Orka plugin from OpenCode."}
+            />
           </p>
         </div>
       )}

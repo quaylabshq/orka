@@ -90,6 +90,7 @@ export async function settingsFixture(
       removeDelay?: number;
       removeError?: boolean | string;
       removeKept?: string[];
+      afterRemoveError?: PluginUpdateStatus["hosts"][number];
     };
     role?: "owner" | "admin" | "member";
     queued?: boolean;
@@ -781,6 +782,13 @@ export async function settingsFixture(
             if (controls.pluginRemoveError) {
               const failure = controls.pluginRemoveError;
               controls.pluginRemoveError = false;
+              const left = options.pluginUpdates?.afterRemoveError;
+              const report = controls.pluginUpdateStatus;
+              if (left) {
+                report.hosts = report.hosts.map((entry) =>
+                  entry.host === left.host ? left : entry,
+                );
+              }
               throw typeof failure === "string"
                 ? failure
                 : new Error("Plugin removal failed");

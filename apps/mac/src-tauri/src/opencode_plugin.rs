@@ -78,9 +78,6 @@ struct Sidecar {
     /// the SHA-256 of what it wrote.
     #[serde(default)]
     files: BTreeMap<String, String>,
-    /// The connector command Orka registered, while it is still registered.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    connector: Option<Vec<String>>,
     /// An `orka` connector entry was in place after an install. If it is gone
     /// later, the person deleted it, so Orka leaves it deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -103,6 +100,118 @@ enum Recorded {
     /// A sidecar Orka cannot read, which an update replaces.
     Unreadable,
     Found(Sidecar),
+}
+
+/// What stops an install, update or removal of Orka's OpenCode setup.
+enum Problem {
+    /// A link or a file where Orka needs a folder.
+    NotFolder(PathBuf),
+    /// `skills/` or `plugins/` links to a folder that is missing or that
+    /// isn't the person's.
+    ForeignLink(PathBuf),
+    /// `skills/` or `plugins/` links into the second folder, which another
+    /// assistant reads.
+    SharedLink(PathBuf, PathBuf),
+    /// Something other than a regular file where Orka writes a file.
+    NotFile(PathBuf),
+    /// A plugin under Orka's name that Orka didn't install.
+    OtherPlugin(PathBuf),
+    CreateFolder(PathBuf),
+    Read(PathBuf),
+    Write(PathBuf),
+    Delete(PathBuf),
+    /// OpenCode's CLI failed to add the connector.
+    Register,
+    /// OpenCode's CLI ran, but the connector isn't in its configuration.
+    Unregistered,
+    Unsupported,
+    Package,
+    Other(String),
+}
+
+impl From<String> for Problem {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl Problem {
+    /// What Settings shows, in words people can act on, while installing or
+    /// updating, or when `removing`. Every message about Orka's OpenCode
+    /// files is written here.
+    fn explain(&self, removing: bool) -> String {
+        let into = if removing {
+            "delete files in"
+        } else {
+            "write into"
+        };
+        let parent = |path: &Path| shown(path.parent().unwrap_or(path));
+        match self {
+            Self::NotFolder(path) => format!(
+                "Orka won’t {into} {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+                shown(path)
+            ),
+            Self::ForeignLink(link) => format!(
+                "Orka won’t {into} {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+                shown(link)
+            ),
+            Self::SharedLink(link, folder) if removing => format!(
+                "Orka won’t {into} {}, because it links into {}, which another assistant also reads. Move it away, then try again.",
+                shown(link),
+                shown(folder)
+            ),
+            Self::SharedLink(link, folder) => format!(
+                "Orka won’t {into} {}, because it links into {}, which another assistant also reads. Link it to a different folder, then try again.",
+                shown(link),
+                shown(folder)
+            ),
+            Self::NotFile(path) => format!(
+                "{} isn’t a regular file, so Orka won’t replace it. Move it away, then try again.",
+                shown(path)
+            ),
+            Self::OtherPlugin(path) => format!(
+                "OpenCode already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
+                shown(path)
+            ),
+            Self::CreateFolder(folder) => format!(
+                "Couldn’t create the folder {}. Check that you can change {}, then try again.",
+                shown(folder),
+                shown(
+                    folder
+                        .ancestors()
+                        .skip(1)
+                        .find(|ancestor| ancestor.is_dir())
+                        .unwrap_or(folder)
+                )
+            ),
+            Self::Read(file) => format!(
+                "Couldn’t read {}. Check its permissions, then try again.",
+                shown(file)
+            ),
+            Self::Write(file) => format!(
+                "Couldn’t write {}. Check that you can change {}, then try again.",
+                shown(file),
+                parent(file)
+            ),
+            Self::Delete(file) => format!(
+                "Couldn’t delete {}. Check that you can change {}, then try again.",
+                shown(file),
+                parent(file)
+            ),
+            Self::Register => {
+                "OpenCode couldn’t add Orka’s connector. Check that OpenCode opens, then try again."
+                    .into()
+            }
+            Self::Unregistered => {
+                "OpenCode didn’t add Orka’s connector to its configuration. Try again.".into()
+            }
+            Self::Unsupported => "OpenCode 2.4 or later isn’t installed.".into(),
+            Self::Package => {
+                "The Orka plugin package is unavailable. Reinstall Orka and try again.".into()
+            }
+            Self::Other(error) => error.clone(),
+        }
+    }
 }
 
 pub(super) struct OpenCode {
@@ -218,7 +327,7 @@ impl OpenCode {
     /// it couldn't finish.
     fn finish(
         &self,
-        applied: Result<BTreeSet<String>>,
+        applied: std::result::Result<BTreeSet<String>, Problem>,
         done: Status,
         failed: Status,
     ) -> HostStatus {
@@ -232,9 +341,9 @@ impl OpenCode {
                     .collect();
             }
             Ok(_) => after.status = failed,
-            Err(reason) => {
+            Err(problem) => {
                 after.status = failed;
-                after.message = Some(reason);
+                after.message = Some(problem.explain(false));
             }
         }
         after
@@ -242,20 +351,35 @@ impl OpenCode {
 
     /// Removes the unchanged files Orka recorded and its sidecar. A file
     /// changed since Orka wrote it stays, and so does the connector entry.
-    /// The result lists what is left under Orka's names.
+    /// The result lists what is left under Orka's names. A path Orka can't
+    /// safely reach fails the removal once the rest is removed, and keeps the
+    /// sidecar, so Settings never reports a plugin removed that still runs.
     pub(super) fn remove(&self) -> Result<HostStatus> {
-        let recorded = match self.recorded() {
-            Recorded::Found(recorded) => recorded.files,
+        let recorded = self.recorded();
+        let files = match &recorded {
+            Recorded::Found(sidecar) => sidecar.files.clone(),
             // Without a readable record, only files identical to this Orka's.
-            Recorded::Unreadable => self.sidecar(&BTreeSet::new(), None, false).files,
+            Recorded::Unreadable => self.sidecar(&BTreeSet::new(), false).files,
             Recorded::Missing => BTreeMap::new(),
         };
-        for (path, digest) in &recorded {
-            self.remove_unchanged(path, Some(digest))?;
+        let removing = |problem: Problem| problem.explain(true);
+        let mut refused = None;
+        for (path, digest) in &files {
+            if let Err(problem) = owned(&self.config, path) {
+                refused = refused.or(Some(problem));
+                continue;
+            }
+            self.remove_unchanged(path, Some(digest))
+                .map_err(removing)?;
         }
-        self.remove_unchanged(SIDECAR, None)?;
+        if let Some(problem) = refused {
+            return Err(removing(problem));
+        }
+        if !matches!(recorded, Recorded::Missing) {
+            self.remove_unchanged(SIDECAR, None).map_err(removing)?;
+        }
         let mut status = self.inspect(None);
-        status.kept = recorded
+        status.kept = files
             .keys()
             .chain(self.files.keys())
             .filter(|path| {
@@ -282,12 +406,7 @@ impl OpenCode {
     }
 
     /// The record of this Orka's setup, without the skill folders it kept.
-    fn sidecar(
-        &self,
-        kept: &BTreeSet<String>,
-        connector: Option<Vec<String>>,
-        connected: bool,
-    ) -> Sidecar {
+    fn sidecar(&self, kept: &BTreeSet<String>, connected: bool) -> Sidecar {
         Sidecar {
             command: self.command.clone(),
             profile: self.profile.clone(),
@@ -298,7 +417,6 @@ impl OpenCode {
                 .filter(|(path, _)| !in_kept(kept, path))
                 .map(|(path, bytes)| (path.clone(), db::digest(bytes)))
                 .collect(),
-            connector,
             connected,
         }
     }
@@ -322,7 +440,7 @@ impl OpenCode {
         let Ok(plan) = self.plan(&self.config, recorded) else {
             return false;
         };
-        let expected = self.sidecar(&plan.kept, None, false);
+        let expected = self.sidecar(&plan.kept, false);
         let files = sidecar
             .files
             .iter()
@@ -333,7 +451,7 @@ impl OpenCode {
             && files.eq(&expected.files)
             && plan.writes.is_empty()
             && match self.registered() {
-                Some(entry) => !self.stale_connector(&entry, sidecar),
+                Some(entry) => !self.stale_connector(&entry),
                 None => sidecar.connected,
             }
     }
@@ -343,21 +461,16 @@ impl OpenCode {
     /// while Orka's sidecar is there; in a skill folder, while it is
     /// unchanged since Orka wrote it. A skill folder with any other differing
     /// file is kept as it is. Anything else in the way stops the install.
-    fn plan(&self, base: &Path, recorded: &Recorded) -> Result<Plan> {
+    fn plan(&self, base: &Path, recorded: &Recorded) -> std::result::Result<Plan, Problem> {
         let mut plan = Plan::default();
         for (path, bytes) in &self.files {
             let (root, target) = owned(base, path)?;
             let current = match fs::symlink_metadata(&target) {
                 Err(error) if error.kind() == ErrorKind::NotFound => None,
                 Ok(metadata) if metadata.is_file() => {
-                    Some(fs::read(&target).map_err(|_| unreadable(&self.config.join(path)))?)
+                    Some(fs::read(&target).map_err(|_| Problem::Read(target.clone()))?)
                 }
-                _ => {
-                    return Err(format!(
-                        "{} isn’t a regular file, so Orka won’t replace it. Move it away, then try again.",
-                        shown(&self.config.join(path))
-                    ))
-                }
+                _ => return Err(Problem::NotFile(target)),
             };
             if current.as_ref() == Some(bytes) {
                 continue;
@@ -375,22 +488,29 @@ impl OpenCode {
             } else if let Some(folder) = skill_folder(path) {
                 plan.kept.insert(folder.to_owned());
             } else {
-                return Err(format!(
-                    "OpenCode already has a plugin at {} that Orka didn’t install. Move it away, then try again.",
-                    shown(&self.config.join(path))
-                ));
+                return Err(Problem::OtherPlugin(target));
             }
         }
         plan.writes.retain(|(path, ..)| !in_kept(&plan.kept, path));
         Ok(plan)
     }
 
-    /// An entry Orka registered that names another Orka, such as one moved
-    /// since. A different entry is the person's own and stays as it is.
-    fn stale_connector(&self, entry: &Option<Vec<String>>, recorded: &Sidecar) -> bool {
-        recorded.connector.is_some()
-            && *entry == recorded.connector
-            && entry.as_ref() != Some(&self.connector_command())
+    /// An `orka` entry that runs an Orka app with this profile's arguments
+    /// from another location, such as one that has moved since it was
+    /// registered. Any other entry, including a remote connector or one for
+    /// another profile, is the person's and stays as it is.
+    fn stale_connector(&self, entry: &Option<Vec<String>>) -> bool {
+        let expected = self.connector_command();
+        entry.as_ref().is_some_and(|command| {
+            *command != expected
+                && command.get(1..) == expected.get(1..)
+                && matches!(
+                    Path::new(&command[0])
+                        .file_name()
+                        .and_then(|name| name.to_str()),
+                    Some("portable-workspace-mac" | "orka-desktop")
+                )
+        })
     }
 
     /// Orka's connector entry in OpenCode's global configuration, if any, as
@@ -414,81 +534,94 @@ impl OpenCode {
     }
 
     /// Writes Orka's files and sidecar and registers the connector when it is
-    /// missing, unless the person deleted it, or is an older one Orka
-    /// registered. Returns the skill folders it kept.
-    fn apply(&self) -> Result<BTreeSet<String>> {
-        let cli = self
-            .cli
-            .as_ref()
-            .ok_or("OpenCode 2.4 or later isn’t installed.")?;
+    /// missing, unless the person deleted it, or when it runs Orka from an
+    /// old location. Returns the skill folders it kept.
+    fn apply(&self) -> std::result::Result<BTreeSet<String>, Problem> {
+        let cli = self.cli.as_ref().ok_or(Problem::Unsupported)?;
         let recorded = self.recorded();
-        fs::create_dir_all(&self.config).map_err(|_| unwritable(&self.config))?;
-        let base = self
-            .config
-            .canonicalize()
-            .map_err(|_| unwritable(&self.config))?;
+        let base = fs::create_dir_all(&self.config)
+            .and_then(|()| self.config.canonicalize())
+            .map_err(|_| Problem::CreateFolder(self.config.clone()))?;
         let plan = self.plan(&base, &recorded)?;
-        for (path, root, target) in &plan.writes {
-            let parent = target.parent().ok_or("Missing parent")?;
-            packages::safe_directory(root, parent).map_err(|_| unwritable(parent))?;
-            db::atomic(target, &self.files[path]).map_err(|_| unwritable(target))?;
-        }
         let recorded = match recorded {
             Recorded::Found(recorded) => Some(recorded),
             _ => None,
         };
-        // Files an earlier package had and this one doesn't.
-        for (path, digest) in recorded.iter().flat_map(|recorded| &recorded.files) {
-            if !self.files.contains_key(path) && !in_kept(&plan.kept, path) {
-                self.remove_unchanged(path, Some(digest))?;
-            }
-        }
-        let expected = self.connector_command();
-        let entry = self.registered();
+        let previous = recorded.as_ref().map(|recorded| &recorded.files);
         let connected = recorded.as_ref().is_some_and(|recorded| recorded.connected);
-        let stale = match (&entry, &recorded) {
-            (Some(entry), Some(recorded)) => self.stale_connector(entry, recorded),
-            _ => false,
-        };
-        // The sidecar records the files even if registering fails, so a later
-        // update or removal still knows them.
-        let registered = if (entry.is_none() && !connected) || stale {
-            self.register(cli, &expected).and_then(|()| {
-                self.registered()
-                    .filter(|entry| entry.as_ref() == Some(&expected))
-                    .map(|_| ())
-                    .ok_or_else(|| {
-                        "OpenCode didn’t add Orka’s connector to its configuration. Try again."
-                            .to_owned()
-                    })
-            })
+        // The record starts as what is on disk now: each file Orka will
+        // replace keeps its recorded digest until it is written.
+        let mut sidecar = self.sidecar(&plan.kept, connected);
+        for (path, ..) in &plan.writes {
+            match previous.and_then(|files| files.get(path)) {
+                Some(digest) => sidecar.files.insert(path.clone(), digest.clone()),
+                None => sidecar.files.remove(path),
+            };
+        }
+        let obsolete: Vec<_> = previous
+            .into_iter()
+            .flatten()
+            .filter(|(path, _)| !self.files.contains_key(*path) && !in_kept(&plan.kept, path))
+            .collect();
+        sidecar.files.extend(
+            obsolete
+                .iter()
+                .map(|(path, digest)| (path.to_string(), digest.to_string())),
+        );
+        let before = sidecar.files.clone();
+        let outcome = self.write(cli, &plan, &obsolete, &mut sidecar);
+        sidecar.connected = connected || self.registered().is_some();
+        // Even after a failure, record the files Orka wrote so far, so an
+        // update or removal still recognizes them.
+        let saved = if outcome.is_ok() || recorded.is_some() || sidecar.files != before {
+            let (_, target) = owned(&base, SIDECAR)?;
+            let bytes = serde_json::to_vec_pretty(&sidecar).map_err(|e| e.to_string())?;
+            db::atomic(&target, &bytes).map_err(|_| Problem::Write(target))
         } else {
             Ok(())
         };
-        let entry = self.registered();
-        let connector = match entry.clone().flatten() {
-            Some(command) if command == expected => Some(command),
-            Some(command)
-                if recorded.as_ref().and_then(|r| r.connector.as_ref()) == Some(&command) =>
-            {
-                Some(command)
-            }
-            _ => None,
-        };
-        let sidecar = self.sidecar(&plan.kept, connector, connected || entry.is_some());
-        let sidecar = serde_json::to_vec_pretty(&sidecar).map_err(|e| e.to_string())?;
-        let (_, target) = owned(&base, SIDECAR)?;
-        db::atomic(&target, &sidecar).map_err(|_| unwritable(&target))?;
-        registered.map(|()| plan.kept)
+        outcome.and(saved).map(|()| plan.kept)
     }
 
-    fn register(&self, cli: &Path, command: &[String]) -> Result<()> {
-        const ERROR: &str =
-            "OpenCode couldn’t add Orka’s connector. Check that OpenCode opens, then try again.";
-        let config_home = self
-            .config
-            .parent()
-            .ok_or("Missing OpenCode configuration folder")?;
+    /// The steps of `apply` after planning. `sidecar.files` follows each file
+    /// written or removed.
+    fn write(
+        &self,
+        cli: &Path,
+        plan: &Plan,
+        obsolete: &[(&String, &String)],
+        sidecar: &mut Sidecar,
+    ) -> std::result::Result<(), Problem> {
+        for (path, root, target) in &plan.writes {
+            let parent = target.parent().ok_or(Problem::Package)?;
+            packages::safe_directory(root, parent)
+                .map_err(|_| Problem::CreateFolder(parent.to_path_buf()))?;
+            db::atomic(target, &self.files[path]).map_err(|_| Problem::Write(target.clone()))?;
+            sidecar
+                .files
+                .insert(path.clone(), db::digest(&self.files[path]));
+        }
+        // Files an earlier package had and this one doesn't.
+        for (path, digest) in obsolete {
+            self.remove_unchanged(path, Some(*digest))?;
+            sidecar.files.remove(*path);
+        }
+        let entry = self.registered();
+        let stale = entry
+            .as_ref()
+            .is_some_and(|entry| self.stale_connector(entry));
+        if (entry.is_none() && !sidecar.connected) || stale {
+            let expected = self.connector_command();
+            self.register(cli, &expected)?;
+            self.registered()
+                .filter(|entry| entry.as_ref() == Some(&expected))
+                .ok_or(Problem::Unregistered)?;
+        }
+        Ok(())
+    }
+
+    fn register(&self, cli: &Path, command: &[String]) -> std::result::Result<(), Problem> {
+        let config_home = self.config.parent().ok_or(Problem::Register)?;
         let mut process = Command::new(cli);
         process
             .args(["mcp", "add", "--global", SERVER, "--"])
@@ -500,10 +633,10 @@ impl OpenCode {
             .env_remove("OPENCODE_CONFIG_DIR")
             .env("PATH", native::cli_path(cli))
             .current_dir("/");
-        let output =
-            session_launcher::output(&mut process, Duration::from_secs(12)).map_err(|_| ERROR)?;
+        let output = session_launcher::output(&mut process, Duration::from_secs(12))
+            .map_err(|_| Problem::Register)?;
         if !output.status.success() {
-            return Err(ERROR.into());
+            return Err(Problem::Register);
         }
         Ok(())
     }
@@ -516,21 +649,18 @@ impl OpenCode {
 
     /// Removes one of Orka's files if it still has the recorded digest (any
     /// content without one), then its folders once they are empty.
-    fn remove_unchanged(&self, relative: &str, digest: Option<&String>) -> Result<()> {
-        let Ok((root, path)) = owned(&self.config, relative) else {
-            return Ok(());
-        };
+    fn remove_unchanged(
+        &self,
+        relative: &str,
+        digest: Option<&String>,
+    ) -> std::result::Result<(), Problem> {
+        let (root, path) = owned(&self.config, relative)?;
         let unchanged = match self.read(relative) {
             Some(bytes) => digest.is_none_or(|digest| db::digest(&bytes) == *digest),
             None => false,
         };
         if unchanged {
-            fs::remove_file(&path).map_err(|_| {
-                format!(
-                    "Orka couldn’t remove {}. Check that you can change that folder, then try again.",
-                    shown(&self.config.join(relative))
-                )
-            })?;
+            fs::remove_file(&path).map_err(|_| Problem::Delete(path.clone()))?;
         }
         let stops = [
             root,
@@ -549,59 +679,65 @@ impl OpenCode {
 
 /// Where `relative`, one of Orka's paths in its plugin folder or a skill
 /// folder, is under `base`, and the folder Orka may create folders under.
-///
-/// `skills/` and `plugins/` themselves may be links, as dotfile setups often
-/// make them, when they lead to a folder the person owns: only they, and
-/// administrators, can change what is in it. Every folder below and the file
-/// itself must be real, so a link planted there can't send Orka's writes or
-/// removals anywhere else.
-fn owned(base: &Path, relative: &str) -> Result<(PathBuf, PathBuf)> {
-    const INVALID: &str = "The Orka plugin package is unavailable. Reinstall Orka and try again.";
+/// Every folder below `skills/` and `plugins/`, and the file itself, must be
+/// real, so a link planted there can't send Orka's writes or removals
+/// anywhere else.
+fn owned(base: &Path, relative: &str) -> std::result::Result<(PathBuf, PathBuf), Problem> {
     let parts: Vec<_> = Path::new(relative).components().collect();
     if parts.len() < 3
         || !parts
             .iter()
             .all(|part| matches!(part, Component::Normal(_)))
     {
-        return Err(INVALID.into());
+        return Err(Problem::Package);
     }
     let first = parts[0].as_os_str();
     if !(first == "skills" || (first == "plugins" && parts[1].as_os_str() == "orka")) {
-        return Err(INVALID.into());
+        return Err(Problem::Package);
     }
     let top = base.join(first);
-    let not_folder = |path: &Path| {
-        format!(
-            "{} is a link or a file where Orka needs a folder, so Orka won’t install there. Move it away, then try again.",
-            shown(path)
-        )
-    };
     let (root, mut folder) = match fs::symlink_metadata(&top) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            let person = unsafe { libc::geteuid() };
-            let target = fs::canonicalize(&top)
-                .ok()
-                .filter(|target| {
-                    fs::metadata(target).is_ok_and(|meta| meta.is_dir() && meta.uid() == person)
-                })
-                .ok_or_else(|| {
-                    format!(
-                        "{} links to a folder that is missing or that you don’t own, so Orka won’t install there.",
-                        shown(&top)
-                    )
-                })?;
+            let target = linked_folder(&top)?;
             (target.clone(), target)
         }
-        Ok(metadata) if !metadata.is_dir() => return Err(not_folder(&top)),
+        Ok(metadata) if !metadata.is_dir() => return Err(Problem::NotFolder(top)),
         _ => (base.to_path_buf(), top),
     };
     for part in &parts[1..parts.len() - 1] {
         folder.push(part);
         if fs::symlink_metadata(&folder).is_ok_and(|metadata| !metadata.is_dir()) {
-            return Err(not_folder(&folder));
+            return Err(Problem::NotFolder(folder));
         }
     }
     Ok((root, folder.join(parts[parts.len() - 1])))
+}
+
+/// Where a linked `skills/` or `plugins/` folder leads, when Orka may follow
+/// it. Dotfile setups often link these folders, so Orka follows a link to a
+/// folder the person owns, which only they and administrators can change.
+/// It refuses one that leads into a folder another assistant reads, where
+/// Orka's OpenCode skills would load in that assistant too.
+fn linked_folder(link: &Path) -> std::result::Result<PathBuf, Problem> {
+    let person = unsafe { libc::geteuid() };
+    let target = fs::canonicalize(link)
+        .ok()
+        .filter(|target| {
+            fs::metadata(target).is_ok_and(|meta| meta.is_dir() && meta.uid() == person)
+        })
+        .ok_or_else(|| Problem::ForeignLink(link.to_path_buf()))?;
+    let assistant_folders = crate::global_skills::roots()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, root)| Ok(root))
+        .chain([native::codex_home(), native::claude_home()]);
+    for folder in assistant_folders.flatten() {
+        // A folder that doesn't exist can't hold the link's target.
+        if fs::canonicalize(&folder).is_ok_and(|folder| target.starts_with(folder)) {
+            return Err(Problem::SharedLink(link.to_path_buf(), folder));
+        }
+    }
+    Ok(target)
 }
 
 /// The skill folder, like `skills/orka-operate`, that holds `path`.
@@ -623,20 +759,6 @@ fn shown(path: &Path) -> String {
         Some(relative) => Path::new("~").join(relative).display().to_string(),
         None => path.display().to_string(),
     }
-}
-
-fn unwritable(path: &Path) -> String {
-    format!(
-        "Orka couldn’t write to {}. Check that you can change that folder, then try again.",
-        shown(path)
-    )
-}
-
-fn unreadable(path: &Path) -> String {
-    format!(
-        "Orka couldn’t read {}. Check its permissions, then try again.",
-        shown(path)
-    )
 }
 
 /// The plugin and skills Orka installs, from the package bundled with Orka.

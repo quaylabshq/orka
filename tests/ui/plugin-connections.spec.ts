@@ -852,7 +852,10 @@ for (const viewport of [
           ),
         ],
         removeDelay: 600,
-        removeKept: ["~/.config/opencode/skills/orka-operate"],
+        removeKept: [
+          "~/.config/opencode/skills/orka-operate",
+          "~/.config/opencode/skills/orka-share-selected",
+        ],
       },
     });
     await settings
@@ -886,8 +889,9 @@ for (const viewport of [
     await expect(removing).toHaveText("Removing…");
     await expect(update).toBeDisabled();
     const removed =
-      "Removed Orka’s plugin and skills from OpenCode. Kept ~/.config/opencode/skills/orka-operate, which differs from Orka’s copy. The orka connector stays in OpenCode’s configuration until you delete it there.";
+      "Removed Orka’s plugin and skills from OpenCode, except ~/.config/opencode/skills/orka-operate and ~/.config/opencode/skills/orka-share-selected, which differ from Orka’s copies. The orka connector stays in OpenCode’s configuration until you delete it there.";
     await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
+    await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
     await expect(plugins).toContainText("OpenCodeNot installed");
     await expect(remove).toHaveCount(0);
     expect(
@@ -930,11 +934,25 @@ for (const viewport of [
   });
 }
 
+async function expectPathsWrapAtSlashes(note: Locator) {
+  const parts = await note.evaluate((element) => {
+    const line = parseFloat(getComputedStyle(element).lineHeight);
+    return [...element.querySelectorAll(".connector-path-part")].map(
+      (part) => ({
+        text: part.textContent,
+        lines: Math.round(part.getBoundingClientRect().height / line),
+      }),
+    );
+  });
+  expect(parts.length).toBeGreaterThan(0);
+  expect(parts.filter(({ lines }) => lines !== 1)).toEqual([]);
+}
+
 test("can retry removing the OpenCode setup after a failure", async ({
   page,
 }) => {
   const reason =
-    "Orka couldn’t remove ~/.config/opencode/plugins/orka/index.ts. Check that you can change that folder, then try again.";
+    "Couldn’t delete ~/.config/opencode/plugins/orka/index.ts. Check that you can change ~/.config/opencode/plugins/orka, then try again.";
   const settings = await settingsFixture(page, {
     noProjects: true,
     pluginUpdates: {
@@ -944,11 +962,17 @@ test("can retry removing the OpenCode setup after a failure", async ({
         {
           host: "opencode",
           status: "not_found",
-          installedVersion: null,
+          installedVersion: "0.3.3",
           removable: true,
         },
       ),
       removeError: reason,
+      afterRemoveError: {
+        host: "opencode",
+        status: "update_available",
+        installedVersion: "0.3.3",
+        removable: true,
+      },
     },
   });
   await settings
@@ -959,18 +983,20 @@ test("can retry removing the OpenCode setup after a failure", async ({
     exact: true,
   });
   await expect(plugins).toContainText("CodexNot found on this Mac");
-  await expect(plugins).toContainText("OpenCodeNot found on this Mac");
+  await expect(
+    plugins.getByText("Not found on this Mac · Orka plugin files remain", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(plugins).not.toContainText("0.3.3 · Not found");
   const remove = plugins.getByRole("button", {
     name: "Remove Orka plugin from OpenCode",
     exact: true,
   });
   await remove.click();
-  await expect(plugins.getByRole("alert")).toHaveText(
-    `Couldn’t remove the Orka plugin from OpenCode. ${reason}`,
-  );
-  await expect(
-    plugins.getByRole("button", { name: "Update Orka Plugin" }),
-  ).toBeDisabled();
+  await expect(plugins.getByRole("alert")).toHaveText(reason);
+  await expect(plugins).toContainText("OpenCode0.3.3 · Update available");
+  await expect(remove).toBeEnabled();
   await remove.click();
   await expect(plugins.getByRole("alert")).toHaveCount(0);
   await expect(plugins).toContainText("OpenCodeNot installed");
@@ -1008,6 +1034,7 @@ test("explains why the OpenCode setup couldn’t install and what it kept", asyn
     })
     .click();
   await expect(plugins.getByRole("alert")).toHaveText(message);
+  await expectPathsWrapAtSlashes(plugins.getByRole("alert"));
   await expect(plugins).toContainText("OpenCodeCouldn’t install");
   await plugins
     .getByRole("button", { name: "Retry install for OpenCode", exact: true })

@@ -116,7 +116,6 @@ fn install_writes_the_plugin_skills_and_sidecar_and_registers_once() {
     assert_eq!(sidecar["command"], ORKA);
     assert_eq!(sidecar["profile"], "default");
     assert_eq!(sidecar["version"], version());
-    assert_eq!(sidecar["connector"], json!([ORKA, "--orka-plugin"]));
     assert_eq!(sidecar["connected"], true);
     assert_eq!(sidecar["files"].as_object().unwrap().len(), 6);
     assert_eq!(
@@ -149,6 +148,8 @@ fn an_existing_orka_connector_is_kept_and_the_config_is_never_written() {
         "// Mine\n{\n  \"mcp\": {\n    \"servers\": {\n      \"other\": {\"type\": \"local\", \"command\": [\"/bin/echo\", \"a // b\"],},\n      \"orka\": {\"type\": \"local\", \"command\": [\"/elsewhere/orka\", \"--orka-plugin\"]},\n    },\n  },\n  /* \"mcp\" */\n}\n",
         // OpenCode 1.x wrote servers directly under `mcp`.
         "{\"mcp\": {\"orka\": {\"type\": \"remote\", \"url\": \"https://example.invalid/mcp\"}}}",
+        // An Orka app's connector for another profile.
+        "{\"mcp\": {\"servers\": {\"orka\": {\"type\": \"local\", \"command\": [\"/Old/Orka.app/Contents/MacOS/portable-workspace-mac\", \"--orka-plugin\", \"--profile\", \"work\"]}}}}",
     ] {
         let s = setup();
         fs::create_dir_all(&s.config).unwrap();
@@ -161,7 +162,6 @@ fn an_existing_orka_connector_is_kept_and_the_config_is_never_written() {
             config
         );
         assert!(!s.config.join("opencode.json").exists());
-        assert!(s.sidecar().get("connector").is_none());
         assert_eq!(opencode.check_or_update(true, None).status, Status::UpToDate);
         assert!(s.calls().is_empty());
     }
@@ -343,10 +343,13 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     fs::create_dir_all(&elsewhere).unwrap();
     fs::create_dir_all(s.config.join("plugins")).unwrap();
     symlink(&elsewhere, s.config.join("plugins/orka")).unwrap();
-    assert!(message(&s).starts_with(&format!(
-        "{} is a link or a file where Orka needs a folder",
-        s.config.join("plugins/orka").display()
-    )));
+    assert_eq!(
+        message(&s),
+        format!(
+            "Orka won’t write into {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            s.config.join("plugins/orka").display()
+        )
+    );
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
 
     // Nor is a linked file.
@@ -364,7 +367,14 @@ fn install_explains_what_stops_it_and_writes_nothing() {
     fs::set_permissions(&s.config, fs::Permissions::from_mode(0o500)).unwrap();
     let reason = message(&s);
     fs::set_permissions(&s.config, fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(reason.starts_with("Orka couldn’t write to "), "{reason}");
+    assert_eq!(
+        reason,
+        format!(
+            "Couldn’t create the folder {}. Check that you can change {}, then try again.",
+            s.config.join("plugins/orka").display(),
+            s.config.display()
+        )
+    );
 }
 
 #[test]
@@ -403,7 +413,7 @@ fn linked_skills_and_plugins_folders_are_followed_only_to_the_persons_folders() 
         assert_eq!(
             result.message.unwrap(),
             format!(
-                "{} links to a folder that is missing or that you don’t own, so Orka won’t install there.",
+                "Orka won’t write into {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
                 s.config.join("skills").display()
             )
         );
@@ -511,6 +521,161 @@ fn remove_deletes_only_unchanged_files_orka_wrote() {
     assert_eq!(damaged.status, Status::UpdateAvailable);
     assert!(damaged.removable);
     assert!(!opencode.remove().unwrap().removable);
+}
+
+#[test]
+fn remove_fails_with_its_reason_when_the_plugin_folder_became_a_link() {
+    let s = setup();
+    let opencode = s.opencode(ORKA);
+    opencode.install(None);
+    // GNU Stow and similar tools replace a folder with a link to their copy.
+    let stowed = s.config.parent().unwrap().join("stow/orka");
+    fs::create_dir_all(stowed.parent().unwrap()).unwrap();
+    fs::rename(s.config.join("plugins/orka"), &stowed).unwrap();
+    symlink(&stowed, s.config.join("plugins/orka")).unwrap();
+    assert_eq!(
+        opencode.remove().err().unwrap(),
+        format!(
+            "Orka won’t delete files in {}, because it’s a link or a file, not a folder. Move it away, then try again.",
+            s.config.join("plugins/orka").display()
+        )
+    );
+    // The plugin and its record stay where the link leads, so Remove is
+    // still offered. The skills Orka could reach are gone.
+    assert!(stowed.join("index.ts").is_file());
+    assert!(stowed
+        .join(Path::new(SIDECAR).file_name().unwrap())
+        .is_file());
+    assert!(opencode.inspect(None).removable);
+    assert!(!s.config.join("skills/orka-operate").exists());
+
+    // Once the link is moved away, nothing of Orka's is left in OpenCode.
+    fs::remove_file(s.config.join("plugins/orka")).unwrap();
+    let after = opencode.inspect(None);
+    assert_eq!(after.status, Status::NotInstalled);
+    assert!(!after.removable);
+    assert_eq!(fs::read_dir(s.config.join("skills")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_failed_update_records_the_files_it_already_wrote() {
+    let s = setup();
+    let opencode = s.opencode(ORKA);
+    opencode.install(None);
+    let mut sidecar = s.sidecar();
+    sidecar["version"] = json!("0.3.0");
+    let older = [
+        "plugins/orka/index.ts",
+        "skills/orka-claude-handoff/SKILL.md",
+        "skills/orka-operate/SKILL.md",
+    ];
+    for path in older {
+        fs::write(s.config.join(path), "older").unwrap();
+        sidecar["files"][path] = json!(db::digest(b"older"));
+    }
+    fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
+
+    // The update writes the plugin and the first skill, then can't write the next.
+    let locked = s.config.join("skills/orka-operate");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = opencode.check_or_update(true, None);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(failed.status, Status::Error);
+    assert_eq!(
+        failed.message.unwrap(),
+        format!(
+            "Couldn’t write {}. Check that you can change {}, then try again.",
+            locked.join("SKILL.md").display(),
+            locked.display()
+        )
+    );
+    let recorded = s.sidecar();
+    for (path, bundled_path) in [
+        ("plugins/orka/index.ts", "orka/opencode/index.ts"),
+        (
+            "skills/orka-claude-handoff/SKILL.md",
+            "orka/skills/orka-claude-handoff/SKILL.md",
+        ),
+    ] {
+        assert_eq!(recorded["files"][path], db::digest(&bundled(bundled_path)));
+    }
+    assert_eq!(
+        recorded["files"]["skills/orka-operate/SKILL.md"],
+        db::digest(b"older")
+    );
+
+    // Orka still recognizes every file it wrote.
+    assert_eq!(opencode.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(opencode.check_or_update(true, None).status, Status::Updated);
+    let removed = opencode.remove().unwrap();
+    assert!(removed.kept.is_empty(), "{:?}", removed.kept);
+    assert!(!s.config.join("plugins/orka").exists());
+}
+
+#[test]
+fn a_linked_folder_never_leads_into_another_assistants_folder() {
+    let _lock = crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let names = ["ORKA_TEST_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"];
+    let previous = names.map(std::env::var_os);
+    for (name, value) in
+        names
+            .into_iter()
+            .zip([home.clone(), home.join(".codex"), home.join(".claude")])
+    {
+        std::env::set_var(name, value);
+    }
+    let cases = [
+        ("skills", ".agents/skills", ".agents/skills"),
+        ("skills", ".claude/skills/mine", ".claude/skills"),
+        ("plugins", ".codex/plugins", ".codex"),
+        ("skills", ".claude", ".claude"),
+    ];
+    let results = cases.map(|(link, target, _)| {
+        let s = setup();
+        fs::create_dir_all(home.join(target)).unwrap();
+        fs::create_dir_all(&s.config).unwrap();
+        symlink(home.join(target), s.config.join(link)).unwrap();
+        let before = fs::read_dir(home.join(target)).unwrap().count();
+        let result = s.opencode(ORKA).install(None);
+        let written = fs::read_dir(home.join(target)).unwrap().count() - before;
+        (s.config.join(link), result, written)
+    });
+    for (name, value) in names.into_iter().zip(previous) {
+        match value {
+            Some(value) => std::env::set_var(name, value),
+            None => std::env::remove_var(name),
+        }
+    }
+    for ((link, result, written), (_, _, folder)) in results.into_iter().zip(cases) {
+        assert_eq!(result.status, Status::InstallError);
+        assert_eq!(
+            result.message.unwrap(),
+            format!(
+                "Orka won’t write into {}, because it links into ~/{folder}, which another assistant also reads. Link it to a different folder, then try again.",
+                link.display()
+            )
+        );
+        assert_eq!(written, 0, "{folder}");
+    }
+}
+
+#[test]
+fn install_after_remove_moves_orkas_old_connector_to_the_current_app() {
+    let s = setup();
+    let opencode = s.opencode(ORKA);
+    opencode.install(None);
+    opencode.remove().unwrap();
+    let moved = "/Users/someone/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
+    let moved_app = s.opencode(moved);
+    assert_eq!(moved_app.inspect(None).status, Status::NotInstalled);
+    assert_eq!(moved_app.install(None).status, Status::Installed);
+    assert_eq!(s.calls().len(), 2);
+    assert!(s.calls()[1].ends_with(&format!("mcp add --global orka -- {moved} --orka-plugin")));
+    assert_eq!(moved_app.inspect(None).status, Status::UpToDate);
 }
 
 #[test]

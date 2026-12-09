@@ -580,6 +580,49 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: OpenCode install failed with a reason": {
+    kind: "error",
+    open: async (page) => {
+      const message =
+        "Couldn’t create the folder ~/.config/opencode/skills/orka-share-selected. Check that you can change ~/.config/opencode/skills, then try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "opencode",
+                status: "not_installed",
+                installedVersion: null,
+              },
+            ],
+          },
+          installError: { message },
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", {
+          name: "Install Orka plugin for OpenCode",
+          exact: true,
+        })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText(message);
+      await surface
+        .getByRole("button", {
+          name: "Retry install for OpenCode",
+          exact: true,
+        })
+        .click({ trial: true });
+      return surface;
+    },
+  },
   "settings: plugin removal failed": {
     kind: "error",
     open: async (page) => {

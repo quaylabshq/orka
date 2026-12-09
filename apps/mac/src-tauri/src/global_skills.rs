@@ -38,7 +38,7 @@ pub struct Scan {
     usage: Option<skill_usage::Usage>,
 }
 
-fn roots() -> Result<Vec<(String, PathBuf)>> {
+pub(crate) fn roots() -> Result<Vec<(String, PathBuf)>> {
     Ok(vec![
         ("codex".into(), native::codex_home()?.join("skills")),
         ("codex".into(), db::home()?.join(".agents/skills")),

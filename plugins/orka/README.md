@@ -63,14 +63,16 @@ Pi can fetch existing shared memories, skills, and sessions. It can load install
 Use OpenCode 2.4 or later, either the `opencode` CLI or the OpenCode desktop app. Sign in to Orka desktop first. In the default Orka profile, open **Settings → Connections** and select **Install** next to OpenCode. That one action:
 
 - writes Orka's context plugin to `plugins/orka/index.ts` in OpenCode's global configuration folder (`$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode`), with an `orka-hook.json` file beside it that names the Orka app and profile;
-- registers the bridge by running the OpenCode CLI's own `mcp add --global orka`, unless an `orka` server is already configured;
+- registers the bridge by running the OpenCode CLI's own `mcp add --global orka`, unless an `orka` server is already configured. An `orka` server that runs Orka from an earlier location, such as before you moved the app, is registered again for the current one;
 - copies the workflow skills into `skills/` in the same folder, where only OpenCode loads them.
 
 Orka never edits OpenCode's configuration files itself and never reads OpenCode's database. Installing again leaves an unchanged setup alone. If only the OpenCode desktop app is installed, Orka uses the CLI inside it. Reopen OpenCode. If it doesn't show the `orka` server, restart its background service with `opencode service restart`, or with the app's CLI (`/Applications/OpenCode.app/Contents/Resources/opencode-cli`) if you use the app, which can leave that service running after you quit it. Ask OpenCode to check the Orka connection, then approve the request in Orka under **Settings → Connections → Review request**. Orka recognizes the app and the standalone CLI as OpenCode, so access you approve is remembered for either.
 
 The context plugin gives OpenCode the same automatic context as Claude Code and Codex hooks. On each prompt it asks Orka for matching shared memory and adds it to that message, so later turns and restarts keep it. Subagent sessions are skipped. If Orka is slow or fails, the prompt continues without context after at most three seconds. OpenCode keeps all added context for the life of a session, so Orka adds at most 16,000 bytes to one OpenCode session. After that, OpenCode can still ask the bridge for task-specific context.
 
-**Update Orka Plugin** also refreshes the OpenCode setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since. OpenCode has no command that removes an MCP server, so the `orka` entry stays in your OpenCode configuration until you delete it there. If you delete it yourself, Orka doesn't add it back until you select **Install** again.
+**Update Orka Plugin** also refreshes the OpenCode setup, including the app path if Orka has moved. A skill folder that differs from Orka's copy, because you edited it or copied it there yourself, is left as it is, and Orka lists what it kept. **Remove** deletes the files Orka wrote, except any you have changed since, and lists what it left. OpenCode has no command that removes an MCP server, so the `orka` entry stays in your OpenCode configuration until you delete it there. If you delete it yourself, Orka leaves it deleted: OpenCode still shows as up to date and **Install** isn't offered. To add it back, select **Remove**, then **Install**.
+
+`skills/` and `plugins/` can be links to folders you own, as dotfile setups often make them, but not into a folder another assistant reads, such as `~/.agents/skills`, `~/.claude` or `~/.codex`, where Orka's OpenCode skills would load in that assistant too. Orka doesn't follow any other link in its folders. If one is in the way, **Install** and **Remove** say which one to move away. **Remove** still deletes what it can reach, and the plugin stays until you move that link.
 
 If you followed earlier instructions that copied Orka's skills into `~/.agents/skills/`, delete those `orka-*` folders after installing. Codex reads that folder too, and OpenCode would otherwise load both copies.
 
@@ -81,7 +83,7 @@ opencode mcp add --global orka -- \
   /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-If you installed only the OpenCode desktop app, there is no `opencode` command on your `PATH`, so use `/Applications/OpenCode.app/Contents/Resources/opencode-cli` in its place. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. OpenCode then has Orka's tools, but not the workflow skills or automatic context. Don't copy Orka's skill or plugin files into OpenCode's configuration folder yourself: **Install** would keep your copies instead of updating them. To remove a manual setup, delete the `orka` entry in `~/.config/opencode/opencode.json`.
+If you installed only the OpenCode desktop app, there is no `opencode` command on your `PATH`, so use `/Applications/OpenCode.app/Contents/Resources/opencode-cli` in its place. For a named Orka profile, append `--profile <name>` after `--orka-plugin`. OpenCode then has Orka's tools, but not the workflow skills or automatic context. Don't copy Orka's skill or plugin files into OpenCode's configuration folder yourself. **Install** keeps a skill folder you copied instead of updating it, and stops if it finds a plugin file Orka didn't write. To remove a manual setup, delete the `orka` entry in `~/.config/opencode/opencode.json`.
 
 ## Connect Antigravity
 
