@@ -539,6 +539,33 @@ test("an Admin changes only Members’ roles, and a Member reads everyone’s", 
   await expect(member.getByText(/offline/)).toHaveCount(0);
 });
 
+test("a role change that crosses another doesn't claim roles it couldn’t load", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "converted",
+    policyFailure: "conflict",
+  });
+  await button(settings, "Permissions").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await page.evaluate(() => {
+    (window as any).settingsControls.failRefresh = true;
+  });
+  await choose(settings, "Role for Jamie Rivera", "Contributor");
+  const alerts = settings.getByRole("alert");
+  await expect(alerts).toHaveText([
+    "Couldn’t refresh permissions. Retry",
+    "Members or permissions changed.",
+  ]);
+  await page.evaluate(() => {
+    (window as any).settingsControls.failRefresh = false;
+  });
+  await button(settings, "Retry").click();
+  await expect(
+    settings.getByRole("combobox", { name: "Role for Jamie Rivera" }),
+  ).toHaveText("Contributor");
+});
+
 test("a role change that crosses another shows the latest roles", async ({
   page,
 }) => {

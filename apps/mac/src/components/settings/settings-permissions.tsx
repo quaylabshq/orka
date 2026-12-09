@@ -621,14 +621,22 @@ export const SettingsPermissions = forwardRef<
     } catch (cause) {
       if (!active.current) return;
       const status = serviceStatus(cause);
+      if (status === 409) {
+        const latest = await query.refresh();
+        if (active.current)
+          setError(
+            latest
+              ? "Members or permissions changed. The latest roles are shown."
+              : "Members or permissions changed.",
+          );
+        return;
+      }
       setError(
-        status === 409
-          ? "Members or permissions changed. The latest roles are shown."
-          : status === 400 || status === 403 || status === 422
-            ? serviceMessage(cause)
-            : `Couldn’t change the role. ${String(cause)}`,
+        status === 400 || status === 403 || status === 422
+          ? serviceMessage(cause)
+          : `Couldn’t change the role. ${String(cause)}`,
       );
-      if (status === 403 || status === 409) await query.refresh();
+      if (status === 403) await query.refresh();
     } finally {
       locked.current = false;
       if (active.current) setRoleBusy("");
