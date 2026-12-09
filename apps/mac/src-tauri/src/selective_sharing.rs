@@ -998,7 +998,7 @@ fn remember_shared_session(
     let mut binding = indexer::binding(db, resource_id)?;
     let paths = binding["paths"].as_array().map_or(0, Vec::len);
     // An OpenCode copy's binding keeps its mirror path and the base it was
-    // opened with. Once every path of a binding is gone, Orka 0.3.33 and
+    // opened with. Once every path of a binding is gone, Orka 0.3.34 and
     // earlier send a deletion at the binding's base, so that base must not
     // follow a share.
     if paths == 0 {

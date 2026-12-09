@@ -2320,7 +2320,7 @@ fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_los
     let binding = indexer::binding(&f.db, &id).unwrap();
     assert_eq!(binding["paths"], json!([mirror]));
     assert_eq!(binding["nativeId"], opened["nativeId"]);
-    // After a downgrade, Orka 0.3.33 still sends the deletion it sent before
+    // After a downgrade, Orka 0.3.34 still sends the deletion it sent before
     // the share, which the service refuses because the path differs.
     assert_eq!(binding["base"], opened["base"]);
     let released = released_deletion(&f, &binding).unwrap();
@@ -2329,7 +2329,7 @@ fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_los
     assert_ne!(released["logicalPath"], shared["logicalPath"]);
 }
 
-/// The deletion Orka 0.3.33 queues for a session binding that a scan of a
+/// The deletion Orka 0.3.34 queues for a session binding that a scan of a
 /// project sharing sessions automatically does not find, which is every Pi,
 /// OpenCode or Antigravity binding: `scan_source`'s absent-binding pass and
 /// `collect` in `indexer.rs` at 9b8ea7e, for a session that is not open and
