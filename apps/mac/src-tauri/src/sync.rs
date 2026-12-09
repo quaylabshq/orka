@@ -1,6 +1,6 @@
 use crate::{
-    auth,
     db::{self, Result},
+    host::TokenSource,
     indexer, native, packages,
     sync_queue::{Outcome, Priority, SyncQueue, WORKSPACE},
     sync_schedule::Interval,
@@ -65,6 +65,15 @@ pub(crate) async fn request_at(
     method: &str,
     path: &str,
 ) -> Result<reqwest::RequestBuilder> {
+    request_with(crate::host::get().tokens(), owner, base, method, path).await
+}
+async fn request_with(
+    tokens: &dyn TokenSource,
+    owner: &str,
+    base: &str,
+    method: &str,
+    path: &str,
+) -> Result<reqwest::RequestBuilder> {
     db::validate_url(base)?;
     Ok(reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -79,7 +88,8 @@ pub(crate) async fn request_at(
         )
         .header("X-Orka-Governance", "1")
         .bearer_auth(
-            auth::token_for_service(owner, base)
+            tokens
+                .token(owner, base)
                 .await
                 .map_err(|e| format!("Sync authentication: {e}"))?,
         ))
@@ -4215,6 +4225,58 @@ pub fn capture_held(db: &rusqlite::Connection, project: &str) -> Result<bool> {
 }
 
 #[cfg(test)]
+mod request_tests {
+    use super::*;
+    use crate::{host::TokenFuture, test_http::read_head};
+    use tokio::io::{AsyncWriteExt, BufReader};
+
+    struct StaticToken;
+
+    impl TokenSource for StaticToken {
+        fn token<'a>(&'a self, _: &'a str, _: &'a str) -> TokenFuture<'a> {
+            Box::pin(async { Ok("static-token".to_owned()) })
+        }
+        fn fresh_token(&self, _: &str, _: &str) -> Result<Option<String>> {
+            Ok(Some("static-token".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_carry_the_token_and_governance_header_and_refuse_redirects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let head = read_head(&mut socket).await;
+            socket
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            head
+        });
+        let response = request_with(&StaticToken, "owner", &origin, "GET", "/v2/instance")
+            .await
+            .unwrap()
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        let (route, headers) = server.await.unwrap();
+        assert_eq!(route, "GET /v2/instance");
+        for header in [
+            ("authorization", "Bearer static-token"),
+            ("x-orka-governance", "1"),
+        ] {
+            assert!(
+                headers.contains(&(header.0.to_owned(), header.1.to_owned())),
+                "{headers:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "memory_upload_review_tests.rs"]
 mod memory_upload_review_tests;
 
@@ -5247,7 +5309,7 @@ mod queue_tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let owner = uuid::Uuid::new_v4().to_string();
         db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
-        auth::test_session(
+        crate::auth::test_session(
             &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
         )
         .unwrap();

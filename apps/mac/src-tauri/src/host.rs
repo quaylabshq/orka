@@ -2,9 +2,21 @@
 //! point registers its host once at startup, before any data access.
 
 use crate::db::Result;
-use std::sync::OnceLock;
+use std::{future::Future, pin::Pin, sync::OnceLock};
+
+/// A bearer token on its way from a `TokenSource`.
+pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
+
+/// Supplies the bearer token for an account at a service origin.
+pub(crate) trait TokenSource: Sync {
+    /// A current token, refreshed first when it is about to expire.
+    fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> TokenFuture<'a>;
+    /// The saved token while it is current. Never refreshes it.
+    fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>>;
+}
 
 pub(crate) trait Host: Sync {
+    fn tokens(&self) -> &dyn TokenSource;
     /// Runs before the signed-in account or the service changes. An error
     /// stops the change.
     fn account_changing(&self, reason: &str) -> Result<()>;

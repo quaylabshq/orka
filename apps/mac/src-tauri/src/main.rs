@@ -95,6 +95,9 @@ use tauri::Manager;
 struct DesktopHost;
 
 impl host::Host for DesktopHost {
+    fn tokens(&self) -> &dyn host::TokenSource {
+        &auth::SessionTokens
+    }
     fn account_changing(&self, reason: &str) -> db::Result<()> {
         plugin_connection::invalidate(reason)
     }
