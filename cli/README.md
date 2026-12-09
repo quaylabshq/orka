@@ -79,12 +79,12 @@ On this machine, in `~/.thencee/`:
 
 In the checkout, `pull` uses the same layout as Orka for Mac, with `.thencee/` in place of `.orka/`:
 
-| Shared item       | Destination                                                                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Memory            | `.thencee/memory/`, with an index in `.thencee/memory/index.md`. Projects with owner review keep each memory in `.thencee/memory/resources/<id>/content.md`. |
-| Instruction files | Their place in the checkout, such as `AGENTS.md` or `docs/CLAUDE.md`. Projects with owner review stage them as `<file>.incoming` for you to check.           |
-| Skills            | `.agents/skills/<name>/` and `.claude/skills/<name>/`                                                                                                        |
-| Plans             | `.codex/plans/` or `.claude/plans/` (or Claude's `plansDirectory` setting), and `.thencee/plans/` for anything else                                          |
+| Shared item       | Destination                                                                                                                                                                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory            | `.thencee/memory/`, with an index in `.thencee/memory/index.md`. Projects with owner review keep each memory in `.thencee/memory/resources/<id>/content.md`.                                                                                       |
+| Instruction files | Their place in the checkout, such as `AGENTS.md` or `docs/CLAUDE.md`. Projects with owner review stage them as `<file>.incoming` for you to check.                                                                                                 |
+| Skills            | `.agents/skills/<name>/` and `.claude/skills/<name>/`                                                                                                                                                                                              |
+| Plans             | Codex and Claude plans in `.codex/plans/` or `.claude/plans/` (or Claude's `plansDirectory` setting). Pi, OpenCode and Antigravity plans, and any other path, in `.thencee/plans/`. Plans from an assistant thencee doesn't know yet are left out. |
 
 Unlike the app, thencee doesn't write into Claude Code's own memory folder outside the checkout.
 

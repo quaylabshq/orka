@@ -145,26 +145,40 @@ pub fn plan_content(bytes: &[u8]) -> Result<Value> {
     Ok(json!({"path":"content.md","hash":digest(bytes),"size":bytes.len(),"executable":false}))
 }
 
+/// Mirrors `plans::SOURCES`: the assistants whose shared plans the app reads.
+pub const PLAN_SOURCES: [&str; 5] = ["codex", "claude", "pi", "opencode", "antigravity"];
+
+/// Mirrors `plans::unknown_source`: a plan from an assistant the app doesn't
+/// know. The app keeps it without writing a file or recording an error, so a
+/// later version can install it. A deletion always applies.
+pub fn plan_unknown_source(resource: &Value) -> bool {
+    resource["deleted"] != true
+        && resource["source"]
+            .as_str()
+            .is_some_and(|source| !PLAN_SOURCES.contains(&source))
+}
+
 /// Mirrors `plans::validate_manifest`.
 pub fn validate_plan_manifest(resource: &Value) -> Result<()> {
-    let source = resource["source"].as_str().ok_or("Missing plan source")?;
-    let logical = resource["logicalPath"]
-        .as_str()
-        .ok_or("Missing plan path")?;
-    crate::files::safe_relative(logical)?;
-    if !matches!(source, "codex" | "claude")
-        || !logical.starts_with(&format!("{source}/"))
-        || !logical.to_ascii_lowercase().ends_with(".md")
-    {
-        return Err(Error::failed("Invalid plan source or path"));
-    }
     let files = resource["files"].as_array().ok_or("Missing plan files")?;
+    // A deletion writes nothing, so it settles a plan whatever its source or path.
     if resource["deleted"] == true {
         return if files.is_empty() {
             Ok(())
         } else {
             Err(Error::failed("Invalid plan deletion"))
         };
+    }
+    let source = resource["source"].as_str().ok_or("Missing plan source")?;
+    let logical = resource["logicalPath"]
+        .as_str()
+        .ok_or("Missing plan path")?;
+    crate::files::safe_relative(logical)?;
+    if !PLAN_SOURCES.contains(&source)
+        || !logical.starts_with(&format!("{source}/"))
+        || !logical.to_ascii_lowercase().ends_with(".md")
+    {
+        return Err(Error::failed("Invalid plan source or path"));
     }
     if files.len() != 1
         || files[0]["path"] != "content.md"
@@ -227,5 +241,25 @@ mod tests {
             &json!({"source":"claude","logicalPath":"codex/files/a.md","files":[],"deleted":false})
         )
         .is_err());
+    }
+
+    #[test]
+    fn plans_from_other_assistants_follow_the_app() {
+        let content = json!([{"path":"content.md","hash":"h","size":1,"executable":false}]);
+        let plan = |source: &str, logical: &str, deleted: bool| json!({"source":source,"logicalPath":logical,"files":if deleted { json!([]) } else { content.clone() },"deleted":deleted});
+        assert!(validate_plan_manifest(&plan("pi", "pi/plans/release.md", false)).is_ok());
+        assert!(!plan_unknown_source(&plan(
+            "pi",
+            "pi/plans/release.md",
+            false
+        )));
+        // An assistant the app doesn't know is left alone, not reported.
+        let cursor = plan("cursor", "cursor/files/idea.md", false);
+        assert!(plan_unknown_source(&cursor));
+        assert!(validate_plan_manifest(&cursor).is_err());
+        // A deletion settles a plan whatever its source or path.
+        let deleted = plan("cursor", "elsewhere.txt", true);
+        assert!(!plan_unknown_source(&deleted));
+        assert!(validate_plan_manifest(&deleted).is_ok());
     }
 }

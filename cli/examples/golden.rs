@@ -1,5 +1,5 @@
 //! Writes the golden fixtures in `tests/fixtures` from copies of the desktop
-//! app's own code in `apps/mac/src-tauri/src`, taken at 7fb7773. Functions are
+//! app's own code in `apps/mac/src-tauri/src`, taken at 9a6efeb. Functions are
 //! copied as they are, named after their originals; SQLite reads become the
 //! same filter and order over a list, and blob reads a map lookup. The tests
 //! compare thencee with these files, so an app change that moves files or
@@ -424,6 +424,17 @@ fn project_memory(project: &Value, resource: &Value) -> Result<(PathBuf, PathBuf
     Ok((root, path))
 }
 
+// plans::SOURCES
+const SOURCES: [&str; 5] = ["codex", "claude", "pi", "opencode", "antigravity"];
+
+// plans::unknown_source
+pub(crate) fn unknown_source(resource: &Value) -> bool {
+    resource["deleted"] != true
+        && resource["source"]
+            .as_str()
+            .is_some_and(|source| !SOURCES.contains(&source))
+}
+
 // plans::project_directory with no plansDirectory setting present
 pub fn plans_project_directory(root: &Path, source: &str) -> Result<PathBuf> {
     if source == "codex" {
@@ -441,7 +452,10 @@ pub fn plans_destination(root: &Path, resource: &Value) -> Result<PathBuf> {
     let logical = resource["logicalPath"]
         .as_str()
         .ok_or("Missing plan path")?;
-    if let Some(relative) = logical.strip_prefix(&format!("{source}/files/")) {
+    if let Some(relative) = logical
+        .strip_prefix(&format!("{source}/files/"))
+        .filter(|_| matches!(source, "codex" | "claude"))
+    {
         return Ok(plans_project_directory(root, source)?.join(safe_relative(relative)?));
     }
     Ok(root.join(".orka/plans").join(safe_relative(logical)?))
@@ -454,7 +468,9 @@ fn materialize(project: &Value, resource: &Value) -> Result<Vec<(PathBuf, Value)
         return Ok(vec![]);
     }
     let kind = resource["kind"].as_str().unwrap_or("");
-    if !matches!(kind, "memory" | "skill" | "session" | "plan") {
+    if !matches!(kind, "memory" | "skill" | "session" | "plan")
+        || (kind == "plan" && unknown_source(resource))
+    {
         return Ok(vec![]);
     }
     if resource["access"]["mode"] == "hidden" {
@@ -647,6 +663,41 @@ fn scenario() -> Vec<Item> {
             json!({"resourceId":"5e000000-0000-4000-8000-000000000002","kind":"plan","source":"claude","logicalPath":"claude/files/design/web.md","title":"API design","sourceId":SOURCE,"revision":1,"access":{"mode":"publish"}}),
             &[("content.md", "# API design\n\nKeep v2 stable.\n", false)],
         ),
+        // Plans from assistants without a plan folder in the project, and from
+        // one this version doesn't know.
+        item(
+            json!({"resourceId":"5e000000-0000-4000-8000-000000000003","kind":"plan","source":"pi","logicalPath":"pi/plans/release.md","title":"Release","sourceId":SOURCE,"revision":1,"access":{"mode":"publish"}}),
+            &[(
+                "content.md",
+                "# Release
+
+Ship on Tuesday.
+",
+                false,
+            )],
+        ),
+        item(
+            json!({"resourceId":"5e000000-0000-4000-8000-000000000004","kind":"plan","source":"opencode","logicalPath":"opencode/files/plans/migration.md","title":"Migration","sourceId":SOURCE,"revision":1,"access":{"mode":"publish"}}),
+            &[(
+                "content.md",
+                "# Migration
+
+Move the tables first.
+",
+                false,
+            )],
+        ),
+        item(
+            json!({"resourceId":"5e000000-0000-4000-8000-000000000005","kind":"plan","source":"cursor","logicalPath":"cursor/files/idea.md","title":"Idea","sourceId":SOURCE,"revision":1,"access":{"mode":"publish"}}),
+            &[(
+                "content.md",
+                "# Idea
+
+Later.
+",
+                false,
+            )],
+        ),
         item(
             json!({"resourceId":"6f000000-0000-4000-8000-000000000001","kind":"session","source":"codex","logicalPath":"codex/sessions/0b8a3c34-6b62-4a7f-9b52-7c1f44b6c2a1","title":"A session","sourceId":SOURCE,"revision":1,"access":{"mode":"publish"}}),
             &[("session.jsonl", "{}\n", false)],
@@ -820,13 +871,13 @@ fn main() -> Result<()> {
     write(
         "pull-layout.json",
         &json!({
-            "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, indexer::source_memory_index and memory_context::catalog at 7fb7773, run on pull-scenario.json. Paths are relative to the checkout; the index's File: lines are absolute under /checkout.",
+            "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, plans::unknown_source, indexer::source_memory_index and memory_context::catalog at 9a6efeb, run on pull-scenario.json. Paths are relative to the checkout; the index's File: lines are absolute under /checkout.",
             "ungoverned": layout(&items, false)?,
             "governed": layout(&items, true)?,
         }),
     )?;
     let mut share = share_cases()?;
-    share["generatedFrom"] = json!("Copies of the desktop app's indexer::collect (catalog-only), sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and selective_sharing::payload_hash at 7fb7773.");
+    share["generatedFrom"] = json!("Copies of the desktop app's indexer::collect (catalog-only), sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and selective_sharing::payload_hash at 9a6efeb.");
     write("share-payload.json", &share)?;
     Ok(())
 }

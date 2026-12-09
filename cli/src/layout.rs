@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::files::{is_env_path, safe_relative};
 use crate::memory;
 use crate::paths;
-use crate::resources::validate_plan_manifest;
+use crate::resources::{plan_unknown_source, validate_plan_manifest};
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
@@ -156,6 +156,9 @@ pub fn plan(root: &Path, resources: &[Value], source_id: &Value, governed: bool)
                 instruction_unit(resource, governed).map(|unit| vec![unit])
             }
             Some("skill") => skill_units(resource),
+            // Mirrors `sync::materialize_install`, which leaves such a plan
+            // alone without an error.
+            Some("plan") if plan_unknown_source(resource) => continue,
             Some("plan") => plan_unit(root, resource).map(|unit| vec![unit]),
             _ => continue,
         };
@@ -300,7 +303,10 @@ pub fn plan_destination(root: &Path, resource: &Value) -> Result<String> {
     let logical = resource["logicalPath"]
         .as_str()
         .ok_or("Missing plan path")?;
-    if let Some(relative) = logical.strip_prefix(&format!("{source}/files/")) {
+    if let Some(relative) = logical
+        .strip_prefix(&format!("{source}/files/"))
+        .filter(|_| matches!(source, "codex" | "claude"))
+    {
         safe_relative(relative)?;
         return Ok(format!("{}/{relative}", plan_directory(root, source)?));
     }
@@ -365,6 +371,22 @@ mod tests {
         assert_eq!(plan.units.len(), 1);
         assert_eq!(plan.units[0].path, ".codex/plans/x.md");
         assert_eq!(plan.skipped[0].resource_id, "b");
+    }
+
+    #[test]
+    fn plans_from_other_assistants_stay_in_the_thencee_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let plans = [
+            json!({"resourceId":"o","kind":"plan","source":"opencode","logicalPath":"opencode/files/plans/migration.md","files":file("h1"),"deleted":false}),
+            json!({"resourceId":"u","kind":"plan","source":"cursor","logicalPath":"cursor/files/idea.md","files":file("h2"),"deleted":false}),
+        ];
+        let plan = plan(root.path(), &plans, &Value::Null, false);
+        assert_eq!(plan.units.len(), 1);
+        assert_eq!(
+            plan.units[0].path,
+            ".thencee/plans/opencode/files/plans/migration.md"
+        );
+        assert!(plan.skipped.is_empty());
     }
 
     #[test]

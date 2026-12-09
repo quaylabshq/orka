@@ -262,7 +262,7 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(output["sourceId"], SOURCE);
     assert_eq!(
         output["kinds"],
-        json!({"memory":counts(6,0,0,0),"instructions":counts(2,0,0,0),"skills":counts(1,0,0,0),"plans":counts(2,0,0,0)})
+        json!({"memory":counts(6,0,0,0),"instructions":counts(2,0,0,0),"skills":counts(1,0,0,0),"plans":counts(4,0,0,0)})
     );
     assert_eq!(output["staged"], json!([]));
     assert_eq!(output["skipped"], json!([]));
@@ -284,7 +284,7 @@ fn pull_writes_what_the_app_writes() {
     let output = pull(&home, &checkout);
     assert_eq!(
         output["kinds"],
-        json!({"memory":counts(0,0,6,0),"instructions":counts(0,0,2,0),"skills":counts(0,0,1,0),"plans":counts(0,0,2,0)})
+        json!({"memory":counts(0,0,6,0),"instructions":counts(0,0,2,0),"skills":counts(0,0,1,0),"plans":counts(0,0,4,0)})
     );
     assert_eq!(files(&checkout.root), want);
 
@@ -316,7 +316,7 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(output["kept"], json!([".claude/plans/design/web.md"]));
     assert_eq!(
         output["kinds"],
-        json!({"memory":counts(0,2,4,0),"instructions":counts(0,0,0,2),"skills":counts(0,0,0,1),"plans":counts(0,0,0,0)})
+        json!({"memory":counts(0,2,4,0),"instructions":counts(0,0,0,2),"skills":counts(0,0,0,1),"plans":counts(0,0,2,0)})
     );
     assert_eq!(checkout.read("AGENTS.md"), "# Agents\n\nMy own rules.\n");
     assert_eq!(checkout.read("AGENTS.md.incoming"), agents);
