@@ -1,5 +1,5 @@
-use super::{checkout_of, current_checkout, projects, writable, Output, Signed, READ_ONLY};
-use crate::api::Delivery;
+use super::{checkout_of, current_checkout, projects, writable, Output, Signed};
+use crate::api::{Delivery, READ_ONLY};
 use crate::config;
 use crate::error::{Error, Result};
 use crate::files::{self, Captured};
@@ -32,6 +32,9 @@ pub struct Local {
 
 pub fn share(path: String, project: Option<String>) -> Result<Output> {
     let mut signed = Signed::load()?;
+    // The stored grant may be older than the connection's, and
+    // `THENCEE_TOKEN` has none, so ask the service first.
+    signed.refresh()?;
     if writable(&signed.grant) == Some(false) {
         return Err(Error::failed(READ_ONLY));
     }
@@ -100,6 +103,14 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         .and_then(|existing| existing["revision"].as_u64())
         .unwrap_or(0);
     let mode = publication_mode(&signed, row, &resource, &snapshot)?;
+    // The service would refuse with only "Resource access denied".
+    if matches!(mode.as_deref(), Some("read" | "hidden")) {
+        return Err(Error::failed(format!(
+            "{} doesn't let you share {}. Ask a project owner for access.",
+            row["name"].as_str().unwrap_or("This project"),
+            category_words(&resource)
+        )));
+    }
     let require_approval = mode.as_deref() == Some("suggest");
     let account = signed.account()?.unwrap_or_default();
     let device = signed.device()?;
@@ -224,6 +235,18 @@ pub fn resource(
     }
     resource["contextSources"] = json!([]);
     resources::publication_resource(project, &resource)
+}
+
+/// A kind of item in words, with instruction files apart from other memory,
+/// as the project's access rules sort them.
+fn category_words(resource: &Value) -> &'static str {
+    match resource["kind"].as_str() {
+        Some("memory") if resources::protected(resource) => "instruction files",
+        Some("memory") => "memories",
+        Some("skill") => "skills",
+        Some("plan") => "plans",
+        _ => "this kind of item",
+    }
 }
 
 /// Mirrors the publication mode in `selective_sharing::preview_from_local_with_progress`

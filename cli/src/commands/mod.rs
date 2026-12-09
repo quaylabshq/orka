@@ -130,8 +130,6 @@ pub fn describe_grant(grant: &Value) -> String {
     parts.join("; ")
 }
 
-pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes, reconnect Hosted MCP with \"Save changes from the thencee CLI\" turned on, ask your assistant for a new ticket, and run `thencee login --ticket <ticket>` again.";
-
 /// A credential ready to call the service, with what thencee knows about it.
 pub struct Signed {
     pub credential: Credential,

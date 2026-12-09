@@ -170,6 +170,8 @@ impl Api {
     }
 }
 
+pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes, reconnect Hosted MCP with \"Save changes from the thencee CLI\" turned on, ask your assistant for a new ticket, and run `thencee login --ticket <ticket>` again.";
+
 pub const SIGN_IN_AGAIN: &str =
     "Your thencee sign-in expired or was revoked. Ask your assistant for a new ticket, then run `thencee login --ticket <ticket>`.";
 
@@ -183,9 +185,11 @@ pub fn failure(status: u16, body: &Value) -> Error {
         (403, "cli_route_unavailable") => {
             Error::failed("This server doesn't let the thencee CLI do that.")
         }
-        (403, "not_granted") => Error::failed(
-            "Your thencee sign-in doesn't include this project. Reconnect Hosted MCP with access to it, then sign in again.",
-        ),
+        // `not_granted` covers a read-only sign-in, a project or kind outside
+        // the grant and Only me items; the service's text says which.
+        (403, "not_granted") if message.contains("read-only") => Error::failed(READ_ONLY),
+        (403, _) if !message.is_empty() => Error::failed(message),
+        (403, _) => Error::failed("The server doesn't let this sign-in do that."),
         (300..=399, _) => Error::failed(format!(
             "The server answered with a redirect (HTTP {status}). Check the server address."
         )),
@@ -205,9 +209,22 @@ mod tests {
         let expired = failure(401, &json!({"error":"x","code":"cli_credential_invalid"}));
         assert_eq!(expired.kind, Kind::SignIn);
         assert_eq!(expired.message, SIGN_IN_AGAIN);
-        assert!(failure(403, &json!({"code":"not_granted"}))
-            .message
-            .contains("doesn't include this project"));
+        let contract: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/cli-login.json")).unwrap();
+        let refusal = |name: &str| {
+            let error = &contract["errors"][name];
+            failure(error["status"].as_u64().unwrap() as u16, &error["body"]).message
+        };
+        assert_eq!(refusal("readOnly"), READ_ONLY);
+        assert_eq!(refusal("projectNotGranted"), "Project access denied");
+        assert_eq!(
+            refusal("kindNotGranted"),
+            "This thencee sign-in can't save this kind of item."
+        );
+        assert_eq!(
+            failure(403, &json!({"error":"Resource access denied"})).message,
+            "Resource access denied"
+        );
         assert!(failure(403, &json!({"code":"cli_route_unavailable"}))
             .message
             .contains("doesn't let"));

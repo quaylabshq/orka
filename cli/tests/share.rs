@@ -12,21 +12,33 @@ use std::{
 };
 
 /// What the fake service answers to a selected share.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Answer {
     Publish,
-    Fail(u16, &'static str),
+    Fail(u16, Value),
 }
 
 struct Service {
     server: Server,
     fixture: Value,
+    /// The sign-in's live grant, in the API's shape.
+    grant: Arc<Mutex<Value>>,
+    /// The governance catalog: the project's rules for this member.
+    catalog: Arc<Mutex<Value>>,
 }
 
 impl Service {
     fn start(governed: bool, role: &'static str, answer: Answer) -> Self {
         let fixture = fixture("share-payload.json");
         let project = fixture["projectId"].as_str().unwrap().to_owned();
+        let mut live = common::fixture("cli-login.json")["credentialStatus"]["grant"].clone();
+        live["projectIds"] = json!([project]);
+        live["kinds"] = json!(["memory", "instructions", "plan", "skill"]);
+        let grant = Arc::new(Mutex::new(live));
+        let catalog = Arc::new(Mutex::new(
+            json!({"owner":false,"access":{"plan":{"create":"suggest"},"skill":{"create":"publish"}}}),
+        ));
+        let (granted, rules) = (grant.clone(), catalog.clone());
         let source = fixture["sourceId"].clone();
         // The project already has AGENTS.md at revision 2.
         let existing: Vec<Value> = fixture["cases"]
@@ -53,13 +65,15 @@ impl Service {
                     json!({"reset":true,"events":existing,"hasMore":false,"cursor":1,"governed":governed}),
                 ),
                 ("POST", "/v2/devices") => reply(200, json!({})),
+                ("GET", "/v2/cli/credential") => reply(
+                    200,
+                    json!({"accountId":ACCOUNT,"expiresAt":"2099-01-01T00:00:00Z","grant":*granted.lock().unwrap()}),
+                ),
                 ("PUT", _) if path.starts_with(&format!("/v2/blobs/{project}/")) => {
                     reply(200, json!({}))
                 }
-                ("POST", "/v2/sharing/selected") => match answer {
-                    Answer::Fail(status, code) => {
-                        reply(status, json!({"error":"Service unavailable","code":code}))
-                    }
+                ("POST", "/v2/sharing/selected") => match &answer {
+                    Answer::Fail(status, body) => reply(*status, body.clone()),
                     Answer::Publish => {
                         let change = request.json();
                         let resource = &change["resource"];
@@ -81,10 +95,7 @@ impl Service {
                 ("POST", "/v2/governance/action") => {
                     let body = request.json();
                     match body["action"].as_str() {
-                        Some("catalog") => reply(
-                            200,
-                            json!({"owner":false,"access":{"plan":{"create":"suggest"},"skill":{"create":"publish"}}}),
-                        ),
+                        Some("catalog") => reply(200, rules.lock().unwrap().clone()),
                         Some("submit") => {
                             let change = body["input"]["change"].clone();
                             *submitted.lock().unwrap() = Some(change.clone());
@@ -107,7 +118,12 @@ impl Service {
                 _ => reply(404, json!({"error":"Not found"})),
             }
         });
-        Self { server, fixture }
+        Self {
+            server,
+            fixture,
+            grant,
+            catalog,
+        }
     }
 
     fn case(&self, kind: &str) -> Value {
@@ -132,7 +148,12 @@ impl Service {
 /// linked checkout.
 fn setup(service: &Service, write: bool) -> (Home, Checkout) {
     let home = Home::new();
-    home.sign_in(&service.server.origin, json!({"write":write}));
+    let grant = {
+        let mut grant = service.grant.lock().unwrap();
+        grant["write"] = json!(write);
+        grant.clone()
+    };
+    home.sign_in(&service.server.origin, grant);
     let mut config = home.read_state("config.json");
     config["devices"] = json!({
         format!("{} {ACCOUNT}", service.server.origin): service.fixture["device"]
@@ -319,19 +340,48 @@ fn governed_shares_wait_for_review() {
 #[test]
 fn read_only_sign_ins_cannot_share() {
     let service = Service::start(false, "member", Answer::Publish);
-    let (home, checkout) = setup(&service, false);
+    let (home, checkout) = setup(&service, true);
     let case = service.case("memory");
     let path = place(&home, &checkout, &case);
+    // The connection turned read-only after sign-in. The stored grant is
+    // stale and `THENCEE_TOKEN` has none, so both ask the service.
+    service.grant.lock().unwrap()["write"] = json!(false);
     let before = service.server.requests().len();
-    let run = home.run(&checkout.root, &["share", &path]);
-    assert_eq!(run.code, 1);
-    assert!(run.stderr.contains("This thencee sign-in is read-only."));
-    assert_eq!(service.server.requests().len(), before);
+    let origin = service.server.origin.clone();
+    for variables in [
+        vec![],
+        vec![
+            ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+            ("THENCEE_SERVER", origin.as_str()),
+        ],
+    ] {
+        let run = home.run_with(&checkout.root, &["share", &path], &variables);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert!(
+            run.stderr.contains("This thencee sign-in is read-only.")
+                && run.stderr.contains("Save changes from the thencee CLI"),
+            "{}",
+            run.stderr
+        );
+    }
+    // Only the grant was read; nothing was sent.
+    let sent: Vec<_> = service.server.requests()[before..]
+        .iter()
+        .map(|request| format!("{} {}", request.method, request.path()))
+        .collect();
+    assert_eq!(sent, ["GET /v2/cli/credential", "GET /v2/cli/credential"]);
 }
 
 #[test]
 fn unanswered_shares_are_safe_to_repeat() {
-    let service = Service::start(false, "member", Answer::Fail(502, "unavailable"));
+    let service = Service::start(
+        false,
+        "member",
+        Answer::Fail(
+            502,
+            json!({"error":"Service unavailable","code":"unavailable"}),
+        ),
+    );
     let (home, checkout) = setup(&service, true);
     let case = service.case("memory");
     let path = place(&home, &checkout, &case);
@@ -342,14 +392,70 @@ fn unanswered_shares_are_safe_to_repeat() {
         message.contains("It's safe to run the same command again; the request ID stays"),
         "{message}"
     );
+}
 
-    let service = Service::start(false, "member", Answer::Fail(403, "not_granted"));
+#[test]
+fn refusals_say_what_the_service_said() {
+    let contract = fixture("cli-login.json");
+    let refusals = [
+        ("readOnly", "Save changes from the thencee CLI"),
+        ("projectNotGranted", "Project access denied"),
+        (
+            "kindNotGranted",
+            "This thencee sign-in can't save this kind of item.",
+        ),
+    ];
+    for (name, message) in refusals {
+        let error = &contract["errors"][name];
+        let status = error["status"].as_u64().unwrap() as u16;
+        let service = Service::start(false, "member", Answer::Fail(status, error["body"].clone()));
+        let (home, checkout) = setup(&service, true);
+        let path = place(&home, &checkout, &service.case("memory"));
+        let run = home.run(&checkout.root, &["share", &path]);
+        assert_eq!(run.code, 1);
+        assert!(run.stderr.contains(message), "{name}: {}", run.stderr);
+        assert!(!run.stderr.contains("HTTP 403"), "{}", run.stderr);
+        assert!(!run.stderr.contains("safe to run"));
+    }
+
+    // A refusal without a code shows the service's words, not a status.
+    let service = Service::start(
+        false,
+        "member",
+        Answer::Fail(403, json!({"error":"Resource access denied"})),
+    );
     let (home, checkout) = setup(&service, true);
-    let path = place(&home, &checkout, &case);
+    let path = place(&home, &checkout, &service.case("memory"));
     let run = home.run(&checkout.root, &["share", &path]);
     assert_eq!(run.code, 1);
-    assert!(run.stderr.contains("doesn't include this project"));
-    assert!(!run.stderr.contains("safe to run"));
+    assert_eq!(run.stderr.trim_end(), "thencee: Resource access denied");
+}
+
+#[test]
+fn project_rules_are_checked_before_sending() {
+    let service = Service::start(true, "member", Answer::Publish);
+    *service.catalog.lock().unwrap() =
+        json!({"owner":false,"access":{"plan":{"create":"read"},"skill":{"create":"hidden"}}});
+    let (home, checkout) = setup(&service, true);
+    for (kind, words) in [("plan", "plans"), ("skill", "skills")] {
+        let path = place(&home, &checkout, &service.case(kind));
+        let run = home.run(&checkout.root, &["share", &path]);
+        assert_eq!(run.code, 1);
+        assert!(
+            run.stderr.contains(&format!(
+                "Team doesn't let you share {words}. Ask a project owner for access."
+            )),
+            "{}",
+            run.stderr
+        );
+    }
+    assert!(service
+        .server
+        .requests()
+        .iter()
+        .all(|request| request.method != "PUT"
+            && request.path() != "/v2/sharing/selected"
+            && request.json()["action"] != "submit"));
 }
 
 #[test]
