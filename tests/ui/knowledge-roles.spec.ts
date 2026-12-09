@@ -246,6 +246,67 @@ test("a join before the confirmation reloads the review and keeps the Owner’s 
   await expect(seat(settings, "Riley Park")).toContainText("Consumer");
 });
 
+test("a confirmation whose response is lost checks what the service committed", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "drop",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  await button(dialog, "Confirm roles").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    settings.getByText("This project now uses knowledge roles."),
+  ).toBeVisible();
+  await expect(page.getByText(/local work stays queued/)).toHaveCount(0);
+  const [confirmed] = await governance(page, "knowledge-roles-confirm");
+  expect(await governance(page, "policy-operation")).toEqual([
+    { projectId: "one", operationId: confirmed.operationId },
+  ]);
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+});
+
+test("confirming again keeps the operation until the choices change", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "offline",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  await confirm.click();
+  // Nothing was committed, so the Owner can safely confirm again.
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The service has no record of these roles. Confirm roles again to finish.",
+  );
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await choose(dialog, "Role for Jamie Rivera", "Contributor");
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await page.evaluate(() => {
+    (window as any).settingsControls.policyFailure = "";
+  });
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  const attempts = (await governance(page, "knowledge-roles-confirm")).map(
+    (attempt) => attempt.operationId,
+  );
+  expect(attempts).toHaveLength(4);
+  expect(attempts[1]).toBe(attempts[0]);
+  expect(attempts[2]).not.toBe(attempts[1]);
+  expect(attempts[3]).toBe(attempts[2]);
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Contributor");
+});
+
 test("an unconverted project tells everyone else that current permissions apply", async ({
   page,
 }) => {

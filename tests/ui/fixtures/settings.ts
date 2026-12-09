@@ -1342,7 +1342,9 @@ export async function settingsFixture(
             if (args.action === "knowledge-roles-confirm") {
               await wait(options.saveDelay ?? 0);
               if (controls.policyFailure === "offline")
-                throw new Error("Service unavailable");
+                throw new Error("Cloud unavailable; local work stays queued");
+              if (operations.has(args.input.operationId))
+                return operations.get(args.input.operationId);
               if (controls.policyFailure === "conflict" && !policyFailed) {
                 // Someone joins between the preview and the confirmation.
                 policyFailed = true;
@@ -1400,12 +1402,18 @@ export async function settingsFixture(
                 knowledgeRoles: true,
                 knowledgeRole: catalog.knowledgeRole,
               });
-              return {
+              const conversion = {
                 operationId: args.input.operationId,
                 knowledgeRoles: true,
                 roles: args.input.roles,
                 policyRevision: catalog.policyRevision,
               };
+              operations.set(args.input.operationId, conversion);
+              if (controls.policyFailure === "drop" && !policyFailed) {
+                policyFailed = true;
+                throw new Error("Cloud unavailable; local work stays queued");
+              }
+              return conversion;
             }
             if (args.action === "knowledge-role") {
               await wait(options.saveDelay ?? 0);

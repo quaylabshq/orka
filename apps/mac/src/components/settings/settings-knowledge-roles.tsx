@@ -67,6 +67,7 @@ export function ReviewRoles({
     [error, setError] = useState(""),
     [changed, setChanged] = useState(false);
   const inFlight = useRef(false);
+  const operation = useRef<{ id: string; choices: string } | null>(null);
   const name = (id: string) => memberLabel(id, user, members);
   async function reviewAgain() {
     onChanged();
@@ -88,35 +89,54 @@ export function ReviewRoles({
         );
     }
   }
+  async function committed(operationId: string) {
+    try {
+      const { status, ...conversion } = await call<
+        KnowledgeRolesConversion & { status: string }
+      >("policy-operation", { operationId });
+      if (status === "committed") onConverted(conversion);
+      else
+        setError(
+          "The service has no record of these roles. Confirm roles again to finish.",
+        );
+    } catch (check) {
+      if (serviceStatus(check) === 403) onLost();
+      else
+        setError(
+          "Couldn’t check whether the roles were confirmed. Check your connection, then confirm roles again.",
+        );
+    }
+  }
   async function confirm() {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
+    const request = {
+      expectedPolicyRevision: preview.policyRevision,
+      conversionHash: preview.conversionHash,
+      roles: preview.seats.map((seat) => ({
+        userId: seat.userId,
+        knowledgeRole: choices[seat.userId] ?? seat.proposed,
+      })),
+    };
+    const sent = JSON.stringify(request);
+    if (operation.current?.choices !== sent)
+      operation.current = { id: createRequestId(), choices: sent };
+    const operationId = operation.current.id;
     try {
       const conversion = await call<KnowledgeRolesConversion>(
         "knowledge-roles-confirm",
-        {
-          expectedPolicyRevision: preview.policyRevision,
-          operationId: createRequestId(),
-          conversionHash: preview.conversionHash,
-          roles: preview.seats.map((seat) => ({
-            userId: seat.userId,
-            knowledgeRole: choices[seat.userId] ?? seat.proposed,
-          })),
-        },
+        { ...request, operationId },
       );
       onConverted(conversion);
     } catch (cause) {
       const status = serviceStatus(cause);
       if (status === 403) onLost();
       else if (status === 409) await reviewAgain();
-      else
-        setError(
-          status === 400 || status === 422
-            ? serviceMessage(cause)
-            : `Couldn’t confirm roles. ${plain(cause)}`,
-        );
+      else if (status === 400 || status === 422)
+        setError(serviceMessage(cause));
+      else await committed(operationId);
     } finally {
       inFlight.current = false;
       setBusy(false);
