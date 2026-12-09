@@ -120,15 +120,31 @@ impl Project {
             .retain(|resource| resource["resourceId"] != id);
     }
 
-    /// The text of an item's first file.
-    fn text(&self, id: &str) -> String {
+    /// The path and text of each of an item's files.
+    fn texts(&self, id: &str) -> Vec<(String, String)> {
         let resources = self.resources.lock().unwrap();
         let resource = resources
             .iter()
             .find(|resource| resource["resourceId"] == id)
             .unwrap();
-        let hash = resource["files"][0]["hash"].as_str().unwrap();
-        String::from_utf8(self.blobs.lock().unwrap()[hash].clone()).unwrap()
+        let blobs = self.blobs.lock().unwrap();
+        resource["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| {
+                let text = &blobs[file["hash"].as_str().unwrap()];
+                (
+                    file["path"].as_str().unwrap().to_owned(),
+                    String::from_utf8(text.clone()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// The text of a one-file item.
+    fn text(&self, id: &str) -> String {
+        self.texts(id).remove(0).1
     }
 
     /// Publishes a new revision of an item with new or changed files.
@@ -236,6 +252,18 @@ fn counts(added: u64, updated: u64, unchanged: u64, staged: u64) -> Value {
     json!({"added":added,"updated":updated,"unchanged":unchanged,"staged":staged,"failed":0})
 }
 
+/// The files `git status` lists as untracked.
+fn untracked(checkout: &Checkout) -> Vec<String> {
+    git(
+        &checkout.root,
+        &["status", "--porcelain", "--untracked-files=all"],
+    )
+    .lines()
+    .filter_map(|line| line.strip_prefix("?? "))
+    .map(str::to_owned)
+    .collect()
+}
+
 fn exclude_block(checkout: &Checkout) -> Vec<String> {
     let text = checkout.read(".git/info/exclude");
     let start = text
@@ -289,10 +317,15 @@ fn pull_writes_what_the_app_writes() {
         exclude_block(&checkout),
         [
             "/.agents/skills/review/",
+            "/.claude/plans/design/web.md",
             "/.claude/skills/review/",
-            "/.thencee/"
+            "/.codex/plans/ship.md",
+            "/.thencee/",
+            "/AGENTS.md",
+            "/docs/CLAUDE.md",
         ]
     );
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
     let requests = project.server.find("GET", "/v2/sync/pull");
     assert_eq!(requests.len(), 2);
     assert!(requests
@@ -311,7 +344,7 @@ fn pull_writes_what_the_app_writes() {
     checkout.write("AGENTS.md", "# Agents\n\nMy own rules.\n");
     checkout.write(".agents/skills/review/SKILL.md", "My skill.\n");
     checkout.write(".claude/plans/design/web.md", "# API design\n\nMy notes.\n");
-    git(&checkout.root, &["add", "docs/CLAUDE.md"]);
+    git(&checkout.root, &["add", "--force", "docs/CLAUDE.md"]);
     git(&checkout.root, &["commit", "--quiet", "-m", "Track docs"]);
     let agents = "# Agents\n\nRun `cargo test --locked` before you push.\n";
     let docs = "Docs use sentence case and short lines.\n";
@@ -359,16 +392,20 @@ fn pull_writes_what_the_app_writes() {
     );
     assert!(!checkout.root.join(".codex/plans/ship.md").exists());
     assert!(!checkout.root.join(".codex/plans").exists());
+    // The kept plan stays excluded; the tracked file no longer is.
     assert_eq!(
         exclude_block(&checkout),
         [
             "/.agents/skills/review/",
+            "/.claude/plans/design/web.md",
             "/.claude/skills/review/",
             "/.thencee/",
+            "/AGENTS.md",
             "/AGENTS.md.incoming",
             "/docs/CLAUDE.md.incoming",
         ]
     );
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
 
     // Taking the incoming version settles it; the staged copy goes away.
     fs::rename(
@@ -379,7 +416,38 @@ fn pull_writes_what_the_app_writes() {
     let output = pull(&home, &checkout);
     assert_eq!(output["staged"].as_array().unwrap().len(), 2);
     assert_eq!(output["kinds"]["instructions"], counts(0, 0, 1, 1));
-    assert!(!exclude_block(&checkout).contains(&"/AGENTS.md.incoming".to_owned()));
+    let block = exclude_block(&checkout);
+    assert!(block.contains(&"/AGENTS.md".to_owned()));
+    assert!(!block.contains(&"/AGENTS.md.incoming".to_owned()));
+}
+
+#[test]
+fn git_still_sees_what_thencee_did_not_write() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // A committed copy of the shared skill, and an AGENTS.md of yours that
+    // already has the shared text.
+    for (path, text) in project.texts(SKILL) {
+        checkout.write(&format!(".agents/skills/review/{path}"), &text);
+    }
+    git(&checkout.root, &["add", ".agents"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Skill"]);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
+    let output = pull(&home, &checkout);
+    // One copy is yours and unchanged; thencee adds the other.
+    assert_eq!(output["kinds"]["skills"], counts(1, 0, 0, 0));
+    assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
+
+    let block = exclude_block(&checkout);
+    assert!(block.contains(&"/.claude/skills/review/".to_owned()));
+    assert!(!block.contains(&"/.agents/skills/review/".to_owned()));
+    assert!(!block.contains(&"/AGENTS.md".to_owned()));
+    // A new file of yours in the committed skill folder still shows.
+    checkout.write(".agents/skills/review/notes.md", "Mine.\n");
+    assert_eq!(
+        untracked(&checkout),
+        [".agents/skills/review/notes.md", "AGENTS.md"]
+    );
 }
 
 #[test]
@@ -395,7 +463,10 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
     assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
 
     // You commit a plan thencee wrote.
-    git(&checkout.root, &["add", ".claude/plans/design/web.md"]);
+    git(
+        &checkout.root,
+        &["add", "--force", ".claude/plans/design/web.md"],
+    );
     git(&checkout.root, &["commit", "--quiet", "-m", "Design"]);
     // Deleted upstream: thencee never wrote AGENTS.md, and Git tracks the plan.
     project.delete(AGENTS);

@@ -92,7 +92,7 @@ A pull never overwrites your work. It writes a file when it is missing or still 
 
 A pull removes only files that thencee wrote, when their item was deleted or moved to another place, and only if nobody changed them and Git doesn't track them. A skill folder goes or stays as a whole. Files of items that a pull leaves out, because your access changed or thencee skipped them, stay where they are.
 
-`.thencee/`, the skill folders thencee wrote and the `.incoming` copies go in a marked block of Git's own exclude file (`.git/info/exclude`), never in `.gitignore`. The exclude file is shared by all worktrees of a repository.
+`.thencee/` and each file or skill folder that thencee wrote or staged, and Git doesn't track, go in a marked block of Git's own exclude file (`.git/info/exclude`), never in `.gitignore`. Files that were already there and anything Git tracks stay visible. To commit a pulled file, add it with `git add --force`; once Git tracks it, thencee leaves it out of the block. The exclude file is shared by all worktrees of a repository.
 
 ## Orka for Mac on the same machine
 

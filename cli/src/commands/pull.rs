@@ -101,17 +101,16 @@ pub fn pull() -> Result<Output> {
 
     let state_path = apply::state_path(&root)?;
     let previous: State = paths::read_json(&state_path)?.unwrap_or_default();
-    let tracked = git::tracked(
-        &root,
-        &pathspecs(
-            plan.units
-                .iter()
-                .map(|unit| &unit.path)
-                .chain(previous.items.keys())
-                .chain(previous.files.keys())
-                .chain(previous.staged.keys()),
-        ),
-    )?;
+    // Git is asked about every place this pull may write, stage or remove.
+    let mut places: Vec<String> = plan
+        .units
+        .iter()
+        .flat_map(|unit| [unit.path.clone(), unit.incoming()])
+        .collect();
+    places.extend(previous.items.keys().cloned());
+    places.extend(previous.files.keys().cloned());
+    places.extend(previous.staged.keys().cloned());
+    let tracked = git::tracked(&root, &pathspecs(&places))?;
     // The feed keeps a deleted item as a tombstone for everyone who can still
     // read it. An item that is simply missing, because access was hidden or
     // the grant narrowed, keeps its files, as in the app.
@@ -127,30 +126,8 @@ pub fn pull() -> Result<Output> {
     report.state.pulled_at = now();
     paths::write_json(&state_path, &report.state)?;
 
-    // Git doesn't need to see what thencee keeps up to date: its own folder,
-    // skill folders it wrote and incoming versions it staged.
-    let mut excluded = BTreeSet::from([".thencee/".to_owned()]);
-    for unit in plan.units.iter().filter(|unit| unit.folder) {
-        let prefix = format!("{}/", unit.path);
-        if report
-            .state
-            .files
-            .keys()
-            .any(|path| path.starts_with(&prefix))
-        {
-            excluded.insert(prefix);
-        }
-    }
-    excluded.extend(
-        report
-            .state
-            .staged
-            .keys()
-            .filter(|path| !path.starts_with(".thencee/"))
-            .cloned(),
-    );
     let mut warnings = Vec::new();
-    let exclude_file = match git::exclude(&root, &excluded) {
+    let exclude_file = match git::exclude(&root, &excluded(&report.state, &tracked)) {
         Ok(file) => Some(display(&file)),
         Err(error) => {
             warnings.push(format!(
@@ -171,10 +148,40 @@ pub fn pull() -> Result<Output> {
     ))
 }
 
+/// What Git doesn't need to see: thencee's own folder, and each file it
+/// wrote or staged that Git doesn't track. A skill folder thencee wrote goes
+/// in whole unless Git tracks something inside it. A file that was already
+/// there is never recorded, so it never lands here.
+fn excluded(state: &State, tracked: &BTreeSet<String>) -> BTreeSet<String> {
+    let untracked = |path: &str| {
+        let folder = format!("{path}/");
+        !tracked
+            .iter()
+            .any(|file| file == path || file.starts_with(&folder))
+    };
+    let mut excluded = BTreeSet::from([".thencee/".to_owned()]);
+    for path in state.files.keys().chain(state.staged.keys()) {
+        if path.starts_with(".thencee/") {
+            continue;
+        }
+        let folder = state
+            .items
+            .keys()
+            .find(|item| path.starts_with(&format!("{item}/")));
+        match folder {
+            Some(folder) if untracked(folder) => excluded.insert(format!("{folder}/")),
+            _ if untracked(path) => excluded.insert(path.clone()),
+            _ => false,
+        };
+    }
+    excluded
+}
+
 /// The paths to ask Git about, each once: `.thencee/` as one folder, and
 /// nothing inside a folder that is already asked about.
-fn pathspecs<'a>(paths: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+fn pathspecs(paths: &[String]) -> BTreeSet<String> {
     let all: BTreeSet<&str> = paths
+        .iter()
         .map(|path| match path.strip_prefix(".thencee/") {
             Some(_) => ".thencee",
             None => path.as_str(),
