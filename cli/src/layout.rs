@@ -353,9 +353,10 @@ const SETTINGS_LIMIT: u64 = 1024 * 1024;
 /// `fs::read`: a checkout can hold a link to a pipe, which would block, or to
 /// a device, which would fill memory. thencee reads only a regular file,
 /// through any links, of at most 1 MiB. Anything else is refused before it
-/// is opened, as opening a device can do something. The file it opened is
-/// checked again, in case the path changed in between, and a pipe put there
-/// opens without waiting.
+/// is opened, as opening a device can do something, and so is a folder,
+/// which Windows can't open. The file it opened is checked again, in case
+/// the path changed in between: a pipe put there opens without waiting, and
+/// a terminal doesn't become thencee's controlling terminal.
 fn settings_file(path: &Path) -> Result<Option<Vec<u8>>> {
     let refused = || {
         Error::failed(format!(
@@ -372,7 +373,10 @@ fn settings_file(path: &Path) -> Result<Option<Vec<u8>>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NONBLOCK | libc::O_NOCTTY,
+    );
     let Ok(file) = options.open(path) else {
         return Ok(None);
     };
@@ -424,6 +428,19 @@ mod tests {
             settings_file(&folder.path().join("missing.json")).unwrap(),
             None
         );
+    }
+
+    /// A folder is refused too. Windows can't open one, so it was skipped
+    /// there without a word.
+    #[test]
+    fn a_folder_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = folder.path().join("settings.json");
+        fs::create_dir(&settings).unwrap();
+        assert!(settings_file(&settings)
+            .unwrap_err()
+            .message
+            .ends_with("isn't a regular file of at most 1 MiB"));
     }
 
     /// A pipe or a device, also through a link, is refused before it is
