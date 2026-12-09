@@ -626,7 +626,9 @@ mod tests {
         fs::create_dir_all(root.join(".claude/Skills/review")).unwrap();
         fs::write(root.join(".claude/Skills/review/SKILL.md"), "skill").unwrap();
         fs::write(root.join("Agents.md"), "rules").unwrap();
-        fs::write(root.join("a*b"), "star").unwrap();
+        // `A*` read as a pattern, not as a name, would take this file. Its
+        // name has no `*`, which Windows doesn't allow in names.
+        fs::write(root.join("Agenda.md"), "notes").unwrap();
         git(root, &["add", "--all"]).unwrap();
         let tops = BTreeSet::from([
             "AGENTS.md".to_owned(),
