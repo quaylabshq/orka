@@ -220,16 +220,10 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   expect(expandedToggle).toMatchObject({ width: 32, height: 32 });
   const title = (await page.locator(".workspace-heading h1").boundingBox())!;
   expect(title.x - expandedToggle.x - expandedToggle.width).toBe(8);
-  const inbox = page.getByRole("button", { name: "Inbox", exact: true });
-  expect(await inbox.boundingBox()).toMatchObject({
-    x: 12,
-    y: 60,
-    width: 216,
-    height: 36,
-  });
-  const nav = page.getByRole("navigation", { name: "Orka resources" });
+  const nav = page.getByRole("navigation", { name: "Sidebar navigation" });
   await expect(nav.getByRole("button")).toHaveText([
     "Home",
+    "Inbox",
     "Memories1",
     "Skills0",
     "Sessions1",
@@ -245,12 +239,12 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
   boxes.forEach((box, index) =>
     expect(box).toMatchObject({
       x: 12,
-      y: 116 + index * 44,
+      y: 60 + index * 44,
       width: 216,
       height: 36,
     }),
   );
-  const skill = boxes[2];
+  const skill = boxes[3];
   await page.mouse.move(skill.x + 30, skill.y - 1);
   const hover = nav.locator('[data-slot="fluid-hover-highlight"]');
   await expect(hover).toHaveCount(1);
@@ -274,7 +268,7 @@ test("Figma shell geometry, fluid gap selection, collapse reversal and keyboard 
         (await nav.locator(".project-section-highlight").boundingBox())!.y,
       ),
     )
-    .toBe(boxes[1].y);
+    .toBe(boxes[2].y);
   await page
     .getByRole("button", { name: "Collapse sidebar", exact: true })
     .click();

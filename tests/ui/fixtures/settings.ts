@@ -37,6 +37,13 @@ export const duplicateSourceRows = [
   },
 ] as const;
 
+export const coveringSource = {
+  id: "team",
+  name: "team",
+  path: "/Projects/team",
+  folderState: "connected",
+} as const;
+
 export async function settingsFixture(
   page: Page,
   options: {
@@ -135,10 +142,14 @@ export async function settingsFixture(
     repositoryRecovery?:
       | "repair"
       | "retry"
+      | "owner-verification"
       | "matching-source"
       | "already-connected"
       | "reuse-default-connection"
-      | "folder-selection";
+      | "folder-selection"
+      | "folder-overlap"
+      | "folder-overlap-after-review";
+    failFolderReviewAfterFirst?: boolean;
     cancelPicker?: boolean;
     folderState?: "connected" | "reconnect" | "locate";
     sourceRows?: {
@@ -188,6 +199,14 @@ export async function settingsFixture(
     // Keep the simulated bridge's copy operation available on older renderers.
     const clone = globalThis.structuredClone;
     let recoveryChecks = 0;
+    const overlapMode =
+      options.repositoryRecovery === "folder-overlap" ||
+      options.repositoryRecovery === "folder-overlap-after-review";
+    const coveredPath = "/Projects/team/notes-app";
+    const coveredMessage =
+      "A connected source folder already covers this location";
+    let folderCovered = options.repositoryRecovery === "folder-overlap";
+    let folderReviews = 0;
     if (options.withoutStructuredClone) {
       Reflect.deleteProperty(globalThis, "structuredClone");
     }
@@ -767,6 +786,11 @@ export async function settingsFixture(
               { name: "desktop", path: "/Projects/desktop" },
               { name: "docs", path: "/Projects/docs" },
             ];
+          if (command === "scan_project_folders" && overlapMode)
+            return [
+              { name: "notes-app", path: coveredPath },
+              { name: "docs", path: "/Projects/docs" },
+            ];
           if (command === "repository_command" && options.repositoryRecovery) {
             const { action, input } = args;
             if (action === "capabilities")
@@ -774,12 +798,23 @@ export async function settingsFixture(
             if (action === "jobs") return [];
             if (action === "status") return { connected: true };
             if (action === "access-status") return { state: "ready" };
-            if (action === "review-source-folders")
-              return input.paths.map((path: string) => ({
-                path,
-                state: path === "/Projects/desktop" ? "verify" : "new",
-              }));
+            if (action === "review-source-folders") {
+              if (options.failFolderReviewAfterFirst && folderReviews++ > 0)
+                throw new Error("Couldn’t check source folders");
+              return input.paths.map((path: string) =>
+                overlapMode && path === coveredPath && folderCovered
+                  ? { path, state: "blocked", message: coveredMessage }
+                  : {
+                      path,
+                      state: path === "/Projects/desktop" ? "verify" : "new",
+                    },
+              );
+            }
             if (action === "connect-source-folder") {
+              if (overlapMode && input.path === coveredPath) {
+                folderCovered = true;
+                throw new Error(coveredMessage);
+              }
               if (
                 options.repositoryRecovery === "folder-selection" &&
                 input.path === "/Projects/desktop" &&
@@ -800,6 +835,11 @@ export async function settingsFixture(
               return true;
             }
             if (action === "verify-source-folder") {
+              if (options.repositoryRecovery === "owner-verification") {
+                return input.path === "/Projects/desktop"
+                  ? { state: "needs-owner", checkoutRemote: "example/desktop" }
+                  : { state: "verified" };
+              }
               if (
                 options.repositoryRecovery === "retry" &&
                 recoveryChecks++ === 0

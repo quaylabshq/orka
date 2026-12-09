@@ -541,7 +541,7 @@ async fn run_repository_command(
         return recovery::folder_command(&context, &action, input).await;
     }
     if action == "review-source-folders" {
-        return recovery::review_folders(&context, input);
+        return recovery::review_folders(&context.database()?, input);
     }
     if action == "connect-source-folder" {
         let project = input["projectId"].as_str().ok_or("Missing project")?;

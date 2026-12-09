@@ -322,7 +322,7 @@
       color 120ms ease;
   }
   .sidebar .project-section > span,
-  .sidebar .project-section small,
+  .sidebar .project-section-total,
   .sidebar .navigation-action > span:not(.ui-icon),
   .project-selector-label,
   .project-selector-chevron {
@@ -370,7 +370,7 @@
     transition: none;
   }
   .sidebar-collapsed .project-section > span,
-  .sidebar-collapsed .project-section small,
+  .sidebar-collapsed .project-section-total,
   .sidebar-collapsed .project-selector-label,
   .sidebar-collapsed .project-selector-chevron,
   .sidebar-collapsed .navigation-action > span:not(.ui-icon) {
@@ -445,8 +445,20 @@
   .project-section[aria-current="page"] {
     @apply text-foreground;
   }
-  .project-section small {
+  .project-section-total {
     @apply ml-auto font-sans text-body-2xs tabular-nums text-muted;
+  }
+  .project-section-badge {
+    @apply ml-auto rounded-full px-2 py-0.5 text-label-badge tabular-nums;
+    background: var(--action-solid);
+    color: var(--text-on-solid);
+  }
+  .project-section-badge[data-status="pending"] {
+    background: var(--amber-surface);
+    color: var(--amber-text);
+  }
+  .sidebar-collapsed .project-section-badge {
+    @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
     @apply z-30 w-[280px] overflow-hidden rounded-lg border border-line bg-raised shadow-2xl;
@@ -470,7 +482,7 @@
     box-shadow: inset 0 0 0 100vmax var(--state-hover);
   }
   .project-section:hover:not(:disabled),
-  .project-section:hover:not(:disabled) small,
+  .project-section:hover:not(:disabled) .project-section-total,
   .navigation-action:hover:not(:disabled) {
     @apply text-foreground;
   }
@@ -1864,6 +1876,6 @@
 .sidebar-collapsed .project-selector {
   flex: 1 1 auto;
 }
-.sidebar-collapsed .project-section small {
+.sidebar-collapsed .project-section-total {
   display: none;
 }

@@ -14,7 +14,11 @@ import {
 } from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
-import { duplicateSourceRows, settingsFixture } from "./fixtures/settings.js";
+import {
+  coveringSource,
+  duplicateSourceRows,
+  settingsFixture,
+} from "./fixtures/settings.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -63,7 +67,12 @@ const openInboxChart = async (page: Page, imageRead?: "error" | "loading") => {
     .click();
 };
 const viewInboxChart = (page: Page) =>
-  page.getByRole("button", { name: `View full size: ${inboxChart.name}` });
+  page.getByRole("button", { name: `Preview image: ${inboxChart.name}` });
+const inboxChartPreview = async (page: Page) => {
+  await openInboxChart(page);
+  await viewInboxChart(page).click();
+  return page.getByRole("dialog", { name: inboxChart.name });
+};
 
 const connectorConsent = async (page: Page) => {
   await page.emulateMedia({ colorScheme: "dark" });
@@ -310,14 +319,20 @@ const states: Record<string, State> = {
       return form;
     },
   },
-  "inbox: full-size image": {
+  "inbox: fitted image preview": {
+    kind: "dialog",
+    opener: viewInboxChart,
+    trapFocus: true,
+    open: inboxChartPreview,
+  },
+  "inbox: actual-size image preview": {
     kind: "dialog",
     opener: viewInboxChart,
     trapFocus: true,
     open: async (page) => {
-      await openInboxChart(page);
-      await viewInboxChart(page).click();
-      return page.getByRole("dialog", { name: inboxChart.name });
+      const preview = await inboxChartPreview(page);
+      await preview.getByRole("button", { name: "Actual size" }).click();
+      return preview;
     },
   },
   "inbox: image loading": {
@@ -357,9 +372,20 @@ const states: Record<string, State> = {
     trapFocus: true,
     opener: (page) => page.getByRole("button", { name: "Add local folders" }),
     open: async (page) => {
-      await settingsFixture(page, { repositoryRecovery: "folder-selection" });
+      await settingsFixture(page, {
+        repositoryRecovery: "folder-overlap",
+        sourceRows: [coveringSource],
+      });
       await page.getByRole("button", { name: "Add local folders" }).click();
-      return page.getByRole("dialog", { name: "Connect local folders" });
+      const dialog = page.getByRole("dialog", {
+        name: "Connect local folders",
+      });
+      await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+      await dialog.getByRole("checkbox", { name: /^notes-app/ }).click();
+      await expect(
+        dialog.getByRole("checkbox", { name: /^notes-app/ }),
+      ).toBeDisabled();
+      return dialog;
     },
   },
   "settings: repair repository connection": {
@@ -406,6 +432,32 @@ const states: Record<string, State> = {
       await expect(dialog.getByRole("status")).toHaveText(
         "Already connected as public desktop.",
       );
+      return dialog;
+    },
+  },
+  "settings: a repository needs an owner to verify it": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Repair connection for desktop" }),
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        repositoryRecovery: "owner-verification",
+        role: "member",
+        sourceRows: [duplicateSourceRows[0]],
+      });
+      await settings
+        .getByRole("button", { name: "Repair connection for desktop" })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Connect repository folder",
+      });
+      await dialog
+        .getByRole("button", { name: "Check folder", exact: true })
+        .click();
+      await expect(
+        dialog.getByRole("button", { name: "Copy request for owner" }),
+      ).toBeEnabled();
       return dialog;
     },
   },

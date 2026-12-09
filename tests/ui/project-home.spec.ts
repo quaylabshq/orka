@@ -235,14 +235,13 @@ test("Home and sidebar restore project counts before any collection opens", asyn
   page,
 }) => {
   await homeFixture(page, true);
-  const sidebar = (project: string) =>
-    page.getByRole("navigation", { name: `${project} resources` });
+  const sidebar = page.getByRole("navigation", { name: "Sidebar navigation" });
   const choose = async (name: string) => {
     await page.getByRole("combobox", { name: "Select project" }).click();
     await page.getByRole("option", { name, exact: true }).click();
   };
   await expect(totals(page).locator("strong")).toHaveText(["4", "2", "2", "2"]);
-  await expect(sidebar("OpenWhispr").locator("small")).toHaveText([
+  await expect(sidebar.locator(".project-section-total")).toHaveText([
     "4",
     "2",
     "2",
@@ -251,10 +250,10 @@ test("Home and sidebar restore project counts before any collection opens", asyn
 
   await choose("Second project");
   await expect(totals(page).locator("strong")).toHaveText(["—", "0", "—", "—"]);
-  await expect(sidebar("Second project").locator("small")).toHaveText(["0"]);
+  await expect(sidebar.locator(".project-section-total")).toHaveText(["0"]);
   await page.evaluate(() => window.finishProjectCatalog());
   await expect(totals(page).locator("strong")).toHaveText(["0", "0", "3", "0"]);
-  await expect(sidebar("Second project").locator("small")).toHaveText([
+  await expect(sidebar.locator(".project-section-total")).toHaveText([
     "0",
     "0",
     "3",

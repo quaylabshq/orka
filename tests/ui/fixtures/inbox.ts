@@ -49,7 +49,7 @@ export interface InboxFixture {
     imageData: Record<string, string>;
     assignableAgents?: InboxAssignableAgent[];
     readFailures: Partial<
-      Record<"read" | "replies", "unavailable" | "request_failed">
+      Record<"list" | "read" | "replies", "unavailable" | "request_failed">
     >;
     replyReadGate?: { wait: Promise<void>; release: () => void };
   };
@@ -65,6 +65,7 @@ export async function inboxFixture(
     legacyThreads?: boolean;
     threadReplies?: number;
     replyPageSize?: number;
+    openPageSize?: number;
     replyRead?: "error" | "loading";
     failReplyOnce?: boolean;
     imagesSupported?: boolean;
@@ -236,6 +237,8 @@ export async function inboxFixture(
             inboxState.calls.push(args);
             const { action, input } = args;
             if (action === "list") {
+              if (inboxState.readFailures.list)
+                throw { code: inboxState.readFailures.list };
               if (options.scene === "loading") return new Promise(() => {});
               if (options.scene === "error") throw { code: "request_failed" };
               if (options.scene === "unsupported")
@@ -255,10 +258,13 @@ export async function inboxFixture(
                   metadata: undefined,
                   images: undefined,
                 }));
+              const limit = input.status === "open" && options.openPageSize;
+              const start = Number(input.cursor ?? 0);
+              const end = limit ? start + limit : items.length;
               return {
-                items,
+                items: items.slice(start, end),
                 projects,
-                nextCursor: null,
+                nextCursor: end < items.length ? String(end) : null,
                 privateAvailable: true,
                 ...(!options.legacyDetails && { detailsSupported: true }),
                 ...(!options.legacyThreads && { threadsSupported: true }),

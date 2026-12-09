@@ -9,7 +9,7 @@ import {
   UnplugIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { fileManagerAction } from "../platform/file-manager.js";
 import {
@@ -127,6 +127,7 @@ export function SettingsFolder({
   run: (action: () => Promise<unknown>) => Promise<unknown>;
 }) {
   const connectProject = useConnectProject();
+  const sourceOptions = useRef(new Map<string, HTMLButtonElement>());
   const user = state.user,
     service = state.config?.apiUrl;
   const notice = useToastNotice();
@@ -211,12 +212,17 @@ export function SettingsFolder({
                   (conflict && Boolean(onRecover)) ||
                   folderState === "locate" ||
                   folderState === "reconnect";
-                const connectLabel = conflict
-                  ? "Repair connection"
-                  : folderState === "locate"
-                    ? "Locate Folder"
-                    : "Reconnect";
-                if (canLocate)
+                const canRepair =
+                  project.role === "owner" &&
+                  Boolean(onRecover && source.id && source.remoteKey);
+                const repairFromMenu = !canLocate && canRepair;
+                const connectLabel =
+                  conflict || repairFromMenu
+                    ? "Repair connection"
+                    : folderState === "locate"
+                      ? "Locate Folder"
+                      : "Reconnect";
+                if (canLocate || canRepair)
                   actions.push({
                     id: "connect",
                     icon: FolderSearchIcon,
@@ -225,7 +231,12 @@ export function SettingsFolder({
                         ? "Reconnect folder"
                         : connectLabel,
                     disabled: busy,
-                    onSelect: connect,
+                    restoreFocus: repairFromMenu ? false : undefined,
+                    onSelect: () => {
+                      if (repairFromMenu)
+                        sourceOptions.current.get(source.id)?.focus();
+                      connect();
+                    },
                   });
                 if (source.id && source.path) {
                   const input = {
@@ -416,6 +427,19 @@ export function SettingsFolder({
                             actions={actions}
                             label={`Options for ${source.name}`}
                             disabled={busy}
+                            triggerRef={
+                              repairFromMenu
+                                ? (button) => {
+                                    if (button)
+                                      sourceOptions.current.set(
+                                        source.id,
+                                        button,
+                                      );
+                                    else
+                                      sourceOptions.current.delete(source.id);
+                                  }
+                                : undefined
+                            }
                           />
                         ) : (
                           <IconButton

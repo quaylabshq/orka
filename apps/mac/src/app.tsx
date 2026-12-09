@@ -97,12 +97,12 @@ import {
   settingsSections,
   type SettingsSection,
 } from "./components/settings/settings-navigation.js";
-import {
-  SidebarInbox,
-  SidebarQuickAccess,
-} from "./components/workspace/sidebar-quick-access.js";
+import { SidebarQuickAccess } from "./components/workspace/sidebar-quick-access.js";
 import { Inbox } from "./components/inbox/inbox.js";
-import { InboxTrayIcon } from "./components/inbox/inbox-icons.js";
+import {
+  useOpenInboxCount,
+  useRefreshInbox,
+} from "./components/inbox/use-inbox.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
 import { SignInForm } from "./components/account/sign-in-form.js";
@@ -310,6 +310,8 @@ function WorkspaceApp({
     state.user && state.config?.apiUrl
       ? { accountId: state.user, serviceOrigin: state.config.apiUrl }
       : null;
+  const openInboxCount = useOpenInboxCount(inboxAccount);
+  const refreshInbox = useRefreshInbox();
   const updates = useDesktopUpdates(workspaceScope, state.user);
   const account = useAccount(state.config, !state.user);
   useBackgroundRepositoryAccess(state);
@@ -1200,21 +1202,14 @@ function WorkspaceApp({
             data-tauri-drag-region
             aria-hidden="true"
           />
-          {inboxAccount && (
-            <SidebarInbox
-              collapsed={sidebarCollapsed}
-              selected={!settings && inboxOpen}
-              onOpen={() => leaveSettings(() => setInboxScope(workspaceScope))}
-              icon={InboxTrayIcon}
-            />
-          )}
           <ProjectNavigation
             collapsed={sidebarCollapsed}
             projects={state.projects}
             projectId={project}
-            activeKind={settings || inboxOpen ? null : tab}
+            activeKind={settings ? null : inboxOpen ? "inbox" : tab}
             resources={catalogResources}
             pendingCounts={localCatalog.pendingCounts}
+            inbox={inboxAccount ? { openCount: openInboxCount } : undefined}
             reviewCount={
               !inactiveProject &&
               (selectedProject?.governed ||
@@ -1230,6 +1225,11 @@ function WorkspaceApp({
             }
             onNavigate={(kind) =>
               leaveSettings(() => {
+                if (kind === "inbox") {
+                  if (!inboxOpen) refreshInbox();
+                  setInboxScope(workspaceScope);
+                  return;
+                }
                 setInboxScope(null);
                 setEnvSet("");
                 setTab(kind);
@@ -1464,6 +1464,9 @@ function WorkspaceApp({
                   triggerRef={syncStatusTrigger}
                   open={syncOpen}
                   onOpenChange={setSyncOpen}
+                  revealActionError={
+                    syncOpen && syncDetailsRequest > 0 && Boolean(error)
+                  }
                   state={state}
                   queue={queue}
                   busy={busy}

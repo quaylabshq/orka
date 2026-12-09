@@ -1,4 +1,5 @@
 import "./sync-menu.css";
+import { ChevronDownIcon, ChevronUpIcon } from "@primer/octicons-react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   CircleCheckIcon,
@@ -62,9 +63,11 @@ const tabNames: Record<SyncTab, string> = {
   needsYou: "Needs you",
   upNext: "Up next",
 };
+const visibleAttentionLimit = 3;
 
 const fallbackFocus = (from: string | undefined) => [
   ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
+  ".sync-needs-disclosure",
   ".sync-now-action:not(:disabled)",
   "button[aria-label='Close sync status']",
 ];
@@ -102,6 +105,7 @@ export function SyncMenu({
   refreshError = "",
   triggerRef,
   describeAttentionCount = false,
+  revealActionError = false,
   open: controlledOpen,
   onOpenChange,
   onAction,
@@ -115,6 +119,7 @@ export function SyncMenu({
   refreshError?: string;
   triggerRef?: React.Ref<HTMLButtonElement>;
   describeAttentionCount?: boolean;
+  revealActionError?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onAction: (action: SyncPanelAction) => unknown;
@@ -135,8 +140,13 @@ export function SyncMenu({
   const open = controlledOpen ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
   const [now, setNow] = useState(Date.now);
+  const revealErrorOnOpen = useRef(revealActionError);
+  const [showAllAttention, setShowAllAttention] = useState(revealActionError);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setShowAllAttention(false);
+      return;
+    }
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
@@ -281,6 +291,19 @@ export function SyncMenu({
   });
 
   const list = useRef<HTMLDivElement | null>(null);
+  const focusFirstRevealed = useRef(false);
+  useLayoutEffect(() => {
+    if (!showAllAttention || !focusFirstRevealed.current) return;
+    focusFirstRevealed.current = false;
+    const row =
+      list.current?.querySelectorAll<HTMLLIElement>(".sync-needs > li")[
+        visibleAttentionLimit
+      ];
+    const action = row?.querySelector<HTMLButtonElement>(
+      "button:not(:disabled)",
+    );
+    (action ?? row)?.focus();
+  }, [showAllAttention]);
   const [fade, setFade] = useState(false);
   const updateFade = useCallback(() => {
     const element = list.current;
@@ -328,6 +351,16 @@ export function SyncMenu({
     needsYou: panel.needsYouCount,
     upNext: panel.upNext.length,
   };
+  const overflowCount = panel.needsYouCount - visibleAttentionLimit;
+  let visibleRowsRemaining = visibleAttentionLimit;
+  const visibleAttention = showAllAttention
+    ? panel.needsYou
+    : panel.needsYou.flatMap((group) => {
+        if (!visibleRowsRemaining) return [];
+        const rows = group.rows.slice(0, visibleRowsRemaining);
+        visibleRowsRemaining -= rows.length;
+        return [{ ...group, rows }];
+      });
 
   const { chip } = panel;
   return (
@@ -363,6 +396,17 @@ export function SyncMenu({
           sideOffset={8}
           collisionPadding={12}
           aria-label="Sync status and notifications"
+          onOpenAutoFocus={(event) => {
+            if (!revealErrorOnOpen.current) return;
+            revealErrorOnOpen.current = false;
+            const action = content.current?.querySelector<HTMLButtonElement>(
+              '[data-focus="action-error"]:not(:disabled)',
+            );
+            if (action) {
+              event.preventDefault();
+              action.focus();
+            }
+          }}
           onCloseAutoFocus={(event) => {
             if (leaving.current && document.activeElement !== document.body)
               event.preventDefault();
@@ -523,10 +567,10 @@ export function SyncMenu({
                 onScroll={updateFade}
               >
                 {tab === "needsYou" ? (
-                  panel.needsYou.length ? (
-                    panel.needsYou.map((group) => (
+                  visibleAttention.length ? (
+                    visibleAttention.map((group) => (
                       <div
-                        key={group.projectId ?? "workspace"}
+                        key={`${group.projectId ?? "workspace"}:${group.rows[0].kind === "folder" ? "folders" : "other"}`}
                         className="sync-needs-group"
                       >
                         {group.label && (
@@ -541,7 +585,7 @@ export function SyncMenu({
                         >
                           {group.rows.map((row) =>
                             row.kind === "sessionRecovery" ? (
-                              <li key={row.key}>
+                              <li key={row.key} tabIndex={-1}>
                                 <SessionRecoveryCard
                                   episode={row.episode}
                                   review={recoveryReview}
@@ -573,7 +617,11 @@ export function SyncMenu({
                                 />
                               </li>
                             ) : (
-                              <li key={row.key} className="sync-needs-row">
+                              <li
+                                key={row.key}
+                                className="sync-needs-row"
+                                tabIndex={-1}
+                              >
                                 <div className="sync-needs-copy">
                                   <strong title={row.heading}>
                                     {row.heading}
@@ -662,6 +710,31 @@ export function SyncMenu({
                   </p>
                 )}
               </div>
+              {tab === "needsYou" && overflowCount > 0 && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="sync-needs-disclosure"
+                  aria-expanded={showAllAttention}
+                  aria-controls="sync-tab-panel"
+                  onClick={(event) => {
+                    if (showAllAttention && list.current)
+                      list.current.scrollTop = 0;
+                    focusFirstRevealed.current =
+                      !showAllAttention && event.detail === 0;
+                    setShowAllAttention(!showAllAttention);
+                  }}
+                >
+                  {showAllAttention
+                    ? "Show fewer"
+                    : `Show ${overflowCount} more`}
+                  {showAllAttention ? (
+                    <ChevronUpIcon size={12} aria-hidden="true" />
+                  ) : (
+                    <ChevronDownIcon size={12} aria-hidden="true" />
+                  )}
+                </Button>
+              )}
             </>
           )}
         </Popover.Content>

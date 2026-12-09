@@ -83,12 +83,23 @@ test("a privately retained skill leaves sync and Reviews quiet", async ({
 
 test("Needs you covers every project with one row per resource and one action each", async ({
   page,
+  browserName,
 }) => {
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
   await expect(chip(page)).toHaveText("Needs you4");
   const dialog = await openPanel(page);
   const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
   await expect(needsYou).toHaveAttribute("aria-selected", "true");
+  await expect(needsYou).toHaveText("Needs you4");
+  await expect(dialog.getByRole("listitem")).toHaveCount(3);
+  const showMore = dialog.getByRole("button", { name: "Show 1 more" });
+  await expect(showMore).toHaveAttribute("aria-expanded", "false");
+  await showMore.press("Enter");
+  const showFewer = dialog.getByRole("button", { name: "Show fewer" });
+  await expect(showFewer).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    dialog.getByRole("button", { name: "View Docs migration" }),
+  ).toBeFocused();
   await expect(dialog.locator(".sync-needs-project")).toHaveText([
     "Product",
     "Docs",
@@ -126,8 +137,16 @@ test("Needs you covers every project with one row per resource and one action ea
   await expect(dialog.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
   await expect(dialog).not.toContainText("History");
   await expect(dialog).not.toContainText("All projects");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(showFewer).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(showMore).toBeFocused();
+  await expect(showMore).toHaveAttribute("aria-expanded", "false");
+  await expect(dialog.getByRole("listitem")).toHaveCount(3);
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 4 items");
   await dialog.getByRole("tab", { name: /Up next/ }).click();
   const waiting = dialog.locator(".sync-next-row");
+  await expect(showMore).toHaveCount(0);
   await expect(waiting).toHaveCount(1);
   await expect(waiting).toContainText("Proposed team guide");
   await expect(waiting.locator(".sync-pill")).toHaveText("Waiting on team");
@@ -139,6 +158,59 @@ test("Needs you covers every project with one row per resource and one action ea
   await page.getByRole("combobox", { name: /Select project/ }).click();
   await page.getByRole("option", { name: "Docs", exact: true }).click();
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
+});
+
+test("a missing folder in another project leads the collapsed list", async ({
+  page,
+  browserName,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      projects: fixture.state.projects.map((project) =>
+        project.id === "two"
+          ? {
+              ...project,
+              folderState: "reconnect",
+              path: "/synthetic/workspaces/repositories/docs/very-long-folder-name",
+            }
+          : project,
+      ),
+    };
+  });
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 5 items");
+  const dialog = await openPanel(page);
+  const rows = dialog.getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await expect(
+    rows.first().getByRole("button", { name: /^Reconnect/ }),
+  ).toBeInViewport();
+  await expect(rows.first()).toContainText("can’t be found");
+  await expect(rows.nth(1)).toContainText("Writing guide");
+  const showMore = dialog.getByRole("button", { name: "Show 2 more" });
+  await expect(showMore).toBeInViewport();
+  await showMore.click();
+  await expect(rows).toHaveCount(5);
+  await expect(rows.first()).toContainText("can’t be found");
+  const release = dialog.getByRole("button", {
+    name: "View Release checklist",
+  });
+  await expect(release).not.toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: "Show fewer" }),
+  ).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await openPanel(page);
+  await expect(rows).toHaveCount(3);
+  await expect(showMore).toHaveAttribute("aria-expanded", "false");
+  await showMore.press("Space");
+  await expect(release).toBeFocused();
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(
+    dialog.getByRole("button", { name: "View Docs migration" }),
+  ).toBeFocused();
 });
 
 test("each sync tab remembers its own scroll position while the panel is open", async ({
@@ -170,6 +242,7 @@ test("each sync tab remembers its own scroll position while the panel is open", 
   const list = dialog.getByRole("tabpanel");
   const scrollTop = () => list.evaluate((element) => element.scrollTop);
   await expect(upNext).toContainText("31");
+  await dialog.getByRole("button", { name: "Show 31 more" }).click();
   await expect(list).toHaveAttribute("data-fade", "true");
   await list.evaluate((element) => element.scrollTo(0, 400));
   await expect.poll(scrollTop).toBe(400);
@@ -411,7 +484,21 @@ for (const closePanel of [false, true]) {
     page,
   }) => {
     await page.evaluate(() => {
-      window.attentionFixture.fail = { sync_now: "Cloud refused the request" };
+      const fixture = window.attentionFixture;
+      fixture.fail = { sync_now: "Cloud refused the request" };
+      fixture.state = {
+        ...fixture.state,
+        projects: [
+          ...fixture.state.projects,
+          ...["Web", "Design", "Tools"].map((name) => ({
+            id: `missing-${name}`,
+            name,
+            path: `/synthetic/${name.toLowerCase()}`,
+            role: "owner" as const,
+            folderState: "reconnect" as const,
+          })),
+        ],
+      };
     });
     const dialog = await openPanel(page);
     await dialog.getByRole("tab", { name: /Up next/ }).click();
@@ -433,6 +520,8 @@ for (const closePanel of [false, true]) {
     await expect(
       dialog.getByRole("tab", { name: /Needs you/ }),
     ).toHaveAttribute("aria-selected", "true");
+    const rows = dialog.getByRole("listitem");
+    await expect(rows.nth(2)).toContainText("can’t be found");
     await expect(dialog.getByText("Cloud refused the request")).toBeInViewport({
       ratio: 1,
     });
@@ -496,6 +585,7 @@ test("account diagnostics live in Settings, not in the panel", async ({
     };
   });
   const dialog = await openPanel(page);
+  await dialog.getByRole("button", { name: "Show 1 more" }).click();
   await expect(dialog.locator(".sync-needs-row")).toHaveCount(4);
   await expect(dialog).not.toContainText("no matching account");
   await page.keyboard.press("Escape");
@@ -605,6 +695,7 @@ test("View details brings a failed retry into view when the same error is below 
     fixture.fail = { retry_uploads: cause };
   }, cause);
   const dialog = await openPanel(page);
+  await dialog.getByRole("button", { name: /^Show \d+ more$/ }).click();
   await dialog
     .getByRole("button", { name: "Retry project uploads for Docs" })
     .click();

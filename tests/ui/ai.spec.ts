@@ -88,12 +88,18 @@ for (const noProject of [false, true]) {
       await fixture(page, noProject);
       await expectRemovedFeatures(page);
       const navigation = page.getByRole("navigation", {
-        name: noProject ? "Project resources" : "Orka resources",
+        name: "Sidebar navigation",
       });
       await expect(navigation.getByRole("button")).toHaveText(
-        ["Home", "Memories0", "Skills0", "Sessions0", "Plans0", "ENVs"].filter(
-          (name) => ENV_ENABLED || name !== "ENVs",
-        ),
+        [
+          "Home",
+          "Inbox",
+          "Memories0",
+          "Skills0",
+          "Sessions0",
+          "Plans0",
+          "ENVs",
+        ].filter((name) => ENV_ENABLED || name !== "ENVs"),
       );
       if (noProject) {
         await expect(
@@ -102,6 +108,9 @@ for (const noProject of [false, true]) {
         await expect(
           navigation.getByRole("button", { name: "Home" }),
         ).toBeDisabled();
+        await expect(
+          navigation.getByRole("button", { name: "Inbox" }),
+        ).toBeEnabled();
       } else {
         for (const name of [
           "Memories",

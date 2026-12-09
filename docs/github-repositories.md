@@ -66,6 +66,11 @@ can enter the original GitHub repository and confirm a repair when GitHub verifi
 keeps the existing source and its shared history. If verification is unavailable,
 keep the selection and retry, choose another checkout, or finish setup later.
 
+If Orka asks for an owner to verify the repository, choose **Copy request for
+owner** and send the request to a project owner. The owner can open **Repair
+connection** from the source’s options even if their own checkout is already
+connected. After they verify the repository, choose **Check again**.
+
 If two source entries represent the same repository, a project owner can use
 **⋯ → Merge source** in **Settings → Source folders** on a service that supports
 source merges. Confirm the destination to use its connection for new work and to

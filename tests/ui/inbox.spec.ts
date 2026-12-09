@@ -107,20 +107,93 @@ test("formats Inbox Markdown and links remote images without loading them", asyn
   );
 
   const preview = reader.getByRole("button", {
-    name: `View full size: ${inboxChart.name}`,
+    name: `Preview image: ${inboxChart.name}`,
   });
   await expect(preview.getByRole("img")).toHaveJSProperty("naturalWidth", 384);
   await preview.click();
   const viewer = page.getByRole("dialog", { name: inboxChart.name });
+  const previewImage = viewer.getByRole("img", { name: inboxChart.name });
+  await expect(previewImage).toBeVisible();
+  expect((await previewImage.boundingBox())?.width).toBe(384);
   await expect(
-    viewer.getByRole("img", { name: inboxChart.name }),
-  ).toBeVisible();
-  await expect(
-    viewer.getByRole("region", { name: "Full-size image" }),
+    viewer.getByRole("region", { name: "Image preview" }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
   await expect(preview).toBeFocused();
+});
+
+test("fits an oversized Inbox attachment inside its preview", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await inboxFixture(page, { sampleImage: true });
+  await page.evaluate((imageId) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1600;
+    canvas.height = 1080;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#e1eaf1";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#275572";
+    context.lineWidth = 24;
+    context.strokeRect(12, 12, canvas.width - 24, canvas.height - 24);
+    context.font = "64px sans-serif";
+    context.fillStyle = "#1d3849";
+    context.fillText("Synthetic attachment", 56, 120);
+    context.fillText("Right edge", 1240, 545);
+    context.fillText("Bottom edge", 56, 1005);
+    (window as unknown as InboxFixture).inboxState.imageData[imageId] =
+      canvas.toDataURL("image/png");
+  }, inboxChart.id);
+  await page.getByRole("button", { name: "Inbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  const preview = page.getByRole("button", {
+    name: `Preview image: ${inboxChart.name}`,
+  });
+  await preview.click();
+  const dialog = page.getByRole("dialog", { name: inboxChart.name });
+  const image = dialog.getByRole("img", { name: inboxChart.name });
+  await expect(image).toHaveJSProperty("naturalWidth", 1600);
+  const region = dialog.getByRole("region", { name: "Image preview" });
+  for (const viewport of [
+    { width: 900, height: 640 },
+    { width: 1160, height: 800 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const size = (await image.boundingBox())!;
+    expect(size.width / size.height).toBeCloseTo(1600 / 1080, 2);
+    const overflow = await region.evaluate((element) => ({
+      x: element.scrollWidth - element.clientWidth,
+      y: element.scrollHeight - element.clientHeight,
+    }));
+    expect(overflow).toEqual({ x: 0, y: 0 });
+  }
+
+  const fittedFrame = await dialog.boundingBox();
+  const actualSize = dialog.getByRole("button", { name: "Actual size" });
+  await actualSize.press("Enter");
+  expect((await image.boundingBox())?.width).toBe(1600);
+  expect(await dialog.boundingBox()).toEqual(fittedFrame);
+  const fit = dialog.getByRole("button", { name: "Fit to window" });
+  await expect(fit).toBeFocused();
+  await region.press("ArrowRight");
+  await expect
+    .poll(() => region.evaluate((element) => element.scrollLeft))
+    .toBeGreaterThan(0);
+  await fit.press("Enter");
+  await expect(actualSize).toBeFocused();
+  expect((await image.boundingBox())!.width).toBeLessThan(1600);
+  expect(await dialog.boundingBox()).toEqual(fittedFrame);
+
+  await actualSize.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeFocused();
+  await preview.press("Enter");
+  await expect(actualSize).toBeVisible();
+  expect((await image.boundingBox())!.width).toBeLessThan(1600);
 });
 
 test("sends images in new messages and replies from the Inbox", async ({
@@ -1155,6 +1228,77 @@ test("assigns, unassigns, and completes a message using the latest revision", as
       .map((call) => call.input.expectedRevision),
   );
   expect(revisions).toEqual([1, 2, 3, 4]);
+});
+
+test("the sidebar counts all open Inbox pages and clears the badge when the queue empties", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await inboxFixture(page, { openPageSize: 1 });
+  const sidebar = page.locator(".sidebar");
+  const inbox = sidebar.getByRole("button", { name: "Inbox", exact: true });
+  const badge = inbox.locator(".project-section-badge");
+  await expect(badge).toHaveText("2 open");
+  await expect(inbox).toHaveAccessibleDescription("2 open messages");
+  await inbox.press("Enter");
+  await expect(inbox).toHaveAttribute("aria-current", "page");
+
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText("2");
+  await expect(inbox).toHaveAccessibleDescription("2 open messages");
+  const badgeBounds = (await badge.boundingBox())!;
+  const iconBounds = (await inbox.locator("svg").boundingBox())!;
+  expect(badgeBounds.y + badgeBounds.height).toBeLessThanOrEqual(iconBounds.y);
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+
+  const list = page.getByRole("list", { name: "Inbox messages" });
+  await list
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
+  await expect(badge).toHaveText("1 open");
+  await expect(inbox).toHaveAccessibleDescription("1 open message");
+
+  await page.getByRole("button", { name: "Back to Inbox" }).click();
+  await list
+    .getByRole("button", { name: /^Pick up the export investigation/ })
+    .click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
+  await expect(badge).toHaveCount(0);
+  await expect(inbox).toHaveAccessibleDescription("");
+});
+
+test("entering Inbox and retrying a failed load also refresh the sidebar count", async ({
+  page,
+}) => {
+  await inboxFixture(page);
+  const inbox = page.getByRole("button", { name: "Inbox", exact: true });
+  const badge = inbox.locator(".project-section-badge");
+  await expect(badge).toHaveText("2 open");
+  await page.evaluate(() => {
+    const { items, readFailures } = (window as unknown as InboxFixture)
+      .inboxState;
+    items.push({
+      ...items[0],
+      id: "f0000000-0000-4000-8000-000000000005",
+      title: "New team handoff",
+    });
+    readFailures.list = "request_failed";
+  });
+  await inbox.click();
+  const retry = page.getByRole("button", { name: "Try again", exact: true });
+  await expect(retry).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  await page.evaluate(() => {
+    delete (window as unknown as InboxFixture).inboxState.readFailures.list;
+  });
+  await retry.click();
+  await expect(badge).toHaveText("3 open");
+  await expect(
+    page.getByRole("button", { name: /^New team handoff/ }),
+  ).toBeVisible();
 });
 
 for (const { change, before, after, metadata: expectedMetadata } of [
