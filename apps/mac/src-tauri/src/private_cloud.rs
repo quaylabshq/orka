@@ -581,7 +581,41 @@ fn check_account(owner: &str, origin: &str) -> Result<rusqlite::Connection> {
     Ok(db)
 }
 
-fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, String)>, usize)> {
+/// The kinds each project keeps in the private cloud without being asked.
+const CHOSEN: &str = "privateKinds";
+
+pub(crate) fn choose(db: &Connection, project: &str, kinds: &[&str]) -> Result<()> {
+    let mut chosen = db::get(db, CHOSEN)?;
+    if !chosen.is_object() {
+        chosen = json!({});
+    }
+    if let Some(projects) = chosen.as_object_mut() {
+        if kinds.is_empty() {
+            projects.remove(project);
+        } else {
+            projects.insert(project.into(), json!(kinds));
+        }
+    }
+    db::set(db, CHOSEN, &chosen)
+}
+
+/// Saves what the chosen kinds have gained since the last run.
+pub(crate) async fn save_chosen(owner: &str, origin: &str) -> Result<()> {
+    let chosen = db::get(&check_account(owner, origin)?, CHOSEN)?;
+    if !chosen
+        .as_object()
+        .is_some_and(|projects| !projects.is_empty())
+    {
+        return Ok(());
+    }
+    save_items(owner, origin, Some(chosen)).await.map(|_| ())
+}
+
+fn discover_bulk_items(
+    owner: &str,
+    origin: &str,
+    chosen: Option<&Value>,
+) -> Result<(BTreeSet<(String, String)>, usize)> {
     let _guard = projects::lock()?;
     let db = check_account(owner, origin)?;
     let mut items = BTreeSet::new();
@@ -597,7 +631,17 @@ fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, S
         if project["privateSaving"] == false {
             continue;
         }
+        let wanted = |kind: &Value| {
+            chosen.is_none_or(|chosen| {
+                chosen[project_id]
+                    .as_array()
+                    .is_some_and(|kinds| kinds.contains(kind))
+            })
+        };
         for kind in ["memory", "plan", "session", "skill"] {
+            if !wanted(&json!(kind)) {
+                continue;
+            }
             match crate::indexer::discover(&db, &project, kind) {
                 Ok(entries) => {
                     for entry in entries {
@@ -620,6 +664,7 @@ fn discover_bulk_items(owner: &str, origin: &str) -> Result<(BTreeSet<(String, S
         for draft in drafts {
             let resource = &draft["resource"];
             if resource["owner"] == owner
+                && wanted(&resource["kind"])
                 && crate::sources::for_resource(&project, resource).is_some()
             {
                 if let Some(id) = resource["resourceId"].as_str() {
@@ -682,6 +727,10 @@ pub(crate) async fn bulk_command(
         return result;
     }
 
+    save_items(owner, origin, None).await
+}
+
+async fn save_items(owner: &str, origin: &str, chosen: Option<Value>) -> Result<Value> {
     static BULK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = BULK.try_lock().map_err(|_| "A save is already running.")?;
     let started = db::now();
@@ -693,7 +742,7 @@ pub(crate) async fn bulk_command(
     let owner_scope = owner.to_owned();
     let origin_scope = origin.to_owned();
     let (items, scan_errors) = tauri::async_runtime::spawn_blocking(move || {
-        discover_bulk_items(&owner_scope, &origin_scope)
+        discover_bulk_items(&owner_scope, &origin_scope, chosen.as_ref())
     })
     .await
     .map_err(|error| error.to_string())??;

@@ -4111,6 +4111,7 @@ async fn run_mode(foreground: bool) {
     let executable_identity = db::executable_identity().unwrap_or_default();
     let mut queue = SyncQueue::new(SyncQueue::now());
     let mut beat = Instant::now();
+    let mut private_beat = Instant::now() + Duration::from_secs(60);
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
     let mut network = String::new();
@@ -4175,6 +4176,15 @@ async fn run_mode(foreground: bool) {
         if !onboarding_active && !user.is_empty() && Instant::now() >= beat {
             let _ = heartbeat().await;
             beat = Instant::now() + Duration::from_secs(60);
+        }
+        if !onboarding_active && !user.is_empty() && Instant::now() >= private_beat {
+            private_beat = Instant::now() + Duration::from_secs(15 * 60);
+            if let Some(origin) = cfg["apiUrl"].as_str().map(str::to_owned) {
+                let owner = user.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = crate::private_cloud::save_chosen(&owner, &origin).await;
+                });
+            }
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

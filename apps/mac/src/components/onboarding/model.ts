@@ -97,6 +97,10 @@ export interface ProjectMatch {
   sourceId?: string | null;
   sources?: { id: string; name: string; removedAt?: string | null }[];
 }
+export type ShareKind = "session" | "skill" | "memory";
+export type ShareTo = "private" | "team";
+export type ShareChoice = Record<ShareKind, { on: boolean; to: ShareTo }>;
+export const shareKinds: ShareKind[] = ["session", "skill", "memory"];
 export interface OnboardingDraft {
   step: OnboardingStep;
   projects: DiscoveredProject[];
@@ -117,6 +121,10 @@ export interface OnboardingDraft {
       connectedName?: string | null;
     }
   >;
+  share?: ShareChoice;
+  shareEach?: Record<string, ShareChoice>;
+  perProject?: boolean;
+  privateCloud?: boolean;
   reviewed?: boolean;
   completedAt?: string;
   deferred?: boolean;
@@ -203,6 +211,36 @@ export function destinationCandidates(
   path: string,
 ): ProjectMatch[] {
   return draft.matches?.[path]?.projects ?? draft.catalog ?? [];
+}
+
+export function defaultShare(
+  draft: Pick<OnboardingDraft, "setup" | "privateCloud">,
+): ShareChoice {
+  const everything = (to: ShareTo) => ({
+    session: { on: true, to },
+    skill: { on: true, to },
+    memory: { on: true, to },
+  });
+  if (draft.privateCloud === false) return everything("team");
+  if (draft.setup === "solo") return everything("private");
+  return { ...everything("team"), session: { on: true, to: "private" } };
+}
+
+export function shareFor(draft: OnboardingDraft, path?: string): ShareChoice {
+  return (
+    (draft.perProject && path ? draft.shareEach?.[path] : undefined) ??
+    draft.share ??
+    defaultShare(draft)
+  );
+}
+
+export function nothingShared(draft: OnboardingDraft, paths: string[]) {
+  const choices = draft.perProject
+    ? paths.map((path) => shareFor(draft, path))
+    : [shareFor(draft)];
+  return choices.every((choice) =>
+    shareKinds.every((kind) => !choice[kind].on),
+  );
 }
 
 export function suggestedSource(

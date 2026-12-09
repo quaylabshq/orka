@@ -258,7 +258,8 @@ async fn review(input: Value) -> Result<Value> {
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let supported = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+    let capabilities = crate::auth::capabilities(service.into()).await?;
+    let supported = capabilities["onboarding"] == 1;
     let catalog = sync::api_at(owner, service, "GET", crate::projects::CATALOG_PATH, None).await?;
     let _lock = crate::projects::wait_for_lock(std::time::Duration::from_secs(5))?;
     ensure_scope(&db, (owner, service))?;
@@ -271,12 +272,38 @@ async fn review(input: Value) -> Result<Value> {
         ),
         &[],
     )?;
-    project_review(
+    let mut review = project_review(
         paths,
         catalog.as_array().map(Vec::as_slice).unwrap_or_default(),
         &local,
         supported,
-    )
+    )?;
+    review["privateCloud"] = json!(capabilities["privateCloud"] == 1);
+    Ok(review)
+}
+
+/// What the Sharing step chose for one folder: what its project shares with
+/// the team, and the kinds it keeps in the private cloud instead.
+fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>)> {
+    let each = &draft["shareEach"][path];
+    let choice = if draft["perProject"] == true && each.is_object() {
+        each
+    } else {
+        &draft["share"]
+    };
+    if !choice.is_object() {
+        return None;
+    }
+    let mut sharing = json!({"plan":false,"env":false});
+    let mut private = vec![];
+    for kind in ["session", "skill", "memory"] {
+        let on = choice[kind]["on"] == true;
+        sharing[kind] = json!(on && choice[kind]["to"] == "team");
+        if on && choice[kind]["to"] == "private" && draft["privateCloud"] != false {
+            private.push(kind);
+        }
+    }
+    Some((sharing, private))
 }
 
 fn project_review(
@@ -724,7 +751,10 @@ async fn batch_sync(
             json!({"status":if project["projectId"].is_string(){"connecting"}else{"creating"},"error":null,"issues":[] ,"syncStartedAt":chrono::Utc::now().timestamp_millis()}),
         )?;
         let d = &saved["draft"];
-        let sharing = if d["overrides"][path].is_object() {
+        let chosen = chosen_sharing(d, path);
+        let sharing = if let Some((sharing, _)) = &chosen {
+            sharing.clone()
+        } else if d["overrides"][path].is_object() {
             d["overrides"][path].clone()
         } else if d["sharing"].is_object() {
             d["sharing"].clone()
@@ -754,6 +784,9 @@ async fn batch_sync(
                     path,
                     json!({"projectId":result["id"],"status":"scanning"}),
                 )?;
+                if let (Some((_, private)), Some(id)) = (&chosen, result["id"].as_str()) {
+                    let _ = crate::private_cloud::choose(&db::open()?, id, private);
+                }
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
                         let _ = completion.send(true);
@@ -811,6 +844,10 @@ async fn batch_sync(
                 .into_iter()
                 .flatten()
                 .any(|p| selected.contains(&p["path"]) && p["status"] == "error");
+            let (owner, origin) = (scope.0.to_string(), scope.1.to_string());
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::private_cloud::save_chosen(&owner, &origin).await;
+            });
             return patch_job(
                 scope,
                 &json!({"step":if failed { failed_sync_step(&d) } else { "ready" }}),
@@ -1309,6 +1346,33 @@ async fn run_onboarding_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sharing_step_decides_what_the_team_gets_and_what_stays_private() {
+        let on = |to: &str| json!({"on":true,"to":to});
+        let draft = json!({
+            "share":{"session":on("private"),"skill":on("team"),"memory":{"on":false,"to":"team"}},
+            "shareEach":{"/b":{"session":on("team"),"skill":on("private"),"memory":on("private")}},
+        });
+        let (sharing, private) = chosen_sharing(&draft, "/a").unwrap();
+        assert_eq!(
+            sharing,
+            json!({"session":false,"skill":true,"memory":false,"plan":false,"env":false})
+        );
+        assert_eq!(private, ["session"]);
+        assert_eq!(chosen_sharing(&draft, "/b").unwrap().1, ["session"]);
+        let mut each = draft.clone();
+        each["perProject"] = json!(true);
+        let (sharing, private) = chosen_sharing(&each, "/b").unwrap();
+        assert_eq!(sharing["session"], true);
+        assert_eq!(sharing["skill"], false);
+        assert_eq!(private, ["skill", "memory"]);
+        assert_eq!(chosen_sharing(&each, "/a").unwrap().1, ["session"]);
+        let mut unsupported = draft.clone();
+        unsupported["privateCloud"] = json!(false);
+        assert!(chosen_sharing(&unsupported, "/a").unwrap().1.is_empty());
+        assert!(chosen_sharing(&json!({"sharing":{"skill":true}}), "/a").is_none());
+    }
 
     #[test]
     fn creating_a_project_folder_names_each_refusal_and_never_replaces_a_folder() {
