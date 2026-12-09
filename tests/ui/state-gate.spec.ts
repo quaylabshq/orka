@@ -231,6 +231,21 @@ const states: Record<string, State> = {
       return dialog;
     },
   },
+  "connector: connection approved": {
+    kind: "dialog",
+    trapFocus: true,
+    open: async (page) => {
+      const dialog = await connectorConsent(page);
+      await dialog.getByRole("button", { name: "Allow connection" }).click();
+      const confirmation = page.getByRole("dialog", {
+        name: "Connection approved",
+      });
+      await expect(
+        confirmation.getByRole("button", { name: "Done" }),
+      ).toBeFocused();
+      return confirmation;
+    },
+  },
   "connector: advanced permissions": {
     kind: "dialog",
     opener: (page) =>
