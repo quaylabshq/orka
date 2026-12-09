@@ -40,6 +40,8 @@ export function ProjectChangeReview({
 }) {
   const { draft } = detail;
   const resource = draft.resource;
+  const refusedAsConsumer = error === consumerNotice;
+  const readOnly = consumer || refusedAsConsumer;
   const sharedVersion = detail.baseRevision
     ? `Version ${detail.baseRevision}`
     : Object.keys(detail.before ?? {}).length > 0
@@ -60,21 +62,29 @@ export function ProjectChangeReview({
       closeLabel="Close review changes"
       closeDisabled={busy}
       footer={
-        <>
-          {["stale", "rejected"].includes(draft.status) && (
-            <Button size="sm" disabled={busy} onClick={() => void onRefresh()}>
-              Review latest and retry
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="tertiary"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Cancel
+        readOnly ? (
+          <Button size="sm" disabled={busy} onClick={onClose}>
+            Close
           </Button>
-          {!consumer && (
+        ) : (
+          <>
+            {["stale", "rejected"].includes(draft.status) && (
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => void onRefresh()}
+              >
+                Review latest and retry
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="tertiary"
+              disabled={busy}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
             <Button
               size="sm"
               variant="primary"
@@ -86,8 +96,8 @@ export function ProjectChangeReview({
             >
               {detail.canPublish ? "Publish update" : "Send for approval"}
             </Button>
-          )}
-        </>
+          </>
+        )
       }
     >
       <div className="changes-review-body">

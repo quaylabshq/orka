@@ -482,6 +482,68 @@ for (const [access, label, action, productionControls] of [
     expect(await governanceCalls(page, "submit-draft")).toEqual([]);
   });
 
+const consumerNotice =
+  "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+
+for (const draft of ["local", "stale"] as const)
+  test(`a consumer reviews ${draft} skill edits that stay on this Mac`, async ({
+    page,
+  }) => {
+    await skillFixture(page, {
+      access: "read",
+      role: "member",
+      knowledgeRole: "consumer",
+      installation: "modified",
+      draft,
+    });
+    // The development feedback button sits over the drawer's last action.
+    await page.addStyleTag({
+      content: "[data-agentation-portal] { display: none !important; }",
+    });
+    await rail(page)
+      .getByRole("button", { name: "Review local edits", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Review local edits",
+      exact: true,
+    });
+    const footer = dialog.locator(".review-footer");
+    await expect(footer.locator(".review-footer-note")).toHaveText(
+      consumerNotice,
+    );
+    await expect(footer.getByRole("button")).toHaveText(["Close"]);
+    await footer.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(await governanceCalls(page, "refresh-draft")).toEqual([]);
+  });
+
+test("skill edits refused because the role changed say why and offer no retry", async ({
+  page,
+}) => {
+  await skillFixture(page, {
+    access: "suggest",
+    role: "member",
+    installation: "modified",
+    draft: "local",
+    submitFailure: "consumer",
+  });
+  await rail(page)
+    .getByRole("button", { name: "Review local edits", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review local edits",
+    exact: true,
+  });
+  await dialog
+    .getByRole("button", { name: "Send for approval", exact: true })
+    .click();
+  const footer = dialog.locator(".review-footer");
+  await expect(footer.locator(".review-footer-note")).toHaveText(
+    consumerNotice,
+  );
+  await expect(footer.getByRole("button")).toHaveText(["Close"]);
+});
+
 for (const previous of ["missing", "equal"] as const) {
   test(`comparison reports a ${previous} previous version instead of a diff`, async ({
     page,

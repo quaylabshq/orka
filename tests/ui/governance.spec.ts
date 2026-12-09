@@ -29,6 +29,7 @@ async function fixture(
     beforeManifest?: FileManifestEntry[];
     manifest?: FileManifestEntry[];
     sourceUnavailable?: boolean;
+    status?: "local" | "stale";
   } = {},
 ) {
   await page.addInitScript(
@@ -70,7 +71,7 @@ async function fixture(
           })),
         },
         paths: [],
-        status: "local",
+        status: review.status ?? "local",
         createdAt: "2026-10-18T00:00:00Z",
       };
       const consumer = mode === "draft-consumer";
@@ -552,25 +553,26 @@ const toMembers = async (page: Page) => {
 const draftRow = (page: Page) =>
   rowButton(section(page, "On this Mac"), "Saved learning");
 
-test("a consumer reviews a local edit that stays on this Mac", async ({
-  page,
-}) => {
-  await fixture(page, true, false, "draft-consumer");
-  await draftRow(page).click();
-  const dialog = page.getByRole("dialog", {
-    name: "Review changes",
-    exact: true,
+const dialogActions = (dialog: Locator) =>
+  dialog.locator(".ui-modal-footer").getByRole("button");
+
+for (const status of ["local", "stale"] as const)
+  test(`a consumer reviews a ${status} edit that stays on this Mac`, async ({
+    page,
+  }) => {
+    await fixture(page, true, false, "draft-consumer", false, { status });
+    await draftRow(page).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Review changes",
+      exact: true,
+    });
+    await expect(dialog).toContainText(
+      "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+    );
+    await expect(dialogActions(dialog)).toHaveText(["Close"]);
+    await dialogActions(dialog).click();
+    await expect(dialog).toHaveCount(0);
   });
-  await expect(dialog).toContainText(
-    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
-  );
-  await expect(
-    dialog.getByRole("button", { name: /Send for approval|Publish update/ }),
-  ).toHaveCount(0);
-  await expect(
-    dialog.getByRole("button", { name: "Cancel", exact: true }),
-  ).toBeVisible();
-});
 
 test("a suggestion refused because the role changed says why", async ({
   page,
@@ -590,6 +592,7 @@ test("a suggestion refused because the role changed says why", async ({
   await expect(dialog.getByRole("alert")).toHaveText(
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
+  await expect(dialogActions(dialog)).toHaveText(["Close"]);
 });
 
 test("Settings Members opens activity logs, paginates, and returns to Members", async ({
