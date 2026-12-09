@@ -59,6 +59,7 @@ export async function resourceLibraryFixture(
     teamSessionFiles?: boolean;
     compactTeamPreviewDisabled?: boolean;
     browserHandoffSkills?: boolean;
+    browserHandoffProjects?: boolean;
     piSession?: boolean;
     antigravitySession?: boolean;
     localSkill?: boolean;
@@ -357,8 +358,29 @@ export async function resourceLibraryFixture(
               }),
               ...(options.teamCompactSessions && { teamCompactSessions: 1 }),
               ...(options.browserHandoffSkills && { browserHandoffSkills: 1 }),
+              ...(options.browserHandoffProjects && {
+                browserHandoffProjects: 1,
+              }),
               auth: { browserOrigin: "https://dashboard.example" },
             };
+          if (
+            options.browserHandoffs &&
+            command === "handoff_candidates" &&
+            args.sessionId === "session-local"
+          ) {
+            const title = "Private session notes";
+            return {
+              sessionSnapshot: { snapshotHash: "fixture-handoff", title },
+              session: {
+                id: args.sessionId,
+                title,
+                source: "codex",
+                messageCount: 5,
+                toolCallCount: 1,
+              },
+              memories: [],
+            };
+          }
           if (
             command === "settings_command" &&
             args.action === "cloud-session-preferences"

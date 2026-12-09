@@ -355,6 +355,30 @@
     "radius: 11px",
     "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
   ],
+  "settings: plugin removal failed @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: plugin removal failed @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: OpenCode install failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: OpenCode install failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity install failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity install failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity removal failed with a reason @ regular": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
+  "settings: Antigravity removal failed with a reason @ compact": [
+    "shadow: rgb(37, 37, 37) 0px 0px 0px 1px inset"
+  ],
   "add global skills: empty scan @ regular": [
     "radius: 11px"
   ],

@@ -94,6 +94,7 @@ for (const change of [
   { deleted: true },
   { deleted: true, files: [] },
   { source: "claude" },
+  { source: "pi" },
   { files: [file, file] },
   { kind: "plan" },
   {
@@ -118,6 +119,47 @@ const cachedSession = {
   logicalPath: "claude/session",
   files: [{ ...file, path: "session.jsonl" }],
 };
+const piSession = { ...cachedSession, source: "pi", logicalPath: "pi/session" };
+for (const candidate of [
+  piSession,
+  { ...piSession, deleted: true, files: [] },
+  {
+    ...piSession,
+    logicalPath: `copies/${piSession.resourceId}`,
+    deleted: true,
+    files: [],
+  },
+  { ...piSession, logicalPath: "copies/wrong-id" },
+  { ...piSession, logicalPath: "codex/session" },
+  {
+    ...piSession,
+    files: [...piSession.files, { ...file, path: "lineage/older.jsonl" }],
+  },
+])
+  check("resourceInput", resourceInput, candidate);
+for (const source of ["opencode", "antigravity"]) {
+  const session = {
+    ...cachedSession,
+    source,
+    logicalPath: `${source}/session`,
+  };
+  for (const candidate of [
+    session,
+    { ...session, deleted: true, files: [] },
+    { ...session, logicalPath: `copies/${session.resourceId}` },
+    { ...session, logicalPath: "pi/session" },
+    { ...session, kind: "memory" },
+    {
+      ...session,
+      files: [{ ...file, path: "session.jsonl", executable: true }],
+    },
+    {
+      ...session,
+      files: [...session.files, { ...file, path: "lineage/older.jsonl" }],
+    },
+  ])
+    check("resourceInput", resourceInput, candidate);
+}
 const copyRequest = {
   version: 2,
   id: resource.resourceId,

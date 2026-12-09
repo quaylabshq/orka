@@ -869,10 +869,7 @@ fn collect_with_session(
         } else {
             None
         };
-        resource["contextSources"] = if (crate::agent_sessions::snapshot_source(source)
-            && source != "antigravity")
-            || oversized.is_some()
-        {
+        resource["contextSources"] = if oversized.is_some() {
             json!([])
         } else {
             scanned_sources(db, project, logical, native_id)?

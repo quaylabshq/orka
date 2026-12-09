@@ -2,6 +2,10 @@ use super::*;
 use serde_json::json;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
+fn statuses(hosts: &[HostStatus]) -> Vec<Status> {
+    hosts.iter().map(|host| host.status).collect()
+}
+
 fn put(path: &Path, value: Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
@@ -127,10 +131,7 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
     put(&second.join("marketplace"), json!([]));
     put(&second.join("installed"), json!([]));
     let status = check_or_update(&root, &assistants, false, None).unwrap();
-    assert_eq!(
-        status.hosts.each_ref().map(|host| host.status),
-        [Status::NotInstalled; 2]
-    );
+    assert_eq!(statuses(&status.hosts), [Status::NotInstalled; 2]);
     assert!(!root.exists());
     assert_eq!(
         install_plugin(&root, &assistants[0], None).unwrap().status,
@@ -176,6 +177,31 @@ fn creates_the_marketplace_and_installs_only_the_selected_host() {
     let calls = fs::read_to_string(second.join("calls")).unwrap();
     assert_eq!(calls.lines().count(), 2);
     assert!(calls.lines().all(|call| call.contains(" install ")));
+}
+
+#[test]
+fn a_missing_cli_is_reported_apart_from_a_failing_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("marketplace");
+    let (_, version) = bundle().unwrap();
+    let failing = tmp.path().join("failing");
+    let assistants = [
+        Assistant {
+            tool: Tool::Codex,
+            binary: None,
+        },
+        cli(&failing, &root, Tool::Claude, true, &version),
+    ];
+    fs::write(failing.join("fail-unfiltered"), "").unwrap();
+    let status = check_or_update(&root, &assistants, false, None).unwrap();
+    assert_eq!(
+        statuses(&status.hosts),
+        [Status::NotFound, Status::Unavailable]
+    );
+    assert_eq!(
+        install_plugin(&root, &assistants[0], None).unwrap().status,
+        Status::NotFound
+    );
 }
 
 #[test]
@@ -265,7 +291,7 @@ fn installation_requires_an_explicit_update_for_an_older_or_incomplete_package()
 
     let report = check_or_update(&root, &assistants, true, None).unwrap();
     assert_eq!(
-        report.hosts.map(|host| host.status),
+        statuses(&report.hosts),
         [Status::NotInstalled, Status::Updated]
     );
     assert_eq!(local_source_version(&root), Some(version));
@@ -280,7 +306,7 @@ fn installation_requires_an_explicit_update_for_an_older_or_incomplete_package()
     assert!(!first.join("calls").exists());
     let report = check_or_update(&root, &assistants, true, None).unwrap();
     assert_eq!(
-        report.hosts.map(|host| host.status),
+        statuses(&report.hosts),
         [Status::NotInstalled, Status::UpToDate]
     );
     assert!(skill.is_file());
@@ -313,18 +339,12 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
     fs::write(codex.join("fail-unfiltered"), "").unwrap();
     fs::write(claude.join("fail"), "").unwrap();
     let status = check_or_update(&root, &assistants, false, None).unwrap();
-    assert_eq!(
-        status.hosts.each_ref().map(|host| host.status),
-        [Status::UpdateAvailable; 2]
-    );
+    assert_eq!(statuses(&status.hosts), [Status::UpdateAvailable; 2]);
     assert!(!codex.join("calls").exists());
     assert!(!claude.join("calls").exists());
 
     let result = check_or_update(&root, &assistants, true, None).unwrap();
-    assert_eq!(
-        result.hosts.each_ref().map(|host| host.status),
-        [Status::Updated, Status::Error]
-    );
+    assert_eq!(statuses(&result.hosts), [Status::Updated, Status::Error]);
     let source = root.join(PLUGIN_PATH);
     for manifest in [CODEX_MANIFEST, CLAUDE_MANIFEST] {
         assert_eq!(
@@ -344,10 +364,7 @@ fn applies_complete_package_and_retries_only_the_failed_host() {
 
     fs::remove_file(claude.join("fail")).unwrap();
     let retry = check_or_update(&root, &assistants, true, None).unwrap();
-    assert_eq!(
-        retry.hosts.each_ref().map(|host| host.status),
-        [Status::UpToDate, Status::Updated]
-    );
+    assert_eq!(statuses(&retry.hosts), [Status::UpToDate, Status::Updated]);
     assert_eq!(
         fs::read_to_string(codex.join("calls"))
             .unwrap()
@@ -382,7 +399,7 @@ fn skips_disabled_codex_and_custom_claude_marketplace() {
     );
     let result = check_or_update(&root, &assistants, true, None).unwrap();
     assert_eq!(
-        result.hosts.each_ref().map(|host| host.status),
+        statuses(&result.hosts),
         [Status::Disabled, Status::ManagedElsewhere]
     );
     assert!(!codex.join("calls").exists());
@@ -405,7 +422,7 @@ fn refuses_newer_symlinked_or_overridden_plugin_sources() {
     fs::copy(codex.join("new"), codex.join("installed")).unwrap();
     let result = check_or_update(&root, &assistants, true, None).unwrap();
     assert_eq!(
-        result.hosts.each_ref().map(|host| host.status),
+        statuses(&result.hosts),
         [Status::UpToDate, Status::ManagedElsewhere]
     );
     assert!(!codex.join("calls").exists());

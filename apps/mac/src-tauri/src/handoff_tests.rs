@@ -1310,6 +1310,162 @@ async fn create_handoff_posts_the_reviewed_payload_and_validates_the_link() {
 }
 
 #[tokio::test]
+async fn browser_handoff_project_receipt_preserves_the_reviewed_audience_on_retry() {
+    let mut f = Fixture::new();
+    let handoff_id = uuid::Uuid::new_v4().to_string();
+    let browser = "http://localhost:3000";
+    let link = format!("{browser}/handoff/{handoff_id}");
+    let mut capabilities = instance(browser);
+    capabilities.2["browserHandoffProjects"] = json!(1);
+    let receipt = |url: &str| json!({"id":handoff_id,"url":url,"createdAt":"2026-11-28T00:00:00Z","expiresAt":"2026-12-05T00:00:00Z"});
+    let service = Service::start(
+        vec![
+            instance(browser),
+            capabilities,
+            (
+                "POST /v2/handoffs".into(),
+                201,
+                receipt(&format!("{browser}/handoff/{}", "a".repeat(64))),
+            ),
+            ("POST /v2/handoffs".into(), 200, receipt(&link)),
+        ],
+        None,
+    )
+    .await;
+    let mut input = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    let (_, records) = claude_records(&[user(json!("Continue the synthetic task"))]);
+    let (session, _) = stored_session(&f, "claude", &records);
+    input["sessionId"] = json!(session);
+    input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+    input["projectId"] = f.project["id"].clone();
+    review(&f.db, &mut input);
+
+    let error = handoffs::create(input.clone()).await.unwrap_err();
+    assert!(
+        error.contains("does not support project handoffs"),
+        "{error}"
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+
+    let other_project = json!(uuid::Uuid::new_v4().to_string());
+    let mut wrong_audience = input.clone();
+    wrong_audience["projectId"] = other_project;
+    assert_eq!(
+        handoffs::create(wrong_audience).await.unwrap_err(),
+        handoffs::REVIEW_CHANGED
+    );
+    assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+
+    let error = handoffs::create(input.clone()).await.unwrap_err();
+    assert!(error.contains("unexpected handoff link"), "{error}");
+    let mut changed = input.clone();
+    changed.as_object_mut().unwrap().remove("projectId");
+    let error = handoffs::create(changed).await.unwrap_err();
+    assert!(
+        error.contains("already used for a different handoff"),
+        "{error}"
+    );
+    assert_eq!(handoffs::create(input).await.unwrap()["url"], link);
+    let attempts = service.raw_bodies("POST /v2/handoffs");
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts[0], attempts[1]);
+    assert_eq!(
+        service.body("POST /v2/handoffs").unwrap()["projectId"],
+        f.project["id"]
+    );
+}
+
+#[tokio::test]
+async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_the_service() {
+    use crate::plugin_connection;
+    use crate::plugin_process::{AssistantApp, Peer, ProcessIdentity};
+    use uuid::Uuid;
+
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let handoff_id = Uuid::new_v4().to_string();
+    let project_id = f.project["id"].clone();
+    let link = format!("{browser}/handoff/{handoff_id}");
+    let created_at = "2026-11-28T00:00:00Z";
+    let personal_id = Uuid::new_v4().to_string();
+    let creator = db::get(&f.db, "user").unwrap();
+    let listing = json!({"items":[{"id":handoff_id,"creatorId":Uuid::new_v4().to_string(),"title":"Synthetic handoff",
+        "projectId":project_id,"projectName":"Test project","createdAt":created_at,"url":link},
+        {"id":personal_id,"creatorId":creator,"title":"Personal synthetic handoff","projectId":null,"projectName":null,
+        "createdAt":created_at,"url":format!("{browser}/handoff/{personal_id}")}],"nextCursor":"next-fixture"});
+    let receipt = json!({"id":handoff_id,"url":link,"createdAt":created_at,"expiresAt":"2026-12-05T00:00:00Z"});
+    let envelope = |content: &Value| json!({"structuredContent":content,"content":[{"type":"text","text":content.to_string()}]});
+    let mut capabilities = instance(browser);
+    capabilities.2["browserHandoffProjects"] = json!(1);
+    capabilities.2["desktopConnector"] = json!(1);
+    let service = Service::start(
+        vec![
+            capabilities,
+            ("POST /v2/connector/tools".into(), 200, envelope(&listing)),
+            ("POST /v2/connector/tools".into(), 200, envelope(&receipt)),
+        ],
+        None,
+    )
+    .await;
+    signed_in(&mut f, &service.url);
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let secret = "c".repeat(64);
+    let connect = |app| {
+        let id = Uuid::new_v4().to_string();
+        let request =
+            plugin_connection::initialize_session(&id, &secret, "Fixture", &peer, Some(app))
+                .unwrap();
+        (id, request["requestId"].clone())
+    };
+    let (legacy, request) = connect(AssistantApp::Codex);
+    plugin_connection::plugin_authorization("approve".into(), json!({"requestId":request}))
+        .await
+        .unwrap();
+    let list_args = json!({"limit":2,"cursor":"previous-fixture"});
+    let create_args = json!({"requestId":Uuid::new_v4().to_string(),"projectId":project_id,"title":"Synthetic handoff",
+        "source":"codex","includeToolCalls":false,"turns":[{"role":"user","text":"Continue the fixture only."}],"memories":[]});
+    for (name, args) in [
+        ("list_handoffs", &list_args),
+        ("create_handoff", &create_args),
+    ] {
+        assert!(
+            crate::plugin_mcp::call_session(&legacy, &secret, name, args)
+                .await
+                .is_err()
+        );
+    }
+    assert!(service.routes().is_empty());
+    let (allowed, request) = connect(AssistantApp::ClaudeCode);
+    plugin_connection::plugin_authorization("approve".into(), json!({"requestId":request,"scopes":[
+        "orka.read",plugin_connection::HANDOFF_READ_SCOPE,plugin_connection::HANDOFF_CREATE_SCOPE
+    ]})).await.unwrap();
+    for (name, args, expected) in [
+        ("list_handoffs", &list_args, &listing),
+        ("create_handoff", &create_args, &receipt),
+    ] {
+        let result = crate::plugin_mcp::call_session(&allowed, &secret, name, args)
+            .await
+            .unwrap();
+        assert_eq!(&result["structuredContent"], expected);
+    }
+    let requests = service.raw_bodies("POST /v2/connector/tools");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&requests[0]).unwrap(),
+        json!({"name":"list_handoffs","arguments":list_args})
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&requests[1]).unwrap(),
+        json!({"name":"create_handoff","arguments":create_args})
+    );
+}
+
+#[tokio::test]
 async fn create_handoff_requires_service_support_and_a_stable_account() {
     let mut f = Fixture::new();
     for instance_route in [

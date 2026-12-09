@@ -70,12 +70,18 @@ OpenCode stores sessions in its own database. Orka reads them only through
 OpenCode's `session list` and `session export` commands, run with
 `--standalone` so Orka never starts or reuses OpenCode's background service.
 Orka finds `opencode` in `~/.opencode/bin`, the usual install folders and
-`PATH`. It runs the list again only when `opencode.db` or its write-ahead log
-changes (under `XDG_DATA_HOME`, or `~/.local/share/opencode`). It exports again
+`PATH`. If none of those has OpenCode 2.4 or later, Orka uses the CLI inside the
+OpenCode desktop app (`OpenCode.app/Contents/Resources/opencode-cli` in
+`/Applications` or `~/Applications`), so the app alone is enough. That CLI takes
+the same commands and reads the same sessions. Orka runs the list again only
+when `opencode.db` or its write-ahead log changes (under `XDG_DATA_HOME`, or
+`~/.local/share/opencode`). It exports again
 only when the session's `updated` time changes. Each export is saved
 as a private JSONL mirror in the Orka profile (`opencode-sessions/<id>.jsonl`,
 mode 0600). The mirror has a header with the session ID, directory and exported
-info, then one record per exported message. Orka never writes OpenCode's data.
+info, then one record per exported message, without the `orka` metadata key
+where Orka's OpenCode plugin keeps the context it added to a prompt. Imported
+copies leave that key out too. Orka never writes OpenCode's data.
 
 Top-level sessions whose directory belongs to a connected folder or one of its
 worktrees appear in the private Sessions collection. The reader shows your
@@ -96,20 +102,23 @@ conversation through its connector, but its session sync can report
 export and handoffs without installing them into OpenCode. Automatic sharing is
 not included.
 
-**Open in OpenCode** opens a session in an installed Terminal, Warp, or iTerm2
-with `opencode --session <id>`, using the `XDG_DATA_HOME` Orka reads from. Your
-own session resumes in OpenCode from the folder it started in. A teammate's
-session, or **Fork and open in OpenCode**, imports a new copy with
-`opencode session import --directory <checkout>`. OpenCode keeps imported IDs
-and rejects duplicates, so each copy gets a new session ID and new message IDs.
-Message order and content stay the same, and the copy starts in the connected
-checkout. Reopening reuses that copy. A fork of your own session copies your
-latest local export, and other forks use the stored, redacted snapshot. Orka
-doesn't start a model turn or change the original session. OpenCode lets several
-clients share one session, so Orka doesn't block a second launch. OpenCode
-sessions open only in OpenCode, and Codex or Claude sessions don't open in
-OpenCode. A compact OpenCode snapshot can start a new Codex or Claude
-conversation from its transcript.
+**Open in OpenCode** opens a session in an installed Terminal, Warp, or iTerm2.
+The terminal runs the CLI Orka found, by its full path, with `--session <id>`:
+`opencode`, or `opencode-cli` from the desktop app. It uses the `XDG_DATA_HOME`
+Orka reads from. Like any OpenCode terminal session, it uses OpenCode's
+background service and starts the service if it isn't running. Your own session
+resumes in OpenCode from the folder it started in. A teammate's session, or
+**Fork and open in OpenCode**, imports a new copy with the same CLI's
+`session import --standalone --directory <checkout>`. OpenCode keeps imported
+IDs and rejects duplicates, so each copy gets a new session ID and new message
+IDs. Message order and content stay the same, and the copy starts in the
+connected checkout. Reopening reuses that copy. A fork of your own session
+copies your latest local export, and other forks use the stored, redacted
+snapshot. Orka doesn't start a model turn or change the original session.
+OpenCode lets several clients share one session, so Orka doesn't block a second
+launch. OpenCode sessions open only in OpenCode, and Codex or Claude sessions
+don't open in OpenCode. A compact OpenCode snapshot can start a new Codex or
+Claude conversation from its transcript.
 
 ## Antigravity conversation discovery and sharing
 

@@ -31,7 +31,7 @@ bun run dev:profile
 
 Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes.
 
-Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup.
+Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup. OpenCode 2.4 or later gets the same hooks from one global plugin: select **Install** next to OpenCode in **Settings → Connections**, as described in the [plugin guide](../plugins/orka/README.md#connect-opencode). Pi 1.6 or later gets them from one global extension, installed the same way from its own row ([Connect Pi](../plugins/orka/README.md#connect-pi)). Antigravity gets them from one global plugin, installed the same way ([Connect Antigravity](../plugins/orka/README.md#connect-antigravity)).
 
 Storage starts fresh at `~/Library/Application Support/com.orka.v1/`. Older development caches and the old `workspace` database schema remain untouched. Accounts have separate SQLite caches; credentials live in macOS Keychain. Do not run the previous development sync agent alongside v1.
 
@@ -95,6 +95,43 @@ The bridge's `context` action accepts a `query` for explicit task-specific retri
 Matching is conservative lexical retrieval, so a task with no clear match receives
 no automatic memory excerpts.
 
+OpenCode receives the same context through Orka's global OpenCode plugin. The
+plugin attaches it to the prompt's message, and OpenCode then sends every turn's
+context with each later model call. Orka therefore adds at most 16,000 bytes to
+one OpenCode session: the bridge note and about three full sets of excerpts.
+The budget stays spent after OpenCode compacts the session, even though
+compaction drops the older context; the bridge can still answer task-specific
+requests. Shared snapshots and imported copies of an OpenCode session leave
+Orka's context out. OpenCode reports a session's end only when the session is
+deleted, so Orka treats an OpenCode session as in use only while a turn runs, for
+at most 30 minutes without hearing that the turn ended. If an Install or Update
+reloads the plugin during a turn, OpenCode may not report that turn's end, and
+the session counts as in use until those 30 minutes pass.
+
+Pi receives the same context through Orka's global Pi extension, as one hidden
+message after the prompt. Pi keeps that message in the session file and sends it
+with every later request, so one Pi session also gets at most 16,000 bytes. A
+shared Pi session includes that message and lists the memories Orka delivered
+into it, so the service shows it only to people who can read those memories.
+Orka keeps its record of what a Pi session received after the session ends, so
+resuming it doesn't deliver the same context again. A Pi session counts as in use
+while its Pi process runs; Pi doesn't report its end when it is interrupted or
+crashes, so Orka checks the process instead. Pi runs started from another Pi,
+such as subagents, get no context and don't count as separate sessions.
+
+Antigravity receives the same context through Orka's global Antigravity plugin,
+as a system message before the first model call of each turn. Antigravity keeps
+those messages in the conversation and sends them with every later request, so
+one conversation also gets at most 16,000 bytes. Antigravity starts no session
+when a conversation is resumed in a new process, so a conversation Orka hasn't
+delivered to yet first gets what a resumed session gets. Antigravity reports no
+end, so Orka treats a conversation as in use only while a turn runs in a live
+Antigravity process, for at most 30 minutes without hearing that the turn
+stopped. Subagents get no context and don't count as separate sessions. A shared
+Antigravity conversation lists the memories Orka delivered into it. Only the
+`agy` CLI has been checked: the Antigravity app and IDE load the same plugin, but
+how they run its hooks is unverified.
+
 Codex summaries use their source thread identity, and summaries already represented
 by accepted consolidated entries remain supporting evidence rather than separate
 context. Existing source files and shared history are preserved. The generated
@@ -131,7 +168,7 @@ Choose `codex` or `claude` and optionally `desktop`, `terminal`, `warp`, or `ite
 
 Same-tool resume uses native history. A cross-tool handoff exports a Markdown transcript and opens the target app's new-session composer with the prompt and project folder: `codex://threads/new` for Codex and the documented `claude://code/new` link for Claude. Confirm the folder and send the prefilled prompt to start the new conversation. Orka does not create or name an empty Codex rollout before the first message, or convert internal conversation state. A teammate's continuation is promoted durably to a new Orka identity with an owner activity notice. On latest-only services, promotion uses the exact cached source snapshot even if the teammate has since published an update. Hooks detect continuation immediately; scans also catch modified teammate snapshots.
 
-Use **Share handoff link** from a session’s menu to give someone a browser link. On services that support attachments, Orka selects up to 50 eligible project skills by default. Use **Select all** or **Clear** in **Project skills**, or change individual selections before creating the link. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`. The archive is reference material. Anyone with the link can view the handoff and download its contents until it expires or you revoke it.
+Use **Share handoff link** from a session’s menu to give someone a browser link. Anyone with an unlisted link can view the handoff and download its contents until it expires or you revoke it. On eligible Orka Cloud projects, turn on **Restrict to project members** to require recipients to sign in with a current membership. On services that support attachments, Orka selects up to 50 eligible project skills by default. Use **Select all** or **Clear** in **Project skills**, or change individual selections before creating the link. The handoff prompt lists the selected skills, and **Download ZIP** includes their redacted `SKILL.md` and supporting text files under `skills/`. The archive is reference material.
 
 Project/resource links require project membership after sign-in. Invites are owner-issued, single-use, and expire after 24 hours. ZIP bundles contain a manifest, hashed file blobs, and an exported transcript for sessions. Import verifies paths, hashes, sizes, and modes before queuing changes.
 

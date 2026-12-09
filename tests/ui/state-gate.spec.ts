@@ -50,6 +50,8 @@ const addSkills = (page: Page) =>
   page.getByRole("button", { name: "Add skills", exact: true });
 const actions = (page: Page, name: string) =>
   page.getByRole("button", { name: `Actions for ${name}`, exact: true });
+const handoffSession = (page: Page) =>
+  page.getByRole("button", { name: "Private session notes", exact: true });
 const syncStatus = (page: Page) =>
   page.getByRole("button", { name: /^Needs you/ });
 const projectPicker = (page: Page) =>
@@ -580,6 +582,168 @@ const states: Record<string, State> = {
       return surface;
     },
   },
+  "settings: OpenCode install failed with a reason": {
+    kind: "error",
+    open: async (page) => {
+      const message =
+        "Couldn’t create the folder ~/.config/opencode/skills/orka-share-selected. Check that you can change ~/.config/opencode/skills, then try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "opencode",
+                status: "not_installed",
+                installedVersion: null,
+              },
+            ],
+          },
+          installError: { message },
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", {
+          name: "Install Orka plugin for OpenCode",
+          exact: true,
+        })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText(message);
+      await surface
+        .getByRole("button", {
+          name: "Retry install for OpenCode",
+          exact: true,
+        })
+        .click({ trial: true });
+      return surface;
+    },
+  },
+  "settings: plugin removal failed": {
+    kind: "error",
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "opencode",
+                status: "up_to_date",
+                installedVersion: "0.3.3",
+                removable: true,
+              },
+            ],
+          },
+          removeError: true,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      const remove = surface.getByRole("button", {
+        name: "Remove Orka plugin from OpenCode",
+        exact: true,
+      });
+      await remove.click();
+      await expect(surface.getByRole("alert")).toHaveText(
+        "Couldn’t remove the Orka plugin from OpenCode.",
+      );
+      await remove.click({ trial: true });
+      return surface;
+    },
+  },
+  "settings: Antigravity install failed with a reason": {
+    kind: "error",
+    open: async (page) => {
+      const message =
+        "Antigravity already has a plugin at ~/.gemini/config/plugins/orka that Orka didn’t install. Move it away, then try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "antigravity",
+                status: "not_installed",
+                installedVersion: null,
+              },
+            ],
+          },
+          installError: { message },
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      await surface
+        .getByRole("button", {
+          name: "Install Orka plugin for Antigravity",
+          exact: true,
+        })
+        .click();
+      await expect(surface.getByRole("alert")).toHaveText(message);
+      await surface
+        .getByRole("button", {
+          name: "Retry install for Antigravity",
+          exact: true,
+        })
+        .click({ trial: true });
+      return surface;
+    },
+  },
+  "settings: Antigravity removal failed with a reason": {
+    kind: "error",
+    open: async (page) => {
+      const reason =
+        "Orka won’t delete files in ~/.gemini/config/plugins/orka/skills, because it’s a link or a file, not a folder. Move it away, then try again.";
+      const settings = await settingsFixture(page, {
+        pluginUpdates: {
+          status: {
+            bundledVersion: "0.3.3",
+            hosts: [
+              {
+                host: "antigravity",
+                status: "not_found",
+                installedVersion: "0.3.3",
+                removable: true,
+              },
+            ],
+          },
+          removeError: reason,
+        },
+      });
+      await settings
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      const surface = page.getByRole("region", {
+        name: "Orka plugin",
+        exact: true,
+      });
+      const remove = surface.getByRole("button", {
+        name: "Remove Orka plugin from Antigravity",
+        exact: true,
+      });
+      await remove.click();
+      await expect(surface.getByRole("alert")).toHaveText(reason);
+      await remove.click({ trial: true });
+      return surface;
+    },
+  },
   "home: session titles unavailable": {
     kind: "error",
     open: async (page) => {
@@ -829,15 +993,89 @@ async function behavior(page: Page, state: State, surface: Locator) {
   return found;
 }
 
-test.beforeEach(async ({ page }) => {
+function disableAnnotationTools(page: Page) {
   // The development annotation toolbar can move its shadow-DOM controls into a dialog.
-  await page.route("**/src/components/dev/annotation-tools.tsx*", (route) =>
+  return page.route("**/src/components/dev/annotation-tools.tsx*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: "export default function AnnotationTools() {return null}",
     }),
   );
-});
+}
+
+test.beforeEach(({ page }) => disableAnnotationTools(page));
+
+async function openBrowserHandoff(page: Page, supportsProjects: boolean) {
+  await resourceLibraryFixture(page, {
+    browserHandoffs: true,
+    browserHandoffProjects: supportsProjects,
+  });
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await page
+    .getByRole("row")
+    .filter({ has: handoffSession(page) })
+    .click({ button: "right", position: { x: 8, y: 8 } });
+  await page
+    .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  await expect(
+    dialog.getByRole("button", { name: "Create handoff link" }),
+  ).toBeEnabled();
+  return dialog;
+}
+
+const restrictHandoff = (dialog: Locator) =>
+  dialog.getByRole("switch", { name: "Restrict to project members" });
+const projectHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await openBrowserHandoff(page, true);
+    const restriction = restrictHandoff(dialog);
+    await restriction.focus();
+    await page.keyboard.press("Space");
+    await expect(restriction).toBeChecked();
+    await expect(
+      dialog.getByText(/This handoff requires project membership/),
+    ).toBeInViewport();
+    return dialog;
+  },
+};
+
+async function handoffAudit(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.move(0, 0);
+  return settled(page);
+}
+
+for (const [size, viewport] of Object.entries(sizes)) {
+  test(`browser handoff: project members selected at ${size} size holds`, async ({
+    page,
+    context,
+  }) => {
+    const reference = await context.newPage();
+    await disableAnnotationTools(reference);
+    for (const tab of [reference, page]) {
+      await tab.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
+      await tab.setViewportSize(viewport);
+    }
+
+    const existing = await openBrowserHandoff(reference, false);
+    await expect(restrictHandoff(existing)).toHaveCount(0);
+    const referenceAudit = await handoffAudit(reference);
+    const selected = await projectHandoffState.open(page);
+    const selectedAudit = await handoffAudit(page);
+    for (const [category, values] of Object.entries(selectedAudit)) {
+      expect(
+        values.filter((value) => !referenceAudit[category]?.includes(value)),
+        category,
+      ).toEqual([]);
+    }
+    expect(await behavior(page, projectHandoffState, selected)).toEqual([]);
+  });
+}
 
 for (const [name, state] of Object.entries(states))
   for (const [size, viewport] of Object.entries(sizes))

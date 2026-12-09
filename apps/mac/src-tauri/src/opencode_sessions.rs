@@ -124,7 +124,7 @@ fn supported(binary: &Path) -> bool {
 }
 
 /// Whether only copies too old for Orka are installed.
-fn only_unsupported() -> bool {
+pub(crate) fn only_unsupported() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
         return false;
@@ -195,10 +195,27 @@ pub(crate) fn records(export: &Value) -> Result<Vec<Value>> {
             .as_array()
             .ok_or("Missing OpenCode messages")?
             .iter()
-            .map(|message| json!({"type": "opencode.message", "message": message})),
+            .map(|message| {
+                json!({"type": "opencode.message", "message": without_orka_context(message)})
+            }),
     );
     crate::native::session_info("opencode", &records)?;
     Ok(records)
+}
+
+/// Orka's OpenCode plugin keeps the context it adds to a prompt in that
+/// message's `metadata.orka`. The context was chosen for this person, so
+/// snapshots, shares and imported copies leave it out.
+fn without_orka_context(message: &Value) -> Value {
+    let mut message = message.clone();
+    if let Some(fields) = message.as_object_mut() {
+        if let Some(metadata) = fields.get_mut("metadata").and_then(Value::as_object_mut) {
+            if metadata.remove("orka").is_some() && metadata.is_empty() {
+                fields.remove("metadata");
+            }
+        }
+    }
+    message
 }
 
 /// The `info.time.updated` stamp of a mirrored session, read from its header.
@@ -388,7 +405,7 @@ pub(crate) fn copy_export(records: &[Value], root: &Path) -> Result<Value> {
         .iter()
         .enumerate()
         .map(|(index, record)| {
-            let mut message = record["message"].clone();
+            let mut message = without_orka_context(&record["message"]);
             message["id"] = json!(new_id("msg", false, index as u64));
             message
         })
@@ -511,12 +528,31 @@ mod tests {
         path
     }
 
+    /// Every OpenCode found with `home` as the home folder and `path` ahead
+    /// of the real `PATH`. Copies installed on this machine are found too.
     #[cfg(unix)]
-    #[test]
-    fn the_opencode_installer_copy_and_path_are_searched_before_package_manager_folders() {
+    fn installed_from(home: &Path, path: &[&Path]) -> Vec<PathBuf> {
         let _lock = crate::tests::SERIAL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
+        let mut listed: Vec<_> = path.iter().map(|path| path.to_path_buf()).collect();
+        listed.extend(saved.1.iter().flat_map(std::env::split_paths));
+        std::env::set_var("ORKA_TEST_HOME", home);
+        std::env::set_var("PATH", std::env::join_paths(listed).unwrap());
+        let found = crate::native::installed("opencode");
+        for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        found.unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opencode_installer_copy_and_path_are_searched_before_package_manager_folders() {
         let home = tempfile::tempdir().unwrap();
         let installer = home.path().join(".opencode/bin");
         let local = home.path().join(".local/bin");
@@ -527,25 +563,51 @@ mod tests {
         let old = fake_cli(&installer, "opencode", "-s, --session");
         let current = fake_cli(&listed, "opencode", "--session --standalone");
         fake_cli(&local, "opencode", "--session --standalone");
-        let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
-        let mut path = vec![listed.clone(), installer.clone()];
-        path.extend(saved.1.iter().flat_map(std::env::split_paths));
-        std::env::set_var("ORKA_TEST_HOME", home.path());
-        std::env::set_var("PATH", std::env::join_paths(path).unwrap());
-        let found = crate::native::installed("opencode");
-        for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
-        let found = found.unwrap();
+        let found = installed_from(home.path(), &[&listed, &installer]);
         let position = |path: &Path| found.iter().position(|found| found == path).unwrap();
         assert_eq!(position(&old), 0);
         assert!(position(&current) < position(&local.join("opencode")));
         assert_eq!(found.iter().filter(|path| **path == old).count(), 1);
         // The older installer copy is skipped for the next copy on PATH.
         assert_eq!(first_supported(found), Some(current));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_desktop_app_cli_is_used_when_no_supported_standalone_copy_is_installed() {
+        let home = tempfile::tempdir().unwrap();
+        let installer = home.path().join(".opencode/bin");
+        let manager = home.path().join(".volta/bin");
+        let app = home
+            .path()
+            .join("Applications/OpenCode.app/Contents/Resources");
+        for directory in [&installer, &manager, &app] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        // Only the fixture's copies are compared, not this machine's.
+        let found = || -> Vec<PathBuf> {
+            installed_from(home.path(), &[])
+                .into_iter()
+                .filter(|path| path.starts_with(home.path()))
+                .collect()
+        };
+        // An app older than 2.4 is found, and fails the same check as any copy.
+        let bundled = fake_cli(&app, "opencode-cli", "-s, --session");
+        assert_eq!(found(), [bundled.as_path()]);
+        assert_eq!(first_supported(found()), None);
+        fake_cli(&app, "opencode-cli", "--session --standalone");
+        assert_eq!(first_supported(found()).as_ref(), Some(&bundled));
+        // A standalone copy too old for Orka does not hide the app's.
+        let old = fake_cli(&installer, "opencode", "-s, --session");
+        assert_eq!(found(), [old.as_path(), bundled.as_path()]);
+        assert_eq!(first_supported(found()).as_ref(), Some(&bundled));
+        // A supported standalone copy wins, wherever it is installed.
+        let standalone = fake_cli(&manager, "opencode", "--session --standalone");
+        assert_eq!(
+            found(),
+            [old.as_path(), standalone.as_path(), bundled.as_path()]
+        );
+        assert_eq!(first_supported(found()), Some(standalone));
     }
 
     #[cfg(unix)]
@@ -623,6 +685,31 @@ mod tests {
             shown,
             [("user", "Fix the login form"), ("assistant", "Fixed")]
         );
+    }
+
+    #[test]
+    fn orka_context_stays_out_of_snapshots_and_imported_copies() {
+        let context = json!({"orka": {"additionalContext": "Orka context for this person"}});
+        let mut exported = export();
+        exported["messages"][1]["metadata"] = context.clone();
+        exported["messages"][2]["metadata"] = json!({"orka": "added by Orka", "cost": 3});
+        let snapshot = records(&exported).unwrap();
+        let mut plain = export();
+        plain["messages"][2]["metadata"] = json!({"cost": 3});
+        assert_eq!(snapshot, records(&plain).unwrap());
+
+        // A snapshot stored before Orka left the context out is cleaned on import.
+        let mut stored = snapshot.clone();
+        stored[2]["message"]["metadata"] = context;
+        let copy = copy_export(&stored, Path::new(TEST_CWD)).unwrap();
+        assert!(!copy.to_string().contains("orka"));
+        assert_eq!(copy["messages"][2]["metadata"], json!({"cost": 3}));
+        let compact = |records: &[Value]| {
+            crate::private_cloud::transcript(records, "opencode", true).unwrap()
+        };
+        // Compact shares only carry the conversation text.
+        assert_eq!(compact(&stored), compact(&snapshot));
+        assert!(!compact(&stored).to_string().contains("Orka context"));
     }
 
     #[test]

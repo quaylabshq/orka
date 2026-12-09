@@ -153,7 +153,7 @@ fn agents_folder_readers() -> Vec<&'static str> {
 
 /// Every global skill folder with the assistant it belongs to. The shared
 /// `~/.agents/skills` belongs to none.
-fn roots() -> Result<Vec<(Option<&'static str>, PathBuf)>> {
+pub(crate) fn roots() -> Result<Vec<(Option<&'static str>, PathBuf)>> {
     let mut roots = Vec::new();
     for assistant in ASSISTANTS {
         let folders = assistant_skills(assistant)?;
