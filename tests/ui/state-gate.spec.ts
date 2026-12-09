@@ -14,7 +14,11 @@ import {
 } from "./fixtures/metadata-loading.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { repositoryConnectionsFixture } from "./fixtures/repository-connections.js";
-import { duplicateSourceRows, settingsFixture } from "./fixtures/settings.js";
+import {
+  coveringSource,
+  duplicateSourceRows,
+  settingsFixture,
+} from "./fixtures/settings.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -357,9 +361,20 @@ const states: Record<string, State> = {
     trapFocus: true,
     opener: (page) => page.getByRole("button", { name: "Add local folders" }),
     open: async (page) => {
-      await settingsFixture(page, { repositoryRecovery: "folder-selection" });
+      await settingsFixture(page, {
+        repositoryRecovery: "folder-overlap",
+        sourceRows: [coveringSource],
+      });
       await page.getByRole("button", { name: "Add local folders" }).click();
-      return page.getByRole("dialog", { name: "Connect local folders" });
+      const dialog = page.getByRole("dialog", {
+        name: "Connect local folders",
+      });
+      await dialog.getByRole("button", { name: "Scan parent folder" }).click();
+      await dialog.getByRole("checkbox", { name: /^notes-app/ }).click();
+      await expect(
+        dialog.getByRole("checkbox", { name: /^notes-app/ }),
+      ).toBeDisabled();
+      return dialog;
     },
   },
   "settings: repair repository connection": {

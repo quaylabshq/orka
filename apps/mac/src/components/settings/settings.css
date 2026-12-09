@@ -90,6 +90,9 @@
   .repository-folders-dialog .source-folder-row + .source-folder-row {
     @apply border-t border-line;
   }
+  .repository-folders-dialog .source-folder-row:has([aria-disabled="true"]) {
+    @apply cursor-default;
+  }
   .repository-folders-dialog .source-folder-name {
     @apply whitespace-normal;
     overflow-wrap: anywhere;
