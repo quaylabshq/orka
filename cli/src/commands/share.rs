@@ -108,10 +108,27 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let base = snapshot
-        .get(&resource_id)
+    let current = snapshot.get(&resource_id);
+    let base = current
         .and_then(|existing| existing["revision"].as_u64())
         .unwrap_or(0);
+    let title = resource["title"].as_str().unwrap_or("Untitled").to_owned();
+    let project_name = row["name"].as_str().unwrap_or("the project");
+    // As the app lists it (`local_resources::normalize`), an item whose files
+    // are the shared revision's has nothing to share.
+    if current.is_some_and(|shared| shared["deleted"] == false && same_files(shared, &resource)) {
+        return Ok(Output::new(
+            format!("Already shared; no changes to “{title}” in {project_name}.\n"),
+            json!({
+                "status": "already_shared",
+                "project": {"id": project_id, "name": row["name"]},
+                "resourceId": resource_id,
+                "kind": resource["kind"],
+                "title": title,
+                "baseRevision": base,
+            }),
+        ));
+    }
     let mode = publication_mode(&signed, row, &resource, &snapshot)?;
     // The service would refuse with only "Resource access denied".
     if matches!(mode.as_deref(), Some("read" | "hidden")) {
@@ -184,8 +201,6 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         apply_review_outcome(&mut result, &request)?;
     }
     let status = outcome(&change, &result)?;
-    let title = resource["title"].as_str().unwrap_or("Untitled").to_owned();
-    let project_name = row["name"].as_str().unwrap_or("the project");
     let text = match status.as_str() {
         "published" => format!("Shared “{title}” with {project_name}.\n"),
         "approval_required" => format!(
@@ -307,6 +322,26 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
         }
     }
     Ok(sources.into_iter().collect())
+}
+
+/// Whether two items have the same files: paths, contents and executable bits.
+fn same_files(a: &Value, b: &Value) -> bool {
+    let files = |item: &Value| -> BTreeSet<(String, String, bool)> {
+        item["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|file| {
+                (
+                    file["path"].as_str().unwrap_or_default().to_owned(),
+                    file["hash"].as_str().unwrap_or_default().to_owned(),
+                    file["executable"] == true,
+                )
+            })
+            .collect()
+    };
+    let (a, b) = (files(a), files(b));
+    !a.is_empty() && a == b
 }
 
 /// A kind of item in words, with instruction files apart from other memory,

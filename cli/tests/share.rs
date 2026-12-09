@@ -40,7 +40,8 @@ impl Service {
         ));
         let (granted, rules) = (grant.clone(), catalog.clone());
         let source = fixture["sourceId"].clone();
-        // The project already has AGENTS.md at revision 2.
+        // The project already has AGENTS.md at revision 2. A published share
+        // becomes the item's next revision.
         let existing: Vec<Value> = fixture["cases"]
             .as_array()
             .unwrap()
@@ -51,6 +52,7 @@ impl Service {
                 json!({"resource":{"resourceId":local["resourceId"],"kind":local["kind"],"source":local["source"],"logicalPath":local["logicalPath"],"title":local["title"],"sourceId":source,"revision":case["existingRevision"],"files":[],"deleted":false,"access":{"mode":"publish"}}})
             })
             .collect();
+        let feed = Arc::new(Mutex::new(existing));
         let submitted: Arc<Mutex<Option<Value>>> = Arc::default();
         let projects = json!([{"id":project,"name":"Team","governed":governed,"role":role,"sources":[{"id":source,"name":"app","remoteKey":remote_key("github.com/org/app")}]}]);
         let server = Server::start(move |request| {
@@ -62,7 +64,7 @@ impl Service {
                 }
                 ("GET", "/v2/sync/pull") => reply(
                     200,
-                    json!({"reset":true,"events":existing,"hasMore":false,"cursor":1,"governed":governed}),
+                    json!({"reset":true,"events":*feed.lock().unwrap(),"hasMore":false,"cursor":1,"governed":governed}),
                 ),
                 ("POST", "/v2/devices") => reply(200, json!({})),
                 ("GET", "/v2/cli/credential") => reply(
@@ -77,6 +79,14 @@ impl Service {
                     Answer::Publish => {
                         let change = request.json();
                         let resource = &change["resource"];
+                        let mut published = resource.clone();
+                        published["revision"] = json!(change["baseRevision"].as_u64().unwrap() + 1);
+                        published["access"] = json!({"mode":"publish"});
+                        let mut feed = feed.lock().unwrap();
+                        feed.retain(|event| {
+                            event["resource"]["resourceId"] != resource["resourceId"]
+                        });
+                        feed.push(json!({"resource":published}));
                         if request.query("memoryDecision").as_deref() == Some("2")
                             && resource["kind"] == "memory"
                         {
@@ -374,6 +384,45 @@ fn read_only_sign_ins_cannot_share() {
         .map(|request| format!("{} {}", request.method, request.path()))
         .collect();
     assert_eq!(sent, ["GET /v2/cli/credential", "GET /v2/cli/credential"]);
+}
+
+#[test]
+fn unchanged_items_are_not_shared_again() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let case = service.case("skill");
+    let path = place(&home, &checkout, &case);
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.contains("Shared “review” with Team."));
+    let before = service.server.requests().len();
+
+    // The shared revision now has these files, so there's nothing to send.
+    for _ in 0..2 {
+        let run = home.run(&checkout.root, &["share", &path, "--json"]);
+        assert_eq!(run.code, 0, "{}", run.stderr);
+        let output = run.json();
+        assert_eq!(output["status"], "already_shared");
+        assert_eq!(output["baseRevision"], 1);
+    }
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(
+        run.stdout,
+        "Already shared; no changes to “review” in Team.\n"
+    );
+    assert!(service.server.requests()[before..]
+        .iter()
+        .all(|request| request.method == "GET"));
+
+    // A changed file is shared as the next revision.
+    checkout.write(
+        &format!("{path}/SKILL.md"),
+        "---\nname: review\ndescription: Review a change\n---\nRead the tests first.\n",
+    );
+    let run = home.run(&checkout.root, &["share", &path, "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json()["status"], "published");
+    assert_eq!(run.json()["baseRevision"], 1);
 }
 
 #[test]

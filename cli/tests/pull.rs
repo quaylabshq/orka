@@ -795,6 +795,7 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
         sources(&[MEMORY, NOTES, AGENTS])
     );
     // Nor is an item its own source.
+    checkout.write("AGENTS.md", "Run the tests first.\n");
     assert_eq!(
         share("", "AGENTS.md")["contextSources"],
         sources(&[MEMORY, NOTES])
