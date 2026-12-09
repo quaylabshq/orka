@@ -299,9 +299,9 @@ Orka refuses to start a version that was withdrawn or that crashed twice in ten 
 
 After a pass that ran, Orka sends one `POST /v2/sync/report` to a service that advertises `syncHeartbeat: 1`, so the account's sync status shows the run. The run counts as failed when the pass failed or left a project with errors, and the report gives the first error. For each project, it counts the pulled updates as `written` and the items with an error as `failed`. A failed report doesn't change the exit code. A bare `--orka-sync` runs as before, without these checks or the report.
 
-`--orka-version` prints `{"version":"<app version>","syncContract":1}`. thencee checks the contract before it delegates, because an older app ignores the flags and syncs without the account check. Older apps don't know `--orka-version` either, and start with their window; on macOS, `CFBundleShortVersionString` in the app's `Info.plist` gives the version without starting the app. Neither command opens a window.
+`--orka-version` prints `{"syncContract":1,"version":"<app version>"}`. thencee checks the contract before it delegates, because an older app ignores the flags and syncs without the account check. Older apps don't know `--orka-version` either, and start with their window; on macOS, `CFBundleShortVersionString` in the app's `Info.plist` gives the version without starting the app. Neither command opens a window.
 
-A packaged app records its executable's path in `plugin-bridge`, in the profile's data folder, where thencee and the plugin look for it: `~/Library/Application Support/com.orka.v1` on macOS, `~/.local/share/com.orka.v1` (or under `$XDG_DATA_HOME`) on Linux, and `%LOCALAPPDATA%\com.orka.v1` on Windows. A named profile's record is in `profiles/<name>` there.
+A packaged app records its executable's path in `plugin-bridge`, in the profile's data folder: `~/Library/Application Support/com.orka.v1` on macOS, `~/.local/share/com.orka.v1` (or under `$XDG_DATA_HOME`) on Linux, and `%LOCALAPPDATA%\com.orka.v1` on Windows. A named profile's record is in `profiles/<name>` there. The record is on every platform so thencee can find the app to run. The plugin reads it only on macOS.
 
 ## Services and verification
 
