@@ -9,62 +9,6 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
-/// One real HTTP exchange per expected request. A repeated request or a
-/// changed request body fails at the transport boundary.
-pub(crate) async fn serve(
-    listener: tokio::net::TcpListener,
-    expected: Vec<(&'static str, Value, u16, Value)>,
-) {
-    for (route, expected_body, status, response) in expected {
-        let (socket, _) = listener.accept().await.unwrap();
-        let mut socket = tokio::io::BufReader::new(socket);
-        let (line, actual) = read_request(&mut socket).await;
-        assert_eq!(line, route);
-        assert_eq!(actual, expected_body);
-        respond(socket, status, &response).await;
-    }
-}
-
-/// Reads one request: its method and path, and its JSON body or null.
-pub(crate) async fn read_request(
-    socket: &mut tokio::io::BufReader<tokio::net::TcpStream>,
-) -> (String, Value) {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt};
-    let mut line = String::new();
-    socket.read_line(&mut line).await.unwrap();
-    let route = line.trim_end().trim_end_matches(" HTTP/1.1").to_owned();
-    let mut length = 0;
-    loop {
-        line.clear();
-        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("content-length") {
-                length = value.trim().parse().unwrap();
-            }
-        }
-    }
-    let mut bytes = vec![0; length];
-    socket.read_exact(&mut bytes).await.unwrap();
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&bytes).unwrap()
-    };
-    (route, body)
-}
-
-pub(crate) async fn respond(
-    mut socket: tokio::io::BufReader<tokio::net::TcpStream>,
-    status: u16,
-    response: &Value,
-) {
-    use tokio::io::AsyncWriteExt;
-    let body = response.to_string();
-    socket.write_all(format!("HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
-}
 #[path = "attention_tests.rs"]
 mod attention_tests;
 #[path = "claude_memory_tests.rs"]

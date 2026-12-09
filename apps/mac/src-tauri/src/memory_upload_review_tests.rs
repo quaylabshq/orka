@@ -1,6 +1,6 @@
 use super::*;
 use crate::memory_upload_review::{CONTEXT_LIMIT, LOCAL_REVIEW};
-use crate::tests::serve;
+use crate::test_http::serve;
 
 #[test]
 fn learned_memory_sync_keeps_frozen_request_across_restart_permissions_and_owner_decision() {
