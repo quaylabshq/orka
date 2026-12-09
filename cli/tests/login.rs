@@ -303,6 +303,66 @@ fn another_account_needs_replace() {
     assert!(revoked.contains(&CREDENTIAL.to_owned()));
 }
 
+/// `login --replace` says on stderr that it is signing out the previous
+/// sign-in. With stderr closed, as in a closed pipe, it still finishes.
+#[test]
+fn a_replace_with_stderr_closed_still_finishes() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let home = Home::new();
+    let old = service(ACCOUNT, CREDENTIAL);
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &old.origin],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let new = service(ACCOUNT, OTHER_CREDENTIAL);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_thencee"))
+        .args([
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &new.origin,
+            "--replace",
+        ])
+        .current_dir(&home.path)
+        .env("THENCEE_TEST_HOME", &home.path)
+        .env("HOME", &home.path)
+        .env("XDG_CONFIG_HOME", home.path.join(".config"))
+        .env_remove("THENCEE_TOKEN")
+        .env_remove("THENCEE_SERVER")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(writer))
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            panic!("login --replace didn't finish within 30 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(status.code(), Some(0));
+    assert_eq!(
+        home.read_state("config.json")["session"]["server"],
+        new.origin
+    );
+    let revoked: Vec<_> = old
+        .find("DELETE", "/v2/cli/credential")
+        .into_iter()
+        .filter_map(|request| request.bearer().map(str::to_owned))
+        .collect();
+    assert_eq!(revoked, [CREDENTIAL]);
+}
+
 /// Ctrl-C while the old server is slow to revoke leaves the new sign-in
 /// whole, so its credential never goes to the old server.
 #[cfg(unix)]

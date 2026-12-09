@@ -5,6 +5,7 @@ use crate::credentials::{self, Secret, Vault};
 use crate::error::{Error, Result};
 use reqwest::Method;
 use serde_json::json;
+use std::io::Write;
 
 const TICKET_REFUSED: &str =
     "That ticket is used, expired or unknown. Ask your assistant for a new one.";
@@ -204,8 +205,13 @@ pub fn login(
                 "Couldn't read the previous sign-in's credential, so thencee couldn't revoke it",
             ),
             Some(old) => {
-                // A slow server can keep this waiting, so it says why.
-                eprintln!("Signing out the previous sign-in on {}…", current.server);
+                // A slow server can keep this waiting, so it says why. As in
+                // `fail`, a closed stderr isn't worth a panic.
+                let _ = writeln!(
+                    std::io::stderr().lock(),
+                    "Signing out the previous sign-in on {}…",
+                    current.server
+                );
                 let revoked = Api::new(&current.server, Some(&old))
                     .ok()
                     .and_then(|api| api.send(Method::DELETE, "/v2/cli/credential", None).ok());
