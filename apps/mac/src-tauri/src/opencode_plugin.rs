@@ -258,7 +258,7 @@ impl OpenCode {
             command: command.to_owned(),
             profile: profile.to_owned(),
             version,
-            files: bundled_files(&mut archive)?,
+            files: bundled_files(&mut archive).map_err(|problem| problem.explain(false))?,
         })
     }
 
@@ -365,9 +365,14 @@ impl OpenCode {
         let removing = |problem: Problem| problem.explain(true);
         let mut refused = None;
         for (path, digest) in &files {
-            if let Err(problem) = owned(&self.config, path) {
-                refused = refused.or(Some(problem));
-                continue;
+            match owned(&self.config, path) {
+                // No Orka records such a path, so it isn't Orka's to delete.
+                Err(Problem::Package) => continue,
+                Err(problem) => {
+                    refused = refused.or(Some(problem));
+                    continue;
+                }
+                Ok(_) => {}
             }
             self.remove_unchanged(path, Some(digest))
                 .map_err(removing)?;
@@ -571,6 +576,14 @@ impl OpenCode {
         let before = sidecar.files.clone();
         let outcome = self.write(cli, &plan, &obsolete, &mut sidecar);
         sidecar.connected = connected || self.registered().is_some();
+        if outcome.is_err() {
+            // Not yet this version, so neither this nor an older Orka takes
+            // the setup for a finished one.
+            sidecar.version = recorded
+                .as_ref()
+                .map(|recorded| recorded.version.clone())
+                .unwrap_or_default();
+        }
         // Even after a failure, record the files Orka wrote so far, so an
         // update or removal still recognizes them.
         let saved = if outcome.is_ok() || recorded.is_some() || sidecar.files != before {
@@ -664,8 +677,8 @@ impl OpenCode {
         }
         let stops = [
             root,
-            self.config.join("plugins"),
-            self.config.join("skills"),
+            self.config
+                .join(Path::new(relative).iter().next().unwrap_or_default()),
         ];
         // `remove_dir` removes only an empty folder, and never a link.
         for folder in path.ancestors().skip(1) {
@@ -677,25 +690,21 @@ impl OpenCode {
     }
 }
 
-/// Where `relative`, one of Orka's paths in its plugin folder or a skill
-/// folder, is under `base`, and the folder Orka may create folders under.
-/// Every folder below `skills/` and `plugins/`, and the file itself, must be
-/// real, so a link planted there can't send Orka's writes or removals
-/// anywhere else.
+/// Where `relative`, a file inside a folder of OpenCode's configuration that
+/// this or another Orka version writes, is under `base`, and the folder Orka
+/// may create folders under. Every folder below the top one, and the file
+/// itself, must be real, so a link planted there can't send Orka's writes or
+/// removals anywhere else.
 fn owned(base: &Path, relative: &str) -> std::result::Result<(PathBuf, PathBuf), Problem> {
     let parts: Vec<_> = Path::new(relative).components().collect();
-    if parts.len() < 3
+    if parts.len() < 2
         || !parts
             .iter()
             .all(|part| matches!(part, Component::Normal(_)))
     {
         return Err(Problem::Package);
     }
-    let first = parts[0].as_os_str();
-    if !(first == "skills" || (first == "plugins" && parts[1].as_os_str() == "orka")) {
-        return Err(Problem::Package);
-    }
-    let top = base.join(first);
+    let top = base.join(parts[0]);
     let (root, mut folder) = match fs::symlink_metadata(&top) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             let target = linked_folder(&top)?;
@@ -762,16 +771,17 @@ fn shown(path: &Path) -> String {
 }
 
 /// The plugin and skills Orka installs, from the package bundled with Orka.
-fn bundled_files(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<BTreeMap<String, Vec<u8>>> {
-    const ERROR: &str = "The Orka plugin package is unavailable. Reinstall Orka and try again.";
+fn bundled_files(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+) -> std::result::Result<BTreeMap<String, Vec<u8>>, Problem> {
     let mut files = BTreeMap::new();
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|_| ERROR)?;
+        let mut entry = archive.by_index(index).map_err(|_| Problem::Package)?;
         if entry.is_dir() {
             continue;
         }
-        let name = entry.enclosed_name().ok_or(ERROR)?;
-        let name = name.to_str().ok_or(ERROR)?;
+        let name = entry.enclosed_name().ok_or(Problem::Package)?;
+        let name = name.to_str().ok_or(Problem::Package)?;
         let destination = if name == BUNDLED_PLUGIN {
             PLUGIN_FILE.to_owned()
         } else if let Some(skill) = name.strip_prefix(BUNDLED_SKILLS) {
@@ -780,11 +790,13 @@ fn bundled_files(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<BTreeMap<Str
             continue;
         };
         let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes).map_err(|_| ERROR)?;
+        entry
+            .read_to_end(&mut bytes)
+            .map_err(|_| Problem::Package)?;
         files.insert(destination, bytes);
     }
     if !files.contains_key(PLUGIN_FILE) {
-        return Err(ERROR.into());
+        return Err(Problem::Package);
     }
     Ok(files)
 }

@@ -558,6 +558,63 @@ fn remove_fails_with_its_reason_when_the_plugin_folder_became_a_link() {
 }
 
 #[test]
+fn remove_keeps_its_record_while_a_linked_skills_folder_is_refused() {
+    let s = setup();
+    let opencode = s.opencode(ORKA);
+    opencode.install(None);
+    // The person moved skills/ into dotfiles they have since deleted.
+    fs::remove_dir_all(s.config.join("skills")).unwrap();
+    let dotfiles = s.config.parent().unwrap().join("dotfiles/skills");
+    symlink(&dotfiles, s.config.join("skills")).unwrap();
+    assert_eq!(
+        opencode.remove().err().unwrap(),
+        format!(
+            "Orka won’t delete files in {}, because it links to a folder that is missing or that you don’t own. Move it away, then try again.",
+            s.config.join("skills").display()
+        )
+    );
+    // The plugin is gone, and the record of the skills stays, so Remove is
+    // still offered.
+    assert!(!s.config.join("plugins/orka/index.ts").exists());
+    assert!(s.config.join(SIDECAR).is_file());
+    assert!(opencode.inspect(None).removable);
+
+    fs::remove_file(s.config.join("skills")).unwrap();
+    assert_eq!(opencode.remove().unwrap().status, Status::NotInstalled);
+    assert!(!s.config.join(SIDECAR).exists());
+}
+
+#[test]
+fn remove_handles_files_a_newer_orka_recorded() {
+    let s = setup();
+    let opencode = s.opencode(ORKA);
+    opencode.install(None);
+    let mut sidecar = s.sidecar();
+    sidecar["version"] = json!("9.0.0");
+    for path in ["commands/orka.md", "commands/orka-review.md", "notes.md"] {
+        fs::create_dir_all(s.config.join(path).parent().unwrap()).unwrap();
+        fs::write(s.config.join(path), "newer").unwrap();
+        sidecar["files"][path] = json!(db::digest(b"newer"));
+    }
+    fs::write(s.config.join("commands/orka-review.md"), "edited").unwrap();
+    fs::write(s.config.join(SIDECAR), sidecar.to_string()).unwrap();
+
+    let removed = opencode.remove().unwrap();
+    assert_eq!(removed.status, Status::NotInstalled);
+    assert!(!s.config.join("commands/orka.md").exists());
+    assert_eq!(
+        fs::read_to_string(s.config.join("commands/orka-review.md")).unwrap(),
+        "edited"
+    );
+    assert_eq!(
+        removed.kept,
+        [shown(&s.config.join("commands/orka-review.md"))]
+    );
+    // No Orka writes a file directly in the configuration folder.
+    assert!(s.config.join("notes.md").is_file());
+}
+
+#[test]
 fn a_failed_update_records_the_files_it_already_wrote() {
     let s = setup();
     let opencode = s.opencode(ORKA);
@@ -602,6 +659,12 @@ fn a_failed_update_records_the_files_it_already_wrote() {
     assert_eq!(
         recorded["files"]["skills/orka-operate/SKILL.md"],
         db::digest(b"older")
+    );
+    // The setup isn't this version yet, for this Orka or an older one.
+    assert_eq!(recorded["version"], "0.3.0");
+    assert_eq!(
+        opencode.inspect(None).installed_version.as_deref(),
+        Some("0.3.0")
     );
 
     // Orka still recognizes every file it wrote.
