@@ -58,7 +58,7 @@ function describeAccess(scopes: string[]) {
     scopes.includes("orka.open_session") && "open sessions",
     write && inbox && "send Inbox messages",
     scopes.includes("orka.feedback") &&
-      "send product feedback to Orka administrators",
+      "send product feedback to Orka administrators when using Orka Cloud",
   ].filter((action): action is string => Boolean(action));
   const readable = inbox
     ? "Read project context and Inbox messages."
@@ -187,9 +187,8 @@ export function PluginAuthorization({
   }, []);
   const changed = request.scope !== scope;
   const scopes =
-    preview?.scopes.filter(
-      (item) => selectedScopes?.includes(item) ?? item !== "orka.feedback",
-    ) ?? [];
+    preview?.scopes.filter((item) => selectedScopes?.includes(item) ?? true) ??
+    [];
   useEffect(() => {
     if (changed) {
       onClose();

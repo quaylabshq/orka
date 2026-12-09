@@ -129,7 +129,7 @@ Keep operation IDs when retrying uncertain writes. Reread stale revisions before
 
 Use `get-feedback` to report a broken Orka tool, missing capability, or blocker directly to Orka administrators. Choose `bug`, `missing_feature`, `blocker`, or `other` as the `category`. Describe what happened and what you expected in `text`. Include the affected `tool` and a short, sanitized `context` when helpful. Keep credentials, transcripts and raw logs out of the report. Provide a `requestId` and reuse it with the same report if you retry after an uncertain response. The receipt contains the report ID.
 
-Sign in to Orka Cloud and enable **Report product issues to Orka administrators** in the connection’s **Advanced permissions**. Revoke an existing desktop connection, then reconnect and approve this permission. Orka administrators review submissions in **Admin → Feedback** in Dashboard.
+Sign in to Orka Cloud and approve the connection. **Report product issues to Orka administrators** is selected by default. To opt out, clear it under **Advanced permissions** before approving. To add this permission to an existing desktop connection, revoke it and reconnect. Orka administrators review submissions in **Admin → Feedback** in Dashboard.
 
 ## Cloud inbox
 

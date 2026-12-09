@@ -52,7 +52,7 @@ const openConnection = async (page: Page) => {
   });
 };
 
-test("desktop consent keeps product feedback off by default", async ({
+test("desktop consent includes product feedback by default", async ({
   page,
 }, info) => {
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
@@ -67,7 +67,7 @@ test("desktop consent keeps product feedback off by default", async ({
   ).toBeVisible();
   await expect(
     dialog.getByText(
-      /Read project context and Inbox messages.*send Inbox messages/,
+      /Read project context and Inbox messages.*send product feedback to Orka administrators/,
     ),
   ).toBeVisible();
   await expect(dialog.locator(".connector-client-tile img")).toHaveAttribute(
@@ -102,6 +102,7 @@ test("desktop consent keeps product feedback off by default", async ({
         "orka.manage",
         "orka.open_session",
         "orka.inbox",
+        "orka.feedback",
       ],
     },
   });
@@ -1175,13 +1176,9 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   const feedback = dialog.getByRole("checkbox", {
     name: /report product issues/i,
   });
-  await expect(feedback).not.toBeChecked();
-  await feedback.check();
-  await expect(
-    dialog.getByText(/can .*send product feedback to Orka administrators/i),
-  ).toBeVisible();
-  await feedback.uncheck();
+  await expect(feedback).toBeChecked();
   await capture(page, "consent-advanced");
+  await feedback.uncheck();
   await expect(checks.nth(0)).toBeDisabled();
   const permission = dialog.locator(".connector-permission").first();
   const box = await permission.locator("input").boundingBox();
