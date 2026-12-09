@@ -9,6 +9,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
+#[path = "agent_session_sharing_tests.rs"]
+mod agent_session_sharing_tests;
 #[path = "attention_tests.rs"]
 mod attention_tests;
 #[path = "claude_memory_tests.rs"]
@@ -2014,6 +2016,24 @@ fn open_sessions_survive_updates_deletions_and_stop_is_not_session_end() {
     )
     .unwrap();
     assert!(!native::active(&f.db, &id, "claude"));
+}
+#[test]
+fn an_open_claude_session_does_not_make_another_agents_session_active() {
+    let f = Fixture::new();
+    let projects = native::claude_home().unwrap().join("projects/open");
+    fs::create_dir_all(&projects).unwrap();
+    let _open = fs::File::create(projects.join("session.jsonl")).unwrap();
+    assert!(native::active(&f.db, "another-session", "claude"));
+    for source in crate::agent_sessions::SOURCES {
+        assert!(!native::active(&f.db, "ses_agent1", source), "{source}");
+    }
+    // A session Orka itself opened is still reported.
+    f.db.execute(
+        "INSERT INTO active VALUES('ses_agent1','{\"pid\":null}')",
+        [],
+    )
+    .unwrap();
+    assert!(native::active(&f.db, "ses_agent1", "opencode"));
 }
 #[test]
 fn teammate_continuation_is_durably_promoted_even_without_network() {

@@ -236,10 +236,15 @@ pub fn open_at(root: &Path) -> Result<Connection> {
          WHEN OLD.id<>NEW.id BEGIN
            DELETE FROM meta WHERE key='memory-edit-time:'||OLD.id;
          END;
-         CREATE TRIGGER IF NOT EXISTS prune_hook_activity AFTER UPDATE OF value ON projects BEGIN
+         DROP TRIGGER IF EXISTS prune_hook_activity;
+         DROP TRIGGER IF EXISTS prune_hook_seen;
+         DROP TRIGGER IF EXISTS prune_hook_seen_v2;
+         CREATE TRIGGER IF NOT EXISTS prune_hook_seen_v3 AFTER UPDATE OF value ON projects BEGIN
             DELETE FROM meta WHERE key IN (
                 SELECT tool.prefix || source.id FROM
-                (SELECT 'hookSeen:claude:' AS prefix UNION ALL SELECT 'hookSeen:codex:') tool,
+                (SELECT 'hookSeen:claude:' AS prefix UNION ALL SELECT 'hookSeen:codex:'
+                    UNION ALL SELECT 'hookSeen:opencode:' UNION ALL SELECT 'hookSeen:pi:'
+                    UNION ALL SELECT 'hookSeen:antigravity:') tool,
                 (SELECT old.id AS id WHERE json_type(old.value,'$.sources') IS NOT 'array'
                     UNION SELECT json_extract(value,'$.id') FROM json_each(old.value,'$.sources')) source
                 WHERE json_extract(new.value,'$.purged') = 1 OR NOT (

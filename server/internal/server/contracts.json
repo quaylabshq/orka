@@ -189,7 +189,10 @@
             "enum": [
               "shared",
               "claude",
-              "codex"
+              "codex",
+              "pi",
+              "opencode",
+              "antigravity"
             ]
           },
           "logicalPath": {
@@ -2427,7 +2430,10 @@
         "enum": [
           "shared",
           "claude",
-          "codex"
+          "codex",
+          "pi",
+          "opencode",
+          "antigravity"
         ]
       },
       "logicalPath": {
@@ -2734,7 +2740,10 @@
             "enum": [
               "shared",
               "claude",
-              "codex"
+              "codex",
+              "pi",
+              "opencode",
+              "antigravity"
             ]
           },
           "logicalPath": {
@@ -3019,7 +3028,10 @@
         "type": "string",
         "enum": [
           "codex",
-          "claude"
+          "claude",
+          "pi",
+          "opencode",
+          "antigravity"
         ]
       },
       "query": {

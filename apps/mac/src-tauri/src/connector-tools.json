@@ -179,7 +179,10 @@
           "type": "string",
           "enum": [
             "codex",
-            "claude"
+            "claude",
+            "pi",
+            "opencode",
+            "antigravity"
           ]
         },
         "query": {

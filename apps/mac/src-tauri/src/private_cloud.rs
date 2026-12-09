@@ -1,4 +1,5 @@
 use crate::{
+    agent_sessions,
     db::{self, Result},
     handoffs, local_resources, packages, projects, resource_commands,
     session_redaction::SessionRedactor,
@@ -190,11 +191,17 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     } else {
         kind
     };
-    let include_tools = kind == "session" && input["includeToolCalls"] == true;
+    let include_tools = kind == "session"
+        && input["includeToolCalls"] == true
+        && resource["source"]
+            .as_str()
+            .is_some_and(agent_sessions::reads_tool_calls);
     let content = match kind {
         "session" => {
             let provider = match resource["source"].as_str() {
-                Some(provider @ ("codex" | "claude" | "pi")) => provider,
+                Some(provider @ ("codex" | "claude" | "pi" | "opencode" | "antigravity")) => {
+                    provider
+                }
                 _ => return Err("Unsupported session provider".into()),
             };
             let read = crate::session_forks::reading_resource(&db, &resource)?;
@@ -263,10 +270,53 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     Ok(body)
 }
 
+/// The session source of a copy that only a newer service accepts. Services
+/// accept OpenCode and Antigravity copies from the release that advertises
+/// their snapshot capability.
+fn needs_capability(body: &Value) -> Option<&str> {
+    body["content"]["provider"]
+        .as_str()
+        .filter(|provider| matches!(*provider, "opencode" | "antigravity"))
+}
+
+/// What the service offers. A failed read stops the save: an item sent without
+/// its project would skip the project's Owner switch.
+async fn capabilities(owner: &str, origin: &str) -> Result<Value> {
+    sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await
+}
+
+/// Whether the service files Only me items under a project. An earlier service
+/// rejects the field.
+fn one_space(capabilities: &Value) -> bool {
+    capabilities["oneSpace"] == 1
+}
+
+fn outdated(sources: &str) -> String {
+    format!(
+        "This Orka service doesn’t support Only me copies of {sources} sessions yet. Update the service and try again."
+    )
+}
+
 pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     let owner = input["accountId"].as_str().ok_or("Sign in first")?;
     let origin = input["serviceOrigin"].as_str().ok_or("Choose a service")?;
     let mut body = snapshot(input, false)?;
+    let needs = needs_capability(&body);
+    // A preview asks only when the copy needs a newer service.
+    let service = if action == "save-private-cloud" || needs.is_some() {
+        match capabilities(owner, origin).await {
+            // A service without the endpoint predates these sources too.
+            Err(error) if needs.is_some() && error.starts_with("404:") => Value::Null,
+            service => service?,
+        }
+    } else {
+        Value::Null
+    };
+    if let Some(provider) = needs {
+        if !agent_sessions::supported(provider, &service) {
+            return Err(outdated(agent_sessions::name(provider)));
+        }
+    }
     let bytes = serde_json::to_vec(&body).map_err(|error| error.to_string())?;
     let digest = db::digest(&bytes);
     let id = body["id"].as_str().ok_or("Missing item")?.to_owned();
@@ -299,7 +349,7 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
         return Err(SNAPSHOT_CHANGED.into());
     }
     body["expectedRevision"] = json!(input["expectedRevision"].as_u64().ok_or(SNAPSHOT_CHANGED)?);
-    if one_space(owner, origin).await? {
+    if one_space(&service) {
         body["projectId"] = input["projectId"].clone();
     }
     resource_commands::context(&db::open()?, input)?;
@@ -320,16 +370,6 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     let record = saved.map_err(refusal)?;
     remember(&db, owner, origin, &id)?;
     Ok(json!({"id":record["id"],"revision":record["revision"]}))
-}
-
-/// Whether the service files Only me items under a project. An earlier service
-/// rejects the field. A failed check stops the save: an item sent without its
-/// project would skip the project's Owner switch.
-async fn one_space(owner: &str, origin: &str) -> Result<bool> {
-    Ok(
-        sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await?["oneSpace"]
-            == 1,
-    )
 }
 
 /// The refusal of a save into a project whose Owner turned Only me saving off.
@@ -646,7 +686,7 @@ pub(crate) async fn bulk_command(
     let _guard = BULK.try_lock().map_err(|_| "A save is already running.")?;
     let started = db::now();
     let mut saved_ids = ids(&saved_items(owner, origin).await?);
-    let one_space = one_space(owner, origin).await?;
+    let service = capabilities(owner, origin).await?;
     let include_tools = preferences("cloud-session-preferences", owner, origin, None).await?
         ["includeToolCalls"]
         == true;
@@ -659,6 +699,7 @@ pub(crate) async fn bulk_command(
     .map_err(|error| error.to_string())??;
     let (mut saved, mut skipped, mut failed) = (0, 0, 0);
     let mut switched_off = BTreeSet::new();
+    let mut outdated_sources = BTreeSet::new();
     for (project_id, id) in items {
         check_account(owner, origin)?;
         if saved_ids.contains(&id) || switched_off.contains(&project_id) {
@@ -680,13 +721,20 @@ pub(crate) async fn bulk_command(
                 continue;
             }
         };
+        if let Some(provider) = needs_capability(&snapshot) {
+            if !agent_sessions::supported(provider, &service) {
+                outdated_sources.insert(agent_sessions::name(provider));
+                skipped += 1;
+                continue;
+            }
+        }
         let snapshot_id = snapshot["id"].as_str().ok_or("Missing item ID")?.to_owned();
         let snapshot_id = snapshot_id.as_str();
         if saved_ids.contains(snapshot_id) {
             skipped += 1;
             continue;
         }
-        if one_space {
+        if one_space(&service) {
             snapshot["projectId"] = json!(project_id);
         }
         check_account(owner, origin)?;
@@ -726,7 +774,13 @@ pub(crate) async fn bulk_command(
         &saved_ids,
         &started,
     )?;
-    Ok(json!({"saved":saved,"skipped":skipped,"failed":failed,"scanErrors":scan_errors}))
+    let mut result =
+        json!({"saved":saved,"skipped":skipped,"failed":failed,"scanErrors":scan_errors});
+    if !outdated_sources.is_empty() {
+        let sources = outdated_sources.into_iter().collect::<Vec<_>>();
+        result["serviceUpdate"] = json!(outdated(&sources.join(" or ")));
+    }
+    Ok(result)
 }
 
 pub(crate) async fn preferences(

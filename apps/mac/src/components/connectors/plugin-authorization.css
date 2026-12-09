@@ -219,6 +219,12 @@
   @apply m-0 grid list-none gap-2 overflow-y-auto px-3 py-2 text-body-xs text-secondary;
 }
 
+@media (max-height: 700px) {
+  .plugin-permissions {
+    @apply gap-0.5;
+  }
+}
+
 .connector-permission {
   @apply m-0 flex min-h-6 flex-row items-start gap-2;
   font: inherit;

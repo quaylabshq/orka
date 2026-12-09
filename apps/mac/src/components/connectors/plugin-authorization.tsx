@@ -21,7 +21,11 @@ const scopeLabels: Record<string, string> = {
   "orka.open_session": "Open sessions",
   "orka.inbox": "Inbox",
   "orka.feedback": "Product feedback",
+  "orka.handoffs.read": "Find browser handoffs",
+  "orka.handoffs.create": "Publish browser handoffs",
 };
+
+const optInScopes = new Set(["orka.handoffs.read", "orka.handoffs.create"]);
 
 export function connectionScopeLabel(scope: string) {
   return scopeLabels[scope] ?? scope;
@@ -52,6 +56,11 @@ const accessList = new Intl.ListFormat("en", { type: "conjunction" });
 function describeAccess(scopes: string[]) {
   const inbox = scopes.includes("orka.inbox");
   const write = scopes.includes("orka.write");
+  const readable = [
+    "project context",
+    inbox && "Inbox messages",
+    scopes.includes("orka.handoffs.read") && "browser handoff details",
+  ].filter((item): item is string => Boolean(item));
   const actions = [
     write && "edit and share content",
     scopes.includes("orka.manage") && "manage permissions",
@@ -59,13 +68,12 @@ function describeAccess(scopes: string[]) {
     write && inbox && "send Inbox messages",
     scopes.includes("orka.feedback") &&
       "send product feedback to Orka administrators when using Orka Cloud",
+    scopes.includes("orka.handoffs.create") && "publish browser handoff links",
   ].filter((action): action is string => Boolean(action));
-  const readable = inbox
-    ? "Read project context and Inbox messages."
-    : "Read project context.";
+  const summary = `Read ${accessList.format(readable)}.`;
   return actions.length
-    ? `${readable} Can ${accessList.format(actions)}.`
-    : readable;
+    ? `${summary} Can ${accessList.format(actions)}.`
+    : summary;
 }
 
 function ConsentArtwork({ preview }: { preview: Authorization }) {
@@ -190,8 +198,9 @@ export function PluginAuthorization({
   }, []);
   const changed = request.scope !== scope;
   const scopes =
-    preview?.scopes.filter((item) => selectedScopes?.includes(item) ?? true) ??
-    [];
+    preview?.scopes.filter(
+      (item) => selectedScopes?.includes(item) ?? !optInScopes.has(item),
+    ) ?? [];
   useEffect(() => {
     if (changed) {
       onClose();

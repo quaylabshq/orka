@@ -798,6 +798,54 @@ fn collect(
     collect_with_session(db, project, scanned, seen, None)
 }
 
+/// The identity a scan gives an item, and the origin the Library remembers
+/// for it.
+fn scanned_identity(
+    db: &rusqlite::Connection,
+    project: &Value,
+    kind: &str,
+    source: &str,
+    logical: &str,
+    native_id: Option<&str>,
+) -> Result<(String, Value)> {
+    let project_id = project["id"].as_str().ok_or("Missing project ID")?;
+    let mut id = scoped_resource_id(db, project, kind, logical)?;
+    if let Some(native_id) = native_id {
+        if let Some(b) = db::rows(
+            db,
+            // Legacy bindings predate the provider field and must keep matching.
+            "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? IN ('codex','claude') AND json_extract(value,'$.base.source') IS NULL))",
+            &[&project_id, &native_id, &project["sourceId"].as_str().unwrap_or(""), &source, &source],
+        )?
+        .first()
+        {
+            if let Some(existing) = b["base"]["resourceId"].as_str() {
+                id = existing.into();
+            }
+        }
+    }
+    // An agent session shared automatically keeps the identity the Library
+    // shows it with, so a selected share and automatic sharing update the same
+    // resource.
+    let agent_session = kind == "session" && crate::agent_sessions::snapshot_source(source);
+    let library_identity = project["catalogOnly"] == true || agent_session;
+    let origin = if library_identity {
+        crate::local_resources::origin(db, project, kind, source, logical, native_id)?
+    } else {
+        Value::Null
+    };
+    if library_identity
+        && db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?.is_empty()
+    {
+        if let Some(known_id) = origin["resourceId"].as_str() {
+            id = known_id.to_owned();
+        } else if let Some(previous) = db::rows(db,"SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND json_extract(value,'$.resource.source')=? AND (json_extract(value,'$.resource.logicalPath')=? OR (? IS NOT NULL AND json_extract(value,'$.nativeId')=?)) LIMIT 1",&[&project_id,&kind,&project["sourceId"].as_str().unwrap_or(""),&source,&logical,&native_id,&native_id])?.first() {
+            id = previous["resource"]["resourceId"].as_str().ok_or("Missing resource")?.to_owned();
+        }
+    }
+    Ok((id, origin))
+}
+
 fn collect_with_session(
     db: &rusqlite::Connection,
     project: &Value,
@@ -819,35 +867,8 @@ fn collect_with_session(
         return Ok(());
     }
     let project_id = project["id"].as_str().ok_or("Missing project ID")?;
-    let mut id = scoped_resource_id(db, project, kind, logical)?;
-    if let Some(native_id) = native_id {
-        if let Some(b) = db::rows(
-            db,
-            // Legacy bindings predate the provider field and must keep matching.
-            "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND coalesce(json_extract(value,'$.base.sourceId'),'')=? AND (json_extract(value,'$.base.source')=? OR (? IN ('codex','claude') AND json_extract(value,'$.base.source') IS NULL))",
-            &[&project_id, &native_id, &project["sourceId"].as_str().unwrap_or(""), &source, &source],
-        )?
-        .first()
-        {
-            if let Some(existing) = b["base"]["resourceId"].as_str() {
-                id = existing.into();
-            }
-        }
-    }
-    let origin = if project["catalogOnly"] == true {
-        crate::local_resources::origin(db, project, kind, source, logical, native_id)?
-    } else {
-        Value::Null
-    };
-    if project["catalogOnly"] == true
-        && db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?.is_empty()
-    {
-        if let Some(known_id) = origin["resourceId"].as_str() {
-            id = known_id.to_owned();
-        } else if let Some(previous) = db::rows(db,"SELECT value FROM local_resources WHERE project=? AND json_extract(value,'$.resource.kind')=? AND coalesce(json_extract(value,'$.resource.sourceId'),'')=? AND json_extract(value,'$.resource.source')=? AND (json_extract(value,'$.resource.logicalPath')=? OR (? IS NOT NULL AND json_extract(value,'$.nativeId')=?)) LIMIT 1",&[&project_id,&kind,&project["sourceId"].as_str().unwrap_or(""),&source,&logical,&native_id,&native_id])?.first() {
-            id = previous["resource"]["resourceId"].as_str().ok_or("Missing resource")?.to_owned();
-        }
-    }
+    let agent_session = kind == "session" && crate::agent_sessions::snapshot_source(source);
+    let (id, origin) = scanned_identity(db, project, kind, source, logical, native_id)?;
     seen.insert(id.clone());
     let mut b = binding(db, &id)?;
     let original_binding = b.clone();
@@ -869,11 +890,22 @@ fn collect_with_session(
         } else {
             None
         };
-        resource["contextSources"] = if (crate::agent_sessions::snapshot_source(source)
-            && source != "antigravity")
-            || oversized.is_some()
-        {
+        resource["contextSources"] = if oversized.is_some() {
             json!([])
+        } else if let (true, Some(native_id), Some(path)) = (
+            crate::agent_sessions::snapshot_source(source),
+            native_id,
+            paths.first(),
+        ) {
+            // A selected share carries what the session was copied or forked
+            // from, as automatic sharing does.
+            let header = crate::agent_sessions::header(path);
+            json!(
+                crate::agent_sessions::lineage(
+                    db, project, &id, source, logical, native_id, &header, false
+                )?
+                .sources
+            )
         } else {
             scanned_sources(db, project, logical, native_id)?
         };
@@ -939,6 +971,23 @@ fn collect_with_session(
         Some(ScannedSession::Oversized { .. }) => return Err(history::SESSION_SIZE_ERROR.into()),
         None => None,
     };
+    if agent_session {
+        return collect_agent_session(
+            db,
+            project,
+            AgentSession {
+                id: &id,
+                source,
+                logical,
+                title,
+                files,
+                path: paths.first().ok_or("Missing session file")?,
+                native_id: native_id.ok_or("Missing native session")?,
+                content,
+            },
+            b,
+        );
+    }
     if kind == "session" {
         let fork = crate::session_forks::info(db, &id)?;
         if let (Some(parent), Some(destination), Some(native_id)) = (
@@ -1127,6 +1176,279 @@ fn collect_with_session(
     }
     Ok(())
 }
+
+/// Whether automatic sharing may publish the session with this resource id, or
+/// carry its turns in a copy or fork: sessions from `source` are shared
+/// automatically in this project, and the session is not a private Pi copy, a
+/// teammate's, removed from the team, hidden, one this person cannot publish in
+/// a governed project, or one they keep as Only me that the team doesn't have.
+/// A sync checks it for each Pi, OpenCode or Antigravity session it would share
+/// and, while that session is unpublished, for every session it carries turns
+/// from that is not shared and live.
+pub(crate) fn may_share_automatically(
+    db: &rusqlite::Connection,
+    project: &Value,
+    id: &str,
+    source: &str,
+) -> Result<bool> {
+    if !crate::projects::sharing_allowed(project, "session")
+        || project["captureOnly"] == true
+        || !crate::agent_sessions::shared_automatically(db, source)?
+    {
+        return Ok(false);
+    }
+    let user = db::get(db, "user")?;
+    let b = binding(db, id)?;
+    let shared = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?
+        .into_iter()
+        .next()
+        .unwrap_or(Value::Null);
+    if crate::private_cloud::kept_only_me(db, id)?
+        && !crate::private_cloud::team_has(
+            db,
+            project,
+            &json!({"resourceId": id, "kind": "session", "source": source}),
+        )?
+    {
+        return Ok(false);
+    }
+    let theirs = |resource: &Value| resource["owner"].is_string() && resource["owner"] != user;
+    Ok(!(crate::pi_sessions::is_private_copy(&b)
+        || theirs(&b["base"])
+        || theirs(&shared)
+        || shared["deleted"] == true
+        || shared["access"]["mode"].as_str().is_some_and(|mode| {
+            mode == "hidden" || (project["governed"] == true && mode != "publish")
+        })))
+}
+
+/// The identity a scan of this project gives an agent session at `logical`,
+/// as the Library lists it.
+pub(crate) fn agent_session_id(
+    db: &rusqlite::Connection,
+    project: &Value,
+    source: &str,
+    native_id: &str,
+    logical: &str,
+) -> Result<String> {
+    Ok(scanned_identity(db, project, "session", source, logical, Some(native_id))?.0)
+}
+
+/// The path a scan gives a session: under the session it continues when the
+/// handoff `origin` in this project started it.
+fn session_logical(tool: &str, id: &str, origin: Option<&Value>) -> Result<String> {
+    Ok(match origin {
+        Some(origin) => format!(
+            "{tool}/forks/{}/{}/{id}",
+            origin["parentId"].as_str().ok_or("Missing parent")?,
+            origin["destination"]
+                .as_str()
+                .ok_or("Missing destination")?,
+        ),
+        None => format!("{tool}/{id}"),
+    })
+}
+
+/// The path a scan gives an agent session found only as another session's
+/// parent. Its file is read only when a handoff could have started it.
+pub(crate) fn agent_session_logical(
+    db: &rusqlite::Connection,
+    project: &Value,
+    source: &str,
+    native_id: &str,
+    path: &Path,
+) -> Result<String> {
+    let records = if crate::session_forks::handoffs_into(db, project, source)? {
+        history::read_session(path)
+            .and_then(|bytes| native::complete_records(&bytes))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let origin = crate::session_forks::handoff_origin(db, project, source, &records)?;
+    session_logical(source, native_id, origin.as_ref())
+}
+
+/// A Pi, OpenCode or Antigravity session found by a sync scan.
+struct AgentSession<'a> {
+    id: &'a str,
+    source: &'a str,
+    logical: &'a str,
+    title: &'a str,
+    files: Vec<Value>,
+    path: &'a Path,
+    native_id: &'a str,
+    content: Option<&'a history::SessionContent>,
+}
+
+/// Queue an agent session for automatic sharing the way a selected share sends
+/// it: at the session's own path, from the revision this Mac last received.
+/// Only `collect_with_session` calls this, so its per-item checks apply to
+/// these sessions too.
+/// The binding records which session the snapshot came from without claiming
+/// the agent's files, so a missing mirror never deletes what was shared.
+fn collect_agent_session(
+    db: &rusqlite::Connection,
+    project: &Value,
+    session: AgentSession<'_>,
+    mut b: Value,
+) -> Result<()> {
+    let AgentSession {
+        id,
+        source,
+        logical,
+        title,
+        files,
+        path,
+        native_id,
+        content,
+    } = session;
+    let project_id = project["id"].as_str().ok_or("Missing project ID")?;
+    if !may_share_automatically(db, project, id, source)? {
+        return Ok(());
+    }
+    let user = db::get(db, "user")?;
+    let shared = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?
+        .into_iter()
+        .next()
+        .unwrap_or(Value::Null);
+    // Stored once, the snapshot lets later scans of an unchanged session use
+    // the scan cache instead of reading the session again.
+    if let Some(content) = content {
+        content.persist()?;
+    }
+    let files = json!(files);
+    let hash = manifest_hash(&files);
+    if b["lastSeenHash"] == hash {
+        return Ok(());
+    }
+    let header = crate::agent_sessions::header(path);
+    if crate::agent_sessions::subagent(source, &header) {
+        return Ok(());
+    }
+    if b["lastSeenHash"].is_null() && db::get(db, &format!("sessionFork:{id}"))?.is_object() {
+        // A copy opened from a shared session is shared once it is continued.
+        b["lastSeenHash"] = json!(hash);
+        return db::upsert(db, "bindings", id, project_id, &b);
+    }
+    // A copy or fork carries the sessions it came from, so the service hides it
+    // from anyone who cannot read them. One not yet shared whose history cannot
+    // be traced, or includes a session automatic sharing may not publish, is
+    // shared only by hand. One already shared keeps every source it named and
+    // keeps updating.
+    // The cached resource, never the binding: an OpenCode copy's binding keeps
+    // the revision 0 base it was opened with.
+    let base_revision = shared["revision"].as_u64().unwrap_or(0);
+    let lineage = crate::agent_sessions::lineage(
+        db,
+        project,
+        id,
+        source,
+        logical,
+        native_id,
+        &header,
+        base_revision == 0,
+    )?;
+    let mut sources = lineage.sources;
+    for known in shared["contextSources"].as_array().into_iter().flatten() {
+        if !sources.contains(known) {
+            sources.push(known.clone());
+        }
+    }
+    if (!lineage.known && base_revision == 0)
+        || sources.len() > crate::agent_sessions::MAX_CONTEXT_SOURCES
+    {
+        return Ok(());
+    }
+    let pending: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM outbox WHERE json_extract(value,'$.resource.resourceId')=?1 OR json_extract(value,'$.resourceId')=?1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let replaces = if pending {
+        let Some(replaces) =
+            crate::sync::replaceable_automatic_session(db, project_id, id, base_revision)?
+        else {
+            return Ok(());
+        };
+        Some(replaces)
+    } else {
+        None
+    };
+    let logical = shared["logicalPath"]
+        .as_str()
+        .filter(|_| base_revision > 0)
+        .unwrap_or(logical);
+    let title = crate::session_redaction::SessionRedactor::text(title);
+    let mut input = json!({"resourceId":id,"kind":"session","source":source,"logicalPath":logical,"title":title,"files":files,"deleted":false,"contextSources":sources});
+    crate::sources::scope(project, &mut input);
+    let change = json!({"version":2,"id":Uuid::new_v4().to_string(),"projectId":project_id,"deviceId":db::device(db)?,"baseRevision":base_revision,"resource":input});
+    crate::sync::queue_automatic_session(db, project_id, &change, replaces.as_deref())?;
+    // An OpenCode copy keeps its mirror path and opened base, as it does after
+    // a selected share.
+    if b["paths"].as_array().is_none_or(Vec::is_empty) {
+        b["paths"] = json!([]);
+        b["nativeId"] = json!(native_id);
+        if b["base"].is_null() {
+            b["base"] = json!({"resourceId":id,"revision":0,"files":[],"kind":"session","source":source,"logicalPath":logical,"title":input["title"],"owner":user,"projectId":project_id,"deleted":false});
+            crate::sources::scope(project, &mut b["base"]);
+        }
+    }
+    b["guards"] = json!(vec![
+        hash.clone();
+        b["paths"].as_array().map_or(0, Vec::len)
+    ]);
+    b["lastSeenHash"] = json!(hash);
+    db::upsert(db, "bindings", id, project_id, &b)?;
+    if base_revision == 0 {
+        let mut local = input;
+        local["hash"] = json!(hash);
+        local["projectId"] = json!(project_id);
+        local["revision"] = json!(0);
+        local["owner"] = user.clone();
+        local["updatedBy"] = user;
+        local["updatedAt"] = json!(db::now());
+        db::upsert(db, "resources", id, project_id, &local)?;
+    }
+    Ok(())
+}
+
+/// Undo automatic sharing's queueing of a session whose upload was dropped, so
+/// a later scan queues it again. A session never shared also loses the binding
+/// and revision 0 record queueing made for it, and stays listed as local.
+pub(crate) fn unqueue_agent_session(
+    db: &rusqlite::Connection,
+    project: &str,
+    resource: &Value,
+) -> Result<()> {
+    let id = resource["resourceId"].as_str().ok_or("Missing resource")?;
+    let mut b = binding(db, id)?;
+    let shared = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?
+        .into_iter()
+        .next()
+        .unwrap_or(Value::Null);
+    let unshared = |resource: &Value| resource["revision"].as_u64().unwrap_or(0) == 0;
+    if unshared(&shared)
+        && unshared(&b["base"])
+        && b["paths"].as_array().is_some_and(Vec::is_empty)
+        && db::get(db, &format!("sessionFork:{id}"))?.is_null()
+    {
+        db.execute("DELETE FROM bindings WHERE id=?", [id])
+            .map_err(|e| e.to_string())?;
+        db.execute(
+            "DELETE FROM resources WHERE id=? AND coalesce(json_extract(value,'$.revision'),0)=0",
+            [id],
+        )
+        .map_err(|e| e.to_string())?;
+    } else if b["lastSeenHash"].is_string() {
+        b["lastSeenHash"] = json!("");
+        db::upsert(db, "bindings", id, project, &b)?;
+    }
+    Ok(())
+}
+
 fn scanned_sources(
     db: &rusqlite::Connection,
     project: &Value,
@@ -1635,9 +1957,33 @@ fn collect_session_embedded_plans(
     Ok(())
 }
 
-/// Pi, OpenCode and Antigravity histories are private catalogs. Each session is shared
-/// only as an explicitly selected snapshot, so they are read only when
-/// building that catalog.
+fn mirrors_key(scan_id: &str) -> String {
+    format!("sessionMirrorsRefreshed:{scan_id}")
+}
+
+/// The Library refreshes the OpenCode and Antigravity mirrors each time it
+/// lists sessions. A sync refreshes them at most once per sync interval, or
+/// sooner when the last refresh left changed OpenCode sessions to export.
+fn mirrors_due(
+    db: &rusqlite::Connection,
+    project: &Value,
+    scan_id: &str,
+    root: &Path,
+) -> Result<bool> {
+    if project["catalogOnly"] == true {
+        return Ok(true);
+    }
+    let last = db::get(db, &mirrors_key(scan_id))?;
+    let interval = crate::sync_schedule::Interval::from_config(&db::get(db, "config")?).duration();
+    let now = chrono::Utc::now().timestamp_millis();
+    Ok(last["root"] != json!(root)
+        || last["at"]
+            .as_i64()
+            .is_none_or(|at| !(at..at + interval.as_millis() as i64).contains(&now)))
+}
+
+/// Pi, OpenCode and Antigravity histories are read for the Library, and by a
+/// sync when sessions are shared automatically.
 fn session_directories(
     codex: &Path,
     claude: &Path,
@@ -1687,16 +2033,7 @@ fn collect_oversized_session(
     }
     scope.pin(&checkout, tool, &id)?;
     let handoff = crate::session_forks::handoff_origin(db, project, tool, &records)?;
-    let logical = match handoff {
-        Some(origin) => format!(
-            "{tool}/forks/{}/{}/{id}",
-            origin["parentId"].as_str().ok_or("Missing parent")?,
-            origin["destination"]
-                .as_str()
-                .ok_or("Missing destination")?,
-        ),
-        None => format!("{tool}/{id}"),
-    };
+    let logical = session_logical(tool, &id, handoff.as_ref())?;
     let title = match tool {
         "codex" => native::codex_thread_title(&id).unwrap_or(native_title),
         // Later records can select a different branch from this prefix.
@@ -2517,9 +2854,14 @@ fn scan_source(
             crate::worktrees::SessionScope::new(db, project, &root, &sources, &home)?;
         let topology = session_scope.cache_scope()?;
         let governed_sync = project["governed"] == true && project["catalogOnly"] != true;
+        // Agent sessions are listed by the Library and shared automatically,
+        // but never captured for a deleted project: the agent keeps them.
         let include_snapshots =
-            project["catalogOnly"] == true && crate::projects::sharing_allowed(project, "session");
-        let governed_snapshot_handoffs = include_snapshots && project["governed"] == true;
+            crate::projects::sharing_allowed(project, "session") && project["captureOnly"] != true;
+        let governed_snapshot_handoffs =
+            include_snapshots && project["catalogOnly"] == true && project["governed"] == true;
+        // As in the Library, Pi and OpenCode sessions carry no handoff context.
+        let binds_handoffs = |tool: &str| governed_sync && !matches!(tool, "pi" | "opencode");
         let (handoff_scope, _) =
             session_handoff_scope(db, project_id, governed_sync || governed_snapshot_handoffs)?;
         let share_plans = crate::projects::sharing_allowed(project, "plan");
@@ -2528,19 +2870,66 @@ fn scan_source(
         let codex_index = history::CodexSegmentIndex::new(&codex);
         let mut plan_dirs: HashMap<(PathBuf, &'static str), Result<PathBuf>> = HashMap::new();
         let mut last_history_progress = None;
-        if include_snapshots {
-            let relevant = |cwd: &Path| session_scope.checkout_scope(cwd).is_some();
-            if let Err(err) = crate::opencode_sessions::refresh(db, &root, &relevant) {
-                // Previously mirrored sessions stay listed; nothing is removed.
-                error(db, &format!("{scan_id}:scan:opencode"), &err)?;
-                sessions_complete = false;
+        // A sync reads an agent's sessions only while the service is known to
+        // store them; until then they stay private and unqueued.
+        let library = project["catalogOnly"] == true;
+        let mut agents = Vec::new();
+        for source in crate::agent_sessions::SOURCES {
+            if include_snapshots
+                && (library || crate::agent_sessions::shared_automatically(db, source)?)
+            {
+                agents.push(source);
             }
-            if let Err(err) = crate::antigravity_sessions::refresh(db, &relevant) {
-                error(db, &format!("{scan_id}:scan:antigravity"), &err)?;
-                sessions_complete = false;
+        }
+        if (agents.contains(&"opencode") || agents.contains(&"antigravity"))
+            && mirrors_due(db, project, &scan_id, &root)?
+        {
+            let relevant = |cwd: &Path| session_scope.checkout_scope(cwd).is_some();
+            let opencode = if agents.contains(&"opencode") {
+                crate::opencode_sessions::refresh(
+                    db,
+                    &root,
+                    &relevant,
+                    (!library)
+                        .then(|| Instant::now() + crate::opencode_sessions::automatic_exports()),
+                )
+            } else {
+                Ok(true)
+            };
+            let antigravity = if agents.contains(&"antigravity") {
+                crate::antigravity_sessions::refresh(db, &relevant)
+            } else {
+                Ok(())
+            };
+            // Previously mirrored sessions stay listed; nothing is removed. A
+            // sync leaves a failure for the next refresh instead of holding the
+            // project, and the Library shows it.
+            if library {
+                if let Err(err) = &opencode {
+                    error(db, &format!("{scan_id}:scan:opencode"), err)?;
+                    sessions_complete = false;
+                }
+                if let Err(err) = &antigravity {
+                    error(db, &format!("{scan_id}:scan:antigravity"), err)?;
+                    sessions_complete = false;
+                }
+            }
+            // Exports a sync ran out of time for continue at the next sync.
+            if opencode != Ok(false) {
+                db::set(
+                    db,
+                    &mirrors_key(&scan_id),
+                    &json!({"root":root,"at":chrono::Utc::now().timestamp_millis()}),
+                )?;
             }
         }
         for (tool, directory) in session_directories(&codex, &claude, include_snapshots)? {
+            if crate::agent_sessions::snapshot_source(tool) && !agents.contains(&tool) {
+                continue;
+            }
+            // An agent session that cannot be read does not hold up removing
+            // deleted Codex or Claude sessions.
+            let complete = sessions_complete;
             if !directory.exists() {
                 if !crate::agent_sessions::snapshot_source(tool) {
                     sessions_complete = false;
@@ -2644,7 +3033,7 @@ fn scan_source(
                                             }
                                             report_file(e.path())?;
                                             session_scope.pin(&checkout, tool, &cached.id)?;
-                                            if governed_sync {
+                                            if binds_handoffs(tool) {
                                                 native::bind_handoff(
                                                     db,
                                                     project_id,
@@ -2736,18 +3125,8 @@ fn scan_source(
                     }
                 }
                 // Codex, Pi, OpenCode and Antigravity put the working directory in the first record.
-                let unrelated_prefix =
-                    if matches!(tool, "codex" | "pi" | "opencode" | "antigravity") {
-                        match history::session_route_prefix(e.path(), tool) {
-                            Some((Some(id), cwd)) => {
-                                session_scope.for_session(tool, &id, &cwd)?.is_none()
-                            }
-                            Some((None, cwd)) => session_scope.checkout_scope(&cwd).is_none(),
-                            None => false,
-                        }
-                    } else {
-                        false
-                    };
+                let unrelated_prefix = matches!(tool, "codex" | "pi" | "opencode" | "antigravity")
+                    && session_scope.holds_session(tool, e.path())? == Some(false);
                 if unrelated_prefix {
                     if let Some(cache) = &negative {
                         cache.remember(db, e.path())?;
@@ -2901,17 +3280,7 @@ fn scan_source(
                 if governed_snapshot_handoffs && tool == "antigravity" && handoff.is_some() {
                     native::bind_handoff(db, project_id, &id, &records)?;
                 }
-                let logical = if let Some(origin) = &handoff {
-                    format!(
-                        "{tool}/forks/{}/{}/{id}",
-                        origin["parentId"].as_str().ok_or("Missing parent")?,
-                        origin["destination"]
-                            .as_str()
-                            .ok_or("Missing destination")?
-                    )
-                } else {
-                    format!("{tool}/{id}")
-                };
+                let logical = session_logical(tool, &id, handoff.as_ref())?;
                 let native_parent =
                     crate::session_forks::native_parent(tool, &id, &records).map(str::to_owned);
                 let checkout_scope = &checkout.scope;
@@ -2935,7 +3304,7 @@ fn scan_source(
                         continue;
                     }
                 };
-                if governed_sync {
+                if binds_handoffs(tool) {
                     native::bind_handoff(db, project_id, &id, &snapshot.redacted_records)?;
                 }
                 let mut can_cache = !snapshot.deps.is_empty();
@@ -3105,6 +3474,9 @@ fn scan_source(
                     result,
                 )?;
             }
+            if crate::agent_sessions::snapshot_source(tool) {
+                sessions_complete = complete;
+            }
         }
     }
     if project["catalogOnly"] == true {
@@ -3194,7 +3566,11 @@ fn scan_source(
                 }
                 return Ok(());
             }
-            if kind == "session" && !sessions_complete {
+            if kind == "session"
+                && (!sessions_complete || crate::agent_sessions::snapshot_source(&base["source"]))
+            {
+                // A snapshot source's session belongs to its agent. Losing the
+                // local mirror never deletes what was shared.
                 return Ok(());
             }
             if kind == "memory"

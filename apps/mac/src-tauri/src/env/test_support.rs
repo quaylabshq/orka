@@ -193,6 +193,10 @@ pub fn run() {
                     connector_broker.take();
                     Ok(json!({}))
                 }
+                #[cfg(unix)]
+                "antigravity-plugin" => {
+                    crate::plugin_update::test_antigravity(super::field(&input, "operation")?)
+                }
                 "plugin-refresh" => crate::auth::test_session(&input["session"]).map(|_| json!({})),
                 "plugin-sign-out" => crate::commands::sign_out().map(|_| json!({})),
                 "governance" => runtime.block_on(crate::governance::governance_command(

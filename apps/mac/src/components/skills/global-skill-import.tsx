@@ -9,6 +9,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  TerminalIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
@@ -25,18 +26,19 @@ import { createPortal } from "react-dom";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { invoke } from "../platform/product-command.js";
-import type { Project } from "../../types.js";
+import type { Project, ResourceSource } from "../../types.js";
 import { Button } from "../ui/button.js";
 import { useDesktopFeature } from "../platform/desktop-usage.js";
 import { Icon } from "../ui/icon.js";
 import { activeSources, repositoryLabel } from "../projects/project-sources.js";
+import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { readSkillMarkdown } from "./skill-markdown.js";
 import { useToastEscape, useToasts } from "../ui/toasts.js";
 import { useConnectProject } from "../projects/use-project-setup.js";
 import "../ui/item-menu.css";
 import "./global-skill-import.css";
 
-type Agent = "codex" | "claude";
+type Agent = Exclude<ResourceSource, "shared">;
 interface GlobalSkill {
   id: string;
   name: string;
@@ -72,7 +74,12 @@ const reason = (error?: string) =>
     ? "A skill with the same folder name is already in this project."
     : error;
 
-const agentName = (agent: Agent) => (agent === "codex" ? "Codex" : "Claude");
+const agentList = new Intl.ListFormat("en", { type: "conjunction" });
+const agentNames = (agents: Agent[]) =>
+  agentList.format(agents.map(sourceName));
+const sharesTerminalIcon = (agents: Agent[]) => agents.some(isSnapshotSource);
+const usageCounted = (agents: Agent[]) =>
+  agents.includes("codex") || agents.includes("claude");
 const plural = (count: number) => (count === 1 ? "skill" : "skills");
 
 function AgentLogos({ agents }: { agents: Agent[] }) {
@@ -80,18 +87,23 @@ function AgentLogos({ agents }: { agents: Agent[] }) {
     <span
       className="add-skills-agents"
       role="img"
-      aria-label={agents.map(agentName).join(" and ")}
+      aria-label={agentNames(agents)}
     >
-      {agents.map((agent) => (
-        <img
-          key={agent}
-          src={`${import.meta.env.BASE_URL}source-icons/${agent}.svg`}
-          width={14}
-          height={14}
-          alt=""
-          draggable={false}
-        />
-      ))}
+      {agents
+        .filter((agent) => !isSnapshotSource(agent))
+        .map((agent) => (
+          <img
+            key={agent}
+            src={`${import.meta.env.BASE_URL}source-icons/${agent}.svg`}
+            width={14}
+            height={14}
+            alt=""
+            draggable={false}
+          />
+        ))}
+      {sharesTerminalIcon(agents) && (
+        <TerminalIcon size={14} aria-hidden="true" />
+      )}
     </span>
   );
 }
@@ -327,12 +339,13 @@ function AddSkills({
       (scan?.skills ?? [])
         .map((skill) => {
           const { name, description } = readSkillMarkdown(skill.markdown);
+          const count = scan?.usage?.counts[skill.id];
           return {
             ...skill,
             folder: skill.name,
             name: name || skill.name,
             description,
-            count: scan?.usage?.counts[skill.id],
+            count: count || usageCounted(skill.sources) ? count : undefined,
           };
         })
         .sort(
@@ -734,7 +747,7 @@ function AddSkills({
                 ? "Every global skill on this Mac is already in this project."
                 : scan.errors.length
                   ? "No global skills could be read on this Mac."
-                  : "No global skills found in Codex or Claude."}
+                  : "No global skills found on this Mac."}
           </p>
           {scan.errors.map((error, index) => (
             <p key={index} className="add-skills-note" role="status">
@@ -930,6 +943,16 @@ function AddSkills({
             <FolderIcon size={12} aria-hidden="true" />
             <span>{middle(peeked.path)}</span>
           </p>
+          {sharesTerminalIcon(peeked.sources) && (
+            <p
+              className="add-skills-peek-meta"
+              data-agents=""
+              aria-hidden="true"
+            >
+              <TerminalIcon size={12} aria-hidden="true" />
+              <span>{agentNames(peeked.sources)}</span>
+            </p>
+          )}
         </div>
       )}
     </div>
