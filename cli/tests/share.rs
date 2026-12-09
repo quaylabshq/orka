@@ -560,6 +560,37 @@ fn project_rules_are_checked_before_sending() {
             && request.json()["action"] != "submit"));
 }
 
+/// The service caps a project's rules at the sign-in's grant, so a kind the
+/// grant leaves out is the sign-in's doing, not the project's.
+#[test]
+fn kinds_outside_the_grant_are_the_sign_ins() {
+    let refusal = fixture("cli-login.json")["errors"]["kindNotGranted"].clone();
+    let service = Service::start(true, "member", Answer::Fail(403, refusal["body"].clone()));
+    service.grant.lock().unwrap()["kinds"] = json!(["skill"]);
+    *service.catalog.lock().unwrap() = json!({"owner":false,"access":{
+        "plan":{"mode":"read","create":"hidden"},
+        "skill":{"mode":"publish","create":"publish"}}});
+    let (home, checkout) = setup(&service, true);
+    let path = place(&home, &checkout, &service.case("plan"));
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains(
+            "This thencee sign-in can't share plans, because its Hosted MCP connection leaves them out."
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("Team"), "{}", run.stderr);
+    assert!(service
+        .server
+        .requests()
+        .iter()
+        .all(|request| request.method != "PUT"
+            && request.path() != "/v2/sharing/selected"
+            && request.json()["action"] != "submit"));
+}
+
 #[test]
 fn only_known_kinds_of_files_are_shared() {
     let service = Service::start(false, "member", Answer::Publish);

@@ -129,6 +129,17 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             }),
         ));
     }
+    // The service hides a kind the sign-in's grant leaves out from the
+    // project's rules too, so the grant is checked first.
+    if let Some(kinds) = signed.grant["kinds"].as_array() {
+        let class = policy_class(&resource)?;
+        if !kinds.iter().any(|kind| kind == class) {
+            return Err(Error::failed(format!(
+                "This thencee sign-in can't share {}, because its Hosted MCP connection leaves them out. To share them, reconnect Hosted MCP with them included, ask your assistant for a new ticket, and run `thencee login --ticket <ticket>` again.",
+                category_words(&resource)
+            )));
+        }
+    }
     let mode = publication_mode(&signed, row, &resource, &snapshot)?;
     // The service would refuse with only "Resource access denied".
     if matches!(mode.as_deref(), Some("read" | "hidden")) {
@@ -356,6 +367,17 @@ fn category_words(resource: &Value) -> &'static str {
     }
 }
 
+/// The name the service's access rules and a sign-in's grant use for an
+/// item's kind, with instruction files apart from other memory.
+fn policy_class(resource: &Value) -> Result<&str> {
+    if resources::protected(resource) && resource["kind"] == "memory" {
+        return Ok("instructions");
+    }
+    Ok(resource["kind"]
+        .as_str()
+        .ok_or("Missing resource category")?)
+}
+
 /// Mirrors the publication mode in `selective_sharing::preview_from_local_with_progress`
 /// and `context_sharing::known_publication_mode`.
 fn publication_mode(
@@ -383,14 +405,7 @@ fn publication_mode(
     {
         return Ok(existing["access"]["mode"].as_str().map(str::to_owned));
     }
-    let category = if resources::protected(resource) && resource["kind"] == "memory" {
-        "instructions"
-    } else {
-        resource["kind"]
-            .as_str()
-            .ok_or("Missing resource category")?
-    };
-    Ok(catalog["access"][category]["create"]
+    Ok(catalog["access"][policy_class(resource)?]["create"]
         .as_str()
         .map(str::to_owned))
 }
