@@ -16,3 +16,9 @@ Local and shared resource identities remain separately scoped to the account, se
 ## Native modules
 
 Entry points and commands live in the Tauri workspace. Keep account and project workflows in their dedicated hooks and use the shared command bridge rather than calling Tauri from feature components. Test native contracts with [the applicable checks](verification.md).
+
+## Sync engine boundary
+
+The sync engine covers indexing, local state, sync and the assistant integrations it serves. It will move into crates that other hosts share, so its modules reach the desktop app through `host.rs` rather than calling it directly. Each entry point registers a host and sets the data folders before any data access. The host supplies bearer tokens, account change and usage hooks, and ENV and update state. Long-running engine commands report progress through callbacks and run on tokio.
+
+[The engine boundary check](../scripts/check-engine-boundary.ts) lists the engine and desktop modules. Engine code may not use Tauri, `commands` or a desktop module, although the `#[tauri::command]` wrappers an engine module exposes may use Tauri types. The check also lists the desktop references that remain, with the reason for each. Run it with `bun run check:engine-boundary`.

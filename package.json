@@ -20,6 +20,7 @@
     "test:ui": "playwright test",
     "test:native-paginated": "cargo test --manifest-path apps/mac/src-tauri/Cargo.toml paginated_ -- --include-ignored",
     "check:repository": "bun scripts/check-repository.ts",
+    "check:engine-boundary": "bun scripts/check-engine-boundary.ts",
     "licenses": "bun scripts/dependency-licenses.ts",
     "licenses:check": "bun scripts/dependency-licenses.ts --check",
     "package:source": "node scripts/package-source.mjs",
