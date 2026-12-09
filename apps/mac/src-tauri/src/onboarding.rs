@@ -105,7 +105,7 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     let completed = db::get(db, "onboardingComplete")? == true
         || ((matches || user.is_null()) && !saved["draft"]["completedAt"].is_null());
     let has_projects = !db::rows(db, "SELECT value FROM projects LIMIT 1", &[])?.is_empty();
-    let eligible = crate::profiles::current() == "default"
+    let eligible = crate::host::get().profile() == "default"
         || (cfg!(debug_assertions) && saved["active"] == true);
     let active = eligible && !completed && (matches && saved["active"] == true || !has_projects);
     let first = db::get(db, "firstLaunchAt")?;

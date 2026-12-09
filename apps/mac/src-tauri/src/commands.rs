@@ -131,7 +131,7 @@ pub fn snapshot() -> Result<Value> {
     let onboarding = crate::onboarding::snapshot(&db)?;
     let background = db::get(&db, "background")?
         .as_bool()
-        .unwrap_or(onboarding["active"] != true && crate::profiles::background_default());
+        .unwrap_or(onboarding["active"] != true && crate::sync::background_default());
     for resource in &mut resources {
         if resource["kind"] == "skill" && resource["deleted"] != true {
             resource["global"] = json!(crate::global_skills::global_origin(&db, resource)?);
@@ -1404,7 +1404,7 @@ pub fn ensure_agent() -> Result<()> {
     }
     if !db::get(&db, "background")?
         .as_bool()
-        .unwrap_or(crate::profiles::background_default())
+        .unwrap_or(crate::sync::background_default())
     {
         return Ok(());
     }

@@ -66,13 +66,23 @@ impl Host for FakeHost {
     fn update_pending(&self) -> bool {
         false
     }
+    fn profile(&self) -> &str {
+        "fake-profile"
+    }
+    fn executable(&self) -> std::io::Result<PathBuf> {
+        Ok(PathBuf::from("/fake/orka"))
+    }
+}
+
+fn serial() -> MutexGuard<'static, ()> {
+    crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Holds the test lock while Orka's data lives in a new test home.
 fn data_home() -> (MutexGuard<'static, ()>, tempfile::TempDir) {
-    let serial = crate::tests::SERIAL
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let serial = serial();
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("ORKA_TEST_HOME", home.path());
     fs::create_dir_all(db::root().unwrap()).unwrap();
@@ -163,9 +173,7 @@ fn a_refused_account_or_service_change_writes_nothing() {
 
 #[test]
 fn requests_take_their_bearer_token_from_the_host() {
-    let _serial = crate::tests::SERIAL
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let _serial = serial();
     let _replaced = replace(FakeHost::new(account, false));
     let headers = tokio::runtime::Runtime::new().unwrap().block_on(async {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -189,4 +197,27 @@ fn requests_take_their_bearer_token_from_the_host() {
         headers.contains(&("authorization".to_owned(), "Bearer host-token".to_owned())),
         "{headers:?}"
     );
+}
+
+#[test]
+fn hooks_and_background_sync_follow_the_hosts_profile_and_executable() {
+    use crate::native::{HookState, Hooks};
+    let _serial = serial();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let states = || Hooks::inspect(&root).unwrap().files.map(|file| file.state);
+    {
+        let _replaced = replace(FakeHost::new(account, false));
+        Hooks::install(&root).unwrap();
+        let config: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join(".codex/hooks.json")).unwrap()).unwrap();
+        assert_eq!(
+            config["hooks"]["Stop"][0]["hooks"][0]["command"],
+            "'/fake/orka' --profile 'fake-profile' --orka-hook codex"
+        );
+        assert_eq!(states(), [HookState::Configured, HookState::Configured]);
+        assert!(!crate::sync::background_default());
+    }
+    assert_eq!(states(), [HookState::WrongProfile, HookState::WrongProfile]);
+    assert_eq!(crate::sync::background_default(), cfg!(target_os = "macos"));
 }

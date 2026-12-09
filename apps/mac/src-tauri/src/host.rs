@@ -3,7 +3,7 @@
 
 use crate::db::Result;
 use serde_json::Value;
-use std::{future::Future, pin::Pin, sync::OnceLock};
+use std::{future::Future, path::PathBuf, pin::Pin, sync::OnceLock};
 
 /// Receives progress updates from a long-running command.
 pub(crate) trait Progress: Send + Sync {
@@ -39,6 +39,11 @@ pub(crate) trait Host: Sync {
     fn record_usage(&self, account: &str, origin: &str, name: &'static str);
     /// Whether an app update is being installed, so background sync waits.
     fn update_pending(&self) -> bool;
+    /// The profile this process runs. Hook and agent commands pass it back
+    /// with `--profile`, and device IDs and service names include it.
+    fn profile(&self) -> &str;
+    /// The program that hooks and agents run to call back into the app.
+    fn executable(&self) -> std::io::Result<PathBuf>;
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();

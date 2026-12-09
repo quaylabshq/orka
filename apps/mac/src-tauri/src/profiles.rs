@@ -111,10 +111,6 @@ pub fn credential_service() -> Result<String> {
     })
 }
 
-pub fn background_default() -> bool {
-    cfg!(target_os = "macos") && current() == "default"
-}
-
 pub fn instance_lock(name: &str) -> Result<fs::File> {
     let path = prepare(name)?.join("ui.lock");
     fs::OpenOptions::new()

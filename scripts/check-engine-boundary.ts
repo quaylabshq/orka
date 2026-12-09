@@ -8,7 +8,10 @@ import { basename, dirname, join } from "node:path";
 // types; nothing else in it may use Tauri, `commands` or a desktop module.
 // Test code is not checked.
 
-const source = "apps/mac/src-tauri/src";
+/** Engine references into the desktop, by `module -> desktop path`: how many places use each and why. */
+export type Known = Record<string, { count: number; reason: string }>;
+
+export type Boundary = { engine: string[]; desktop: string[]; known: Known };
 
 /** Indexing, local state, sync and the assistant integrations it serves. */
 const engine = [
@@ -94,37 +97,34 @@ const desktop = [
   "updates",
 ];
 
-const executable =
-  "Hooks and agents call back into the app's executable. Which program they run without the app is not decided yet.";
-const profile =
-  "Hook commands, device IDs and service names include the desktop profile. How other hosts name profiles is not decided yet.";
 const binding =
   "Plugin requests carry the plugin broker's connection binding. The type moves when the broker is split.";
 const signIn =
   "Sign-in state and service capabilities come from the desktop's Keychain session.";
 
-/** Engine references into the desktop that remain, and why. Delete an entry once its reference is gone. */
-const known: Record<string, string> = {
-  "account_profile -> auth::capabilities": signIn,
-  "account_profile -> auth::session": signIn,
-  "codex_trust -> updates::executable": executable,
-  "device_metadata -> profiles::current": profile,
-  "governance -> desktop_usage::governance_event":
-    "An --orka-context process reports its outcome itself. The usage hook would send a different event.",
-  "governance -> profiles::current": profile,
-  "governance -> updates::executable": executable,
-  "linux_platform -> profiles::current": profile,
-  "native -> profiles::current": profile,
-  "native -> updates::executable": executable,
-  "onboarding -> auth::capabilities": signIn,
-  "onboarding -> profiles::current": profile,
-  "onboarding -> updates::executable": executable,
-  "plugin_operations -> plugin_connection::Binding": binding,
-  "selective_sharing -> plugin_connection::Binding": binding,
-  "session_launcher -> plugin_connection::Binding": binding,
-  "sync -> plugin_connection::Binding": binding,
-  "sync -> profiles::background_default": profile,
-  "worktree_integration -> updates::executable": executable,
+/** The references that remain. A new place fails the check, and so does a count that is too high. */
+const known: Known = {
+  "account_profile -> auth::capabilities": { count: 1, reason: signIn },
+  "account_profile -> auth::session": { count: 1, reason: signIn },
+  "governance -> desktop_usage::governance_event": {
+    count: 1,
+    reason:
+      "An --orka-context process reports its outcome itself. The usage hook would send a different event.",
+  },
+  "onboarding -> auth::capabilities": { count: 2, reason: signIn },
+  "plugin_operations -> plugin_connection::Binding": {
+    count: 1,
+    reason: binding,
+  },
+  "selective_sharing -> plugin_connection::Binding": {
+    count: 2,
+    reason: binding,
+  },
+  "session_launcher -> plugin_connection::Binding": {
+    count: 1,
+    reason: binding,
+  },
+  "sync -> plugin_connection::Binding": { count: 2, reason: binding },
 };
 
 type File = { module: string; path: string; depth: number; code: string };
@@ -215,64 +215,6 @@ function withoutTests(code: string) {
   return out;
 }
 
-const files: File[] = [];
-const testModules = new Set<string>();
-
-/** Follows `mod` declarations from `path`, skipping modules compiled only in tests. */
-function discover(
-  path: string,
-  module: string,
-  depth: number,
-  ownsDirectory: boolean,
-) {
-  if (!existsSync(path)) throw new Error(`Missing module file: ${path}`);
-  const text = readFileSync(path, "utf8");
-  const kept = strip(text, true);
-  const stripped = strip(text);
-  const code = withoutTests(stripped);
-  files.push({ module, path, depth, code });
-  if (depth === 0)
-    for (const [, attributes, name] of stripped.matchAll(declarations))
-      if (testGate.test(attributes)) testModules.add(name);
-  for (const match of code.matchAll(declarations)) {
-    const attributes = kept.slice(match.index, match.index + match[1].length);
-    const owner = depth === 0 ? match[2] : module;
-    const chosen = [
-      ...attributes.matchAll(/#\[(cfg_attr\([^\]]*?)?\bpath\s*=\s*"([^"]+)"/g),
-    ].map(([, condition, file]) => ({ conditional: Boolean(condition), file }));
-    // A cfg_attr path replaces the conventional file only where its condition holds.
-    if (chosen.every(({ conditional }) => conditional)) {
-      const directory = ownsDirectory
-        ? dirname(path)
-        : path.slice(0, -".rs".length);
-      const conventional = [
-        join(directory, `${match[2]}.rs`),
-        join(directory, match[2], "mod.rs"),
-      ];
-      const file =
-        conventional.find((candidate) => existsSync(candidate)) ??
-        conventional[0];
-      discover(file, owner, depth + 1, basename(file) === "mod.rs");
-    }
-    for (const { file } of chosen)
-      discover(join(dirname(path), file), owner, depth + 1, true);
-  }
-}
-discover(join(source, "main.rs"), "main", 0, true);
-
-const modules = new Set(files.map((file) => file.module));
-const engineModules = new Set(engine);
-const desktopModules = new Set(desktop);
-const problems: string[] = [];
-for (const module of modules)
-  if (engineModules.has(module) === desktopModules.has(module))
-    problems.push(
-      `${module} must be listed once, as an engine or a desktop module.`,
-    );
-for (const module of [...engine, ...desktop])
-  if (!modules.has(module))
-    problems.push(`${module} is listed but not declared.`);
-
 /** Expands a use tree such as `crate::{db::{self, Result}, sync}` into its paths. */
 function expand(tree: string): string[][] {
   const open = tree.indexOf("{");
@@ -300,104 +242,192 @@ function expand(tree: string): string[][] {
     .flatMap((part) => expand(part).map((path) => [...head, ...path]));
 }
 
-const found = new Map<string, string[]>();
-/** Module names that each engine module's root file brings into scope, by local name. */
-const imports = new Map<string, Map<string, string>>();
-for (const file of files.filter(({ module }) => engineModules.has(module))) {
-  let { code } = file;
-  const record = (offset: number, target: string) => {
-    const key = `${file.module} -> ${target}`;
-    const place = `${file.path}:${code.slice(0, offset).split("\n").length}`;
-    found.set(key, [...(found.get(key) ?? []), place]);
-  };
-  // `name` is a top-level module or an item of the crate root.
-  const reach = (offset: number, name: string, symbol?: string) => {
-    if (testModules.has(name)) return;
-    if (!modules.has(name)) record(offset, `main::${name}`);
-    else if (desktopModules.has(name))
-      record(offset, symbol ? `${name}::${symbol}` : name);
-  };
-  const blocks = [...code.matchAll(/\bmod\s+\w+\s*\{/g)].map((match) => {
-    const open = match.index + match[0].length - 1;
-    return [open, closing(code, open)];
-  });
-  // The path from the crate root, if `path` at `offset` leads through it.
-  const resolve = (path: string[], offset: number) => {
-    if (path[0] === "crate") return path.slice(1);
-    const levels = path.findIndex((part) => part !== "super");
-    const depth =
-      file.depth +
-      blocks.filter(([open, close]) => offset > open && offset < close).length;
-    // An enclosing module's name for a top-level module is taken to import it.
-    if (levels === depth || (levels > 0 && modules.has(path[levels])))
-      return path.slice(levels);
-    return undefined;
-  };
+/** What breaks the boundary in the crate whose root module is `source/main.rs`. */
+export function check(source: string, boundary: Boundary) {
+  const files: File[] = [];
+  const testModules = new Set<string>();
 
-  const commands = [...code.matchAll(/#\[tauri::command\b[^\]]*\]/g)].map(
-    (match) => [match.index, itemEnd(code, match.index + match[0].length)],
-  );
-  for (const match of code.matchAll(/(?<![\w:])tauri(?:_plugin_\w+)?\s*::/g))
-    if (
-      !commands.some(
-        ([start, end]) => match.index >= start && match.index < end,
-      )
-    )
-      record(match.index, "tauri");
-
-  const aliases = new Map<string, string>(
-    file.depth > 1 && /\buse\s+super\s*::\s*\*/.test(code)
-      ? imports.get(file.module)
-      : [],
-  );
-  for (const match of code.matchAll(/\buse\s+([^;]+);/g)) {
-    for (const path of expand(match[1])) {
-      const [last, alias] = path[path.length - 1].split(/\s+as\s+/);
-      const [name, symbol] =
-        resolve([...path.slice(0, -1), last], match.index) ?? [];
-      if (name === undefined) continue;
-      if (name === "*")
-        for (const module of modules) aliases.set(module, module);
-      else if (modules.has(name) && (symbol ?? "self") === "self")
-        aliases.set(alias ?? name, name);
-      else reach(match.index, name, symbol);
+  /** Follows `mod` declarations from `path`, skipping modules compiled only in tests. */
+  const discover = (
+    path: string,
+    module: string,
+    depth: number,
+    ownsDirectory: boolean,
+  ) => {
+    if (!existsSync(path)) throw new Error(`Missing module file: ${path}`);
+    const text = readFileSync(path, "utf8");
+    const kept = strip(text, true);
+    const stripped = strip(text);
+    const code = withoutTests(stripped);
+    files.push({ module, path, depth, code });
+    if (depth === 0)
+      for (const [, attributes, name] of stripped.matchAll(declarations))
+        if (testGate.test(attributes)) testModules.add(name);
+    for (const match of code.matchAll(declarations)) {
+      const attributes = kept.slice(match.index, match.index + match[1].length);
+      const owner = depth === 0 ? match[2] : module;
+      const chosen = [
+        ...attributes.matchAll(
+          /#\[(cfg_attr\([^\]]*?)?\bpath\s*=\s*"([^"]+)"/g,
+        ),
+      ].map(([, condition, file]) => ({
+        conditional: Boolean(condition),
+        file,
+      }));
+      // A cfg_attr path replaces the conventional file only where its condition holds.
+      if (chosen.every(({ conditional }) => conditional)) {
+        const directory = ownsDirectory
+          ? dirname(path)
+          : path.slice(0, -".rs".length);
+        const conventional = [
+          join(directory, `${match[2]}.rs`),
+          join(directory, match[2], "mod.rs"),
+        ];
+        const file =
+          conventional.find((candidate) => existsSync(candidate)) ??
+          conventional[0];
+        discover(file, owner, depth + 1, basename(file) === "mod.rs");
+      }
+      for (const { file } of chosen)
+        discover(join(dirname(path), file), owner, depth + 1, true);
     }
-    // The path scan below would count this declaration again.
-    code =
-      code.slice(0, match.index) +
-      blank(match[0]) +
-      code.slice(match.index + match[0].length);
-  }
-  if (file.depth === 1) imports.set(file.module, aliases);
+  };
+  discover(join(source, "main.rs"), "main", 0, true);
 
-  for (const match of code.matchAll(/(?<![\w:])\w+(?:\s*::\s*\w+)+/g)) {
-    const path = match[0].split("::").map((part) => part.trim());
-    const alias = aliases.get(path[0]);
-    const [name, symbol] = alias
-      ? [alias, path[1]]
-      : (resolve(path, match.index) ?? []);
-    if (name !== undefined) reach(match.index, name, symbol);
-  }
-}
+  const modules = new Set(files.map((file) => file.module));
+  const engineModules = new Set(boundary.engine);
+  const desktopModules = new Set(boundary.desktop);
+  const problems: string[] = [];
+  for (const module of modules)
+    if (engineModules.has(module) === desktopModules.has(module))
+      problems.push(
+        `${module} must be listed once, as an engine or a desktop module.`,
+      );
+  for (const module of [...boundary.engine, ...boundary.desktop])
+    if (!modules.has(module))
+      problems.push(`${module} is listed but not declared.`);
 
-for (const [key, places] of found)
-  if (!(key in known)) problems.push(`${key} (${places.join(", ")})`);
-for (const key of Object.keys(known))
-  if (!found.has(key))
-    problems.push(
-      `${key} no longer occurs. Remove it from the known references.`,
+  const found = new Map<string, string[]>();
+  /** Module names that each engine module's root file brings into scope, by local name. */
+  const imports = new Map<string, Map<string, string>>();
+  for (const file of files.filter(({ module }) => engineModules.has(module))) {
+    let { code } = file;
+    const record = (offset: number, target: string) => {
+      const key = `${file.module} -> ${target}`;
+      const place = `${file.path}:${code.slice(0, offset).split("\n").length}`;
+      found.set(key, [...(found.get(key) ?? []), place]);
+    };
+    // `name` is a top-level module or an item of the crate root.
+    const reach = (offset: number, name: string, symbol?: string) => {
+      if (testModules.has(name)) return;
+      if (!modules.has(name)) record(offset, `main::${name}`);
+      else if (desktopModules.has(name))
+        record(offset, symbol ? `${name}::${symbol}` : name);
+    };
+    const blocks = [...code.matchAll(/\bmod\s+\w+\s*\{/g)].map((match) => {
+      const open = match.index + match[0].length - 1;
+      return [open, closing(code, open)];
+    });
+    // The path from the crate root, if `path` at `offset` leads through it.
+    const resolve = (path: string[], offset: number) => {
+      if (path[0] === "crate") return path.slice(1);
+      const levels = path.findIndex((part) => part !== "super");
+      const depth =
+        file.depth +
+        blocks.filter(([open, close]) => offset > open && offset < close)
+          .length;
+      // An enclosing module's name for a top-level module is taken to import it.
+      if (levels === depth || (levels > 0 && modules.has(path[levels])))
+        return path.slice(levels);
+      return undefined;
+    };
+
+    const commands = [...code.matchAll(/#\[tauri::command\b[^\]]*\]/g)].map(
+      (match) => [match.index, itemEnd(code, match.index + match[0].length)],
     );
+    for (const match of code.matchAll(/(?<![\w:])tauri(?:_plugin_\w+)?\s*::/g))
+      if (
+        !commands.some(
+          ([start, end]) => match.index >= start && match.index < end,
+        )
+      )
+        record(match.index, "tauri");
 
-if (problems.length) {
-  console.error(
-    [
-      "The sync engine reaches the desktop app:",
-      ...problems.map((problem) => `  ${problem}`),
-      "Engine code may not use Tauri, commands or a desktop module. Pass what it needs through crate::host.",
-    ].join("\n"),
-  );
-  process.exit(1);
+    const aliases = new Map<string, string>(
+      file.depth > 1 && /\buse\s+super\s*::\s*\*/.test(code)
+        ? imports.get(file.module)
+        : [],
+    );
+    for (const match of code.matchAll(/\buse\s+([^;]+);/g)) {
+      for (const path of expand(match[1])) {
+        const [last, alias] = path[path.length - 1].split(/\s+as\s+/);
+        const [name, symbol] =
+          resolve([...path.slice(0, -1), last], match.index) ?? [];
+        if (name === undefined) continue;
+        if (name === "*")
+          for (const module of modules) aliases.set(module, module);
+        else if (modules.has(name) && (symbol ?? "self") === "self")
+          aliases.set(alias ?? name, name);
+        else reach(match.index, name, symbol);
+      }
+      // The path scan below would count this declaration again.
+      code =
+        code.slice(0, match.index) +
+        blank(match[0]) +
+        code.slice(match.index + match[0].length);
+    }
+    if (file.depth === 1) imports.set(file.module, aliases);
+
+    for (const match of code.matchAll(/(?<![\w:])\w+(?:\s*::\s*\w+)+/g)) {
+      const path = match[0].split("::").map((part) => part.trim());
+      const alias = aliases.get(path[0]);
+      const [name, symbol] = alias
+        ? [alias, path[1]]
+        : (resolve(path, match.index) ?? []);
+      if (name !== undefined) reach(match.index, name, symbol);
+    }
+  }
+
+  for (const [key, places] of found) {
+    const allowed = boundary.known[key]?.count ?? 0;
+    const list = places.join(", ");
+    if (!allowed) problems.push(`${key} (${list})`);
+    else if (places.length > allowed)
+      problems.push(
+        `${key}: ${places.length} places, ${allowed} allowed (${list})`,
+      );
+  }
+  for (const [key, { count }] of Object.entries(boundary.known)) {
+    const places = found.get(key)?.length ?? 0;
+    if (!places)
+      problems.push(
+        `${key} no longer occurs. Remove it from the known references.`,
+      );
+    else if (places < count)
+      problems.push(
+        `${key}: ${places} of ${count} allowed places remain. Lower its count in the known references.`,
+      );
+  }
+  return problems;
 }
-console.log(
-  `Engine boundary passed: ${engine.length} engine modules, ${desktop.length} desktop modules, ${Object.keys(known).length} known desktop references.`,
-);
+
+if (import.meta.main) {
+  const problems = check("apps/mac/src-tauri/src", { engine, desktop, known });
+  if (problems.length) {
+    console.error(
+      [
+        "The sync engine reaches the desktop app:",
+        ...problems.map((problem) => `  ${problem}`),
+        "Engine code may not use Tauri, commands or a desktop module. Pass what it needs through crate::host.",
+      ].join("\n"),
+    );
+    process.exit(1);
+  }
+  const places = Object.values(known).reduce(
+    (total, { count }) => total + count,
+    0,
+  );
+  console.log(
+    `Engine boundary passed: ${engine.length} engine modules, ${desktop.length} desktop modules, ${Object.keys(known).length} known desktop references in ${places} places.`,
+  );
+}

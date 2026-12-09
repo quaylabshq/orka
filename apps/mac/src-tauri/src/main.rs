@@ -116,6 +116,12 @@ impl host::Host for DesktopHost {
     fn update_pending(&self) -> bool {
         updates::installation_pending()
     }
+    fn profile(&self) -> &str {
+        profiles::current()
+    }
+    fn executable(&self) -> std::io::Result<std::path::PathBuf> {
+        updates::executable()
+    }
 }
 
 /// The host for tests, which have no entry point to register one.

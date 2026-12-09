@@ -23,7 +23,7 @@ pub(crate) mod background {
     }
 
     fn unit() -> String {
-        format!("orka-sync@{}.service", crate::profiles::current())
+        format!("orka-sync@{}.service", crate::host::get().profile())
     }
 
     fn package_installed() -> bool {

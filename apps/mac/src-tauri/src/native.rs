@@ -976,7 +976,7 @@ impl Hooks {
         format!(
             "{} --profile {} {} {tool}",
             Self::quote(&executable.to_string_lossy()),
-            Self::quote(crate::profiles::current()),
+            Self::quote(crate::host::get().profile()),
             Self::FLAG
         )
     }
@@ -984,7 +984,7 @@ impl Hooks {
         let scope = db::CacheScope::current()?
             .claude_worktree_scope()
             .ok_or("Sign in to Orka before setting up its Claude worktree plugin")?;
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         let executable = executable
             .to_str()
             .ok_or("Orka's installation path is not valid UTF-8")?;
@@ -995,7 +995,7 @@ impl Hooks {
         let command = format!(
             "{} --profile {} --orka-claude-worktree-hook {scope}",
             Self::quote(executable),
-            Self::quote(crate::profiles::current()),
+            Self::quote(crate::host::get().profile()),
         );
         let handler = json!([{"hooks":[{"type":"command","command":command,"timeout":3}]}]);
         let contents = json!({
@@ -1111,7 +1111,7 @@ impl Hooks {
 
     pub fn install(root: &Path) -> Result<()> {
         let base = root.canonicalize().map_err(|e| e.to_string())?;
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         use crate::{
             git_artifacts::{self, Excludes, ProtectionError},
             onboarding::discovery,
@@ -1225,7 +1225,7 @@ impl Hooks {
         }
     }
     pub fn inspect(root: &Path) -> Result<HookStatus> {
-        let executable = crate::updates::executable().map_err(|e| e.to_string())?;
+        let executable = crate::host::get().executable().map_err(|e| e.to_string())?;
         Ok(HookStatus {
             files: Self::FILES.map(|(tool, file)| {
                 let file = root.join(file);
@@ -1264,7 +1264,7 @@ impl Hooks {
                 for hook in hooks {
                     if let Some((path, profile)) = Self::parts(hook, tool) {
                         owned = true;
-                        if profile != Self::quote(crate::profiles::current()) {
+                        if profile != Self::quote(crate::host::get().profile()) {
                             return HookState::WrongProfile;
                         }
                         if path != Self::quote(&executable.to_string_lossy()) {

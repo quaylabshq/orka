@@ -4081,10 +4081,15 @@ async fn heartbeat() -> Result<()> {
     })
     .await
 }
+/// Whether background sync is on before the user chooses: only for the
+/// default profile on macOS.
+pub(crate) fn background_default() -> bool {
+    cfg!(target_os = "macos") && crate::host::get().profile() == "default"
+}
 pub(crate) fn foreground_enabled(db: &rusqlite::Connection) -> Result<bool> {
     let enabled = db::get(db, "background")?.as_bool().unwrap_or_else(|| {
         crate::onboarding::snapshot(db)
-            .map(|v| v["active"] != true && crate::profiles::background_default())
+            .map(|v| v["active"] != true && background_default())
             .unwrap_or(false)
     });
     Ok(!enabled && db::get(db, "backgroundHandoff")? != true)
