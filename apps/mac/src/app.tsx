@@ -99,7 +99,10 @@ import {
 } from "./components/settings/settings-navigation.js";
 import { SidebarQuickAccess } from "./components/workspace/sidebar-quick-access.js";
 import { Inbox } from "./components/inbox/inbox.js";
-import { useOpenInboxCount } from "./components/inbox/use-inbox.js";
+import {
+  useOpenInboxCount,
+  useRefreshInbox,
+} from "./components/inbox/use-inbox.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
 import { SignInForm } from "./components/account/sign-in-form.js";
@@ -308,6 +311,7 @@ function WorkspaceApp({
       ? { accountId: state.user, serviceOrigin: state.config.apiUrl }
       : null;
   const openInboxCount = useOpenInboxCount(inboxAccount);
+  const refreshInbox = useRefreshInbox();
   const updates = useDesktopUpdates(workspaceScope, state.user);
   const account = useAccount(state.config, !state.user);
   useBackgroundRepositoryAccess(state);
@@ -1221,6 +1225,7 @@ function WorkspaceApp({
             onNavigate={(kind) =>
               leaveSettings(() => {
                 if (kind === "inbox") {
+                  if (!inboxOpen) refreshInbox();
                   setInboxScope(workspaceScope);
                   return;
                 }

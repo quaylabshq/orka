@@ -190,6 +190,7 @@ export function useOpenInboxCount(account: InboxAccount | null) {
     queryFn: account
       ? ({ signal }) => countOpenMessages(account, signal)
       : skipToken,
+    staleTime: 0,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });

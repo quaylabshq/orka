@@ -625,7 +625,7 @@ export function Inbox({
                 actions={
                   !accessLost &&
                   !unavailable && (
-                    <Button size="sm" onClick={() => void query.refetch()}>
+                    <Button size="sm" onClick={refreshInbox}>
                       Try again
                     </Button>
                   )

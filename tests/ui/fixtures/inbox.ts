@@ -49,7 +49,7 @@ export interface InboxFixture {
     imageData: Record<string, string>;
     assignableAgents?: InboxAssignableAgent[];
     readFailures: Partial<
-      Record<"read" | "replies", "unavailable" | "request_failed">
+      Record<"list" | "read" | "replies", "unavailable" | "request_failed">
     >;
     replyReadGate?: { wait: Promise<void>; release: () => void };
   };
@@ -237,6 +237,8 @@ export async function inboxFixture(
             inboxState.calls.push(args);
             const { action, input } = args;
             if (action === "list") {
+              if (inboxState.readFailures.list)
+                throw { code: inboxState.readFailures.list };
               if (options.scene === "loading") return new Promise(() => {});
               if (options.scene === "error") throw { code: "request_failed" };
               if (options.scene === "unsupported")

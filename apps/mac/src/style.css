@@ -458,7 +458,7 @@
     color: var(--amber-text);
   }
   .sidebar-collapsed .project-section-badge {
-    @apply absolute end-0 top-0 px-1;
+    @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
     @apply z-30 w-[280px] overflow-hidden rounded-lg border border-line bg-raised shadow-2xl;
