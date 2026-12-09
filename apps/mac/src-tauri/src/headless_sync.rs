@@ -442,7 +442,7 @@ fn summary(
         .iter()
         .map(|project| {
             let id = project["id"].as_str().ok_or("Missing project")?;
-            let moved = headless.moved.get(id).copied().unwrap_or_default();
+            let moved = headless.moved.get(id).cloned().unwrap_or_default();
             let conflicts: i64 = db
                 .query_row(
                     "SELECT count(*) FROM conflicts WHERE project=?",
@@ -450,13 +450,14 @@ fn summary(
                     |row| row.get(0),
                 )
                 .map_err(|error| error.to_string())?;
-            // One row for each item with an error: the project, a source of
-            // it, or a resource.
-            let failing = db::rows(
+            // One error for each item that failed: the project, a source of it
+            // or a resource, then each upload the service refused in this pass.
+            let mut failing = db::rows(
                 &db,
                 "SELECT json_quote(error) FROM errors WHERE source=?1 OR substr(source,1,length(?1)+1)=?1||':' OR source IN (SELECT id FROM resources WHERE project=?1) ORDER BY source",
                 &[&id],
             )?;
+            failing.extend(moved.refused.iter().map(|error| json!(error)));
             let failed = failing.len();
             let mut seen = HashSet::new();
             let errors: Vec<Value> = failing

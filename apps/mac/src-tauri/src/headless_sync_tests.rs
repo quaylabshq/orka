@@ -122,6 +122,7 @@ impl Service {
                 if let Some(status) = failure {
                     let error = match status {
                         401 => br#"{"error":"Session expired"}"#.as_slice(),
+                        403 => br#"{"error":"Sharing isn't allowed in this project"}"#.as_slice(),
                         _ => br#"{"error":"Service unavailable"}"#.as_slice(),
                     };
                     reply(&mut stream, status, error);
@@ -1006,6 +1007,33 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
     service.fail("/v2/sync/report", 500);
     assert_eq!(exit(&request.execute(proceed)).0, 0);
     assert_eq!(service.reports().len(), 4);
+}
+
+#[test]
+fn a_refused_upload_is_an_error_of_its_project() {
+    let mut f = Fixture::new();
+    fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    service.fail("/v2/sync/push", 403);
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert!(service.routes().contains(&"POST /v2/sync/push".to_string()));
+    assert_eq!(output["projects"][0]["pushed"], 0, "{output}");
+    assert_eq!(
+        output["projects"][0]["errors"],
+        json!(["403: Sharing isn't allowed in this project"]),
+        "{output}"
+    );
+    let report = service.reports().pop().unwrap();
+    assert_eq!(report["outcome"], "failed");
+    assert_eq!(
+        report["error"],
+        "403: Sharing isn't allowed in this project"
+    );
+    assert_eq!(report["projects"][0]["failed"], 1);
 }
 
 #[test]

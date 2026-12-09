@@ -2064,11 +2064,13 @@ pub(crate) async fn onboarding_once(scope: Option<(&str, &str)>) -> Result<()> {
 pub(crate) const SCOPE_CHANGED: &str = "Account or service changed. Reopen onboarding.";
 
 /// What one project moved in a headless pass: updates the pull brought and
-/// this machine applied, and uploads the service accepted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// this machine applied, uploads the service accepted, and the errors of the
+/// uploads it refused. A refusal stays on its outbox row, not in `errors`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Moved {
     pub(crate) pulled: usize,
     pub(crate) pushed: usize,
+    pub(crate) refused: Vec<String>,
 }
 
 /// The error of a headless pass that another sync or project operation kept
@@ -2704,7 +2706,11 @@ struct SyncPass<'a> {
 }
 
 /// Counts one change in `project` for a headless pass.
-fn count(moved: &mut Option<&mut HashMap<String, Moved>>, project: &str, change: fn(&mut Moved)) {
+fn count(
+    moved: &mut Option<&mut HashMap<String, Moved>>,
+    project: &str,
+    change: impl FnOnce(&mut Moved),
+) {
     if let Some(moved) = moved {
         change(moved.entry(project.to_owned()).or_default());
     }
@@ -3335,6 +3341,7 @@ impl<'a> SyncPass<'a> {
                         deferred.insert(q["id"].clone());
                     } else if terminal_error(&error) {
                         deferred.remove(&q["id"]);
+                        count(&mut self.moved, project, |moved| moved.refused.push(error));
                     } else {
                         return Err(error);
                     }
