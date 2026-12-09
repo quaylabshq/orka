@@ -165,9 +165,12 @@ and Codex or Claude sessions don't continue in Antigravity.
 ## Updating a shared Pi, OpenCode or Antigravity session
 
 Sharing one of these sessions records which session on this Mac the snapshot
-came from and what that session contained. The session stays with its agent.
-If the session or Orka's mirror of it later disappears, nothing is deleted for
-the team and the shared snapshot stays readable on this Mac.
+came from, what that session contained and what was sent. The session stays
+with its agent. If the session or Orka's mirror of it later disappears, nothing
+is deleted for the team and the shared snapshot stays readable on this Mac. An
+OpenCode copy of a teammate's session keeps the record it was opened with, so
+an earlier version of Orka treats the copy after a downgrade as it did before
+the copy was shared.
 
 When the session gets new turns, the next refresh of the private Sessions
 collection marks it **Local edits**, the same state a changed, explicitly shared
@@ -176,6 +179,11 @@ revision of the same session, at the same path, and teammates receive it as an
 update. A session that has not changed is not marked and nothing is sent, with
 automatic session sharing on or off. New turns are still shared only when you
 choose to share them.
+
+Orka compares content, not revision numbers. A session stays unmarked while the
+shared revision holds the snapshot this Mac last sent, whether this Mac
+published it, a conflict was resolved with this Mac's version, an owner
+approved this Mac's suggestion, or another Mac shared the same snapshot.
 
 A session shared by an earlier version of Orka is picked up the first time it
 is shared again. Until then, a compact snapshot of it stays marked **Local

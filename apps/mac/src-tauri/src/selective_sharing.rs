@@ -882,26 +882,14 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
                 return Err("Conflict receipt did not retain the selected snapshot".into());
             }
             crate::memory_upload_review::apply_memory_event(db, &result["receipt"], outcome)?;
-            let snapshot = crate::agent_sessions::snapshot_source(&actual["source"]);
-            // What the binding last saw on this Mac. A snapshot source needs the
-            // manifest of the agent's own session, which a receipt queued by an
-            // earlier version does not have.
-            let seen = if snapshot {
-                receipt["nativeId"]
-                    .as_str()
-                    .and(receipt["nativeManifest"].as_str())
-                    .map(str::to_owned)
-            } else {
-                receipt["paths"]
+            if status == "published"
+                && !crate::agent_sessions::snapshot_source(&actual["source"])
+                && actual["resourceId"] == receipt["localResourceId"]
+                && actual["files"] == selected["files"]
+                && receipt["paths"]
                     .as_array()
                     .is_some_and(|paths| !paths.is_empty())
-                    .then(|| indexer::manifest_hash(&selected["files"]))
-            };
-            if let Some(hash) = seen.filter(|_| {
-                status == "published"
-                    && actual["resourceId"] == receipt["localResourceId"]
-                    && actual["files"] == selected["files"]
-            }) {
+            {
                 let project =
                     governance::project(db, queued["project"].as_str().ok_or("Missing project")?)?;
                 if sources::for_resource(&project, actual).is_some_and(|source| {
@@ -910,19 +898,19 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
                 }) {
                     let resource_id = actual["resourceId"].as_str().ok_or("Missing resource")?;
                     let mut binding = indexer::binding(db, resource_id)?;
+                    let hash = indexer::manifest_hash(&selected["files"]);
                     binding["base"] = actual.clone();
-                    if !snapshot {
-                        binding["paths"] = receipt["paths"].clone();
-                    } else if !binding["paths"].is_array() {
-                        // The agent keeps the session. Orka holds no file whose
-                        // absence could be read as a deletion.
-                        binding["paths"] = json!([]);
-                    }
+                    binding["paths"] = receipt["paths"].clone();
                     binding["nativeId"] = receipt["nativeId"].clone();
                     binding["lastSeenHash"] = json!(hash);
                     binding["writeGuard"] = json!(hash);
-                    binding["guards"] =
-                        json!(vec![hash; binding["paths"].as_array().map_or(0, Vec::len)]);
+                    binding["guards"] = json!(vec![
+                        hash;
+                        receipt["paths"]
+                            .as_array()
+                            .ok_or("Missing paths")?
+                            .len()
+                    ]);
                     binding["reviewedRevision"] = actual["revision"].clone();
                     binding["installationState"] = json!("current");
                     db::upsert(
@@ -949,6 +937,9 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
         }
         _ => return Err("Invalid selected share receipt".into()),
     }
+    if crate::agent_sessions::snapshot_source(&queued["value"]["resource"]["source"]) {
+        remember_shared_session(db, queued, &receipt, status, result)?;
+    }
     if !matches!(status, "held" | "rejected")
         && (status != "review_closed" || result["request"]["status"] == "approved")
     {
@@ -969,6 +960,61 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
     }
     .map_err(|error| error.to_string())?;
     Ok(waiting)
+}
+
+/// Record which Pi, OpenCode or Antigravity session on this Mac a snapshot was
+/// made from: `lastSeenHash` is the session's own manifest and `writeGuard` the
+/// snapshot's, which differ for a compact or redacted snapshot. A conflict or a
+/// suggestion is recorded too, because the person's version can still become
+/// the shared one.
+fn remember_shared_session(
+    db: &Connection,
+    queued: &Value,
+    receipt: &Value,
+    status: &str,
+    result: &Value,
+) -> Result<()> {
+    let selected = &queued["value"]["resource"];
+    // A receipt queued by an earlier version has no session manifest.
+    let (Some(native_id), Some(native)) = (
+        receipt["nativeId"].as_str(),
+        receipt["nativeManifest"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    if !matches!(status, "published" | "conflict" | "approval_required")
+        || selected["resourceId"] != receipt["localResourceId"]
+    {
+        return Ok(());
+    }
+    let project_id = queued["project"].as_str().ok_or("Missing project")?;
+    let project = governance::project(db, project_id)?;
+    if !sources::for_resource(&project, selected).is_some_and(|source| {
+        source["path"] == receipt["path"] && source["folderIdentity"] == receipt["folderIdentity"]
+    }) {
+        return Ok(());
+    }
+    let resource_id = selected["resourceId"].as_str().ok_or("Missing resource")?;
+    let mut binding = indexer::binding(db, resource_id)?;
+    let paths = binding["paths"].as_array().map_or(0, Vec::len);
+    // An OpenCode copy's binding keeps its mirror path and the base it was
+    // opened with. Once every path of a binding is gone, Orka 0.3.33 and
+    // earlier send a deletion at the binding's base, so that base must not
+    // follow a share.
+    if paths == 0 {
+        binding["paths"] = json!([]);
+        binding["nativeId"] = json!(native_id);
+        if status == "published" {
+            let shared = &result["receipt"]["event"]["resource"];
+            binding["base"] = shared.clone();
+            binding["reviewedRevision"] = shared["revision"].clone();
+            binding["installationState"] = json!("current");
+        }
+    }
+    binding["lastSeenHash"] = json!(native);
+    binding["writeGuard"] = json!(indexer::manifest_hash(&selected["files"]));
+    binding["guards"] = json!(vec![native; paths]);
+    db::upsert(db, "bindings", resource_id, project_id, &binding)
 }
 
 pub async fn command(action: &str, input: &Value) -> Result<Value> {

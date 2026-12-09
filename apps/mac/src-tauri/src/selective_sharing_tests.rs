@@ -1990,6 +1990,7 @@ fn a_shared_agent_session_shows_local_edits_only_after_new_turns_and_updates_in_
                 "{case}"
             );
             assert_eq!(binding["paths"], json!([]), "{case}");
+            assert_eq!(released_deletion(&f, &binding), None, "{case}");
 
             // Nothing changed, so no scan or pull offers or queues another
             // share, even once other sessions are shared automatically.
@@ -2110,6 +2111,111 @@ fn an_agent_session_shared_by_an_earlier_version_is_adopted_by_its_next_update()
     }
 }
 
+/// A later revision of a shared session, as the next pull delivers it.
+fn pulled(f: &Fixture, like: &Value, revision: u64, files: &Value) -> Value {
+    let mut resource = like.clone();
+    resource["revision"] = json!(revision);
+    resource["files"] = files.clone();
+    sync::apply_event(&f.db, &json!({"resource":resource,"conflicts":[]})).unwrap();
+    sync::materialize(&f.db, &f.project, &resource).unwrap();
+    resource
+}
+
+#[test]
+fn an_agent_session_is_current_whichever_revision_holds_its_snapshot() {
+    for source in crate::agent_sessions::SOURCES {
+        for compact in [false, true] {
+            let case = format!("{source}, compact {compact}");
+            let mut f = Fixture::new();
+            prepare(&mut f);
+            f.db = db::open().unwrap();
+            let session = AgentSession::start(&f, source);
+            let id = session.resource_id(&f);
+            let first = publish(&f, &id, compact, 1);
+
+            // The same session shared from another Mac, unchanged.
+            pulled(&f, &first, 2, &first["files"]);
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["revision"], 2, "{case}");
+            assert!(row["localChanges"].is_null(), "{case}");
+
+            // New turns meet a version another Mac published meanwhile, and the
+            // service keeps this one as a conflict.
+            session.write(&f, &["First turn", "Second turn"]);
+            let queued = queue_share(&f, &id, compact, 2);
+            let mine = accepted_revision(&f, &queued, 4);
+            let mut theirs = first.clone();
+            theirs["revision"] = json!(4);
+            selective_sharing::complete(
+                &f.db,
+                &queued,
+                &json!({"status":"conflict","receipt":{"event":{"resource":theirs,"conflicts":[{"id":queued["id"],"resourceId":id,"author":first["owner"],"candidate":mine,"revision":4}]}}}),
+            )
+            .unwrap();
+            assert_eq!(session.listed(&f).unwrap()["localChanges"], true, "{case}");
+
+            // Resolving it with this Mac's version publishes that snapshot.
+            pulled(&f, &mine, 5, &mine["files"]);
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["revision"], 5, "{case}");
+            assert!(row["localChanges"].is_null(), "{case}");
+            assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn an_agent_session_suggested_and_approved_is_current_until_its_next_turn() {
+    for source in crate::agent_sessions::SOURCES {
+        for compact in [false, true] {
+            let case = format!("{source}, compact {compact}");
+            let mut f = Fixture::new();
+            prepare(&mut f);
+            f.db = db::open().unwrap();
+            // A member who can only suggest new sessions.
+            f.project["governed"] = json!(true);
+            f.project["role"] = json!("member");
+            let project = f.project["id"].as_str().unwrap().to_owned();
+            db::upsert(&f.db, "projects", &project, "", &f.project).unwrap();
+            db::set(
+                &f.db,
+                &format!("governance:{project}"),
+                &json!({"access":{"session":{"mode":"hidden","create":"suggest"}}}),
+            )
+            .unwrap();
+            let session = AgentSession::start(&f, source);
+            let id = session.resource_id(&f);
+            let suggest = |revision: u64| {
+                let queued = queue_share(&f, &id, compact, revision - 1);
+                let key = format!("selected-share:{}", queued["id"].as_str().unwrap());
+                assert_eq!(db::get(&f.db, &key).unwrap()["requireApproval"], true);
+                selective_sharing::complete(
+                    &f.db,
+                    &queued,
+                    &json!({"status":"approval_required","request":{"id":queued["id"],"resourceId":id,"projectId":project,"status":"pending"}}),
+                )
+                .unwrap();
+                // An owner approves it, and the next pull brings the revision.
+                let mut approved = accepted_revision(&f, &queued, revision);
+                approved["access"] = json!({"mode":"suggest"});
+                pulled(&f, &approved, revision, &approved["files"])
+            };
+
+            suggest(1);
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["revision"], 1, "{case}");
+            assert!(row["localChanges"].is_null(), "{case}");
+
+            session.write(&f, &["First turn", "Second turn"]);
+            assert_eq!(session.listed(&f).unwrap()["localChanges"], true, "{case}");
+            suggest(2);
+            let row = session.listed(&f).unwrap();
+            assert_eq!(row["revision"], 2, "{case}");
+            assert!(row["localChanges"].is_null(), "{case}");
+        }
+    }
+}
+
 #[test]
 fn a_shared_agent_session_stays_shared_and_readable_after_its_local_copy_disappears() {
     for source in crate::agent_sessions::SOURCES {
@@ -2178,6 +2284,7 @@ fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_los
     .unwrap();
     let id = copy.resource_id(&f);
     assert_eq!(recorded["resourceId"], id);
+    let opened = indexer::binding(&f.db, &id).unwrap();
 
     copy.write(&f, &["First turn", "Continued here"]);
     let shared = publish(&f, &id, true, 1);
@@ -2188,6 +2295,15 @@ fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_los
             ["revision"],
         3
     );
+    let row = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["resourceId"] == id.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(row["revision"], 1);
+    assert!(row["localChanges"].is_null());
 
     copy.remove(&f);
     assert!(copy.discovered(&f).is_none());
@@ -2202,8 +2318,57 @@ fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_los
     );
     // Reopening the copy from its parent still finds the mirror path.
     let binding = indexer::binding(&f.db, &id).unwrap();
-    assert_eq!(binding["base"], shared);
     assert_eq!(binding["paths"], json!([mirror]));
+    assert_eq!(binding["nativeId"], opened["nativeId"]);
+    // After a downgrade, Orka 0.3.33 still sends the deletion it sent before
+    // the share, which the service refuses because the path differs.
+    assert_eq!(binding["base"], opened["base"]);
+    let released = released_deletion(&f, &binding).unwrap();
+    assert_eq!(Some(&released), released_deletion(&f, &opened).as_ref());
+    assert_eq!(released["baseRevision"], 0);
+    assert_ne!(released["logicalPath"], shared["logicalPath"]);
+}
+
+/// The deletion Orka 0.3.33 queues for a session binding that a scan of a
+/// project sharing sessions automatically does not find, which is every Pi,
+/// OpenCode or Antigravity binding: `scan_source`'s absent-binding pass and
+/// `collect` in `indexer.rs` at 9b8ea7e, for a session that is not open and
+/// has no upload queued. The service stores it only at the resource's current
+/// path and revision.
+fn released_deletion(f: &Fixture, binding: &Value) -> Option<Value> {
+    let base = &binding["base"];
+    let id = base["resourceId"].as_str()?;
+    if crate::pi_sessions::is_private_copy(binding)
+        || base["deleted"] == true
+        || binding["needsCopy"] == true
+    {
+        return None;
+    }
+    let paths = binding["paths"].as_array()?;
+    if paths.is_empty()
+        || paths
+            .iter()
+            .any(|path| Path::new(path.as_str().unwrap()).exists())
+        || base["owner"].is_string() && base["owner"] != db::get(&f.db, "user").unwrap()
+        || binding["lastSeenHash"] == indexer::manifest_hash(&json!([]))
+    {
+        return None;
+    }
+    let fork = crate::session_forks::info(&f.db, id).unwrap();
+    let logical_path = match (
+        fork["parentId"].as_str(),
+        fork["destination"].as_str(),
+        binding["nativeId"].as_str(),
+    ) {
+        (Some(parent), Some(destination), Some(native)) => json!(format!(
+            "{}/forks/{parent}/{destination}/{native}",
+            base["source"].as_str().unwrap()
+        )),
+        _ => base["logicalPath"].clone(),
+    };
+    Some(
+        json!({"resourceId":id,"logicalPath":logical_path,"baseRevision":base["revision"].as_u64().unwrap_or(0)}),
+    )
 }
 
 #[test]
