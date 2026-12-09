@@ -581,7 +581,9 @@ fn governed_projects_review_instruction_files() {
 
     // Nothing is there yet, so the summary says the team version waits for
     // review rather than that your version was kept.
+    // The staged file's modification time stays when it isn't rewritten.
     let incoming = checkout.root.join("AGENTS.md.incoming");
+    let written = fs::metadata(&incoming).unwrap().modified().unwrap();
     #[cfg(unix)]
     let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&incoming).unwrap());
     fs::remove_file(checkout.root.join("docs/CLAUDE.md.incoming")).unwrap();
@@ -599,6 +601,10 @@ fn governed_projects_review_instruction_files() {
     assert!(run
         .stdout
         .contains("1 incoming version from earlier pulls still waits next to your files.\n"));
+    assert_eq!(
+        fs::metadata(&incoming).unwrap().modified().unwrap(),
+        written
+    );
     #[cfg(unix)]
     assert_eq!(
         std::os::unix::fs::MetadataExt::ino(&fs::metadata(&incoming).unwrap()),
@@ -802,6 +808,7 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
     );
 }
 
+#[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")
         .arg(path)
