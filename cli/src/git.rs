@@ -1,0 +1,594 @@
+//! Git checkouts: finding the root, reading remotes the way the desktop app
+//! does (`onboarding::discovery`), refusing folders that are too broad
+//! (`sources::too_broad`), and keeping pulled files out of commits.
+
+use crate::error::{Error, Result};
+use crate::files::digest;
+use crate::paths::{canonical, display};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+/// Mirrors `discovery::source_git_root`: the nearest folder with a `.git`
+/// entry, never the home folder or anything above it.
+pub fn checkout_root(path: &Path, home: Option<&Path>) -> Result<Option<PathBuf>> {
+    let path =
+        canonical(path).map_err(|_| Error::failed(format!("Can't open {}", display(path))))?;
+    Ok(path
+        .ancestors()
+        .take_while(|root| !home.is_some_and(|home| home.starts_with(root)))
+        .find(|root| root.join(".git").exists())
+        .map(Path::to_path_buf))
+}
+
+/// The home folder, canonical so it compares with canonical checkout paths.
+pub fn canonical_home() -> Option<PathBuf> {
+    crate::paths::home()
+        .ok()
+        .map(|home| canonical(&home).unwrap_or(home))
+}
+
+/// Mirrors `discovery::git_metadata` (16 KB) and `indexer::small_git_file`
+/// (8 KB): a small regular file's text.
+fn small_file(path: &Path, limit: u64) -> Option<String> {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return None;
+    }
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(limit + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= limit).then_some(text)
+}
+
+fn git_metadata(path: &Path) -> Option<String> {
+    small_file(path, 16 * 1024)
+}
+
+/// Mirrors `indexer::claude_memory_root` for a checkout root: the main
+/// checkout of a linked worktree when Git's files agree, otherwise the
+/// checkout itself.
+pub fn main_checkout(checkout: &Path) -> Option<PathBuf> {
+    let home = canonical_home();
+    let dot_git = checkout.join(".git");
+    if dot_git.is_dir() && dot_git.join("HEAD").is_file() {
+        return Some(checkout.to_path_buf());
+    }
+    let pointer = small_file(&dot_git, 8192)?;
+    let gitdir = pointer
+        .trim()
+        .strip_prefix("gitdir:")
+        .map(str::trim)
+        .filter(|path| !path.is_empty())?;
+    let gitdir = canonical(&checkout.join(gitdir)).ok()?;
+    if !gitdir.join("HEAD").is_file() {
+        return None;
+    }
+    if let Some(common) = small_file(&gitdir.join("commondir"), 8192)
+        .and_then(|text| canonical(&gitdir.join(text.trim())).ok())
+    {
+        let matching_worktree = gitdir.parent() == Some(common.join("worktrees").as_path())
+            && small_file(&gitdir.join("gitdir"), 8192)
+                .and_then(|back| canonical(&gitdir.join(back.trim())).ok())
+                .as_deref()
+                == Some(dot_git.as_path());
+        if let Some(main) = common.parent().filter(|main| {
+            matching_worktree
+                && common.ends_with(".git")
+                && common.join("HEAD").is_file()
+                && !home.as_ref().is_some_and(|home| home.starts_with(main))
+        }) {
+            return Some(main.to_path_buf());
+        }
+    }
+    Some(checkout.to_path_buf())
+}
+
+fn resolved(path: &Path) -> PathBuf {
+    canonical(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Mirrors `discovery::git_dirs`: the checkout's Git folder and the common
+/// folder it shares with other worktrees.
+fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let git = root.join(".git");
+    if git.is_dir() {
+        let directory = canonical(&git).ok()?;
+        return Some((directory.clone(), directory));
+    }
+    let value = git_metadata(&git)?;
+    let target = value.trim().strip_prefix("gitdir:")?.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let directory = resolved(&root.join(target));
+    let common = match git_metadata(&directory.join("commondir")) {
+        Some(common) if !common.trim().is_empty() => resolved(&directory.join(common.trim())),
+        _ => directory.clone(),
+    };
+    Some((directory, common))
+}
+
+/// Mirrors `discovery::remote_urls` without the display-only include lookup:
+/// remote URLs from the checkout's own config, origin first.
+fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
+    if !root.join(".git").exists() {
+        return Ok(Default::default());
+    }
+    let (directory, common) = git_dirs(root).ok_or("Invalid Git directory")?;
+    let config = if directory.join("config").is_file() {
+        directory.join("config")
+    } else if common != directory {
+        common.join("config")
+    } else {
+        return Ok(Default::default());
+    };
+    let file = fs::File::open(config).map_err(|error| error.to_string())?;
+    let mut other = Vec::new();
+    let mut origin = Vec::new();
+    let mut current = String::new();
+    for line in BufReader::new(file.take(1_000_000)).lines() {
+        let line = match line {
+            Ok(line) => line,
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                return Ok(Default::default())
+            }
+            Err(error) => return Err(Error::failed(error.to_string())),
+        };
+        let line = line.trim();
+        if line.starts_with('[') {
+            current = line.to_owned();
+        } else if current.starts_with("[remote ") {
+            if let Some((key, value)) = line.split_once('=') {
+                if key.trim() == "url" {
+                    let urls = if current == "[remote \"origin\"]" {
+                        &mut origin
+                    } else {
+                        &mut other
+                    };
+                    urls.push(value.trim().trim_matches('"').to_owned());
+                }
+            }
+        }
+    }
+    Ok((origin, other))
+}
+
+/// Mirrors `discovery::normalize_remote`.
+pub fn normalize_remote(raw: &str) -> Option<String> {
+    let raw = raw.trim().trim_end_matches('/').trim_end_matches(".git");
+    let url = if raw.contains("://") {
+        reqwest::Url::parse(raw).ok()?
+    } else {
+        let (host, path) = raw.split_once(':')?;
+        reqwest::Url::parse(&format!("ssh://{}/{}", host.rsplit('@').next()?, path)).ok()?
+    };
+    if !["https", "http", "ssh", "git"].contains(&url.scheme()) {
+        return None;
+    }
+    let mut host = url.host_str()?.to_lowercase();
+    let path = url.path().trim_matches('/').trim_end_matches(".git");
+    let path = if host == "github.com" {
+        path.to_lowercase()
+    } else {
+        path.to_string()
+    };
+    if let Some(port) = url
+        .port()
+        .filter(|port| !matches!((url.scheme(), *port), ("ssh", 22) | ("git", 9418)))
+    {
+        host = format!("{host}:{port}");
+    }
+    if path.is_empty() {
+        return None;
+    }
+    Some(format!("{host}/{path}"))
+}
+
+/// Mirrors `discovery::key_for_remote`.
+pub fn key_for_remote(url: &str) -> Option<String> {
+    normalize_remote(url).map(|value| digest(format!("orka-remote-v1:{value}").as_bytes()))
+}
+
+/// The checkout's remote keys, as `discovery::remote_keys` computes them,
+/// and its main key, as `discovery::remote_key` does.
+pub struct Remotes {
+    pub keys: Result<Vec<String>>,
+    pub primary: Option<String>,
+}
+
+pub fn remotes(root: &Path) -> Remotes {
+    match remote_urls(root) {
+        Ok((origin, other)) => Remotes {
+            primary: origin
+                .last()
+                .or(other.first())
+                .and_then(|url| key_for_remote(url)),
+            keys: Ok(origin
+                .iter()
+                .chain(&other)
+                .filter_map(|url| key_for_remote(url))
+                .collect()),
+        },
+        Err(error) => Remotes {
+            keys: Err(error),
+            primary: None,
+        },
+    }
+}
+
+/// Mirrors `sources::too_broad`, plus common Linux and Windows system folders.
+pub fn too_broad(root: &Path, home: Option<&Path>) -> Option<&'static str> {
+    if root.parent().is_none() {
+        return Some("It is the top of the disk.");
+    }
+    if let Some(home) = home {
+        if root == home {
+            return Some("It is your home folder.");
+        }
+        if home.starts_with(root) {
+            return Some("It contains your home folder.");
+        }
+        if root.starts_with(home.join("Library")) {
+            return Some("It is inside your Library folder.");
+        }
+    }
+    let depth = root.components().count();
+    if (root.starts_with("/Volumes") && depth <= 3)
+        || (cfg!(target_os = "macos") && is_mount_root(root))
+    {
+        return Some("It is the top of a drive.");
+    }
+    if root.starts_with("/System")
+        || root.starts_with("/Library")
+        || [
+            "/Applications",
+            "/Users",
+            "/private",
+            "/private/var",
+            "/private/etc",
+            "/var",
+            "/usr",
+            "/opt",
+            "/etc",
+            "/bin",
+            "/boot",
+            "/dev",
+            "/home",
+            "/lib",
+            "/lib64",
+            "/media",
+            "/mnt",
+            "/proc",
+            "/root",
+            "/run",
+            "/sbin",
+            "/srv",
+            "/sys",
+            "/tmp",
+        ]
+        .iter()
+        .any(|system| root == Path::new(system))
+        || windows_system_folder(root, home)
+    {
+        return Some("It is a system folder.");
+    }
+    None
+}
+
+/// Mirrors the non-macOS `sources::is_mount_root`: a different device from its parent.
+fn is_mount_root(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Some(parent) = path.parent() else {
+            return true;
+        };
+        match (fs::metadata(path), fs::metadata(parent)) {
+            (Ok(path), Ok(parent)) => path.dev() != parent.dev(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn windows_system_folder(root: &Path, home: Option<&Path>) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let mut folders: Vec<PathBuf> = [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ]
+    .iter()
+    .filter_map(std::env::var_os)
+    .map(|path| resolved(Path::new(&path)))
+    .collect();
+    folders.extend(home.and_then(Path::parent).map(Path::to_path_buf));
+    folders
+        .iter()
+        .any(|folder| root.starts_with(folder) && (root == folder || folder.ends_with("Windows")))
+}
+
+/// Runs Git in `root` without inherited `GIT_*` settings, as the app does.
+fn git(root: &Path, args: &[&str]) -> Result<Output> {
+    let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .map_err(|_| Error::failed("thencee needs Git. Install Git and try again."))
+}
+
+/// Mirrors `indexer::git_instruction_allowed` for a file in a checkout: `None`
+/// outside Git, otherwise whether Git would let it be committed.
+pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
+    let output = git(root, &["check-ignore", "--quiet", "--", relative])?;
+    match output.status.code() {
+        Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(Error::failed(format!(
+            "Can't check Git's ignore rules for {relative}"
+        ))),
+    }
+}
+
+/// The tracked files under the given top-level folders or files, relative to the checkout.
+pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>> {
+    if tops.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut args = vec!["--literal-pathspecs", "ls-files", "-z", "--"];
+    args.extend(tops.iter().map(String::as_str));
+    let output = git(root, &args)?;
+    if !output.status.success() {
+        return Err(Error::failed("Can't list the files Git tracks here"));
+    }
+    Ok(output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect())
+}
+
+const BLOCK_START: &str =
+    "# thencee: files written by `thencee pull` (managed; edits inside are replaced)";
+const BLOCK_END: &str = "# thencee: end";
+
+/// Writes `paths` (relative to the checkout) into a managed block of the
+/// checkout's `info/exclude`, never `.gitignore`. The file is found the way
+/// the app's `env::files::exclude` finds it, so worktrees share it.
+pub fn exclude(root: &Path, paths: &BTreeSet<String>) -> Result<PathBuf> {
+    let output = git(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )?;
+    if !output.status.success() {
+        return Err(Error::failed("Can't find this checkout's Git exclude file"));
+    }
+    let file = PathBuf::from(
+        String::from_utf8(output.stdout)
+            .map_err(|_| "Invalid Git path")?
+            .trim_end_matches(['\r', '\n']),
+    );
+    let current = match fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            return Err(Error::failed(format!(
+                "Can't read {}: {error}",
+                display(&file)
+            )))
+        }
+    };
+    let updated = with_block(&current, paths);
+    if updated != current {
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        crate::files::atomic(&file, updated.as_bytes())?;
+    }
+    Ok(file)
+}
+
+/// Replaces the managed block in an exclude file's text, keeping everything else.
+pub fn with_block(text: &str, paths: &BTreeSet<String>) -> String {
+    let mut kept = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line == BLOCK_START {
+            inside = true;
+        } else if inside && line == BLOCK_END {
+            inside = false;
+        } else if !inside {
+            kept.push(line);
+        }
+    }
+    while kept.last().is_some_and(|line| line.trim().is_empty()) {
+        kept.pop();
+    }
+    let mut result = kept.join("\n");
+    if !paths.is_empty() {
+        if !result.is_empty() {
+            result.push_str("\n\n");
+        }
+        result.push_str(BLOCK_START);
+        for path in paths {
+            result.push('\n');
+            result.push_str(&pattern(path));
+        }
+        result.push('\n');
+        result.push_str(BLOCK_END);
+    }
+    if !result.is_empty() {
+        result.push('\n');
+    }
+    result
+}
+
+/// An exclude pattern matching exactly one path from the checkout root,
+/// escaped as the app's `env::files::exclude` escapes it. Folder paths end in `/`.
+fn pattern(path: &str) -> String {
+    let mut escaped = String::from("/");
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[' | ']' | '#' | '!' | ' ') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remotes_normalize_like_the_app() {
+        for url in [
+            "git@github.com:Org/Repo.git",
+            "https://github.com/org/repo",
+            "ssh://git@github.com:22/org/repo.git",
+            "https://github.com/ORG/REPO/",
+        ] {
+            assert_eq!(
+                normalize_remote(url).as_deref(),
+                Some("github.com/org/repo"),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            normalize_remote("https://gitlab.example.com:8443/Team/App.git").as_deref(),
+            Some("gitlab.example.com:8443/Team/App")
+        );
+        assert_eq!(normalize_remote("file:///tmp/repo"), None);
+        assert_eq!(
+            key_for_remote("git@github.com:org/repo.git").unwrap(),
+            digest(b"orka-remote-v1:github.com/org/repo")
+        );
+    }
+
+    #[test]
+    fn remotes_come_from_the_checkout_config() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".git")).unwrap();
+        fs::write(
+            root.path().join(".git/config"),
+            "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://github.com/org/upstream.git\n[remote \"origin\"]\n\turl = git@github.com:me/fork.git\n",
+        )
+        .unwrap();
+        let remotes = remotes(root.path());
+        assert_eq!(
+            remotes.primary,
+            key_for_remote("git@github.com:me/fork.git")
+        );
+        assert_eq!(
+            remotes.keys.unwrap(),
+            [
+                key_for_remote("git@github.com:me/fork.git").unwrap(),
+                key_for_remote("https://github.com/org/upstream.git").unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn worktree_remotes_use_the_common_config() {
+        let main = tempfile::tempdir().unwrap();
+        let worktree = tempfile::tempdir().unwrap();
+        let admin = main.path().join(".git/worktrees/feature");
+        fs::create_dir_all(&admin).unwrap();
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        fs::write(
+            main.path().join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://github.com/org/repo\n",
+        )
+        .unwrap();
+        fs::write(
+            worktree.path().join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+        assert_eq!(
+            remotes(worktree.path()).primary,
+            key_for_remote("https://github.com/org/repo")
+        );
+    }
+
+    #[test]
+    fn refuses_broad_folders() {
+        let home = Path::new("/Users/me");
+        assert!(too_broad(Path::new("/"), Some(home)).is_some());
+        assert_eq!(too_broad(home, Some(home)), Some("It is your home folder."));
+        assert_eq!(
+            too_broad(Path::new("/Users"), Some(home)),
+            Some("It contains your home folder.")
+        );
+        assert!(too_broad(Path::new("/Users/me/Library/Mobile Documents"), Some(home)).is_some());
+        assert!(too_broad(Path::new("/Volumes/Backup"), Some(home)).is_some());
+        assert!(too_broad(Path::new("/etc"), Some(home)).is_some());
+        assert!(too_broad(Path::new("/home"), None).is_some());
+        assert_eq!(too_broad(Path::new("/Users/me/code/app"), Some(home)), None);
+    }
+
+    #[test]
+    fn checkout_root_stops_at_home() {
+        let home = tempfile::tempdir().unwrap();
+        let home = canonical(home.path()).unwrap();
+        fs::create_dir_all(home.join(".git")).unwrap();
+        fs::create_dir_all(home.join("notes/deep")).unwrap();
+        assert_eq!(
+            checkout_root(&home.join("notes/deep"), Some(&home)).unwrap(),
+            None
+        );
+        fs::create_dir_all(home.join("notes/.git")).unwrap();
+        assert_eq!(
+            checkout_root(&home.join("notes/deep"), Some(&home)).unwrap(),
+            Some(home.join("notes"))
+        );
+    }
+
+    #[test]
+    fn exclude_block_is_replaced_in_place() {
+        let paths = BTreeSet::from([
+            ".thencee/".to_owned(),
+            ".claude/skills/my skill/".to_owned(),
+        ]);
+        let text = with_block("# mine\n*.log\n", &paths);
+        assert_eq!(
+            text,
+            format!("# mine\n*.log\n\n{BLOCK_START}\n/.claude/skills/my\\ skill/\n/.thencee/\n{BLOCK_END}\n")
+        );
+        assert_eq!(with_block(&text, &paths), text);
+        let fewer = with_block(&text, &BTreeSet::from([".thencee/".to_owned()]));
+        assert_eq!(
+            fewer,
+            format!("# mine\n*.log\n\n{BLOCK_START}\n/.thencee/\n{BLOCK_END}\n")
+        );
+        assert_eq!(with_block(&fewer, &BTreeSet::new()), "# mine\n*.log\n");
+    }
+}

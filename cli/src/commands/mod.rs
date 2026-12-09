@@ -1,0 +1,260 @@
+//! The six commands and what they share: output, times and the signed-in client.
+
+mod link;
+mod login;
+mod logout;
+mod pull;
+mod share;
+mod status;
+
+pub use link::link;
+pub use login::login;
+pub use logout::logout;
+pub use pull::pull;
+pub use share::share;
+pub use status::status;
+
+use crate::api::Api;
+use crate::config::{self, Config};
+use crate::credentials::{self, Credential, Origin, SIGN_IN};
+use crate::error::{Error, Kind, Result};
+use crate::git;
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+/// What a command prints: text for people, JSON for `--json`, and the exit code.
+pub struct Output {
+    pub text: String,
+    pub json: Value,
+    pub code: i32,
+}
+
+impl Output {
+    pub fn new(text: impl Into<String>, json: Value) -> Self {
+        Self {
+            text: text.into(),
+            json,
+            code: 0,
+        }
+    }
+
+    pub fn with_code(mut self, kind: Kind) -> Self {
+        self.code = kind.exit_code();
+        self
+    }
+}
+
+pub fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .ok()
+        .map(|time| time.with_timezone(&Utc))
+}
+
+/// "8 Jan 2027 at 18:10 UTC (in 29 days)", or the raw text if it isn't a time.
+pub fn describe_expiry(expires_at: &str) -> String {
+    let Some(time) = parse_time(expires_at) else {
+        return expires_at.to_owned();
+    };
+    let date = time.format("%-d %b %Y at %H:%M UTC");
+    let left = time - Utc::now();
+    if left.num_seconds() <= 0 {
+        format!("{date} (expired)")
+    } else if left.num_days() >= 1 {
+        let days = left.num_days();
+        format!("{date} (in {days} day{})", if days == 1 { "" } else { "s" })
+    } else {
+        format!("{date} (in less than a day)")
+    }
+}
+
+/// Days left before `expires_at`, rounded down; negative once it has passed.
+pub fn days_left(expires_at: &str) -> Option<i64> {
+    parse_time(expires_at).map(|time| {
+        let left = time - Utc::now();
+        if left.num_seconds() < 0 {
+            -1
+        } else {
+            left.num_days()
+        }
+    })
+}
+
+/// Whether the grant can save changes: `write`, or the `cli_writes` data type.
+/// `None` when the grant doesn't say.
+pub fn writable(grant: &Value) -> Option<bool> {
+    if let Some(write) = grant["write"].as_bool() {
+        return Some(write);
+    }
+    grant["dataTypes"]
+        .as_array()
+        .map(|types| types.iter().any(|kind| kind == "cli_writes"))
+}
+
+pub fn describe_grant(grant: &Value) -> String {
+    let mut parts = vec![match writable(grant) {
+        Some(true) => "read and write".to_owned(),
+        Some(false) => "read-only".to_owned(),
+        None => "as granted by your Hosted MCP connection".to_owned(),
+    }];
+    let projects = grant["projects"]
+        .as_array()
+        .map(|projects| projects.len() as u64)
+        .or_else(|| grant["projects"].as_u64());
+    if let Some(count) = projects {
+        parts.push(format!(
+            "{count} project{}",
+            if count == 1 { "" } else { "s" }
+        ));
+    }
+    if let Some(types) = grant["dataTypes"].as_array() {
+        let names: Vec<_> = types.iter().filter_map(Value::as_str).collect();
+        if !names.is_empty() {
+            parts.push(names.join(", "));
+        }
+    }
+    parts.join("; ")
+}
+
+pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes, reconnect Hosted MCP with \"Save changes from the thencee CLI\" turned on, ask your assistant for a new ticket, and run `thencee login --ticket <ticket>` again.";
+
+/// A credential ready to call the service, with what thencee knows about it.
+pub struct Signed {
+    pub credential: Credential,
+    pub api: Api,
+    pub config: Config,
+    /// From the stored sign-in, or from the server for `THENCEE_TOKEN`.
+    pub account: Option<String>,
+    pub grant: Value,
+}
+
+impl Signed {
+    /// Loads the credential and refuses a stored sign-in that has expired.
+    pub fn load() -> Result<Self> {
+        let config = config::load()?;
+        let keyring = credentials::system_keyring();
+        let credential = credentials::require(&config, keyring.as_ref())?;
+        let api = Api::new(&credential.server, Some(&credential.secret))?;
+        let (account, grant) = match (&config.session, credential.origin) {
+            (Some(session), Origin::Stored(_)) => {
+                if days_left(&session.expires_at).is_some_and(|days| days < 0) {
+                    return Err(Error::sign_in(format!(
+                        "Your thencee sign-in expired on {}. {SIGN_IN}",
+                        describe_expiry(&session.expires_at)
+                    )));
+                }
+                (Some(session.account_id.clone()), session.grant.clone())
+            }
+            _ => (None, Value::Null),
+        };
+        Ok(Self {
+            credential,
+            api,
+            config,
+            account,
+            grant,
+        })
+    }
+
+    /// Asks the server for the live grant; fills in the account and grant for
+    /// `THENCEE_TOKEN`.
+    pub fn refresh(&mut self) -> Result<Value> {
+        let live = self.api.get("/v2/cli/credential")?;
+        if let Some(account) = live["accountId"].as_str() {
+            self.account = Some(account.to_owned());
+        }
+        if !live["grant"].is_null() {
+            self.grant = live["grant"].clone();
+        }
+        Ok(live)
+    }
+
+    /// The account, asking the server when only `THENCEE_TOKEN` is known.
+    pub fn account(&mut self) -> Result<Option<String>> {
+        if self.account.is_none() {
+            self.refresh()?;
+        }
+        Ok(self.account.clone())
+    }
+
+    /// This machine's device ID for the signed-in account.
+    pub fn device(&mut self) -> Result<String> {
+        let account = self.account()?.unwrap_or_default();
+        let known = self.config.devices.len();
+        let device = self.config.device(&self.credential.server, &account);
+        if self.config.devices.len() != known {
+            config::save(&self.config)?;
+        }
+        Ok(device)
+    }
+}
+
+/// The Git checkout around the current folder, refusing folders that are too broad.
+pub fn current_checkout() -> Result<PathBuf> {
+    let folder = std::env::current_dir()
+        .map_err(|error| Error::failed(format!("Can't read the current folder: {error}")))?;
+    checkout_of(&folder)
+}
+
+pub fn checkout_of(folder: &std::path::Path) -> Result<PathBuf> {
+    let home = git::canonical_home();
+    let root = git::checkout_root(folder, home.as_deref())?.ok_or_else(|| {
+        Error::failed("This folder isn't inside a Git checkout. Run thencee from a checkout.")
+    })?;
+    if let Some(reason) = git::too_broad(&root, home.as_deref()) {
+        return Err(Error::failed(format!(
+            "thencee won't use {} for a project. {reason}",
+            crate::paths::display(&root)
+        )));
+    }
+    Ok(root)
+}
+
+/// The project rows this sign-in may use.
+pub fn projects(api: &Api) -> Result<Vec<Value>> {
+    let projects = api.get("/v2/projects")?;
+    Ok(projects
+        .as_array()
+        .ok_or("The server returned an invalid project list")?
+        .iter()
+        .filter(|project| crate::sources::available(project))
+        .cloned()
+        .collect())
+}
+
+pub fn project_summary(project: &Value) -> Value {
+    json!({"id":project["id"],"name":project["name"]})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grants_are_described() {
+        assert_eq!(
+            describe_grant(
+                &json!({"write":false,"projects":["a","b"],"dataTypes":["context","cli_login"]})
+            ),
+            "read-only; 2 projects; context, cli_login"
+        );
+        assert_eq!(writable(&json!({"dataTypes":["cli_writes"]})), Some(true));
+        assert_eq!(writable(&json!({})), None);
+    }
+
+    #[test]
+    fn expiry_is_readable() {
+        let soon =
+            (Utc::now() + chrono::Duration::days(2) + chrono::Duration::hours(1)).to_rfc3339();
+        assert!(describe_expiry(&soon).ends_with("(in 2 days)"));
+        assert_eq!(days_left(&soon), Some(2));
+        let past = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+        assert!(describe_expiry(&past).ends_with("(expired)"));
+        assert_eq!(days_left(&past), Some(-1));
+        assert_eq!(describe_expiry("soon"), "soon");
+    }
+}

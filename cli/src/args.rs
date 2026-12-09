@@ -1,0 +1,329 @@
+//! Command-line parsing. Small on purpose: six commands, a few options each.
+
+use crate::error::{Error, Result};
+use std::ffi::OsString;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Command {
+    Help(Option<String>),
+    Version,
+    Login {
+        ticket: String,
+        server: Option<String>,
+        label: Option<String>,
+        replace: bool,
+    },
+    Logout,
+    Status,
+    Link {
+        project: Option<String>,
+    },
+    Pull,
+    Share {
+        path: String,
+        project: Option<String>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Args {
+    pub command: Command,
+    pub json: bool,
+}
+
+pub const USAGE: &str = "\
+Usage: thencee <command> [options]
+
+Commands:
+  login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]
+                    Sign in with a ticket from an assistant connected to Hosted MCP
+  logout            Revoke this machine's sign-in and forget it
+  status            Show the sign-in, its access and expiry, and linked checkouts
+  link [--project <id>]
+                    Bind the current Git checkout to a project
+  pull              Write the project's shared memory, instructions, skills and plans
+  share <path> [--project <id>]
+                    Share one memory, instruction file, skill folder or plan
+
+Options:
+  --json            Print machine-readable JSON
+  -h, --help        Show help
+  -V, --version     Show the version
+
+Exit codes: 0 ok, 1 error, 2 usage, 3 sign-in needed or expired,
+4 refused because Orka for Mac owns sync on this machine.
+";
+
+pub fn help(command: Option<&str>) -> String {
+    let text = match command {
+        Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.tryorka.ai.\n--replace switches to a different account or server.\n",
+        Some("logout") => "Usage: thencee logout\n\nRevokes the stored credential on the server and removes it from this machine.\nLinked checkouts are kept.\n",
+        Some("status") => "Usage: thencee status\n\nShows the server, account, access, expiry and linked checkouts. Works offline\nwith the last known state.\n",
+        Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
+        Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
+        Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
+        _ => USAGE,
+    };
+    text.into()
+}
+
+const COMMANDS: [&str; 6] = ["login", "logout", "status", "link", "pull", "share"];
+const VALUE_OPTIONS: [&str; 4] = ["--ticket", "--server", "--label", "--project"];
+
+pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
+    let mut words = Vec::new();
+    for word in raw {
+        words.push(
+            word.into_string()
+                .map_err(|_| Error::usage("Arguments must be valid UTF-8."))?,
+        );
+    }
+    let mut json = false;
+    let mut help = false;
+    let mut version = false;
+    let mut positional = Vec::new();
+    let mut options: Vec<(String, Option<String>)> = Vec::new();
+    let mut words = words.into_iter().peekable();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--" => positional.extend(words.by_ref()),
+            "--json" => json = true,
+            "-h" | "--help" => help = true,
+            "-V" | "--version" => version = true,
+            option if option.starts_with("--") => match option.split_once('=') {
+                Some((name, value)) => options.push((name.to_owned(), Some(value.to_owned()))),
+                None if VALUE_OPTIONS.contains(&option) => {
+                    let value = words.next_if(|next| !next.starts_with("--"));
+                    options.push((option.to_owned(), value));
+                }
+                None => options.push((option.to_owned(), None)),
+            },
+            option if option.starts_with('-') && option.len() > 1 => {
+                return Err(unknown_option(option, None))
+            }
+            _ => positional.push(word),
+        }
+    }
+    let mut positional = positional.into_iter();
+    let command = positional.next();
+    if version && command.is_none() {
+        return Ok(Args {
+            command: Command::Version,
+            json,
+        });
+    }
+    let name = match command.as_deref() {
+        None => {
+            return Ok(Args {
+                command: Command::Help(None),
+                json,
+            })
+        }
+        Some("help") => {
+            return Ok(Args {
+                command: Command::Help(positional.next()),
+                json,
+            })
+        }
+        Some(name) if COMMANDS.contains(&name) => name.to_owned(),
+        Some(other) => {
+            return Err(Error::usage(format!(
+                "Unknown command `{other}`. Run `thencee help` for the list."
+            )))
+        }
+    };
+    if help {
+        return Ok(Args {
+            command: Command::Help(Some(name)),
+            json,
+        });
+    }
+    let mut options = Options {
+        command: &name,
+        values: options,
+    };
+    let rest: Vec<String> = positional.collect();
+    let command = match name.as_str() {
+        "login" => Command::Login {
+            ticket: options
+                .value("--ticket")?
+                .ok_or_else(|| missing(&name, "--ticket <ticket>"))?,
+            server: options.value("--server")?,
+            label: options.value("--label")?,
+            replace: options.flag("--replace")?,
+        },
+        "logout" => Command::Logout,
+        "status" => Command::Status,
+        "link" => Command::Link {
+            project: options.value("--project")?,
+        },
+        "pull" => Command::Pull,
+        _ => Command::Share {
+            path: rest
+                .first()
+                .cloned()
+                .ok_or_else(|| missing(&name, "a path"))?,
+            project: options.value("--project")?,
+        },
+    };
+    let expected = usize::from(name == "share");
+    if rest.len() > expected {
+        return Err(Error::usage(format!(
+            "Unexpected argument `{}` for `thencee {name}`. Run `thencee help {name}`.",
+            rest[expected]
+        )));
+    }
+    options.finish()?;
+    Ok(Args { command, json })
+}
+
+struct Options<'a> {
+    command: &'a str,
+    values: Vec<(String, Option<String>)>,
+}
+
+impl Options<'_> {
+    fn take(&mut self, name: &str) -> Result<Option<Option<String>>> {
+        let mut found = None;
+        let mut index = 0;
+        while index < self.values.len() {
+            if self.values[index].0 == name {
+                if found.is_some() {
+                    return Err(Error::usage(format!("{name} was given more than once.")));
+                }
+                found = Some(self.values.remove(index).1);
+            } else {
+                index += 1;
+            }
+        }
+        Ok(found)
+    }
+
+    /// An option with a value, as `--name value` or `--name=value`.
+    fn value(&mut self, name: &str) -> Result<Option<String>> {
+        match self.take(name)? {
+            None => Ok(None),
+            Some(Some(value)) if !value.is_empty() => Ok(Some(value)),
+            Some(_) => Err(Error::usage(format!(
+                "{name} needs a value. Run `thencee help {}`.",
+                self.command
+            ))),
+        }
+    }
+
+    fn flag(&mut self, name: &str) -> Result<bool> {
+        match self.take(name)? {
+            None => Ok(false),
+            Some(None) => Ok(true),
+            Some(Some(_)) => Err(Error::usage(format!("{name} doesn't take a value."))),
+        }
+    }
+
+    fn finish(self) -> Result<()> {
+        match self.values.first() {
+            Some((name, _)) => Err(unknown_option(name, Some(self.command))),
+            None => Ok(()),
+        }
+    }
+}
+
+fn unknown_option(name: &str, command: Option<&str>) -> Error {
+    match command {
+        Some(command) => Error::usage(format!(
+            "Unknown option {name} for `thencee {command}`. Run `thencee help {command}`."
+        )),
+        None => Error::usage(format!(
+            "Unknown option {name}. Run `thencee help` for usage."
+        )),
+    }
+}
+
+fn missing(command: &str, what: &str) -> Error {
+    Error::usage(format!(
+        "`thencee {command}` needs {what}. Run `thencee help {command}`."
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_words(words: &[&str]) -> Result<Args> {
+        parse(words.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn options_take_values_both_ways() {
+        let parsed = parse_words(&[
+            "login",
+            "--ticket=thencee_ticket_x",
+            "--server",
+            "https://example.com",
+            "--json",
+            "--replace",
+        ])
+        .unwrap();
+        assert!(parsed.json);
+        assert_eq!(
+            parsed.command,
+            Command::Login {
+                ticket: "thencee_ticket_x".into(),
+                server: Some("https://example.com".into()),
+                label: None,
+                replace: true,
+            }
+        );
+    }
+
+    #[test]
+    fn share_takes_one_path() {
+        assert_eq!(
+            parse_words(&["share", "AGENTS.md", "--project", "p"])
+                .unwrap()
+                .command,
+            Command::Share {
+                path: "AGENTS.md".into(),
+                project: Some("p".into())
+            }
+        );
+        assert_eq!(
+            parse_words(&["share", "--", "-odd.md"]).unwrap().command,
+            Command::Share {
+                path: "-odd.md".into(),
+                project: None
+            }
+        );
+        assert!(parse_words(&["share", "a", "b"]).is_err());
+    }
+
+    #[test]
+    fn usage_errors_are_reported() {
+        for words in [
+            &["login"][..],
+            &["login", "--ticket"],
+            &["pull", "--project", "p"],
+            &["status", "extra"],
+            &["frobnicate"],
+            &["link", "--project", "a", "--project", "b"],
+            &["logout", "-x"],
+            &["login", "--ticket", "t", "--replace=yes"],
+        ] {
+            let error = parse_words(words).unwrap_err();
+            assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn help_and_version_win() {
+        assert_eq!(
+            parse_words(&["pull", "--help"]).unwrap().command,
+            Command::Help(Some("pull".into()))
+        );
+        assert_eq!(parse_words(&[]).unwrap().command, Command::Help(None));
+        assert_eq!(parse_words(&["-V"]).unwrap().command, Command::Version);
+        assert_eq!(
+            parse_words(&["help", "share"]).unwrap().command,
+            Command::Help(Some("share".into()))
+        );
+    }
+}

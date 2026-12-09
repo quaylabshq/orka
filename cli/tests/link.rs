@@ -1,0 +1,149 @@
+//! Linking checkouts to projects against a fake service.
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+
+const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+const SOURCE: &str = "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+
+fn projects() -> Value {
+    json!([
+        {"id":PROJECT,"name":"Team","sources":[
+            {"id":SOURCE,"name":"app","remoteKey":remote_key("github.com/org/app")},
+            {"id":"api-source","name":"api","remoteKey":remote_key("github.com/org/api")}
+        ]},
+        {"id":"site-project","name":"Site","remoteKey":remote_key("github.com/org/site"),"sources":[]},
+        {"id":"old-project","name":"Old","archivedAt":"2026-01-01T00:00:00Z","remoteKey":remote_key("github.com/org/app")}
+    ])
+}
+
+fn service(projects: Value) -> Server {
+    Server::start(move |request| match request.path() {
+        "/v2/projects" => reply(200, projects.clone()),
+        _ => reply(404, json!({"error":"Not found"})),
+    })
+}
+
+fn signed_in(server: &Server) -> Home {
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":true}));
+    home
+}
+
+#[test]
+fn links_the_project_that_matches_the_remote() {
+    let server = service(projects());
+    let home = signed_in(&server);
+    let checkout = Checkout::new("app", Some("git@github.com:Org/app.git"));
+    let folder = checkout.root.join("src");
+    std::fs::create_dir_all(&folder).unwrap();
+    let run = home.run(&folder, &["link", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    assert_eq!(output["link"]["projectId"], PROJECT);
+    assert_eq!(output["link"]["sourceId"], SOURCE);
+    assert_eq!(output["link"]["root"], checkout.root.to_str().unwrap());
+    assert_eq!(output["link"]["accountId"], ACCOUNT);
+    assert_eq!(output["project"], json!({"id":PROJECT,"name":"Team"}));
+    let links = home.read_state("links.json");
+    assert_eq!(links["links"][0]["projectId"], PROJECT);
+    assert_eq!(
+        server.find("GET", "/v2/projects")[0].bearer(),
+        Some(CREDENTIAL)
+    );
+
+    let run = home.run(&checkout.root, &["status"]);
+    assert!(run
+        .stdout
+        .contains(&format!("{} → Team ({PROJECT})", checkout.root.display())));
+
+    // A project's own remote key picks it too.
+    let checkout = Checkout::new("site", Some("https://github.com/org/site"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run
+        .stdout
+        .starts_with(&format!("Linked {} to Site.", checkout.root.display())));
+}
+
+#[test]
+fn explains_when_no_project_or_several_match() {
+    let mut list = projects();
+    list.as_array_mut().unwrap().push(json!({"id":"fork","name":"Fork","sources":[{"id":"f","name":"app","remoteKey":remote_key("github.com/org/app")}]}));
+    let server = service(list);
+    let home = signed_in(&server);
+
+    let unknown = Checkout::new("tool", Some("https://github.com/org/tool"));
+    let run = home.run(&unknown.root, &["link"]);
+    assert_eq!(run.code, 1);
+    assert!(run
+        .stderr
+        .contains("No project available to this sign-in matches this checkout's Git remote."));
+    assert!(
+        run.stderr.contains(&format!("{PROJECT}  Team")),
+        "{}",
+        run.stderr
+    );
+    // Archived projects aren't offered.
+    assert!(!run.stderr.contains("old-project"));
+
+    let app = Checkout::new("app", Some("https://github.com/org/app"));
+    let run = home.run(&app.root, &["link"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("Several projects match this checkout."));
+
+    let run = home.run(&app.root, &["link", "--project", PROJECT]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+
+    // A project whose repositories don't include this checkout is refused.
+    let run = home.run(&unknown.root, &["link", "--project", PROJECT]);
+    assert_eq!(run.code, 1);
+    assert!(run
+        .stderr
+        .contains("This checkout doesn't match any repository in Team."));
+    let run = home.run(&unknown.root, &["link", "--project", "missing", "--json"]);
+    assert_eq!(run.code, 1);
+    assert_eq!(run.json()["error"]["code"], "failed");
+
+    // Only checkouts can be linked.
+    let plain = tempfile::tempdir().unwrap();
+    let run = home.run(plain.path(), &["link"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("isn't inside a Git checkout"));
+}
+
+#[test]
+fn refuses_to_write_where_the_desktop_app_is_installed() {
+    let server = service(projects());
+    let home = signed_in(&server);
+    home.install_desktop();
+    let checkout = Checkout::new("app", Some("https://github.com/org/app"));
+    for command in ["link", "pull"] {
+        let run = home.run(&checkout.root, &[command, "--json"]);
+        assert_eq!(run.code, 4, "{command}");
+        let error = run.json()["error"].clone();
+        assert_eq!(error["code"], "desktop_owns_sync");
+        assert!(error["message"]
+            .as_str()
+            .unwrap()
+            .contains("Orka for Mac is installed on this machine"));
+    }
+    assert!(server.requests().is_empty());
+    let run = home.run(&checkout.root, &["status"]);
+    assert!(
+        run.stdout.contains("Orka for Mac: installed"),
+        "{}",
+        run.stdout
+    );
+}
+
+#[test]
+fn needs_a_sign_in() {
+    let home = Home::new();
+    let checkout = Checkout::new("app", Some("https://github.com/org/app"));
+    let run = home.run(&checkout.root, &["link", "--json"]);
+    assert_eq!(run.code, 3);
+    assert_eq!(run.json()["error"]["code"], "sign_in_required");
+}

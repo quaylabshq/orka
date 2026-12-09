@@ -1,0 +1,323 @@
+//! A local fake service and helpers to run the built `thencee` binary against it.
+
+#![allow(dead_code)]
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Arc, Mutex},
+    thread,
+};
+
+pub const CREDENTIAL: &str = "thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+pub const OTHER_CREDENTIAL: &str = "thencee_cli_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+pub const TICKET: &str = "thencee_ticket_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+pub const ACCOUNT: &str = "4e7d2c1b-0a9f-4e8d-b7c6-a5f4e3d2c1b0";
+
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub method: String,
+    pub target: String,
+    pub headers: HashMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+impl Request {
+    pub fn path(&self) -> &str {
+        self.target.split('?').next().unwrap_or_default()
+    }
+
+    pub fn query(&self, name: &str) -> Option<String> {
+        self.target.split_once('?').and_then(|(_, query)| {
+            query.split('&').find_map(|pair| {
+                let (key, value) = pair.split_once('=')?;
+                (key == name).then(|| value.to_owned())
+            })
+        })
+    }
+
+    pub fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+
+    pub fn bearer(&self) -> Option<&str> {
+        self.headers
+            .get("authorization")
+            .and_then(|value| value.strip_prefix("Bearer "))
+    }
+}
+
+pub struct Response {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+
+pub fn reply(status: u16, body: Value) -> Response {
+    Response {
+        status,
+        body: body.to_string().into_bytes(),
+    }
+}
+
+pub fn bytes(body: &[u8]) -> Response {
+    Response {
+        status: 200,
+        body: body.to_vec(),
+    }
+}
+
+type Handler = dyn Fn(&Request) -> Response + Send + Sync;
+
+pub struct Server {
+    pub origin: String,
+    log: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Server {
+    pub fn start(handler: impl Fn(&Request) -> Response + Send + Sync + 'static) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let handler: Arc<Handler> = Arc::new(handler);
+        let requests = log.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let handler = handler.clone();
+                let requests = requests.clone();
+                thread::spawn(move || serve(stream, handler.as_ref(), &requests));
+            }
+        });
+        Self { origin, log }
+    }
+
+    pub fn requests(&self) -> Vec<Request> {
+        self.log.lock().unwrap().clone()
+    }
+
+    pub fn find(&self, method: &str, path: &str) -> Vec<Request> {
+        self.requests()
+            .into_iter()
+            .filter(|request| request.method == method && request.path() == path)
+            .collect()
+    }
+}
+
+fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return;
+    }
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_owned();
+    let target = parts.next().unwrap_or_default().to_owned();
+    let mut headers = HashMap::new();
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header).unwrap();
+        let header = header.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+    let length = headers
+        .get("content-length")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let request = Request {
+        method,
+        target,
+        headers,
+        body,
+    };
+    let response = handler(&request);
+    log.lock().unwrap().push(request);
+    let mut stream = stream;
+    let head = format!(
+        "HTTP/1.1 {} Fake\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        response.status,
+        response.body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(&response.body);
+}
+
+pub fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub struct Run {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Run {
+    pub fn json(&self) -> Value {
+        serde_json::from_str(&self.stdout)
+            .unwrap_or_else(|_| panic!("not JSON: {}{}", self.stdout, self.stderr))
+    }
+
+    pub fn shows_no_secret(&self) {
+        for secret in [CREDENTIAL, OTHER_CREDENTIAL] {
+            assert!(!self.stdout.contains(secret), "{}", self.stdout);
+            assert!(!self.stderr.contains(secret), "{}", self.stderr);
+        }
+    }
+}
+
+/// A canonical path in the form thencee uses: no `\\?\` prefix on Windows.
+pub fn canonical(path: &Path) -> PathBuf {
+    let path = fs::canonicalize(path).unwrap();
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => PathBuf::from(plain),
+        _ => path,
+    }
+}
+
+/// A throwaway home folder, used for `~`, `~/.thencee` and Git's own settings.
+pub struct Home {
+    pub path: PathBuf,
+    _folder: tempfile::TempDir,
+}
+
+impl Home {
+    pub fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        Self {
+            path: canonical(folder.path()),
+            _folder: folder,
+        }
+    }
+
+    pub fn run(&self, cwd: &Path, args: &[&str]) -> Run {
+        self.run_with(cwd, args, &[])
+    }
+
+    pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_thencee"));
+        command
+            .args(args)
+            .current_dir(cwd)
+            .env("THENCEE_TEST_HOME", &self.path)
+            .env("HOME", &self.path)
+            .env("XDG_CONFIG_HOME", self.path.join(".config"))
+            .env_remove("THENCEE_TOKEN")
+            .env_remove("THENCEE_SERVER")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
+        for (name, value) in variables {
+            command.env(name, value);
+        }
+        let output = command.output().unwrap();
+        Run {
+            code: output.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }
+    }
+
+    pub fn state(&self, name: &str) -> PathBuf {
+        self.path.join(".thencee").join(name)
+    }
+
+    pub fn read_state(&self, name: &str) -> Value {
+        serde_json::from_slice(&fs::read(self.state(name)).unwrap()).unwrap()
+    }
+
+    /// Signs in without a ticket: the state `thencee login` leaves behind.
+    pub fn sign_in(&self, server: &str, grant: Value) {
+        let folder = self.path.join(".thencee");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("config.json"),
+            json!({"session":{"server":server,"accountId":ACCOUNT,"expiresAt":"2099-01-01T00:00:00Z","grant":grant,"store":"file","signedInAt":"2026-12-09T00:00:00Z"},"devices":{}}).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("credentials.json"),
+            json!({"credential":CREDENTIAL}).to_string(),
+        )
+        .unwrap();
+    }
+
+    /// Makes the desktop app look installed.
+    pub fn install_desktop(&self) {
+        fs::create_dir_all(self.path.join("data/com.orka.v1")).unwrap();
+    }
+}
+
+/// A Git checkout with an `origin` remote, in its own temporary folder.
+pub struct Checkout {
+    pub root: PathBuf,
+    _folder: tempfile::TempDir,
+}
+
+impl Checkout {
+    pub fn new(name: &str, remote: Option<&str>) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let root = canonical(folder.path()).join(name);
+        fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "--quiet"]);
+        if let Some(remote) = remote {
+            git(&root, &["remote", "add", "origin", remote]);
+        }
+        Self {
+            root,
+            _folder: folder,
+        }
+    }
+
+    pub fn write(&self, relative: &str, text: &str) {
+        let path = self.root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    pub fn read(&self, relative: &str) -> String {
+        fs::read_to_string(self.root.join(relative)).unwrap()
+    }
+}
+
+pub fn git(root: &Path, args: &[&str]) {
+    let mut command = Command::new("git");
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    let status = command
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+pub fn fixture(name: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+}
+
+/// The desktop app's key for a Git remote (`discovery::key_for_remote`) for
+/// already-normalized `host/path` text.
+pub fn remote_key(normalized: &str) -> String {
+    digest(format!("orka-remote-v1:{normalized}").as_bytes())
+}

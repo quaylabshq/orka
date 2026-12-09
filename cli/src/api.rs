@@ -1,0 +1,196 @@
+//! A blocking client for the service's `/v2` routes, shaped like the desktop
+//! app's `sync::request_at`: a 30-second timeout, no redirects and the
+//! governance header on every request.
+
+use crate::credentials::Secret;
+use crate::error::{Error, Result};
+use crate::files::digest;
+use reqwest::{blocking::Client, Method};
+use serde_json::Value;
+use std::time::Duration;
+
+const USER_AGENT: &str = concat!("thencee/", env!("CARGO_PKG_VERSION"));
+
+pub struct Api {
+    client: Client,
+    pub server: String,
+    token: Option<Secret>,
+}
+
+/// A service answer before any error mapping.
+pub struct Reply {
+    pub status: u16,
+    pub body: Value,
+}
+
+/// Whether a failed request could have reached the service.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// The request never left this machine.
+    Unsent,
+    /// The request may have arrived, but no answer was read.
+    Unconfirmed,
+}
+
+impl Api {
+    pub fn new(server: &str, token: Option<&Secret>) -> Result<Self> {
+        let client = Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|error| Error::failed(format!("Can't start the HTTP client: {error}")))?;
+        Ok(Self {
+            client,
+            server: server.trim_end_matches('/').to_owned(),
+            token: token.cloned(),
+        })
+    }
+
+    fn request(&self, method: Method, path: &str) -> reqwest::blocking::RequestBuilder {
+        let request = self
+            .client
+            .request(method, format!("{}{path}", self.server))
+            .header("X-Orka-Governance", "1");
+        match &self.token {
+            Some(token) => request.bearer_auth(token.expose()),
+            None => request,
+        }
+    }
+
+    /// Sends a request and returns the status and JSON body, or why it failed.
+    pub fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> std::result::Result<Reply, (Delivery, Error)> {
+        let mut request = self.request(method, path);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().map_err(|error| {
+            let delivery = if error.is_connect() {
+                Delivery::Unsent
+            } else {
+                Delivery::Unconfirmed
+            };
+            (delivery, self.unreachable())
+        })?;
+        let status = response.status().as_u16();
+        let bytes = response
+            .bytes()
+            .map_err(|_| (Delivery::Unconfirmed, self.unreachable()))?;
+        Ok(Reply {
+            status,
+            body: serde_json::from_slice(&bytes).unwrap_or_default(),
+        })
+    }
+
+    fn unreachable(&self) -> Error {
+        Error::failed(format!(
+            "Can't reach {}. Check your connection and try again.",
+            self.server
+        ))
+    }
+
+    /// Sends a request and maps any failure to a plain message.
+    pub fn call(&self, method: Method, path: &str, body: Option<&Value>) -> Result<Value> {
+        let reply = self.send(method, path, body).map_err(|(_, error)| error)?;
+        if (200..300).contains(&reply.status) {
+            Ok(reply.body)
+        } else {
+            Err(failure(reply.status, &reply.body))
+        }
+    }
+
+    pub fn get(&self, path: &str) -> Result<Value> {
+        self.call(Method::GET, path, None)
+    }
+
+    pub fn post(&self, path: &str, body: &Value) -> Result<Value> {
+        self.call(Method::POST, path, Some(body))
+    }
+
+    /// Mirrors `sync::fetched_blob`: the bytes must match the size and hash.
+    pub fn blob(&self, project: &str, hash: &str, size: u64) -> Result<Vec<u8>> {
+        let response = self
+            .request(Method::GET, &format!("/v2/blobs/{project}/{hash}"))
+            .send()
+            .map_err(|_| self.unreachable())?;
+        let status = response.status().as_u16();
+        if !response.status().is_success() {
+            let body = response.json().unwrap_or_default();
+            return Err(failure(status, &body));
+        }
+        let bytes = response.bytes().map_err(|_| self.unreachable())?;
+        if bytes.len() as u64 != size || digest(&bytes) != hash {
+            return Err(Error::failed("Downloaded blob failed verification"));
+        }
+        Ok(bytes.to_vec())
+    }
+
+    /// Mirrors `sync::upload` for one file.
+    pub fn put_blob(&self, project: &str, hash: &str, bytes: Vec<u8>) -> Result<()> {
+        let response = self
+            .request(Method::PUT, &format!("/v2/blobs/{project}/{hash}"))
+            .body(bytes)
+            .send()
+            .map_err(|_| self.unreachable())?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        let status = response.status().as_u16();
+        let body = response.json().unwrap_or_default();
+        Err(failure(status, &body))
+    }
+}
+
+pub const SIGN_IN_AGAIN: &str =
+    "Your thencee sign-in expired or was revoked. Ask your assistant for a new ticket, then run `thencee login --ticket <ticket>`.";
+
+/// Turns an error answer into a message, with the sign-in errors from the
+/// CLI contract spelled out.
+pub fn failure(status: u16, body: &Value) -> Error {
+    let code = body["code"].as_str().unwrap_or_default();
+    let message = body["error"].as_str().unwrap_or_default();
+    match (status, code) {
+        (401, _) => Error::sign_in(SIGN_IN_AGAIN),
+        (403, "cli_route_unavailable") => {
+            Error::failed("This server doesn't let the thencee CLI do that.")
+        }
+        (403, "not_granted") => Error::failed(
+            "Your thencee sign-in doesn't include this project. Reconnect Hosted MCP with access to it, then sign in again.",
+        ),
+        (300..=399, _) => Error::failed(format!(
+            "The server answered with a redirect (HTTP {status}). Check the server address."
+        )),
+        _ if !message.is_empty() => Error::failed(format!("{message} (HTTP {status})")),
+        _ => Error::failed(format!("The server refused the request (HTTP {status}).")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Kind;
+    use serde_json::json;
+
+    #[test]
+    fn errors_map_to_plain_messages() {
+        let expired = failure(401, &json!({"error":"x","code":"cli_credential_invalid"}));
+        assert_eq!(expired.kind, Kind::SignIn);
+        assert_eq!(expired.message, SIGN_IN_AGAIN);
+        assert!(failure(403, &json!({"code":"not_granted"}))
+            .message
+            .contains("doesn't include this project"));
+        assert!(failure(403, &json!({"code":"cli_route_unavailable"}))
+            .message
+            .contains("doesn't let"));
+        assert_eq!(
+            failure(409, &json!({"error":"Project archived"})).message,
+            "Project archived (HTTP 409)"
+        );
+        assert_eq!(failure(500, &Value::Null).kind, Kind::Failed);
+    }
+}

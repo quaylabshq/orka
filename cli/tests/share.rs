@@ -1,0 +1,387 @@
+//! Sharing local items against a fake service. Payloads are compared with
+//! `fixtures/share-payload.json`, which copies of the desktop app's own code
+//! produced for the same files.
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+};
+
+/// What the fake service answers to a selected share.
+#[derive(Clone, Copy)]
+enum Answer {
+    Publish,
+    Fail(u16, &'static str),
+}
+
+struct Service {
+    server: Server,
+    fixture: Value,
+}
+
+impl Service {
+    fn start(governed: bool, role: &'static str, answer: Answer) -> Self {
+        let fixture = fixture("share-payload.json");
+        let project = fixture["projectId"].as_str().unwrap().to_owned();
+        let source = fixture["sourceId"].clone();
+        // The project already has AGENTS.md at revision 2.
+        let existing: Vec<Value> = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| !case["existingRevision"].is_null())
+            .map(|case| {
+                let local = &case["local"];
+                json!({"resource":{"resourceId":local["resourceId"],"kind":local["kind"],"source":local["source"],"logicalPath":local["logicalPath"],"title":local["title"],"sourceId":source,"revision":case["existingRevision"],"files":[],"deleted":false,"access":{"mode":"publish"}}})
+            })
+            .collect();
+        let submitted: Arc<Mutex<Option<Value>>> = Arc::default();
+        let projects = json!([{"id":project,"name":"Team","governed":governed,"role":role,"sources":[{"id":source,"name":"app","remoteKey":remote_key("github.com/org/app")}]}]);
+        let server = Server::start(move |request| {
+            let path = request.path();
+            match (request.method.as_str(), path) {
+                ("GET", "/v2/projects") => reply(200, projects.clone()),
+                ("GET", "/v2/projects/capabilities") => {
+                    reply(200, json!({"selectedSharing":1,"memoryHold":1}))
+                }
+                ("GET", "/v2/sync/pull") => reply(
+                    200,
+                    json!({"reset":true,"events":existing,"hasMore":false,"cursor":1,"governed":governed}),
+                ),
+                ("POST", "/v2/devices") => reply(200, json!({})),
+                ("PUT", _) if path.starts_with(&format!("/v2/blobs/{project}/")) => {
+                    reply(200, json!({}))
+                }
+                ("POST", "/v2/sharing/selected") => match answer {
+                    Answer::Fail(status, code) => {
+                        reply(status, json!({"error":"Service unavailable","code":code}))
+                    }
+                    Answer::Publish => {
+                        let change = request.json();
+                        let resource = &change["resource"];
+                        if request.query("memoryDecision").as_deref() == Some("2")
+                            && resource["kind"] == "memory"
+                        {
+                            reply(
+                                200,
+                                json!({"status":"published","receipt":{
+                                    "memoryDecision":{"requestId":change["id"],"status":"approved"},
+                                    "event":{"resource":{"kind":"memory","projectId":change["projectId"],"resourceId":resource["resourceId"],"deleted":false}}
+                                }}),
+                            )
+                        } else {
+                            reply(200, json!({"status":"published"}))
+                        }
+                    }
+                },
+                ("POST", "/v2/governance/action") => {
+                    let body = request.json();
+                    match body["action"].as_str() {
+                        Some("catalog") => reply(
+                            200,
+                            json!({"owner":false,"access":{"plan":{"create":"suggest"},"skill":{"create":"publish"}}}),
+                        ),
+                        Some("submit") => {
+                            let change = body["input"]["change"].clone();
+                            *submitted.lock().unwrap() = Some(change.clone());
+                            reply(200, json!({"id":change["id"],"status":"pending"}))
+                        }
+                        Some("requests") => {
+                            let requests: Vec<Value> = submitted
+                                .lock()
+                                .unwrap()
+                                .iter()
+                                .map(|change| {
+                                    json!({"id":change["id"],"author":ACCOUNT,"projectId":change["projectId"],"resourceId":change["resource"]["resourceId"],"status":"pending"})
+                                })
+                                .collect();
+                            reply(200, json!(requests))
+                        }
+                        _ => reply(400, json!({"error":"Unknown action"})),
+                    }
+                }
+                _ => reply(404, json!({"error":"Not found"})),
+            }
+        });
+        Self { server, fixture }
+    }
+
+    fn case(&self, kind: &str) -> Value {
+        self.fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["local"]["kind"] == kind && case["local"]["source"] != "claude")
+            .or_else(|| {
+                self.fixture["cases"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|case| case["local"]["kind"] == kind)
+            })
+            .unwrap()
+            .clone()
+    }
+}
+
+/// A signed-in home whose device ID for the service is the fixture's, and a
+/// linked checkout.
+fn setup(service: &Service, write: bool) -> (Home, Checkout) {
+    let home = Home::new();
+    home.sign_in(&service.server.origin, json!({"write":write}));
+    let mut config = home.read_state("config.json");
+    config["devices"] = json!({
+        format!("{} {ACCOUNT}", service.server.origin): service.fixture["device"]
+    });
+    fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let checkout = Checkout::new("app", Some("https://github.com/org/app"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    (home, checkout)
+}
+
+/// Puts a case's files where the app would discover them and returns the
+/// path to share.
+fn place(home: &Home, checkout: &Checkout, case: &Value) -> String {
+    let local = &case["local"];
+    let logical = local["logicalPath"].as_str().unwrap();
+    let text = |name: &str| case["contents"][name].as_str().unwrap().to_owned();
+    match (
+        local["kind"].as_str().unwrap(),
+        local["source"].as_str().unwrap(),
+    ) {
+        ("skill", _) => {
+            for file in local["files"].as_array().unwrap() {
+                let name = file["path"].as_str().unwrap();
+                let relative = format!(".claude/skills/{logical}/{name}");
+                checkout.write(&relative, &text(name));
+                #[cfg(unix)]
+                if file["executable"] == true {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(
+                        checkout.root.join(&relative),
+                        fs::Permissions::from_mode(0o755),
+                    )
+                    .unwrap();
+                }
+            }
+            format!(".claude/skills/{logical}")
+        }
+        ("plan", source) => {
+            let relative = logical.strip_prefix(&format!("{source}/files/")).unwrap();
+            let path = format!(".{source}/plans/{relative}");
+            checkout.write(&path, &text("content.md"));
+            path
+        }
+        ("memory", "claude") => {
+            // Claude Code's folder name for a project: every character that
+            // isn't an ASCII letter or digit becomes a dash.
+            let name = checkout
+                .root
+                .to_string_lossy()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+            let path = home
+                .path
+                .join(".claude/projects")
+                .join(name)
+                .join("memory")
+                .join(logical.strip_prefix("claude/").unwrap());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text("content.md")).unwrap();
+            path.to_string_lossy().into_owned()
+        }
+        _ => {
+            let relative = logical.strip_prefix("instructions/").unwrap();
+            checkout.write(relative, &text("content.md"));
+            relative.to_owned()
+        }
+    }
+}
+
+#[test]
+fn shares_send_the_apps_payload() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let project = service.fixture["projectId"].as_str().unwrap();
+    for case in service.fixture["cases"].as_array().unwrap() {
+        // Windows has no executable bit, so the app and thencee both send false.
+        let files = case["local"]["files"].as_array().unwrap();
+        if cfg!(windows) && files.iter().any(|file| file["executable"] == true) {
+            continue;
+        }
+        let path = place(&home, &checkout, case);
+        let run = home.run(&checkout.root, &["share", &path, "--json"]);
+        assert_eq!(run.code, 0, "{path}: {}{}", run.stdout, run.stderr);
+        run.shows_no_secret();
+        let output = run.json();
+        let sent = service.server.find("POST", "/v2/sharing/selected");
+        let request = sent.last().unwrap();
+        let mut change = request.json();
+
+        // The ID depends on the server address, so it is checked on its own.
+        let base = case["existingRevision"].as_u64().unwrap_or(0);
+        let id = uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            json!({"account":ACCOUNT,"service":service.server.origin,"project":project,"resource":case["resource"],"base":base})
+                .to_string()
+                .as_bytes(),
+        )
+        .to_string();
+        assert_eq!(change["id"], id, "{path}");
+        change["id"] = case["changeId"].clone();
+        let expected: Value = serde_json::from_str(case["change"].as_str().unwrap()).unwrap();
+        assert_eq!(change, expected, "{path}");
+        assert_eq!(output["payloadHash"], digest(&request.body), "{path}");
+        assert_eq!(output["requestId"], id);
+        assert_eq!(output["status"], "published");
+        assert_eq!(output["baseRevision"], base);
+        assert_eq!(output["publicationMode"], Value::Null);
+
+        for file in case["resource"]["files"].as_array().unwrap() {
+            let hash = file["hash"].as_str().unwrap();
+            let put = service
+                .server
+                .find("PUT", &format!("/v2/blobs/{project}/{hash}"));
+            assert_eq!(digest(&put[0].body), hash, "{path}");
+        }
+        if case["local"]["source"] == "claude" {
+            let modified = fs::metadata(&path)
+                .unwrap()
+                .modified()
+                .unwrap()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis();
+            assert_eq!(request.query("memoryConflict").as_deref(), Some("newest"));
+            assert_eq!(
+                request.query("memoryEditedAtMs"),
+                Some(modified.to_string())
+            );
+        } else {
+            assert_eq!(request.target, "/v2/sharing/selected?memoryDecision=2");
+        }
+    }
+    let devices = service.server.find("POST", "/v2/devices");
+    let registration = devices[0].json();
+    assert_eq!(registration["id"], service.fixture["device"]);
+    assert_eq!(registration["platform"], std::env::consts::OS);
+    assert!(registration["name"]
+        .as_str()
+        .unwrap()
+        .starts_with("thencee on "));
+}
+
+#[test]
+fn governed_shares_wait_for_review() {
+    let service = Service::start(true, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let case = service.case("plan");
+    let path = place(&home, &checkout, &case);
+    let run = home.run(&checkout.root, &["share", &path, "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    assert_eq!(output["status"], "approval_required");
+    assert_eq!(output["publicationMode"], "suggest");
+    let actions = service.server.find("POST", "/v2/governance/action");
+    let submit = actions
+        .iter()
+        .map(Request::json)
+        .find(|body| body["action"] == "submit")
+        .unwrap();
+    let change = &submit["input"]["change"];
+    assert_eq!(change["resource"], case["resource"]);
+    assert_eq!(
+        output["payloadHash"],
+        digest(
+            json!(["submit-for-approval", change])
+                .to_string()
+                .as_bytes()
+        )
+    );
+    assert!(service
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
+
+    // Running it again sends the same request, which is still waiting.
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.contains(&format!(
+        "“Ship it” is waiting for a project owner's review in Team. Request {}.",
+        change["id"].as_str().unwrap()
+    )));
+}
+
+#[test]
+fn read_only_sign_ins_cannot_share() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, false);
+    let case = service.case("memory");
+    let path = place(&home, &checkout, &case);
+    let before = service.server.requests().len();
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("This thencee sign-in is read-only."));
+    assert_eq!(service.server.requests().len(), before);
+}
+
+#[test]
+fn unanswered_shares_are_safe_to_repeat() {
+    let service = Service::start(false, "member", Answer::Fail(502, "unavailable"));
+    let (home, checkout) = setup(&service, true);
+    let case = service.case("memory");
+    let path = place(&home, &checkout, &case);
+    let run = home.run(&checkout.root, &["share", &path, "--json"]);
+    assert_eq!(run.code, 1);
+    let message = run.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.contains("It's safe to run the same command again; the request ID stays"),
+        "{message}"
+    );
+
+    let service = Service::start(false, "member", Answer::Fail(403, "not_granted"));
+    let (home, checkout) = setup(&service, true);
+    let path = place(&home, &checkout, &case);
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("doesn't include this project"));
+    assert!(!run.stderr.contains("safe to run"));
+}
+
+#[test]
+fn only_known_kinds_of_files_are_shared() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    checkout.write("README.md", "Hello\n");
+    let run = home.run(&checkout.root, &["share", "README.md"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("This path isn't one of them."));
+
+    checkout.write(".claude/skills/secret/SKILL.md", "A skill\n");
+    checkout.write(".claude/skills/secret/.env", "TOKEN=1\n");
+    let run = home.run(&checkout.root, &["share", ".claude/skills/secret"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Secret files cannot be included"),
+        "{}",
+        run.stderr
+    );
+
+    checkout.write(".gitignore", "CLAUDE.md\n");
+    checkout.write("CLAUDE.md", "Ignored\n");
+    let run = home.run(&checkout.root, &["share", "CLAUDE.md"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Git ignores CLAUDE.md"),
+        "{}",
+        run.stderr
+    );
+    assert!(service
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
+}

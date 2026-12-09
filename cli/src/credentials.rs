@@ -1,0 +1,469 @@
+//! The thencee credential: kept in the system keychain when one is usable,
+//! otherwise in `~/.thencee/credentials.json`, readable only by its owner.
+//! `THENCEE_TOKEN` overrides both. Nothing here prints or logs the secret.
+
+use crate::config::{self, Config, Store};
+use crate::error::{Error, Result};
+use crate::paths;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+pub const TOKEN_VARIABLE: &str = "THENCEE_TOKEN";
+pub const SERVER_VARIABLE: &str = "THENCEE_SERVER";
+const CREDENTIAL_PREFIX: &str = "thencee_cli_";
+const TICKET_PREFIX: &str = "thencee_ticket_";
+
+pub const SIGN_IN: &str =
+    "Ask your assistant for a thencee sign-in ticket, then run `thencee login --ticket <ticket>`.";
+
+/// A credential that never shows up in output, logs or debug text.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Secret(redacted)")
+    }
+}
+
+/// A prefix followed by 32 random bytes in unpadded base64url.
+fn token_shaped(value: &str, prefix: &str) -> bool {
+    value.strip_prefix(prefix).is_some_and(|rest| {
+        rest.len() == 43
+            && rest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    })
+}
+
+pub fn is_credential(value: &str) -> bool {
+    token_shaped(value, CREDENTIAL_PREFIX)
+}
+
+pub fn is_ticket(value: &str) -> bool {
+    token_shaped(value, TICKET_PREFIX)
+}
+
+/// A place the operating system keeps secrets.
+pub trait Keyring {
+    fn get(&self) -> std::result::Result<Option<String>, String>;
+    fn set(&self, secret: &str) -> std::result::Result<(), String>;
+    fn delete(&self) -> std::result::Result<(), String>;
+}
+
+/// The system keychain: macOS Keychain, Windows Credential Manager or the
+/// Secret Service on Linux.
+pub struct SystemKeyring;
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl SystemKeyring {
+    fn entry() -> std::result::Result<keyring::Entry, String> {
+        keyring::Entry::new("thencee", "cli").map_err(|error| error.to_string())
+    }
+
+    /// Secret Service calls can wait on a locked or missing D-Bus service, so
+    /// Linux gives up after a few seconds and uses the file instead.
+    fn call<T: Send + 'static>(
+        work: impl FnOnce(keyring::Entry) -> std::result::Result<T, String> + Send + 'static,
+    ) -> std::result::Result<T, String> {
+        let entry = Self::entry()?;
+        if !cfg!(target_os = "linux") {
+            return work(entry);
+        }
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work(entry));
+        });
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| "The Secret Service didn't answer".to_owned())?
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+impl Keyring for SystemKeyring {
+    fn get(&self) -> std::result::Result<Option<String>, String> {
+        Self::call(|entry| match entry.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        })
+    }
+
+    fn set(&self, secret: &str) -> std::result::Result<(), String> {
+        let secret = secret.to_owned();
+        Self::call(move |entry| {
+            entry
+                .set_password(&secret)
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    fn delete(&self) -> std::result::Result<(), String> {
+        Self::call(|entry| match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+impl Keyring for SystemKeyring {
+    fn get(&self) -> std::result::Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn set(&self, _: &str) -> std::result::Result<(), String> {
+        Err("No system keychain on this platform".into())
+    }
+
+    fn delete(&self) -> std::result::Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Used under `THENCEE_TEST_HOME`, so tests never touch the real keychain.
+struct NoKeyring;
+
+impl Keyring for NoKeyring {
+    fn get(&self) -> std::result::Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn set(&self, _: &str) -> std::result::Result<(), String> {
+        Err("The keychain is off for tests".into())
+    }
+
+    fn delete(&self) -> std::result::Result<(), String> {
+        Ok(())
+    }
+}
+
+pub fn system_keyring() -> Box<dyn Keyring> {
+    if paths::test_home().is_some() {
+        Box::new(NoKeyring)
+    } else {
+        Box::new(SystemKeyring)
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct CredentialFile {
+    credential: String,
+}
+
+/// Saves and loads the credential in a keychain or, failing that, the file.
+pub struct Vault<'a> {
+    keyring: &'a dyn Keyring,
+}
+
+impl<'a> Vault<'a> {
+    pub fn new(keyring: &'a dyn Keyring) -> Self {
+        Self { keyring }
+    }
+
+    /// Stores the secret and says where. The file is only used when the
+    /// keychain refuses, and is removed once the keychain holds the secret.
+    pub fn save(&self, secret: &Secret) -> Result<Store> {
+        let file = config::credentials_path()?;
+        if self.keyring.set(secret.expose()).is_ok() {
+            paths::remove_file(&file)?;
+            return Ok(Store::Keychain);
+        }
+        paths::write_json(
+            &file,
+            &CredentialFile {
+                credential: secret.expose().to_owned(),
+            },
+        )?;
+        Ok(Store::File)
+    }
+
+    pub fn load(&self, store: Store) -> Result<Option<Secret>> {
+        let secret = match store {
+            Store::Keychain => self.keyring.get().map_err(|error| {
+                Error::failed(format!(
+                    "Can't read the thencee credential from the system keychain: {error}"
+                ))
+            })?,
+            Store::File => paths::read_json::<CredentialFile>(&config::credentials_path()?)?
+                .map(|file| file.credential),
+        };
+        Ok(secret.filter(|secret| is_credential(secret)).map(Secret))
+    }
+
+    /// Removes the secret from both places. Returns a warning when the
+    /// keychain couldn't be cleared.
+    pub fn delete(&self) -> Result<Option<String>> {
+        paths::remove_file(&config::credentials_path()?)?;
+        Ok(self.keyring.delete().err().map(|error| {
+            format!("Couldn't remove the credential from the system keychain: {error}")
+        }))
+    }
+}
+
+/// Where the credential in use came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Stored(Store),
+    Environment,
+}
+
+impl Origin {
+    pub fn describe(self) -> String {
+        match self {
+            Origin::Stored(store) => store.describe(),
+            Origin::Environment => TOKEN_VARIABLE.into(),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Origin::Stored(Store::Keychain) => "keychain",
+            Origin::Stored(Store::File) => "file",
+            Origin::Environment => "environment",
+        }
+    }
+}
+
+/// The credential thencee signs requests with.
+#[derive(Debug)]
+pub struct Credential {
+    pub secret: Secret,
+    pub server: String,
+    pub origin: Origin,
+}
+
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// The server named by `THENCEE_SERVER`, if set.
+pub fn server_variable() -> Result<Option<String>> {
+    variable(SERVER_VARIABLE)
+        .map(|raw| config::server(&raw))
+        .transpose()
+}
+
+pub fn token_variable_set() -> bool {
+    variable(TOKEN_VARIABLE).is_some()
+}
+
+/// The credential to use: `THENCEE_TOKEN` first, then the stored sign-in.
+pub fn current(config: &Config, keyring: &dyn Keyring) -> Result<Option<Credential>> {
+    if let Some(token) = variable(TOKEN_VARIABLE) {
+        if !is_credential(&token) {
+            return Err(Error::sign_in(format!(
+                "{TOKEN_VARIABLE} doesn't hold a thencee credential. They start with {CREDENTIAL_PREFIX}."
+            )));
+        }
+        let server = server_variable()?.unwrap_or_else(|| config::DEFAULT_SERVER.into());
+        return Ok(Some(Credential {
+            secret: Secret(token),
+            server,
+            origin: Origin::Environment,
+        }));
+    }
+    let Some(session) = &config.session else {
+        return Ok(None);
+    };
+    Ok(Vault::new(keyring)
+        .load(session.store)?
+        .map(|secret| Credential {
+            secret,
+            server: session.server.clone(),
+            origin: Origin::Stored(session.store),
+        }))
+}
+
+/// Like `current`, but a missing credential is a sign-in error.
+pub fn require(config: &Config, keyring: &dyn Keyring) -> Result<Credential> {
+    match current(config, keyring)? {
+        Some(credential) => Ok(credential),
+        None if config.session.is_some() => Err(Error::sign_in(format!(
+            "The stored thencee credential is missing. {SIGN_IN}"
+        ))),
+        None => Err(Error::sign_in(format!(
+            "thencee isn't signed in. {SIGN_IN}"
+        ))),
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// A keyring that keeps the secret in memory, or refuses every call.
+    pub struct FakeKeyring {
+        pub secret: RefCell<Option<String>>,
+        pub works: bool,
+    }
+
+    impl FakeKeyring {
+        pub fn working() -> Self {
+            Self {
+                secret: RefCell::new(None),
+                works: true,
+            }
+        }
+
+        pub fn broken() -> Self {
+            Self {
+                secret: RefCell::new(None),
+                works: false,
+            }
+        }
+    }
+
+    impl Keyring for FakeKeyring {
+        fn get(&self) -> std::result::Result<Option<String>, String> {
+            if !self.works {
+                return Err("locked".into());
+            }
+            Ok(self.secret.borrow().clone())
+        }
+
+        fn set(&self, secret: &str) -> std::result::Result<(), String> {
+            if !self.works {
+                return Err("locked".into());
+            }
+            *self.secret.borrow_mut() = Some(secret.to_owned());
+            Ok(())
+        }
+
+        fn delete(&self) -> std::result::Result<(), String> {
+            if !self.works {
+                return Err("locked".into());
+            }
+            *self.secret.borrow_mut() = None;
+            Ok(())
+        }
+    }
+
+    pub const CREDENTIAL: &str = "thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    use crate::testing::with_home;
+
+    fn session(store: Store) -> Config {
+        Config {
+            session: Some(config::Session {
+                server: "https://example.com".into(),
+                account_id: "account".into(),
+                display_name: None,
+                credential_id: None,
+                expires_at: "2027-01-08T00:00:00Z".into(),
+                grant: serde_json::Value::Null,
+                label: None,
+                store,
+                signed_in_at: "2026-12-09T00:00:00Z".into(),
+                checked_at: None,
+            }),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn token_shapes_are_checked() {
+        assert!(is_credential(CREDENTIAL));
+        assert!(!is_credential("thencee_cli_short"));
+        assert!(!is_credential(&format!("{CREDENTIAL}A")));
+        assert!(is_ticket(
+            &CREDENTIAL.replace("thencee_cli_", "thencee_ticket_")
+        ));
+        assert!(!is_ticket(CREDENTIAL));
+        assert_eq!(
+            format!("{:?}", Secret::new(CREDENTIAL.into())),
+            "Secret(redacted)"
+        );
+    }
+
+    #[test]
+    fn keychain_is_preferred() {
+        with_home(|home| {
+            let keyring = FakeKeyring::working();
+            let vault = Vault::new(&keyring);
+            let secret = Secret::new(CREDENTIAL.into());
+            assert_eq!(vault.save(&secret).unwrap(), Store::Keychain);
+            assert!(!home.join(".thencee/credentials.json").exists());
+            assert_eq!(vault.load(Store::Keychain).unwrap(), Some(secret));
+            assert_eq!(vault.delete().unwrap(), None);
+            assert_eq!(vault.load(Store::Keychain).unwrap(), None);
+        });
+    }
+
+    #[test]
+    fn file_is_used_when_the_keychain_refuses() {
+        with_home(|home| {
+            let keyring = FakeKeyring::broken();
+            let vault = Vault::new(&keyring);
+            let secret = Secret::new(CREDENTIAL.into());
+            assert_eq!(vault.save(&secret).unwrap(), Store::File);
+            let file = home.join(".thencee/credentials.json");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |path: &std::path::Path| {
+                    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+                };
+                assert_eq!(mode(&file), 0o600);
+                assert_eq!(mode(file.parent().unwrap()), 0o700);
+            }
+            assert_eq!(vault.load(Store::File).unwrap(), Some(secret.clone()));
+            let config = session(Store::File);
+            let current = current(&config, &keyring).unwrap().unwrap();
+            assert_eq!(current.secret, secret);
+            assert_eq!(current.origin, Origin::Stored(Store::File));
+            // The keychain can't be cleared, which is a warning, not an error.
+            assert!(vault.delete().unwrap().is_some());
+            assert!(!file.exists());
+        });
+    }
+
+    #[test]
+    fn environment_overrides_the_stored_sign_in() {
+        with_home(|_| {
+            let keyring = FakeKeyring::working();
+            Vault::new(&keyring)
+                .save(&Secret::new(CREDENTIAL.replace('A', "B")))
+                .unwrap();
+            let config = session(Store::Keychain);
+            std::env::set_var(TOKEN_VARIABLE, CREDENTIAL);
+            std::env::set_var(SERVER_VARIABLE, "https://self-hosted.example/");
+            let current = current(&config, &keyring).unwrap().unwrap();
+            assert_eq!(current.secret.expose(), CREDENTIAL);
+            assert_eq!(current.server, "https://self-hosted.example");
+            assert_eq!(current.origin, Origin::Environment);
+
+            std::env::set_var(TOKEN_VARIABLE, "not-a-token");
+            assert_eq!(
+                super::current(&config, &keyring).unwrap_err().kind,
+                crate::error::Kind::SignIn
+            );
+        });
+    }
+
+    #[test]
+    fn missing_sign_in_needs_a_ticket() {
+        with_home(|_| {
+            let keyring = FakeKeyring::working();
+            let error = require(&Config::default(), &keyring).unwrap_err();
+            assert_eq!(error.kind, crate::error::Kind::SignIn);
+            let error = require(&session(Store::Keychain), &keyring).unwrap_err();
+            assert!(error.message.contains("missing"));
+        });
+    }
+}

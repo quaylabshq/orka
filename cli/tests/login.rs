@@ -1,0 +1,337 @@
+//! Sign-in, status and sign-out against a fake service.
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+
+fn grant() -> Value {
+    json!({"write":true,"projects":["6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f"],"dataTypes":["context","skills","cli_login","cli_writes"]})
+}
+
+/// A service that signs `ticket`s in as `account` with `credential`.
+fn service(account: &'static str, credential: &'static str) -> Server {
+    Server::start(
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/v2/cli/login") => reply(
+                201,
+                json!({"credential":credential,"credentialId":"cred-1","expiresAt":"2099-01-08T18:10:00Z","accountId":account,"server":"https://example.com","grant":grant()}),
+            ),
+            ("GET", "/v2/profile") => reply(200, json!({"displayName":"Ada"})),
+            ("GET", "/v2/cli/credential") => reply(
+                200,
+                json!({"credentialId":"cred-1","expiresAt":"2099-01-08T18:10:00Z","accountId":account,"grant":grant()}),
+            ),
+            ("DELETE", "/v2/cli/credential") => reply(200, json!({"ok":true})),
+            _ => reply(404, json!({"error":"Not found"})),
+        },
+    )
+}
+
+#[test]
+fn login_status_and_logout() {
+    let home = Home::new();
+    let server = service(ACCOUNT, CREDENTIAL);
+    let run = home.run(
+        &home.path,
+        &[
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &server.origin,
+            "--label",
+            "laptop",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    assert!(run.stdout.contains(&format!(
+        "Signed in to {} as Ada ({ACCOUNT})",
+        server.origin
+    )));
+    assert!(run.stdout.contains("read and write"));
+
+    let login = &server.find("POST", "/v2/cli/login")[0];
+    assert!(!login.headers.contains_key("authorization"));
+    let body = login.json();
+    assert_eq!(body["ticket"], TICKET);
+    assert_eq!(body["label"], "laptop");
+    assert_eq!(body["platform"], std::env::consts::OS);
+    assert_eq!(body["clientVersion"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(login.headers["x-orka-governance"], "1");
+
+    // Tests never touch the real keychain, so the credential is in the file.
+    let config = home.read_state("config.json");
+    assert_eq!(config["session"]["store"], "file");
+    assert_eq!(config["session"]["accountId"], ACCOUNT);
+    assert!(!config.to_string().contains(CREDENTIAL));
+    assert_eq!(
+        home.read_state("credentials.json")["credential"],
+        CREDENTIAL
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode =
+            |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&home.state("credentials.json")), 0o600);
+        assert_eq!(mode(&home.path.join(".thencee")), 0o700);
+    }
+
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    let status = run.json();
+    assert_eq!(status["state"], "live");
+    assert_eq!(status["accountId"], ACCOUNT);
+    assert_eq!(status["credential"], "file");
+    assert_eq!(status["grant"], grant());
+    assert_eq!(
+        server.find("GET", "/v2/cli/credential")[0].bearer(),
+        Some(CREDENTIAL)
+    );
+
+    let run = home.run(&home.path, &["logout"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("The credential was revoked."));
+    assert_eq!(
+        server.find("DELETE", "/v2/cli/credential")[0].bearer(),
+        Some(CREDENTIAL)
+    );
+    assert!(!home.state("credentials.json").exists());
+    assert!(home.read_state("config.json")["session"].is_null());
+    assert_eq!(home.run(&home.path, &["status"]).code, 3);
+}
+
+#[test]
+fn login_errors_are_explained() {
+    let home = Home::new();
+    let answers: [(u16, Value, i32, &str); 4] = [
+        (
+            400,
+            json!({"error":"Invalid ticket","code":"invalid_ticket"}),
+            3,
+            "That ticket is used, expired or unknown. Ask your assistant for a new one.",
+        ),
+        (
+            404,
+            json!({"error":"Not found"}),
+            1,
+            "This server doesn't offer thencee sign-in yet.",
+        ),
+        (
+            429,
+            json!({"error":"Too many"}),
+            1,
+            "Too many sign-ins; try again later.",
+        ),
+        (
+            400,
+            json!({"error":"Invalid request","code":"invalid_request"}),
+            1,
+            "Invalid request (HTTP 400)",
+        ),
+    ];
+    for (status, body, code, message) in answers {
+        let answer = body.clone();
+        let server = Server::start(move |_| reply(status, answer.clone()));
+        let run = home.run(
+            &home.path,
+            &["login", "--ticket", TICKET, "--server", &server.origin],
+        );
+        assert_eq!(run.code, code, "{body}");
+        assert!(run.stderr.contains(message), "{}", run.stderr);
+        let run = home.run(
+            &home.path,
+            &[
+                "login",
+                "--ticket",
+                TICKET,
+                "--server",
+                &server.origin,
+                "--json",
+            ],
+        );
+        assert_eq!(run.json()["error"]["message"], message);
+    }
+    // A malformed ticket never reaches the server.
+    let run = home.run(&home.path, &["login", "--ticket", "thencee_ticket_short"]);
+    assert_eq!(run.code, 2);
+    // Plain http is only for localhost.
+    let run = home.run(
+        &home.path,
+        &[
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            "http://example.com",
+        ],
+    );
+    assert_eq!(run.code, 2);
+    assert!(!home.state("config.json").exists());
+}
+
+#[test]
+fn another_account_needs_replace() {
+    let home = Home::new();
+    let first = service(ACCOUNT, CREDENTIAL);
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &first.origin],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+
+    let other = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    let second = service(other, OTHER_CREDENTIAL);
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &second.origin],
+    );
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains(&first.origin), "{}", run.stderr);
+    assert!(run.stderr.contains(&second.origin), "{}", run.stderr);
+    assert!(run.stderr.contains("--replace"));
+    assert_eq!(
+        home.read_state("config.json")["session"]["server"],
+        first.origin
+    );
+
+    // Same server, different account: refused, and the new credential is revoked.
+    let switched = Server::start(
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/v2/cli/login") => reply(
+                201,
+                json!({"credential":OTHER_CREDENTIAL,"credentialId":"cred-2","expiresAt":"2099-01-08T18:10:00Z","accountId":other,"server":"x","grant":{"write":false}}),
+            ),
+            _ => reply(200, json!({})),
+        },
+    );
+    let mut config = home.read_state("config.json");
+    config["session"]["server"] = json!(switched.origin);
+    std::fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &switched.origin],
+    );
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains(ACCOUNT) && run.stderr.contains(other));
+    let revoked = switched.find("DELETE", "/v2/cli/credential");
+    assert_eq!(revoked[0].bearer(), Some(OTHER_CREDENTIAL));
+    assert_eq!(
+        home.read_state("credentials.json")["credential"],
+        CREDENTIAL
+    );
+
+    // With --replace the new sign-in wins and the old credential is revoked.
+    let run = home.run(
+        &home.path,
+        &[
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &switched.origin,
+            "--replace",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    run.shows_no_secret();
+    assert_eq!(
+        home.read_state("config.json")["session"]["accountId"],
+        other
+    );
+    assert_eq!(
+        home.read_state("credentials.json")["credential"],
+        OTHER_CREDENTIAL
+    );
+    let revoked: Vec<_> = switched
+        .find("DELETE", "/v2/cli/credential")
+        .into_iter()
+        .filter_map(|request| request.bearer().map(str::to_owned))
+        .collect();
+    assert!(revoked.contains(&CREDENTIAL.to_owned()));
+}
+
+#[test]
+fn status_is_cached_offline_and_expired_needs_sign_in() {
+    let home = Home::new();
+    // Nothing listens on port 9, so the service is unreachable.
+    home.sign_in("http://127.0.0.1:9", grant());
+    let run = home.run(&home.path, &["status"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("cached state"), "{}", run.stdout);
+    assert!(run.stdout.contains("read and write"));
+
+    let revoked = Server::start(|_| {
+        reply(
+            401,
+            json!({"error":"Sign in again","code":"cli_credential_invalid"}),
+        )
+    });
+    home.sign_in(&revoked.origin, grant());
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 3);
+    assert_eq!(run.json()["state"], "revoked");
+
+    let mut config = home.read_state("config.json");
+    config["session"]["server"] = json!("http://127.0.0.1:9");
+    config["session"]["expiresAt"] = json!("2020-01-01T00:00:00Z");
+    std::fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let run = home.run(&home.path, &["status"]);
+    assert_eq!(run.code, 3);
+    assert!(run.stdout.contains("expired"), "{}", run.stdout);
+    assert_eq!(home.run(&home.path, &["pull"]).code, 3);
+}
+
+#[test]
+fn status_warns_before_expiry() {
+    let home = Home::new();
+    let expires = (chrono::Utc::now() + chrono::Duration::hours(36))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let server = Server::start(move |_| {
+        reply(
+            200,
+            json!({"expiresAt":expires,"accountId":ACCOUNT,"grant":{"write":false}}),
+        )
+    });
+    home.sign_in(&server.origin, json!({"write":false}));
+    let run = home.run(&home.path, &["status"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .contains("Warning: this sign-in expires in 1 day."),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("read-only"));
+}
+
+#[test]
+fn token_variable_overrides_the_stored_sign_in() {
+    let home = Home::new();
+    let server = service(ACCOUNT, CREDENTIAL);
+    home.sign_in("http://127.0.0.1:9", grant());
+    let run = home.run_with(
+        &home.path,
+        &["status", "--json"],
+        &[
+            ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+            ("THENCEE_SERVER", &server.origin),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    let status = run.json();
+    assert_eq!(status["credential"], "environment");
+    assert_eq!(status["server"], server.origin);
+    assert_eq!(
+        server.find("GET", "/v2/cli/credential")[0].bearer(),
+        Some(OTHER_CREDENTIAL)
+    );
+
+    let run = home.run_with(&home.path, &["status"], &[("THENCEE_TOKEN", "nonsense")]);
+    assert_eq!(run.code, 3);
+    run.shows_no_secret();
+}

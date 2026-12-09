@@ -1,0 +1,401 @@
+//! Where pulled items go in a checkout. Each rule mirrors the desktop app's
+//! layout (`sync::project_memory`, `sync::materialize_install`,
+//! `plans::destination`, `indexer::source_memory_index`) with `.orka/`
+//! renamed to `.thencee/`.
+
+use crate::error::{Error, Result};
+use crate::files::{is_env_path, safe_relative};
+use crate::memory;
+use crate::paths;
+use crate::resources::validate_plan_manifest;
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub const INSTRUCTION_NAMES: [&str; 3] = ["AGENTS.md", "AGENTS.override.md", "CLAUDE.md"];
+pub const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
+pub const INCOMING_SKILLS: &str = ".thencee/incoming/skills";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Memory,
+    Instruction,
+    Skill,
+    Plan,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Memory => "Memory",
+            Kind::Instruction => "Instructions",
+            Kind::Skill => "Skills",
+            Kind::Plan => "Plans",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Kind::Memory => "memory",
+            Kind::Instruction => "instructions",
+            Kind::Skill => "skills",
+            Kind::Plan => "plans",
+        }
+    }
+}
+
+/// One file to write, by its path relative to the checkout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub path: String,
+    pub hash: String,
+    pub executable: bool,
+}
+
+/// Files written and kept together: one file, or one copy of a skill folder.
+#[derive(Clone, Debug)]
+pub struct Unit {
+    pub kind: Kind,
+    pub resource_id: Option<String>,
+    pub title: String,
+    /// The file, or the folder for a skill copy, relative to the checkout.
+    pub path: String,
+    pub folder: bool,
+    pub files: Vec<Target>,
+    /// Stage the incoming version and never write the destination, as the app
+    /// does for instruction files in a governed project until someone reviews them.
+    pub review: bool,
+}
+
+impl Unit {
+    /// Where a version the CLI couldn't write goes: next to the file, or for a
+    /// skill folder, inside `.thencee/incoming/skills/` so tools don't load it.
+    pub fn incoming(&self) -> String {
+        if self.folder {
+            let name = self.path.rsplit('/').next().unwrap_or_default();
+            format!("{INCOMING_SKILLS}/{name}")
+        } else {
+            format!("{}.incoming", self.path)
+        }
+    }
+
+    pub fn incoming_files(&self) -> Vec<Target> {
+        let incoming = self.incoming();
+        self.files
+            .iter()
+            .map(|file| Target {
+                path: if self.folder {
+                    format!("{incoming}{}", &file.path[self.path.len()..])
+                } else {
+                    incoming.clone()
+                },
+                ..file.clone()
+            })
+            .collect()
+    }
+}
+
+/// An item the CLI won't write, with the reason.
+#[derive(Clone, Debug)]
+pub struct Skipped {
+    pub resource_id: String,
+    pub title: String,
+    pub reason: String,
+}
+
+pub struct Plan {
+    pub units: Vec<Unit>,
+    pub skipped: Vec<Skipped>,
+}
+
+/// Turns the project's current items into units for one checkout and source.
+pub fn plan(root: &Path, resources: &[Value], source_id: &Value, governed: bool) -> Plan {
+    let mut plan = Plan {
+        units: Vec::new(),
+        skipped: Vec::new(),
+    };
+    let mut claimed = BTreeSet::new();
+    let mut add = |plan: &mut Plan, resource: &Value, result: Result<Vec<Unit>>| {
+        let units = result.and_then(|units| {
+            if units.iter().any(|unit| claimed.contains(&unit.path)) {
+                return Err(Error::failed("Another shared item uses the same path"));
+            }
+            Ok(units)
+        });
+        match units {
+            Ok(units) => {
+                claimed.extend(units.iter().map(|unit| unit.path.clone()));
+                plan.units.extend(units);
+            }
+            Err(error) => plan.skipped.push(Skipped {
+                resource_id: resource["resourceId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                title: title(resource),
+                reason: error.message,
+            }),
+        }
+    };
+    for resource in memory::stored(resources, source_id, governed) {
+        add(
+            &mut plan,
+            resource,
+            memory_unit(resource, governed).map(|unit| vec![unit]),
+        );
+    }
+    let current = resources.iter().filter(|r| {
+        r["deleted"] == false && &r["sourceId"] == source_id && r["access"]["mode"] != "hidden"
+    });
+    for resource in current {
+        let result = match resource["kind"].as_str() {
+            Some("memory") if is_instruction(resource) => {
+                instruction_unit(resource, governed).map(|unit| vec![unit])
+            }
+            Some("skill") => skill_units(resource),
+            Some("plan") => plan_unit(root, resource).map(|unit| vec![unit]),
+            _ => continue,
+        };
+        add(&mut plan, resource, result);
+    }
+    plan
+}
+
+fn title(resource: &Value) -> String {
+    resource["title"]
+        .as_str()
+        .or(resource["logicalPath"].as_str())
+        .unwrap_or("Untitled")
+        .to_owned()
+}
+
+fn single(resource: &Value) -> Result<&Value> {
+    match resource["files"].as_array().map(Vec::as_slice) {
+        Some([file]) if file["hash"].is_string() => Ok(file),
+        _ => Err(Error::failed("The shared item has no single file")),
+    }
+}
+
+fn target(path: String, file: &Value) -> Result<Target> {
+    let hash = file["hash"].as_str().ok_or("Missing hash")?;
+    Ok(Target {
+        path,
+        hash: hash.to_owned(),
+        executable: file["executable"] == true,
+    })
+}
+
+fn memory_unit(resource: &Value, governed: bool) -> Result<Unit> {
+    let path = memory::target(resource, governed)?;
+    Ok(Unit {
+        kind: Kind::Memory,
+        resource_id: resource["resourceId"].as_str().map(str::to_owned),
+        title: title(resource),
+        files: vec![target(path.clone(), single(resource)?)?],
+        path,
+        folder: false,
+        review: false,
+    })
+}
+
+fn is_instruction(resource: &Value) -> bool {
+    resource["source"] == "shared"
+        && resource["logicalPath"]
+            .as_str()
+            .is_some_and(|path| path.starts_with("instructions/"))
+}
+
+/// Mirrors the `shared` branch of `sync::project_memory`: an instruction file
+/// goes to its place in the checkout. A governed project reviews it first.
+fn instruction_unit(resource: &Value, governed: bool) -> Result<Unit> {
+    let relative = resource["logicalPath"]
+        .as_str()
+        .and_then(|path| path.strip_prefix("instructions/"))
+        .ok_or("Invalid instruction path")?;
+    let path = safe_relative(relative)?;
+    if !memory::instruction_path(&path)
+        || !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| INSTRUCTION_NAMES.contains(&name))
+    {
+        return Err(Error::failed("Invalid instruction path"));
+    }
+    Ok(Unit {
+        kind: Kind::Instruction,
+        resource_id: resource["resourceId"].as_str().map(str::to_owned),
+        title: title(resource),
+        files: vec![target(relative.to_owned(), single(resource)?)?],
+        path: relative.to_owned(),
+        folder: false,
+        review: governed,
+    })
+}
+
+/// Mirrors the skill branch of `sync::materialize_install`: the whole package
+/// in both `.agents/skills/<name>` and `.claude/skills/<name>`.
+fn skill_units(resource: &Value) -> Result<Vec<Unit>> {
+    let logical = resource["logicalPath"]
+        .as_str()
+        .ok_or("Missing skill path")?;
+    let name = safe_relative(logical)?;
+    if name.components().count() != 1 || logical.starts_with('.') {
+        return Err(Error::failed("Skill must have a single folder name"));
+    }
+    let files = resource["files"].as_array().ok_or("Missing files")?;
+    if files
+        .iter()
+        .any(|file| file["path"].as_str().is_some_and(is_env_path))
+    {
+        return Err(Error::failed(crate::files::ENV_FILE_ERROR));
+    }
+    if !files.iter().any(|file| file["path"] == "SKILL.md") {
+        return Err(Error::failed("Skill is missing SKILL.md"));
+    }
+    SKILL_FOLDERS
+        .iter()
+        .map(|folder| {
+            let path = format!("{folder}/{logical}");
+            let targets = files
+                .iter()
+                .map(|file| {
+                    let relative = file["path"].as_str().ok_or("Missing file path")?;
+                    safe_relative(relative)?;
+                    target(format!("{path}/{relative}"), file)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(Unit {
+                kind: Kind::Skill,
+                resource_id: resource["resourceId"].as_str().map(str::to_owned),
+                title: logical.to_owned(),
+                path,
+                folder: true,
+                files: targets,
+                review: false,
+            })
+        })
+        .collect()
+}
+
+fn plan_unit(root: &Path, resource: &Value) -> Result<Unit> {
+    validate_plan_manifest(resource)?;
+    let path = plan_destination(root, resource)?;
+    Ok(Unit {
+        kind: Kind::Plan,
+        resource_id: resource["resourceId"].as_str().map(str::to_owned),
+        title: title(resource),
+        files: vec![target(path.clone(), single(resource)?)?],
+        path,
+        folder: false,
+        review: false,
+    })
+}
+
+/// Mirrors `plans::destination`, relative to the checkout.
+pub fn plan_destination(root: &Path, resource: &Value) -> Result<String> {
+    let source = resource["source"].as_str().ok_or("Missing plan source")?;
+    let logical = resource["logicalPath"]
+        .as_str()
+        .ok_or("Missing plan path")?;
+    if let Some(relative) = logical.strip_prefix(&format!("{source}/files/")) {
+        safe_relative(relative)?;
+        return Ok(format!("{}/{relative}", plan_directory(root, source)?));
+    }
+    safe_relative(logical)?;
+    Ok(format!(".thencee/plans/{logical}"))
+}
+
+/// Mirrors `plans::project_directory`, relative to the checkout: Codex plans
+/// live in `.codex/plans`, Claude plans in `.claude/plans` or its `plansDirectory`.
+pub fn plan_directory(root: &Path, source: &str) -> Result<String> {
+    if source == "codex" {
+        return Ok(".codex/plans".into());
+    }
+    if source != "claude" {
+        return Err(Error::failed("Unknown plan source"));
+    }
+    let mut directory = ".claude/plans".to_owned();
+    for settings in [
+        claude_home()?.join("settings.json"),
+        root.join(".claude/settings.json"),
+        root.join(".claude/settings.local.json"),
+    ] {
+        let Ok(bytes) = fs::read(&settings) else {
+            continue;
+        };
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| Error::failed(format!("Can't read {}", paths::display(&settings))))?;
+        if let Some(custom) = value["plansDirectory"].as_str() {
+            let custom = custom.trim_start_matches("./");
+            safe_relative(custom)?;
+            directory = custom.trim_end_matches('/').to_owned();
+        }
+    }
+    Ok(directory)
+}
+
+/// Mirrors `native::claude_home`.
+pub fn claude_home() -> Result<PathBuf> {
+    Ok(match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(path) => PathBuf::from(path),
+        None => paths::home()?.join(".claude"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn file(hash: &str) -> Value {
+        json!([{"path":"content.md","hash":hash,"size":1,"executable":false}])
+    }
+
+    #[test]
+    fn duplicate_destinations_are_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let plans = [
+            json!({"resourceId":"a","kind":"plan","source":"codex","logicalPath":"codex/files/x.md","files":file("h1"),"deleted":false}),
+            json!({"resourceId":"b","kind":"plan","source":"codex","logicalPath":"codex/files/x.md","files":file("h2"),"deleted":false}),
+        ];
+        let plan = plan(root.path(), &plans, &Value::Null, false);
+        assert_eq!(plan.units.len(), 1);
+        assert_eq!(plan.units[0].path, ".codex/plans/x.md");
+        assert_eq!(plan.skipped[0].resource_id, "b");
+    }
+
+    #[test]
+    fn skills_with_env_files_are_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let skill = json!({"resourceId":"s","kind":"skill","source":"shared","logicalPath":"deploy","deleted":false,
+            "files":[{"path":"SKILL.md","hash":"h","size":1,"executable":false},{"path":"config/.env","hash":"e","size":1,"executable":false}]});
+        let plan = plan(root.path(), &[skill], &Value::Null, false);
+        assert!(plan.units.is_empty());
+        assert_eq!(plan.skipped[0].reason, crate::files::ENV_FILE_ERROR);
+    }
+
+    #[test]
+    fn skill_incoming_copies_stay_out_of_tool_folders() {
+        let unit = Unit {
+            kind: Kind::Skill,
+            resource_id: None,
+            title: "review".into(),
+            path: ".claude/skills/review".into(),
+            folder: true,
+            files: vec![Target {
+                path: ".claude/skills/review/scripts/run.sh".into(),
+                hash: "h".into(),
+                executable: true,
+            }],
+            review: false,
+        };
+        assert_eq!(unit.incoming(), ".thencee/incoming/skills/review");
+        assert_eq!(
+            unit.incoming_files()[0].path,
+            ".thencee/incoming/skills/review/scripts/run.sh"
+        );
+    }
+}

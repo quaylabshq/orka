@@ -1,0 +1,434 @@
+//! Pulling a project into a checkout. The layout is compared with
+//! `fixtures/pull-layout.json`, which copies of the desktop app's own layout
+//! functions produced for the items in `fixtures/pull-scenario.json`.
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+const SOURCE: &str = "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const AGENTS: &str = "3c000000-0000-4000-8000-000000000001";
+const DOCS: &str = "3c000000-0000-4000-8000-000000000002";
+const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
+const SHIP: &str = "5e000000-0000-4000-8000-000000000001";
+const DESIGN: &str = "5e000000-0000-4000-8000-000000000002";
+
+/// A fake service for one project, serving the scenario's items in two pages.
+struct Project {
+    server: Server,
+    resources: Arc<Mutex<Vec<Value>>>,
+    blobs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+}
+
+fn unexpected(request: &Request) -> Response {
+    reply(
+        400,
+        json!({"error":format!("Unexpected request {}", request.target)}),
+    )
+}
+
+impl Project {
+    fn start(governed: bool) -> Self {
+        let scenario = fixture("pull-scenario.json");
+        let resources = Arc::new(Mutex::new(
+            scenario["resources"].as_array().unwrap().clone(),
+        ));
+        let blobs = Arc::new(Mutex::new(
+            scenario["blobs"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(hash, text)| (hash.clone(), text.as_str().unwrap().as_bytes().to_vec()))
+                .collect::<BTreeMap<_, _>>(),
+        ));
+        let (feed, stored) = (resources.clone(), blobs.clone());
+        let server = Server::start(move |request| {
+            let path = request.path();
+            if path == "/v2/projects" {
+                return reply(
+                    200,
+                    json!([{"id":PROJECT,"name":"Team","governed":governed,"sources":[
+                        {"id":SOURCE,"name":"app","remoteKey":remote_key("github.com/org/app")},
+                        {"id":"b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e","name":"api","remoteKey":remote_key("github.com/org/api")}
+                    ]}]),
+                );
+            }
+            if path == "/v2/sync/pull" {
+                if request.query("projectId").as_deref() != Some(PROJECT)
+                    || request.query("governance").as_deref() != Some("1")
+                {
+                    return unexpected(request);
+                }
+                let resources = feed.lock().unwrap().clone();
+                let events: Vec<Value> = resources
+                    .iter()
+                    .map(|resource| json!({"resource":resource}))
+                    .collect();
+                let (first, rest) = events.split_at(events.len() / 2);
+                return match (
+                    request.query("cursor").as_deref(),
+                    request.query("policyRevision").as_deref(),
+                ) {
+                    (Some("0"), Some("-1")) => reply(
+                        200,
+                        json!({"reset":true,"events":first,"hasMore":true,"cursor":7,"policyRevision":3}),
+                    ),
+                    (Some("7"), Some("3")) => {
+                        // An older revision that arrives late changes nothing.
+                        let mut stale = resources[0].clone();
+                        stale["revision"] = json!(0);
+                        stale["title"] = json!("Stale");
+                        let mut rest = rest.to_vec();
+                        rest.push(json!({"resource":stale}));
+                        reply(
+                            200,
+                            json!({"events":rest,"hasMore":false,"cursor":9,"policyRevision":3,"governed":governed}),
+                        )
+                    }
+                    _ => unexpected(request),
+                };
+            }
+            if let Some(hash) = path.strip_prefix(&format!("/v2/blobs/{PROJECT}/")) {
+                return match stored.lock().unwrap().get(hash) {
+                    Some(content) => bytes(content),
+                    None => reply(404, json!({"error":"Not found"})),
+                };
+            }
+            unexpected(request)
+        });
+        Self {
+            server,
+            resources,
+            blobs,
+        }
+    }
+
+    /// Publishes a new revision of an item with new files.
+    fn update(&self, id: &str, files: &[(&str, &str)]) {
+        let mut resources = self.resources.lock().unwrap();
+        let resource = resources
+            .iter_mut()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        let mut entries = resource["files"].as_array().unwrap().clone();
+        for (path, text) in files {
+            let hash = digest(text.as_bytes());
+            self.blobs
+                .lock()
+                .unwrap()
+                .insert(hash.clone(), text.as_bytes().to_vec());
+            let entry = entries
+                .iter_mut()
+                .find(|entry| entry["path"] == *path)
+                .unwrap();
+            entry["hash"] = json!(hash);
+            entry["size"] = json!(text.len());
+        }
+        resource["files"] = json!(entries);
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    }
+
+    fn delete(&self, id: &str) {
+        let mut resources = self.resources.lock().unwrap();
+        let resource = resources
+            .iter_mut()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        resource["deleted"] = json!(true);
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    }
+}
+
+fn linked(project: &Project) -> (Home, Checkout) {
+    let home = Home::new();
+    home.sign_in(&project.server.origin, json!({"write":true}));
+    let checkout = Checkout::new("app", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    (home, checkout)
+}
+
+fn pull(home: &Home, checkout: &Checkout) -> Value {
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.json()
+}
+
+/// Every file in the checkout outside `.git`, with its hash.
+fn files(root: &Path) -> BTreeMap<String, String> {
+    fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path != root.join(".git") {
+                    walk(root, &path, found);
+                }
+                continue;
+            }
+            let relative = path.strip_prefix(root).unwrap();
+            let relative: Vec<_> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            found.insert(relative.join("/"), digest(&fs::read(&path).unwrap()));
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(root, root, &mut found);
+    found
+}
+
+/// The app's layout for the same items as thencee writes it: `.orka/` is
+/// `.thencee/`, the index names thencee, and its file lines are relative.
+fn expected(governed: bool) -> (BTreeMap<String, String>, String) {
+    let layout = &fixture("pull-layout.json")[if governed { "governed" } else { "ungoverned" }];
+    let mut files: BTreeMap<String, String> = layout["files"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(path, hash)| {
+            (
+                path.replacen(".orka/", ".thencee/", 1),
+                hash.as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let index = layout["index"]
+        .as_str()
+        .unwrap()
+        .replace(
+            "Submit changes through Orka;",
+            "Submit changes through thencee;",
+        )
+        .replace("File: /checkout/.orka/", "File: .thencee/");
+    files.insert(".thencee/memory/index.md".into(), digest(index.as_bytes()));
+    (files, index)
+}
+
+fn counts(added: u64, updated: u64, unchanged: u64, staged: u64) -> Value {
+    json!({"added":added,"updated":updated,"unchanged":unchanged,"staged":staged,"failed":0})
+}
+
+fn exclude_block(checkout: &Checkout) -> Vec<String> {
+    let text = checkout.read(".git/info/exclude");
+    let start = text
+        .find("# thencee: files written by `thencee pull`")
+        .unwrap();
+    let end = text.find("# thencee: end").unwrap();
+    text[start..end]
+        .lines()
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn pull_writes_what_the_app_writes() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let output = pull(&home, &checkout);
+
+    let (want, index) = expected(false);
+    let layout = &fixture("pull-layout.json")["ungoverned"];
+    // The app also copies Claude memories into Claude Code's own folder;
+    // thencee writes only into the checkout.
+    assert_eq!(layout["outsideCheckout"].as_object().unwrap().len(), 2);
+    assert!(!home.path.join(".claude").exists());
+    assert_eq!(files(&checkout.root), want);
+    assert_eq!(checkout.read(".thencee/memory/index.md"), index);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |relative: &str| {
+            fs::metadata(checkout.root.join(relative))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(".agents/skills/review/scripts/check.sh"), 0o755);
+        assert_eq!(mode(".claude/skills/review/SKILL.md"), 0o644);
+    }
+
+    assert_eq!(output["governed"], false);
+    assert_eq!(output["sourceId"], SOURCE);
+    assert_eq!(
+        output["kinds"],
+        json!({"memory":counts(6,0,0,0),"instructions":counts(2,0,0,0),"skills":counts(1,0,0,0),"plans":counts(2,0,0,0)})
+    );
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["skipped"], json!([]));
+    assert_eq!(
+        exclude_block(&checkout),
+        [
+            "/.agents/skills/review/",
+            "/.claude/skills/review/",
+            "/.thencee/"
+        ]
+    );
+    let requests = project.server.find("GET", "/v2/sync/pull");
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|request| request.bearer() == Some(CREDENTIAL)));
+
+    // A second pull with nothing new leaves everything as it is.
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["kinds"],
+        json!({"memory":counts(0,0,6,0),"instructions":counts(0,0,2,0),"skills":counts(0,0,1,0),"plans":counts(0,0,2,0)})
+    );
+    assert_eq!(files(&checkout.root), want);
+
+    // Local work is kept and new versions are staged beside it.
+    checkout.write("AGENTS.md", "# Agents\n\nMy own rules.\n");
+    checkout.write(".agents/skills/review/SKILL.md", "My skill.\n");
+    checkout.write(".claude/plans/design/web.md", "# API design\n\nMy notes.\n");
+    git(&checkout.root, &["add", "docs/CLAUDE.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Track docs"]);
+    let agents = "# Agents\n\nRun `cargo test --locked` before you push.\n";
+    let docs = "Docs use sentence case and short lines.\n";
+    let skill = "---\nname: review\ndescription: Review a change\n---\nRead the tests first.\n";
+    project.update(AGENTS, &[("content.md", agents)]);
+    project.update(DOCS, &[("content.md", docs)]);
+    project.update(SKILL, &[("SKILL.md", skill)]);
+    project.delete(SHIP);
+    project.delete(DESIGN);
+    let output = pull(&home, &checkout);
+
+    assert_eq!(
+        output["staged"],
+        json!([
+            {"title":"AGENTS.md","path":"AGENTS.md","incoming":"AGENTS.md.incoming","reason":"changed","detail":"changed since the last pull"},
+            {"title":"docs/CLAUDE.md","path":"docs/CLAUDE.md","incoming":"docs/CLAUDE.md.incoming","reason":"tracked","detail":"tracked by Git"},
+            {"title":"review","path":".agents/skills/review","incoming":".thencee/incoming/skills/review","reason":"changed","detail":"changed since the last pull"}
+        ])
+    );
+    assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
+    assert_eq!(output["kept"], json!([".claude/plans/design/web.md"]));
+    assert_eq!(
+        output["kinds"],
+        json!({"memory":counts(0,2,4,0),"instructions":counts(0,0,0,2),"skills":counts(0,0,0,1),"plans":counts(0,0,0,0)})
+    );
+    assert_eq!(checkout.read("AGENTS.md"), "# Agents\n\nMy own rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), agents);
+    assert_eq!(checkout.read("docs/CLAUDE.md.incoming"), docs);
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "My skill.\n"
+    );
+    assert_eq!(checkout.read(".claude/skills/review/SKILL.md"), skill);
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        skill
+    );
+    assert_eq!(
+        checkout.read(".thencee/memory/instructions/AGENTS.md"),
+        agents
+    );
+    assert!(!checkout.root.join(".codex/plans/ship.md").exists());
+    assert!(!checkout.root.join(".codex/plans").exists());
+    assert_eq!(
+        exclude_block(&checkout),
+        [
+            "/.agents/skills/review/",
+            "/.claude/skills/review/",
+            "/.thencee/",
+            "/AGENTS.md.incoming",
+            "/docs/CLAUDE.md.incoming",
+        ]
+    );
+
+    // Taking the incoming version settles it; the staged copy goes away.
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"].as_array().unwrap().len(), 2);
+    assert_eq!(output["kinds"]["instructions"], counts(0, 0, 1, 1));
+    assert!(!exclude_block(&checkout).contains(&"/AGENTS.md.incoming".to_owned()));
+}
+
+#[test]
+fn governed_projects_review_instruction_files() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    let output = pull(&home, &checkout);
+
+    let (mut want, index) = expected(true);
+    let scenario = fixture("pull-scenario.json");
+    let blob = |id: &str| {
+        let resource = scenario["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        resource["files"][0]["hash"].as_str().unwrap().to_owned()
+    };
+    // The app waits for a review before it installs instruction files;
+    // thencee stages them for the same review.
+    want.insert("AGENTS.md.incoming".into(), blob(AGENTS));
+    want.insert("docs/CLAUDE.md.incoming".into(), blob(DOCS));
+    assert_eq!(files(&checkout.root), want);
+    assert_eq!(checkout.read(".thencee/memory/index.md"), index);
+    assert_eq!(output["governed"], true);
+    let reasons: Vec<_> = output["staged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["path"].clone(), item["reason"].clone()))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (json!("AGENTS.md"), json!("review")),
+            (json!("docs/CLAUDE.md"), json!("review"))
+        ]
+    );
+    assert_eq!(output["kinds"]["memory"], counts(4, 0, 0, 0));
+}
+
+#[test]
+fn pull_needs_a_matching_link() {
+    let project = Project::start(false);
+    let home = Home::new();
+    home.sign_in(&project.server.origin, json!({"write":true}));
+    let checkout = Checkout::new("app", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("Run `thencee link` first."));
+
+    assert_eq!(home.run(&checkout.root, &["link"]).code, 0);
+    home.sign_in("http://127.0.0.1:9", json!({"write":true}));
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Run `thencee link` again."),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn damaged_downloads_are_refused() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    for content in project.blobs.lock().unwrap().values_mut() {
+        content.push(b'!');
+    }
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("Downloaded blob failed verification"));
+    assert_eq!(files(&checkout.root), BTreeMap::new());
+}
