@@ -86,8 +86,18 @@ pub enum Outcome {
     Added,
     Updated,
     Unchanged,
-    Staged(Reason),
+    Staged(Staging),
     Failed(String),
+}
+
+/// An incoming version waiting at `Unit::incoming`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Staging {
+    pub reason: Reason,
+    /// Whether it waits beside a local copy, rather than where the file goes.
+    pub beside: bool,
+    /// Whether an earlier pull staged this same version, which is still there.
+    pub again: bool,
 }
 
 pub struct Report {
@@ -136,7 +146,7 @@ pub fn apply(
     let mut outcomes = Vec::new();
     for unit in units {
         let recorded = recorded(&previous.files, &unit.path);
-        let outcome = match apply_unit(root, unit, content, &recorded, tracked) {
+        let outcome = match apply_unit(root, unit, content, &recorded, tracked, &previous.staged) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::Failed(error.message),
         };
@@ -278,15 +288,18 @@ fn targets(files: &[Target]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Whether the last pull staged exactly this version, so a local copy that
-/// matches it is the staged copy, taken. A reviewed unit is never thencee's.
+/// Whether the last pull staged exactly this version.
+fn staged_before(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
+    unit.files
+        .iter()
+        .zip(unit.incoming_files())
+        .all(|(file, incoming)| staged.get(&incoming.path) == Some(&file.hash))
+}
+
+/// Whether a local copy that matches this version is the staged copy,
+/// taken. A reviewed unit is never thencee's.
 fn took_staged(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
-    !unit.review
-        && unit
-            .files
-            .iter()
-            .zip(unit.incoming_files())
-            .all(|(file, incoming)| staged.get(&incoming.path) == Some(&file.hash))
+    !unit.review && staged_before(unit, staged)
 }
 
 /// The recorded files at `path`: the file itself, or the files in the folder.
@@ -315,17 +328,21 @@ fn apply_unit(
     content: &HashMap<String, Vec<u8>>,
     recorded: &BTreeMap<String, String>,
     tracked: &BTreeSet<String>,
+    before: &BTreeMap<String, String>,
 ) -> Result<Outcome> {
     let desired: BTreeMap<String, String> = unit
         .files
         .iter()
         .map(|f| (f.path.clone(), f.hash.clone()))
         .collect();
-    let local = local(root, unit)?;
+    let local = local(root, &unit.path, unit.folder)?;
     let Local::Files(current) = &local else {
         if unit.review {
-            stage(root, unit, content)?;
-            return Ok(Outcome::Staged(Reason::Review));
+            return Ok(Outcome::Staged(Staging {
+                reason: Reason::Review,
+                beside: false,
+                again: !stage(root, unit, content)? && staged_before(unit, before),
+            }));
         }
         write(root, unit, content, &BTreeMap::new())?;
         return Ok(Outcome::Added);
@@ -349,15 +366,19 @@ fn apply_unit(
         None
     };
     if let Some(reason) = reason {
-        stage(root, unit, content)?;
-        return Ok(Outcome::Staged(reason));
+        return Ok(Outcome::Staged(Staging {
+            reason,
+            beside: true,
+            again: !stage(root, unit, content)? && staged_before(unit, before),
+        }));
     }
     write(root, unit, content, current)?;
     Ok(Outcome::Updated)
 }
 
-fn local(root: &Path, unit: &Unit) -> Result<Local> {
-    let path = root.join(&unit.path);
+/// The local copy of a file, or of a folder's files, at `relative`.
+fn local(root: &Path, relative: &str, folder: bool) -> Result<Local> {
+    let path = root.join(relative);
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Local::Missing),
@@ -370,15 +391,14 @@ fn local(root: &Path, unit: &Unit) -> Result<Local> {
     };
     let blocked = || {
         Error::failed(format!(
-            "{} is a symlink or not a {}, so thencee left it alone",
-            unit.path,
-            if unit.folder { "folder" } else { "file" }
+            "{relative} is a symlink or not a {}, so thencee left it alone",
+            if folder { "folder" } else { "file" }
         ))
     };
     if metadata.file_type().is_symlink() {
         return Err(blocked());
     }
-    if unit.folder {
+    if folder {
         if !metadata.is_dir() {
             return Err(blocked());
         }
@@ -386,7 +406,7 @@ fn local(root: &Path, unit: &Unit) -> Result<Local> {
         return Ok(Local::Files(
             hashes
                 .into_iter()
-                .map(|(relative, hash)| (format!("{}/{relative}", unit.path), hash))
+                .map(|(file, hash)| (format!("{relative}/{file}"), hash))
                 .collect(),
         ));
     }
@@ -396,7 +416,7 @@ fn local(root: &Path, unit: &Unit) -> Result<Local> {
     let bytes = fs::read(&path)
         .map_err(|error| Error::failed(format!("Can't read {}: {error}", display(&path))))?;
     Ok(Local::Files(BTreeMap::from([(
-        unit.path.clone(),
+        relative.to_owned(),
         digest(&bytes),
     )])))
 }
@@ -440,8 +460,14 @@ fn write(
 }
 
 /// Writes the incoming version where `Unit::incoming` says, replacing an
-/// earlier staged copy.
-fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<()> {
+/// earlier staged copy. Returns false when that copy is already this version,
+/// which it leaves alone.
+fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<bool> {
+    let wanted = targets(&unit.incoming_files());
+    if matches!(local(root, &unit.incoming(), unit.folder), Ok(Local::Files(current)) if current == wanted)
+    {
+        return Ok(false);
+    }
     let incoming = root.join(unit.incoming());
     if unit.folder && incoming.exists() {
         files::check_existing_directory(root, &incoming)?;
@@ -457,7 +483,7 @@ fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result
             file.executable,
         )?;
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -537,6 +563,14 @@ mod tests {
         (unit, HashMap::from([(hash, body.to_vec())]))
     }
 
+    fn staged(reason: Reason) -> Outcome {
+        Outcome::Staged(Staging {
+            reason,
+            beside: true,
+            again: false,
+        })
+    }
+
     fn run(
         root: &Path,
         units: &[Unit],
@@ -599,7 +633,7 @@ mod tests {
             &content,
             &report.state,
         );
-        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Changed)]);
+        assert_eq!(report.outcomes, [staged(Reason::Changed)]);
         assert_eq!(fs::read(root.path().join(path)).unwrap(), b"mine");
         assert_eq!(
             fs::read(root.path().join(format!("{path}.incoming"))).unwrap(),
@@ -637,7 +671,7 @@ mod tests {
             &content,
             &State::default(),
         );
-        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Unrecorded)]);
+        assert_eq!(report.outcomes, [staged(Reason::Unrecorded)]);
         assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
         assert!(report.state.files.is_empty());
 
@@ -655,7 +689,7 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap();
-        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Tracked)]);
+        assert_eq!(report.outcomes, [staged(Reason::Tracked)]);
         assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
     }
 
@@ -664,10 +698,37 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (mut unit, content) = file_unit("CLAUDE.md", b"reviewed later");
         unit.review = true;
-        let report = run(root.path(), &[unit], &content, &State::default());
-        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Review)]);
+        let waiting = |again| {
+            [Outcome::Staged(Staging {
+                reason: Reason::Review,
+                beside: false,
+                again,
+            })]
+        };
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&unit),
+            &content,
+            &State::default(),
+        );
+        assert_eq!(report.outcomes, waiting(false));
         assert!(!root.path().join("CLAUDE.md").exists());
         assert!(root.path().join("CLAUDE.md.incoming").exists());
+        assert!(report.state.files.is_empty());
+
+        // The same version again leaves the staged copy as it is.
+        let report = run(root.path(), &[unit], &content, &report.state);
+        assert_eq!(report.outcomes, waiting(true));
+
+        // A newer one replaces it.
+        let (mut newer, content) = file_unit("CLAUDE.md", b"newer");
+        newer.review = true;
+        let report = run(root.path(), &[newer], &content, &report.state);
+        assert_eq!(report.outcomes, waiting(false));
+        assert_eq!(
+            fs::read(root.path().join("CLAUDE.md.incoming")).unwrap(),
+            b"newer"
+        );
     }
 
     #[test]
@@ -701,7 +762,7 @@ mod tests {
         // A later version waits beside it instead of replacing it.
         let (newer, content) = item("a", "AGENTS.md", b"newer");
         let report = run(root.path(), &[newer], &content, &report.state);
-        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Unrecorded)]);
+        assert_eq!(report.outcomes, [staged(Reason::Unrecorded)]);
         assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
     }
 
@@ -903,7 +964,7 @@ mod tests {
         fs::write(root.path().join(".claude/skills/review/notes.md"), "mine").unwrap();
         let (third, content) = unit(&[("SKILL.md", b"v3")]);
         let report = run(root.path(), &[third], &content, &report.state);
-        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Changed)]);
+        assert_eq!(report.outcomes, [staged(Reason::Changed)]);
         assert_eq!(
             fs::read(root.path().join(".thencee/incoming/skills/review/SKILL.md")).unwrap(),
             b"v3"

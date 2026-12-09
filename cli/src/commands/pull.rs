@@ -283,12 +283,14 @@ fn summary(
             }
         }
         match outcome {
-            Outcome::Staged(reason) => staged.push(json!({
+            Outcome::Staged(staging) => staged.push(json!({
                 "title": unit.title,
                 "path": unit.path,
                 "incoming": unit.incoming(),
-                "reason": reason.key(),
-                "detail": reason.describe(),
+                "reason": staging.reason.key(),
+                "detail": staging.reason.describe(),
+                "localCopy": staging.beside,
+                "stagedBefore": staging.again,
             })),
             Outcome::Failed(reason) => {
                 failed.push(json!({"title":unit.title,"path":unit.path,"reason":reason}))
@@ -351,9 +353,17 @@ fn summary(
             json!({"added":count.added,"updated":count.updated,"unchanged":count.unchanged,"staged":count.staged,"failed":count.failed}),
         );
     }
-    if !staged.is_empty() {
+    // Staged copies are listed once, by the pull that stages them.
+    let fresh = |beside: bool| {
+        staged
+            .iter()
+            .filter(move |item| item["localCopy"] == beside && item["stagedBefore"] == false)
+            .peekable()
+    };
+    let mut beside = fresh(true);
+    if beside.peek().is_some() {
         text.push_str("Kept your version; the incoming version is next to it:\n");
-        for item in &staged {
+        for item in beside {
             text.push_str(&format!(
                 "  {} → {} ({})\n",
                 item["path"].as_str().unwrap_or_default(),
@@ -361,6 +371,28 @@ fn summary(
                 item["detail"].as_str().unwrap_or_default()
             ));
         }
+    }
+    let mut review = fresh(false);
+    if review.peek().is_some() {
+        text.push_str("Staged for review:\n");
+        for item in review {
+            text.push_str(&format!(
+                "  {}: the team version is at {}\n",
+                item["path"].as_str().unwrap_or_default(),
+                item["incoming"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    let waiting = staged
+        .iter()
+        .filter(|item| item["stagedBefore"] == true)
+        .count();
+    if waiting > 0 {
+        text.push_str(&format!(
+            "{waiting} incoming version{} from earlier pulls still wait{} next to your files.\n",
+            if waiting == 1 { "" } else { "s" },
+            if waiting == 1 { "s" } else { "" }
+        ));
     }
     if !report.removed.is_empty() {
         text.push_str(&format!(

@@ -359,9 +359,9 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(
         output["staged"],
         json!([
-            {"title":"AGENTS.md","path":"AGENTS.md","incoming":"AGENTS.md.incoming","reason":"changed","detail":"changed since the last pull"},
-            {"title":"docs/CLAUDE.md","path":"docs/CLAUDE.md","incoming":"docs/CLAUDE.md.incoming","reason":"tracked","detail":"tracked by Git"},
-            {"title":"review","path":".agents/skills/review","incoming":".thencee/incoming/skills/review","reason":"changed","detail":"changed since the last pull"}
+            {"title":"AGENTS.md","path":"AGENTS.md","incoming":"AGENTS.md.incoming","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false},
+            {"title":"docs/CLAUDE.md","path":"docs/CLAUDE.md","incoming":"docs/CLAUDE.md.incoming","reason":"tracked","detail":"tracked by Git","localCopy":true,"stagedBefore":false},
+            {"title":"review","path":".agents/skills/review","incoming":".thencee/incoming/skills/review","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false}
         ])
     );
     assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
@@ -554,6 +554,43 @@ fn governed_projects_review_instruction_files() {
         ]
     );
     assert_eq!(output["kinds"]["memory"], counts(4, 0, 0, 0));
+
+    // Nothing is there yet, so the summary says the team version waits for
+    // review rather than that your version was kept.
+    let incoming = checkout.root.join("AGENTS.md.incoming");
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&incoming).unwrap());
+    fs::remove_file(checkout.root.join("docs/CLAUDE.md.incoming")).unwrap();
+    let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout.contains(
+            "Staged for review:\n  docs/CLAUDE.md: the team version is at docs/CLAUDE.md.incoming\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Kept your version"), "{}", run.stdout);
+    // An unchanged staged copy is neither rewritten nor listed again.
+    assert!(!run.stdout.contains("  AGENTS.md"), "{}", run.stdout);
+    assert!(run
+        .stdout
+        .contains("1 incoming version from earlier pulls still waits next to your files.\n"));
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::ino(&fs::metadata(&incoming).unwrap()),
+        inode
+    );
+    let output = pull(&home, &checkout);
+    let again: Vec<_> = output["staged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["localCopy"].clone(), item["stagedBefore"].clone()))
+        .collect();
+    assert_eq!(
+        again,
+        [(json!(false), json!(true)), (json!(false), json!(true))]
+    );
 }
 
 #[test]
