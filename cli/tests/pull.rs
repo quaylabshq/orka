@@ -1637,6 +1637,44 @@ fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
     assert_eq!(untracked(&checkout), Vec::<String>::new());
 }
 
+/// Pulls in several worktrees at once keep each other's blocks: one pull at
+/// a time reads and writes the shared exclude file.
+#[test]
+fn pulls_at_once_keep_every_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let exclude = checkout.root.join(".git/info/exclude");
+    let original = fs::read_to_string(&exclude).unwrap();
+    let roots = [
+        checkout.root.clone(),
+        add_worktree(&home, &checkout, "app-other"),
+        add_worktree(&home, &checkout, "app-third"),
+    ];
+    for root in &roots {
+        assert_eq!(home.run(root, &["pull"]).code, 0);
+    }
+    for _ in 0..10 {
+        fs::write(&exclude, &original).unwrap();
+        std::thread::scope(|scope| {
+            for root in &roots {
+                let home = &home;
+                scope.spawn(move || {
+                    let run = home.run(root, &["pull"]);
+                    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+                });
+            }
+        });
+        let text = fs::read_to_string(&exclude).unwrap();
+        for root in &roots {
+            assert!(text.contains(&block(root)), "{text}");
+        }
+    }
+    assert!(!checkout
+        .root
+        .join(".git/info/thencee-exclude.lock")
+        .exists());
+}
+
 /// Names and titles teammates set print on one line, without characters that
 /// reorder or hide text, and `--json` escapes DEL, the C1 controls and those
 /// characters.

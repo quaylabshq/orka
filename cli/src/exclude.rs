@@ -10,6 +10,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 const BLOCK_START: &str = "# thencee: files written by `thencee pull`";
@@ -103,6 +105,11 @@ pub fn update(
     recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
 ) -> Result<Update> {
     let file = git::exclude_file(root)?;
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    // Pulls in other worktrees read and write the same file.
+    let _lock = Lock::take(&file, WAIT)?;
     let current = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -163,12 +170,60 @@ pub fn update(
     let kept: BTreeSet<String> = paths.difference(&removed).cloned().collect();
     let updated = with_block(&current, &start, &kept, live.as_ref(), &removed);
     if updated != current {
-        if let Some(parent) = file.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         crate::files::atomic(&file, updated.as_bytes())?;
     }
     Ok(Update { file, visible })
+}
+
+/// How long a pull waits for another to finish with the exclude file.
+const WAIT: Duration = Duration::from_secs(10);
+/// A lock this old was left by a pull that stopped, so it goes.
+const STALE: Duration = Duration::from_secs(30);
+
+/// Git's exclude file, held by one pull at a time: a lock file beside it,
+/// which only one pull can create, and which goes when this is dropped.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(file: &Path, wait: Duration) -> Result<Lock> {
+        let path = file.with_file_name("thencee-exclude.lock");
+        let deadline = Instant::now() + wait;
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(Lock(path)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => {
+                    return Err(Error::failed(format!(
+                        "Can't create {}: {error}",
+                        display(&path)
+                    )))
+                }
+            }
+            let stale = fs::metadata(&path)
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE));
+            if stale {
+                let _ = fs::remove_file(&path);
+            } else if Instant::now() >= deadline {
+                return Err(Error::failed(format!(
+                    "another thencee pull is updating it. If none is running, remove {}",
+                    display(&path)
+                )));
+            } else {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 /// Whether `checkout` has a file of yours at `path`, which a block would
@@ -505,6 +560,39 @@ mod tests {
             with_block(&text, &start, &BTreeSet::new(), Some(&live), &removed),
             format!("{other}\n# edited\n{BLOCK_END}\n")
         );
+    }
+
+    /// One pull at a time holds the file. Another waits, then gives up; a
+    /// lock left by a pull that stopped long ago goes.
+    #[test]
+    fn one_pull_at_a_time_holds_the_exclude_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("exclude");
+        let held = Lock::take(&file, Duration::ZERO).unwrap();
+        let error = Lock::take(&file, Duration::from_millis(50)).err().unwrap();
+        assert!(
+            error
+                .message
+                .starts_with("another thencee pull is updating it. If none is running, remove "),
+            "{}",
+            error.message
+        );
+        drop(held);
+        let lock = folder.path().join("thencee-exclude.lock");
+        assert!(!lock.exists());
+
+        std::mem::forget(Lock::take(&file, Duration::ZERO).unwrap());
+        assert!(Lock::take(&file, Duration::ZERO).is_err());
+        fs::File::options()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - STALE * 2)
+            .unwrap();
+        let taken = Lock::take(&file, Duration::ZERO).unwrap();
+        assert!(lock.exists());
+        drop(taken);
+        assert!(!lock.exists());
     }
 
     #[test]
