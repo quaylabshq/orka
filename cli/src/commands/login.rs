@@ -129,15 +129,16 @@ pub fn login(
         }
     }
     // The new credential is stored first, so the old sign-in keeps working
-    // when it can't be. Only then is the old one revoked.
+    // when it can't be. Only then is the old one revoked, if its credential
+    // can be read.
     let old = config
         .session
         .clone()
-        .and_then(|current| {
-            let old = vault.load(current.store).ok()??;
-            Some((current, old))
+        .map(|current| {
+            let old = vault.load(current.store).ok().flatten();
+            (current, old)
         })
-        .filter(|(_, old)| *old != secret);
+        .filter(|(_, old)| old.as_ref() != Some(&secret));
     let store = match vault.save(&secret) {
         Ok(store) => store,
         Err(error) => {
@@ -177,12 +178,21 @@ pub fn login(
         )));
     }
     if let Some((current, old)) = old {
-        let revoked = Api::new(&current.server, Some(&old))
-            .ok()
-            .and_then(|api| api.send(Method::DELETE, "/v2/cli/credential", None).ok());
-        if !revoked.is_some_and(|reply| reply.status < 300 || reply.status == 401) {
+        let problem = match old {
+            None => Some(
+                "Couldn't read the previous sign-in's credential, so thencee couldn't revoke it",
+            ),
+            Some(old) => {
+                let revoked = Api::new(&current.server, Some(&old))
+                    .ok()
+                    .and_then(|api| api.send(Method::DELETE, "/v2/cli/credential", None).ok());
+                (!revoked.is_some_and(|reply| reply.status < 300 || reply.status == 401))
+                    .then_some("Couldn't revoke the previous sign-in")
+            }
+        };
+        if let Some(problem) = problem {
             warnings.push(format!(
-                "Couldn't revoke the previous sign-in on {}. It stays valid until {} unless you sign it out in {}.",
+                "{problem} on {}. It stays valid until {} unless you sign it out in {}.",
                 current.server,
                 describe_expiry(&current.expires_at),
                 connections_page(&current.server)

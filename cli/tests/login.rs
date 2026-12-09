@@ -396,6 +396,41 @@ fn an_interrupted_replace_keeps_the_new_server() {
         .all(|request| request.bearer() != Some(OTHER_CREDENTIAL)));
 }
 
+/// A previous sign-in whose credential can't be read can't be revoked, and
+/// login says so.
+#[test]
+fn an_unreadable_previous_credential_is_mentioned() {
+    let home = Home::new();
+    let server = service(ACCOUNT, CREDENTIAL);
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &server.origin],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    std::fs::write(home.state("credentials.json"), "{not json").unwrap();
+    let run = home.run(
+        &home.path,
+        &[
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &server.origin,
+            "--json",
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let warnings = run.json()["warnings"].clone();
+    assert!(
+        warnings[0].as_str().unwrap().starts_with(&format!(
+            "Couldn't read the previous sign-in's credential, so thencee couldn't revoke it on {}. It stays valid until ",
+            server.origin
+        )),
+        "{warnings}"
+    );
+    assert!(server.find("DELETE", "/v2/cli/credential").is_empty());
+}
+
 #[test]
 fn incomplete_sign_ins_are_revoked() {
     for missing in ["accountId", "expiresAt"] {
