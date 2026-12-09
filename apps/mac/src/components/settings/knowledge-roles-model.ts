@@ -7,6 +7,7 @@ import type {
 import type { KnowledgeRole } from "../../types.js";
 import { accessNames } from "../access/project-permissions.js";
 
+// Adapted from the knowledge roles API contract; the next protocol vendor update replaces the types down to KnowledgeRoleChange.
 export type KnowledgeRoleCategory = Exclude<PolicyClass, "env">;
 export type KnowledgeRoleReason =
   "publish" | "create" | "suggest" | "read" | "hidden";

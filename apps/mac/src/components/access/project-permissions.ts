@@ -16,6 +16,7 @@ import type {
 export interface GovernanceCatalog {
   role?: "owner" | "admin" | "member";
   rolePolicies?: RolePolicies | null;
+  // Adapted from the knowledge roles API contract; the next protocol vendor update replaces these fields.
   knowledgeRoles?: boolean;
   knowledgeRole?: KnowledgeRole | null;
   governed: boolean;
@@ -27,6 +28,7 @@ export interface GovernanceCatalog {
   pendingInvites?: {
     email: string;
     expiresAt: string;
+    // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this field.
     knowledgeRole?: KnowledgeRole | null;
   }[];
   memberRules: { userId: string; class: keyof ProjectRules; rule: ClassRule }[];
