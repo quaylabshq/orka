@@ -83,6 +83,7 @@ test("a privately retained skill leaves sync and Reviews quiet", async ({
 
 test("Needs you covers every project with one row per resource and one action each", async ({
   page,
+  browserName,
 }) => {
   await expect(chip(page)).toHaveAttribute("aria-label", "Needs you, 4 items");
   await expect(chip(page)).toHaveText("Needs you4");
@@ -136,7 +137,7 @@ test("Needs you covers every project with one row per resource and one action ea
   await expect(dialog.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
   await expect(dialog).not.toContainText("History");
   await expect(dialog).not.toContainText("All projects");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   await expect(showFewer).toBeFocused();
   await page.keyboard.press("Space");
   await expect(showMore).toBeFocused();
@@ -161,6 +162,7 @@ test("Needs you covers every project with one row per resource and one action ea
 
 test("a missing folder in another project leads the collapsed list", async ({
   page,
+  browserName,
 }) => {
   await page.setViewportSize({ width: 900, height: 640 });
   await page.evaluate(() => {
@@ -205,7 +207,7 @@ test("a missing folder in another project leads the collapsed list", async ({
   await expect(showMore).toHaveAttribute("aria-expanded", "false");
   await showMore.press("Space");
   await expect(release).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
   await expect(
     dialog.getByRole("button", { name: "View Docs migration" }),
   ).toBeFocused();
