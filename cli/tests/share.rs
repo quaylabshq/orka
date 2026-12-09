@@ -492,6 +492,21 @@ fn refusals_say_what_the_service_said() {
     let run = home.run(&checkout.root, &["share", &path]);
     assert_eq!(run.code, 1);
     assert_eq!(run.stderr.trim_end(), "thencee: Resource access denied");
+
+    // The service's words can't drive the terminal.
+    let service = Service::start(
+        false,
+        "member",
+        Answer::Fail(
+            403,
+            json!({"error":"\u{1b}[2J\u{1b}]0;Owned\u{7}Resource \u{1b}[31maccess\u{1b}[0m denied\r"}),
+        ),
+    );
+    let (home, checkout) = setup(&service, true);
+    let path = place(&home, &checkout, &service.case("memory"));
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 1);
+    assert_eq!(run.stderr, "thencee: Resource access denied\n");
 }
 
 #[test]

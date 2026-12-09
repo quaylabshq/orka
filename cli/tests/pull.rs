@@ -497,8 +497,12 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
     project.delete(DESIGN);
     // Left out, as when the grant narrows or access is hidden.
     project.hide(SHIP);
-    // Skipped: a later revision adds a file thencee won't write.
+    // Skipped: a later revision adds a file thencee won't write. Its title
+    // tries to recolour the terminal.
     project.update(SKILL, &[("config/.env", "TOKEN=1\n")]);
+    project.edit(SKILL, |skill| {
+        skill["title"] = json!("\u{1b}[31mreview\u{1b}[0m\u{1b}]8;;https://x.test\u{7}");
+    });
     let output = pull(&home, &checkout);
 
     assert_eq!(checkout.read("AGENTS.md"), agents);
@@ -531,6 +535,11 @@ fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
     );
     assert_eq!(output["skipped"][0]["resourceId"], SKILL);
     let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout.contains("Skipped:\n  review: ") && !run.stdout.contains('\u{1b}'),
+        "{}",
+        run.stdout
+    );
     assert!(
         run.stdout
             .contains("No longer in this pull; kept:\n  .agents/skills/review/\n"),

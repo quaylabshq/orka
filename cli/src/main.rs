@@ -68,7 +68,7 @@ fn print(output: Output, json: bool) -> i32 {
         }
         writeln!(stdout, "{value}")
     } else {
-        write!(stdout, "{}", output.text)
+        write!(stdout, "{}", printable(&output.text))
     };
     // A closed pipe (`thencee status | head`) isn't worth a panic.
     let _ = written.and_then(|()| stdout.flush());
@@ -82,7 +82,81 @@ fn fail(error: Error, json: bool) -> i32 {
             json!({"ok":false,"error":{"code":error.kind.code(),"message":error.message}})
         );
     } else {
-        eprintln!("thencee: {}", error.message);
+        eprintln!("thencee: {}", printable(&error.message));
     }
     error.kind.exit_code()
+}
+
+/// Text without terminal control. Messages carry the service's words and
+/// teammates' titles, so escape sequences and control characters other than
+/// newlines and tabs are dropped: nothing can move the cursor, recolour the
+/// terminal or rewrite what thencee printed. JSON output escapes them anyway.
+fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        // A control sequence: CSI up to its final byte, or a string such as
+        // OSC up to BEL or ST. Any other escape takes one more character.
+        let csi = match c {
+            '\n' | '\t' => {
+                out.push(c);
+                continue;
+            }
+            '\u{1b}' => match chars.next() {
+                Some('[') => true,
+                Some(']' | 'P' | 'X' | '^' | '_') => false,
+                Some('\n') => {
+                    out.push('\n');
+                    continue;
+                }
+                _ => continue,
+            },
+            '\u{9b}' => true,
+            '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => false,
+            c if c.is_control() => continue,
+            c => {
+                out.push(c);
+                continue;
+            }
+        };
+        // The sequence's body goes too. A line break always ends it.
+        while let Some(c) = chars.next() {
+            if c == '\n' {
+                out.push(c);
+                break;
+            }
+            if csi && ('\u{40}'..='\u{7e}').contains(&c) {
+                break;
+            }
+            if !csi && matches!(c, '\u{7}' | '\u{9c}') {
+                break;
+            }
+            if !csi && c == '\u{1b}' {
+                chars.next_if_eq(&'\\');
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::printable;
+
+    #[test]
+    fn terminal_control_is_dropped() {
+        assert_eq!(printable("plain\ttext\n"), "plain\ttext\n");
+        assert_eq!(printable("\u{1b}[31mred\u{1b}[0m\r"), "red");
+        assert_eq!(printable("\u{1b}[2J\u{1b}[1;1HDenied"), "Denied");
+        // A hyperlink and a window title, ended by BEL and by ST.
+        assert_eq!(
+            printable("\u{1b}]8;;https://x.test\u{7}link\u{1b}]8;;\u{1b}\\ \u{1b}]0;title\u{7}"),
+            "link "
+        );
+        assert_eq!(printable("\u{9b}2Jgone\u{0}\u{7f}"), "gone");
+        // An unended string stops at the line's end.
+        assert_eq!(printable("a\u{1b}]0;never ended\nnext"), "a\nnext");
+        assert_eq!(printable("\u{1b}c\u{1b}"), "");
+    }
 }
