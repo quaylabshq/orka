@@ -443,36 +443,52 @@ fn managed(root: &Path, rule: &str) -> Result<bool> {
     let Ok(text) = fs::read_to_string(exclude_file(root)?) else {
         return Ok(false);
     };
-    let mut inside = false;
-    for (index, line) in text.lines().enumerate() {
-        if line.starts_with(BLOCK_START) {
-            inside = true;
-        } else if line == BLOCK_END {
-            inside = false;
-        } else if let Some(source) = rule
-            .strip_suffix(&format!(":{}:{line}", index + 1))
-            .filter(|_| inside)
-        {
-            return Ok(Path::new(source).ends_with("info/exclude"));
+    let lines: Vec<&str> = text.lines().collect();
+    for (start, end) in blocks(&lines) {
+        for (index, line) in lines.iter().enumerate().take(end).skip(start + 1) {
+            if let Some(source) = rule.strip_suffix(&format!(":{}:{line}", index + 1)) {
+                return Ok(Path::new(source).ends_with("info/exclude"));
+            }
         }
     }
     Ok(false)
 }
 
-/// Replaces the managed block that begins with `start` in an exclude file's
-/// text, keeping everything else.
-fn with_block(text: &str, start: &str, paths: &BTreeSet<String>) -> String {
-    let mut kept = Vec::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if line == start {
-            inside = true;
-        } else if inside && line == BLOCK_END {
-            inside = false;
-        } else if !inside {
-            kept.push(line);
+/// thencee's blocks in an exclude file's lines, as the indexes of their start
+/// and end lines. A start with no end before the next start, or before the
+/// end of the file, makes no block: what follows it may be yours.
+fn blocks(lines: &[&str]) -> Vec<(usize, usize)> {
+    let mut found = Vec::new();
+    let mut open = None;
+    for (index, line) in lines.iter().enumerate() {
+        if line.starts_with(BLOCK_START) {
+            open = Some(index);
+        } else if *line == BLOCK_END {
+            if let Some(start) = open.take() {
+                found.push((start, index));
+            }
         }
     }
+    found
+}
+
+/// Replaces the managed block that begins with `start` in an exclude file's
+/// text, keeping everything else. A start line of that block with no end
+/// goes, and the lines after it stay.
+fn with_block(text: &str, start: &str, paths: &BTreeSet<String>) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut dropped: BTreeSet<usize> = blocks(&lines)
+        .into_iter()
+        .filter(|(first, _)| lines[*first] == start)
+        .flat_map(|(first, last)| first..=last)
+        .collect();
+    dropped.extend((0..lines.len()).filter(|index| lines[*index] == start));
+    let mut kept: Vec<&str> = lines
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !dropped.contains(index))
+        .map(|(_, line)| *line)
+        .collect();
     while kept.last().is_some_and(|line| line.trim().is_empty()) {
         kept.pop();
     }
@@ -644,5 +660,25 @@ mod tests {
             with_block(&fewer, &start, &BTreeSet::new()),
             "# mine\n*.log\n"
         );
+    }
+
+    #[test]
+    fn a_block_without_its_end_keeps_the_lines_after_it() {
+        let start = block_start(Path::new("/work/app"));
+        let other = block_start(Path::new("/work/other"));
+        let paths = BTreeSet::from([".thencee/".to_owned()]);
+        let text = format!("# mine\n{start}\n/.thencee/\n*.log\n");
+        assert_eq!(
+            with_block(&text, &start, &paths),
+            format!("# mine\n/.thencee/\n*.log\n\n{start}\n/.thencee/\n{BLOCK_END}\n")
+        );
+        // Another worktree's block after an unfinished one of ours stays whole.
+        let text = format!("{start}\n*.log\n{other}\n/AGENTS.md\n{BLOCK_END}\n");
+        assert_eq!(
+            with_block(&text, &start, &BTreeSet::new()),
+            format!("*.log\n{other}\n/AGENTS.md\n{BLOCK_END}\n")
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(blocks(&lines), [(2, 4)]);
     }
 }
