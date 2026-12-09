@@ -259,28 +259,36 @@ Sync refreshes the OpenCode and Antigravity mirrors at most once per sync
 interval; the Library still refreshes them whenever it lists sessions. With the
 default 15-minute interval, a manual sync within that window does not pick up
 new OpenCode or Antigravity turns, while a new Pi turn is sent by the next sync.
-A sync spends at most 30 seconds exporting changed OpenCode sessions. A refresh
-that runs out of that time is not finished, so the next sync continues it
-without waiting for the interval, starting with any export it stopped. A large
-backlog, such as existing history at the first sync, therefore takes several
-syncs, each exporting what fits in 30 seconds. The first export of a sync has
-all of that time. An export that fails, or does not finish in its own time, is
-skipped for that sync and tried again at the next refresh, after the others;
-one stopped only because the sync's time ran out does not count as timing out.
-On macOS and Linux each export runs in its own process group, so Orka stops it
-together with anything it started. On Windows Orka stops only the OpenCode
-process itself. A stopped export records no error and does not hold the
-project. After three timeouts in a row Orka prints the session's ID to its
-standard error, and the Library reports the failed export when it refreshes.
+A sync spends at most 30 seconds listing and exporting changed OpenCode
+sessions. The first export of a sync has whatever time the listing left. A
+refresh is finished once each changed session has been exported, or has had
+that whole time once in this interval. Until then the next sync continues
+without waiting for the interval, starting with any export it stopped early. A
+large backlog, such as existing history at the first sync, therefore takes
+several syncs, each exporting what fits in 30 seconds. One sync can spend that
+time twice, in its first scan and again in the scan before it pulls, so a first
+sync with a backlog can hold the project for about a minute. A session whose
+export runs out of a whole sync's time counts as timing out and waits for the
+next interval; one stopped early does not count. A failed export is tried again
+at the next refresh. On macOS and Linux each export runs in its own process
+group, so Orka stops it together with anything it started. On Windows Orka
+stops only the OpenCode process itself. A stopped export records no error and
+does not hold the project. After three timeouts in a row, one per interval,
+Orka prints the session's ID to its standard error, and the Library reports the
+failed export when it refreshes.
 
 A copy, continuation or fork carries the shared sessions it came from in
 `contextSources`, whether it is shared automatically or by hand: the session it
 was opened from, recorded when Orka opened or continued it, the session OpenCode
 (`fork.sessionID`) or Pi (`parentSession`) forked it from, and theirs in turn.
 In a governed project the service hides it from anyone who cannot read all of
-them, as it does for a Codex or Claude copy it makes itself. The service accepts
-at most 100 sources for one session, so a session that would name more is
-shared only by hand.
+them, as it does for a Codex or Claude copy it makes itself. Recorded sources
+that are not sessions, such as memories, are named as recorded, as for Codex
+and Claude sessions. The service refuses more than 100 sources for one
+resource. A session that would name more is not shared automatically, and once
+shared it stops updating, with its new turns shown as local edits. Shared by
+hand, it is refused with "Too many context references" and shows as **Upload
+refused**, as a Codex or Claude session would.
 
 These sessions are never shared automatically:
 

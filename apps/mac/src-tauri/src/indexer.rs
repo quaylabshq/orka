@@ -902,7 +902,7 @@ fn collect_with_session(
             let header = crate::agent_sessions::header(path);
             json!(
                 crate::agent_sessions::lineage(
-                    db, project, &id, source, logical, native_id, &header
+                    db, project, &id, source, logical, native_id, &header, false
                 )?
                 .sources
             )
@@ -1212,16 +1212,51 @@ pub(crate) fn may_share_automatically(
         })))
 }
 
-/// The identity a scan of this project gives an agent session it finds only
-/// as another session's parent, as the Library lists it.
+/// The identity a scan of this project gives an agent session at `logical`,
+/// as the Library lists it.
 pub(crate) fn agent_session_id(
     db: &rusqlite::Connection,
     project: &Value,
     source: &str,
     native_id: &str,
+    logical: &str,
 ) -> Result<String> {
-    let logical = format!("{source}/{native_id}");
-    Ok(scanned_identity(db, project, "session", source, &logical, Some(native_id))?.0)
+    Ok(scanned_identity(db, project, "session", source, logical, Some(native_id))?.0)
+}
+
+/// The path a scan gives a session: under the session it continues when the
+/// handoff `origin` in this project started it.
+fn session_logical(tool: &str, id: &str, origin: Option<&Value>) -> Result<String> {
+    Ok(match origin {
+        Some(origin) => format!(
+            "{tool}/forks/{}/{}/{id}",
+            origin["parentId"].as_str().ok_or("Missing parent")?,
+            origin["destination"]
+                .as_str()
+                .ok_or("Missing destination")?,
+        ),
+        None => format!("{tool}/{id}"),
+    })
+}
+
+/// The path a scan gives an agent session found only as another session's
+/// parent. Its file is read only when a handoff could have started it.
+pub(crate) fn agent_session_logical(
+    db: &rusqlite::Connection,
+    project: &Value,
+    source: &str,
+    native_id: &str,
+    path: &Path,
+) -> Result<String> {
+    let records = if crate::session_forks::handoffs_into(db, project, source)? {
+        history::read_session(path)
+            .and_then(|bytes| native::complete_records(&bytes))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let origin = crate::session_forks::handoff_origin(db, project, source, &records)?;
+    session_logical(source, native_id, origin.as_ref())
 }
 
 /// A Pi, OpenCode or Antigravity session found by a sync scan.
@@ -1291,11 +1326,19 @@ fn collect_agent_session(
     // be traced, or includes a session automatic sharing may not publish, is
     // shared only by hand. One already shared keeps every source it named and
     // keeps updating.
-    let lineage =
-        crate::agent_sessions::lineage(db, project, id, source, logical, native_id, &header)?;
     // The cached resource, never the binding: an OpenCode copy's binding keeps
     // the revision 0 base it was opened with.
     let base_revision = shared["revision"].as_u64().unwrap_or(0);
+    let lineage = crate::agent_sessions::lineage(
+        db,
+        project,
+        id,
+        source,
+        logical,
+        native_id,
+        &header,
+        base_revision == 0,
+    )?;
     let mut sources = lineage.sources;
     for known in shared["contextSources"].as_array().into_iter().flatten() {
         if !sources.contains(known) {
@@ -1980,16 +2023,7 @@ fn collect_oversized_session(
     }
     scope.pin(&checkout, tool, &id)?;
     let handoff = crate::session_forks::handoff_origin(db, project, tool, &records)?;
-    let logical = match handoff {
-        Some(origin) => format!(
-            "{tool}/forks/{}/{}/{id}",
-            origin["parentId"].as_str().ok_or("Missing parent")?,
-            origin["destination"]
-                .as_str()
-                .ok_or("Missing destination")?,
-        ),
-        None => format!("{tool}/{id}"),
-    };
+    let logical = session_logical(tool, &id, handoff.as_ref())?;
     let title = match tool {
         "codex" => native::codex_thread_title(&id).unwrap_or(native_title),
         // Later records can select a different branch from this prefix.
@@ -3236,17 +3270,7 @@ fn scan_source(
                 if governed_snapshot_handoffs && tool == "antigravity" && handoff.is_some() {
                     native::bind_handoff(db, project_id, &id, &records)?;
                 }
-                let logical = if let Some(origin) = &handoff {
-                    format!(
-                        "{tool}/forks/{}/{}/{id}",
-                        origin["parentId"].as_str().ok_or("Missing parent")?,
-                        origin["destination"]
-                            .as_str()
-                            .ok_or("Missing destination")?
-                    )
-                } else {
-                    format!("{tool}/{id}")
-                };
+                let logical = session_logical(tool, &id, handoff.as_ref())?;
                 let native_parent =
                     crate::session_forks::native_parent(tool, &id, &records).map(str::to_owned);
                 let checkout_scope = &checkout.scope;

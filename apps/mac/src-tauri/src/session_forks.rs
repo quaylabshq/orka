@@ -469,6 +469,26 @@ pub fn handoff(
     )
 }
 
+/// Handoffs in this project that could start a session of `tool`.
+fn handoffs(db: &Connection, project: &Value, tool: &str) -> Result<Vec<Value>> {
+    let mut handoffs = db::rows(
+        db,
+        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%'",
+        &[],
+    )?;
+    handoffs.retain(|handoff| {
+        handoff["projectId"] == project["id"]
+            && handoff["sourceId"].as_str() == project["sourceId"].as_str()
+            && handoff["tool"] == tool
+    });
+    Ok(handoffs)
+}
+
+/// Whether a handoff in this project could have started a session of `tool`.
+pub fn handoffs_into(db: &Connection, project: &Value, tool: &str) -> Result<bool> {
+    Ok(!handoffs(db, project, tool)?.is_empty())
+}
+
 pub fn handoff_origin(
     db: &Connection,
     project: &Value,
@@ -483,20 +503,9 @@ pub fn handoff_origin(
             _ => false,
         }
     }
-    for handoff in db::rows(
-        db,
-        "SELECT value FROM meta WHERE key LIKE 'sessionForkHandoff:%'",
-        &[],
-    )? {
-        if handoff["projectId"] == project["id"]
-            && handoff["sourceId"].as_str() == project["sourceId"].as_str()
-            && handoff["tool"] == tool
-            && handoff["path"]
-                .as_str()
-                .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
-        {
-            return Ok(Some(handoff));
-        }
-    }
-    Ok(None)
+    Ok(handoffs(db, project, tool)?.into_iter().find(|handoff| {
+        handoff["path"]
+            .as_str()
+            .is_some_and(|path| records.iter().any(|record| mentions(record, path)))
+    }))
 }

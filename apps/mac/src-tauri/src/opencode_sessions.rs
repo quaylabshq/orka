@@ -45,6 +45,18 @@ static FAILED_EXPORTS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new()
 /// not had a whole export's time. The next refresh exports them first.
 static CUT_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// Sessions whose export timed out with all of a sync's time since the last
+/// finished refresh. Later syncs skip them until the next interval.
+static WAITING_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// How many times in a row a session's export timed out.
+#[cfg(test)]
+pub(crate) fn timeouts(id: &str) -> u32 {
+    FAILED_EXPORTS
+        .lock()
+        .map_or(0, |failed| failed.get(id).copied().unwrap_or(0))
+}
+
 /// Timeouts in a row after which a session's export is logged as stuck.
 const STUCK_AFTER: u32 = 3;
 
@@ -305,7 +317,9 @@ fn ensure_directory(directory: &Path) -> Result<()> {
 /// (including its worktrees). Sessions OpenCode no longer lists for those
 /// directories leave the mirror; a listing failure removes nothing. No export
 /// starts or keeps running past `deadline`; `Ok(false)` means changed sessions
-/// were left for the next refresh, which should not wait for the interval.
+/// were left for the next refresh, which should not wait for the interval. A
+/// session that times out with all of a sync's time is tried once per
+/// interval.
 pub(crate) fn refresh(
     db: &rusqlite::Connection,
     root: &Path,
@@ -380,10 +394,20 @@ pub(crate) fn refresh(
             .is_ok_and(|failed| failed.contains_key(id))
     };
     let cut = |id: &str| CUT_EXPORTS.lock().is_ok_and(|cut| cut.contains(id));
+    let waiting = |id: &str| {
+        WAITING_EXPORTS
+            .lock()
+            .is_ok_and(|waiting| waiting.contains(id))
+    };
     changed.sort_by_key(|(id, _)| (!cut(id), failed(id)));
+    // A sync's refresh is finished once each changed session is exported or
+    // has had all of a sync's time in this interval.
     let mut complete = true;
     let mut first = true;
     for (id, cwd) in changed {
+        if deadline.is_some() && waiting(id) {
+            continue;
+        }
         let until = Instant::now() + COMMAND_TIMEOUT;
         let until = deadline.map_or(until, |deadline| deadline.min(until));
         if Instant::now() >= until {
@@ -404,20 +428,27 @@ pub(crate) fn refresh(
                 .map_err(|_| "Unknown OpenCode export format".into())
         })
         .and_then(|export| records(&export));
-        // The first export has all the time the sync has left. One after it
-        // that runs out of that time was stopped early, not slow: it is not
-        // counted as timing out, and the next refresh exports it first unless
-        // it has already timed out on its own.
+        // The first export has all the time the sync has left after the
+        // listing. One after it that runs out of that time was stopped early,
+        // not slow: it is not counted as timing out, and the next sync exports
+        // it first. One that timed out with all of it waits for the next
+        // interval.
+        let whole = deadline.is_some() && first;
         let cut_short = deadline.is_some() && !first;
         first = false;
-        if cut_short && exported.as_ref().is_err_and(|error| error == TIMED_OUT) {
-            if !failed(id) {
+        if exported.as_ref().is_err_and(|error| error == TIMED_OUT) {
+            if cut_short {
                 if let Ok(mut cut) = CUT_EXPORTS.lock() {
                     cut.insert(id.to_owned());
                 }
+                complete = false;
+                continue;
             }
-            complete = false;
-            continue;
+            if whole {
+                if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
+                    waiting.insert(id.to_owned());
+                }
+            }
         }
         let result = match exported {
             Ok(records) if records[0]["id"] == id && records[0]["cwd"] == cwd => {
@@ -450,6 +481,12 @@ pub(crate) fn refresh(
             }
         }
         failures.extend(result.err());
+    }
+    if deadline.is_some() && complete {
+        // The next interval tries each waiting session again.
+        if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
+            waiting.clear();
+        }
     }
     if !failures.is_empty() {
         // A sync that left changed sessions unexported continues at the next

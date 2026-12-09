@@ -707,9 +707,10 @@ fn a_slow_opencode_export_cannot_hold_a_refresh_past_its_deadline() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    // The next refresh exports the other session first.
+    // The next refresh exports the other session. The slow one had a whole
+    // sync's time, so it waits for the next interval and the refresh is done.
     let (result, took) = refresh();
-    assert_eq!(result, Ok(false));
+    assert_eq!(result, Ok(true));
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert!(mirrored(&quick) && !mirrored(&slow));
 
@@ -1168,9 +1169,9 @@ fn pi_path(native: &str) -> PathBuf {
 
 /// The lineage a sync finds for a Pi session of this folder.
 fn pi_lineage(f: &Fixture, native: &str, logical: &str) -> agent_sessions::Lineage {
-    let id = indexer::agent_session_id(&f.db, &f.project, "pi", native).unwrap();
+    let id = indexer::agent_session_id(&f.db, &f.project, "pi", native, logical).unwrap();
     let header = agent_sessions::header(&pi_path(native));
-    agent_sessions::lineage(&f.db, &f.project, &id, "pi", logical, native, &header).unwrap()
+    agent_sessions::lineage(&f.db, &f.project, &id, "pi", logical, native, &header, true).unwrap()
 }
 
 #[tokio::test]
@@ -1324,10 +1325,9 @@ async fn a_shared_fork_whose_parent_can_no_longer_be_traced_keeps_updating_with_
 }
 
 #[tokio::test]
-async fn a_session_naming_more_sources_than_the_service_accepts_is_shared_only_by_hand() {
-    for count in [100, 101] {
-        let (f, service, owner) = connected(service_for("pi", true)).await;
-        let session = AgentSession::start(&f, "pi");
+async fn a_session_naming_more_sources_than_the_service_accepts_is_not_shared_automatically() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    let record = |session: &AgentSession, count: usize| {
         let sources = (0..count)
             .map(|n| format!("source-{n}"))
             .collect::<Vec<_>>();
@@ -1341,19 +1341,87 @@ async fn a_session_naming_more_sources_than_the_service_accepts_is_shared_only_b
             &json!(sources),
         )
         .unwrap();
-        for _ in 0..2 {
-            later(&f);
-            assert!(!sync_once(&f, &owner).await);
-        }
-        let pushed = service.pushed("pi");
-        if count == 100 {
-            assert_eq!(pushed.len(), 1);
-            assert_eq!(pushed[0]["contextSources"], json!(sources));
-        } else {
-            assert_eq!(pushed, Vec::<Value>::new());
-            assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
-        }
+        sources
+    };
+    let within = AgentSession::start(&f, "pi");
+    let sources = record(&within, 100);
+    let beyond = AgentSession::start(&f, "pi");
+    record(&beyond, 101);
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
     }
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0]["logicalPath"], format!("pi/{}", within.id));
+    assert_eq!(pushed[0]["contextSources"], json!(sources));
+
+    // Once a shared session would name more, its new turns stay on this Mac
+    // and its row shows them as local edits.
+    record(&within, 101);
+    within.write(&f, &["First turn", "Second turn"]);
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    assert_eq!(service.pushed("pi").len(), 1);
+    assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
+    let id = within.resource_id(&f);
+    let row = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["resourceId"] == id)
+        .cloned()
+        .unwrap();
+    assert_eq!(row["localChanges"], true, "{row}");
+}
+
+/// Another session the fake OpenCode lists, exported like `template` after
+/// `sleep` seconds, and listed first when it is the newest.
+fn listed_opencode(f: &Fixture, template: &AgentSession, id: &str, sleep: &str, newest: bool) {
+    let fixtures = f._home.path().join("opencode-fixtures");
+    let export = fs::read_to_string(fixtures.join(format!("{}.json", template.id))).unwrap();
+    fs::write(
+        fixtures.join(format!("{id}.json")),
+        export.replace(&template.id, id),
+    )
+    .unwrap();
+    fs::write(fixtures.join(format!("{id}.sleep")), sleep).unwrap();
+    let mut list: Vec<Value> =
+        serde_json::from_slice(&fs::read(fixtures.join("list.json")).unwrap()).unwrap();
+    let mut entry = list
+        .iter()
+        .find(|entry| entry["id"] == template.id)
+        .unwrap()
+        .clone();
+    entry["id"] = json!(id);
+    if newest {
+        list.insert(0, entry);
+    } else {
+        list.push(entry);
+    }
+    fs::write(fixtures.join("list.json"), json!(list).to_string()).unwrap();
+    template.touch_opencode(f, id);
+}
+
+/// How many times the fake OpenCode has run.
+fn opencode_calls(f: &Fixture) -> usize {
+    fs::read_to_string(f._home.path().join("opencode-fixtures/calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+fn opencode_mirrored(id: &str) -> bool {
+    crate::opencode_sessions::directory()
+        .unwrap()
+        .join(format!("{id}.jsonl"))
+        .exists()
+}
+
+fn new_opencode_id() -> String {
+    format!("ses_{}", uuid::Uuid::new_v4().simple())
 }
 
 #[tokio::test]
@@ -1361,47 +1429,13 @@ async fn an_opencode_backlog_a_sync_ran_out_of_time_for_continues_at_the_next_sy
     let (f, _service, _owner) = connected(service_for("opencode", true)).await;
     let template = AgentSession::start(&f, "opencode");
     indexer::scan(&f.db, &f.project).unwrap();
-    let fixtures = f._home.path().join("opencode-fixtures");
-    let export = fs::read_to_string(fixtures.join(format!("{}.json", template.id))).unwrap();
-    let mut list: Vec<Value> =
-        serde_json::from_slice(&fs::read(fixtures.join("list.json")).unwrap()).unwrap();
     // Each export takes two seconds, and a sync has three for them.
-    let ids = [(); 4].map(|_| format!("ses_{}", uuid::Uuid::new_v4().simple()));
-    let mut add = |id: &str, newest: bool| {
-        fs::write(
-            fixtures.join(format!("{id}.json")),
-            export.replace(&template.id, id),
-        )
-        .unwrap();
-        fs::write(fixtures.join(format!("{id}.sleep")), "2").unwrap();
-        let mut entry = list[0].clone();
-        entry["id"] = json!(id);
-        if newest {
-            list.insert(0, entry);
-        } else {
-            list.push(entry);
-        }
-        fs::write(fixtures.join("list.json"), json!(list).to_string()).unwrap();
-        template.touch_opencode(&f, id);
-    };
+    let ids = [(); 4].map(|_| new_opencode_id());
     for id in &ids[..3] {
-        add(id, false);
+        listed_opencode(&f, &template, id, "2", false);
     }
     crate::opencode_sessions::TEST_EXPORTS.with(|time| time.set(Some(Duration::from_secs(3))));
-    let mirrored = || {
-        ids.clone().map(|id| {
-            crate::opencode_sessions::directory()
-                .unwrap()
-                .join(format!("{id}.jsonl"))
-                .exists()
-        })
-    };
-    let calls = || {
-        fs::read_to_string(fixtures.join("calls.log"))
-            .unwrap_or_default()
-            .lines()
-            .count()
-    };
+    let mirrored = || ids.clone().map(|id| opencode_mirrored(&id));
     later(&f);
 
     // The first sync exports one session and runs out of time during the
@@ -1409,7 +1443,7 @@ async fn an_opencode_backlog_a_sync_ran_out_of_time_for_continues_at_the_next_sy
     // even when OpenCode lists a newer session first.
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(mirrored(), [true, false, false, false]);
-    add(&ids[3], true);
+    listed_opencode(&f, &template, &ids[3], "2", true);
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(mirrored(), [true, true, false, false]);
     indexer::scan(&f.db, &f.project).unwrap();
@@ -1418,9 +1452,64 @@ async fn an_opencode_backlog_a_sync_ran_out_of_time_for_continues_at_the_next_sy
     assert_eq!(mirrored(), [true, true, true, true]);
 
     // Finished, the mirror waits for the sync interval again.
-    let before = calls();
+    let before = opencode_calls(&f);
     indexer::scan(&f.db, &f.project).unwrap();
-    assert_eq!(calls(), before);
+    assert_eq!(opencode_calls(&f), before);
+}
+
+#[tokio::test]
+async fn opencode_exports_that_time_out_with_a_whole_sync_wait_for_the_next_interval() {
+    let (f, _service, _owner) = connected(service_for("opencode", true)).await;
+    let template = AgentSession::start(&f, "opencode");
+    indexer::scan(&f.db, &f.project).unwrap();
+    // Two sessions that OpenCode never exports in a sync's time.
+    let stuck = [(); 2].map(|_| new_opencode_id());
+    for id in &stuck {
+        listed_opencode(&f, &template, id, "10", false);
+    }
+    crate::opencode_sessions::TEST_EXPORTS.with(|time| time.set(Some(Duration::from_secs(2))));
+    let timeouts = || {
+        stuck
+            .clone()
+            .map(|id| crate::opencode_sessions::timeouts(&id))
+    };
+    later(&f);
+
+    // Each has one sync's whole time, then the refresh is finished.
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(timeouts(), [1, 0]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(timeouts(), [1, 1]);
+    let before = opencode_calls(&f);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(opencode_calls(&f), before);
+
+    // The next interval tries them again.
+    later(&f);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(timeouts(), [2, 1]);
+}
+
+#[tokio::test]
+async fn a_stuck_opencode_export_is_counted_while_other_sessions_keep_changing() {
+    let (f, _service, _owner) = connected(service_for("opencode", true)).await;
+    let template = AgentSession::start(&f, "opencode");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let stuck = new_opencode_id();
+    listed_opencode(&f, &template, &stuck, "10", false);
+    crate::opencode_sessions::TEST_EXPORTS.with(|time| time.set(Some(Duration::from_secs(2))));
+    later(&f);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(crate::opencode_sessions::timeouts(&stuck), 1);
+
+    // In the next interval a new session changes before each sync. The stuck
+    // session still has one sync's whole time, so its timeouts are counted.
+    later(&f);
+    for _ in 0..2 {
+        listed_opencode(&f, &template, &new_opencode_id(), "0", true);
+        indexer::scan(&f.db, &f.project).unwrap();
+    }
+    assert_eq!(crate::opencode_sessions::timeouts(&stuck), 2);
 }
 
 #[tokio::test]
@@ -1518,4 +1607,82 @@ async fn a_pi_fork_of_a_shared_session_names_it() {
     let pushed = pushed_pi(&service, &fork);
     assert_eq!(pushed.len(), 1, "{pushed:?}");
     assert_eq!(pushed[0]["contextSources"], json!([id]));
+}
+
+#[tokio::test]
+async fn a_fork_of_a_held_handoff_continuation_is_held_too() {
+    for change in ["removed", "hidden"] {
+        let (f, service, owner) = connected(service_for("pi", true)).await;
+        fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+        let teammate = teammates_session(&f, "pi");
+        let teammate_id = teammate["resourceId"].as_str().unwrap();
+        // A handoff from the teammate's session, continued in Pi here.
+        let handoff = f._home.path().join("handoff.md");
+        fs::write(&handoff, "Handoff").unwrap();
+        crate::session_forks::handoff(&f.db, &teammate, "pi", "terminal", &handoff).unwrap();
+        let continued = uuid::Uuid::new_v4().to_string();
+        fs::write(
+            pi_path(&continued),
+            native::encode(&[
+                json!({"type":"session","version":3,"id":continued,"cwd":f.root}),
+                json!({"type":"message","id":"user-0","parentId":null,"message":{"role":"user","content":format!("Continue from {}", handoff.display())}}),
+                json!({"type":"message","id":"assistant-0","parentId":"user-0","message":{"role":"assistant","content":"Continued"}}),
+            ]),
+        )
+        .unwrap();
+        // The teammate's session is then removed from the team, or hidden.
+        let mut pulled = teammate.clone();
+        pulled["revision"] = json!(4);
+        if change == "removed" {
+            pulled["deleted"] = json!(true);
+        } else {
+            pulled["access"] = json!({"mode":"hidden"});
+        }
+        sync::apply_event(&f.db, &json!({"resource":pulled,"conflicts":[]})).unwrap();
+
+        // Neither the continuation nor a fork of it is shared automatically.
+        let fork = pi_session(&f, json!({"parentSession": pi_path(&continued)}));
+        for _ in 0..2 {
+            later(&f);
+            sync_once(&f, &owner).await;
+        }
+        assert_eq!(service.pushed("pi"), Vec::<Value>::new(), "{change}");
+        assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new(), "{change}");
+        // Shared by hand, the fork names the teammate's session.
+        assert_eq!(
+            selected_share(&f, &library_id(&f, &fork))["contextSources"],
+            json!([teammate_id, "restricted-plan"]),
+            "{change}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_removed_memory_a_session_was_opened_with_is_named_without_holding_it() {
+    let (mut f, service, owner) = connected(service_for("pi", true)).await;
+    govern(&mut f);
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let memory = uuid::Uuid::new_v4().to_string();
+    db::upsert(
+        &f.db,
+        "resources",
+        &memory,
+        &project,
+        &json!({"resourceId":memory,"projectId":project,"kind":"memory","source":"shared","logicalPath":format!("knowledge/{memory}.md"),"title":"Removed memory","owner":owner,"revision":2,"deleted":true,"files":[]}),
+    )
+    .unwrap();
+    let session = AgentSession::start(&f, "pi");
+    db::set(
+        &f.db,
+        &format!("sessionSources:{project}:{}", session.id),
+        &json!([memory]),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = service.pushed("pi");
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0]["contextSources"], json!([memory]));
 }

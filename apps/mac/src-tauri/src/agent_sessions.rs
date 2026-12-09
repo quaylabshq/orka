@@ -151,7 +151,7 @@ pub(crate) fn subagent(source: &str, header: &Value) -> bool {
 }
 
 /// The most `contextSources` the service accepts for one resource
-/// (`server/internal/server/permissions.go`); more is refused.
+/// (`server/internal/server/permissions.go`); it refuses more with a 400.
 pub(crate) const MAX_CONTEXT_SOURCES: usize = 100;
 
 /// Where a Pi, OpenCode or Antigravity session's turns came from.
@@ -159,14 +159,17 @@ pub(crate) struct Lineage {
     /// The shared sessions it carries turns from. The service hides it from
     /// anyone who cannot read all of them, as it does for a copy it makes.
     pub(crate) sources: Vec<Value>,
-    /// False when part of its history cannot be traced, is a session automatic
-    /// sharing may not publish, or names more sources than the service
-    /// accepts. A session not yet shared is then shared only by hand.
+    /// False when part of its history cannot be traced or, when `checks` was
+    /// asked for, is a session automatic sharing may not publish. A session not
+    /// yet shared is then shared only by hand.
     pub(crate) known: bool,
 }
 
 /// The lineage of a session: the shared session a copy or continuation was
 /// opened from, the session the agent forked it from, and theirs in turn.
+/// `checks` also decides whether automatic sharing may carry each of them,
+/// which only an unpublished session's automatic share needs.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn lineage(
     db: &rusqlite::Connection,
     project: &Value,
@@ -175,10 +178,12 @@ pub(crate) fn lineage(
     logical: &str,
     native_id: &str,
     header: &Value,
+    checks: bool,
 ) -> Result<Lineage> {
     let mut walk = Walk {
         db,
         project,
+        checks,
         lineage: Lineage {
             sources: Vec::new(),
             known: true,
@@ -186,15 +191,13 @@ pub(crate) fn lineage(
         seen: HashSet::from([id.to_owned(), format!("{source}:{native_id}")]),
     };
     walk.session(Some(id), source, Some(logical), native_id, header)?;
-    if walk.lineage.sources.len() > MAX_CONTEXT_SOURCES {
-        walk.lineage.known = false;
-    }
     Ok(walk.lineage)
 }
 
 struct Walk<'a> {
     db: &'a rusqlite::Connection,
     project: &'a Value,
+    checks: bool,
     lineage: Lineage,
     seen: HashSet<String>,
 }
@@ -230,7 +233,10 @@ impl Walk<'_> {
         }
         let live = shared && cached["deleted"] != true && cached["access"]["mode"] != "hidden";
         let source = cached["source"].as_str().unwrap_or("");
-        if !live && !crate::indexer::may_share_automatically(self.db, self.project, id, source)? {
+        if self.checks
+            && !live
+            && !crate::indexer::may_share_automatically(self.db, self.project, id, source)?
+        {
             self.lineage.known = false;
         }
         Ok(())
@@ -254,7 +260,8 @@ impl Walk<'_> {
         header: &Value,
     ) -> Result<()> {
         // Sources a continuation was opened with, as the session launcher and
-        // handoffs record them.
+        // handoffs record them, named as Codex and Claude sessions name them.
+        // A session among them is one this session carries turns from.
         let project = self.project["id"].as_str().ok_or("Missing project")?;
         for known in crate::native::session_sources(self.db, project, native_id)?
             .as_array()
@@ -264,7 +271,7 @@ impl Walk<'_> {
             self.add(known.clone());
             if let Some(id) = known.as_str() {
                 let cached = self.cached(id)?;
-                if !cached.is_null() {
+                if cached["kind"] == "session" {
                     self.carried(id, &cached)?;
                 }
             }
@@ -330,15 +337,20 @@ impl Walk<'_> {
             self.lineage.known = false;
             return Ok(());
         }
-        // A session of this Mac that was never shared. Only one a scan of this
-        // project would share itself may be carried.
-        let id = crate::indexer::agent_session_id(self.db, self.project, source, native_id)?;
-        if !self.in_project(source, path)?
-            || !crate::indexer::may_share_automatically(self.db, self.project, &id, source)?
+        // A session of this Mac that was never shared, at the path and
+        // identity a scan gives it. Only one a scan of this project would
+        // share itself may be carried.
+        let logical =
+            crate::indexer::agent_session_logical(self.db, self.project, source, native_id, path)?;
+        let id =
+            crate::indexer::agent_session_id(self.db, self.project, source, native_id, &logical)?;
+        if self.checks
+            && (!self.in_project(source, path)?
+                || !crate::indexer::may_share_automatically(self.db, self.project, &id, source)?)
         {
             self.lineage.known = false;
         }
-        self.session(Some(&id), source, None, native_id, &header)
+        self.session(Some(&id), source, Some(&logical), native_id, &header)
     }
 
     /// Whether a session file belongs to this project's connected folder or
