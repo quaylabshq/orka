@@ -55,33 +55,51 @@ pub fn parse_time(text: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc))
 }
 
-/// "8 Jan 2027 at 18:10 UTC (in 29 days)", or the raw text if it isn't a time.
+/// "8 Jan 2027 at 18:10 UTC", or the raw text if it isn't a time.
+pub fn describe_date(text: &str) -> String {
+    parse_time(text)
+        .map(|time| time.format("%-d %b %Y at %H:%M UTC").to_string())
+        .unwrap_or_else(|| text.to_owned())
+}
+
+/// "8 Jan 2027 at 18:10 UTC (in 30 days)", or the raw text if it isn't a time.
 pub fn describe_expiry(expires_at: &str) -> String {
-    let Some(time) = parse_time(expires_at) else {
-        return expires_at.to_owned();
-    };
-    let date = time.format("%-d %b %Y at %H:%M UTC");
-    let left = time - Utc::now();
-    if left.num_seconds() <= 0 {
-        format!("{date} (expired)")
-    } else if left.num_days() >= 1 {
-        let days = left.num_days();
-        format!("{date} (in {days} day{})", if days == 1 { "" } else { "s" })
-    } else {
-        format!("{date} (in less than a day)")
+    match days_left(expires_at) {
+        Some(days) => format!("{} ({})", describe_date(expires_at), in_days(days)),
+        None => expires_at.to_owned(),
     }
 }
 
-/// Days left before `expires_at`, rounded down; negative once it has passed.
+/// "in 3 days", "in less than a day" or "expired", for `days_left`.
+pub fn in_days(days: i64) -> String {
+    match days {
+        ..=0 => "expired".into(),
+        1 => "in less than a day".into(),
+        days => format!("in {days} days"),
+    }
+}
+
+/// Days left before `expires_at`, rounded up so a fresh 30-day sign-in has
+/// 30 and its last day has 1; -1 once it has passed.
 pub fn days_left(expires_at: &str) -> Option<i64> {
     parse_time(expires_at).map(|time| {
-        let left = time - Utc::now();
-        if left.num_seconds() < 0 {
+        let seconds = (time - Utc::now()).num_seconds();
+        if seconds <= 0 {
             -1
         } else {
-            left.num_days()
+            (seconds + 86_399) / 86_400
         }
     })
+}
+
+/// Where you sign out a thencee sign-in yourself: the Dashboard for Orka
+/// Cloud, or the server's own page.
+pub fn connections_page(server: &str) -> &'static str {
+    if server == config::DEFAULT_SERVER {
+        "Orka Dashboard under Account → Cloud connections"
+    } else {
+        "your server's connections page"
+    }
 }
 
 /// Whether the grant can save changes. `None` when there is no grant to read.
@@ -152,7 +170,7 @@ impl Signed {
                 if days_left(&session.expires_at).is_some_and(|days| days < 0) {
                     return Err(Error::sign_in(format!(
                         "Your thencee sign-in expired on {}. {SIGN_IN}",
-                        describe_expiry(&session.expires_at)
+                        describe_date(&session.expires_at)
                     )));
                 }
                 (Some(session.account_id.clone()), session.grant.clone())
@@ -265,13 +283,21 @@ mod tests {
 
     #[test]
     fn expiry_is_readable() {
-        let soon =
-            (Utc::now() + chrono::Duration::days(2) + chrono::Duration::hours(1)).to_rfc3339();
-        assert!(describe_expiry(&soon).ends_with("(in 2 days)"));
-        assert_eq!(days_left(&soon), Some(2));
-        let past = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
-        assert!(describe_expiry(&past).ends_with("(expired)"));
-        assert_eq!(days_left(&past), Some(-1));
+        let later = |hours: i64| (Utc::now() + chrono::Duration::hours(hours)).to_rfc3339();
+        // A fresh 30-day sign-in, a moment later.
+        let fresh =
+            (Utc::now() + chrono::Duration::days(30) - chrono::Duration::seconds(5)).to_rfc3339();
+        assert!(describe_expiry(&fresh).ends_with("(in 30 days)"));
+        assert_eq!(days_left(&fresh), Some(30));
+        assert!(describe_expiry(&later(49)).ends_with("(in 3 days)"));
+        assert!(describe_expiry(&later(5)).ends_with("(in less than a day)"));
+        assert_eq!(days_left(&later(5)), Some(1));
+        assert!(describe_expiry(&later(-1)).ends_with("(expired)"));
+        assert_eq!(days_left(&later(-1)), Some(-1));
         assert_eq!(describe_expiry("soon"), "soon");
+        assert_eq!(
+            describe_date("2026-12-01T00:00:00Z"),
+            "1 Dec 2026 at 00:00 UTC"
+        );
     }
 }

@@ -172,8 +172,17 @@ impl Api {
 
 pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes, reconnect Hosted MCP with \"Save changes from the thencee CLI\" turned on, ask your assistant for a new ticket, and run `thencee login --ticket <ticket>` again.";
 
-pub const SIGN_IN_AGAIN: &str =
-    "Your thencee sign-in expired or was revoked. Ask your assistant for a new ticket, then run `thencee login --ticket <ticket>`.";
+/// What to do about a sign-in the service no longer accepts, after the
+/// service's own words. Revoking a Hosted MCP connection signs out its
+/// sign-ins, and a new ticket needs the connection back.
+pub fn sign_in_again(said: &str) -> String {
+    let said = if said.is_empty() {
+        "Your thencee sign-in expired or was revoked."
+    } else {
+        said
+    };
+    format!("{said} If its Hosted MCP connection was revoked, reconnect Hosted MCP first. Then ask your assistant for a new ticket and run `thencee login --ticket <ticket>`.")
+}
 
 /// Turns an error answer into a message, with the sign-in errors from the
 /// CLI contract spelled out.
@@ -187,7 +196,7 @@ pub fn failure(status: u16, body: &Value) -> Error {
     let message = server_text(body);
     let message = message.as_str();
     match (status, code) {
-        (401, _) => Error::sign_in(SIGN_IN_AGAIN),
+        (401, _) => Error::sign_in(sign_in_again(message)),
         (403, "cli_route_unavailable") => {
             Error::failed("This server doesn't let the thencee CLI do that.")
         }
@@ -212,15 +221,29 @@ mod tests {
 
     #[test]
     fn errors_map_to_plain_messages() {
-        let expired = failure(401, &json!({"error":"x","code":"cli_credential_invalid"}));
-        assert_eq!(expired.kind, Kind::SignIn);
-        assert_eq!(expired.message, SIGN_IN_AGAIN);
         let contract: Value =
             serde_json::from_str(include_str!("../tests/fixtures/cli-login.json")).unwrap();
         let refusal = |name: &str| {
             let error = &contract["errors"][name];
             failure(error["status"].as_u64().unwrap() as u16, &error["body"]).message
         };
+        let expired = &contract["errors"]["credentialInvalid"]["body"];
+        assert_eq!(failure(401, expired).kind, Kind::SignIn);
+        assert_eq!(
+            refusal("credentialInvalid"),
+            "This thencee sign-in expired or was revoked. Sign in again with a new ticket. If its Hosted MCP connection was revoked, reconnect Hosted MCP first. Then ask your assistant for a new ticket and run `thencee login --ticket <ticket>`."
+        );
+        assert!(failure(401, &Value::Null)
+            .message
+            .starts_with("Your thencee sign-in expired or was revoked. If its Hosted MCP"));
+        assert_eq!(
+            refusal("cliLoginUnavailable"),
+            "This server has turned off thencee sign-in."
+        );
+        assert_eq!(
+            failure(403, &contract["errors"]["cliLoginUnavailable"]["body"]).kind,
+            Kind::Failed
+        );
         assert_eq!(refusal("readOnly"), READ_ONLY);
         assert_eq!(refusal("projectNotGranted"), "Project access denied");
         assert_eq!(

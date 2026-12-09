@@ -433,16 +433,31 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
         run.stdout
     );
 
-    let revoked = Server::start(|_| {
+    let answer = contract()["errors"]["credentialInvalid"].clone();
+    let revoked = Server::start(move |_| {
         reply(
-            401,
-            json!({"error":"Sign in again","code":"cli_credential_invalid"}),
+            answer["status"].as_u64().unwrap() as u16,
+            answer["body"].clone(),
         )
     });
     home.sign_in(&revoked.origin, grant());
     let run = home.run(&home.path, &["status", "--json"]);
     assert_eq!(run.code, 3);
     assert_eq!(run.json()["state"], "revoked");
+    // An ended sign-in has no access or expiry to show, and the service's
+    // words come with what to do.
+    let run = home.run(&home.path, &["status"]);
+    assert_eq!(run.code, 3);
+    assert!(
+        !run.stdout.contains("Access:") && !run.stdout.contains("Expires:"),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout.contains("This thencee sign-in expired or was revoked. Sign in again with a new ticket. If its Hosted MCP connection was revoked, reconnect Hosted MCP first."),
+        "{}",
+        run.stdout
+    );
 
     let mut config = home.read_state("config.json");
     config["session"]["server"] = json!("http://127.0.0.1:9");
@@ -450,13 +465,93 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
     std::fs::write(home.state("config.json"), config.to_string()).unwrap();
     let run = home.run(&home.path, &["status"]);
     assert_eq!(run.code, 3);
-    assert!(run.stdout.contains("expired"), "{}", run.stdout);
-    assert_eq!(home.run(&home.path, &["pull"]).code, 3);
+    assert!(
+        run.stdout
+            .contains("This sign-in expired on 1 Jan 2020 at 00:00 UTC."),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Expires:") && !run.stdout.contains("Access:"));
+    let run = home.run(&home.path, &["pull"]);
+    assert_eq!(run.code, 3);
+    assert!(
+        run.stderr
+            .contains("Your thencee sign-in expired on 1 Jan 2020 at 00:00 UTC. "),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("(expired)"));
+}
+
+/// A server can turn thencee sign-in off. The sign-in isn't over, so nothing
+/// treats it as signed out, and `logout` still clears this machine.
+#[test]
+fn a_server_that_turned_sign_in_off_is_not_a_sign_out() {
+    let home = Home::new();
+    let answer = contract()["errors"]["cliLoginUnavailable"].clone();
+    let server = Server::start(move |_| {
+        reply(
+            answer["status"].as_u64().unwrap() as u16,
+            answer["body"].clone(),
+        )
+    });
+    home.sign_in(&server.origin, grant());
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 1);
+    let status = run.json();
+    assert_eq!(status["state"], "unavailable");
+    assert_eq!(status["signedIn"], true);
+    let run = home.run(&home.path, &["status"]);
+    assert!(
+        run.stdout
+            .contains("This server has turned off thencee sign-in."),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("cached state"));
+    assert!(home.state("credentials.json").exists());
+
+    let run = home.run(&home.path, &["logout"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout.contains("This server has turned off thencee sign-in. The credential was removed from this machine only.")
+            && run.stdout.contains("unless you sign it out in your server's connections page."),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Cloud connections"));
+    assert!(!home.state("credentials.json").exists());
+    assert!(home.read_state("config.json")["session"].is_null());
+}
+
+#[test]
+fn signing_out_an_ended_sign_in_says_so() {
+    let home = Home::new();
+    let server = Server::start(|_| {
+        reply(
+            401,
+            json!({"error":"This thencee sign-in expired or was revoked. Sign in again with a new ticket.","code":"cli_credential_invalid"}),
+        )
+    });
+    home.sign_in(&server.origin, grant());
+    let run = home.run(&home.path, &["logout", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json()["alreadySignedOut"], true);
+    home.sign_in(&server.origin, grant());
+    let run = home.run(&home.path, &["logout"]);
+    assert!(
+        run.stdout
+            .contains("The sign-in had already expired or been signed out."),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("was revoked"));
 }
 
 #[test]
 fn status_warns_before_expiry() {
     let home = Home::new();
+    // Days round up: a day and a half is 2 days.
     let expires = (chrono::Utc::now() + chrono::Duration::hours(36))
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let server = Server::start(move |_| {
@@ -470,10 +565,11 @@ fn status_warns_before_expiry() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(
         run.stdout
-            .contains("Warning: this sign-in expires in 1 day."),
+            .contains("Warning: this sign-in expires in 2 days."),
         "{}",
         run.stdout
     );
+    assert!(run.stdout.contains("(in 2 days)"), "{}", run.stdout);
     assert!(run.stdout.contains("read-only"));
 }
 

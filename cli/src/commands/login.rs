@@ -1,4 +1,4 @@
-use super::{describe_expiry, describe_grant, now, Output};
+use super::{connections_page, describe_expiry, describe_grant, now, Output};
 use crate::api::{self, Api};
 use crate::config::{self, Session};
 use crate::credentials::{self, Secret, Vault};
@@ -142,9 +142,10 @@ pub fn login(
             .and_then(|api| api.send(Method::DELETE, "/v2/cli/credential", None).ok());
         if !revoked.is_some_and(|reply| reply.status < 300 || reply.status == 401) {
             warnings.push(format!(
-                "Couldn't revoke the previous sign-in on {}. It stays valid until {} unless you revoke it in Cloud connections.",
+                "Couldn't revoke the previous sign-in on {}. It stays valid until {} unless you sign it out in {}.",
                 current.server,
-                describe_expiry(&current.expires_at)
+                describe_expiry(&current.expires_at),
+                connections_page(&current.server)
             ));
         }
     }

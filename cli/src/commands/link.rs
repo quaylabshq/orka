@@ -33,6 +33,12 @@ pub fn link(project: Option<String>) -> Result<Output> {
                 .collect();
             match matches.as_slice() {
                 [only] => *only,
+                [] if remotes.keys.as_ref().is_ok_and(Vec::is_empty) => {
+                    return Err(Error::failed(format!(
+                        "This checkout has no Git remote, so thencee can't tell which project it belongs to.{}",
+                        choices(&available)
+                    )))
+                }
                 [] => {
                     return Err(Error::failed(format!(
                         "No project available to this sign-in matches this checkout's Git remote.{}",

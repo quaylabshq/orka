@@ -1,10 +1,11 @@
-use super::{days_left, describe_expiry, describe_grant, now, Output};
-use crate::api::{Api, SIGN_IN_AGAIN};
+use super::{days_left, describe_date, describe_expiry, describe_grant, in_days, now, Output};
+use crate::api::{self, Api};
 use crate::config::{self, Link};
 use crate::credentials::{self, Origin, SIGN_IN};
 use crate::desktop;
 use crate::error::{Kind, Result};
 use crate::paths::display;
+use reqwest::Method;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -30,7 +31,9 @@ pub fn status() -> Result<Output> {
         .clone()
         .filter(|_| credential.origin != Origin::Environment);
     let api = Api::new(&credential.server, Some(&credential.secret))?;
-    let live = api.get("/v2/cli/credential");
+    let live = api
+        .send(Method::GET, "/v2/cli/credential", None)
+        .map_err(|(_, error)| error);
     let mut account = session.as_ref().map(|session| session.account_id.clone());
     let mut expires_at = session.as_ref().map(|session| session.expires_at.clone());
     let mut grant = session
@@ -40,8 +43,11 @@ pub fn status() -> Result<Output> {
     let mut checked_at = session
         .as_ref()
         .and_then(|session| session.checked_at.clone());
+    // What the service said when it refused the credential.
+    let mut said = String::new();
     let state = match &live {
-        Ok(live) => {
+        Ok(reply) if reply.status == 200 => {
+            let live = &reply.body;
             if let Some(id) = live["accountId"].as_str() {
                 account = Some(id.to_owned());
             }
@@ -54,8 +60,16 @@ pub fn status() -> Result<Output> {
             checked_at = Some(now());
             "live"
         }
-        Err(error) if error.kind == Kind::SignIn => "revoked",
-        Err(_) => "cached",
+        Ok(reply) if reply.status == 401 => {
+            said = api::sign_in_again(&api::server_text(&reply.body));
+            "revoked"
+        }
+        // The sign-in still holds, but the server has turned thencee off.
+        Ok(reply) if reply.body["code"] == "cli_login_unavailable" => {
+            said = api::server_text(&reply.body);
+            "unavailable"
+        }
+        _ => "cached",
     };
     let expired = expires_at
         .as_deref()
@@ -85,17 +99,22 @@ pub fn status() -> Result<Output> {
             None => format!("Account: {account}"),
         });
     }
-    if !grant.is_null() {
+    // A sign-in that ended has no access left to describe.
+    let ended = matches!(state, "revoked" | "expired");
+    if !grant.is_null() && !ended {
         lines.push(format!("Access: {}", describe_grant(&grant)));
     }
-    if let Some(expiry) = &expires_at {
+    if let Some(expiry) = expires_at.as_deref().filter(|_| !ended) {
         lines.push(format!("Expires: {}", describe_expiry(expiry)));
     }
     lines.push(format!("Credential: {}", credential.origin.describe()));
     match state {
         "live" => {}
-        "revoked" => lines.push(SIGN_IN_AGAIN.into()),
-        "expired" => lines.push(format!("This sign-in has expired. {SIGN_IN}")),
+        "revoked" | "unavailable" => lines.push(said.clone()),
+        "expired" => lines.push(format!(
+            "This sign-in expired on {}. {SIGN_IN}",
+            describe_date(expires_at.as_deref().unwrap_or_default())
+        )),
         _ => lines.push(match &checked_at {
             Some(at) => format!(
                 "Couldn't reach {}; this is the cached state from {at}.",
@@ -109,14 +128,14 @@ pub fn status() -> Result<Output> {
     }
     let days = expires_at.as_deref().and_then(days_left);
     if state == "live" || state == "cached" {
-        if let Some(days) = days.filter(|days| (0..3).contains(days)) {
+        if let Some(days) = days.filter(|days| (1..=3).contains(days)) {
             lines.push(format!(
                 "Warning: this sign-in expires {}. Ask your assistant for a new ticket and sign in again.",
-                if days == 0 { "within a day".to_owned() } else { format!("in {days} day{}", if days == 1 { "" } else { "s" }) }
+                in_days(days)
             ));
         }
     }
-    json["signedIn"] = json!(state == "live" || state == "cached");
+    json["signedIn"] = json!(matches!(state, "live" | "cached" | "unavailable"));
     json["state"] = json!(state);
     json["server"] = json!(credential.server);
     json["accountId"] = json!(account);
@@ -129,10 +148,10 @@ pub fn status() -> Result<Output> {
     json["credential"] = json!(credential.origin.key());
     json["checkedAt"] = json!(checked_at);
     let output = finish(lines, json, &links, desktop.as_deref());
-    Ok(if matches!(state, "revoked" | "expired") {
-        output.with_code(Kind::SignIn)
-    } else {
-        output
+    Ok(match state {
+        "revoked" | "expired" => output.with_code(Kind::SignIn),
+        "unavailable" => output.with_code(Kind::Failed),
+        _ => output,
     })
 }
 

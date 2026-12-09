@@ -1,5 +1,5 @@
-use super::{describe_expiry, Output};
-use crate::api::Api;
+use super::{connections_page, describe_expiry, Output};
+use crate::api::{self, Api};
 use crate::config;
 use crate::credentials::{self, Vault};
 use crate::error::Result;
@@ -9,9 +9,12 @@ use serde_json::json;
 pub fn logout() -> Result<Output> {
     let mut config = config::load()?;
     let token_set = credentials::token_variable_set();
+    let token_server =
+        credentials::server_variable()?.unwrap_or_else(|| config::DEFAULT_SERVER.into());
     let token_note = format!(
-        "{} is set; thencee doesn't revoke it. Unset it to stop using it, or revoke it in Cloud connections.",
-        credentials::TOKEN_VARIABLE
+        "{} is set; thencee doesn't revoke it. Unset it to stop using it, or sign it out in {}.",
+        credentials::TOKEN_VARIABLE,
+        connections_page(&token_server)
     );
     let Some(session) = config.session.take() else {
         let mut text = String::from("thencee isn't signed in on this machine.\n");
@@ -28,37 +31,49 @@ pub fn logout() -> Result<Output> {
     let keyring = credentials::system_keyring();
     let vault = Vault::new(keyring.as_ref());
     let mut warnings = Vec::new();
-    let revoked = match vault.load(session.store) {
+    let page = connections_page(&session.server);
+    let stays = format!(
+        "It stays valid until {} unless you sign it out in {page}.",
+        describe_expiry(&session.expires_at)
+    );
+    // Whether the service revoked the credential now, and whether it had
+    // already expired or been revoked.
+    let (revoked, already) = match vault.load(session.store) {
         Ok(Some(secret)) => {
             match Api::new(&session.server, Some(&secret))?.send(
                 Method::DELETE,
                 "/v2/cli/credential",
                 None,
             ) {
-                // 401: the credential had already expired or been revoked.
-                Ok(reply) if reply.status < 300 || reply.status == 401 => true,
+                Ok(reply) if reply.status < 300 => (true, false),
+                Ok(reply) if reply.status == 401 => (true, true),
+                // While the server has turned thencee sign-in off, the
+                // credential can only leave this machine.
+                Ok(reply) if reply.body["code"] == "cli_login_unavailable" => {
+                    warnings.push(format!(
+                        "{} The credential was removed from this machine only. {stays}",
+                        api::server_text(&reply.body)
+                    ));
+                    (false, false)
+                }
                 Ok(reply) => {
                     warnings.push(format!(
-                        "{} refused to revoke the credential (HTTP {}). It stays valid until {} unless you revoke it in Cloud connections.",
+                        "{} refused to revoke the credential: {} {stays}",
                         session.server,
-                        reply.status,
-                        describe_expiry(&session.expires_at)
+                        api::failure(reply.status, &reply.body).message
                     ));
-                    false
+                    (false, false)
                 }
                 Err((_, error)) => {
-                    warnings.push(format!(
-                        "{error} The credential stays valid until {} unless you revoke it in Cloud connections.",
-                        describe_expiry(&session.expires_at)
-                    ));
-                    false
+                    warnings.push(format!("{error} {stays}"));
+                    (false, false)
                 }
             }
         }
-        Ok(None) => false,
+        Ok(None) => (false, false),
         Err(error) => {
             warnings.push(error.message);
-            false
+            (false, false)
         }
     };
     warnings.extend(vault.delete()?);
@@ -67,7 +82,9 @@ pub fn logout() -> Result<Output> {
         warnings.push(token_note);
     }
     let mut text = format!("Signed out of {}.\n", session.server);
-    if revoked {
+    if already {
+        text.push_str("The sign-in had already expired or been signed out.\n");
+    } else if revoked {
         text.push_str("The credential was revoked.\n");
     }
     for warning in &warnings {
@@ -75,6 +92,6 @@ pub fn logout() -> Result<Output> {
     }
     Ok(Output::new(
         text,
-        json!({"signedOut":true,"server":session.server,"revoked":revoked,"warnings":warnings}),
+        json!({"signedOut":true,"server":session.server,"revoked":revoked,"alreadySignedOut":already,"warnings":warnings}),
     ))
 }

@@ -89,6 +89,18 @@ fn explains_when_no_project_or_several_match() {
     // Archived projects aren't offered.
     assert!(!run.stderr.contains("old-project"));
 
+    // Without a remote there's nothing to match.
+    let local = Checkout::new("app", None);
+    let run = home.run(&local.root, &["link"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains(
+            "This checkout has no Git remote, so thencee can't tell which project it belongs to. Run `thencee link --project <id>` with one of:"
+        ),
+        "{}",
+        run.stderr
+    );
+
     let app = Checkout::new("app", Some("https://github.com/org/app"));
     let run = home.run(&app.root, &["link"]);
     assert_eq!(run.code, 1);
