@@ -570,6 +570,35 @@ test("unsaved permission edits wait before the review, and offline stops it", as
   ).toBeVisible();
 });
 
+test("the review says why Confirm roles waits while offline", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  const offline = dialog.getByText(
+    "You’re offline. Reconnect to confirm roles.",
+    { exact: true },
+  );
+  await expect(confirm).toBeEnabled();
+  await expect(offline).toHaveCount(0);
+  const setOnline = (online: boolean) =>
+    page.evaluate((online) => {
+      (window as any).settingsState.sync.online = online;
+    }, online);
+  await setOnline(false);
+  await expect(offline).toBeVisible({ timeout: 10000 });
+  await expect(confirm).toBeDisabled();
+  await setOnline(true);
+  await expect(offline).toHaveCount(0, { timeout: 10000 });
+  await expect(confirm).toBeEnabled();
+});
+
 test("a review that loads slowly returns focus to Review roles when it closes", async ({
   page,
 }) => {

@@ -331,6 +331,9 @@ export function ReviewRoles({
         />
         I reviewed the roles for every current Admin and Member.
       </label>
+      {!online && (
+        <p role="status">You’re offline. Reconnect to confirm roles.</p>
+      )}
     </Modal>
   );
 }
