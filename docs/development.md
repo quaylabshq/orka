@@ -22,6 +22,10 @@ Maintainers with backend release artifacts run `bun run backend:update -- vX.Y.Z
 
 Build the debug executable and run `bun run test:plugin-native`. The runner uses an isolated broker, a synthetic service, a test Keychain, and disposable agent homes. Use `python3 -B scripts/plugin-native-acceptance.py --binary <path>` to select another debug executable. See the [plugin guide](../plugins/orka/README.md).
 
+## thencee CLI
+
+`cli/` holds thencee, a standalone command-line client for machines without the desktop app, such as cloud agents and CI. It is its own Cargo workspace with its own lock file and doesn't depend on the desktop crate. Until the shared engine is extracted, it carries copies of the app functions it must match; each copy names its source, and golden tests compare the copies' output with the app's. When you change one of those functions, update the copy too. See the [CLI guide](../cli/README.md).
+
 ## Native session storage benchmark
 
 Use `scripts/benchmark-session-storage.py` on macOS with a pinned base, repeated runs, and a separate output file. The harness measures the same synthetic session catalog, reads, exports, and retry fixtures across the two revisions.

@@ -1,0 +1,127 @@
+# thencee
+
+thencee brings a project's shared context into a Git checkout from the command line, and shares one local item back. It works with Orka Cloud and self-hosted Orka services. Orka is being renamed thencee; the CLI already uses the new name.
+
+This is an alpha. It pulls once when you ask; it doesn't keep folders in sync.
+
+## Install
+
+```sh
+npx thencee --help
+```
+
+Or install it with `npm install --global thencee`. The `thencee` package runs a binary from a platform package that npm installs alongside it:
+
+| Platform                                | Package                                                        |
+| --------------------------------------- | -------------------------------------------------------------- |
+| macOS on Apple silicon and Intel        | `@thencee/cli-darwin-arm64`, `@thencee/cli-darwin-x64`         |
+| Linux with glibc, x64 and arm64         | `@thencee/cli-linux-x64-gnu`, `@thencee/cli-linux-arm64-gnu`   |
+| Linux with musl (Alpine), x64 and arm64 | `@thencee/cli-linux-x64-musl`, `@thencee/cli-linux-arm64-musl` |
+| Windows, x64 and arm64                  | `@thencee/cli-win32-x64-msvc`, `@thencee/cli-win32-arm64-msvc` |
+
+The platform packages are optional dependencies, and nothing runs at install time. If npm was told to skip optional dependencies (`--omit=optional`, `--no-optional` or `omit=optional` in `.npmrc`), thencee says so; install it again without that setting.
+
+The glibc builds need glibc 2.34 or later, as on Ubuntu 22.04, Debian 12 and RHEL 9. On an older Linux, install the static musl build instead with `npm install --global thencee --libc=musl`; thencee uses it when the glibc package is missing.
+
+## Sign in
+
+Ask an assistant that is connected to Orka's Hosted MCP to sign in thencee. It gives you a command like this:
+
+```sh
+npx thencee login --server https://api.tryorka.ai --ticket thencee_ticket_…
+```
+
+- The ticket works once and expires after 10 minutes. Don't save it.
+- The sign-in lasts 30 days from the moment you run `login` and is never renewed. Ask for a new ticket before it ends; `thencee status` warns you in the last three days.
+- thencee gets the access of the assistant's connection: the same projects, and read-only unless the connection allows "Save changes from the thencee CLI".
+- `--label <text>` names this sign-in in the connection settings, up to 64 characters.
+- thencee keeps one sign-in. Signing in to another server or account needs `--replace`; the earlier credential is then revoked.
+
+`thencee logout` revokes the credential on the server and removes it from this machine. Linked checkouts stay linked.
+
+## Cloud sandboxes and CI
+
+Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it.
+
+thencee never prints a credential. In a sandbox an assistant can also run `thencee login` itself; without a keychain the credential is kept in `~/.thencee/credentials.json` for that sandbox.
+
+## Commands
+
+Every command takes `--json` and then prints one JSON object with `"ok"`; failures add `"error": {"code", "message"}`.
+
+| Command                                                                            | What it does                                                                                                                                                 |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]` | Exchanges a ticket for a 30-day credential. The default server is `https://api.tryorka.ai`.                                                                  |
+| `thencee logout`                                                                   | Revokes and removes the credential.                                                                                                                          |
+| `thencee status`                                                                   | Shows the server, account, access, expiry, linked checkouts and whether Orka for Mac is installed. Offline, it shows the last known state and says so.       |
+| `thencee link [--project <id>]`                                                    | Binds the current Git checkout to a project. Without `--project` it picks the project whose repository matches the checkout's Git remote.                    |
+| `thencee pull`                                                                     | Writes the linked project's shared memory, instruction files, skills and plans into the checkout, once.                                                      |
+| `thencee share <path> [--project <id>]`                                            | Shares one instruction file (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`), Claude memory file, Codex or Claude plan, or skill folder. Needs write access. |
+
+`link` refuses the home folder, disk roots and system folders. `share` reports the service's answer: published, waiting for an owner's review, a conflict, held aside, rejected, or a review that is already closed. When the answer is lost on the way, running the same command again is safe; the request ID stays the same.
+
+| Exit code | Meaning                                                            |
+| --------- | ------------------------------------------------------------------ |
+| 0         | Done                                                               |
+| 1         | Error                                                              |
+| 2         | Usage error                                                        |
+| 3         | Sign-in needed, expired or revoked                                 |
+| 4         | Refused because Orka for Mac keeps folders on this machine in sync |
+
+## What is written where
+
+On this machine, in `~/.thencee/`:
+
+- `config.json`: the sign-in's server, account, access and expiry, and this machine's device ID. No secrets.
+- The credential goes to the system keychain: macOS Keychain, Windows Credential Manager or the Linux Secret Service, under the service `thencee` and account `cli`. When no keychain answers, for example on a server without a desktop session, it goes to `credentials.json`. On macOS and Linux that file is readable only by you (0600, in a 0700 folder). Windows has no such modes; the file relies on your user profile, which other standard users can't read.
+- `links.json`: linked checkouts.
+- `state/`: what the last pull wrote in each checkout, so the next pull can tell your edits apart.
+
+In the checkout, `pull` uses the same layout as Orka for Mac, with `.thencee/` in place of `.orka/`:
+
+| Shared item       | Destination                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Memory            | `.thencee/memory/`, with an index in `.thencee/memory/index.md`. Projects with owner review keep each memory in `.thencee/memory/resources/<id>/content.md`. |
+| Instruction files | Their place in the checkout, such as `AGENTS.md` or `docs/CLAUDE.md`. Projects with owner review stage them as `<file>.incoming` for you to check.           |
+| Skills            | `.agents/skills/<name>/` and `.claude/skills/<name>/`                                                                                                        |
+| Plans             | `.codex/plans/` or `.claude/plans/` (or Claude's `plansDirectory` setting), and `.thencee/plans/` for anything else                                          |
+
+Unlike the app, thencee doesn't write into Claude Code's own memory folder outside the checkout.
+
+A pull never overwrites your work. It writes a file when it is missing or still exactly what the last pull wrote. If you changed it, Git tracks it, or thencee didn't write it, the incoming version goes next to it as `<file>.incoming`, or to `.thencee/incoming/skills/<name>/` for a skill, and the summary lists it. Files that are no longer shared are removed only if you didn't change them.
+
+`.thencee/`, the skill folders thencee wrote and the `.incoming` copies go in a marked block of Git's own exclude file (`.git/info/exclude`), never in `.gitignore`. The exclude file is shared by all worktrees of a repository.
+
+## Orka for Mac on the same machine
+
+When Orka for Mac is installed it keeps folders in sync, so thencee doesn't write into them: `link` and `pull` stop with exit code 4 and ask you to connect the folder in the app. `status`, `login`, `logout` and `share` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications`, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka` on Windows, and the app's data folder.
+
+## Development
+
+The crate is standalone, with its own Cargo workspace and lock file. It copies small pieces of the desktop app's code (layout, hashing, payloads) and names the app function each one mirrors, until the shared engine is extracted.
+
+```sh
+cd cli
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+node --test "npm/test/*.mjs"
+```
+
+The integration tests run the binary against a local fake service. `tests/fixtures/` holds golden files that copies of the app's own functions produced; after an app change to layouts or payloads, run `cargo run --example golden -- tests/fixtures` and format the result with `bun fmt tests/fixtures`.
+
+Debug builds read `THENCEE_TEST_HOME` to use another home folder and no keychain. Release builds ignore it.
+
+## Releasing
+
+The [thencee CLI release workflow](../.github/workflows/cli-release.yml) builds the eight targets, assembles the packages with `node cli/npm/assemble.mjs <version> --binaries <folder>` and publishes them with provenance, platform packages first. The version must match `cli/Cargo.toml`, so change it there and merge that first.
+
+Before the first release, the repository owner sets up:
+
+1. The `thencee` organization on npmjs.com, which owns the `@thencee` scope, and the `thencee` package name.
+2. A GitHub environment named `npm` with required reviewers. The publish job waits for its approval.
+3. One way to publish:
+   - Trusted publishing: on npmjs.com, add this repository, the workflow file `cli-release.yml` and the environment `npm` as a trusted publisher for `thencee` and each `@thencee/cli-*` package. npm sets this up per package, so a package that doesn't exist yet may need one token-based release first.
+   - Or a token: an npm automation or granular token that can publish `thencee` and `@thencee/*`, saved as the `NPM_TOKEN` secret of the `npm` environment.
+
+Then run the workflow from the Actions tab with the version. Provenance needs a public repository.
