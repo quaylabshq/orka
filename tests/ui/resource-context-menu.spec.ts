@@ -919,7 +919,7 @@ test("the complete Pi snapshot needs fresh consent for every frozen preview", as
   await menuFixture(page, { piSession: true });
   await collection(page, "Sessions");
   const note =
-    "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Automatic sharing sends later turns only as a compressed conversation; otherwise they stay private unless you share again.";
+    "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again.";
   await page.evaluate((note) => {
     const controls = (window as unknown as MenuWindow).resourceMenu;
     controls.previewNote = note;

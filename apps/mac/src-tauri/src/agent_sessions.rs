@@ -76,23 +76,19 @@ fn accepts(source: &str, compact: bool, capabilities: &Value) -> bool {
 }
 
 /// Whether automatic sharing can send this source's sessions to a service with
-/// these capabilities. Sync sends a session compact whenever the service
-/// compacts team sessions. Pi is shared automatically only that way: its
-/// complete tree needs the person's consent for each share.
-fn automatic(source: &str, compact: bool, capabilities: &Value) -> bool {
-    let compact = compact || capabilities["teamCompactSessions"] == 1;
-    accepts(source, compact, capabilities) && (source != "pi" || compact)
+/// these capabilities. Pi, OpenCode and Antigravity sessions are shared
+/// automatically only as compact transcripts, so only to a service that
+/// compacts team sessions; a full snapshot is shared only by hand.
+fn automatic(source: &str, capabilities: &Value) -> bool {
+    !snapshot_source(source)
+        || (capabilities["teamCompactSessions"] == 1 && accepts(source, true, capabilities))
 }
 
 /// Whether the service stores a session queued by automatic sharing as sync
 /// would send it. One it cannot store is dropped instead of sent: an older
 /// service answers it with a server error, which would hold every project.
 pub(crate) fn automatic_accepted(resource: &Value, capabilities: &Value) -> bool {
-    automatic(
-        resource["source"].as_str().unwrap_or(""),
-        crate::team_compact_session::compact(resource),
-        capabilities,
-    )
+    automatic(resource["source"].as_str().unwrap_or(""), capabilities)
 }
 
 const SERVICE: &str = "automaticSessionService";
@@ -129,32 +125,7 @@ pub(crate) fn remember_service(
 pub(crate) fn shared_automatically(db: &rusqlite::Connection, source: &str) -> Result<bool> {
     let service = db::get(db, SERVICE)?;
     Ok(service["origin"] == db::get(db, "config")?["apiUrl"]
-        && automatic(source, false, &service["capabilities"]))
-}
-
-fn since_key(project: &str) -> String {
-    format!("automaticSessionsSince:{project}")
-}
-
-/// When automatic sharing of agent sessions started for this project: the
-/// first sync with it on, recorded then. Only sessions created or continued
-/// since are shared automatically; earlier ones can be shared by hand.
-pub(crate) fn automatic_since(db: &rusqlite::Connection, project: &str) -> Result<i64> {
-    let key = since_key(project);
-    if let Some(since) = db::get(db, &key)?.as_i64() {
-        return Ok(since);
-    }
-    let now = chrono::Utc::now().timestamp_millis();
-    db::set(db, &key, &json!(now))?;
-    Ok(now)
-}
-
-/// A sync with automatic sharing off forgets when it started, so turning it on
-/// again shares only what comes after.
-pub(crate) fn stop_automatic(db: &rusqlite::Connection, project: &str) -> Result<()> {
-    db.execute("DELETE FROM meta WHERE key=?", [since_key(project)])
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        && automatic(source, &service["capabilities"]))
 }
 
 /// The first record of a session file: Pi's session header, or the header Orka
@@ -177,33 +148,6 @@ pub(crate) fn header(path: &Path) -> Value {
 /// parent, and lists only top-level sessions. Pi's subagents keep no session.
 pub(crate) fn subagent(source: &str, header: &Value) -> bool {
     source == "opencode" && header["info"]["parentID"].is_string()
-}
-
-/// When the agent last wrote this session, in milliseconds: Pi appends to its
-/// own file, OpenCode stamps each export, and Antigravity's conversation file
-/// changes with each step. `None` when that cannot be read.
-pub(crate) fn last_activity(
-    db: &rusqlite::Connection,
-    source: &str,
-    native_id: &str,
-    path: &Path,
-    header: &Value,
-) -> Result<Option<i64>> {
-    Ok(match source {
-        "opencode" => header["info"]["time"]["updated"].as_i64(),
-        "antigravity" => db::get(db, &format!("antigravityMirror:{native_id}"))?["file"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|file| file[1].as_str()?.parse::<i128>().ok())
-            .max()
-            .map(|nanos| (nanos / 1_000_000) as i64),
-        _ => fs::metadata(path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|time| time.as_millis() as i64),
-    })
 }
 
 /// Where a Pi, OpenCode or Antigravity session's turns came from.
@@ -437,7 +381,7 @@ fn compact_opencode_and_antigravity_sessions_also_need_assistant_sources() {
 }
 
 #[test]
-fn automatic_sharing_sends_only_what_the_service_stores_as_sync_sends_it() {
+fn automatic_sharing_sends_agent_sessions_only_to_a_service_that_compacts_them() {
     let sends = |source: &str, capabilities: Value| {
         automatic_accepted(&json!({"source": source}), &capabilities)
     };
@@ -446,25 +390,19 @@ fn automatic_sharing_sends_only_what_the_service_stores_as_sync_sends_it() {
     }
     for source in SOURCES {
         let key = capability(source).unwrap();
-        let mut own = json!({});
+        let mut own = json!({"assistantSources": 1});
         own[key] = json!(1);
-        let mut compact = own.clone();
-        compact["teamCompactSessions"] = json!(1);
-        let mut every = compact.clone();
-        every["assistantSources"] = json!(1);
+        let mut compact = json!({"teamCompactSessions": 1});
+        compact[key] = json!(1);
+        let mut every = own.clone();
+        every["teamCompactSessions"] = json!(1);
+        // A service that keeps only full snapshots gets none automatically.
+        assert!(!sends(source, own), "{source}");
+        assert_eq!(sends(source, compact), source == "pi", "{source}");
+        assert!(sends(source, every), "{source}");
         assert!(!sends(
             source,
             json!({"teamCompactSessions": 1, "assistantSources": 1})
         ));
-        // Pi is shared automatically only as a compact transcript.
-        assert_eq!(sends(source, own.clone()), source != "pi", "{source}");
-        assert_eq!(sends(source, compact), source == "pi", "{source}");
-        assert!(sends(source, every), "{source}");
     }
-    // A session already compacted needs what a compacted one does.
-    let queued = json!({"source": "opencode", "sessionFormat": "orka-transcript-v1"});
-    assert!(!automatic_accepted(
-        &queued,
-        &json!({"openCodeSessions": 1})
-    ));
 }

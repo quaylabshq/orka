@@ -1974,8 +1974,7 @@ impl AgentSession {
             }
             "opencode" => {
                 let fixtures = home.join("opencode-fixtures");
-                // OpenCode stamps each change in milliseconds.
-                let updated = chrono::Utc::now().timestamp_millis() + prompts.len() as i64;
+                let updated = prompts.len();
                 let messages: Vec<_> = prompts
                     .iter()
                     .enumerate()
@@ -1997,7 +1996,7 @@ impl AgentSession {
                         .to_string(),
                 )
                 .unwrap();
-                self.touch_opencode(f, &updated.to_string());
+                self.touch_opencode(f, &"1".repeat(updated));
             }
             _ => {
                 use crate::antigravity_sessions::tests::{

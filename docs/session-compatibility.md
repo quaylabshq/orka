@@ -227,34 +227,30 @@ shows it with, from the revision this Mac last received. A session that has not
 changed since it was sent is not sent again by later syncs, pulls or restarts.
 **Only when asked** shares these sessions only through **Share with team…**.
 
-Only sessions created or continued after automatic sharing started are shared.
-It starts the first time a sync of this version finds the project set to
-**Share automatically**: on the first sync after updating Orka, or on the first
-sync after the setting is turned on. A sync that finds the setting off forgets
-that time, so turning it on again starts again. A session the agent last wrote
-before then stays private, and you can still share it by hand; its next turn
-shares it. Orka compares the time the agent last wrote the session: the Pi
-session file's modification time, OpenCode's `time.updated` for the session,
-and the modification time of Antigravity's conversation file.
+Existing sessions are shared too. The first sync after updating Orka, or after
+the setting is turned on, shares the folder's existing Pi, OpenCode and
+Antigravity sessions as well as new ones, apart from those listed below.
 
-Sync sends a compact transcript when the service advertises
-`teamCompactSessions`, and otherwise a full redacted snapshot, as it does for
-Codex and Claude. Pi sessions are shared automatically only as compact
-transcripts: sharing the complete Pi session still needs **Include the complete
-Pi session** in a preview.
+Sync shares these sessions automatically only as compact transcripts, and only
+to a service that advertises `teamCompactSessions`. A full snapshot, including
+the complete Pi session, is shared only by hand. A service without compact
+sessions, such as a self-hosted server that does not offer them yet, gets none
+of these sessions automatically: nothing is queued or reported, and you can
+still share each one by hand.
 
 Each sync that connects to the service remembers which of `piSessions`,
 `openCodeSessions`, `antigravitySessions`, `teamCompactSessions` and
 `assistantSources` it advertises. Sync reads an agent's sessions only once the
-configured service is known to store them as sync would send them: the agent's
-own capability, `teamCompactSessions` for Pi, and `assistantSources` for a
-compact OpenCode or Antigravity transcript. Until a sync has learned that,
-including the first sync after updating Orka against a service it has not seen
-yet, those sessions stay private: nothing is queued, sent or reported, and
-nothing holds the project. The sync after the service is updated shares them.
-If the service changes between that sync's scan and its upload, the upload is
-dropped instead of sent, so no server error holds every project; the session
-is left as it was and shared once the service stores it again.
+configured service is known to store them as compact transcripts: the agent's
+own capability, `teamCompactSessions`, and `assistantSources` for OpenCode and
+Antigravity. Until a sync has learned that, including the first sync after
+updating Orka against a service it has not seen yet, those sessions stay
+private: nothing is queued, sent or reported, and nothing holds the project.
+The sync after the service is updated shares them. If the service changes
+between that sync's scan and its upload, for example by no longer offering
+compact sessions, the upload is dropped instead of sent, so no server error
+holds every project and no full snapshot is stored; the session is left as it
+was and shared once the service stores it again.
 
 Sync refreshes the OpenCode and Antigravity mirrors at most once per sync
 interval; the Library still refreshes them whenever it lists sessions. With the
@@ -290,6 +286,12 @@ These sessions are never shared automatically:
 - A session removed from the team, which stays private on this Mac, and in a
   governed project a session whose access for you is not publish. These are not
   suggested for approval either.
+
+Sync makes these checks for each session at the same step as for Codex and
+Claude sessions, and queues each upload in the outbox. A session you keep as
+**Only me** is skipped at that step too (orka#387), so an existing session
+saved that way is not shared by the first sync. Both changes must ship in the
+same release; they can merge in either order.
 
 A session missing from its agent or Orka's mirror is never deleted for the
 team. A session that an earlier version of Orka shared is picked up by its next

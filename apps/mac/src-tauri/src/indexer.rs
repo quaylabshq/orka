@@ -1175,6 +1175,8 @@ struct AgentSession<'a> {
 
 /// Queue an agent session for automatic sharing the way a selected share sends
 /// it: at the session's own path, from the revision this Mac last received.
+/// Only `collect_with_session` calls this, so its per-item checks apply to
+/// these sessions too.
 /// The binding records which session the snapshot came from without claiming
 /// the agent's files, so a missing mirror never deletes what was shared.
 fn collect_agent_session(
@@ -1231,14 +1233,6 @@ fn collect_agent_session(
         // A copy opened from a shared session is shared once it is continued.
         b["lastSeenHash"] = json!(hash);
         return db::upsert(db, "bindings", id, project_id, &b);
-    }
-    // Sessions the agent last wrote before automatic sharing started stay
-    // private until they are continued.
-    let since = crate::agent_sessions::automatic_since(db, project_id)?;
-    if crate::agent_sessions::last_activity(db, source, native_id, path, &header)?
-        .is_none_or(|activity| activity < since)
-    {
-        return Ok(());
     }
     // A copy or fork carries the sessions it came from, so the service hides it
     // from anyone who cannot read them. One whose history includes a private
@@ -2743,13 +2737,6 @@ fn scan_source(
                     )?;
                 }
             }
-        }
-    }
-    if project["catalogOnly"] != true && project["captureOnly"] != true {
-        if crate::projects::sharing_allowed(project, "session") {
-            crate::agent_sessions::automatic_since(db, project_id)?;
-        } else {
-            crate::agent_sessions::stop_automatic(db, project_id)?;
         }
     }
     if crate::projects::sharing_allowed(project, "session")

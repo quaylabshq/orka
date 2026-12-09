@@ -2962,10 +2962,11 @@ impl<'a> SyncPass<'a> {
                     let capabilities = team_session_capabilities
                         .as_ref()
                         .expect("loaded capabilities");
-                    // A session queued while the service seemed to store it,
-                    // but no longer does, is dropped rather than sent: the
-                    // service would answer with a server error that holds every
-                    // project. It stays private until a scan sees a service
+                    // A Pi, OpenCode or Antigravity session queued while the
+                    // service seemed to store it compacted, but no longer does,
+                    // is dropped rather than sent: the service would answer with
+                    // a server error that holds every project, or store it as a
+                    // full snapshot. It stays private until a scan sees a service
                     // that stores it.
                     if !crate::agent_sessions::automatic_accepted(&input["resource"], capabilities)
                     {
