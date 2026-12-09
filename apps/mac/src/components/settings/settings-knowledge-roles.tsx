@@ -14,6 +14,7 @@ import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import {
+  differingRolesNotice,
   mergeChoices,
   seatNotes,
   seatReason,
@@ -83,13 +84,12 @@ export function ReviewRoles({
     for (const operationId of unansweredOperations.current) {
       const answer = await check(operationId).catch(() => undefined);
       if (answer?.status === "committed") {
+        const differing = answer.roles
+          .filter((seat) => choices[seat.userId] !== seat.knowledgeRole)
+          .map((seat) => name(seat.userId));
         onConverted(
           answer,
-          answer.roles.some(
-            (seat) => choices[seat.userId] !== seat.knowledgeRole,
-          )
-            ? "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices."
-            : undefined,
+          differing.length ? differingRolesNotice(differing) : undefined,
         );
         return;
       }

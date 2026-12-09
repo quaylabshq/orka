@@ -146,6 +146,11 @@ export function seatNotes(
   return notes;
 }
 
+export const differingRolesNotice = (names: string[]) =>
+  names.length === 1
+    ? `This project now uses knowledge roles. Your earlier confirmation went through, so the role for ${names[0]} differs from your last choice.`
+    : `This project now uses knowledge roles. Your earlier confirmation went through, so the roles for ${list(names)} differ from your last choices.`;
+
 export function mergeChoices(
   previous: KnowledgeRolesPreview,
   choices: Record<string, KnowledgeRole>,

@@ -395,7 +395,7 @@ test("a confirmation that finds an earlier one applied shows the roles it kept",
   await expect(dialog).toHaveCount(0);
   await expect(
     settings.getByText(
-      "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices.",
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the role for Jamie Rivera differs from your last choice.",
       { exact: true },
     ),
   ).toBeVisible();

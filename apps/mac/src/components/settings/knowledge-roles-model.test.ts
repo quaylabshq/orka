@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  differingRolesNotice,
   mergeChoices,
   roleEnv,
   seatNotes,
@@ -213,5 +214,16 @@ describe("knowledge role review", () => {
         latest,
       ),
     ).toEqual({ a: "contributor", b: "contributor", d: "consumer" });
+  });
+
+  it("names whose roles differ from the Owner's last choices", () => {
+    expect(differingRolesNotice(["Jamie Rivera"])).toBe(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the role for Jamie Rivera differs from your last choice.",
+    );
+    expect(
+      differingRolesNotice(["Jamie Rivera", "Sam Lee", "Riley Park"]),
+    ).toBe(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the roles for Jamie Rivera, Sam Lee and Riley Park differ from your last choices.",
+    );
   });
 });
