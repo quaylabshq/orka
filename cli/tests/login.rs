@@ -459,6 +459,48 @@ fn a_token_and_an_unreachable_server_fail() {
     assert!(!run.stdout.contains("cached"), "{}", run.stdout);
 }
 
+/// A server that answers with an error was reached: status says what it
+/// answered, for `THENCEE_TOKEN` and for a stored sign-in alike.
+#[test]
+fn status_says_what_the_server_answered() {
+    let home = Home::new();
+    for (status, body, said) in [
+        (500, json!({}), "answered with HTTP 500"),
+        (
+            404,
+            json!({"error":"Not found"}),
+            "answered with HTTP 404 (Not found)",
+        ),
+    ] {
+        let server = Server::start(move |_| reply(status, body.clone()));
+        let variables = [
+            ("THENCEE_TOKEN", CREDENTIAL),
+            ("THENCEE_SERVER", server.origin.as_str()),
+        ];
+        let run = home.run_with(&home.path, &["status"], &variables);
+        assert_eq!(run.code, 1);
+        assert!(
+            run.stdout.contains(&format!(
+                "{} {said}, so thencee couldn't check the credential in THENCEE_TOKEN.\n",
+                server.origin
+            )),
+            "{}",
+            run.stdout
+        );
+        home.sign_in(&server.origin, grant());
+        let run = home.run(&home.path, &["status"]);
+        assert_eq!(run.code, 0);
+        assert!(
+            run.stdout.contains(&format!(
+                "{} {said}; this is the cached state from sign-in.\n",
+                server.origin
+            )),
+            "{}",
+            run.stdout
+        );
+    }
+}
+
 #[test]
 fn incomplete_sign_ins_are_revoked() {
     for missing in ["accountId", "expiresAt"] {

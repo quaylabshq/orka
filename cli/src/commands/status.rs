@@ -85,6 +85,24 @@ pub fn status() -> Result<Output> {
         .as_deref()
         .and_then(days_left)
         .is_some_and(|days| days < 0);
+    // Why the credential couldn't be checked: no answer, or one that says
+    // nothing about it.
+    let unchecked = || match &live {
+        Ok(reply) => {
+            let said = api::server_text(&reply.body);
+            if said.is_empty() {
+                format!("{} answered with HTTP {}", credential.server, reply.status)
+            } else {
+                format!(
+                    "{} answered with HTTP {} ({})",
+                    credential.server,
+                    reply.status,
+                    one_line(&said)
+                )
+            }
+        }
+        Err(_) => format!("Couldn't reach {}", credential.server),
+    };
     // A sign-in past its expiry has expired, even when the server refuses it
     // the same way it refuses a revoked one.
     let state = if expired { "expired" } else { state };
@@ -125,19 +143,13 @@ pub fn status() -> Result<Output> {
             describe_date(expires_at.as_deref().unwrap_or_default())
         )),
         "unreachable" => Some(format!(
-            "Couldn't reach {}, so thencee couldn't check the credential in {}.",
-            credential.server,
+            "{}, so thencee couldn't check the credential in {}.",
+            unchecked(),
             credentials::TOKEN_VARIABLE
         )),
         _ => Some(match &checked_at {
-            Some(at) => format!(
-                "Couldn't reach {}; this is the cached state from {at}.",
-                credential.server
-            ),
-            None => format!(
-                "Couldn't reach {}; this is the cached state from sign-in.",
-                credential.server
-            ),
+            Some(at) => format!("{}; this is the cached state from {at}.", unchecked()),
+            None => format!("{}; this is the cached state from sign-in.", unchecked()),
         }),
     };
     lines.extend(note.clone());
