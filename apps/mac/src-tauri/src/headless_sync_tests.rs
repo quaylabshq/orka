@@ -1,0 +1,475 @@
+use super::*;
+use crate::tests::Fixture;
+use std::{
+    collections::HashMap,
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+
+fn args(flags: &[&str]) -> Vec<String> {
+    ["Orka", "--orka-sync"]
+        .iter()
+        .chain(flags)
+        .map(|flag| flag.to_string())
+        .collect()
+}
+
+fn parse(flags: &[&str]) -> Result<Request, Failure> {
+    Request::parse(&args(flags)[2..])
+}
+
+/// A launch gate that fails the test if anything gets as far as the locks.
+fn no_launch() -> db::Result<Option<()>> {
+    panic!("the launch gate took the storage and update locks")
+}
+
+fn proceed() -> db::Result<Option<()>> {
+    Ok(Some(()))
+}
+
+/// Every file under `root`, with its size and modification time.
+fn files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).unwrap() {
+            let entry = entry.unwrap();
+            let metadata = fs::symlink_metadata(entry.path()).unwrap();
+            if metadata.is_dir() {
+                pending.push(entry.path());
+            }
+            found.push((entry.path(), metadata.len(), metadata.modified().unwrap()));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A request the fake service received: method, path and JSON body.
+type Received = (String, String, Value);
+
+/// A fake Orka service for whole sync passes. It accepts every upload, serves
+/// blobs back, lists the fixture's project, and records each request. A
+/// teammate's edit of the last upload arrives with the next pull.
+struct Service {
+    origin: String,
+    received: Arc<Mutex<Vec<Received>>>,
+    teammate: Arc<Mutex<Option<Vec<u8>>>>,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Service {
+    /// Answers every request with `status` when it isn't 200.
+    fn start(project: Value, status: u16) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (log, edit, stopped) = (
+            Arc::clone(&received),
+            Arc::clone(&teammate),
+            Arc::clone(&stop),
+        );
+        let thread = std::thread::spawn(move || {
+            let mut blobs = HashMap::<String, Vec<u8>>::new();
+            let mut uploaded = Value::Null;
+            while !stopped.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let (method, path, body) = read(&mut stream);
+                let json_body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                log.lock()
+                    .unwrap()
+                    .push((method.clone(), path.clone(), json_body.clone()));
+                let reply = |stream: &mut std::net::TcpStream, status: u16, bytes: &[u8]| {
+                    let head = format!(
+                        "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        bytes.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(bytes);
+                };
+                if status != 200 {
+                    reply(&mut stream, status, br#"{"error":"Session expired"}"#);
+                    continue;
+                }
+                let hash = path.rsplit('/').next().unwrap_or("").to_owned();
+                let response = match (method.as_str(), path.as_str()) {
+                    ("PUT", p) if p.starts_with("/v2/blobs/") => {
+                        blobs.insert(hash, body);
+                        json!({"ok": true})
+                    }
+                    ("GET", p) if p.starts_with("/v2/blobs/") => {
+                        match blobs.get(&hash) {
+                            Some(bytes) => reply(&mut stream, 200, bytes),
+                            None => reply(&mut stream, 404, b"{}"),
+                        }
+                        continue;
+                    }
+                    ("GET", p) if p.starts_with("/v2/projects/capabilities") => json!({}),
+                    ("GET", p) if p.starts_with("/v2/projects") => json!([project]),
+                    ("GET", "/v2/devices") => json!([]),
+                    ("GET", p) if p.starts_with("/v2/sync/pull") => {
+                        let cursor: u64 = p
+                            .split(['?', '&'])
+                            .find_map(|pair| pair.strip_prefix("cursor="))
+                            .and_then(|cursor| cursor.parse().ok())
+                            .unwrap_or(0);
+                        let mut events = Vec::new();
+                        if let Some(bytes) = edit.lock().unwrap().take() {
+                            let hash = db::digest(&bytes);
+                            uploaded["revision"] =
+                                json!(uploaded["revision"].as_u64().unwrap() + 1);
+                            uploaded["files"][0]["hash"] = json!(hash);
+                            uploaded["files"][0]["size"] = json!(bytes.len());
+                            blobs.insert(hash, bytes);
+                            events.push(json!({"resource": uploaded, "conflicts": [], "related": [], "activity": null}));
+                        }
+                        json!({"events": events, "cursor": cursor + events.len() as u64, "hasMore": false, "policyRevision": 1, "requests": [], "presence": []})
+                    }
+                    ("POST", "/v2/sync/push") => {
+                        uploaded = json_body["resource"].clone();
+                        uploaded["revision"] = json!(1);
+                        uploaded["projectId"] = project["id"].clone();
+                        json!({"conflict": false, "event": {"resource": uploaded, "conflicts": [], "related": [], "activity": null}})
+                    }
+                    _ => json!({}),
+                };
+                reply(&mut stream, 200, response.to_string().as_bytes());
+            }
+        });
+        Self {
+            origin,
+            received,
+            teammate,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    /// A teammate replaces the last uploaded file with `bytes`.
+    fn teammate_edits(&self, bytes: &[u8]) {
+        *self.teammate.lock().unwrap() = Some(bytes.to_vec());
+    }
+
+    fn routes(&self) -> Vec<String> {
+        self.received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(method, path, _)| format!("{method} {path}"))
+            .collect()
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Reads one request: method, path and body.
+fn read(stream: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let end = loop {
+        let read = stream.read(&mut chunk).unwrap_or(0);
+        if read == 0 {
+            break buffer.len();
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(at) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break at + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..end]).to_string();
+    let length = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while buffer.len() < end + length {
+        let read = stream.read(&mut chunk).unwrap_or(0);
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    let mut line = head.lines().next().unwrap_or("").split_whitespace();
+    let method = line.next().unwrap_or("").to_owned();
+    let path = line.next().unwrap_or("").to_owned();
+    (
+        method,
+        path,
+        buffer[end..(end + length).min(buffer.len())].to_vec(),
+    )
+}
+
+/// The fixture signed in to `origin`, with its project in the account's cache.
+fn sign_in(f: &mut Fixture, origin: &str) -> String {
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
+    crate::env::test_support::install_memory_keychain();
+    crate::auth::test_session(&json!({
+        "user": {"id": owner},
+        "access_token": "test-token",
+        "refresh_token": "test-refresh",
+        "expires_at": i64::MAX
+    }))
+    .unwrap();
+    f.db = db::open().unwrap();
+    let id = f.project["id"].as_str().unwrap().to_owned();
+    db::upsert(&f.db, "projects", &id, &id, &f.project).unwrap();
+    owner
+}
+
+fn exit(result: &Result<Value, Failure>) -> (i32, Value) {
+    match result {
+        Ok(synced) => (0, synced.clone()),
+        Err(failure) => (failure.exit_code(), failure.json()),
+    }
+}
+
+#[test]
+fn a_bare_orka_sync_keeps_its_old_behaviour() {
+    assert_eq!(flags(&args(&[])), None);
+    assert_eq!(flags(&args(&["--orka-try-launch"])), None);
+    assert_eq!(
+        flags(&["Orka".into(), "--orka-agent".into(), "--json".into()]),
+        None
+    );
+    assert_eq!(flags(&args(&["--json"])), Some(vec!["--json".to_string()]));
+    assert_eq!(
+        flags(&args(&["--orka-try-launch", "--json"])),
+        Some(vec!["--json".to_string()])
+    );
+}
+
+#[test]
+fn flags_parse_and_bad_usage_exits_2() {
+    let account = Uuid::new_v4();
+    assert_eq!(
+        parse(&[
+            "--json",
+            "--expect-account",
+            &account.to_string().to_uppercase(),
+            "--expect-service",
+            "https://API.example.com:443/",
+        ])
+        .unwrap(),
+        Request {
+            json: true,
+            account: Some(account),
+            service: Some("https://api.example.com".into()),
+        }
+    );
+    assert_eq!(
+        parse(&["--expect-service", "http://localhost:8787"])
+            .unwrap()
+            .service
+            .as_deref(),
+        Some("http://localhost:8787")
+    );
+    for (flags, problem) in [
+        (vec!["--verbose"], "--verbose isn't an option."),
+        (vec!["--json", "--json"], "--json is given twice."),
+        (vec!["--expect-account"], "--expect-account needs a value."),
+        (vec!["--expect-account", "me"], "me isn't an account ID."),
+        (
+            vec!["--expect-service", "http://example.com"],
+            "http://example.com isn't a service URL.",
+        ),
+        (
+            vec!["--expect-service", "https://example.com/?q=1"],
+            "https://example.com/?q=1 isn't a service URL.",
+        ),
+        (
+            vec![
+                "--expect-account",
+                &account.to_string(),
+                "--expect-account",
+                &account.to_string(),
+            ],
+            "--expect-account is given twice.",
+        ),
+    ] {
+        let failure = parse(&flags).unwrap_err();
+        assert_eq!(failure, Failure::Usage(problem.into()), "{flags:?}");
+        assert_eq!(failure.exit_code(), 2);
+        assert_eq!(failure.json()["error"]["code"], "usage");
+        assert_eq!(
+            failure.json()["error"]["message"],
+            format!("{problem} {USAGE}")
+        );
+    }
+}
+
+#[test]
+fn an_app_without_a_signed_in_account_exits_3_before_any_lock() {
+    let f = Fixture::new();
+    db::set(
+        &f.db,
+        "config",
+        &json!({"apiUrl": "https://api.example.com"}),
+    )
+    .unwrap();
+    let request = parse(&["--json", "--expect-account", &Uuid::new_v4().to_string()]).unwrap();
+    let (code, output) = exit(&request.execute(no_launch));
+    assert_eq!(code, 3);
+    assert_eq!(output["error"]["code"], "not_signed_in");
+}
+
+#[test]
+fn a_mismatched_account_or_service_exits_4_without_a_lock_or_a_write() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let home = PathBuf::from(std::env::var_os("ORKA_TEST_HOME").unwrap());
+    let before = files(&home);
+    let other = Uuid::new_v4().to_string();
+
+    let request = parse(&["--json", "--expect-account", &other]).unwrap();
+    let (code, output) = exit(&request.execute(no_launch));
+    assert_eq!(code, 4);
+    assert_eq!(output["error"]["code"], "account_mismatch");
+    assert_eq!(output["error"]["appAccount"], owner);
+    assert_eq!(output["error"]["expected"], other);
+
+    let request = parse(&[
+        "--expect-account",
+        &owner,
+        "--expect-service",
+        "https://other.example.com",
+    ])
+    .unwrap();
+    let (code, output) = exit(&request.execute(no_launch));
+    assert_eq!(code, 4);
+    assert_eq!(output["error"]["code"], "service_mismatch");
+    assert_eq!(output["error"]["appService"], "https://api.example.com");
+    assert_eq!(output["error"]["expected"], "https://other.example.com");
+
+    assert_eq!(
+        files(&home),
+        before,
+        "a mismatch must not create or change a file"
+    );
+    assert!(!home.join("orka/sync-slot.lock").exists());
+}
+
+#[test]
+fn an_installing_update_exits_5_with_flags() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(|| Ok(None::<()>)));
+    assert_eq!(code, 5);
+    assert_eq!(output["error"]["code"], "update_in_progress");
+    // Without flags, main keeps the old silent exit 0 during an update.
+    assert_eq!(flags(&args(&[])), None);
+}
+
+#[test]
+fn a_matching_account_syncs_and_summarizes_each_project() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let agents = f.root.join("AGENTS.md");
+    fs::write(&agents, "# Agents\n").unwrap();
+    let service = Service::start(f.project.clone(), 200);
+    let owner = sign_in(&mut f, &service.origin);
+    let request = parse(&[
+        "--json",
+        "--expect-account",
+        &owner,
+        "--expect-service",
+        &service.origin,
+    ])
+    .unwrap();
+    let summary = |pulled: usize, pushed: usize| json!([{"id": project, "name": "test", "pulled": pulled, "pushed": pushed, "conflicts": 0, "errors": []}]);
+
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["ok"], true);
+    assert_eq!(output["account"], owner);
+    assert_eq!(output["service"], service.origin);
+    assert!(output["durationMs"].is_u64());
+    assert_eq!(
+        output["projects"],
+        summary(0, 1),
+        "the upload isn't counted as pulled"
+    );
+    assert!(service.routes().contains(&"POST /v2/sync/push".to_string()));
+
+    service.teammate_edits(b"# Agents, edited by a teammate\n");
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"], summary(1, 0));
+    assert_eq!(
+        fs::read_to_string(&agents).unwrap(),
+        "# Agents, edited by a teammate\n"
+    );
+
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"], summary(0, 0));
+}
+
+#[test]
+fn a_failed_pass_exits_1() {
+    let mut f = Fixture::new();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let owner = sign_in(&mut f, &origin);
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(output["error"]["code"], "sync_failed");
+    assert_eq!(
+        output["error"]["message"],
+        "Cloud unavailable; local work stays queued"
+    );
+}
+
+#[test]
+fn a_pass_the_service_signs_out_exits_3() {
+    let mut f = Fixture::new();
+    let service = Service::start(f.project.clone(), 401);
+    let owner = sign_in(&mut f, &service.origin);
+    let request = parse(&["--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 3, "{output}");
+    assert_eq!(output["error"]["code"], "not_signed_in");
+}
+
+#[test]
+fn an_account_switch_before_the_pass_is_named_by_the_guard() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let request = parse(&["--expect-account", &owner]).unwrap();
+    let other = Uuid::new_v4().to_string();
+    fs::write(db::root().unwrap().join("account"), &other).unwrap();
+    assert_eq!(
+        request.failure(sync::SCOPE_CHANGED.into()),
+        Failure::AccountMismatch {
+            app: other,
+            expected: owner
+        }
+    );
+}

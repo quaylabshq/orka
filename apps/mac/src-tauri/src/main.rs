@@ -20,6 +20,7 @@ mod git_artifacts;
 mod global_skills;
 mod governance;
 mod handoffs;
+mod headless_sync;
 mod history;
 mod host;
 mod inbox;
@@ -143,6 +144,10 @@ fn main() {
         .is_some_and(|a| a == "--orka-clean-session-blobs")
     {
         std::process::exit(session_cleanup::run(&args[2..]));
+    }
+    // Before any lock: a mismatched account or service exits without touching files.
+    if let Some(code) = headless_sync::run(&mut args) {
+        std::process::exit(code);
     }
     let _storage = match session_cleanup::lock_runtime() {
         Ok(lock) => lock,

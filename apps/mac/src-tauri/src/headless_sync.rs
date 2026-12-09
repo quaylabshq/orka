@@ -1,0 +1,310 @@
+//! `--orka-sync` with flags: the guarded headless sync that thencee runs when
+//! the Orka app is installed. It runs before the Tauri builder, so it never
+//! opens a window. A bare `--orka-sync` keeps its old behaviour in `main`.
+use crate::{db, projects, session_cleanup, sync, updates};
+use serde_json::{json, Value};
+use std::{collections::HashSet, time::Instant};
+use uuid::Uuid;
+
+const USAGE: &str =
+    "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>]";
+
+/// Runs `--orka-sync` with flags and returns its exit code, or `None` for any
+/// other launch, a bare `--orka-sync` included.
+pub(crate) fn run(args: &mut Vec<String>) -> Option<i32> {
+    let flags = flags(args)?;
+    let result = Request::parse(&flags).and_then(|request| {
+        request.execute(|| {
+            let storage = session_cleanup::lock_runtime()?;
+            Ok(updates::initialize(args)?.map(|launch| (storage, launch)))
+        })
+    });
+    Some(output(flags.iter().any(|flag| flag == "--json"), &result))
+}
+
+/// The flags after `--orka-sync`, or `None` when there are none.
+/// `--orka-try-launch` belongs to the update check, not to this contract.
+fn flags(args: &[String]) -> Option<Vec<String>> {
+    if args.get(1)? != "--orka-sync" {
+        return None;
+    }
+    let flags: Vec<String> = args[2..]
+        .iter()
+        .filter(|flag| *flag != "--orka-try-launch")
+        .cloned()
+        .collect();
+    (!flags.is_empty()).then_some(flags)
+}
+
+/// A service URL the way the app stores one: checked like `db::validate_url`,
+/// without a trailing slash.
+fn service_url(raw: &str) -> Option<String> {
+    db::validate_url(raw.trim())
+        .ok()
+        .map(|url| url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// Why `--orka-sync` with flags didn't sync. Each kind has its own exit code.
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    /// 1: the sync failed.
+    Failed(String),
+    /// 2: the flags are wrong.
+    Usage(String),
+    /// 3: the app has no signed-in account.
+    NotSignedIn,
+    /// 4: the app is signed in to another account.
+    AccountMismatch { app: String, expected: String },
+    /// 4: the app is connected to another service.
+    ServiceMismatch { app: String, expected: String },
+    /// 5: an update is installing.
+    UpdateInProgress,
+}
+
+impl Failure {
+    fn exit_code(&self) -> i32 {
+        match self {
+            Self::Failed(_) => 1,
+            Self::Usage(_) => 2,
+            Self::NotSignedIn => 3,
+            Self::AccountMismatch { .. } | Self::ServiceMismatch { .. } => 4,
+            Self::UpdateInProgress => 5,
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Failed(message) => message.clone(),
+            Self::Usage(problem) => format!("{problem} {USAGE}"),
+            Self::NotSignedIn => {
+                "Orka isn't signed in on this computer. Open Orka and sign in.".into()
+            }
+            Self::AccountMismatch { app, expected } => {
+                format!("Orka is signed in to account {app}, not {expected}.")
+            }
+            Self::ServiceMismatch { app, expected } => {
+                format!("Orka is connected to {app}, not {expected}.")
+            }
+            Self::UpdateInProgress => "Orka is installing an update. Try again in a minute.".into(),
+        }
+    }
+
+    fn json(&self) -> Value {
+        let code = match self {
+            Self::Failed(_) => "sync_failed",
+            Self::Usage(_) => "usage",
+            Self::NotSignedIn => "not_signed_in",
+            Self::AccountMismatch { .. } => "account_mismatch",
+            Self::ServiceMismatch { .. } => "service_mismatch",
+            Self::UpdateInProgress => "update_in_progress",
+        };
+        let mut error = json!({"code": code, "message": self.message()});
+        match self {
+            Self::AccountMismatch { app, expected } => {
+                error["appAccount"] = json!(app);
+                error["expected"] = json!(expected);
+            }
+            Self::ServiceMismatch { app, expected } => {
+                error["appService"] = json!(app);
+                error["expected"] = json!(expected);
+            }
+            _ => {}
+        }
+        json!({"ok": false, "error": error})
+    }
+}
+
+/// The account and service the app has selected.
+struct Scope {
+    cache: db::CacheScope,
+    account: String,
+    service: String,
+}
+
+/// What `--orka-sync` was asked to do.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Request {
+    json: bool,
+    account: Option<Uuid>,
+    service: Option<String>,
+}
+
+impl Request {
+    fn parse(flags: &[String]) -> Result<Self, Failure> {
+        let mut request = Self::default();
+        let mut flags = flags.iter();
+        while let Some(flag) = flags.next() {
+            let mut value = || {
+                flags
+                    .next()
+                    .ok_or_else(|| Failure::Usage(format!("{flag} needs a value.")))
+            };
+            let repeated = match flag.as_str() {
+                "--json" => std::mem::replace(&mut request.json, true),
+                "--expect-account" => {
+                    let raw = value()?;
+                    let account = Uuid::parse_str(raw)
+                        .map_err(|_| Failure::Usage(format!("{raw} isn't an account ID.")))?;
+                    request.account.replace(account).is_some()
+                }
+                "--expect-service" => {
+                    let raw = value()?;
+                    let service = service_url(raw)
+                        .ok_or_else(|| Failure::Usage(format!("{raw} isn't a service URL.")))?;
+                    request.service.replace(service).is_some()
+                }
+                _ => return Err(Failure::Usage(format!("{flag} isn't an option."))),
+            };
+            if repeated {
+                return Err(Failure::Usage(format!("{flag} is given twice.")));
+            }
+        }
+        Ok(request)
+    }
+
+    /// Checks the selected account and service against the expected ones.
+    /// It only reads, so a mismatch takes no lock and writes nothing.
+    fn guard(&self) -> Result<Scope, Failure> {
+        let cache = db::CacheScope::current().map_err(Failure::Failed)?;
+        let (Some(account), service) = (cache.account(), cache.origin()) else {
+            return Err(Failure::NotSignedIn);
+        };
+        if service.is_empty() {
+            return Err(Failure::NotSignedIn);
+        }
+        let (account, service) = (account.to_owned(), service.to_owned());
+        if let Some(expected) = &self.service {
+            if service_url(&service).as_ref() != Some(expected) {
+                return Err(Failure::ServiceMismatch {
+                    app: service,
+                    expected: expected.clone(),
+                });
+            }
+        }
+        if let Some(expected) = self.account {
+            if Uuid::parse_str(&account).ok() != Some(expected) {
+                return Err(Failure::AccountMismatch {
+                    app: account,
+                    expected: expected.to_string(),
+                });
+            }
+        }
+        Ok(Scope {
+            cache,
+            account,
+            service,
+        })
+    }
+
+    /// Checks the account and service, passes the launch gate, then syncs.
+    /// `launch` takes the storage and update locks, and gives `None` while
+    /// an update installs.
+    fn execute<G>(&self, launch: impl FnOnce() -> db::Result<Option<G>>) -> Result<Value, Failure> {
+        let scope = self.guard()?;
+        let _launch = launch()
+            .map_err(Failure::Failed)?
+            .ok_or(Failure::UpdateInProgress)?;
+        let started = Instant::now();
+        let mut headless = sync::Headless::default();
+        tokio::runtime::Runtime::new()
+            .map_err(|error| error.to_string())
+            .and_then(|runtime| {
+                runtime.block_on(sync::headless_once(
+                    (&scope.account, &scope.service),
+                    &mut headless,
+                ))
+            })
+            .map_err(|error| self.failure(error))?;
+        Ok(json!({
+            "ok": true,
+            "account": scope.account,
+            "service": scope.service,
+            "projects": summary(&scope, &headless).map_err(Failure::Failed)?,
+            "durationMs": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        }))
+    }
+
+    /// The failure for a sync error. When the account or service changed
+    /// before the pass started, the guard names the new one.
+    fn failure(&self, error: String) -> Failure {
+        if error == sync::SCOPE_CHANGED {
+            return self.guard().err().unwrap_or(Failure::Failed(error));
+        }
+        if sync::signed_out(&error) {
+            return Failure::NotSignedIn;
+        }
+        Failure::Failed(error)
+    }
+}
+
+/// Each active project after the pass: what it moved, and its open conflicts
+/// and errors.
+fn summary(scope: &Scope, headless: &sync::Headless) -> db::Result<Vec<Value>> {
+    let db = scope.cache.open()?;
+    let projects = db::rows(
+        &db,
+        &format!(
+            "SELECT value FROM projects WHERE {} ORDER BY rowid",
+            projects::ACTIVE
+        ),
+        &[],
+    )?;
+    projects
+        .iter()
+        .map(|project| {
+            let id = project["id"].as_str().ok_or("Missing project")?;
+            let moved = headless.moved.get(id).copied().unwrap_or_default();
+            let conflicts: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM conflicts WHERE project=?",
+                    [id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            let mut seen = HashSet::new();
+            let errors: Vec<Value> = db::rows(
+                &db,
+                "SELECT json_quote(error) FROM errors WHERE source=?1 OR substr(source,1,length(?1)+1)=?1||':' OR source IN (SELECT id FROM resources WHERE project=?1) ORDER BY source",
+                &[&id],
+            )?
+            .into_iter()
+            .filter(|error| seen.insert(error.to_string()))
+            .collect();
+            Ok(json!({
+                "id": id,
+                "name": projects::display_name(project),
+                "pulled": moved.pulled,
+                "pushed": moved.pushed,
+                "conflicts": conflicts,
+                "errors": errors,
+            }))
+        })
+        .collect()
+}
+
+/// Prints the result, as one JSON line on stdout with `--json`, and returns
+/// the exit code.
+fn output(json: bool, result: &Result<Value, Failure>) -> i32 {
+    match result {
+        Ok(synced) => {
+            if json {
+                println!("{synced}");
+            } else {
+                println!("Orka sync completed");
+            }
+            0
+        }
+        Err(failure) => {
+            if json {
+                println!("{}", failure.json());
+            } else {
+                eprintln!("Orka sync: {}", failure.message());
+            }
+            failure.exit_code()
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "headless_sync_tests.rs"]
+mod tests;

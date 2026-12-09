@@ -83,6 +83,7 @@ const desktop = [
   "desktop_usage",
   "doctor",
   "env",
+  "headless_sync",
   "inbox",
   "main_window",
   "menu_bar",

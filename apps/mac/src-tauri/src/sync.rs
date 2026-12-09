@@ -2048,7 +2048,43 @@ pub async fn once() -> Result<()> {
     cycle().await.map(|_| ())
 }
 pub(crate) async fn onboarding_once(scope: Option<(&str, &str)>) -> Result<()> {
-    match workspace_cycle(Ok(()), scope, None, None).await? {
+    match workspace_cycle(Ok(()), scope, None, None, None).await? {
+        WorkspaceSync::Complete(_) => Ok(()),
+        WorkspaceSync::Yielded => Err("A sync or project operation is in progress".into()),
+    }
+}
+
+/// The error of a pass whose account or service is no longer the selected one.
+pub(crate) const SCOPE_CHANGED: &str = "Account or service changed. Reopen onboarding.";
+
+/// What one project moved in a headless pass: updates the pull brought and
+/// this machine applied, and uploads the service accepted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Moved {
+    pub(crate) pulled: usize,
+    pub(crate) pushed: usize,
+}
+
+/// What a headless pass (`--orka-sync` with flags) tracks beyond a normal one.
+#[derive(Default)]
+pub(crate) struct Headless {
+    /// What the pass moved, by project.
+    pub(crate) moved: HashMap<String, Moved>,
+}
+
+/// One pass for `--orka-sync` with flags, for the account and service in
+/// `scope` only. If either changes before the pass starts, it fails with
+/// [`SCOPE_CHANGED`].
+pub(crate) async fn headless_once(scope: (&str, &str), headless: &mut Headless) -> Result<()> {
+    match workspace_cycle(
+        prepare_connections().await,
+        Some(scope),
+        None,
+        None,
+        Some(headless),
+    )
+    .await?
+    {
         WorkspaceSync::Complete(_) => Ok(()),
         WorkspaceSync::Yielded => Err("A sync or project operation is in progress".into()),
     }
@@ -2059,25 +2095,27 @@ enum WorkspaceSync {
     Yielded,
 }
 
-async fn cycle() -> Result<bool> {
-    let preparation = crate::onboarding::resume_pending_connections().await;
-    workspace_cycle(
-        preparation.or_else(|error| {
+/// Connects the folders that onboarding left pending. Only a service error
+/// stops the pass that follows; onboarding keeps any other failure.
+async fn prepare_connections() -> Result<()> {
+    crate::onboarding::resume_pending_connections()
+        .await
+        .or_else(|error| {
             if service_error(&error) {
                 Err(error)
             } else {
                 Ok(())
             }
-        }),
-        None,
-        None,
-        None,
-    )
-    .await
-    .map(|outcome| match outcome {
-        WorkspaceSync::Complete(deferred) => deferred,
-        WorkspaceSync::Yielded => true,
-    })
+        })
+}
+
+async fn cycle() -> Result<bool> {
+    workspace_cycle(prepare_connections().await, None, None, None, None)
+        .await
+        .map(|outcome| match outcome {
+            WorkspaceSync::Complete(deferred) => deferred,
+            WorkspaceSync::Yielded => true,
+        })
 }
 struct SyncSlot {
     _file: fs::File,
@@ -2109,6 +2147,7 @@ async fn workspace_cycle(
     scope: Option<(&str, &str)>,
     project_filter: Option<&str>,
     connection: Option<&crate::plugin_connection::Binding>,
+    headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
     let _slot = SyncSlot::acquire(&db::base_root()?).await?;
     let _lock = crate::projects::lock()?;
@@ -2121,7 +2160,7 @@ async fn workspace_cycle(
     let owner = user.as_str().ok_or("Sign in required")?.to_string();
     if let Some((expected, service)) = scope {
         if owner != expected || db::get(&db, "config")?["apiUrl"] != service {
-            return Err("Account or service changed. Reopen onboarding.".into());
+            return Err(SCOPE_CHANGED.into());
         }
     }
     if let Some(project) = project_filter {
@@ -2132,8 +2171,9 @@ async fn workspace_cycle(
         let _ = crate::account_profile::flush_pending().await;
     }
     progress(&db, "Preparing sync", None, 0, None)?;
+    let moved = headless.map(|headless| &mut headless.moved);
     let result = match preparation {
-        Ok(()) => sync_workspace(&mut db, &owner, project_filter).await,
+        Ok(()) => sync_workspace(&mut db, &owner, project_filter, moved).await,
         Err(error) => Err(error),
     };
     let status_key = project_filter
@@ -2170,7 +2210,7 @@ pub(crate) async fn plugin_once_bound(
     project: &str,
     binding: Option<&crate::plugin_connection::Binding>,
 ) -> Result<()> {
-    match workspace_cycle(Ok(()), Some((owner, origin)), Some(project), binding).await? {
+    match workspace_cycle(Ok(()), Some((owner, origin)), Some(project), binding, None).await? {
         WorkspaceSync::Complete(_) => Ok(()),
         WorkspaceSync::Yielded => {
             Err("A foreground project operation is in progress; retry retained".into())
@@ -2572,6 +2612,27 @@ struct SyncPass<'a> {
     preflight_at: HashMap<String, Instant>,
     reconciled_preflight: HashSet<String>,
     reconciliation_progress: HashMap<String, (Value, u64)>,
+    /// What a headless pass moved, by project. Only headless passes count.
+    moved: Option<&'a mut HashMap<String, Moved>>,
+}
+
+/// Counts one change in `project` for a headless pass.
+fn count(moved: &mut Option<&mut HashMap<String, Moved>>, project: &str, change: fn(&mut Moved)) {
+    if let Some(moved) = moved {
+        change(moved.entry(project.to_owned()).or_default());
+    }
+}
+
+/// The revision of each resource in `project`, by resource ID.
+fn revisions(db: &rusqlite::Connection, project: &str) -> Result<HashMap<String, Option<i64>>> {
+    let mut query = db
+        .prepare("SELECT id, json_extract(value,'$.revision') FROM resources WHERE project=?")
+        .map_err(|e| e.to_string())?;
+    let rows = query
+        .query_map([project], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
 }
 
 impl<'a> SyncPass<'a> {
@@ -2596,6 +2657,7 @@ impl<'a> SyncPass<'a> {
             preflight_at: HashMap::new(),
             reconciled_preflight: HashSet::new(),
             reconciliation_progress: HashMap::new(),
+            moved: None,
         }
     }
 
@@ -3106,6 +3168,7 @@ impl<'a> SyncPass<'a> {
                     crate::selective_sharing::complete(&tx, &q, &receipt)?;
                     tx.commit().map_err(|e| e.to_string())?;
                     deferred.remove(&q["id"]);
+                    count(&mut self.moved, project, |moved| moved.pushed += 1);
                 }
                 Ok(receipt) => {
                     let tx = db.transaction().map_err(|e| e.to_string())?;
@@ -3133,6 +3196,7 @@ impl<'a> SyncPass<'a> {
                         .map_err(|e| e.to_string())?;
                     tx.commit().map_err(|e| e.to_string())?;
                     deferred.remove(&q["id"]);
+                    count(&mut self.moved, project, |moved| moved.pushed += 1);
                 }
                 Err(error) => {
                     if q["memoryDecisionStatus"].is_string() {
@@ -3251,6 +3315,11 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        let revisions_before = self
+            .moved
+            .is_some()
+            .then(|| revisions(db, project))
+            .transpose()?;
         let result = pull(
             owner,
             db,
@@ -3258,6 +3327,15 @@ impl<'a> SyncPass<'a> {
             crate::projects::display_name(p).unwrap_or("Project"),
         )
         .await;
+        // A headless pass counts what the pull brought, not this machine's own uploads.
+        let incoming = match revisions_before {
+            Some(before) => revisions(db, project)?
+                .into_iter()
+                .filter(|(id, revision)| before.get(id) != Some(revision))
+                .map(|(id, _)| id)
+                .collect(),
+            None => HashSet::new(),
+        };
         if result.as_ref().is_err_and(|error| SyncError(error).holds()) {
             self.held.insert(project.to_string());
             return Ok(Continue(()));
@@ -3342,6 +3420,9 @@ impl<'a> SyncPass<'a> {
             }.await;
             if result.as_ref().is_err_and(|e| service_error(e)) {
                 return result.map(Continue);
+            }
+            if result.is_ok() && incoming.contains(id) {
+                count(&mut self.moved, project, |moved| moved.pulled += 1);
             }
             record_result(db, id, result)?;
             if index + 1 == pending.len()
@@ -3440,8 +3521,10 @@ async fn sync_workspace(
     db: &mut rusqlite::Connection,
     owner: &str,
     project_filter: Option<&str>,
+    moved: Option<&mut HashMap<String, Moved>>,
 ) -> Result<WorkspaceSync> {
     let mut pass = SyncPass::new(db, owner, project_filter);
+    pass.moved = moved;
     if pass.prepare().await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
@@ -3524,10 +3607,9 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     }
 }
 
-fn failed_status(previous: &Value, error: &str) -> Value {
-    let reason = if offline_error(error) {
-        "offline"
-    } else if SyncError(error).status() == Some(401)
+/// Whether a sync error means the account has to sign in again.
+pub(crate) fn signed_out(error: &str) -> bool {
+    SyncError(error).status() == Some(401)
         || matches!(
             error,
             "Sign in required"
@@ -3536,7 +3618,12 @@ fn failed_status(previous: &Value, error: &str) -> Value {
                 | "Sync authentication: Sign in required"
                 | "Sync authentication: Session is invalid"
         )
-    {
+}
+
+fn failed_status(previous: &Value, error: &str) -> Value {
+    let reason = if offline_error(error) {
+        "offline"
+    } else if signed_out(error) {
         "signedOut"
     } else {
         "service"
