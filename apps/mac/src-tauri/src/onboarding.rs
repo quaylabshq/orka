@@ -1046,7 +1046,7 @@ async fn run_onboarding_command(
     context: Option<Value>,
     completion: Option<Channel<bool>>,
 ) -> Result<Value> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

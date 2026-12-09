@@ -690,8 +690,8 @@ pub(crate) async fn run_command(
     if let Some(label) = label {
         report_progress(on_progress.as_deref(), json!({"label":label}));
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(run(&action, &input, on_progress.as_deref()))
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(run(&action, &input, on_progress.as_deref()))
     })
     .await
     .map_err(|error| error.to_string())?

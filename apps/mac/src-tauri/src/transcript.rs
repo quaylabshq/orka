@@ -298,7 +298,7 @@ pub async fn open_transcript(
 ) -> Result<TranscriptOpen> {
     let scope = CacheScope::current()?;
     let permit = PREPARE.acquire().await.map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         open_in_scope(
             scope,
@@ -361,7 +361,7 @@ pub async fn read_transcript(
         .map(|(_, reader)| reader.clone())
         .ok_or(SNAPSHOT_INVALIDATED)?;
     let permit = PREPARE.acquire().await.map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let run = || -> Result<TranscriptPage> {
             reader.validate()?;

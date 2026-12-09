@@ -62,7 +62,7 @@ pub async fn settings_command(
     ) {
         drop(db);
         let input = input.unwrap_or_default();
-        return tauri::async_runtime::spawn_blocking(move || {
+        return tokio::task::spawn_blocking(move || {
             let db = db::open()?;
             if db::get(&db, "user")? != owner || db::get(&db, "config")?["apiUrl"] != service {
                 return Err("Account or service changed. Reopen Settings.".into());

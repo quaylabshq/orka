@@ -1651,7 +1651,7 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    tauri::async_runtime::spawn_blocking(work)
+    tokio::task::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())?
 }
@@ -1678,8 +1678,8 @@ pub async fn handoff_candidates(
 
 #[tauri::command]
 pub async fn create_handoff(input: Value) -> std::result::Result<Value, CreateHandoffError> {
-    tauri::async_runtime::spawn_blocking(move || {
-        tauri::async_runtime::block_on(create_outcome(input))
+    tokio::task::spawn_blocking(move || {
+        tokio::runtime::Handle::current().block_on(create_outcome(input))
     })
     .await
     .map_err(|error| CreateHandoffError::from_raw(error.to_string(), true))?
@@ -1690,7 +1690,10 @@ pub async fn list_handoffs(
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || tauri::async_runtime::block_on(list_with(account_id, service_origin))).await
+    blocking(move || {
+        tokio::runtime::Handle::current().block_on(list_with(account_id, service_origin))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1699,6 +1702,8 @@ pub async fn revoke_handoff(
     account_id: Option<String>,
     service_origin: Option<String>,
 ) -> Result<Value> {
-    blocking(move || tauri::async_runtime::block_on(revoke_with(id, account_id, service_origin)))
-        .await
+    blocking(move || {
+        tokio::runtime::Handle::current().block_on(revoke_with(id, account_id, service_origin))
+    })
+    .await
 }

@@ -587,7 +587,7 @@ async fn run_repository_command(
         {
             return Err("Choose a GitHub.com URL".into());
         }
-        tauri::async_runtime::spawn_blocking(move || crate::native::open_default(url.as_str()))
+        tokio::task::spawn_blocking(move || crate::native::open_default(url.as_str()))
             .await
             .map_err(|_| "Cannot open GitHub in your browser")?
             .map_err(|_| "Cannot open GitHub in your browser")?;

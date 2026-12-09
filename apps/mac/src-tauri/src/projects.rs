@@ -287,7 +287,7 @@ pub fn wait_for_lock(timeout: Duration) -> Result<File> {
 pub const FOREGROUND_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 pub async fn wait_for_lock_async(timeout: Duration) -> Result<File> {
-    tauri::async_runtime::spawn_blocking(move || wait_for_lock(timeout))
+    tokio::task::spawn_blocking(move || wait_for_lock(timeout))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -921,7 +921,7 @@ async fn project_setup_lock(progress: Option<&dyn Progress>) -> Result<File> {
     }
     let account = setup_account()?;
     progress.report(json!({"waiting": true}));
-    let lock = tauri::async_runtime::spawn_blocking(move || {
+    let lock = tokio::task::spawn_blocking(move || {
         wait_for_lock_unless(PROJECT_SETUP_WAIT, || {
             PROJECT_SETUP_CANCEL.load(Ordering::SeqCst) != generation
         })
