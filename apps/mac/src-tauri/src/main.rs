@@ -431,7 +431,8 @@ fn main() {
             settings_lifecycle::install_quit_menu(_app.handle())?;
             #[cfg(target_os = "macos")]
             menu_bar::install(_app.handle())?;
-            db::open().map_err(std::io::Error::other)?;
+            let db = db::open().map_err(std::io::Error::other)?;
+            let _ = sync_schedule::adopt_default(&db);
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,

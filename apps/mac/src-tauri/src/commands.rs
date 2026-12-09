@@ -157,7 +157,8 @@ pub fn snapshot() -> Result<Value> {
         "sync":db::get(&db,"sync")?, "syncProgress":sync::current_progress(&db,daemon["running"]==true)?,
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background,
         "memoryNewestEditWins": crate::settings::memory_newest_edit_wins(&db)?,
-        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending"
+        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending",
+        "syncMinutesMigrated": db::get(&db, crate::sync_schedule::MIGRATED)? == true
     }))
 }
 

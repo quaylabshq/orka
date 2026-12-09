@@ -3365,6 +3365,41 @@ fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
 }
 
 #[test]
+fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
+    let f = Fixture::new();
+    let root = db::root().unwrap();
+    let service = "https://service.example";
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    for (stored, moved) in [
+        (json!({"apiUrl":service,"syncMinutes":15}), true),
+        (json!({"apiUrl":service,"syncMinutes":1}), false),
+        (json!({"apiUrl":service,"syncMinutes":5}), false),
+        (picked, false),
+        (Value::Null, false),
+    ] {
+        let _ = fs::remove_file(root.join("syncMinutesMigrated.json"));
+        let _ = fs::remove_file(root.join("config.json"));
+        if !stored.is_null() {
+            db::set(&f.db, "config", &stored).unwrap();
+        }
+        crate::sync_schedule::adopt_default(&f.db).unwrap();
+        let mut expected = stored.clone();
+        if moved {
+            expected["syncMinutes"] = json!(5);
+        }
+        assert_eq!(db::get(&f.db, "config").unwrap(), expected, "{stored}");
+        let snapshot = crate::commands::snapshot().unwrap();
+        assert_eq!(snapshot["syncMinutesMigrated"], moved, "{stored}");
+    }
+
+    // It runs once, so 15 saved again later stays.
+    let fifteen = json!({"apiUrl":service,"syncMinutes":15});
+    db::set(&f.db, "config", &fifteen).unwrap();
+    crate::sync_schedule::adopt_default(&f.db).unwrap();
+    assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
+}
+
+#[test]
 fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
     let _f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();

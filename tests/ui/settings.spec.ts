@@ -925,6 +925,30 @@ test("the saved memory conflict preference and both sync controls can change tog
   ).toHaveLength(1);
 });
 
+test("an interval moved to the new default says so until one is picked", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    interval: 5,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  const note = settings.getByText(
+    "Changed from 15 to 5 minutes, the new default.",
+  );
+  await expect(note).toBeVisible();
+  await expect(button(settings, "5 min")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(settings, "15 min").click();
+  await button(settings, "Save changes").click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await expect(note).toBeHidden();
+});
+
 test("changing only background sync preserves a legacy interval", async ({
   page,
 }) => {
@@ -935,6 +959,7 @@ test("changing only background sync preserves a legacy interval", async ({
       "Current interval: 7 minutes. Kept until you choose a preset.",
     ),
   ).toBeVisible();
+  await expect(settings.getByText(/the new default/)).toHaveCount(0);
   await settings
     .getByRole("switch", { name: "Background sync", exact: true })
     .uncheck();

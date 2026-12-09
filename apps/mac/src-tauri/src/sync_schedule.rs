@@ -1,6 +1,11 @@
-use serde_json::Value;
+use crate::db::{self, Result};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
+
+/// Whether the profile's interval moved from 15 minutes, the former default,
+/// to the current one. Set once, so the move happens once.
+pub(crate) const MIGRATED: &str = "syncMinutesMigrated";
 
 pub(crate) struct Interval(Duration);
 
@@ -29,6 +34,21 @@ impl Interval {
         let doublings = attempts.saturating_sub(1).min(16);
         (Self::FIRST_RETRY * 2u32.pow(doublings)).min(self.0)
     }
+}
+
+/// Moves a profile still on 15 minutes, the former default, to the current
+/// default, once. An interval someone picked in Settings stays.
+pub(crate) fn adopt_default(db: &rusqlite::Connection) -> Result<()> {
+    if !db::get(db, MIGRATED)?.is_null() {
+        return Ok(());
+    }
+    let mut config = db::get(db, "config")?;
+    let moved = config["syncMinutes"] == 15 && config["syncMinutesChosen"] != true;
+    if moved {
+        config["syncMinutes"] = json!(Interval::DEFAULT_MINUTES);
+        db::set(db, "config", &config)?;
+    }
+    db::set(db, MIGRATED, &json!(moved))
 }
 
 pub(crate) fn jitter(device: &str, project: &str, base: Duration) -> Duration {

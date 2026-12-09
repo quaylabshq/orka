@@ -1003,6 +1003,12 @@ export const SettingsModal = forwardRef<
                                 until you choose a preset.
                               </p>
                             )}
+                          {state.syncMinutesMigrated &&
+                            !state.config?.syncMinutesChosen && (
+                              <p>
+                                Changed from 15 to 5 minutes, the new default.
+                              </p>
+                            )}
                         </div>
                         <LoadingRegion
                           id="settings-sync-interval"

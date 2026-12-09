@@ -4470,6 +4470,9 @@ async fn run_mode(foreground: bool) {
     let mut queue = SyncQueue::new(SyncQueue::now());
     let mut beat = Instant::now();
     let mut requests = crate::sync_heartbeat::Heartbeat::new();
+    if let Ok(db) = db::open() {
+        let _ = crate::sync_schedule::adopt_default(&db);
+    }
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
     let mut network = String::new();

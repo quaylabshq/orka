@@ -424,7 +424,10 @@ pub(crate) fn matches_cloud_account(account: &str, origin: &str) -> Result<bool>
 }
 
 pub fn get(db: &Connection, key: &str) -> Result<Value> {
-    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
+    if matches!(
+        key,
+        "config" | "background" | "memoryNewestEditWins" | "syncMinutesMigrated"
+    ) {
         return global_setting(key);
     }
     let raw = db.query_row("SELECT value FROM meta WHERE key=?", [key], |r| {
@@ -437,7 +440,10 @@ pub fn get(db: &Connection, key: &str) -> Result<Value> {
     }
 }
 pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
-    if matches!(key, "config" | "background" | "memoryNewestEditWins") {
+    if matches!(
+        key,
+        "config" | "background" | "memoryNewestEditWins" | "syncMinutesMigrated"
+    ) {
         let r = root()?;
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
