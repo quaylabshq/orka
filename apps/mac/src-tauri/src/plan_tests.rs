@@ -894,13 +894,14 @@ fn teammate_plans_from_pi_opencode_and_antigravity_install_update_and_delete_in_
 }
 
 #[test]
-fn an_upgraded_mac_installs_or_settles_assistant_plans_that_0_3_33_could_not_read() {
-    // 0.3.33 stopped counting syncs where the count stood: below five the
+fn an_upgraded_mac_installs_or_settles_assistant_plans_that_0_3_34_could_not_read() {
+    // The state below is shaped like what 0.3.34 and earlier leave behind.
+    // They stopped counting syncs where the count stood: below five the
     // uncached scan never ran again, at five it ran on every sync.
     for (stuck, next) in [(2, 3), (5, 0)] {
         let (f, _service, runtime) = connected();
         let project = f.project["id"].as_str().unwrap().to_owned();
-        // 0.3.33 stored each pulled revision and its blob, then failed on
+        // They stored each pulled revision and its blob, then failed on
         // every sync without a binding: once for a live plan and once for a
         // deletion that arrived after the plan's first revision.
         let live = "antigravity/native/brain/conversation/implementation_plan.md";
