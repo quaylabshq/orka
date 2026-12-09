@@ -7,9 +7,12 @@ use crate::error::{Error, Result};
 use crate::files::digest;
 use reqwest::{blocking::Client, Method};
 use serde_json::Value;
-use std::time::Duration;
+use std::{io::Read, time::Duration};
 
 const USER_AGENT: &str = concat!("thencee/", env!("CARGO_PKG_VERSION"));
+
+/// The largest file the service accepts in its blob upload route.
+pub const MAX_BLOB: u64 = 128 * 1024 * 1024;
 
 pub struct Api {
     client: Client,
@@ -113,21 +116,42 @@ impl Api {
     }
 
     /// Mirrors `sync::fetched_blob`: the bytes must match the size and hash.
-    pub fn blob(&self, project: &str, hash: &str, size: u64) -> Result<Vec<u8>> {
+    /// It reads at most one byte past `size`, so a wrong answer can't fill
+    /// memory. The inner error says why this one file can't be used; the
+    /// outer one stops the pull, when the service is unreachable or the
+    /// sign-in has ended.
+    pub fn blob(
+        &self,
+        project: &str,
+        hash: &str,
+        size: u64,
+    ) -> Result<std::result::Result<Vec<u8>, String>> {
+        if size > MAX_BLOB {
+            return Ok(Err("It is larger than the service allows".into()));
+        }
         let response = self
             .request(Method::GET, &format!("/v2/blobs/{project}/{hash}"))
             .send()
             .map_err(|_| self.unreachable())?;
         let status = response.status().as_u16();
         if !response.status().is_success() {
-            let body = response.json().unwrap_or_default();
-            return Err(failure(status, &body));
+            let mut text = Vec::new();
+            let _ = response.take(64 * 1024).read_to_end(&mut text);
+            let error = failure(status, &serde_json::from_slice(&text).unwrap_or_default());
+            return match error.kind {
+                crate::error::Kind::SignIn => Err(error),
+                _ => Ok(Err(error.message)),
+            };
         }
-        let bytes = response.bytes().map_err(|_| self.unreachable())?;
+        let mut bytes = Vec::new();
+        response
+            .take(size + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| self.unreachable())?;
         if bytes.len() as u64 != size || digest(&bytes) != hash {
-            return Err(Error::failed("Downloaded blob failed verification"));
+            return Ok(Err("Downloaded blob failed verification".into()));
         }
-        Ok(bytes.to_vec())
+        Ok(Ok(bytes))
     }
 
     /// Mirrors `sync::upload` for one file.

@@ -171,6 +171,16 @@ impl Project {
         resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
     }
 
+    fn edit(&self, id: &str, change: impl FnOnce(&mut Value)) {
+        let mut resources = self.resources.lock().unwrap();
+        change(
+            resources
+                .iter_mut()
+                .find(|resource| resource["resourceId"] == id)
+                .unwrap(),
+        );
+    }
+
     fn delete(&self, id: &str) {
         let mut resources = self.resources.lock().unwrap();
         let resource = resources
@@ -615,14 +625,127 @@ fn pull_needs_a_matching_link() {
 }
 
 #[test]
-fn damaged_downloads_are_refused() {
+fn a_bad_download_fails_only_its_item() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    for content in project.blobs.lock().unwrap().values_mut() {
-        content.push(b'!');
-    }
-    let run = home.run(&checkout.root, &["pull"]);
-    assert_eq!(run.code, 1);
-    assert!(run.stderr.contains("Downloaded blob failed verification"));
-    assert_eq!(files(&checkout.root), BTreeMap::new());
+    let damaged = digest(project.text(SHIP).as_bytes());
+    project
+        .blobs
+        .lock()
+        .unwrap()
+        .get_mut(&damaged)
+        .unwrap()
+        .push(b'!');
+    project.edit(DOCS, |resource| {
+        resource["files"][0].as_object_mut().unwrap().remove("size");
+    });
+    let mut huge = String::new();
+    project.edit(SKILL, |resource| {
+        let script = &mut resource["files"][1];
+        assert_eq!(script["path"], "scripts/check.sh");
+        script["size"] = json!(128 * 1024 * 1024 + 1);
+        huge = script["hash"].as_str().unwrap().to_owned();
+    });
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed: BTreeMap<String, String> = run.json()["failed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap().to_owned(),
+                item["reason"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let no_size = |path: &str| {
+        (
+            path.to_owned(),
+            format!("Couldn't download {path}: The service gave no size for it"),
+        )
+    };
+    let too_large = |folder: &str| {
+        (
+            folder.to_owned(),
+            format!(
+                "Couldn't download {folder}/scripts/check.sh: It is larger than the service allows"
+            ),
+        )
+    };
+    assert_eq!(
+        failed,
+        BTreeMap::from([
+            too_large(".agents/skills/review"),
+            too_large(".claude/skills/review"),
+            (
+                ".codex/plans/ship.md".to_owned(),
+                "Couldn't download .codex/plans/ship.md: Downloaded blob failed verification"
+                    .to_owned()
+            ),
+            no_size(".thencee/memory/instructions/docs/CLAUDE.md"),
+            no_size("docs/CLAUDE.md"),
+        ])
+    );
+    // Everything else is written, and the oversized file is never asked for.
+    assert!(checkout.root.join("AGENTS.md").exists());
+    assert!(checkout.root.join(".claude/plans/design/web.md").exists());
+    assert!(!checkout.root.join(".codex/plans/ship.md").exists());
+    assert!(!checkout.root.join(".agents/skills/review").exists());
+    assert!(project
+        .server
+        .find("GET", &format!("/v2/blobs/{PROJECT}/{huge}"))
+        .is_empty());
+}
+
+#[cfg(unix)]
+fn make_pipe(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn pipes_at_destinations_are_never_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // A pipe where a plan goes, and a link to a pipe where AGENTS.md goes.
+    fs::create_dir_all(checkout.root.join(".codex/plans")).unwrap();
+    make_pipe(&checkout.root.join(".codex/plans/ship.md"));
+    make_pipe(&checkout.root.join("pipe"));
+    std::os::unix::fs::symlink(checkout.root.join("pipe"), checkout.root.join("AGENTS.md"))
+        .unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed: Vec<Value> = run.json()["failed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["path"].clone())
+        .collect();
+    assert_eq!(failed, [json!("AGENTS.md"), json!(".codex/plans/ship.md")]);
+    assert!(checkout.root.join("docs/CLAUDE.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_to_devices_are_never_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    fs::create_dir_all(checkout.root.join(".claude/plans/design")).unwrap();
+    std::os::unix::fs::symlink(
+        "/dev/zero",
+        checkout.root.join(".claude/plans/design/web.md"),
+    )
+    .unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.json()["failed"][0]["path"],
+        ".claude/plans/design/web.md"
+    );
+    assert!(checkout.root.join(".codex/plans/ship.md").exists());
 }

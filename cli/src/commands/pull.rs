@@ -67,7 +67,10 @@ pub fn pull() -> Result<Output> {
         })
         .filter_map(|r| r["files"][0]["hash"].as_str().map(str::to_owned))
         .collect();
-    let mut content = download(
+    let Downloads {
+        mut content,
+        unusable,
+    } = download(
         &signed.api,
         &link.project_id,
         &root,
@@ -120,6 +123,16 @@ pub fn pull() -> Result<Output> {
         .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
         .collect();
     let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
+    // A file that couldn't be downloaded fails only the items that need it.
+    for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
+        let reason = unit.files.iter().find_map(|file| {
+            let reason = unusable.get(&file.hash)?;
+            Some(format!("Couldn't download {}: {reason}", file.path))
+        });
+        if let (Outcome::Failed(message), Some(reason)) = (outcome, reason) {
+            *message = reason;
+        }
+    }
     report.state.root = root.to_string_lossy().into_owned();
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
@@ -196,8 +209,15 @@ fn pathspecs(paths: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
+/// The verified bytes of each file by hash, and why any other file can't be used.
+struct Downloads {
+    content: HashMap<String, Vec<u8>>,
+    unusable: HashMap<String, String>,
+}
+
 /// Gets the bytes for every file to write, reusing matching local copies and
-/// downloading each remaining blob once.
+/// downloading each remaining blob once. Files that can't be used are left
+/// out, with the reason, so only the items that need them fail.
 fn download(
     api: &Api,
     project: &str,
@@ -205,7 +225,7 @@ fn download(
     units: &[Unit],
     extra: &BTreeSet<String>,
     sizes: &HashMap<String, u64>,
-) -> Result<HashMap<String, Vec<u8>>> {
+) -> Result<Downloads> {
     let mut local: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for unit in units {
         for (file, incoming) in unit.files.iter().zip(unit.incoming_files()) {
@@ -216,30 +236,47 @@ fn download(
         }
     }
     let mut content = HashMap::new();
+    let mut unusable = HashMap::new();
     for hash in local
         .keys()
         .copied()
         .chain(extra.iter().map(String::as_str))
     {
-        if content.contains_key(hash) {
+        if content.contains_key(hash) || unusable.contains_key(hash) {
             continue;
         }
+        let Some(&size) = sizes.get(hash) else {
+            unusable.insert(
+                hash.to_owned(),
+                "The service gave no size for it".to_owned(),
+            );
+            continue;
+        };
+        // Only a regular file of the right size is read: never a symlink,
+        // a pipe or a device, which could block or never end.
         let reused = local.get(hash).into_iter().flatten().find_map(|path| {
             let path = root.join(path);
-            let regular = fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file());
-            let bytes = fs::read(&path).ok().filter(|_| regular)?;
+            let metadata = fs::symlink_metadata(&path).ok()?;
+            if !metadata.is_file() || metadata.len() != size {
+                return None;
+            }
+            let bytes = fs::read(&path).ok()?;
             (digest(&bytes) == hash).then_some(bytes)
         });
-        let bytes = match reused {
-            Some(bytes) => bytes,
-            None => {
-                let size = *sizes.get(hash).ok_or("A shared file has no size")?;
-                api.blob(project, hash, size)?
-            }
+        let fetched = match reused {
+            Some(bytes) => Ok(bytes),
+            None => api.blob(project, hash, size)?,
         };
-        content.insert(hash.to_owned(), bytes);
+        match fetched {
+            Ok(bytes) => {
+                content.insert(hash.to_owned(), bytes);
+            }
+            Err(reason) => {
+                unusable.insert(hash.to_owned(), reason);
+            }
+        }
     }
-    Ok(content)
+    Ok(Downloads { content, unusable })
 }
 
 #[derive(Default)]

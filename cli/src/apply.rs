@@ -436,14 +436,15 @@ fn write(
     content: &HashMap<String, Vec<u8>>,
     current: &BTreeMap<String, String>,
 ) -> Result<()> {
-    for file in &unit.files {
+    // Every file's bytes first, so a missing one changes nothing.
+    let bytes = unit
+        .files
+        .iter()
+        .map(|file| bytes(content, file))
+        .collect::<Result<Vec<_>>>()?;
+    for (file, bytes) in unit.files.iter().zip(bytes) {
         if current.get(&file.path) != Some(&file.hash) {
-            files::write_file(
-                root,
-                &root.join(&file.path),
-                bytes(content, file)?,
-                file.executable,
-            )?;
+            files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
         }
     }
     for path in current.keys() {
@@ -463,11 +464,15 @@ fn write(
 /// earlier staged copy. Returns false when that copy is already this version,
 /// which it leaves alone.
 fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<bool> {
-    let wanted = targets(&unit.incoming_files());
-    if matches!(local(root, &unit.incoming(), unit.folder), Ok(Local::Files(current)) if current == wanted)
-    {
+    let wanted = unit.incoming_files();
+    let current = local(root, &unit.incoming(), unit.folder);
+    if matches!(current, Ok(Local::Files(current)) if current == targets(&wanted)) {
         return Ok(false);
     }
+    let bytes = wanted
+        .iter()
+        .map(|file| bytes(content, file))
+        .collect::<Result<Vec<_>>>()?;
     let incoming = root.join(unit.incoming());
     if unit.folder && incoming.exists() {
         files::check_existing_directory(root, &incoming)?;
@@ -475,13 +480,8 @@ fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result
             Error::failed(format!("Can't replace {}: {error}", display(&incoming)))
         })?;
     }
-    for file in unit.incoming_files() {
-        files::write_file(
-            root,
-            &root.join(&file.path),
-            bytes(content, &file)?,
-            file.executable,
-        )?;
+    for (file, bytes) in wanted.iter().zip(bytes) {
+        files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
     }
     Ok(true)
 }
