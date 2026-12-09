@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProjectResource } from "../../types.js";
+import { isShared } from "../library/index-pages.js";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
@@ -21,6 +22,8 @@ export function PrivateCloudDialog({
   accountId,
   serviceOrigin,
   stale,
+  savingOff,
+  onRefresh,
   onClose,
   onCloseAutoFocus,
 }: {
@@ -28,11 +31,15 @@ export function PrivateCloudDialog({
   accountId: string | null | undefined;
   serviceOrigin: string | undefined;
   stale: boolean;
+  savingOff: boolean;
+  onRefresh: () => void;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const { notify } = useToasts();
   const { projectId, resourceId, kind } = resource;
+  const teamItem = isShared(resource);
+  const title = teamItem ? "Save a private copy" : "Save as Only me";
   const [includeTools, setIncludeTools] = useState<boolean | null>(
     kind === "session" ? null : false,
   );
@@ -121,12 +128,14 @@ export function PrivateCloudDialog({
           expectedRevision: preview.expectedRevision,
         },
       });
+      onRefresh();
       if (open.current) {
-        notify({ title: "Saved to Private Cloud", kind: "success" });
+        notify({ title: "Saved as Only me", kind: "success" });
         onClose();
       }
     } catch (failure) {
       setError(String(failure));
+      onRefresh();
     } finally {
       setSaving(false);
     }
@@ -134,7 +143,7 @@ export function PrivateCloudDialog({
 
   return (
     <Modal
-      title="Save to Private Cloud"
+      title={title}
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -143,39 +152,45 @@ export function PrivateCloudDialog({
       error={
         stale
           ? "This item changed. Open its actions to review it again."
-          : error
+          : savingOff
+            ? "The Owner turned off Only me saves for this project."
+            : error
       }
       footer={
         <>
-          {error && !stale && (
+          {error && !stale && !savingOff && (
             <Button disabled={saving} onClick={refresh}>
               Refresh preview
             </Button>
           )}
           <Button
             variant="primary"
-            disabled={!preview || stale || saving}
+            disabled={!preview || stale || saving || savingOff}
             onClick={() => void save()}
           >
             {saving
               ? "Saving…"
-              : preview?.saved
-                ? "Update cloud copy"
-                : "Save to Private Cloud"}
+              : !preview?.saved
+                ? title
+                : teamItem
+                  ? "Update private copy"
+                  : "Update Only me item"}
           </Button>
         </>
       }
     >
       <p>
-        Your Orka account and cloud connections you authorize can read this
-        copy. Team sharing is managed separately.
+        Only you and cloud connections you authorize can read this copy.{" "}
+        {teamItem
+          ? "The team’s item stays as it is."
+          : "Your team can’t see it unless you share it."}
       </p>
       <p>
         <strong>{preview?.title ?? resource.title}</strong>
       </p>
       {preview && (
         <p>
-          {preview.saved ? "Saved to Private Cloud" : "Ready to save"}
+          {preview.saved ? "Saved as Only me" : "Ready to save"}
           {" · "}
           {fileSize(preview.bytes)} before compression
         </p>

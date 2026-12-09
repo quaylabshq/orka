@@ -28,6 +28,7 @@ export type ProjectResource = WorkspaceResource & {
   sharedRevision?: number;
   global?: boolean;
   sharing?: "queued" | "approval" | "paused" | "blocked";
+  onlyMe?: true;
   fork?: {
     parentId: string;
     nativeId: string | null;
@@ -72,6 +73,7 @@ export interface Project {
   role: "owner" | "admin" | "member";
   sharing?: ProjectSharing | null;
   governed?: boolean;
+  privateSaving?: boolean;
   rolePolicies?: RolePolicies | null;
   policyRevision?: number;
   lifecycleRevision?: number;
@@ -120,6 +122,7 @@ export interface Snapshot {
   accountProfile?:
     import("./components/onboarding/model.js").AccountProfile | null;
   localSkills?: ProjectResource[];
+  privateItems?: string[];
   drafts?: LocalDraft[];
   reviewRequests?: ReviewRequest[];
   governance?: {

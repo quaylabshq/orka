@@ -387,6 +387,8 @@ mod plugin_connection_tests;
 mod plugin_mcp_tests;
 #[path = "plugin_operations_tests.rs"]
 mod plugin_operations_tests;
+#[path = "private_cloud_tests.rs"]
+mod private_cloud_tests;
 #[path = "project_conflict_tests.rs"]
 mod project_conflict_tests;
 #[path = "project_export_tests.rs"]

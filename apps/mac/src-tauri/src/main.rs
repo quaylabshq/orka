@@ -69,6 +69,8 @@ mod sync;
 mod sync_queue;
 mod sync_schedule;
 mod team_compact_session;
+#[cfg(test)]
+mod test_http;
 #[cfg(all(test, unix))]
 mod tests;
 mod transcript;

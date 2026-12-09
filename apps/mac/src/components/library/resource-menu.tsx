@@ -455,6 +455,12 @@ export function ResourceMenuProvider({
             accountId={account}
             serviceOrigin={service}
             stale={!isCurrent(request.resource)}
+            savingOff={
+              props.state.projects.find(
+                (project) => project.id === request.resource.projectId,
+              )?.privateSaving === false
+            }
+            onRefresh={() => void props.onRefresh()}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
               restoreResourceFocus(event, request.resource.resourceId)
@@ -873,14 +879,19 @@ function ResourceMenuTarget({
     !resource.deleted &&
     !oversized &&
     resource.owner === context.state.user
-  )
+  ) {
+    const off = project.privateSaving === false;
     items.push({
       id: "private-cloud",
       icon: CloudIcon,
-      label: "Save to Private Cloud…",
-      disabled: context.busy,
+      label: shared ? "Save a private copy…" : "Save as Only me…",
+      disabled: context.busy || off,
+      reason: off
+        ? "The Owner turned off Only me saves for this project"
+        : undefined,
       onSelect: () => context.request("private-cloud", resource),
     });
+  }
   const configureAction = (item: ItemMenuAction): ItemMenuAction => ({
     ...item,
     group: actionGroups[item.id] ?? "item",

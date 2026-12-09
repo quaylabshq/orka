@@ -69,16 +69,10 @@ const statusLabel: Record<InboxStatus, string> = {
   done: "Done",
 };
 
-function MessageScope({
-  message,
-  compact,
-}: {
-  message: InboxMessage;
-  compact?: boolean;
-}) {
+function MessageScope({ message }: { message: InboxMessage }) {
   const label = message.projectId
-    ? `${compact ? "Team" : "Team Cloud"} · ${message.projectName ?? "Project"}`
-    : "Private Cloud";
+    ? `Team · ${message.projectName ?? "Project"}`
+    : "Only me";
   return (
     <span
       className="inbox-scope"
@@ -129,7 +123,7 @@ function InboxMessageRow({
           </span>
         </span>
         <span className="inbox-row-meta">
-          <MessageScope message={message} compact />
+          <MessageScope message={message} />
           <span className="inbox-row-status" data-status={message.status}>
             {statusLabel[message.status]}
           </span>
@@ -458,7 +452,7 @@ function MessageReader({
                         <dd>
                           {message.projectId
                             ? (message.projectName ?? "Project")
-                            : "Private Cloud"}
+                            : "Only me"}
                         </dd>
                       </div>
                       <div>

@@ -344,5 +344,15 @@
   ],
   "home: session titles unavailable @ compact": [
     "radius: 6px"
+  ],
+  "save as Only me: preview @ compact": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 900px inset"
+  ],
+  "save as Only me: preview @ regular": [
+    "focus does not return to what opened the dialog",
+    "radius: 11px",
+    "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
   ]
 }

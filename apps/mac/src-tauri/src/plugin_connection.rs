@@ -282,7 +282,7 @@ fn preview(value: &Value) -> Value {
             ),
             "orka.manage" => Some("Manage project permissions and review requests."),
             OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
-            INBOX_SCOPE => Some("Read your Private Cloud and team inbox messages. Write access also allows sending and managing messages."),
+            INBOX_SCOPE => Some("Read your Only me and team inbox messages. Write access also allows sending and managing messages."),
             FEEDBACK_SCOPE => Some("Report product issues to Orka administrators when signed in to Orka Cloud."),
             HANDOFF_READ_SCOPE => Some("List browser handoffs you own or can access."),
             HANDOFF_CREATE_SCOPE => Some("Publish a browser handoff, including links anyone can open."),

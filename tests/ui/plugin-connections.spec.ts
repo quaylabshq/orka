@@ -1205,7 +1205,7 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   await expect(checks).toHaveCount(8);
   expect(await dialog.locator("footer").boundingBox()).toEqual(footer);
   const inbox = dialog.getByRole("checkbox", {
-    name: /read your private cloud and team inbox/i,
+    name: /read your only me and team inbox/i,
   });
   await expect(inbox).toBeChecked();
   const feedback = dialog.getByRole("checkbox", {

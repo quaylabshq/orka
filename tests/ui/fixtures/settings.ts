@@ -49,6 +49,10 @@ export async function settingsFixture(
   options: {
     noProjects?: boolean;
     privateCloudBulk?: boolean;
+    /** The service keeps Only me items in projects and offers the Owner switch. */
+    oneSpace?: boolean;
+    /** The service refuses the Owner's Only me saving change. */
+    refusePrivateSaving?: boolean;
     disabledProjects?: Project[];
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
@@ -617,7 +621,7 @@ export async function settingsFixture(
                   "Share content, install skills, edit memories and plans, and retry or repair sync.",
                   "Manage project permissions and review requests.",
                   "Open selected sessions in Codex or Claude.",
-                  "Read your Private Cloud and team inbox messages. Write access also allows sending and managing messages.",
+                  "Read your Only me and team inbox messages. Write access also allows sending and managing messages.",
                   "Report product issues to Orka administrators when signed in to Orka Cloud.",
                   "List browser handoffs you own or can access.",
                   "Publish a browser handoff, including links anyone can open.",
@@ -971,6 +975,7 @@ export async function settingsFixture(
                     sourcesRemoval: 1,
                     ...(options.sourceMerge ? { sourcesMerge: 1 } : {}),
                     sourceRemoteKey: 1,
+                    ...(options.oneSpace ? { oneSpace: 1 } : {}),
                   };
             await wait(controls.delay);
             if (options.devices === "unavailable" || controls.failRefresh)
@@ -1020,6 +1025,13 @@ export async function settingsFixture(
                 policies: clone(catalog.rolePolicies),
                 policyRevision: catalog.policyRevision,
               };
+            if (args.action === "private-saving") {
+              if (catalog.role !== "owner" || options.refusePrivateSaving)
+                throw new Error(
+                  "403: Only the project Owner can change Only me saving",
+                );
+              return { privateSaving: args.input.enabled };
+            }
             if (args.action === "policy-operation")
               return operations.has(args.input.operationId)
                 ? {

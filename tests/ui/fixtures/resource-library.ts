@@ -19,6 +19,9 @@ export interface LibraryState {
   finishCatalogs: (() => void)[];
   tail: number;
   syncMinutes: number;
+  /** IDs of items the account saved as Only me. */
+  privateItems: string[];
+  privateSaving?: boolean;
 }
 
 export type LibraryWindow = Window & { library: LibraryState };
@@ -46,6 +49,12 @@ export async function resourceLibraryFixture(
     publicLinks?: boolean;
     browserHandoffs?: boolean;
     privateCloud?: boolean;
+    /** False once the project Owner turns off Only me saving. */
+    privateSaving?: boolean;
+    /** The Owner turned Only me saving off after this Mac last synced. */
+    savingTurnedOff?: boolean;
+    /** The project shares sessions with the team automatically. */
+    automaticSessions?: boolean;
     teamCompactSessions?: boolean;
     teamSessionFiles?: boolean;
     compactTeamPreviewDisabled?: boolean;
@@ -70,6 +79,8 @@ export async function resourceLibraryFixture(
       finishCatalogs: [],
       tail: 0,
       syncMinutes: 1,
+      privateItems: [],
+      privateSaving: options.privateSaving,
     };
     const resource = (
       kind: "memory" | "session" | "plan" | "skill",
@@ -263,9 +274,10 @@ export async function resourceLibraryFixture(
                   name: "Library",
                   role: options.restricted ? "member" : "owner",
                   governed: options.restricted,
+                  privateSaving: library.privateSaving,
                   sharing: {
                     memory: false,
-                    session: false,
+                    session: options.automaticSessions ?? false,
                     plan: false,
                     skill: false,
                     env: false,
@@ -292,6 +304,7 @@ export async function resourceLibraryFixture(
                 },
               ],
               resources: shared,
+              privateItems: library.privateItems,
               localSkills: options.localSkill ? local("skill") : [],
               governance: [
                 {
@@ -390,8 +403,15 @@ export async function resourceLibraryFixture(
           if (
             command === "resource_command" &&
             args.action === "save-private-cloud"
-          )
-            return { id: "session-local", revision: 1 };
+          ) {
+            if (options.savingTurnedOff) {
+              library.privateSaving = false;
+              throw "The project owner turned off Only me saving for this project";
+            }
+            const { resourceId } = args.input as { resourceId: string };
+            library.privateItems = [...library.privateItems, resourceId];
+            return { id: resourceId, revision: 1 };
+          }
           if (
             options.teamCompactSessions &&
             command === "resource_command" &&

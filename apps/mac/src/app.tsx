@@ -659,28 +659,29 @@ function WorkspaceApp({
     serviceOrigin: state.config?.apiUrl,
     syncMinutes: state.config?.syncMinutes,
   });
-  const catalogResources = useMemo<ProjectResource[]>(
-    () =>
-      resourceCatalog(state.resources, [
-        ...(state.localSkills ?? []),
-        ...localCatalog.resources,
-      ]).map((item) => {
-        const sources =
-          state.projects.find((project) => project.id === item.projectId)
-            ?.sources ?? [];
-        return {
-          ...item,
-          repositoryName: repositoryLabel(sources, item.sourceId),
-          repositorySourceId: repositorySourceId(sources, item.sourceId),
-        };
-      }),
-    [
-      state.resources,
-      state.localSkills,
-      localCatalog.resources,
-      state.projects,
-    ],
-  );
+  const catalogResources = useMemo<ProjectResource[]>(() => {
+    const onlyMe = new Set(state.privateItems);
+    return resourceCatalog(state.resources, [
+      ...(state.localSkills ?? []),
+      ...localCatalog.resources,
+    ]).map((item) => {
+      const sources =
+        state.projects.find((project) => project.id === item.projectId)
+          ?.sources ?? [];
+      return {
+        ...item,
+        repositoryName: repositoryLabel(sources, item.sourceId),
+        repositorySourceId: repositorySourceId(sources, item.sourceId),
+        ...(onlyMe.has(item.resourceId) && { onlyMe: true as const }),
+      };
+    });
+  }, [
+    state.resources,
+    state.localSkills,
+    state.privateItems,
+    localCatalog.resources,
+    state.projects,
+  ]);
   const resources = useMemo(
     () =>
       catalogResources.filter(

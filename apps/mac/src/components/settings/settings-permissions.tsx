@@ -40,6 +40,7 @@ import {
   type SettingsEditor,
 } from "./settings-shared.js";
 import { useSettingsQuery } from "./use-settings-query.js";
+import { SettingsPrivateSaving } from "./settings-private-saving.js";
 import {
   accessLabel,
   accessOptions,
@@ -233,15 +234,20 @@ export const SettingsPermissions = forwardRef<
   const load = useCallback(async () => {
     const [catalog, capabilities] = await Promise.all([
       call<GovernanceCatalog>("catalog"),
-      invoke<{ rolePolicies?: number; policyOperations?: number }>(
-        "settings_command",
-        { action: "capabilities", context: { user, service } },
-      ),
+      invoke<{
+        rolePolicies?: number;
+        policyOperations?: number;
+        oneSpace?: number;
+      }>("settings_command", {
+        action: "capabilities",
+        context: { user, service },
+      }),
     ]);
     return {
       catalog,
       supported:
         capabilities.rolePolicies === 1 && capabilities.policyOperations === 1,
+      oneSpace: capabilities.oneSpace === 1,
     };
   }, [call, user, service]);
   const query = useSettingsQuery(load, null, project.policyRevision);
@@ -657,6 +663,13 @@ export const SettingsPermissions = forwardRef<
         >
           Check save outcome
         </Button>
+      )}
+      {query.data?.oneSpace && (
+        <SettingsPrivateSaving
+          project={project}
+          owner={owner}
+          online={online}
+        />
       )}
       {(query.data?.catalog.resourceRules?.length ?? 0) > 0 && (
         <details className="settings-restrictions">

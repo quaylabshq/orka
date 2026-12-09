@@ -69,7 +69,7 @@ required. The desktop pins the matching versioned 0.5.1 backend packages.
 Sessions, Memories, and Plans list every item in one table that scrolls under a
 fixed toolbar, with no pages to step through. **Search** matches titles, paths,
 and agents. **Filter** narrows by status, owner (**Updated by** on Memories),
-repository, and location (**On this Mac** or **Shared with team**). Sessions also
+repository, and location (**On this Mac**, **Only me** or **Shared with team**). Sessions also
 filter by agent and by type (forks or originals). Memories also filter by agent
 and by kind. **Sort** orders by last updated (the default, newest first), name,
 status, repository, or owner. Ownership stays with the original owner when
@@ -262,29 +262,64 @@ delivery open directly on **Copy joining link**. Delivery errors preserve the
 entered email and allow switching to a link. Invites retain your service's signup
 policy; an instance with signup disabled still needs operator-provisioned accounts.
 
-## Private Cloud
+## Only me items
 
-On a service that offers Private Cloud, right-click one of your items and choose
-**Save to Private Cloud**. Review the snapshot and confirm the save. In the
-signed-in Dashboard, open **Account → Private Cloud** to find and remove your
-copies. A private save does not publish to any team project. You can still
-choose **Share with team** and follow the project's sharing policy separately.
+Each item you save to the service has an audience: your team, or **Only me**.
+On a service that offers Only me saves, right-click one of your items the team
+doesn't have and choose **Save as Only me…**. Review the snapshot and confirm
+the save. Only you and cloud connections you authorize can read the copy, and
+the Library marks the item **Only me**. For an item the team already has, the
+menu offers **Save a private copy…** instead. The team's item stays as it is.
+An item you saved as Only me isn't shared automatically, even when its project
+shares that category automatically. On a service that keeps Only me items in
+projects, your other Macs hold it back too once they learn about the save. They
+check when they sync, at most once every 15 minutes. Until then, another Mac
+with the same item, such as a plan in the same repository, can still share it,
+and a share that Mac already queued still goes out. An item already waiting to
+be shared, such as a memory that sync has queued or a suggestion waiting for
+the Owner's approval, can't be saved as Only me. Save a private copy once the
+team has it.
 
-In **Settings → Connections**, open **Save all to Private Cloud** to
-make a one-time copy of your eligible items from connected projects. The bulk
-save keeps existing private copies. **Allow read-only access via MCP** applies
-to all private copies. Each agent still needs your approval before it can read them.
+An Only me item belongs to your account. A service that keeps Only me items in
+projects files each item under the project you saved it from. You keep the item
+if you leave that project. In the signed-in Dashboard, your Only me items
+appear in the Library, where you can open and remove them.
 
-A new private session copy stores the readable conversation in a compressed
+Saving as Only me does not publish to any team project. Choose
+**Share with team…** to publish an item under the project's sharing policy. A
+shared item stays with the team. When the team then holds the same content as
+your Only me copy, the service removes the copy, so you see one item. For a
+session, the team's copy must hold every turn of your copy, with the tool
+calls your copy saved; it may also continue past it. A copy you edited since, a
+session copy whose saved tool calls the team's copy doesn't match, and the
+transcript of a session shared through a review, stay until you remove them.
+So does the Only me copy of a shared memory.
+
+The project Owner can turn off **Allow Only me saves** under
+**Settings → Permissions**. Members then can't make new Only me saves in that
+project, and Save all skips it. Items already saved stay with their authors.
+An Orka version from before this setting can still save a new item there,
+because it doesn't tell the service which project the item came from. The
+service refuses its updates to an item this version has filed under the
+project.
+
+In **Settings → Connections**, open **Save all as Only me** to make a one-time
+copy of your items the team doesn't have, from connected projects. The bulk
+save keeps existing Only me copies and skips items waiting to be shared and
+projects where the Owner turned Only me saves off. **Allow read-only access via MCP** applies to all your Only
+me items. Each agent still needs your approval before it can read them.
+
+A new Only me session copy stores the readable conversation in a compressed
 format. To include tool calls and results for a specific session, turn on the
 option in its preview. Under **Settings → Profile**, change the default for
 future cloud copies on your account. This preference also applies to team shares
 on services that offer compact team sessions. Existing copies keep their saved
 contents until you explicitly update or remove them.
 
-Cloud connections need separate authorization to read Private Cloud. A saved
-transcript can give a cloud agent context in a new session. Original native
-sessions remain available through the existing desktop open and resume flows.
+Cloud connections need separate authorization to read your Only me items. A
+saved transcript can give a cloud agent context in a new session. Original
+native sessions remain available through the existing desktop open and resume
+flows.
 
 ## Right-click item actions
 

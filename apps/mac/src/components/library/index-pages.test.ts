@@ -622,6 +622,46 @@ describe("the memory, session, and plan pages", () => {
     ).toEqual(["token audit", "fresh fork"]);
   });
 
+  it("files an item saved as Only me under Only me until the team has it", () => {
+    const saved = item("session", "private notes", {
+      owner: "me",
+      revision: 0,
+      local: true,
+      onlyMe: true,
+    });
+    expect(locationOf(saved)).toMatchObject({ label: "Only me" });
+    expect(locationOf({ ...sessions[0], onlyMe: true })).toMatchObject({
+      label: "Shared with team",
+    });
+    // The team can read an older version of an oversized session.
+    expect(
+      locationOf({
+        ...sessions[0],
+        onlyMe: true,
+        oversizedLocalSession: { sizeBytes: 200_000_000 },
+      }),
+    ).toMatchObject({ label: "On this Mac" });
+    expect(
+      run("session", [...sessions, saved], {
+        picks: { locations: ["only-me"] },
+      }),
+    ).toEqual(["private notes"]);
+    const locations = (resources: typeof sessions) =>
+      filterCategories(indexPages.session, resources, defaultIndexFilters, {
+        user: "me",
+        memberName: (id) => id,
+        repositories: projectRepositories,
+      })
+        .find((category) => category.id === "locations")
+        ?.options.map((option) => option.value);
+    expect(locations(sessions)).toEqual(["mac", "shared"]);
+    expect(locations([...sessions, saved])).toEqual([
+      "mac",
+      "only-me",
+      "shared",
+    ]);
+  });
+
   it("drops a pick whose option is gone", () => {
     const shown = filterCategories(
       indexPages.session,

@@ -11,8 +11,8 @@ test("private bulk save requires confirmation and can pause MCP reads", async ({
   await expect(
     settings.getByRole("heading", { name: "Connections", exact: true }),
   ).toBeVisible();
-  const cloud = settings.getByRole("region", { name: "Private Cloud" });
-  const bulk = cloud.getByRole("switch", { name: "Save all to Private Cloud" });
+  const cloud = settings.getByRole("region", { name: "Only me items" });
+  const bulk = cloud.getByRole("switch", { name: "Save all as Only me" });
   const access = cloud.getByRole("switch", {
     name: "Allow read-only access via MCP",
   });
@@ -48,14 +48,80 @@ test("private bulk save requires confirmation and can pause MCP reads", async ({
   expect(rowEdges).toEqual([rowEdges[0], rowEdges[0], rowEdges[0]]);
 });
 
-test("older services do not show Private Cloud bulk settings", async ({
-  page,
-}) => {
+test("older services do not show Only me bulk settings", async ({ page }) => {
   const settings = await settingsFixture(page, { olderService: true });
   await settings
     .getByRole("button", { name: "Connections", exact: true })
     .click();
   await expect(
-    settings.getByRole("region", { name: "Private Cloud" }),
+    settings.getByRole("region", { name: "Only me items" }),
   ).toHaveCount(0);
+});
+
+test("the Owner turns Only me saving off for a project in Permissions", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { oneSpace: true });
+  await settings
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  const allow = settings.getByRole("switch", { name: "Allow Only me saves" });
+  await expect(allow).toBeChecked();
+  await expect(allow).toHaveAccessibleDescription(
+    /Turning this off stops new saves\. Saved items stay with their authors\./,
+  );
+  await allow.uncheck();
+  await expect(allow).not.toBeChecked();
+  expect(await settingsCalls(page)).toContainEqual(
+    expect.objectContaining({
+      command: "governance_command",
+      args: {
+        action: "private-saving",
+        input: { projectId: "one", enabled: false },
+      },
+    }),
+  );
+});
+
+test("only the Owner can change Only me saving, and older services do not offer it", async ({
+  page,
+}) => {
+  const allow = page.getByRole("switch", { name: "Allow Only me saves" });
+  const member = await settingsFixture(page, {
+    oneSpace: true,
+    role: "member",
+  });
+  await member
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  await expect(allow).toBeChecked();
+  await expect(allow).toBeDisabled();
+  await expect(allow).toHaveAccessibleDescription(
+    /Only the project Owner can change this\./,
+  );
+
+  const older = await settingsFixture(page);
+  await older.getByRole("button", { name: "Permissions", exact: true }).click();
+  await expect(
+    older.getByRole("region", { name: "Member permissions" }),
+  ).toBeVisible();
+  await expect(allow).toHaveCount(0);
+});
+
+test("a refused Only me saving change reads in plain words", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    oneSpace: true,
+    refusePrivateSaving: true,
+  });
+  await settings
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  const allow = settings.getByRole("switch", { name: "Allow Only me saves" });
+  await allow.click();
+  await expect(settings.getByRole("alert")).toHaveText(
+    "Only the project Owner can change Only me saving",
+  );
+  await expect(allow).toBeChecked();
 });

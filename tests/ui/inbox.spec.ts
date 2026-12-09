@@ -444,7 +444,7 @@ test("keeps the Inbox list usable alongside the reading pane", async ({
   await expect(
     reader.getByRole("heading", { name: "Review the onboarding copy" }),
   ).toBeVisible();
-  await expect(reader.getByText("Team Cloud · Studio")).toBeVisible();
+  await expect(reader.getByText("Team · Studio")).toBeVisible();
   await expect(reader).toHaveCSS("border-left-width", "1px");
   await expect(page.locator(".workspace-header")).toContainText("New message");
   await expect(
@@ -639,7 +639,7 @@ test("identifies source agents without hiding the author or sender", async ({
     sourcedRow.getByRole("img", { name: "Grok Bot" }),
   ).toHaveAttribute("src", /\/source-icons\/grok\.jpg$/);
   const privateRow = list.getByRole("button", {
-    name: "Codex Pick up the export investigation Private Cloud Open",
+    name: "Codex Pick up the export investigation Only me Open",
   });
   await expect(privateRow.getByRole("img", { name: "Codex" })).toHaveAttribute(
     "src",
@@ -868,9 +868,7 @@ test("retries an unconfirmed reply without duplicating it and moves the thread t
       .getByRole("list", { name: "Inbox messages" })
       .getByRole("button")
       .first(),
-  ).toHaveAccessibleName(
-    /^Pick up the export investigation Private Cloud Open/,
-  );
+  ).toHaveAccessibleName(/^Pick up the export investigation Only me Open/);
 });
 
 test("sends a multiline reply with Enter and leaves composition keystrokes alone", async ({
@@ -1147,7 +1145,7 @@ test("opens the account inbox at compact size and keeps it across projects", asy
   ).toBeVisible();
   await expect(
     messages.getByRole("button", {
-      name: /Pick up the export investigation Private Cloud/,
+      name: /Pick up the export investigation Only me/,
     }),
   ).toBeVisible();
 
@@ -1504,7 +1502,7 @@ test("sends and reads a message when the service has the original Inbox fields",
   await dialog.getByRole("button", { name: "Send message" }).click();
   await expect(dialog).toHaveCount(0);
   await page
-    .getByRole("button", { name: /Legacy Inbox message Private Cloud/ })
+    .getByRole("button", { name: /Legacy Inbox message Only me/ })
     .click();
   const reader = page.getByRole("region", { name: "Reading pane" });
   await expect(
