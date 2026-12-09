@@ -2,6 +2,7 @@ import { useProductView } from "../platform/desktop-usage.js";
 import { TriangleAlertIcon } from "lucide-react";
 import React from "react";
 import type { SessionConflict } from "@portable/protocol";
+import { consumerNotice } from "../access/knowledge-roles.js";
 import { sessionRecoverySharingHint } from "../sync/session-recovery.js";
 import { Button } from "../ui/button.js";
 import type {
@@ -20,6 +21,7 @@ export function ConflictPanel({
   multipleCandidates,
   canPublish,
   canCopy,
+  consumer = false,
   localTranscript,
   preview,
   onPreview,
@@ -35,6 +37,7 @@ export function ConflictPanel({
   multipleCandidates?: boolean;
   canPublish?: boolean;
   canCopy?: boolean;
+  consumer?: boolean;
   localTranscript?: { selected: boolean; onSelect: () => void };
   /** The conflict being read, or empty for the shared version. */
   preview: string;
@@ -50,7 +53,7 @@ export function ConflictPanel({
     conflict.deviceId === deviceId ? "candidate" : "current";
   const remote: SessionVersion = local === "current" ? "candidate" : "current";
   const ownerOnly =
-    busy || sharingOff || owner !== user || canPublish === false;
+    busy || sharingOff || owner !== user || canPublish === false || consumer;
   const session = conflict.candidate.kind === "session";
   return (
     <div className="conflict rounded-xl border border-line bg-panel">
@@ -72,6 +75,7 @@ export function ConflictPanel({
             : "Review the shared and incoming versions before choosing which to keep."}
       </p>
       {sharingOff && <p>{sessionRecoverySharingHint}</p>}
+      {consumer && <p>{consumerNotice}</p>}
       <div className="actions">
         {localTranscript && (
           <Button
@@ -121,18 +125,23 @@ export function ConflictPanel({
         >
           {recovery ? "Restore session" : "Override"}
         </Button>
-        <Button
-          disabled={
-            busy || sharingOff || conflict.author !== user || canCopy === false
-          }
-          onClick={() =>
-            onResolve("copy", conflict.id, recovery ? "candidate" : local)
-          }
-          variant="tertiary"
-          size="sm"
-        >
-          Create copy
-        </Button>
+        {!consumer && (
+          <Button
+            disabled={
+              busy ||
+              sharingOff ||
+              conflict.author !== user ||
+              canCopy === false
+            }
+            onClick={() =>
+              onResolve("copy", conflict.id, recovery ? "candidate" : local)
+            }
+            variant="tertiary"
+            size="sm"
+          >
+            Create copy
+          </Button>
+        )}
       </div>
     </div>
   );

@@ -1285,11 +1285,11 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
         db.execute(
             "UPDATE outbox SET error=NULL WHERE
                 (?1 IS NULL OR project=?1) AND ((?1 IS NULL AND path<>?4) OR error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429'))
-                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3))
+                AND (path<>'/v2/sessions/resolve' OR error IS NULL OR error NOT IN (?2,?3,?8))
                 AND (error IS NULL OR error NOT IN (?5,?6,?7) OR path NOT IN ('/v2/sync/push','/local/context-share',?4)
                   OR json_extract(value,'$.resource.kind') IS NOT 'memory' OR json_extract(value,'$.resource.deleted') IS 1
                   OR json_extract(value,'$.resource.logicalPath') GLOB 'instructions/*')",
-            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING],
+            rusqlite::params![project_id, sync::SESSION_CONFLICT_CHANGED, sync::PUBLISH_DENIED, crate::selective_sharing::QUEUE_PATH, crate::memory_upload_review::LOCAL_REVIEW, crate::memory_upload_review::CONTEXT_LIMIT, crate::selective_sharing::OWNER_DECISION_PENDING, sync::CONSUMER_PUBLISH_DENIED],
         ).map_err(|e| e.to_string())?;
         scope
     };

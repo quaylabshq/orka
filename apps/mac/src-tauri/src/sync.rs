@@ -671,14 +671,14 @@ pub(crate) fn retire_rejected_session_choices(
                 AND c.id=json_extract(o.value,'$.conflictId')
                 AND json_extract(c.value,'$.resourceId')=r.id))
          FROM outbox o JOIN resources r ON r.project=o.project AND r.id=json_extract(o.value,'$.resourceId')
-         WHERE o.project=?1 AND o.path='/v2/sessions/resolve' AND o.error IN (?2,?3)
+         WHERE o.project=?1 AND o.path='/v2/sessions/resolve' AND o.error IN (?2,?3,?5)
            AND json_extract(o.value,'$.projectId')=o.project AND json_extract(o.value,'$.id')=o.id
            AND json_extract(r.value,'$.kind')='session' AND json_type(o.value,'$.conflictId')='text'
            AND (?4 IS NULL OR r.id=?4)
            AND (json_extract(r.value,'$.revision') > json_extract(o.value,'$.expectedRevision')
-                OR (?4 IS NOT NULL AND o.error=?3
+                OR (?4 IS NOT NULL AND o.error IN (?3,?5)
                     AND json_extract(r.value,'$.revision')=json_extract(o.value,'$.expectedRevision')))",
-        &[&project, &SESSION_CONFLICT_CHANGED, &PUBLISH_DENIED, &reviewed_session])?;
+        &[&project, &SESSION_CONFLICT_CHANGED, &PUBLISH_DENIED, &reviewed_session, &CONSUMER_PUBLISH_DENIED])?;
     for row in rows {
         let still_open = row["open"] == 1;
         if still_open && reviewed_session.is_none() {
