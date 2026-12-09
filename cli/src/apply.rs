@@ -151,8 +151,34 @@ pub fn apply(
     let mut staged_items = BTreeMap::new();
     let mut items = BTreeMap::new();
     let mut outcomes = Vec::new();
+    // The items whose skill folder another item now takes and you added a
+    // file to. That folder is yours, as a deleted skill's is: the item
+    // planned there is staged beside it, and nothing in it is recorded.
+    let taken: BTreeSet<&str> = units
+        .iter()
+        .filter_map(|unit| {
+            let before = previous.items.get(&unit.path)?;
+            (unit.resource_id.as_ref() != Some(before)).then_some(before.as_str())
+        })
+        .collect();
+    let yours: BTreeSet<&str> = previous
+        .items
+        .iter()
+        .filter(|(path, id)| {
+            taken.contains(id.as_str())
+                && shown(&previous.files, path).ends_with('/')
+                && matches!(
+                    added(root, path, &recorded(&previous.files, path)),
+                    Some((_, Reason::Unrecorded))
+                )
+        })
+        .map(|(_, id)| id.as_str())
+        .collect();
     for unit in units {
-        let recorded = recorded(&previous.files, &unit.path);
+        let recorded = match previous.items.get(&unit.path) {
+            Some(id) if yours.contains(id.as_str()) => BTreeMap::new(),
+            _ => recorded(&previous.files, &unit.path),
+        };
         let outcome = match apply_unit(root, unit, content, &recorded, tracked, &previous.staged) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::Failed(error.message),
@@ -221,8 +247,6 @@ pub fn apply(
             })
             .collect()
     };
-    // The places this pull planned, whichever item they now belong to.
-    let here: BTreeSet<&str> = units.iter().map(|unit| unit.path.as_str()).collect();
     let mut planned: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     // Items with a place this pull didn't write.
     let mut unwritten = BTreeSet::new();
@@ -286,15 +310,12 @@ pub fn apply(
             }
         }
         // The app compares a skill folder whole (`sync::live_hash`), so a
-        // file you added to it keeps the folder too. A folder this pull
-        // planned holds another item's files now, such as a new skill of the
-        // same name.
+        // file you added to it keeps the folder too, also when another item,
+        // such as a new skill of the same name, is planned there now.
         if blocker.is_none() {
             blocker = paths
                 .iter()
-                .filter(|path| {
-                    !here.contains(**path) && shown(&previous.files, path).ends_with('/')
-                })
+                .filter(|path| shown(&previous.files, path).ends_with('/'))
                 .find_map(|folder| added(root, folder, &left));
         }
         match blocker {

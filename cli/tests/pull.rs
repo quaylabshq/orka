@@ -1255,6 +1255,139 @@ fn a_renamed_skill_leaves_its_folder_to_a_new_one() {
     }
 }
 
+/// A new skill doesn't take a deleted skill's folder you added a file to:
+/// the folder is yours, as it would be without the new skill. The new skill
+/// is staged beside it, and the pull says so.
+#[test]
+fn a_new_skill_is_staged_beside_a_deleted_skills_folder_you_added_to() {
+    let project = Project::start(false);
+    // Two checkouts of the project, one pulled with --json, one without.
+    let (home, checkout) = linked(&project);
+    let (other_home, other) = linked(&project);
+    for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
+        pull(home, checkout);
+        checkout.write(ADDED, "{\"mine\":true}\n");
+    }
+    let before = files(&checkout.root);
+    project.delete(SKILL);
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let output = pull(&home, &checkout);
+    stays_yours(&home, &checkout, &before, &output);
+    says_yours(&other_home, &other);
+}
+
+/// The same when the skill was renamed and a new one takes its old name.
+#[test]
+fn a_new_skill_is_staged_beside_a_renamed_skills_folder_you_added_to() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let (other_home, other) = linked(&project);
+    for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
+        pull(home, checkout);
+        checkout.write(ADDED, "{\"mine\":true}\n");
+    }
+    let before = files(&checkout.root);
+    let check = checkout.read(".claude/skills/review/scripts/check.sh");
+    project.edit(SKILL, |resource| {
+        resource["logicalPath"] = json!("renamed");
+        resource["title"] = json!("renamed");
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    });
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let output = pull(&home, &checkout);
+    stays_yours(&home, &checkout, &before, &output);
+    assert_eq!(
+        checkout.read(".claude/skills/renamed/scripts/check.sh"),
+        check
+    );
+    says_yours(&other_home, &other);
+}
+
+/// A file you add to the shared skill's folder.
+const ADDED: &str = ".claude/skills/review/local-config.json";
+
+/// The review folders you added `ADDED` to stay as they were, and yours:
+/// thencee records nothing in them and Git shows them. The new skill waits
+/// in `.thencee/incoming/skills/review/`.
+fn stays_yours(
+    home: &Home,
+    checkout: &Checkout,
+    before: &BTreeMap<String, String>,
+    output: &Value,
+) {
+    assert_eq!(
+        output["kept"],
+        json!([{"paths":[".agents/skills/review/",".claude/skills/review/"],"file":ADDED,"reason":"unrecorded"}])
+    );
+    let mut staged: Vec<(&str, &str)> = output["staged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap(),
+                item["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    staged.sort();
+    assert_eq!(
+        staged,
+        [
+            (".agents/skills/review", "unrecorded"),
+            (".claude/skills/review", "unrecorded")
+        ]
+    );
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "A fresh review skill.\n"
+    );
+    let now = files(&checkout.root);
+    for (path, hash) in before
+        .iter()
+        .filter(|(path, _)| path.contains("/skills/review/"))
+    {
+        assert_eq!(now.get(path), Some(hash), "{path}");
+    }
+    let state = pull_state(home);
+    for map in ["files", "items"] {
+        let recorded: Vec<&String> = state[map]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|path| {
+                path.starts_with(".agents/skills/review")
+                    || path.starts_with(".claude/skills/review")
+            })
+            .collect();
+        assert!(recorded.is_empty(), "{map}: {recorded:?}");
+    }
+    assert!(untracked(checkout).contains(&ADDED.to_owned()));
+}
+
+/// The pull without --json says the folders are yours, and where the new
+/// skill waits.
+fn says_yours(home: &Home, checkout: &Checkout) {
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for line in [
+        format!("  .agents/skills/review/, .claude/skills/review/ (you added {ADDED}, so they're yours now)\n"),
+        "  .claude/skills/review → .thencee/incoming/skills/review (already there and not written by thencee)\n".to_owned(),
+    ] {
+        assert!(run.stdout.contains(&line), "{}", run.stdout);
+    }
+}
+
 /// The new skill's files are all that is in `name`'s folders, and the pull
 /// recorded both folders as the new skill's.
 fn new_skill_owns(home: &Home, checkout: &Checkout, name: &str) {
