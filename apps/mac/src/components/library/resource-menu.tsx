@@ -114,11 +114,14 @@ interface ResourceMenuContextValue {
 const ResourceMenuContext = createContext<ResourceMenuContextValue | null>(
   null,
 );
-// A Pi, OpenCode or Antigravity row exposes Orka's private copy of the live
-// session, not the shared snapshot. Later private turns must not invalidate a
-// review of that snapshot.
+const isSnapshotSession = (resource: ProjectResource) =>
+  resource.kind === "session" && isSnapshotSource(resource.source);
+
+// A Pi, OpenCode or Antigravity session row exposes Orka's private copy of the
+// live session, not the shared snapshot. Later private turns must not
+// invalidate a review of that snapshot.
 const identity = (resource: ProjectResource) => {
-  const snapshot = isSnapshotSource(resource.source);
+  const snapshot = isSnapshotSession(resource);
   return JSON.stringify([
     resource.projectId,
     resource.resourceId,
@@ -141,7 +144,7 @@ export function canDeleteSharedResource(
 ) {
   if (
     resource.local ||
-    (resource.localChanges && !isSnapshotSource(resource.source)) ||
+    (resource.localChanges && !isSnapshotSession(resource)) ||
     resource.revision < 1 ||
     resource.deleted
   )
@@ -1199,7 +1202,7 @@ function ResourceCommandDialog({
         return;
       }
       context.onNotice(
-        isSnapshotSource(resource.source)
+        isSnapshotSession(resource)
           ? `Snapshot removed from shared history. The ${sourceName(resource.source)} ${resource.source === "antigravity" ? "conversation" : "session"} on its Mac is unchanged.`
           : "Shared item deleted. Local copies follow sync and review rules.",
       );

@@ -16,7 +16,7 @@ export type WorkspaceResource =
   | Resource
   | (Omit<Resource, "source" | "kind"> & {
       source: SnapshotSource;
-      kind: "session";
+      kind: "session" | "plan";
     });
 export type ProjectResource = WorkspaceResource & {
   repositoryName?: string;

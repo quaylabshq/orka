@@ -10,6 +10,13 @@ project. Plans and Sessions default to **Only when asked**. Changes in
 authorized incoming sync, including skill installation, continue with
 **Only when asked**.
 
+### Plans from Pi, OpenCode and Antigravity
+
+Plans that teammates share from Pi, OpenCode and Antigravity now appear in
+**Plans** and sync into `.orka/plans/`. This version reads them and does not
+create them. If an earlier version showed a sync issue for one of these plans,
+the next sync clears it.
+
 ### Local session storage
 
 Browsing native sessions keeps a local index and reads the original transcript on demand. Orka saves a transcript snapshot when it needs exact bytes for sharing, an upload, or offline work. The desktop includes an [offline cleanup command](desktop-updates.md#reclaiming-old-session-snapshots) that reports reclaimable disk space before applying any changes.

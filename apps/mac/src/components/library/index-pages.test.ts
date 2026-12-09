@@ -535,9 +535,7 @@ describe("the memory, session, and plan pages", () => {
     expect(
       categoryLabels(
         "plan",
-        sessions.map(
-          (session) => ({ ...session, kind: "plan" }) as ProjectResource,
-        ),
+        sessions.map((session) => ({ ...session, kind: "plan" as const })),
       ),
     ).toEqual(["Status", "Owner", "Repository", "Location"]);
     expect(categoryLabels("memory", memories)).toEqual([

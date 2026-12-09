@@ -52,6 +52,8 @@ export async function resourceLibraryFixture(
     browserHandoffSkills?: boolean;
     piSession?: boolean;
     antigravitySession?: boolean;
+    /** Adds a teammate's plan from each of Pi, OpenCode and Antigravity. */
+    assistantPlans?: boolean;
     localSkill?: boolean;
   } = {},
 ) {
@@ -132,6 +134,28 @@ export async function resourceLibraryFixture(
                   source: "antigravity" as const,
                 },
               ]
+            : []),
+          ...(options.assistantPlans && kind === "plan"
+            ? (
+                [
+                  ["pi", "Pi release plan", "pi/plans/release.md"],
+                  [
+                    "opencode",
+                    "OpenCode migration plan",
+                    "opencode/plans/migration.md",
+                  ],
+                  [
+                    "antigravity",
+                    "Antigravity implementation plan",
+                    "antigravity/brain/conversation/implementation_plan.md",
+                  ],
+                ] as const
+              ).map(([source, title, logicalPath]) => ({
+                ...resource("plan", source, title, "mira"),
+                kind: "plan" as const,
+                source,
+                logicalPath,
+              }))
             : []),
           ...Array.from({ length: options.extraRows ?? 0 }, (_, index) =>
             resource(

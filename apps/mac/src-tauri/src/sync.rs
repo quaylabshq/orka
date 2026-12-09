@@ -1466,7 +1466,7 @@ fn materialize_install(
     }
     crate::sources::validate(project)?;
     let kind = resource["kind"].as_str().unwrap_or("");
-    if !local_sync_kind(kind) {
+    if !local_sync_kind(kind) || (kind == "plan" && crate::plans::unknown_source(resource)) {
         return Ok(());
     }
     if resource["access"]["mode"] == "hidden" {
@@ -2392,7 +2392,8 @@ impl PullApplyState {
             return false;
         };
         let kind = resource["kind"].as_str().unwrap_or("");
-        if kind == "plan" && crate::plans::validate_manifest(resource).is_err() {
+        let unknown_plan = kind == "plan" && crate::plans::unknown_source(resource);
+        if kind == "plan" && !unknown_plan && crate::plans::validate_manifest(resource).is_err() {
             return false;
         }
         if kind == "skill" && packages::reject_env_files(files).is_err() {
@@ -2400,6 +2401,9 @@ impl PullApplyState {
         }
         if !self.blobs.all_present(files) {
             return false;
+        }
+        if unknown_plan {
+            return true;
         }
         let Some(source) = crate::sources::for_resource(project, resource) else {
             return true;
