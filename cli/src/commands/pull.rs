@@ -145,10 +145,18 @@ pub fn pull() -> Result<Output> {
     let exclusion = match exclude::update(&root, &hidden, |checkout| {
         recorded(checkout, &root, &report.state)
     }) {
-        Ok(update) => Exclusion {
-            file: Some(display(&update.file)),
-            visible: update.visible,
-        },
+        Ok(update) => {
+            for path in &update.missing {
+                warnings.push(format!(
+                    "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it, then pull. If you deleted it, run `git worktree prune`.",
+                    display(path)
+                ));
+            }
+            Exclusion {
+                file: Some(display(&update.file)),
+                visible: update.visible,
+            }
+        }
         Err(error) => {
             warnings.push(format!(
                 "Couldn't update Git's exclude file: {}. Until a pull can update it, pulled files may show as untracked, and files you changed may stay hidden.",

@@ -1607,7 +1607,8 @@ fn a_missing_locked_worktree_keeps_its_block() {
         &["worktree", "lock", other.to_str().unwrap()],
     );
     fs::rename(&other, checkout.root.with_file_name("unmounted")).unwrap();
-    pull(&home, &checkout);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([]));
     let text = checkout.read(".git/info/exclude");
     assert!(text.contains(&block(&other)), "{text}");
 
@@ -1684,6 +1685,39 @@ fn worktrees_moved_or_deleted_by_hand() {
 /// What `git status` shows as untracked in `root`, every file listed.
 fn shown(root: &Path) -> String {
     git(root, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+/// Git lists a worktree moved or deleted by hand at its old place, which is
+/// missing, so no pull can read it, and a file you changed there may stay
+/// hidden. Each pull says so until `git worktree repair` tells Git where it
+/// is. From then on pulls read it again, and the file shows.
+#[test]
+fn a_missing_worktree_is_named_until_repaired() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    fs::rename(&other, &moved).unwrap();
+    fs::write(moved.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["warnings"],
+        json!([format!(
+            "A worktree of this repository is missing at {}. If you moved it, run \
+             `git worktree repair` in it, then pull. If you deleted it, run \
+             `git worktree prune`.",
+            other.display()
+        )])
+    );
+    assert_eq!(shown(&moved), "");
+
+    git(&moved, &["worktree", "repair"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([]));
+    assert_eq!(shown(&moved), "?? AGENTS.md\n");
 }
 
 /// A worktree's record follows it through `git worktree move`: pulls in

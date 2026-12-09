@@ -393,6 +393,9 @@ pub struct Worktree {
     /// Kept by `git worktree lock`, as one on a drive that isn't mounted
     /// should be.
     pub locked: bool,
+    /// Missing with nothing to keep it, as after a move or deletion by hand,
+    /// so `git worktree prune` would remove it.
+    pub prunable: bool,
 }
 
 /// The worktrees of this repository: its main worktree and the linked ones.
@@ -409,11 +412,17 @@ pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
             // One record per worktree, each ending with an empty field.
             .split(|field| field.is_empty())
             .filter_map(|record| {
+                let flag = |name: &str| {
+                    record.iter().any(|field| {
+                        field
+                            .strip_prefix(name)
+                            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                    })
+                };
                 Some(Worktree {
                     path: PathBuf::from(record.first()?.strip_prefix("worktree ")?),
-                    locked: record
-                        .iter()
-                        .any(|field| *field == "locked" || field.starts_with("locked ")),
+                    locked: flag("locked"),
+                    prunable: flag("prunable"),
                 })
             })
             .collect(),

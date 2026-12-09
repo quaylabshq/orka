@@ -54,11 +54,16 @@ struct Checkout {
 /// `text` name and that are still checkouts of this repository. Git doesn't
 /// list a checkout whose Git folder is elsewhere, as with
 /// `--separate-git-dir` or a submodule, where it names that folder instead,
-/// nor one moved by hand. `None` when Git can't list its worktrees.
-fn checkouts(root: &Path, text: &str) -> Option<Vec<Checkout>> {
+/// nor one moved by hand. With them, the worktrees Git lists as missing,
+/// with this system's separators. `None` when Git can't list its worktrees.
+fn checkouts(root: &Path, text: &str) -> Option<(Vec<Checkout>, Vec<PathBuf>)> {
     let common = git::common_dir(root)?;
     let mut found = Vec::new();
+    let mut missing = Vec::new();
     for worktree in git::worktrees(root)? {
+        if worktree.prunable {
+            missing.push(worktree.path.components().collect());
+        }
         match canonical(&worktree.path) {
             Ok(path) if path == common => {}
             Ok(path) => found.push(Checkout {
@@ -84,7 +89,7 @@ fn checkouts(root: &Path, text: &str) -> Option<Vec<Checkout>> {
             });
         }
     }
-    Some(found)
+    Some((found, missing))
 }
 
 /// What a pull did with Git's exclude file.
@@ -93,6 +98,9 @@ pub struct Update {
     /// The paths no block hides, because a checkout has a file of yours
     /// there, each with that checkout.
     pub visible: Vec<(String, PathBuf)>,
+    /// The worktrees Git lists whose folder is missing, as after a move or
+    /// deletion by hand. No pull can read them.
+    pub missing: Vec<PathBuf>,
 }
 
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
@@ -127,7 +135,7 @@ pub fn update(
         }
     };
     let start = block_start(root);
-    let checkouts = checkouts(root, &current);
+    let (checkouts, missing) = checkouts(root, &current).unzip();
     let live: Option<BTreeSet<String>> = checkouts.as_ref().map(|checkouts| {
         checkouts
             .iter()
@@ -178,7 +186,11 @@ pub fn update(
     if updated != current {
         crate::files::atomic(&file, updated.as_bytes())?;
     }
-    Ok(Update { file, visible })
+    Ok(Update {
+        file,
+        visible,
+        missing: missing.unwrap_or_default(),
+    })
 }
 
 /// How long a pull waits for another to finish with the exclude file.
