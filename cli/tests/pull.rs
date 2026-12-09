@@ -1112,7 +1112,7 @@ fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
 }
 
 /// A deleted skill stays whole when you added a file to its folder, as the
-/// app compares the whole folder.
+/// app compares the whole folder, and the folder is yours from then on.
 #[test]
 fn a_file_you_added_keeps_a_deleted_skill_whole() {
     let project = Project::start(false);

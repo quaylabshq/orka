@@ -203,13 +203,13 @@ pub fn sign_in_again(said: &str) -> String {
     format!("{said} If its Hosted MCP connection was revoked, reconnect Hosted MCP first. Then ask your assistant for a new ticket and run `thencee login --ticket <ticket>`.")
 }
 
-/// Turns an error answer into a message, with the sign-in errors from the
-/// CLI contract spelled out.
 /// The service's own words for an error, if it gave any.
 pub fn server_text(body: &Value) -> String {
     body["error"].as_str().unwrap_or_default().trim().to_owned()
 }
 
+/// Turns an error answer into a message, with the sign-in errors from the
+/// CLI contract spelled out.
 pub fn failure(status: u16, body: &Value) -> Error {
     let code = body["code"].as_str().unwrap_or_default();
     let message = server_text(body);

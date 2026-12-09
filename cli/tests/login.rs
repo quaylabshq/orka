@@ -303,8 +303,6 @@ fn another_account_needs_replace() {
     assert!(revoked.contains(&CREDENTIAL.to_owned()));
 }
 
-/// A sign-in answer without its account or expiry leaves no live credential
-/// that nobody holds.
 /// Ctrl-C while the old server is slow to revoke leaves the new sign-in
 /// whole, so its credential never goes to the old server.
 #[cfg(unix)]
@@ -508,6 +506,8 @@ fn status_says_what_the_server_answered() {
     }
 }
 
+/// A sign-in answer without its account or expiry leaves no live credential
+/// that nobody holds.
 #[test]
 fn incomplete_sign_ins_are_revoked() {
     for missing in ["accountId", "expiresAt"] {
