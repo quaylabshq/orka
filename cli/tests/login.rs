@@ -574,7 +574,11 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
     home.sign_in(&revoked.origin, grant());
     let run = home.run(&home.path, &["status", "--json"]);
     assert_eq!(run.code, 3);
-    assert_eq!(run.json()["state"], "revoked");
+    let ended = run.json();
+    assert_eq!(ended["state"], "revoked");
+    for key in ["grant", "expiresAt", "expiresInDays"] {
+        assert_eq!(ended[key], Value::Null, "{key}");
+    }
     // An ended sign-in has no access or expiry to show, and the service's
     // words come with what to do.
     let run = home.run(&home.path, &["status"]);
@@ -603,6 +607,11 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
         run.stdout
     );
     assert!(!run.stdout.contains("Expires:") && !run.stdout.contains("Access:"));
+    let ended = home.run(&home.path, &["status", "--json"]).json();
+    assert_eq!(ended["state"], "expired");
+    for key in ["grant", "expiresAt", "expiresInDays"] {
+        assert_eq!(ended[key], Value::Null, "{key}");
+    }
     let run = home.run(&home.path, &["pull"]);
     assert_eq!(run.code, 3);
     assert!(

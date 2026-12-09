@@ -149,6 +149,12 @@ pub fn status() -> Result<Output> {
     json["displayName"] = json!(session
         .as_ref()
         .and_then(|session| session.display_name.clone()));
+    // As in the text, an ended sign-in has no access or expiry left.
+    let (expires_at, days, grant) = if ended {
+        (None, None, Value::Null)
+    } else {
+        (expires_at, days, grant)
+    };
     json["expiresAt"] = json!(expires_at);
     json["expiresInDays"] = json!(days);
     json["grant"] = grant;
