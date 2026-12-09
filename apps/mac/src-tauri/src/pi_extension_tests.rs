@@ -700,16 +700,47 @@ fn an_update_after_a_failed_remove_registers_the_connector_again() {
         )
     );
     assert!(s.calls()[1].ends_with("|mcp remove orka"));
-    // Orka removed the connector, so the setup isn't complete without it.
+    // The deleted files already make the setup outdated. The third call,
+    // `pi mcp add`, is what shows the connector comes back.
     assert_eq!(between.status, Status::UpdateAvailable);
     assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
     assert_eq!(s.calls().len(), 3);
+    assert!(s.calls()[2].contains("|mcp add orka "));
     assert_eq!(
         pi.registered(),
         Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
     );
     assert_eq!(s.sidecar()["connected"], true);
     assert_eq!(pi.inspect(None).status, Status::UpToDate);
+}
+
+#[test]
+fn a_connector_pi_removed_before_failing_is_registered_again() {
+    let s = setup();
+    let pi = s.pi(ORKA);
+    pi.install(None);
+    // `pi mcp remove` takes the entry out, then fails, as on a timeout.
+    let failing = s.agent.parent().unwrap().join("bin/failing-pi");
+    executable(
+        &failing,
+        &format!("#!/bin/sh\n'{}' \"$@\"\nexit 1\n", s.cli.display()),
+    );
+    let removed = Pi::new(Some(failing), false, s.agent.clone(), ORKA, "default")
+        .unwrap()
+        .remove();
+
+    assert_eq!(
+        removed.err().as_deref(),
+        Some("Pi couldn’t remove Orka’s connector. Check that Pi opens, then try again.")
+    );
+    assert_eq!(pi.registered(), None);
+    assert_ne!(s.sidecar()["connected"], true);
+    assert_eq!(pi.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(pi.check_or_update(true, None).status, Status::Updated);
+    assert_eq!(
+        pi.registered(),
+        Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
+    );
 }
 
 #[test]

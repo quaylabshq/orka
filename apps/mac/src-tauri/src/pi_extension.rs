@@ -166,9 +166,12 @@ impl Assistant for Pi {
                 // can't be removed, Install or Update registers it again.
                 self.record_connected(false).map_err(explain)?;
                 if let Err(problem) = self.unregister(cli) {
-                    // The entry is still there. Failing to say so again only
-                    // means the next install records it.
-                    let _ = self.record_connected(true);
+                    // `pi mcp remove` can fail after removing the entry, so
+                    // only an entry still there is recorded again. If that
+                    // write fails, the next Install or Update records it.
+                    if self.registered().is_some() {
+                        let _ = self.record_connected(true);
+                    }
                     return Err(explain(problem));
                 }
                 unregistered = true;
