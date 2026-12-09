@@ -8,7 +8,8 @@ use std::{
 /// Debug builds can run against a throwaway home folder, so tests never read or
 /// write the real one or its keychain. Mirrors `db::home` and `ORKA_TEST_HOME`.
 pub fn test_home() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
+    // Unit tests honour it in release builds too.
+    #[cfg(any(debug_assertions, test))]
     if let Some(path) = std::env::var_os("THENCEE_TEST_HOME") {
         return Some(path.into());
     }

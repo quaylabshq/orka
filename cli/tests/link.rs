@@ -1,5 +1,9 @@
 //! Linking checkouts to projects against a fake service.
 
+// Release builds ignore THENCEE_TEST_HOME, so these tests would use your
+// real ~/.thencee and keychain. They build only without --release.
+#![cfg(debug_assertions)]
+
 mod common;
 
 use common::*;

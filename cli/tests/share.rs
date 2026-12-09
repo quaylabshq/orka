@@ -2,6 +2,10 @@
 //! `fixtures/share-payload.json`, which copies of the desktop app's own code
 //! produced for the same files.
 
+// Release builds ignore THENCEE_TEST_HOME, so these tests would use your
+// real ~/.thencee and keychain. They build only without --release.
+#![cfg(debug_assertions)]
+
 mod common;
 
 use common::*;
