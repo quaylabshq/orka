@@ -18,6 +18,7 @@ import {
   type ItemMenuAction,
 } from "../ui/item-menu.js";
 import { RepositoryConnections } from "../projects/repository-connections.js";
+import { ConnectFolderDialog } from "../projects/connect-folder-dialog.js";
 import { CopyLinkButton } from "../ui/copy-link-button.js";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -127,6 +128,11 @@ export function SettingsFolder({
   run: (action: () => Promise<unknown>) => Promise<unknown>;
 }) {
   const connectProject = useConnectProject();
+  const [relinkSource, setRelinkSource] = useState<{
+    sourceId?: string;
+    sourceName?: string;
+    defaultPath?: string;
+  } | null>(null);
   const user = state.user,
     service = state.config?.apiUrl;
   const notice = useToastNotice();
@@ -197,14 +203,12 @@ export function SettingsFolder({
                   onRecover && source.id && source.remoteKey
                     ? onRecover(source)
                     : source.id
-                      ? void run(() =>
-                          connectProject(
-                            project.id,
-                            source.id,
-                            source.path ?? undefined,
-                          ),
-                        )
-                      : onConnect();
+                      ? setRelinkSource({
+                          sourceId: source.id,
+                          sourceName: source.name,
+                          defaultPath: source.path ?? undefined,
+                        })
+                      : setRelinkSource({});
                 const actions: ItemMenuAction[] = [];
                 const conflict = folderState === "repository-conflict";
                 const canLocate =
@@ -479,6 +483,17 @@ export function SettingsFolder({
             View sync activity
           </Button>
         </div>
+      )}
+      {relinkSource !== null && (
+        <ConnectFolderDialog
+          projectId={project.id}
+          projectName={project.name}
+          sourceId={relinkSource.sourceId}
+          sourceName={relinkSource.sourceName}
+          defaultPath={relinkSource.defaultPath}
+          onClose={() => setRelinkSource(null)}
+          onConnected={() => run(async () => {}).then(() => {})}
+        />
       )}
     </>
   );
