@@ -8,7 +8,10 @@ use common::*;
 use serde_json::{json, Value};
 use std::{
     fs,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 /// What the fake service answers to a selected share.
@@ -25,6 +28,8 @@ struct Service {
     grant: Arc<Mutex<Value>>,
     /// The governance catalog: the project's rules for this member.
     catalog: Arc<Mutex<Value>>,
+    /// Whether device registration is refused.
+    refuse_devices: Arc<AtomicBool>,
 }
 
 impl Service {
@@ -38,7 +43,8 @@ impl Service {
         let catalog = Arc::new(Mutex::new(
             json!({"owner":false,"access":{"plan":{"create":"suggest"},"skill":{"create":"publish"}}}),
         ));
-        let (granted, rules) = (grant.clone(), catalog.clone());
+        let refuse_devices = Arc::new(AtomicBool::new(false));
+        let (granted, rules, refused) = (grant.clone(), catalog.clone(), refuse_devices.clone());
         let source = fixture["sourceId"].clone();
         // The project already has AGENTS.md at revision 2. A published share
         // becomes the item's next revision.
@@ -66,6 +72,9 @@ impl Service {
                     200,
                     json!({"reset":true,"events":*feed.lock().unwrap(),"hasMore":false,"cursor":1,"governed":governed}),
                 ),
+                ("POST", "/v2/devices") if refused.load(Ordering::SeqCst) => {
+                    reply(400, json!({"error":"Invalid request"}))
+                }
                 ("POST", "/v2/devices") => reply(200, json!({})),
                 ("GET", "/v2/cli/credential") => reply(
                     200,
@@ -133,6 +142,7 @@ impl Service {
             fixture,
             grant,
             catalog,
+            refuse_devices,
         }
     }
 
@@ -482,6 +492,26 @@ fn refusals_say_what_the_service_said() {
     let run = home.run(&checkout.root, &["share", &path]);
     assert_eq!(run.code, 1);
     assert_eq!(run.stderr.trim_end(), "thencee: Resource access denied");
+}
+
+#[test]
+fn a_refused_device_is_not_registered_again() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let path = place(&home, &checkout, &service.case("memory"));
+    service.refuse_devices.store(true, Ordering::SeqCst);
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Invalid request (HTTP 400)"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(service.server.find("POST", "/v2/devices").len(), 1);
+    assert!(service
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
 }
 
 #[test]

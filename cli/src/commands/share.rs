@@ -415,8 +415,7 @@ pub fn selected_path(capabilities: &Value, change: &Value, edited_at: Option<i64
 }
 
 /// Registers this machine as a device of the account, as `sync::send_registration`
-/// does, naming it for the platform. Servers without the CLI routes refuse the
-/// `platform` field, so the name alone is sent again.
+/// does, naming it for the platform.
 fn register_device(signed: &Signed, device: &str) -> Result<()> {
     let os = match std::env::consts::OS {
         "macos" => "macOS",
@@ -424,18 +423,9 @@ fn register_device(signed: &Signed, device: &str) -> Result<()> {
         "linux" => "Linux",
         other => other,
     };
-    let mut registration =
+    let registration =
         json!({"id":device,"name":format!("thencee on {os}"),"platform":super::login::platform()});
-    match signed.api.post("/v2/devices", &registration) {
-        Err(error) if error.message == "Invalid request (HTTP 400)" => {
-            registration
-                .as_object_mut()
-                .ok_or("Invalid device")?
-                .remove("platform");
-            signed.api.post("/v2/devices", &registration).map(|_| ())
-        }
-        result => result.map(|_| ()),
-    }
+    signed.api.post("/v2/devices", &registration).map(|_| ())
 }
 
 /// Posts a change. A refusal is final and an unsent request changed nothing;
