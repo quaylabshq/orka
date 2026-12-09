@@ -1779,6 +1779,22 @@ fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
     assert_eq!(untracked(&checkout), Vec::<String>::new());
 }
 
+/// A pull keeps the exclude file's mode, such as 0664 in a repository
+/// shared with a group.
+#[cfg(unix)]
+#[test]
+fn a_pull_keeps_the_exclude_files_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let exclude = checkout.root.join(".git/info/exclude");
+    fs::set_permissions(&exclude, fs::Permissions::from_mode(0o664)).unwrap();
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    let mode = fs::metadata(&exclude).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o664);
+}
+
 /// Pulls in several worktrees at once keep each other's blocks: one pull at
 /// a time reads and writes the shared exclude file.
 #[test]

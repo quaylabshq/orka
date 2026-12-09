@@ -161,6 +161,7 @@ fn walk_directories(base: &Path, target: &Path, create: bool) -> Result<()> {
 }
 
 /// Mirrors `db::atomic`: write a sibling temporary file, then rename it over the target.
+/// Unlike the app, it keeps the mode of a file that is there.
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or("Missing parent folder")?;
     let failed =
@@ -172,6 +173,15 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         )));
     }
     let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
+    // The temporary file is private, so a file that is there, such as Git's
+    // exclude file in a folder shared with a group, would lose its mode.
+    #[cfg(unix)]
+    if let Ok(metadata) = fs::metadata(path) {
+        staged
+            .as_file()
+            .set_permissions(metadata.permissions())
+            .map_err(failed)?;
+    }
     io::Write::write_all(&mut staged, bytes).map_err(failed)?;
     staged.as_file().sync_all().map_err(failed)?;
     staged.persist(path).map_err(|error| failed(error.error))?;
