@@ -821,6 +821,37 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
     );
 }
 
+/// Taking the team version of a file you already had leaves the file yours:
+/// Git still shows it and a deletion upstream doesn't remove it.
+#[test]
+fn taking_the_staged_version_of_your_file_keeps_it_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My own rules, not committed yet.\n");
+    let first = pull(&home, &checkout);
+    assert_eq!(first["staged"][0]["reason"], "unrecorded");
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    pull(&home, &checkout);
+    assert!(untracked(&checkout).contains(&"AGENTS.md".to_owned()));
+    assert!(!exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+
+    project.delete(AGENTS);
+    let third = pull(&home, &checkout);
+    assert!(
+        !third["removed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("AGENTS.md")),
+        "{}",
+        third["removed"]
+    );
+    assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")

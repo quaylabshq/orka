@@ -153,8 +153,12 @@ pub fn apply(
         let written = match &outcome {
             Outcome::Added | Outcome::Updated => targets(&unit.files),
             // A file that already matched is thencee's only if thencee wrote
-            // it: the last pull did, or it staged this version and you took it.
-            Outcome::Unchanged if took_staged(unit, &previous.staged) => targets(&unit.files),
+            // it: the last pull did, or it was thencee's, a pull staged this
+            // version beside your changes, and you took it. The staged version
+            // of a file thencee never wrote stays yours once you take it.
+            Outcome::Unchanged if !recorded.is_empty() && took_staged(unit, &previous.staged) => {
+                targets(&unit.files)
+            }
             Outcome::Unchanged => unit
                 .files
                 .iter()
