@@ -101,16 +101,26 @@ pub fn pull() -> Result<Output> {
 
     let state_path = apply::state_path(&root)?;
     let previous: State = paths::read_json(&state_path)?.unwrap_or_default();
-    let tops: BTreeSet<String> = plan
-        .units
+    let tracked = git::tracked(
+        &root,
+        &pathspecs(
+            plan.units
+                .iter()
+                .map(|unit| &unit.path)
+                .chain(previous.items.keys())
+                .chain(previous.files.keys())
+                .chain(previous.staged.keys()),
+        ),
+    )?;
+    // The feed keeps a deleted item as a tombstone for everyone who can still
+    // read it. An item that is simply missing, because access was hidden or
+    // the grant narrowed, keeps its files, as in the app.
+    let deleted: BTreeSet<String> = resources
         .iter()
-        .map(|unit| match unit.path.strip_prefix(".thencee/") {
-            Some(_) => ".thencee".to_owned(),
-            None => unit.path.clone(),
-        })
+        .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
+        .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
         .collect();
-    let tracked = git::tracked(&root, &tops)?;
-    let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked)?;
+    let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
     report.state.root = root.to_string_lossy().into_owned();
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
@@ -159,6 +169,24 @@ pub fn pull() -> Result<Output> {
         exclude_file,
         warnings,
     ))
+}
+
+/// The paths to ask Git about, each once: `.thencee/` as one folder, and
+/// nothing inside a folder that is already asked about.
+fn pathspecs<'a>(paths: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+    let all: BTreeSet<&str> = paths
+        .map(|path| match path.strip_prefix(".thencee/") {
+            Some(_) => ".thencee",
+            None => path.as_str(),
+        })
+        .collect();
+    all.iter()
+        .filter(|path| {
+            !all.iter()
+                .any(|folder| path.starts_with(&format!("{folder}/")))
+        })
+        .map(|path| (*path).to_owned())
+        .collect()
 }
 
 /// Gets the bytes for every file to write, reusing matching local copies and
@@ -329,14 +357,29 @@ fn summary(
     }
     if !report.removed.is_empty() {
         text.push_str(&format!(
-            "Removed {} file{} no longer shared.\n",
+            "Removed {} file{} of shared items that were deleted or moved.\n",
             report.removed.len(),
             if report.removed.len() == 1 { "" } else { "s" }
         ));
     }
     if !report.kept.is_empty() {
-        text.push_str("Kept files that are no longer shared because you changed them:\n");
-        for path in &report.kept {
+        text.push_str("Kept the old files of shared items that were deleted or moved:\n");
+        for kept in &report.kept {
+            let file = if kept.paths == [kept.file.as_str()] {
+                "it".to_owned()
+            } else {
+                kept.file.clone()
+            };
+            let why = match kept.reason {
+                apply::Reason::Tracked => format!("Git tracks {file}"),
+                _ => format!("you changed {file}"),
+            };
+            text.push_str(&format!("  {} ({why})\n", kept.paths.join(", ")));
+        }
+    }
+    if !report.absent.is_empty() {
+        text.push_str("No longer in this pull; kept:\n");
+        for path in &report.absent {
             text.push_str(&format!("  {path}\n"));
         }
     }
@@ -364,6 +407,11 @@ fn summary(
         .iter()
         .map(|item| json!({"resourceId":item.resource_id,"title":item.title,"reason":item.reason}))
         .collect();
+    let kept: Vec<Value> = report
+        .kept
+        .iter()
+        .map(|kept| json!({"paths":kept.paths,"file":kept.file,"reason":kept.reason.key()}))
+        .collect();
     let output = Output::new(
         text,
         json!({
@@ -374,7 +422,8 @@ fn summary(
             "kinds": kinds,
             "staged": staged,
             "removed": report.removed,
-            "kept": report.kept,
+            "kept": kept,
+            "notInPull": report.absent,
             "skipped": skipped,
             "failed": failed,
             "excludeFile": exclude_file,

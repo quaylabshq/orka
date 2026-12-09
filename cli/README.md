@@ -88,7 +88,9 @@ In the checkout, `pull` uses the same layout as Orka for Mac, with `.thencee/` i
 
 Unlike the app, thencee doesn't write into Claude Code's own memory folder outside the checkout.
 
-A pull never overwrites your work. It writes a file when it is missing or still exactly what the last pull wrote. If you changed it, Git tracks it, or thencee didn't write it, the incoming version goes next to it as `<file>.incoming`, or to `.thencee/incoming/skills/<name>/` for a skill, and the summary lists it. Files that are no longer shared are removed only if you didn't change them.
+A pull never overwrites your work. It writes a file when it is missing or still exactly what the last pull wrote. If you changed it, Git tracks it, or thencee didn't write it, the incoming version goes next to it as `<file>.incoming`, or to `.thencee/incoming/skills/<name>/` for a skill, and the summary lists it. A file that already had the shared text stays yours.
+
+A pull removes only files that thencee wrote, when their item was deleted or moved to another place, and only if nobody changed them and Git doesn't track them. A skill folder goes or stays as a whole. Files of items that a pull leaves out, because your access changed or thencee skipped them, stay where they are.
 
 `.thencee/`, the skill folders thencee wrote and the `.incoming` copies go in a marked block of Git's own exclude file (`.git/info/exclude`), never in `.gitignore`. The exclude file is shared by all worktrees of a repository.
 

@@ -111,7 +111,27 @@ impl Project {
         }
     }
 
-    /// Publishes a new revision of an item with new files.
+    /// Leaves an item out of the feed, as the service does once the sign-in
+    /// can't read it.
+    fn hide(&self, id: &str) {
+        self.resources
+            .lock()
+            .unwrap()
+            .retain(|resource| resource["resourceId"] != id);
+    }
+
+    /// The text of an item's first file.
+    fn text(&self, id: &str) -> String {
+        let resources = self.resources.lock().unwrap();
+        let resource = resources
+            .iter()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        let hash = resource["files"][0]["hash"].as_str().unwrap();
+        String::from_utf8(self.blobs.lock().unwrap()[hash].clone()).unwrap()
+    }
+
+    /// Publishes a new revision of an item with new or changed files.
     fn update(&self, id: &str, files: &[(&str, &str)]) {
         let mut resources = self.resources.lock().unwrap();
         let resource = resources
@@ -125,12 +145,11 @@ impl Project {
                 .lock()
                 .unwrap()
                 .insert(hash.clone(), text.as_bytes().to_vec());
-            let entry = entries
-                .iter_mut()
-                .find(|entry| entry["path"] == *path)
-                .unwrap();
-            entry["hash"] = json!(hash);
-            entry["size"] = json!(text.len());
+            let entry = json!({"path":path,"hash":hash,"size":text.len(),"executable":false});
+            match entries.iter_mut().find(|entry| entry["path"] == *path) {
+                Some(existing) => *existing = entry,
+                None => entries.push(entry),
+            }
         }
         resource["files"] = json!(entries);
         resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
@@ -313,7 +332,11 @@ fn pull_writes_what_the_app_writes() {
         ])
     );
     assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
-    assert_eq!(output["kept"], json!([".claude/plans/design/web.md"]));
+    assert_eq!(
+        output["kept"],
+        json!([{"paths":[".claude/plans/design/web.md"],"file":".claude/plans/design/web.md","reason":"changed"}])
+    );
+    assert_eq!(output["notInPull"], json!([]));
     assert_eq!(
         output["kinds"],
         json!({"memory":counts(0,2,4,0),"instructions":counts(0,0,0,2),"skills":counts(0,0,0,1),"plans":counts(0,0,2,0)})
@@ -357,6 +380,69 @@ fn pull_writes_what_the_app_writes() {
     assert_eq!(output["staged"].as_array().unwrap().len(), 2);
     assert_eq!(output["kinds"]["instructions"], counts(0, 0, 1, 1));
     assert!(!exclude_block(&checkout).contains(&"/AGENTS.md.incoming".to_owned()));
+}
+
+#[test]
+fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // A committed AGENTS.md that already has the shared text.
+    let agents = project.text(AGENTS);
+    checkout.write("AGENTS.md", &agents);
+    git(&checkout.root, &["add", "AGENTS.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Agents"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
+
+    // You commit a plan thencee wrote.
+    git(&checkout.root, &["add", ".claude/plans/design/web.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Design"]);
+    // Deleted upstream: thencee never wrote AGENTS.md, and Git tracks the plan.
+    project.delete(AGENTS);
+    project.delete(DESIGN);
+    // Left out, as when the grant narrows or access is hidden.
+    project.hide(SHIP);
+    // Skipped: a later revision adds a file thencee won't write.
+    project.update(SKILL, &[("config/.env", "TOKEN=1\n")]);
+    let output = pull(&home, &checkout);
+
+    assert_eq!(checkout.read("AGENTS.md"), agents);
+    assert!(checkout.root.join(".claude/plans/design/web.md").exists());
+    assert!(checkout.root.join(".codex/plans/ship.md").exists());
+    assert!(checkout
+        .root
+        .join(".agents/skills/review/SKILL.md")
+        .exists());
+    assert!(checkout
+        .root
+        .join(".claude/skills/review/scripts/check.sh")
+        .exists());
+    // Only the memory copy thencee wrote for the deleted AGENTS.md goes.
+    assert_eq!(
+        output["removed"],
+        json!([".thencee/memory/instructions/AGENTS.md"])
+    );
+    assert_eq!(
+        output["kept"],
+        json!([{"paths":[".claude/plans/design/web.md"],"file":".claude/plans/design/web.md","reason":"tracked"}])
+    );
+    assert_eq!(
+        output["notInPull"],
+        json!([
+            ".agents/skills/review/",
+            ".claude/skills/review/",
+            ".codex/plans/ship.md"
+        ])
+    );
+    assert_eq!(output["skipped"][0]["resourceId"], SKILL);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout
+            .contains("No longer in this pull; kept:\n  .agents/skills/review/\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Removed"), "{}", run.stdout);
 }
 
 #[test]

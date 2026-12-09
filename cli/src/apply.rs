@@ -5,6 +5,10 @@
 //! last pull wrote. Otherwise the local copy is kept and the incoming version
 //! is staged beside it: when someone changed it since the last pull, when
 //! thencee didn't write it, when Git tracks it, or when it needs review.
+//!
+//! A file is thencee's only once thencee wrote it. Files of an item that this
+//! pull leaves out stay; only an upstream deletion, or a move to another
+//! destination, removes them, and only when nobody changed them.
 
 use crate::error::{Error, Result};
 use crate::files::{self, digest};
@@ -26,10 +30,16 @@ pub struct State {
     #[serde(default)]
     pub source_id: Option<String>,
     pub pulled_at: String,
+    /// The files thencee wrote, with the hash it wrote.
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// The incoming versions it staged, with their hashes.
     #[serde(default)]
     pub staged: BTreeMap<String, String>,
+    /// The shared item behind each file or skill folder in `files`: its path
+    /// and the item's resource ID.
+    #[serde(default)]
+    pub items: BTreeMap<String, String>,
 }
 
 pub fn state_path(root: &Path) -> Result<PathBuf> {
@@ -84,10 +94,24 @@ pub struct Report {
     pub state: State,
     /// One outcome per unit, in unit order.
     pub outcomes: Vec<Outcome>,
-    /// Files from the last pull that are no longer shared and were removed.
+    /// Files removed because their item was deleted upstream or moved.
     pub removed: Vec<String>,
-    /// Files from the last pull that are no longer shared but were changed, so they stay.
-    pub kept: Vec<String>,
+    /// Items deleted upstream or moved whose old files stay.
+    pub kept: Vec<Kept>,
+    /// Files and skill folders of items this pull left out. They stay, and
+    /// stay recorded, as the app keeps files when access is hidden.
+    pub absent: Vec<String>,
+}
+
+/// The old files of a deleted or moved item, kept together because one of
+/// them changed or is tracked by Git.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// The files and skill folders, folders ending in `/`.
+    pub paths: Vec<String>,
+    /// The file that kept them.
+    pub file: String,
+    pub reason: Reason,
 }
 
 enum Local {
@@ -95,51 +119,139 @@ enum Local {
     Files(BTreeMap<String, String>),
 }
 
-/// Applies `units` to `root`. `content` maps a hash to its verified bytes and
-/// `tracked` lists the paths Git tracks, relative to the checkout.
+/// Applies `units` to `root`. `content` maps a hash to its verified bytes,
+/// `tracked` lists the paths Git tracks, relative to the checkout, and
+/// `deleted` holds the resource IDs of items deleted upstream.
 pub fn apply(
     root: &Path,
     units: &[Unit],
     content: &HashMap<String, Vec<u8>>,
     previous: &State,
     tracked: &BTreeSet<String>,
+    deleted: &BTreeSet<String>,
 ) -> Result<Report> {
     let mut files = BTreeMap::new();
     let mut staged = BTreeMap::new();
+    let mut items = BTreeMap::new();
     let mut outcomes = Vec::new();
     for unit in units {
-        let recorded = recorded(&previous.files, unit);
+        let recorded = recorded(&previous.files, &unit.path);
         let outcome = match apply_unit(root, unit, content, &recorded, tracked) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::Failed(error.message),
         };
-        match &outcome {
-            Outcome::Added | Outcome::Updated | Outcome::Unchanged => {
-                files.extend(unit.files.iter().map(|f| (f.path.clone(), f.hash.clone())));
-            }
+        let written = match &outcome {
+            Outcome::Added | Outcome::Updated => targets(&unit.files),
+            // A file that already matched is thencee's only if thencee wrote
+            // it: the last pull did, or it staged this version and you took it.
+            Outcome::Unchanged if took_staged(unit, &previous.staged) => targets(&unit.files),
+            Outcome::Unchanged => unit
+                .files
+                .iter()
+                .filter(|file| recorded.get(&file.path) == Some(&file.hash))
+                .map(|file| (file.path.clone(), file.hash.clone()))
+                .collect(),
             Outcome::Staged(_) => {
-                files.extend(recorded);
-                staged.extend(unit.incoming_files().into_iter().map(|f| (f.path, f.hash)));
+                staged.extend(targets(&unit.incoming_files()));
+                recorded
             }
-            Outcome::Failed(_) => files.extend(recorded),
+            Outcome::Failed(_) => recorded,
+        };
+        if let Some(id) = unit.resource_id.as_ref().filter(|_| !written.is_empty()) {
+            items.insert(unit.path.clone(), id.clone());
         }
+        files.extend(written);
         outcomes.push(outcome);
     }
-    let mut removed = Vec::new();
-    let mut kept = Vec::new();
-    for (path, hash) in &previous.files {
-        if files.contains_key(path) || staged.contains_key(path) {
-            continue;
-        }
-        match remove_if_unchanged(root, path, hash)? {
-            Some(true) => removed.push(path.clone()),
-            Some(false) => kept.push(path.clone()),
-            None => {}
+
+    // What the last pull wrote that this one didn't write or keep again.
+    let left = |path: &str| -> BTreeMap<String, String> {
+        recorded(&previous.files, path)
+            .into_iter()
+            .filter(|(path, _)| !files.contains_key(path) && !staged.contains_key(path))
+            .collect()
+    };
+    let mut planned: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for unit in units {
+        if let Some(id) = &unit.resource_id {
+            planned.entry(id).or_default().insert(&unit.path);
         }
     }
+    let mut gone: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut absent = Vec::new();
+    let mut carried = BTreeMap::new();
+    for (path, id) in &previous.items {
+        let destinations = planned.get(id.as_str());
+        // Planned at the same place again: the unit's outcome decided.
+        if destinations.is_some_and(|paths| paths.contains(path.as_str())) {
+            continue;
+        }
+        let left = left(path);
+        if left.is_empty() {
+            continue;
+        }
+        if deleted.contains(id) || destinations.is_some() {
+            gone.entry(id).or_default().push(path);
+        } else {
+            absent.push(shown(&previous.files, path));
+            items.insert(path.clone(), id.clone());
+            carried.extend(left);
+        }
+    }
+
+    // A deleted or moved item goes as a whole, or stays as a whole when one
+    // of its files changed or is tracked, as the app removes a skill folder.
+    let mut removed = Vec::new();
+    let mut kept = Vec::new();
+    for (id, paths) in gone {
+        let left: BTreeMap<String, String> = paths.iter().flat_map(|path| left(path)).collect();
+        let mut present = Vec::new();
+        let mut blocker = None;
+        for (path, hash) in &left {
+            let found = compare(root, path, hash)?;
+            if tracked.contains(path) && found != Found::Missing {
+                blocker = Some((path.clone(), Reason::Tracked));
+            } else if found == Found::Different {
+                blocker = Some((path.clone(), Reason::Changed));
+            } else if found == Found::Same {
+                present.push(path);
+            }
+            if blocker.is_some() {
+                break;
+            }
+        }
+        match blocker {
+            Some((file, reason)) => {
+                kept.push(Kept {
+                    paths: paths
+                        .iter()
+                        .map(|path| shown(&previous.files, path))
+                        .collect(),
+                    file,
+                    reason,
+                });
+                for path in paths {
+                    items.insert(path.to_owned(), id.to_owned());
+                }
+                carried.extend(left);
+            }
+            None => {
+                for path in present {
+                    remove(root, path)?;
+                    removed.push(path.clone());
+                }
+            }
+        }
+    }
+    files.extend(carried);
+
     for (path, hash) in &previous.staged {
-        if !staged.contains_key(path) && !files.contains_key(path) {
-            remove_if_unchanged(root, path, hash)?;
+        if !staged.contains_key(path)
+            && !files.contains_key(path)
+            && !tracked.contains(path)
+            && compare(root, path, hash)? == Found::Same
+        {
+            remove(root, path)?;
         }
     }
     Ok(Report {
@@ -150,27 +262,51 @@ pub fn apply(
             pulled_at: previous.pulled_at.clone(),
             files,
             staged,
+            items,
         },
         outcomes,
         removed,
         kept,
+        absent,
     })
 }
 
-/// The files the last pull wrote for this unit.
-fn recorded(previous: &BTreeMap<String, String>, unit: &Unit) -> BTreeMap<String, String> {
-    let prefix = format!("{}/", unit.path);
+fn targets(files: &[Target]) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|file| (file.path.clone(), file.hash.clone()))
+        .collect()
+}
+
+/// Whether the last pull staged exactly this version, so a local copy that
+/// matches it is the staged copy, taken. A reviewed unit is never thencee's.
+fn took_staged(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
+    !unit.review
+        && unit
+            .files
+            .iter()
+            .zip(unit.incoming_files())
+            .all(|(file, incoming)| staged.get(&incoming.path) == Some(&file.hash))
+}
+
+/// The recorded files at `path`: the file itself, or the files in the folder.
+fn recorded(previous: &BTreeMap<String, String>, path: &str) -> BTreeMap<String, String> {
+    let prefix = format!("{path}/");
     previous
         .iter()
-        .filter(|(path, _)| {
-            if unit.folder {
-                path.starts_with(&prefix)
-            } else {
-                **path == unit.path
-            }
-        })
-        .map(|(path, hash)| (path.clone(), hash.clone()))
+        .filter(|(file, _)| *file == path || file.starts_with(&prefix))
+        .map(|(file, hash)| (file.clone(), hash.clone()))
         .collect()
+}
+
+/// A recorded path as the summary shows it: folders end in `/`.
+fn shown(files: &BTreeMap<String, String>, path: &str) -> String {
+    let prefix = format!("{path}/");
+    if files.keys().any(|file| file.starts_with(&prefix)) {
+        prefix
+    } else {
+        path.to_owned()
+    }
 }
 
 fn apply_unit(
@@ -324,14 +460,21 @@ fn stage(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result
     Ok(())
 }
 
-/// Removes a recorded file that is unchanged. Returns `None` when it's already
-/// gone, `Some(true)` when removed and `Some(false)` when it changed and stays.
-fn remove_if_unchanged(root: &Path, relative: &str, hash: &str) -> Result<Option<bool>> {
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    Missing,
+    Same,
+    Different,
+}
+
+/// Compares a recorded file with the checkout. Anything but a regular file
+/// in real folders counts as different, so it stays.
+fn compare(root: &Path, relative: &str, hash: &str) -> Result<Found> {
     let path = root.join(relative);
     match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.is_file() => {}
-        Ok(_) => return Ok(Some(false)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(_) => return Ok(Found::Different),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Missing),
         Err(error) => {
             return Err(Error::failed(format!(
                 "Can't read {}: {error}",
@@ -341,17 +484,23 @@ fn remove_if_unchanged(root: &Path, relative: &str, hash: &str) -> Result<Option
     }
     let parent = path.parent().ok_or("Missing parent folder")?;
     if files::check_existing_directory(root, parent).is_err() {
-        return Ok(Some(false));
+        return Ok(Found::Different);
     }
     let bytes = fs::read(&path)
         .map_err(|error| Error::failed(format!("Can't read {}: {error}", display(&path))))?;
-    if digest(&bytes) != hash {
-        return Ok(Some(false));
-    }
+    Ok(if digest(&bytes) == hash {
+        Found::Same
+    } else {
+        Found::Different
+    })
+}
+
+fn remove(root: &Path, relative: &str) -> Result<()> {
+    let path = root.join(relative);
     fs::remove_file(&path)
         .map_err(|error| Error::failed(format!("Can't remove {}: {error}", display(&path))))?;
     prune(root, &path);
-    Ok(Some(true))
+    Ok(())
 }
 
 /// Removes folders left empty above a removed file, up to the checkout.
@@ -394,7 +543,26 @@ mod tests {
         content: &HashMap<String, Vec<u8>>,
         previous: &State,
     ) -> Report {
-        apply(root, units, content, previous, &BTreeSet::new()).unwrap()
+        apply(
+            root,
+            units,
+            content,
+            previous,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap()
+    }
+
+    /// A one-file item with its own resource ID.
+    fn item(id: &str, path: &str, body: &[u8]) -> (Unit, HashMap<String, Vec<u8>>) {
+        let (mut unit, content) = file_unit(path, body);
+        unit.resource_id = Some(id.into());
+        (unit, content)
+    }
+
+    fn ids(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
     }
 
     #[test]
@@ -440,8 +608,13 @@ mod tests {
         // The record still holds what thencee wrote, so the edit stays visible next time.
         assert_eq!(report.state.files[path], digest(b"two"));
 
-        // Once the edit matches the incoming version, the staged copy goes away.
-        fs::write(root.path().join(path), "three").unwrap();
+        // Taking the incoming version settles it: the staged copy goes away,
+        // and the file is thencee's again because thencee wrote that version.
+        fs::rename(
+            root.path().join(format!("{path}.incoming")),
+            root.path().join(path),
+        )
+        .unwrap();
         let report = run(
             root.path(),
             std::slice::from_ref(&third),
@@ -450,6 +623,7 @@ mod tests {
         );
         assert_eq!(report.outcomes, [Outcome::Unchanged]);
         assert!(!root.path().join(format!("{path}.incoming")).exists());
+        assert_eq!(report.state.files[path], digest(b"three"));
     }
 
     #[test]
@@ -472,7 +646,15 @@ mod tests {
             ..State::default()
         };
         let tracked = BTreeSet::from(["AGENTS.md".to_owned()]);
-        let report = apply(root.path(), &[unit], &content, &previous, &tracked).unwrap();
+        let report = apply(
+            root.path(),
+            &[unit],
+            &content,
+            &previous,
+            &tracked,
+            &BTreeSet::new(),
+        )
+        .unwrap();
         assert_eq!(report.outcomes, [Outcome::Staged(Reason::Tracked)]);
         assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
     }
@@ -489,18 +671,189 @@ mod tests {
     }
 
     #[test]
-    fn removes_unshared_files_unless_changed() {
+    fn identical_files_are_never_adopted() {
         let root = tempfile::tempdir().unwrap();
-        let (a, content_a) = file_unit(".thencee/memory/x/a.md", b"a");
-        let (b, content_b) = file_unit(".thencee/memory/b.md", b"b");
-        let content: HashMap<_, _> = content_a.into_iter().chain(content_b).collect();
-        let report = run(root.path(), &[a, b], &content, &State::default());
-        fs::write(root.path().join(".thencee/memory/b.md"), "edited").unwrap();
+        fs::write(root.path().join("AGENTS.md"), "shared").unwrap();
+        let (unit, content) = item("a", "AGENTS.md", b"shared");
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&unit),
+            &content,
+            &State::default(),
+        );
+        assert_eq!(report.outcomes, [Outcome::Unchanged]);
+        assert!(report.state.files.is_empty());
+        assert!(report.state.items.is_empty());
+
+        // Deleted upstream: the file was never thencee's, so it stays.
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &BTreeSet::new(),
+            &ids(&["a"]),
+        )
+        .unwrap();
+        assert!(report.removed.is_empty());
+        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
+
+        // A later version waits beside it instead of replacing it.
+        let (newer, content) = item("a", "AGENTS.md", b"newer");
+        let report = run(root.path(), &[newer], &content, &report.state);
+        assert_eq!(report.outcomes, [Outcome::Staged(Reason::Unrecorded)]);
+        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
+    }
+
+    #[test]
+    fn items_left_out_of_a_pull_keep_their_files() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, content) = item("a", ".thencee/memory/a.md", b"a");
+        let report = run(root.path(), &[a], &content, &State::default());
+
+        // Hidden, outside a narrowed grant or skipped: absent, but not deleted.
         let report = run(root.path(), &[], &content, &report.state);
+        assert!(report.removed.is_empty());
+        assert_eq!(report.absent, [".thencee/memory/a.md"]);
+        assert!(root.path().join(".thencee/memory/a.md").exists());
+        assert_eq!(report.state.items[".thencee/memory/a.md"], "a");
+
+        // It is still thencee's when it comes back.
+        let (a, content) = item("a", ".thencee/memory/a.md", b"a2");
+        let report = run(root.path(), &[a], &content, &report.state);
+        assert_eq!(report.outcomes, [Outcome::Updated]);
+        assert!(report.absent.is_empty());
+    }
+
+    #[test]
+    fn deleted_items_go_unless_changed_or_tracked() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, content_a) = item("a", ".thencee/memory/x/a.md", b"a");
+        let (b, content_b) = item("b", ".thencee/memory/b.md", b"b");
+        let (c, content_c) = item("c", ".codex/plans/c.md", b"c");
+        let content: HashMap<_, _> = content_a
+            .into_iter()
+            .chain(content_b)
+            .chain(content_c)
+            .collect();
+        let report = run(root.path(), &[a, b, c], &content, &State::default());
+        fs::write(root.path().join(".thencee/memory/b.md"), "edited").unwrap();
+        let tracked = BTreeSet::from([".codex/plans/c.md".to_owned()]);
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &tracked,
+            &ids(&["a", "b", "c"]),
+        )
+        .unwrap();
         assert_eq!(report.removed, [".thencee/memory/x/a.md"]);
-        assert_eq!(report.kept, [".thencee/memory/b.md"]);
         assert!(!root.path().join(".thencee/memory/x").exists());
+        assert_eq!(
+            report.kept,
+            [
+                Kept {
+                    paths: vec![".thencee/memory/b.md".into()],
+                    file: ".thencee/memory/b.md".into(),
+                    reason: Reason::Changed
+                },
+                Kept {
+                    paths: vec![".codex/plans/c.md".into()],
+                    file: ".codex/plans/c.md".into(),
+                    reason: Reason::Tracked
+                },
+            ]
+        );
         assert!(root.path().join(".thencee/memory/b.md").exists());
+        assert!(root.path().join(".codex/plans/c.md").exists());
+        assert!(report.absent.is_empty());
+    }
+
+    #[test]
+    fn moved_items_leave_their_old_place() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, content) = item("p", ".codex/plans/pi.md", b"plan");
+        let report = run(root.path(), &[old], &content, &State::default());
+        let (new, content) = item("p", ".thencee/plans/pi.md", b"plan");
+        let report = run(root.path(), &[new], &content, &report.state);
+        assert_eq!(report.outcomes, [Outcome::Added]);
+        assert_eq!(report.removed, [".codex/plans/pi.md"]);
+        assert!(!root.path().join(".codex").exists());
+        assert_eq!(
+            report.state.items,
+            BTreeMap::from([(".thencee/plans/pi.md".to_owned(), "p".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_deleted_skill_stays_whole_when_one_file_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let units: Vec<Unit> = [".agents/skills/review", ".claude/skills/review"]
+            .into_iter()
+            .map(|folder| Unit {
+                kind: Kind::Skill,
+                resource_id: Some("s".into()),
+                title: "review".into(),
+                path: folder.into(),
+                folder: true,
+                files: [("SKILL.md", b"skill".as_slice()), ("run.sh", b"run")]
+                    .iter()
+                    .map(|(name, body)| Target {
+                        path: format!("{folder}/{name}"),
+                        hash: digest(body),
+                        executable: false,
+                    })
+                    .collect(),
+                review: false,
+            })
+            .collect();
+        let content = HashMap::from([
+            (digest(b"skill"), b"skill".to_vec()),
+            (digest(b"run"), b"run".to_vec()),
+        ]);
+        let report = run(root.path(), &units, &content, &State::default());
+        fs::write(root.path().join(".claude/skills/review/run.sh"), "mine").unwrap();
+        let deleted = ids(&["s"]);
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &BTreeSet::new(),
+            &deleted,
+        )
+        .unwrap();
+        assert!(report.removed.is_empty());
+        assert_eq!(
+            report.kept,
+            [Kept {
+                paths: vec![
+                    ".agents/skills/review/".into(),
+                    ".claude/skills/review/".into()
+                ],
+                file: ".claude/skills/review/run.sh".into(),
+                reason: Reason::Changed,
+            }]
+        );
+        assert!(root.path().join(".agents/skills/review/run.sh").exists());
+        assert!(root.path().join(".claude/skills/review/SKILL.md").exists());
+        assert_eq!(report.state.items.len(), 2);
+
+        // Once the change is undone, the whole skill goes.
+        fs::write(root.path().join(".claude/skills/review/run.sh"), "run").unwrap();
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &BTreeSet::new(),
+            &deleted,
+        )
+        .unwrap();
+        assert_eq!(report.removed.len(), 4);
+        assert!(!root.path().join(".agents").exists());
+        assert!(!root.path().join(".claude").exists());
         assert!(report.state.files.is_empty());
     }
 
