@@ -140,10 +140,13 @@ jobs:
           fi
           for folder in "$RUNNER_TEMP"/packages/cli-* "$RUNNER_TEMP/packages/thencee"; do
             name=$(node -p "require('$folder/package.json').name")
+            # The assembly gives prereleases the next tag, so `npx thencee` never picks one.
+            # Passing it here also makes npm's log name the tag it uses.
+            tag=$(node -p "require('$folder/package.json').publishConfig?.tag ?? 'latest'")
             # A rerun after a partial publish skips what is already there.
             if [ "$(npm view "$name@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
               echo "$name@$VERSION is already published."
               continue
             fi
-            npm publish "$folder" --provenance --access public
+            npm publish "$folder" --provenance --access public --tag "$tag"
           done

@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -25,10 +27,20 @@ const version = readFileSync(join(npm, "..", "Cargo.toml"), "utf8").match(
   /^version = "([^"]+)"/m,
 )[1];
 
-// Fake binaries for every target, and a run of the assembly script.
-function setup(t, skip = []) {
+// Fake binaries for every target but `skip`, and a run of the assembly script.
+// With `crate`, it runs from a copy whose cli/Cargo.toml has that version.
+function setup(t, { skip = [], crate } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "thencee-assemble-"));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
+  let script = join(npm, "assemble.mjs");
+  if (crate) {
+    const copy = join(folder, "repository", "cli");
+    cpSync(npm, join(copy, "npm"), { recursive: true });
+    writeFileSync(join(copy, "Cargo.toml"), `version = "${crate}"\n`);
+    copyFileSync(join(npm, "..", "README.md"), join(copy, "README.md"));
+    copyFileSync(join(npm, "..", "..", "LICENSE"), join(copy, "..", "LICENSE"));
+    script = join(copy, "npm", "assemble.mjs");
+  }
   for (const platform of platforms) {
     if (skip.includes(platform.name)) continue;
     const target = join(folder, "binaries", platform.target);
@@ -39,14 +51,7 @@ function setup(t, skip = []) {
   const assemble = (...args) =>
     spawnSync(
       process.execPath,
-      [
-        join(npm, "assemble.mjs"),
-        ...args,
-        "--binaries",
-        join(folder, "binaries"),
-        "--out",
-        out,
-      ],
+      [script, ...args, "--binaries", join(folder, "binaries"), "--out", out],
       {
         encoding: "utf8",
         env: { ...process.env, GITHUB_REPOSITORY: "example/thencee-fork" },
@@ -99,9 +104,21 @@ void test("packages pin every platform build to the same version", (t) => {
     if (process.platform !== "win32")
       assert.equal(statSync(binary).mode & 0o777, 0o755);
   }
-  // Nothing runs at install time.
-  for (const name of ["thencee", ...platforms.map((p) => `cli-${p.name}`)])
+  // Nothing runs at install time, and a release goes out as latest.
+  for (const name of ["thencee", ...platforms.map((p) => `cli-${p.name}`)]) {
     assert.equal(read(name).scripts, undefined, name);
+    assert.equal(read(name).publishConfig, undefined, name);
+  }
+});
+
+void test("prereleases are published under the next tag", (t) => {
+  const { assemble, read } = setup(t, { crate: "1.2.0-beta.1" });
+  const result = assemble("1.2.0-beta.1");
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of ["thencee", ...platforms.map((p) => `cli-${p.name}`)]) {
+    assert.equal(read(name).version, "1.2.0-beta.1", name);
+    assert.deepEqual(read(name).publishConfig, { tag: "next" }, name);
+  }
 });
 
 void test("the version must match the crate", (t) => {
@@ -113,7 +130,7 @@ void test("the version must match the crate", (t) => {
 });
 
 void test("every platform binary is required", (t) => {
-  const { assemble } = setup(t, ["win32-arm64-msvc"]);
+  const { assemble } = setup(t, { skip: ["win32-arm64-msvc"] });
   const result = assemble(version);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /missing .*aarch64-pc-windows-msvc/);

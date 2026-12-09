@@ -128,4 +128,4 @@ Before the first release, the repository owner sets up:
    - Trusted publishing: on npmjs.com, add this repository, the workflow file `cli-release.yml` and the environment `npm` as a trusted publisher for `thencee` and each `@thencee/cli-*` package. npm sets this up per package, so a package that doesn't exist yet may need one token-based release first.
    - Or a token: an npm automation or granular token that can publish `thencee` and `@thencee/*`, saved as the `NPM_TOKEN` secret of the `npm` environment.
 
-Then run the workflow from the Actions tab with the version. Provenance needs a public repository.
+Then run the workflow from the Actions tab with the version. Prereleases, such as `1.2.0-beta.1`, go out under npm's `next` tag, so `npx thencee` keeps installing the latest release. Provenance needs a public repository.

@@ -63,6 +63,9 @@ const common = {
     url: `git+${repository}.git`,
     directory: "cli",
   },
+  // A prerelease goes out under the next tag, so `npx thencee`, which
+  // installs latest, never picks one. npm refuses a prerelease without a tag.
+  ...(version.includes("-") ? { publishConfig: { tag: "next" } } : {}),
 };
 const write = (folder, contents) =>
   writeFileSync(
