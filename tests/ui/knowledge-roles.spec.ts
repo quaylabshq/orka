@@ -869,6 +869,34 @@ test("a converted project still asks for a role when invite options can’t load
   ]);
 });
 
+test("an open invite asks for a role once the project converts", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    emailInvites: true,
+    failInviteCapabilities: true,
+  });
+  await button(settings, "Members").click();
+  await button(settings, "Invite member").click();
+  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn’t check email delivery. You can still create an invite link.",
+  );
+  const role = dialog.getByRole("combobox", { name: "Role", exact: true });
+  await expect(role).toHaveCount(0);
+  // Another Mac converts the project, and this Mac's next refresh learns it.
+  await convertElsewhere(page);
+  await page.evaluate(() => {
+    Object.assign((window as any).settingsState.projects[0], {
+      knowledgeRoles: true,
+      policyRevision: 2,
+    });
+  });
+  await expect(role).toBeVisible({ timeout: 10000 });
+  await expect(button(dialog, "Copy invite link")).toBeDisabled();
+});
+
 test("Members show each person’s role and each invite’s role, and Resend keeps it", async ({
   page,
 }) => {
