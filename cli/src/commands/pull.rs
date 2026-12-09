@@ -173,6 +173,11 @@ pub fn pull() -> Result<Output> {
     };
     let exclusion = match update {
         Ok(update) => {
+            if update.unlocked {
+                warnings.push(
+                    "This file system can't lock Git's exclude file, so the pull updated it without waiting for pulls in other worktrees. If one ran at the same time, pull again.".to_owned(),
+                );
+            }
             for path in &update.missing {
                 warnings.push(format!(
                     "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it, then pull. If you deleted it, run `git worktree prune`.",

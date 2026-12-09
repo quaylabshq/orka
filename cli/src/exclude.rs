@@ -145,6 +145,9 @@ pub struct Update {
     /// The worktrees Git lists whose folder is missing, as after a move or
     /// deletion by hand. No pull can read them.
     pub missing: Vec<PathBuf>,
+    /// Whether the file was updated without the lock, because its file
+    /// system can't lock files.
+    pub unlocked: bool,
 }
 
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
@@ -176,7 +179,7 @@ pub fn update(
             .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(parent))))?;
     }
     // Pulls in other worktrees read and write the same file.
-    let _lock = Lock::take(&file, WAIT)?;
+    let lock = Lock::take(&file, WAIT)?;
     let current = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -243,6 +246,7 @@ pub fn update(
         file,
         visible,
         missing: missing.unwrap_or_default(),
+        unlocked: lock.is_none(),
     })
 }
 
@@ -255,18 +259,27 @@ const WAIT: Duration = Duration::from_secs(10);
 struct Lock(fs::File);
 
 impl Lock {
-    fn take(file: &Path, wait: Duration) -> Result<Lock> {
+    /// Takes the lock, waiting up to `wait` for another pull to let it go.
+    /// `None` when the file system can't lock files: the pull goes on
+    /// without it.
+    fn take(file: &Path, wait: Duration) -> Result<Option<Lock>> {
         let path = file.with_file_name("thencee-exclude.lock");
-        let lock = fs::OpenOptions::new()
+        // A lock needs only read access, so a lock file only someone else can
+        // write, as in a repository shared with a group, is opened to read.
+        let lock = match fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
             .open(&path)
-            .map_err(|error| Error::failed(format!("Can't open {}: {error}", display(&path))))?;
+        {
+            Ok(lock) => lock,
+            Err(error) => fs::File::open(&path)
+                .map_err(|_| Error::failed(format!("Can't open {}: {error}", display(&path))))?,
+        };
         let deadline = Instant::now() + wait;
         loop {
             match lock.try_lock() {
-                Ok(()) => return Ok(Lock(lock)),
+                Ok(()) => return Ok(Some(Lock(lock))),
                 Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     thread::sleep(Duration::from_millis(20));
                 }
@@ -275,6 +288,7 @@ impl Lock {
                         "another thencee pull is updating it".to_owned(),
                     ))
                 }
+                Err(fs::TryLockError::Error(error)) if cant_lock(&error) => return Ok(None),
                 Err(fs::TryLockError::Error(error)) => {
                     return Err(Error::failed(format!(
                         "Can't lock {}: {error}",
@@ -284,6 +298,24 @@ impl Lock {
             }
         }
     }
+}
+
+/// Whether `error` says the file system can't lock files at all, as a Mac
+/// volume mounted with `nolocks` (`ENOTSUP`, which Rust calls
+/// `Unsupported`) or NFS without its lock service (`ENOLCK`, which it
+/// doesn't).
+fn cant_lock(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    let codes = [libc::ENOLCK];
+    // ERROR_NOT_SUPPORTED
+    #[cfg(windows)]
+    let codes = [50];
+    #[cfg(not(any(unix, windows)))]
+    let codes: [i32; 0] = [];
+    error.kind() == io::ErrorKind::Unsupported
+        || error
+            .raw_os_error()
+            .is_some_and(|code| codes.contains(&code))
 }
 
 impl Drop for Lock {
@@ -641,7 +673,7 @@ mod tests {
     fn one_pull_at_a_time_holds_the_exclude_file() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("exclude");
-        let held = Lock::take(&file, Duration::ZERO).unwrap();
+        let held = Lock::take(&file, Duration::ZERO).unwrap().unwrap();
         fs::File::options()
             .write(true)
             .open(folder.path().join("thencee-exclude.lock"))
@@ -651,7 +683,7 @@ mod tests {
         let error = Lock::take(&file, Duration::from_millis(50)).err().unwrap();
         assert_eq!(error.message, "another thencee pull is updating it");
         drop(held);
-        drop(Lock::take(&file, Duration::ZERO).unwrap());
+        drop(Lock::take(&file, Duration::ZERO).unwrap().unwrap());
     }
 
     /// A pull that stopped, also with Ctrl-C, leaves the lock's file but not
@@ -660,7 +692,56 @@ mod tests {
     fn a_lock_file_left_behind_doesnt_block() {
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join("thencee-exclude.lock"), "").unwrap();
-        drop(Lock::take(&folder.path().join("exclude"), Duration::ZERO).unwrap());
+        drop(
+            Lock::take(&folder.path().join("exclude"), Duration::ZERO)
+                .unwrap()
+                .unwrap(),
+        );
+    }
+
+    /// A lock file that only someone else can write, as another member's in
+    /// a repository shared with a group, still locks: a lock needs only read
+    /// access.
+    #[test]
+    fn a_lock_file_you_cant_write_still_locks() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("exclude");
+        let path = folder.path().join("thencee-exclude.lock");
+        fs::write(&path, "").unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
+        let held = Lock::take(&file, Duration::ZERO).unwrap();
+        assert!(held.is_some());
+        let error = Lock::take(&file, Duration::ZERO).err().unwrap();
+        assert_eq!(error.message, "another thencee pull is updating it");
+        drop(held);
+        // So the folder can go.
+        #[cfg(windows)]
+        #[allow(clippy::permissions_set_readonly_false)]
+        {
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(false);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
+    }
+
+    /// A pull goes on without the lock only where the file system can't lock
+    /// files at all; any other error stops it.
+    #[test]
+    fn file_systems_that_cant_lock_are_told_apart() {
+        assert!(cant_lock(&io::Error::from(io::ErrorKind::Unsupported)));
+        #[cfg(unix)]
+        for code in [libc::ENOLCK, libc::ENOTSUP, libc::EOPNOTSUPP] {
+            assert!(cant_lock(&io::Error::from_raw_os_error(code)), "{code}");
+        }
+        #[cfg(windows)]
+        assert!(cant_lock(&io::Error::from_raw_os_error(50)));
+        assert!(!cant_lock(&io::Error::from(
+            io::ErrorKind::PermissionDenied
+        )));
+        #[cfg(unix)]
+        assert!(!cant_lock(&io::Error::from_raw_os_error(libc::EBADF)));
     }
 
     /// Pulls never hold the file at the same time.
@@ -675,7 +756,7 @@ mod tests {
             for _ in 0..4 {
                 scope.spawn(|| {
                     for _ in 0..300 {
-                        let _lock = Lock::take(&file, WAIT).unwrap();
+                        let _lock = Lock::take(&file, WAIT).unwrap().unwrap();
                         let now = holders.fetch_add(1, Ordering::SeqCst) + 1;
                         most.fetch_max(now, Ordering::SeqCst);
                         thread::yield_now();

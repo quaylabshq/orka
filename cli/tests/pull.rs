@@ -2290,6 +2290,23 @@ fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
     );
 }
 
+/// In a repository shared with a group, the lock file beside Git's exclude
+/// file can be another member's, which only they can write. A pull still
+/// takes the lock and updates the exclude file.
+#[cfg(unix)]
+#[test]
+fn a_lock_file_only_another_member_can_write_doesnt_stop_a_pull() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let lock = checkout.root.join(".git/info/thencee-exclude.lock");
+    fs::write(&lock, "").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o444)).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([]));
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
 /// What a pull says when Git's exclude file, or its `info` folder, is the
 /// link at `link`.
 #[cfg(unix)]
