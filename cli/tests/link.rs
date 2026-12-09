@@ -172,7 +172,9 @@ fn refuses_to_write_where_the_desktop_app_is_installed() {
 
     // Only the data folder: it may be left over after uninstalling.
     home.install_desktop();
-    let data = home.path.join("data/com.orka.v1");
+    // Joined part by part, as thencee joins them, so the separators match
+    // on Windows.
+    let data = home.path.join("data").join("com.orka.v1");
     let message = refusal(&home);
     assert_eq!(
         message,
@@ -190,7 +192,7 @@ fn refuses_to_write_where_the_desktop_app_is_installed() {
     let installed = if cfg!(target_os = "macos") {
         home.path.join("system/Applications/Orka.app")
     } else if cfg!(windows) {
-        home.path.join("data/Orka/uninstall.exe")
+        home.path.join("data").join("Orka").join("uninstall.exe")
     } else {
         home.path.join("system/usr/bin/orka")
     };
