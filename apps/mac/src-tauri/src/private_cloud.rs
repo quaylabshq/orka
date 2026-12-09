@@ -16,9 +16,10 @@ const FILED_LIMIT: usize = 500;
 const PREFERENCES: &str = "/v2/cloud/session-preferences";
 const SNAPSHOT_CHANGED: &str = "This item changed. Review the updated copy before saving.";
 const TEAM_ITEM: &str = "The team already has this item.";
-/// An item the project shares automatically. The next sync publishes it, and
-/// the team's copy then replaces an Only me copy saved now.
-const AUTOMATIC: &str = "This project shares items like this with your team automatically. To keep this one Only me, choose Only when asked in Settings → General → Sharing.";
+/// The next sync publishes the item for the first time, and the team's copy
+/// then replaces an Only me copy saved now.
+const WAITING: &str =
+    "This item is waiting to be shared with your team. Once it’s shared, you can save a private copy.";
 /// The account's Only me items as the service last listed them.
 const LISTING: &str = "privateItems";
 const LISTING_MINUTES: i64 = 15;
@@ -64,6 +65,23 @@ pub(crate) fn transcript(records: &[Value], provider: &str, include_tools: bool)
     }))
 }
 
+/// Whether sync is about to share an item: an upload queued for it that hasn't
+/// failed for good, or a draft waiting for automatic sharing.
+fn waiting_to_share(db: &Connection, project: &Value, id: &str) -> Result<bool> {
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM outbox WHERE project=?1
+            AND (json_extract(value,'$.resource.resourceId')=?2 OR json_extract(value,'$.resourceId')=?2)
+            AND (error IS NULL OR error NOT GLOB '4[0-9][0-9]:*' OR substr(error,1,3) IN ('401','408','429')))
+         OR EXISTS(SELECT 1 FROM drafts WHERE project=?1 AND json_extract(value,'$.resource.resourceId')=?2
+            AND json_extract(value,'$.status')='local' AND json_extract(value,'$.automaticSharing')=1
+            AND json_extract(value,'$.submission') IS NULL)",
+        rusqlite::params![project_id, id],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
 fn file_bytes(file: &Value) -> Result<Vec<u8>> {
     packages::safe_relative(file["path"].as_str().ok_or("Missing item path")?)?;
     db::blob_read(file["hash"].as_str().ok_or("Missing item contents")?)
@@ -95,10 +113,8 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     {
         return Err("This item can’t be saved as Only me.".into());
     }
-    if resource["local"] == true
-        && projects::sharing_allowed(&project, resource["kind"].as_str().unwrap_or_default())
-    {
-        return Err(AUTOMATIC.into());
+    if resource["revision"].as_u64().unwrap_or(0) == 0 && waiting_to_share(&db, &project, &id)? {
+        return Err(WAITING.into());
     }
     if bulk {
         let source = crate::sources::for_resource(&project, &resource)
@@ -240,7 +256,7 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     resource_commands::context(&db, input)?;
     if saved.as_ref().is_err_and(|error| error == SAVING_OFF) {
         let project = input["projectId"].as_str().ok_or("Choose a project")?;
-        crate::governance::set_private_saving(&db, project, false)?;
+        let _ = crate::governance::set_private_saving(&db, project, false);
     }
     let record = saved.map_err(refusal)?;
     remember(&db, owner, origin, &id)?;
@@ -282,6 +298,18 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
     } else {
         json!({"scope":scope,"ids":[]})
     })
+}
+
+/// Whether the signed-in account keeps an item as Only me, as the service last
+/// listed its items or this Mac saved one since.
+pub(crate) fn kept_only_me(db: &Connection, id: &str) -> Result<bool> {
+    let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);
+    let (Some(owner), Some(origin)) = (owner.as_str(), config["apiUrl"].as_str()) else {
+        return Ok(false);
+    };
+    Ok(listing(db, owner, origin)?["ids"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|known| known == id)))
 }
 
 /// Adds a saved item to the list, and notes when, so a listing that started
@@ -568,7 +596,7 @@ pub(crate) async fn bulk_command(
         let mut snapshot = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                if error == TEAM_ITEM || error == AUTOMATIC {
+                if error == TEAM_ITEM || error == WAITING {
                     skipped += 1;
                 } else {
                     failed += 1;
@@ -601,13 +629,12 @@ pub(crate) async fn bulk_command(
             }
             // An existing copy, including a removed copy, wins over bulk creation.
             Err(error) if error.starts_with("409: Private cloud item changed") => skipped += 1,
-            // The Owner turned saving off since this Mac last synced.
+            // The Owner turned saving off since this Mac last synced. The
+            // project's other items are skipped even if the local switch
+            // can't be written; the next sync records it.
             Err(error) if error == SAVING_OFF => {
-                crate::governance::set_private_saving(
-                    &check_account(owner, origin)?,
-                    &project_id,
-                    false,
-                )?;
+                let db = check_account(owner, origin)?;
+                let _ = crate::governance::set_private_saving(&db, &project_id, false);
                 switched_off.insert(project_id);
                 skipped += 1;
             }

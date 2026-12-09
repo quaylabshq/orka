@@ -65,7 +65,6 @@ import { QueuedUploadReview } from "../sharing/queued-upload-review.js";
 import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
-import { collectionNoun } from "./index-pages.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import {
   fileSize,
@@ -868,17 +867,14 @@ function ResourceMenuTarget({
     resource.owner === context.state.user
   ) {
     const off = project.privateSaving === false;
-    const automatic = !shared && project.sharing?.[resource.kind] !== false;
     items.push({
       id: "private-cloud",
       icon: CloudIcon,
       label: shared ? "Save a private copy…" : "Save as Only me…",
-      disabled: context.busy || off || automatic,
+      disabled: context.busy || off,
       reason: off
         ? "The Owner turned off Only me saves for this project"
-        : automatic
-          ? `This project shares ${collectionNoun(resource.kind)} automatically`
-          : undefined,
+        : undefined,
       onSelect: () => context.request("private-cloud", resource),
     });
   }

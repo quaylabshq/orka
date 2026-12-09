@@ -122,7 +122,7 @@ test("a project with Only me saving turned off explains why saving is unavailabl
   );
 });
 
-test("an item the project shares automatically can't be saved as Only me", async ({
+test("a category the project shares automatically can still be saved as Only me", async ({
   page,
 }) => {
   await resourceLibraryFixture(page, {
@@ -131,11 +131,8 @@ test("an item the project shares automatically can't be saved as Only me", async
   });
   await openSessionMenu(page, "Private session notes");
   const save = page.getByRole("menuitem", { name: "Save as Only me…" });
-  await expect(save).toBeDisabled();
-  await expect(save).toHaveAttribute(
-    "title",
-    "This project shares sessions automatically",
-  );
+  await expect(save).toBeEnabled();
+  await expect(save).not.toHaveAttribute("title");
   await page.keyboard.press("Escape");
   await openSessionMenu(page, "My shared session");
   await expect(

@@ -11,8 +11,8 @@ row. An item the team already has offers **Save a private copy…**. On a servic
 that keeps Only me items in projects, a save is filed under its project, an
 earlier save is filed the next time Orka syncs if exactly one project on this
 Mac holds the item, and the project Owner can turn Only me saves off under
-**Settings → Permissions**. An item in a category the project shares
-automatically can't be saved as Only me before the team has it. Inbox messages read **Only me** or
+**Settings → Permissions**. An item saved as Only me isn't shared automatically,
+and an item already waiting to be shared can't be saved as Only me. Inbox messages read **Only me** or
 **Team** with the project name.
 
 ### Project sharing

@@ -923,6 +923,12 @@ fn collect_with_session(
         }
         return db::upsert(db, "local_resources", &id, project_id, &entry);
     }
+    // An item its author keeps as Only me reaches the team only when they share it.
+    if b["base"]["revision"].as_u64().unwrap_or(0) == 0
+        && crate::private_cloud::kept_only_me(db, &id)?
+    {
+        return Ok(());
+    }
     let content = match session {
         Some(ScannedSession::Snapshot(content)) => Some(content),
         Some(ScannedSession::Oversized { .. }) => return Err(history::SESSION_SIZE_ERROR.into()),

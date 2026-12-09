@@ -267,11 +267,10 @@ doesn't have and choose **Save as Only me…**. Review the snapshot and confirm
 the save. Only you and cloud connections you authorize can read the copy, and
 the Library marks the item **Only me**. For an item the team already has, the
 menu offers **Save a private copy…** instead. The team's item stays as it is.
-When a project shares a category automatically, for example memories, the next
-sync shares its items with the team, so **Save as Only me…** is unavailable for
-them. Choose **Only when asked** for that category in
-**Settings → General → Sharing** to keep an item Only me, or save a private
-copy once the team has it.
+An item you saved as Only me isn't shared automatically, even when its project
+shares that category automatically. An item already waiting to be shared, such
+as a new memory in a project that shares memories automatically, can't be saved
+as Only me. Save a private copy once the team has it.
 
 An Only me item belongs to your account. A service that keeps Only me items in
 projects files each item under the project you saved it from. You keep the item
@@ -298,8 +297,8 @@ project.
 
 In **Settings → Connections**, open **Save all as Only me** to make a one-time
 copy of your items the team doesn't have, from connected projects. The bulk
-save keeps existing Only me copies and skips projects where the Owner turned
-Only me saves off. **Allow read-only access via MCP** applies to all your Only
+save keeps existing Only me copies and skips items waiting to be shared and
+projects where the Owner turned Only me saves off. **Allow read-only access via MCP** applies to all your Only
 me items. Each agent still needs your approval before it can read them.
 
 A new Only me session copy stores the readable conversation in a compressed

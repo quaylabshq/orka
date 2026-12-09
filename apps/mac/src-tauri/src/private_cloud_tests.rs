@@ -396,17 +396,20 @@ async fn save_all_saves_local_items_under_their_project() {
 }
 
 #[tokio::test]
-async fn an_item_the_project_shares_automatically_stays_out_of_only_me() {
+async fn an_item_waiting_to_be_shared_stays_out_of_only_me() {
     let mut f = Fixture::new();
     f.project["sharing"] = json!({"plan":true});
     let service = Service::start(&f).await;
     let plan = write_plan(&f, &service.db);
+    let id = plan["resourceId"].as_str().unwrap().to_owned();
+    // The project shares plans automatically, so the scan queues this one.
+    indexer::scan(&service.db, &f.project).unwrap();
     let input = json!({
         "accountId":service.owner,"serviceOrigin":service.origin,
-        "projectId":f.project["id"],"resourceId":plan["resourceId"],
+        "projectId":f.project["id"],"resourceId":id,
     });
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
-    let (_db, server) = service.expect(vec![
+    let (db, server) = service.expect(vec![
         (
             "GET /v2/cloud/private-items?limit=100&cursor=",
             Value::Null,
@@ -420,24 +423,83 @@ async fn an_item_the_project_shares_automatically_stays_out_of_only_me() {
             200,
             json!({"includeToolCalls":false}),
         ),
+        (
+            route(format!("GET /v2/cloud/private-items/{id}?metadata=1")),
+            Value::Null,
+            404,
+            json!({"error":"Not found"}),
+        ),
     ]);
-    // The next sync publishes the plan, and the team's copy would then replace
-    // an Only me copy saved now.
+    // The next sync publishes the plan for the first time, and the team's copy
+    // would then replace an Only me copy, or a private copy, saved now.
     let refused = private_cloud::run("preview-private-cloud", &input)
         .await
         .unwrap_err();
-    assert!(
-        refused.contains("Settings → General → Sharing"),
-        "{refused}"
-    );
+    assert!(refused.contains("waiting to be shared"), "{refused}");
     let result = private_cloud::bulk_command("save-all-private-cloud", &owner, &origin, None)
         .await
         .unwrap();
-    finished(server).await;
     assert_eq!(
         result,
         json!({"saved":0,"skipped":1,"failed":0,"scanErrors":0})
     );
+    // An upload that failed for good no longer waits. A draft held for
+    // automatic sharing does.
+    db.execute("UPDATE outbox SET error='413: Too large'", [])
+        .unwrap();
+    let project = f.project["id"].as_str().unwrap();
+    let draft =
+        json!({"id":"draft","status":"local","automaticSharing":true,"resource":{"resourceId":id}});
+    db::upsert(&db, "drafts", "draft", project, &draft).unwrap();
+    let refused = private_cloud::run("preview-private-cloud", &input)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("waiting to be shared"), "{refused}");
+    // With nothing waiting, sharing plans automatically doesn't stop the save.
+    db.execute("DELETE FROM drafts", []).unwrap();
+    let preview = private_cloud::run("preview-private-cloud", &input)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(preview["saved"], false);
+}
+
+#[test]
+fn automatic_sharing_leaves_an_unshared_only_me_item_on_this_mac() {
+    let f = Fixture::new();
+    let origin = "https://orka.example";
+    db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
+    let owner = db::get(&f.db, "user").unwrap();
+    let plan = write_plan(&f, &f.db);
+    let id = plan["resourceId"].as_str().unwrap();
+    let only_me = |ids: Value| {
+        let listing = json!({"scope":[owner, origin],"ids":ids});
+        db::set(&f.db, "privateItems", &listing).unwrap();
+    };
+    let queued = || db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap();
+    // The project shares plans automatically, but this one is kept as Only me.
+    only_me(json!([id]));
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued(), Vec::<Value>::new());
+    only_me(json!([]));
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued().len(), 1);
+    // Once the team has it, a private copy doesn't hold back its changes.
+    let mut binding = indexer::binding(&f.db, id).unwrap();
+    binding["base"]["revision"] = json!(1);
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "bindings", id, project, &binding).unwrap();
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    only_me(json!([id]));
+    fs::write(
+        f.root.join(".codex/plans/feature.md"),
+        "# File plan, revised",
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = queued();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["baseRevision"], 1);
 }
 
 #[tokio::test]
@@ -464,6 +526,22 @@ async fn save_all_learns_the_owner_switch_from_a_refusal() {
         "id":first["resourceId"],"kind":"plan","title":first["title"],
         "content":{"text":text},"projectId":f.project["id"],
     });
+    // Another project, listed after this one, still takes Only me saves.
+    let other_root = f.root.with_file_name("other");
+    fs::create_dir_all(other_root.join(".codex/plans")).unwrap();
+    fs::write(other_root.join(".codex/plans/other.md"), "# Other plan").unwrap();
+    let other = json!({
+        "id":"ffffffff-ffff-4fff-bfff-ffffffffffff","name":"other",
+        "path":other_root.canonicalize().unwrap(),"sharing":f.project["sharing"],
+    });
+    service.project(&other);
+    let other_plan =
+        local_resources::catalog(&service.db, &other, "plan").unwrap()["resources"][0].clone();
+    let other_id = other_plan["resourceId"].as_str().unwrap().to_owned();
+    let other_body = json!({
+        "id":other_id,"kind":"plan","title":other_plan["title"],
+        "content":{"text":"# Other plan"},"projectId":other["id"],
+    });
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
     let (db, server) = service.expect(vec![
         (
@@ -485,6 +563,12 @@ async fn save_all_learns_the_owner_switch_from_a_refusal() {
             403,
             json!({"error":"The project owner turned off Only me saving for this project","code":"private_saving_disabled"}),
         ),
+        (
+            "POST /v2/cloud/private-items?metadata=1",
+            other_body,
+            200,
+            json!({"id":other_id,"revision":1}),
+        ),
     ]);
     let result = private_cloud::bulk_command("save-all-private-cloud", &owner, &origin, None)
         .await
@@ -492,11 +576,15 @@ async fn save_all_learns_the_owner_switch_from_a_refusal() {
     finished(server).await;
     assert_eq!(
         result,
-        json!({"saved":0,"skipped":2,"failed":0,"scanErrors":0})
+        json!({"saved":1,"skipped":2,"failed":0,"scanErrors":0})
     );
-    let id = f.project["id"].as_str().unwrap();
-    let project = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id]).unwrap();
-    assert_eq!(project[0]["privateSaving"], false);
+    let saving = |id: &Value| {
+        let id = id.as_str().unwrap();
+        let project = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id]).unwrap();
+        project[0]["privateSaving"].clone()
+    };
+    assert_eq!(saving(&f.project["id"]), false);
+    assert_eq!(saving(&other["id"]), Value::Null);
 }
 
 type Answer = std::sync::Arc<dyn Fn(&str) -> Value + Send + Sync>;
