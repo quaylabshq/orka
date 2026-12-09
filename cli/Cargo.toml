@@ -26,6 +26,8 @@ uuid = { version = "1", features = ["v4", "v5"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
+# The keychain errors keyring passes on, to tell when the keychain can't ask.
+security-framework = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }

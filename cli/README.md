@@ -75,7 +75,7 @@ Like the app, a share names the shared items it may draw on, so that what you wr
 On this machine, in `~/.thencee/`:
 
 - `config.json`: the sign-in's server, account, access and expiry, and this machine's device ID. No secrets.
-- The credential goes to the system keychain: macOS Keychain, Windows Credential Manager or the Linux Secret Service, under the service `thencee` and account `cli`. When no keychain answers, for example on a server without a desktop session, it goes to `credentials.json`. On macOS and Linux that file is readable only by you (0600, in a 0700 folder). Windows has no such modes; the file relies on your user profile, which other standard users can't read.
+- The credential goes to the system keychain: macOS Keychain, Windows Credential Manager or the Linux Secret Service, under the service `thencee` and account `cli`. When no keychain answers, for example on a server without a desktop session, it goes to `credentials.json`. On macOS and Linux that file is readable only by you (0600, in a 0700 folder). Windows has no such modes; the file relies on your user profile, which other standard users can't read. On macOS the keychain asks before a thencee with a different signature reads the credential, and over SSH it can't ask, so thencee says so; run it once in a desktop session and choose Always Allow, or use `THENCEE_TOKEN`.
 - `links.json`: linked checkouts.
 - `state/`: what the last pull wrote in each checkout, so the next pull can tell your edits apart.
 
@@ -127,5 +127,6 @@ Before the first release, the repository owner sets up:
 3. One way to publish:
    - Trusted publishing: on npmjs.com, add this repository, the workflow file `cli-release.yml` and the environment `npm` as a trusted publisher for `thencee` and each `@thencee/cli-*` package. npm sets this up per package, so a package that doesn't exist yet may need one token-based release first.
    - Or a token: an npm automation or granular token that can publish `thencee` and `@thencee/*`, saved as the `NPM_TOKEN` secret of the `npm` environment.
+4. The Developer ID secrets of the Mac app's release, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` and `APPLE_SIGNING_IDENTITY` in the `macos-signing` environment, which the macOS builds use. The keychain gives the stored credential without asking only to a thencee signed like the one that stored it. Without the secrets the macOS binaries are ad-hoc signed, the workflow warns, and macOS asks before each update reads the credential.
 
 Then run the workflow from the Actions tab with the version. Prereleases, such as `1.2.0-beta.1`, go out under npm's `next` tag, so `npx thencee` keeps installing the latest release. Provenance needs a public repository.

@@ -90,14 +90,41 @@ impl SystemKeyring {
     }
 }
 
+/// Why a keychain read failed when the keychain had to ask first.
+const CANT_ASK: &str = "the keychain is locked or wants your permission, and macOS can't ask for it in this session, for example over SSH. Run a thencee command once in a desktop session and choose Always Allow, or set THENCEE_TOKEN to use a credential without the keychain.";
+
+/// What a keychain read found.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn found(read: keyring::Result<String>) -> std::result::Result<Option<String>, String> {
+    match read {
+        Ok(secret) => Ok(Some(secret)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) if cant_ask(&error) => Err(CANT_ASK.into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// macOS asks before an app it doesn't trust for the item reads it, which
+/// includes a thencee update with another signature, and asks to unlock a
+/// locked keychain. Without a desktop session it refuses instead, with
+/// errSecInteractionNotAllowed.
+#[cfg(target_os = "macos")]
+fn cant_ask(error: &keyring::Error) -> bool {
+    matches!(error, keyring::Error::PlatformFailure(inner)
+        if inner
+            .downcast_ref::<security_framework::base::Error>()
+            .is_some_and(|inner| inner.code() == -25308))
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn cant_ask(_: &keyring::Error) -> bool {
+    false
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 impl Keyring for SystemKeyring {
     fn get(&self) -> std::result::Result<Option<String>, String> {
-        Self::call(|entry| match entry.get_password() {
-            Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(error.to_string()),
-        })
+        Self::call(|entry| found(entry.get_password()))
     }
 
     fn set(&self, secret: &str) -> std::result::Result<(), String> {
@@ -371,6 +398,49 @@ pub mod tests {
     pub const CREDENTIAL: &str = "thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
     use crate::testing::with_home;
+
+    /// Errors made up here, so no test touches the real keychain.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_keychain_that_cant_ask_says_so() {
+        let failure = |code| {
+            keyring::Error::PlatformFailure(Box::new(security_framework::base::Error::from_code(
+                code,
+            )))
+        };
+        let read = found(Err(failure(-25308))).unwrap_err();
+        assert_eq!(read, CANT_ASK);
+        let message = Vault::new(&Refusing(read))
+            .load(Store::Keychain)
+            .unwrap_err()
+            .message;
+        assert!(
+            message.starts_with("Can't read the thencee credential from the system keychain: the keychain is locked or wants your permission")
+                && message.ends_with("or set THENCEE_TOKEN to use a credential without the keychain."),
+            "{message}"
+        );
+        // Other failures keep the keychain's words.
+        assert_ne!(found(Err(failure(-25293))).unwrap_err(), CANT_ASK);
+        assert_eq!(found(Err(keyring::Error::NoEntry)), Ok(None));
+    }
+
+    #[cfg(target_os = "macos")]
+    struct Refusing(String);
+
+    #[cfg(target_os = "macos")]
+    impl Keyring for Refusing {
+        fn get(&self) -> std::result::Result<Option<String>, String> {
+            Err(self.0.clone())
+        }
+
+        fn set(&self, _: &str) -> std::result::Result<(), String> {
+            Err(self.0.clone())
+        }
+
+        fn delete(&self) -> std::result::Result<(), String> {
+            Err(self.0.clone())
+        }
+    }
 
     fn session(store: Store) -> Config {
         Config {
