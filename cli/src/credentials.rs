@@ -190,13 +190,17 @@ pub fn elsewhere(stored: &str, server: &str) -> String {
     format!("The stored thencee credential is for {stored}, but thencee's settings name {server}, so thencee didn't send it.")
 }
 
+/// A credential that an earlier build stored, without its server, which
+/// thencee never sends.
+pub const EARLIER: &str = "The stored thencee credential is from an earlier thencee, which didn't store the server it is for";
+
 /// The credential as stored, with the server it is for. The two are kept
 /// together, so a sign-in interrupted between storing its credential and
 /// saving the settings can't pair the credential with another server.
 #[derive(Deserialize, Serialize)]
 struct Stored {
     credential: String,
-    /// Empty in what earlier builds stored, which counts as no credential.
+    /// Empty in what earlier builds stored.
     #[serde(default)]
     server: String,
 }
@@ -238,11 +242,15 @@ impl<'a> Vault<'a> {
         }
     }
 
-    /// The credential stored for `server`. One stored for another server is
-    /// refused, so it is never sent to a server it wasn't made for.
+    /// The credential stored for `server`. One stored for another server, or
+    /// by an earlier build that didn't store its server, is refused, so it is
+    /// never sent to a server it wasn't made for.
     pub fn load(&self, store: Store, server: &str) -> Result<Option<Secret>> {
         match self.stored(store)? {
-            Some((_, stored)) if stored != server => Err(Error::sign_in(format!(
+            Some((_, None)) => Err(Error::sign_in(format!(
+                "{EARLIER}, so thencee didn't send it. Sign in again. {SIGN_IN}"
+            ))),
+            Some((_, Some(stored))) if stored != server => Err(Error::sign_in(format!(
                 "{} {SIGN_IN}",
                 elsewhere(&stored, server)
             ))),
@@ -250,8 +258,9 @@ impl<'a> Vault<'a> {
         }
     }
 
-    /// The credential in `store`, with the server it is for.
-    pub fn stored(&self, store: Store) -> Result<Option<(Secret, String)>> {
+    /// The credential in `store`, with the server it is for: `None` for one
+    /// an earlier build stored.
+    pub fn stored(&self, store: Store) -> Result<Option<(Secret, Option<String>)>> {
         let stored = match store {
             Store::Keychain => self
                 .keyring
@@ -261,12 +270,21 @@ impl<'a> Vault<'a> {
                         "Can't read the thencee credential from the system keychain: {error}"
                     ))
                 })?
-                .and_then(|text| serde_json::from_str::<Stored>(&text).ok()),
+                .map(|text| {
+                    // Earlier builds kept the credential alone.
+                    serde_json::from_str::<Stored>(&text).unwrap_or(Stored {
+                        credential: text,
+                        server: String::new(),
+                    })
+                }),
             Store::File => paths::read_json::<Stored>(&config::credentials_path()?)?,
         };
         Ok(stored
-            .filter(|stored| is_credential(&stored.credential) && !stored.server.is_empty())
-            .map(|stored| (Secret(stored.credential), stored.server)))
+            .filter(|stored| is_credential(&stored.credential))
+            .map(|stored| {
+                let server = Some(stored.server).filter(|server| !server.is_empty());
+                (Secret(stored.credential), server)
+            }))
     }
 
     /// Removes the secret from both places. Returns a warning when the
@@ -632,12 +650,35 @@ pub mod tests {
                 vault.put(store, &secret, SERVER).unwrap();
                 assert_eq!(vault.load(store, SERVER).unwrap(), Some(secret));
             }
+        });
+    }
+
+    /// Earlier builds stored the credential alone in the keychain, and
+    /// without its server in the file. It is never sent: you sign in again.
+    #[test]
+    fn a_credential_from_an_earlier_thencee_is_refused() {
+        with_home(|_| {
             let keyring = FakeKeyring::working();
             keyring.set(CREDENTIAL).unwrap();
-            assert_eq!(
-                Vault::new(&keyring).load(Store::Keychain, SERVER).unwrap(),
-                None
-            );
+            let broken = FakeKeyring::broken();
+            paths::write_json(
+                &config::credentials_path().unwrap(),
+                &serde_json::json!({"credential": CREDENTIAL}),
+            )
+            .unwrap();
+            for (store, keyring) in [(Store::Keychain, &keyring), (Store::File, &broken)] {
+                let vault = Vault::new(keyring);
+                assert_eq!(
+                    vault.stored(store).unwrap(),
+                    Some((Secret::new(CREDENTIAL.into()), None))
+                );
+                let error = require(&session(store), keyring, None).unwrap_err();
+                assert_eq!(error.kind, crate::error::Kind::SignIn);
+                assert_eq!(
+                    error.message,
+                    format!("{EARLIER}, so thencee didn't send it. Sign in again. {SIGN_IN}")
+                );
+            }
         });
     }
 

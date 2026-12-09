@@ -740,6 +740,49 @@ fn a_credential_for_another_server_is_never_sent() {
     assert!(server.requests().is_empty());
 }
 
+/// A credential an earlier thencee stored, without the server it is for, is
+/// never sent. `status` says to sign in again; `logout` removes it and says
+/// it couldn't be revoked.
+#[test]
+fn a_credential_from_an_earlier_thencee_is_never_sent() {
+    for stored in [
+        json!({"credential":OTHER_CREDENTIAL,"server":""}),
+        json!({"credential":OTHER_CREDENTIAL}),
+    ] {
+        let home = Home::new();
+        let server = service(ACCOUNT, CREDENTIAL);
+        home.sign_in(&server.origin, grant());
+        std::fs::write(home.state("credentials.json"), stored.to_string()).unwrap();
+        let earlier = "The stored thencee credential is from an earlier thencee, which didn't store the server it is for, so thencee";
+        let run = home.run(&home.path, &["status"]);
+        run.shows_no_secret();
+        assert_eq!(run.code, 3, "{}{}", run.stdout, run.stderr);
+        assert!(
+            format!("{}{}", run.stdout, run.stderr).contains(&format!(
+                "{earlier} didn't send it. Sign in again. Ask your assistant for a thencee sign-in ticket"
+            )),
+            "{}{}",
+            run.stdout,
+            run.stderr
+        );
+        let run = home.run(&home.path, &["logout", "--json"]);
+        run.shows_no_secret();
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let warning = run.json()["warnings"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            warning.starts_with(&format!(
+                "{earlier} couldn't revoke it and removed it from this machine only. It stays valid until 1 Jan 2099 at 00:00 UTC (in "
+            )) && warning.ends_with(" days) unless you sign it out in your server's connections page."),
+            "{warning}"
+        );
+        assert!(!home.state("credentials.json").exists());
+        assert!(server.requests().is_empty());
+    }
+}
+
 /// Signing out with a credential stored for another server explains what
 /// happened to both sign-ins, without asking you to sign in.
 #[test]

@@ -39,7 +39,7 @@ pub fn logout() -> Result<Output> {
     // Whether the service revoked the credential now, and whether it had
     // already expired or been revoked.
     let (revoked, already) = match vault.stored(session.store) {
-        Ok(Some((secret, server))) if server == session.server => {
+        Ok(Some((secret, Some(server)))) if server == session.server => {
             match Api::new(&session.server, Some(&secret))?.send(
                 Method::DELETE,
                 "/v2/cli/credential",
@@ -73,12 +73,20 @@ pub fn logout() -> Result<Output> {
         // Stored for another server, as a sign-in interrupted before it saved
         // the settings leaves it. It never goes to this one, so neither
         // sign-in is revoked.
-        Ok(Some((_, stored))) => {
+        Ok(Some((_, Some(stored)))) => {
             warnings.push(format!(
                 "{} It was removed from this machine without being revoked; sign it out on {stored} if you no longer use it. The sign-in on {} stays valid until {} unless you sign it out in {page}.",
                 credentials::elsewhere(&stored, &session.server),
                 session.server,
                 describe_expiry(&session.expires_at)
+            ));
+            (false, false)
+        }
+        // An earlier build stored it without its server, so it isn't sent.
+        Ok(Some((_, None))) => {
+            warnings.push(format!(
+                "{}, so thencee couldn't revoke it and removed it from this machine only. {stays}",
+                credentials::EARLIER
             ));
             (false, false)
         }
