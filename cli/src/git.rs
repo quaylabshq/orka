@@ -377,13 +377,24 @@ pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>>
         .collect())
 }
 
-const BLOCK_START: &str =
-    "# thencee: files written by `thencee pull` (managed; edits inside are replaced)";
+const BLOCK_START: &str = "# thencee: files written by `thencee pull`";
 const BLOCK_END: &str = "# thencee: end";
 
-/// Writes `paths` (relative to the checkout) into a managed block of the
-/// checkout's `info/exclude`, never `.gitignore`. The file is found the way
-/// the app's `env::files::exclude` finds it, so worktrees share it.
+/// The first line of the block for the checkout at `root`. Linked worktrees
+/// share one exclude file, so each keeps its own block.
+fn block_start(root: &Path) -> String {
+    let root: String = root
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("{BLOCK_START} in {root} (managed; edits inside are replaced)")
+}
+
+/// Writes `paths` (relative to the checkout) into the checkout's managed block
+/// of `info/exclude`, never `.gitignore`. The file is found the way the app's
+/// `env::files::exclude` finds it, so worktrees share it; the blocks of other
+/// worktrees stay as they are.
 pub fn exclude(root: &Path, paths: &BTreeSet<String>) -> Result<PathBuf> {
     let file = exclude_file(root)?;
     let current = match fs::read_to_string(&file) {
@@ -396,7 +407,7 @@ pub fn exclude(root: &Path, paths: &BTreeSet<String>) -> Result<PathBuf> {
             )))
         }
     };
-    let updated = with_block(&current, paths);
+    let updated = with_block(&current, &block_start(root), paths);
     if updated != current {
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -426,15 +437,15 @@ fn exclude_file(root: &Path) -> Result<PathBuf> {
     ))
 }
 
-/// Whether a rule `git check-ignore --verbose` names is a line of thencee's
-/// block in the exclude file.
+/// Whether a rule `git check-ignore --verbose` names is a line of one of
+/// thencee's blocks in the exclude file.
 fn managed(root: &Path, rule: &str) -> Result<bool> {
     let Ok(text) = fs::read_to_string(exclude_file(root)?) else {
         return Ok(false);
     };
     let mut inside = false;
     for (index, line) in text.lines().enumerate() {
-        if line == BLOCK_START {
+        if line.starts_with(BLOCK_START) {
             inside = true;
         } else if line == BLOCK_END {
             inside = false;
@@ -448,12 +459,13 @@ fn managed(root: &Path, rule: &str) -> Result<bool> {
     Ok(false)
 }
 
-/// Replaces the managed block in an exclude file's text, keeping everything else.
-pub fn with_block(text: &str, paths: &BTreeSet<String>) -> String {
+/// Replaces the managed block that begins with `start` in an exclude file's
+/// text, keeping everything else.
+fn with_block(text: &str, start: &str, paths: &BTreeSet<String>) -> String {
     let mut kept = Vec::new();
     let mut inside = false;
     for line in text.lines() {
-        if line == BLOCK_START {
+        if line == start {
             inside = true;
         } else if inside && line == BLOCK_END {
             inside = false;
@@ -469,7 +481,7 @@ pub fn with_block(text: &str, paths: &BTreeSet<String>) -> String {
         if !result.is_empty() {
             result.push_str("\n\n");
         }
-        result.push_str(BLOCK_START);
+        result.push_str(start);
         for path in paths {
             result.push('\n');
             result.push_str(&pattern(path));
@@ -610,17 +622,27 @@ mod tests {
             ".thencee/".to_owned(),
             ".claude/skills/my skill/".to_owned(),
         ]);
-        let text = with_block("# mine\n*.log\n", &paths);
+        let start = block_start(Path::new("/work/app"));
+        assert_eq!(
+            start,
+            format!("{BLOCK_START} in /work/app (managed; edits inside are replaced)")
+        );
+        let text = with_block("# mine\n*.log\n", &start, &paths);
         assert_eq!(
             text,
-            format!("# mine\n*.log\n\n{BLOCK_START}\n/.claude/skills/my\\ skill/\n/.thencee/\n{BLOCK_END}\n")
+            format!(
+                "# mine\n*.log\n\n{start}\n/.claude/skills/my\\ skill/\n/.thencee/\n{BLOCK_END}\n"
+            )
         );
-        assert_eq!(with_block(&text, &paths), text);
-        let fewer = with_block(&text, &BTreeSet::from([".thencee/".to_owned()]));
+        assert_eq!(with_block(&text, &start, &paths), text);
+        let fewer = with_block(&text, &start, &BTreeSet::from([".thencee/".to_owned()]));
         assert_eq!(
             fewer,
-            format!("# mine\n*.log\n\n{BLOCK_START}\n/.thencee/\n{BLOCK_END}\n")
+            format!("# mine\n*.log\n\n{start}\n/.thencee/\n{BLOCK_END}\n")
         );
-        assert_eq!(with_block(&fewer, &BTreeSet::new()), "# mine\n*.log\n");
+        assert_eq!(
+            with_block(&fewer, &start, &BTreeSet::new()),
+            "# mine\n*.log\n"
+        );
     }
 }

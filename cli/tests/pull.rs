@@ -1085,6 +1085,54 @@ fn a_moved_item_keeps_its_old_copy_until_the_new_one_is_written() {
     assert_eq!(checkout.read(".codex/plans/shipped.md"), text);
 }
 
+/// Linked worktrees share one exclude file. Each keeps its own block, so a
+/// pull in one never brings back another's pulled files as untracked.
+#[test]
+fn worktrees_keep_their_own_exclude_blocks() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    git(
+        &checkout.root,
+        &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+    );
+    let other = checkout.root.with_file_name("app-other");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "other",
+            other.to_str().unwrap(),
+        ],
+    );
+    let run = home.run(&other, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    pull(&home, &checkout);
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
+    // The other worktree has its own AGENTS.md, so it pulls a different set.
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(output["staged"][0]["incoming"], "AGENTS.md.incoming");
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
+
+    let text = checkout.read(".git/info/exclude");
+    assert_eq!(
+        text.matches("# thencee: files written by `thencee pull` in ")
+            .count(),
+        2,
+        "{text}"
+    );
+    pull(&home, &checkout);
+    assert!(
+        checkout
+            .read(".git/info/exclude")
+            .contains("\n/AGENTS.md.incoming\n"),
+        "{text}"
+    );
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")
