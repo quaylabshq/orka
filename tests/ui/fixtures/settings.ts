@@ -59,8 +59,9 @@ export async function settingsFixture(
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
     emailInvites?: boolean;
+    /** An invite without an email was made as a link. */
     pendingInvites?: {
-      email: string;
+      email?: string;
       expiresAt: string;
       knowledgeRole?: "contributor" | "consumer" | null;
     }[];
@@ -1143,6 +1144,10 @@ export async function settingsFixture(
             }
             if (args.action === "catalog") {
               const result = clone(catalog);
+              // The catalog lists email invites only.
+              result.pendingInvites = result.pendingInvites?.filter(
+                (invite) => invite.email,
+              );
               // The catalog names an invite's role once the project converts,
               // and an invite without one joins as a consumer.
               if (options.knowledgeRoles)
@@ -1324,7 +1329,7 @@ export async function settingsFixture(
                   .map(seat),
                 pendingInvites: (catalog.pendingInvites ?? []).map(
                   (invite) => ({
-                    email: invite.email,
+                    email: invite.email ?? null,
                     expiresAt: invite.expiresAt,
                     knowledgeRole: invite.knowledgeRole ?? null,
                   }),

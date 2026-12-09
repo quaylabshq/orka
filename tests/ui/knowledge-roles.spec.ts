@@ -73,6 +73,7 @@ for (const [size, viewport] of [
           expiresAt: "2026-11-15T12:00:00Z",
           knowledgeRole: "contributor",
         },
+        { expiresAt: "2026-11-16T12:00:00Z" },
       ],
     });
     await button(settings, "Permissions").click();
@@ -130,10 +131,12 @@ for (const [size, viewport] of [
     await expect(invites.getByRole("listitem")).toHaveText([
       "invited-without-a-role@example.com · Joins as a consumer",
       "invited-contributor@example.com · Joins as a contributor",
+      "Invite link · Joins as a consumer",
     ]);
+    // A link invite has no one to invite again, so the role changes after joining.
     await expect(
       invites.getByText(
-        "Invites sent without a role join as consumers. To choose another role, invite them again from Members.",
+        "Invites sent without a role join as consumers. You can change their role after they join.",
       ),
     ).toBeVisible();
     await expect(

@@ -258,8 +258,8 @@ export function ReviewRoles({
           </ul>
           {preview.pendingInvites.some((invite) => !invite.knowledgeRole) && (
             <p>
-              Invites sent without a role join as consumers. To choose another
-              role, invite them again from Members.
+              Invites sent without a role join as consumers. You can change
+              their role after they join.
             </p>
           )}
         </section>
