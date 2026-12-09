@@ -203,6 +203,7 @@ export function RepositoryConnections({
           dialog.source
         }
         projectId={project.id}
+        projectName={project.name}
         owner={project.role === "owner"}
         call={call}
         selection={dialog.selection}

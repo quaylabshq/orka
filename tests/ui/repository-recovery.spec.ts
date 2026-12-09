@@ -172,6 +172,121 @@ test("a member can attach a folder to the source it matches", async ({
   });
 });
 
+test("a member can copy an owner request, recheck, or choose a matching folder", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let writes = 0;
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (value: string) => {
+          if (++writes === 1) throw new Error("Clipboard unavailable");
+          document.documentElement.dataset.clipboard = value;
+        },
+      },
+    });
+  });
+  const settings = await settingsFixture(page, {
+    sourceRows: [desktop],
+    role: "member",
+    repositoryRecovery: "owner-verification",
+  });
+  await settings
+    .getByRole("button", { name: "Repair connection for desktop" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Connect repository folder",
+  });
+  await dialog
+    .getByRole("button", { name: "Check folder", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Ask a project owner to verify this repository.",
+  );
+  await expect(
+    dialog.getByRole("textbox", { name: "Original GitHub repository" }),
+  ).toHaveCount(0);
+  const copy = dialog.getByRole("button", { name: "Copy request for owner" });
+  await copy.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Couldn’t copy the request",
+  );
+  await expect(copy).toBeFocused();
+  await copy.click();
+  await expect(dialog.getByRole("status")).toContainText("Request copied.");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-clipboard",
+    /“desktop”.*“Orka”.*example\/desktop.*Settings → General.*Source folders.*Repair connection/s,
+  );
+  const repositoryWrites = async () =>
+    (await settingsCalls(page)).filter(({ args }) =>
+      ["connect-source-folder", "repair-source-folder"].includes(args.action),
+    );
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await expect(copy).toBeEnabled();
+  expect(await repositoryWrites()).toHaveLength(0);
+  expect(
+    (await settingsCalls(page))
+      .filter(({ args }) => args.action === "verify-source-folder")
+      .map(({ args }) => args.input.path),
+  ).toEqual(["/Projects/desktop", "/Projects/desktop"]);
+  await dialog.getByRole("button", { name: "Change folder" }).click();
+  await expect(dialog.getByRole("status")).toHaveText("Repository matches.");
+  await dialog
+    .getByRole("button", { name: "Connect folder", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    (await repositoryWrites()).map(({ args }) => [
+      args.action,
+      args.input.path,
+    ]),
+  ).toEqual([["connect-source-folder", "/Projects/website"]]);
+});
+
+for (const role of ["owner", "member"] as const) {
+  test(`repository repair from an already connected legacy source for a project ${role}`, async ({
+    page,
+  }) => {
+    const settings = await settingsFixture(page, {
+      sourceRows: [{ ...desktop, folderState: "connected" }],
+      role,
+      repositoryRecovery: "repair",
+    });
+    await settings
+      .getByRole("button", { name: "Options for desktop", exact: true })
+      .click();
+    const repair = page.getByRole("menuitem", { name: "Repair connection" });
+    if (role === "member") {
+      await expect(repair).toHaveCount(0);
+      return;
+    }
+    await repair.click();
+    const dialog = page.getByRole("dialog", {
+      name: "Connect repository folder",
+    });
+    await dialog
+      .getByRole("button", { name: "Check folder", exact: true })
+      .click();
+    await dialog
+      .getByRole("textbox", { name: "Original GitHub repository" })
+      .fill("previous/desktop");
+    await dialog
+      .getByRole("button", { name: "Check folder", exact: true })
+      .click();
+    await dialog.getByRole("button", { name: "Repair and connect" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(
+      (await settingsCalls(page)).find(
+        ({ args }) => args.action === "repair-source-folder",
+      )?.args.input,
+    ).toMatchObject({
+      sourceId: desktop.id,
+      previousRemote: "previous/desktop",
+    });
+  });
+}
+
 test("checking the stale folder shows the already-connected checkout without prompting", async ({
   page,
 }) => {

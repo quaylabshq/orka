@@ -211,12 +211,16 @@ export function SettingsFolder({
                   (conflict && Boolean(onRecover)) ||
                   folderState === "locate" ||
                   folderState === "reconnect";
-                const connectLabel = conflict
-                  ? "Repair connection"
-                  : folderState === "locate"
-                    ? "Locate Folder"
-                    : "Reconnect";
-                if (canLocate)
+                const canRepair =
+                  project.role === "owner" &&
+                  Boolean(onRecover && source.id && source.remoteKey);
+                const connectLabel =
+                  conflict || (!canLocate && canRepair)
+                    ? "Repair connection"
+                    : folderState === "locate"
+                      ? "Locate Folder"
+                      : "Reconnect";
+                if (canLocate || canRepair)
                   actions.push({
                     id: "connect",
                     icon: FolderSearchIcon,

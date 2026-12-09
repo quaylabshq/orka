@@ -409,6 +409,32 @@ const states: Record<string, State> = {
       return dialog;
     },
   },
+  "settings: a repository needs an owner to verify it": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("button", { name: "Repair connection for desktop" }),
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        repositoryRecovery: "owner-verification",
+        role: "member",
+        sourceRows: [duplicateSourceRows[0]],
+      });
+      await settings
+        .getByRole("button", { name: "Repair connection for desktop" })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Connect repository folder",
+      });
+      await dialog
+        .getByRole("button", { name: "Check folder", exact: true })
+        .click();
+      await expect(
+        dialog.getByRole("button", { name: "Copy request for owner" }),
+      ).toBeEnabled();
+      return dialog;
+    },
+  },
   "settings: merge source folders": {
     kind: "dialog",
     trapFocus: true,
