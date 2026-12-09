@@ -1020,6 +1020,33 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
     );
 }
 
+/// A moved item's old copy stays until its new place is written.
+#[test]
+fn a_moved_item_keeps_its_old_copy_until_the_new_one_is_written() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let text = checkout.read(".codex/plans/ship.md");
+    project.edit(SHIP, |resource| {
+        resource["logicalPath"] = json!("codex/files/shipped.md");
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    });
+    fs::create_dir_all(checkout.root.join(".codex/plans/shipped.md")).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let output = run.json();
+    assert_eq!(output["failed"][0]["path"], ".codex/plans/shipped.md");
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(output["notInPull"], json!([]));
+    assert_eq!(checkout.read(".codex/plans/ship.md"), text);
+
+    // Once the new place is written, the old copy goes.
+    fs::remove_dir(checkout.root.join(".codex/plans/shipped.md")).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
+    assert_eq!(checkout.read(".codex/plans/shipped.md"), text);
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")

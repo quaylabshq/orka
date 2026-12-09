@@ -186,9 +186,14 @@ pub fn apply(
             .collect()
     };
     let mut planned: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for unit in units {
+    // Items with a place this pull didn't write.
+    let mut unwritten = BTreeSet::new();
+    for (unit, outcome) in units.iter().zip(&outcomes) {
         if let Some(id) = &unit.resource_id {
             planned.entry(id).or_default().insert(&unit.path);
+            if matches!(outcome, Outcome::Staged(_) | Outcome::Failed(_)) {
+                unwritten.insert(id.as_str());
+            }
         }
     }
     let mut gone: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -204,8 +209,13 @@ pub fn apply(
         if left.is_empty() {
             continue;
         }
-        if deleted.contains(id) || destinations.is_some() {
+        if deleted.contains(id) || destinations.is_some() && !unwritten.contains(id.as_str()) {
             gone.entry(id).or_default().push(path);
+        } else if destinations.is_some() {
+            // Moved, but not yet written at its new place: the old copy
+            // stays, and stays recorded, until it is.
+            items.insert(path.clone(), id.clone());
+            carried.extend(left);
         } else {
             absent.push(shown(&previous.files, path));
             items.insert(path.clone(), id.clone());
