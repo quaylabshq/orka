@@ -21,6 +21,7 @@ mod global_skills;
 mod governance;
 mod handoffs;
 mod history;
+mod host;
 mod inbox;
 mod indexer;
 #[cfg(target_os = "linux")]
@@ -89,7 +90,33 @@ use serde_json::json;
 use serde_json::Value;
 use std::io::Read;
 use tauri::Manager;
+
+/// The app's side of the calls the sync engine makes upward.
+struct DesktopHost;
+
+impl host::Host for DesktopHost {
+    fn account_changing(&self, reason: &str) -> db::Result<()> {
+        plugin_connection::invalidate(reason)
+    }
+    fn account_changed(&self) {
+        transcript::close_all();
+    }
+    fn env_enabled(&self) -> bool {
+        env::enabled()
+    }
+    fn clear_env(&self) {
+        env::clear();
+    }
+    fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
+        desktop_usage::native_event(account, origin, name);
+    }
+    fn update_pending(&self) -> bool {
+        updates::installation_pending()
+    }
+}
+
 fn main() {
+    host::register(&DesktopHost);
     let mut args = std::env::args().collect::<Vec<_>>();
     if let Err(error) = profiles::initialize(&mut args) {
         eprintln!("{error}");

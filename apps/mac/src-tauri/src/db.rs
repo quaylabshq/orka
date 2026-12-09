@@ -54,6 +54,10 @@ pub fn set_root(path: PathBuf) {
     let _ = ROOT.set(path);
 }
 pub fn root() -> Result<PathBuf> {
+    debug_assert!(
+        crate::host::registered(),
+        "Register the host before reading Orka data"
+    );
     ROOT.get().cloned().map_or_else(base_root, Ok)
 }
 pub fn base_root() -> Result<PathBuf> {
@@ -95,23 +99,22 @@ pub fn profile(id: &str) -> Result<()> {
     fs::create_dir_all(&r).map_err(|e| e.to_string())?;
     let changed = fs::read_to_string(r.join("account")).ok().as_deref() != Some(id);
     if changed {
-        crate::plugin_connection::invalidate("The Orka account changed. Reconnect the plugin.")?;
+        crate::host::get().account_changing("The Orka account changed. Reconnect the plugin.")?;
     }
     atomic(&r.join("account"), id.as_bytes())?;
     if changed {
-        crate::transcript::close_all();
+        crate::host::get().account_changed();
     }
     Ok(())
 }
 pub fn guest() -> Result<()> {
-    crate::plugin_connection::invalidate(
-        "You signed out of Orka. Sign in and reconnect the plugin.",
-    )?;
+    crate::host::get()
+        .account_changing("You signed out of Orka. Sign in and reconnect the plugin.")?;
     let p = root()?.join("account");
     if p.exists() {
         fs::remove_file(p).map_err(|e| e.to_string())?;
     }
-    crate::transcript::close_all();
+    crate::host::get().account_changed();
     Ok(())
 }
 #[derive(PartialEq, Eq)]
@@ -166,7 +169,7 @@ impl CacheScope {
 
     pub(crate) fn record_usage(&self, name: &'static str) {
         if self.account != "guest" && !self.origin.is_empty() {
-            crate::desktop_usage::native_event(&self.account, &self.origin, name);
+            crate::host::get().record_usage(&self.account, &self.origin, name);
         }
     }
 
@@ -321,13 +324,12 @@ pub fn set(db: &Connection, key: &str, value: &Value) -> Result<()> {
         fs::create_dir_all(&r).map_err(|e| e.to_string())?;
         let service_changed = key == "config" && global_setting(key)?["apiUrl"] != value["apiUrl"];
         if service_changed {
-            crate::plugin_connection::invalidate(
-                "The Orka service changed. Reconnect the plugin.",
-            )?;
+            crate::host::get()
+                .account_changing("The Orka service changed. Reconnect the plugin.")?;
         }
         atomic(&r.join(format!("{key}.json")), value.to_string().as_bytes())?;
         if service_changed {
-            crate::transcript::close_all();
+            crate::host::get().account_changed();
         }
         return Ok(());
     }

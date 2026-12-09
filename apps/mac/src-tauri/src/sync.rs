@@ -4115,7 +4115,7 @@ async fn run_mode(foreground: bool) {
     let _worktrees = crate::worktree_integration::Poll::start();
     let mut network = String::new();
     loop {
-        if !foreground && crate::updates::installation_pending() {
+        if !foreground && crate::host::get().update_pending() {
             return;
         }
         let Ok(db) = db::open() else {

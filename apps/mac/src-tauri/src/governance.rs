@@ -498,7 +498,7 @@ impl DetachProject for Connection {
             params![db::now(), project_id],
         )
         .map_err(|e| e.to_string())?;
-        crate::env::clear();
+        crate::host::get().clear_env();
         Ok(())
     }
 }
@@ -1005,7 +1005,7 @@ async fn submit_memory_suggestion(
 }
 #[tauri::command]
 pub async fn governance_command(action: String, input: Value) -> Result<Value> {
-    if !crate::env::enabled() && (input["class"] == "env" || action == "replace-env") {
+    if !crate::host::get().env_enabled() && (input["class"] == "env" || action == "replace-env") {
         return Err("ENV support is disabled".into());
     }
     let _lock = if action == "reconcile-history" {

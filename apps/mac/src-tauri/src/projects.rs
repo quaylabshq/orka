@@ -1,6 +1,5 @@
 use crate::{
     db::{self, Result},
-    env,
     governance::DetachProject,
     sync,
     sync_queue::{Priority, SyncQueue},
@@ -77,7 +76,7 @@ impl Sharing {
 }
 
 pub fn sharing_allowed(project: &Value, kind: &str) -> bool {
-    if kind == "env" && !env::enabled() {
+    if kind == "env" && !crate::host::get().env_enabled() {
         return false;
     }
     if !matches!(kind, "memory" | "skill" | "session" | "plan" | "env") {
@@ -537,7 +536,7 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     retry_legacy_denials(&tx)?;
     tx.commit().map_err(|e| e.to_string())?;
     if revoked {
-        env::clear();
+        crate::host::get().clear_env();
     }
     for id in detached {
         db.detach_project(&id)?;
@@ -593,7 +592,7 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     crate::scan_cache::clear_project(&tx, id)?;
     crate::sync::clear_reconciliation(&tx, id)?;
     tx.commit().map_err(|e| e.to_string())?;
-    env::clear();
+    crate::host::get().clear_env();
     Ok(())
 }
 
@@ -632,7 +631,7 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     SyncQueue::request(&tx, id, Priority::User, "project")?;
     tx.commit().map_err(|e| e.to_string())?;
     if kind == "env" {
-        env::clear();
+        crate::host::get().clear_env();
     }
     Ok(sharing)
 }
@@ -800,7 +799,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             if let Ok(remote) = sync::api_as(&owner, "GET", CATALOG_PATH, None).await {
                 merge_catalog(&db, &remote)?;
             }
-            env::clear();
+            crate::host::get().clear_env();
         }
         "sharing" => {
             active(&db, id)?;
@@ -812,7 +811,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                 .ok_or("Project not found")?;
             project["sharing"] = json!(sharing);
             db::upsert(&db, "projects", id, id, &project)?;
-            env::clear();
+            crate::host::get().clear_env();
         }
         "remove" => remove_local(&db, id)?,
         "show" => {
@@ -842,7 +841,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             )
             .await?;
             db.leave(id)?;
-            env::clear();
+            crate::host::get().clear_env();
         }
         "archive" | "restore" | "delete" | "purge" | "rename" => {
             if action == "rename" {
@@ -868,7 +867,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             let receipt =
                 sync::api_as(&owner, "POST", "/v2/projects/action", Some(&request)).await?;
             if action != "rename" {
-                env::clear();
+                crate::host::get().clear_env();
             }
             if action == "restore" {
                 apply_restore_receipt(&db, id, &receipt)?;

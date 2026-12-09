@@ -460,7 +460,7 @@ async fn clone_job(
         } else {
             "repository_clone_failed"
         };
-        crate::desktop_usage::native_event(&context.user, &context.service, name);
+        crate::host::get().record_usage(&context.user, &context.service, name);
     }
     let connected = result.as_ref().is_ok_and(|connected| *connected);
     if let Err(error) = result {
