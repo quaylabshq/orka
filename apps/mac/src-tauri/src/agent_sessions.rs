@@ -330,12 +330,32 @@ impl Walk<'_> {
             self.lineage.known = false;
             return Ok(());
         }
-        // A session of this Mac that was never shared.
+        // A session of this Mac that was never shared. Only one a scan of this
+        // project would share itself may be carried.
         let id = crate::indexer::agent_session_id(self.db, self.project, source, native_id)?;
-        if !crate::indexer::may_share_automatically(self.db, self.project, &id, source)? {
+        if !self.in_project(source, path)?
+            || !crate::indexer::may_share_automatically(self.db, self.project, &id, source)?
+        {
             self.lineage.known = false;
         }
         self.session(Some(&id), source, None, native_id, &header)
+    }
+
+    /// Whether a session file belongs to this project's connected folder or
+    /// its worktrees, as the scan decides it.
+    fn in_project(&self, source: &str, path: &Path) -> Result<bool> {
+        let Some(root) = self.project["path"]
+            .as_str()
+            .and_then(|root| Path::new(root).canonicalize().ok())
+        else {
+            return Ok(false);
+        };
+        let sources = crate::worktrees::session_sources(self.db, self.project)?;
+        let home = crate::worktrees::home()?;
+        let scope =
+            crate::worktrees::SessionScope::new(self.db, self.project, &root, &sources, &home)?
+                .read_only();
+        Ok(scope.holds_session(source, path)? == Some(true))
     }
 
     /// A session resource this one carries turns from.

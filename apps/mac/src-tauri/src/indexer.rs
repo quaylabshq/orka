@@ -3081,18 +3081,8 @@ fn scan_source(
                     }
                 }
                 // Codex, Pi, OpenCode and Antigravity put the working directory in the first record.
-                let unrelated_prefix =
-                    if matches!(tool, "codex" | "pi" | "opencode" | "antigravity") {
-                        match history::session_route_prefix(e.path(), tool) {
-                            Some((Some(id), cwd)) => {
-                                session_scope.for_session(tool, &id, &cwd)?.is_none()
-                            }
-                            Some((None, cwd)) => session_scope.checkout_scope(&cwd).is_none(),
-                            None => false,
-                        }
-                    } else {
-                        false
-                    };
+                let unrelated_prefix = matches!(tool, "codex" | "pi" | "opencode" | "antigravity")
+                    && session_scope.holds_session(tool, e.path())? == Some(false);
                 if unrelated_prefix {
                     if let Some(cache) = &negative {
                         cache.remember(db, e.path())?;

@@ -439,6 +439,17 @@ impl<'a> SessionScope<'a> {
         Ok(current)
     }
 
+    /// Whether the session file at `path` belongs to this folder or its
+    /// worktrees, by the working directory its first records name. `None`
+    /// when they cannot be read.
+    pub(crate) fn holds_session(&self, tool: &str, path: &Path) -> Result<Option<bool>> {
+        Ok(match crate::history::session_route_prefix(path, tool) {
+            Some((Some(id), cwd)) => Some(self.for_session(tool, &id, &cwd)?.is_some()),
+            Some((None, cwd)) => Some(self.checkout_scope(&cwd).is_some()),
+            None => None,
+        })
+    }
+
     pub(crate) fn pin(&self, checkout: &SessionCheckout, tool: &str, id: &str) -> Result<()> {
         if let Some(observed) = &checkout.observed {
             observed.pin(self.db, tool, id)?;

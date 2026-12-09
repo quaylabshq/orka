@@ -15,10 +15,11 @@ use std::{
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const PUSH: &str = "POST /v2/sync/push";
+const SHARE: &str = "POST /v2/sharing/selected";
 
-/// A loopback Orka service that stores each pushed session as the revision
-/// after its base, as the service does when nothing else changed it. A push it
-/// cannot store fails with a server error.
+/// A loopback Orka service that stores each pushed or selected session as the
+/// revision after its base, as the service does when nothing else changed it. A
+/// push it cannot store fails with a server error.
 struct Echo {
     url: String,
     capabilities: Arc<Mutex<Value>>,
@@ -113,7 +114,7 @@ fn answer(
                 json!({"sessionFormat":"orka-transcript-v1","file":file}),
             )
         }
-        PUSH => {
+        _ if route == PUSH || route.starts_with(SHARE) => {
             let mut resource = body["resource"].clone();
             pushed.lock().unwrap().push(resource.clone());
             if !agent_sessions::accepted(&resource, capabilities) {
@@ -122,10 +123,12 @@ fn answer(
             resource["revision"] = json!(body["baseRevision"].as_u64().unwrap() + 1);
             resource["projectId"] = body["projectId"].clone();
             resource["owner"] = owner.clone();
-            (
-                200,
-                json!({"event":{"resource":resource,"conflicts":[]},"conflict":false}),
-            )
+            let event = json!({"resource":resource,"conflicts":[]});
+            if route == PUSH {
+                (200, json!({"event":event,"conflict":false}))
+            } else {
+                (200, json!({"status":"published","receipt":{"event":event}}))
+            }
         }
         _ if route == "POST /v2/devices" || route.starts_with("PUT /v2/blobs/") => (200, json!({})),
         _ => (404, json!({"error":"Not found"})),
@@ -1244,6 +1247,38 @@ async fn a_fork_of_a_session_kept_as_only_me_is_shared_only_by_hand() {
     );
 }
 
+/// Share a session by hand with the connected service, and upload it.
+async fn share_by_hand(f: &Fixture, owner: &str, id: &str) {
+    let origin = db::get(&f.db, "config").unwrap()["apiUrl"].clone();
+    let mut request = json!({"accountId":owner,"serviceOrigin":origin,"projectId":f.project["id"],"kind":"session","resourceId":id,"compactSession":true});
+    request["previewToken"] = crate::selective_sharing::preview(&f.db, &f.project, &request)
+        .unwrap()["previewToken"]
+        .clone();
+    crate::selective_sharing::queue(&f.db, &f.project, &request).unwrap();
+    assert!(!sync::drain_outbox_once(owner, &f.project).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_fork_of_a_session_in_another_folder_is_shared_only_by_hand() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+    // A Pi session of a folder this project is not connected to, never shared.
+    let elsewhere = f._home.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let parent = pi_session(&f, json!({"cwd": elsewhere}));
+    let fork = pi_session(&f, json!({"parentSession": pi_path(&parent)}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    assert_eq!(service.pushed("pi"), Vec::<Value>::new());
+    assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
+    assert_eq!(
+        selected_share(&f, &library_id(&f, &fork))["contextSources"],
+        json!([])
+    );
+}
+
 #[tokio::test]
 async fn a_shared_fork_whose_parent_can_no_longer_be_traced_keeps_updating_with_its_sources() {
     let (f, service, owner) = connected(service_for("pi", true)).await;
@@ -1251,15 +1286,15 @@ async fn a_shared_fork_whose_parent_can_no_longer_be_traced_keeps_updating_with_
     let first_id = first.resource_id(&f);
     let first_path = first.discovered(&f).unwrap()["paths"][0].clone();
     assert!(!sync_once(&f, &owner).await);
-    // Forked in another folder, then forked again here.
+    // Forked in another folder, then forked again here and shared by hand.
     let elsewhere = f._home.path().join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     let parent = pi_session(&f, json!({"cwd": elsewhere, "parentSession": first_path}));
     let fork = pi_session(&f, json!({"parentSession": pi_path(&parent)}));
-    for _ in 0..2 {
-        later(&f);
-        assert!(!sync_once(&f, &owner).await);
-    }
+    later(&f);
+    assert!(!sync_once(&f, &owner).await);
+    assert_eq!(pushed_pi(&service, &fork), Vec::<Value>::new());
+    share_by_hand(&f, &owner, &library_id(&f, &fork)).await;
     let pushed = pushed_pi(&service, &fork);
     assert_eq!(pushed.len(), 1, "{pushed:?}");
     assert_eq!(pushed[0]["contextSources"], json!([first_id]));

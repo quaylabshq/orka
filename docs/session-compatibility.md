@@ -286,6 +286,8 @@ These sessions are never shared automatically:
 
 - Sessions of another folder, a teammate's session, and a private Orka copy of a
   Pi session, or a Pi fork made from one.
+- A fork, not yet shared, of a session from a folder this project is not
+  connected to that was never shared. It is shared only by hand.
 - An OpenCode or Pi fork whose origin Orka cannot trace, such as a fork of a
   session OpenCode no longer lists or a Pi session file that was removed. Once
   a session is shared, it keeps updating: each update names the sources it
