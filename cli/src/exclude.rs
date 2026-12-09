@@ -119,14 +119,14 @@ pub struct Update {
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
 /// of `info/exclude`, never `.gitignore`. It is the file the app's
 /// `env::files::exclude` writes, so worktrees share it, and Git applies
-/// every block in every worktree. A link there, or an `info` folder that is
-/// one, may be shared with other repositories, so it is left alone. So a path stays in the blocks only while
+/// every block in every worktree. So a path stays in the blocks only while
 /// no checkout thencee can read has a file of yours there; otherwise it
 /// leaves every block. `OWN` always stays. `recorded` gives what thencee
 /// wrote or staged in a checkout, by path with its hash, or `None` when it
 /// has no record there. `linked` lists the checkouts thencee links.
 /// The blocks of checkouts that are gone go; when Git can't list them,
-/// every other block stays.
+/// every other block stays. An exclude file or `info` folder that is a link
+/// may be shared with other repositories, so it is left alone.
 pub fn update(
     root: &Path,
     paths: &BTreeSet<String>,
@@ -315,7 +315,11 @@ fn yours(
 /// line number and pattern, is a line of one of thencee's blocks in the
 /// exclude file.
 pub fn managed(root: &Path, source: &str, number: &str, pattern: &str) -> Result<bool> {
-    let Some(index) = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
+    let Some(index) = number
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| number.checked_sub(1))
+    else {
         return Ok(false);
     };
     if !Path::new(source).ends_with("info/exclude") {

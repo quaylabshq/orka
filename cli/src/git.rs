@@ -354,8 +354,8 @@ fn git(root: &Path, args: &[&str]) -> Result<Output> {
 /// file doesn't count, so a pulled instruction file can be shared back.
 pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
     let unchecked = || Error::failed(format!("Can't check Git's ignore rules for {relative}"));
-    // With `-z` Git quotes nothing in its answer, as it would quote a path
-    // outside ASCII on a line, but it takes `-z` only with `--stdin`.
+    // On a line, Git quotes a path outside ASCII in its answer. With `-z`,
+    // which it takes only with `--stdin`, it quotes nothing.
     let mut child = command(root, &["check-ignore", "-z", "--stdin", "--verbose"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -407,7 +407,8 @@ pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>>
     if !output.status.success() {
         return Err(Error::failed("Can't list the files Git tracks here"));
     }
-    // Git ignores only ASCII case, so the spellings are as long.
+    // Git ignores the case of ASCII letters only, so the part of a path
+    // that matches `top` is as long as `top`.
     let under = |path: &str, top: &str| {
         path.len() >= top.len()
             && path.as_bytes()[..top.len()].eq_ignore_ascii_case(top.as_bytes())
