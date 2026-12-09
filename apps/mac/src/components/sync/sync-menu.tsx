@@ -291,6 +291,19 @@ export function SyncMenu({
   });
 
   const list = useRef<HTMLDivElement | null>(null);
+  const focusFirstRevealed = useRef(false);
+  useLayoutEffect(() => {
+    if (!showAllAttention || !focusFirstRevealed.current) return;
+    focusFirstRevealed.current = false;
+    const row =
+      list.current?.querySelectorAll<HTMLLIElement>(".sync-needs > li")[
+        visibleAttentionLimit
+      ];
+    const action = row?.querySelector<HTMLButtonElement>(
+      "button:not(:disabled)",
+    );
+    (action ?? row)?.focus();
+  }, [showAllAttention]);
   const [fade, setFade] = useState(false);
   const updateFade = useCallback(() => {
     const element = list.current;
@@ -572,7 +585,7 @@ export function SyncMenu({
                         >
                           {group.rows.map((row) =>
                             row.kind === "sessionRecovery" ? (
-                              <li key={row.key}>
+                              <li key={row.key} tabIndex={-1}>
                                 <SessionRecoveryCard
                                   episode={row.episode}
                                   review={recoveryReview}
@@ -604,7 +617,11 @@ export function SyncMenu({
                                 />
                               </li>
                             ) : (
-                              <li key={row.key} className="sync-needs-row">
+                              <li
+                                key={row.key}
+                                className="sync-needs-row"
+                                tabIndex={-1}
+                              >
                                 <div className="sync-needs-copy">
                                   <strong title={row.heading}>
                                     {row.heading}
@@ -700,9 +717,11 @@ export function SyncMenu({
                   className="sync-needs-disclosure"
                   aria-expanded={showAllAttention}
                   aria-controls="sync-tab-panel"
-                  onClick={() => {
+                  onClick={(event) => {
                     if (showAllAttention && list.current)
                       list.current.scrollTop = 0;
+                    focusFirstRevealed.current =
+                      !showAllAttention && event.detail === 0;
                     setShowAllAttention(!showAllAttention);
                   }}
                 >

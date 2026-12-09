@@ -96,7 +96,9 @@ test("Needs you covers every project with one row per resource and one action ea
   await showMore.press("Enter");
   const showFewer = dialog.getByRole("button", { name: "Show fewer" });
   await expect(showFewer).toHaveAttribute("aria-expanded", "true");
-  await expect(showFewer).toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: "View Docs migration" }),
+  ).toBeFocused();
   await expect(dialog.locator(".sync-needs-project")).toHaveText([
     "Product",
     "Docs",
@@ -134,7 +136,9 @@ test("Needs you covers every project with one row per resource and one action ea
   await expect(dialog.getByRole("button", { name: /^Retry/ })).toHaveCount(0);
   await expect(dialog).not.toContainText("History");
   await expect(dialog).not.toContainText("All projects");
-  await showFewer.press("Space");
+  await page.keyboard.press("Tab");
+  await expect(showFewer).toBeFocused();
+  await page.keyboard.press("Space");
   await expect(showMore).toBeFocused();
   await expect(showMore).toHaveAttribute("aria-expanded", "false");
   await expect(dialog.getByRole("listitem")).toHaveCount(3);
@@ -188,6 +192,10 @@ test("a missing folder in another project leads the collapsed list", async ({
   await showMore.click();
   await expect(rows).toHaveCount(5);
   await expect(rows.first()).toContainText("can’t be found");
+  const release = dialog.getByRole("button", {
+    name: "View Release checklist",
+  });
+  await expect(release).not.toBeFocused();
   await expect(
     dialog.getByRole("button", { name: "Show fewer" }),
   ).toBeInViewport();
@@ -195,6 +203,12 @@ test("a missing folder in another project leads the collapsed list", async ({
   await openPanel(page);
   await expect(rows).toHaveCount(3);
   await expect(showMore).toHaveAttribute("aria-expanded", "false");
+  await showMore.press("Space");
+  await expect(release).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(
+    dialog.getByRole("button", { name: "View Docs migration" }),
+  ).toBeFocused();
 });
 
 test("each sync tab remembers its own scroll position while the panel is open", async ({
