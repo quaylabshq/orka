@@ -1197,6 +1197,12 @@
   .create-project-fields .project-invite-service p {
     @apply m-0;
   }
+  .project-invite-role [data-placeholder] {
+    @apply text-muted;
+  }
+  .create-project-fields > .ui-field + .ui-field {
+    @apply mt-4;
+  }
   .project-sharing-choices {
     @apply overflow-hidden rounded-lg bg-surface-tertiary;
   }

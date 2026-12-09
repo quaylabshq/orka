@@ -31,6 +31,7 @@ type Options = {
   skillFailure?: "error" | "null content";
   memberCatalog?: "cached" | "fetch" | "unavailable";
   slowMemberCatalog?: boolean;
+  knowledgeRole?: "consumer";
 };
 
 async function detailFixture(page: Page, options: Options = {}) {
@@ -269,6 +270,7 @@ async function detailFixture(page: Page, options: Options = {}) {
                   name: "Orka",
                   path: options.disconnected ? null : "/test/orka",
                   role: "owner",
+                  knowledgeRole: options.knowledgeRole,
                 },
                 {
                   id: "two",
@@ -1034,6 +1036,36 @@ test("a conflict panel sits above the session content with its actions", async (
         selected: "candidate",
       },
     ]);
+});
+
+test("a consumer reads a session conflict but can’t resolve or copy it", async ({
+  page,
+}) => {
+  await detailFixture(page, { knowledgeRole: "consumer" });
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await page
+    .getByRole("button", { name: "Polish navigation", exact: true })
+    .click();
+  const conflict = page.locator(".conflict");
+  await expect(conflict).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(
+    conflict.getByRole("button", { name: "Create copy", exact: true }),
+  ).toHaveCount(0);
+  for (const name of ["Keep local", "Override"])
+    await expect(
+      conflict.getByRole("button", { name, exact: true }),
+    ).toBeDisabled();
+  await conflict
+    .getByRole("button", { name: "View incoming version", exact: true })
+    .click();
+  await expect
+    .poll(() => calls(page, "session_messages"))
+    .toContainEqual(
+      expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
+    );
+  expect(await calls(page, "session_action")).toEqual([]);
 });
 
 test("reader downloads pin the selected session version in its buttons and menus", async ({

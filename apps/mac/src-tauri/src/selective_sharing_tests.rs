@@ -495,6 +495,41 @@ async fn selected_tools_check_local_account_before_discovering_private_items() {
         .is_empty());
 }
 
+#[tokio::test]
+async fn a_consumer_is_refused_before_a_selected_share_is_previewed_or_queued() {
+    let mut f = Fixture::new();
+    prepare(&mut f);
+    let local = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    let mut request = input(&f);
+    request["kind"] = json!("session");
+    request["resourceId"] = local["resource"]["resourceId"].clone();
+    // The preview was made while this user still contributed.
+    let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    request["previewToken"] = preview["previewToken"].clone();
+    f.project["role"] = json!("member");
+    f.project["knowledgeRoles"] = json!(true);
+    f.project["knowledgeRole"] = json!("consumer");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    for action in ["preview_share", "share_selected"] {
+        assert_eq!(
+            selective_sharing::command(action, &request)
+                .await
+                .unwrap_err(),
+            crate::sync::CONSUMER_NOTICE
+        );
+    }
+    assert!(f.outbox().is_empty());
+}
+
 #[test]
 fn a_review_only_share_keeps_its_destination_across_retries() {
     let mut f = Fixture::new();

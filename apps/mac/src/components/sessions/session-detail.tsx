@@ -24,6 +24,7 @@ import { SegmentedControl } from "../ui/segmented-control.js";
 import { SessionLauncher } from "./session-launcher.js";
 import { SessionView } from "./session-view.js";
 import { TranscriptReader } from "./transcript-reader.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { useMemberLabel } from "../access/member-names.js";
 import { SkillActionTooltip } from "../skills/skill-action-tooltip.js";
 import { useToasts } from "../ui/toasts.js";
@@ -281,6 +282,7 @@ export function SessionDetail({
                       resource.access.create === "publish"))))
             }
             canPublish={!resource.access || resource.access.mode === "publish"}
+            consumer={isConsumer(project)}
             busy={busy}
             localTranscript={
               oversized && !resource.deleted

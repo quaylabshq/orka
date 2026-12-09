@@ -995,6 +995,10 @@ pub(crate) async fn cloud_action_scoped(
             if caps["rolePolicies"] == 1 {
                 request["rolePolicies"] = json!(1);
             }
+            // The project starts with knowledge roles and its Owner contributes.
+            if caps["knowledgeRoles"] == 1 {
+                request["knowledgeRoles"] = json!(1);
+            }
         }
     }
     let path = project_endpoint(&action)?;

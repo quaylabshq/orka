@@ -1307,6 +1307,7 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
             | "role-policy"
             | "policy-operation"
             | "migration-preview"
+            | "knowledge-roles-preview"
     ) {
         SyncQueue::request(&db, project_id, Priority::User, "governance")?;
     }

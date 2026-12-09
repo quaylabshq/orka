@@ -29,6 +29,7 @@ async function fixture(
     beforeManifest?: FileManifestEntry[];
     manifest?: FileManifestEntry[];
     sourceUnavailable?: boolean;
+    status?: "local" | "stale";
   } = {},
 ) {
   await page.addInitScript(
@@ -70,14 +71,16 @@ async function fixture(
           })),
         },
         paths: [],
-        status: "local",
+        status: review.status ?? "local",
         createdAt: "2026-10-18T00:00:00Z",
       };
+      const consumer = mode === "draft-consumer";
       const project = {
         id: "project",
         name: "Team \u2014 project",
         path: "/synthetic/project",
-        role: isMember ? "member" : "owner",
+        role: isMember || consumer ? "member" : "owner",
+        ...(consumer && { knowledgeRoles: true, knowledgeRole: "consumer" }),
         governed,
         policyRevision: roleBased ? 1 : undefined,
         rolePolicies: roleBased ? defaultRoles : undefined,
@@ -412,6 +415,10 @@ async function fixture(
                     canPublish: mode === "draft-publisher",
                   };
                 case "submit-draft":
+                  if ((window as any).consumerRefusal)
+                    throw new Error(
+                      "403: knowledge_role_consumer: Resource access denied",
+                    );
                   if ((window as any).holdDraftSubmit)
                     await new Promise<void>((resolve) => {
                       (window as any).finishDraftSubmit = resolve;
@@ -545,6 +552,48 @@ const toMembers = async (page: Page) => {
 };
 const draftRow = (page: Page) =>
   rowButton(section(page, "On this Mac"), "Saved learning");
+
+const dialogActions = (dialog: Locator) =>
+  dialog.locator(".ui-modal-footer").getByRole("button");
+
+for (const status of ["local", "stale"] as const)
+  test(`a consumer reviews a ${status} edit that stays on this Mac`, async ({
+    page,
+  }) => {
+    await fixture(page, true, false, "draft-consumer", false, { status });
+    await draftRow(page).click();
+    const dialog = page.getByRole("dialog", {
+      name: "Review changes",
+      exact: true,
+    });
+    await expect(dialog).toContainText(
+      "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+    );
+    await expect(dialogActions(dialog)).toHaveText(["Close"]);
+    await dialogActions(dialog).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+test("a suggestion refused because the role changed says why", async ({
+  page,
+}) => {
+  await fixture(page, true, false, "draft-suggester");
+  await draftRow(page).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review changes",
+    exact: true,
+  });
+  await page.evaluate(() => {
+    (window as any).consumerRefusal = true;
+  });
+  await dialog
+    .getByRole("button", { name: "Send for approval", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(dialogActions(dialog)).toHaveText(["Close"]);
+});
 
 test("Settings Members opens activity logs, paginates, and returns to Members", async ({
   page,

@@ -43,6 +43,8 @@ import {
   governanceCall,
   type InstallPreview,
 } from "../access/project-permissions.js";
+import { consumerNotice, isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 import {
   actionableDraftStatuses,
   skillAccessMode,
@@ -346,6 +348,8 @@ export function SkillReviewOverlay({
       },
       (message) => {
         if (stalePattern.test(message)) setStale(true);
+        else if (writeError(message) === consumerNotice)
+          setFailure(consumerNotice);
         else
           setFailure(
             access === "publish"
@@ -400,9 +404,20 @@ export function SkillReviewOverlay({
   const versionLabel = `Version ${ready?.revision ?? resource.revision}`;
   const empty = phase.status === "error" || ready?.changes.length === 0;
   const preservationDescriptionId = useId();
+  const refusedAsConsumer = failure === consumerNotice;
+  const consumer = isConsumer(project) || refusedAsConsumer;
   const footer = (() => {
     if (!ready) return null;
     const outgoing = mode === "outgoing";
+    if (outgoing && consumer)
+      return (
+        <>
+          <p className="review-footer-note">{consumerNotice}</p>
+          <Button size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </>
+      );
     if (outgoing && (!ready.draft || access === "read" || access === "hidden"))
       return null;
     if (stale)

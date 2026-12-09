@@ -22,7 +22,7 @@ import {
   type ClassRule,
   type ProjectRules,
 } from "@portable/protocol";
-import type { Project, Snapshot } from "../../types.js";
+import type { KnowledgeRole, Project, Snapshot } from "../../types.js";
 import {
   governanceCall,
   memberLabel,
@@ -34,6 +34,15 @@ import { PermissionSelect } from "../access/permission-select.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Skeleton } from "skullet/react";
 import { Modal } from "../ui/modal.js";
+import { LoadingRegion } from "../ui/loading-region.js";
+import { KnowledgeRoleSeats, ReviewRoles } from "./settings-knowledge-roles.js";
+import type {
+  KnowledgeRoleChange,
+  KnowledgeRolesConversion,
+  KnowledgeRolesPreview,
+} from "./knowledge-roles-model.js";
+import { sampleMembers } from "./settings-members.js";
+import { serviceMessage, serviceStatus } from "../sync/sync-issues.js";
 import {
   SettingsHeading,
   settingsScope,
@@ -48,6 +57,7 @@ import {
   categoryNames,
   copyPolicies,
   defaultPolicies,
+  existingAccessNames,
   permissionDrafts,
   policyComparison,
   type Access,
@@ -98,12 +108,6 @@ type Phase =
   | "saved"
   | "failed"
   | "loading-latest";
-const existingAccessNames: Record<AccessMode, string> = {
-  hidden: accessLabel("none"),
-  read: accessLabel("read"),
-  suggest: "Suggest changes for approval",
-  publish: accessLabel("write"),
-};
 const newItemNames: Record<ClassRule["create"], string> = {
   hidden: "Cannot add",
   suggest: "Suggest for approval",
@@ -238,6 +242,7 @@ export const SettingsPermissions = forwardRef<
         rolePolicies?: number;
         policyOperations?: number;
         oneSpace?: number;
+        knowledgeRoles?: number;
       }>("settings_command", {
         action: "capabilities",
         context: { user, service },
@@ -248,6 +253,7 @@ export const SettingsPermissions = forwardRef<
       supported:
         capabilities.rolePolicies === 1 && capabilities.policyOperations === 1,
       oneSpace: capabilities.oneSpace === 1,
+      knowledgeRoles: capabilities.knowledgeRoles === 1,
     };
   }, [call, user, service]);
   const query = useSettingsQuery(load, null, project.policyRevision);
@@ -266,9 +272,17 @@ export const SettingsPermissions = forwardRef<
     latest: SaveResult;
     choices: Record<string, "draft" | "latest">;
   } | null>(null);
+  const [roleReview, setRoleReview] = useState<KnowledgeRolesPreview | null>(
+      null,
+    ),
+    [loadingReview, setLoadingReview] = useState(false),
+    [roleBusy, setRoleBusy] = useState(""),
+    [notice, setNotice] = useState("");
   const active = useRef(true),
     locked = useRef(false),
-    current = useRef(record);
+    current = useRef(record),
+    heading = useRef<HTMLHeadingElement>(null),
+    focusHeading = useRef(false);
   current.current = record;
   useEffect(() => {
     active.current = true;
@@ -281,7 +295,14 @@ export const SettingsPermissions = forwardRef<
   }, [scope, record]);
   useEffect(() => {
     const catalog = query.data?.catalog;
-    if (
+    if (catalog?.knowledgeRoles) {
+      if (current.current) {
+        permissionDrafts.delete(scope);
+        setRecord(null);
+        setPhase("idle");
+        setError("");
+      }
+    } else if (
       catalog?.rolePolicies &&
       !current.current?.submission &&
       (!current.current ||
@@ -294,18 +315,27 @@ export const SettingsPermissions = forwardRef<
         revision: catalog.policyRevision,
       });
     if (catalog && !catalog.owner) setLost(true);
-  }, [query.data]);
+  }, [query.data, scope]);
+  const catalog = query.data?.catalog;
+  const converted = Boolean(
+    catalog ? catalog.knowledgeRoles : project.knowledgeRoles,
+  );
+  const rolesOffered = Boolean(query.data?.knowledgeRoles) && !converted;
   const owner =
     project.role === "owner" && Boolean(query.data?.catalog.owner) && !lost;
+  const rolesOwner = project.role === "owner" && Boolean(catalog?.owner);
+  const rolesAdmin = project.role === "admin" && catalog?.role === "admin";
   const supported = query.data?.supported === true;
   const checkingOwner =
     project.role === "owner" && !query.data && query.loading && !lost;
-  const legacy = Boolean(query.data && !query.data.catalog.rolePolicies);
-  const dirty = Boolean(
-    record &&
-    (record.submission ||
-      JSON.stringify(record.draft) !== JSON.stringify(record.baseline)),
-  );
+  const legacy = Boolean(catalog && !catalog.rolePolicies) && !converted;
+  const dirty =
+    !converted &&
+    Boolean(
+      record &&
+      (record.submission ||
+        JSON.stringify(record.draft) !== JSON.stringify(record.baseline)),
+    );
   const lockedValues =
     phase === "saving" ||
     phase === "checking" ||
@@ -374,6 +404,15 @@ export const SettingsPermissions = forwardRef<
       }
       return message;
     }
+  }
+  async function convertedElsewhere(cause: unknown, message: string) {
+    if (
+      serviceStatus(cause) !== 422 ||
+      !(await query.refresh())?.catalog.knowledgeRoles
+    )
+      return false;
+    if (active.current) setNotice(message);
+    return true;
   }
   async function loadLatest() {
     setPhase("loading-latest");
@@ -469,6 +508,9 @@ export const SettingsPermissions = forwardRef<
       if (/(?:400|422):/.test(message)) {
         setRecord({ ...record, submission: undefined });
         setPhase("failed");
+        const unsaved =
+          "This project now uses knowledge roles. Your permission changes weren’t saved.";
+        if (await convertedElsewhere(error, unsaved)) return unsaved;
         setError(message);
         return message;
       }
@@ -479,7 +521,7 @@ export const SettingsPermissions = forwardRef<
   }
   useImperativeHandle(ref, () => ({
     dirty,
-    pendingSave: Boolean(record?.submission),
+    pendingSave: !converted && Boolean(record?.submission),
     draftText: () => JSON.stringify(record?.draft ?? {}, null, 2),
     save,
     discard: () => {
@@ -512,10 +554,141 @@ export const SettingsPermissions = forwardRef<
         setMigrationOpen(true);
       }
     } catch (error) {
-      if (active.current) setError(String(error));
+      if (
+        active.current &&
+        !(await convertedElsewhere(
+          error,
+          "This project now uses knowledge roles.",
+        )) &&
+        active.current
+      )
+        setError(String(error));
     } finally {
       locked.current = false;
     }
+  }
+  async function reviewRoles() {
+    if (locked.current) return;
+    locked.current = true;
+    setLoadingReview(true);
+    setError("");
+    setNotice("");
+    try {
+      const preview = await call<KnowledgeRolesPreview>(
+        "knowledge-roles-preview",
+      );
+      if (active.current) setRoleReview(preview);
+    } catch (cause) {
+      if (!active.current) return;
+      const status = serviceStatus(cause);
+      if (status === 403 || status === 409) heading.current?.focus();
+      if (status === 403) setLost(true);
+      else if (status === 409) {
+        setNotice("This project now uses knowledge roles.");
+        void query.refresh();
+      } else setError(`Couldn’t load the roles to review. ${String(cause)}`);
+    } finally {
+      locked.current = false;
+      if (active.current) setLoadingReview(false);
+    }
+  }
+  async function changeRole(userId: string, knowledgeRole: KnowledgeRole) {
+    const data = query.data;
+    if (locked.current || !data) return;
+    locked.current = true;
+    setRoleBusy(userId);
+    setError("");
+    setNotice("");
+    try {
+      const result = await call<KnowledgeRoleChange>("knowledge-role", {
+        userId,
+        knowledgeRole,
+        expectedPolicyRevision: data.catalog.policyRevision,
+      });
+      if (!active.current) return;
+      query.confirm({
+        ...data,
+        catalog: {
+          ...data.catalog,
+          policyRevision: result.policyRevision,
+          members: data.catalog.members.map((member) =>
+            member.id === result.userId
+              ? { ...member, knowledgeRole: result.knowledgeRole }
+              : member,
+          ),
+        },
+      });
+      setNotice(
+        `${memberLabel(userId, null, data.catalog.members)} is now a ${result.knowledgeRole}.`,
+      );
+    } catch (cause) {
+      if (!active.current) return;
+      const status = serviceStatus(cause);
+      if (status === 409) {
+        const latest = await query.refresh();
+        if (active.current)
+          setError(
+            latest
+              ? "Members or permissions changed. The latest roles are shown."
+              : "Members or permissions changed.",
+          );
+        return;
+      }
+      setError(
+        status === 400 || status === 403 || status === 422
+          ? serviceMessage(cause)
+          : `Couldn’t change the role. ${String(cause)}`,
+      );
+      if (status === 403) await query.refresh();
+    } finally {
+      locked.current = false;
+      if (active.current) setRoleBusy("");
+    }
+  }
+  function showConversion({ roles, policyRevision }: KnowledgeRolesConversion) {
+    const data = query.data;
+    if (!data) return;
+    const chosen = new Map(
+      roles.map((seat) => [seat.userId, seat.knowledgeRole]),
+    );
+    query.confirm({
+      ...data,
+      catalog: {
+        ...data.catalog,
+        knowledgeRoles: true,
+        knowledgeRole: "contributor",
+        policyRevision,
+        members: data.catalog.members.map((member) => ({
+          ...member,
+          knowledgeRole:
+            member.role === "owner"
+              ? "contributor"
+              : (chosen.get(member.id) ?? "consumer"),
+        })),
+      },
+    });
+  }
+  function restrictedItem(resourceId: string) {
+    const resource = state.resources.find(
+      (item) => item.projectId === projectId && item.resourceId === resourceId,
+    );
+    const source = project.sources?.find(
+      (item) => item.id === (resource?.sourceId ?? resourceId),
+    );
+    const envSet = catalog?.envSets?.find(
+      (item) => item.resourceId === resourceId,
+    );
+    return {
+      resource,
+      source,
+      envSet,
+      title: resource
+        ? resourceDisplayTitle(
+            resource.title || resource.logicalPath || "Untitled content",
+            source?.path ?? project.path,
+          )
+        : source?.name || envSet?.title || "Content unavailable",
+    };
   }
   const comparison =
     record && conflict
@@ -525,21 +698,25 @@ export const SettingsPermissions = forwardRef<
           conflict.latest.policies,
         )
       : [];
-  const showRoleTables = !legacy || Boolean(migration);
+  const showRoleTables = !converted && (!legacy || Boolean(migration));
   return (
     <>
       <SettingsHeading
+        headingRef={heading}
         title="Permissions"
         description={
-          showRoleTables
-            ? "Readers can use shared memories. Contributors can also add and update them."
-            : undefined
+          converted
+            ? "Contributors can publish to the team. Consumers read, and post in the Inbox."
+            : showRoleTables
+              ? "Readers can use shared memories. Contributors can also add and update them."
+              : undefined
         }
         action={
+          !converted &&
           (checkingOwner ||
             (owner && supported && (!legacy || record?.submission))) && (
             <Button
-              variant="primary"
+              variant={rolesOffered ? "secondary" : "primary"}
               disabled={
                 checkingOwner ||
                 !owner ||
@@ -569,13 +746,39 @@ export const SettingsPermissions = forwardRef<
           )
         }
       />
-      {query.data && !supported && (
+      {rolesOffered && (
+        <div className="settings-notice">
+          <p>
+            {owner
+              ? "Current permissions still apply. Review roles to choose who can publish to the team."
+              : "Current permissions still apply until the Owner reviews roles."}
+          </p>
+          {owner && dirty && (
+            <p>Save or discard your changes before you review roles.</p>
+          )}
+          {owner && !online && (
+            <p>You’re offline. Reconnect to review roles.</p>
+          )}
+          {owner && (
+            <Button
+              variant="primary"
+              disabled={dirty || !online}
+              aria-disabled={loadingReview || undefined}
+              onClick={() => void reviewRoles()}
+            >
+              {loadingReview && <ActivityIndicator />}
+              Review roles
+            </Button>
+          )}
+        </div>
+      )}
+      {query.data && !supported && !converted && (
         <p role="status">
           This service needs an update to support role policies and atomic
           saving. Existing access rules remain active.
         </p>
       )}
-      {legacy && supported && (
+      {legacy && supported && !rolesOffered && (
         <div className="settings-notice">
           <p>
             Existing access rules are still active. The Owner must review the
@@ -610,6 +813,31 @@ export const SettingsPermissions = forwardRef<
           }}
         />
       )}
+      {converted && !(query.error && !query.data) && (
+        <LoadingRegion
+          id={`settings-knowledge-roles:${projectId}`}
+          label="Loading roles…"
+          data={catalog?.members ?? null}
+          sample={sampleMembers}
+          loading={!catalog && query.loading}
+        >
+          {(members) => (
+            <KnowledgeRoleSeats
+              members={members}
+              user={user}
+              userEmail={state.accountProfile?.email}
+              owner={rolesOwner}
+              admin={rolesAdmin}
+              disabled={!catalog || !online}
+              busy={roleBusy}
+              onChange={(userId, role) => void changeRole(userId, role)}
+            />
+          )}
+        </LoadingRegion>
+      )}
+      {converted && !online && (rolesOwner || rolesAdmin) && (
+        <p role="status">You’re offline. Reconnect to change roles.</p>
+      )}
       {!query.data && query.error && (
         <p role="alert">
           {query.error}{" "}
@@ -630,12 +858,13 @@ export const SettingsPermissions = forwardRef<
           You’re offline. Your draft is kept. Reconnect, then save manually.
         </p>
       )}
-      {lost && (
+      {lost && !converted && (
         <p role="status">
           Your editing access changed. Permissions are read-only.
         </p>
       )}
       {error && <p role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {record?.needsReview && !conflict && owner && (
         <Button
           disabled={!online || phase === "loading-latest"}
@@ -683,32 +912,13 @@ export const SettingsPermissions = forwardRef<
           </p>
           <ul>
             {query.data!.catalog.resourceRules!.map((rule) => {
-              const resource = state.resources.find(
-                (item) =>
-                  item.projectId === projectId &&
-                  item.resourceId === rule.resourceId,
-              );
-              const source = project.sources?.find(
-                (item) => item.id === (resource?.sourceId ?? rule.resourceId),
-              );
-              const envSet = query.data?.catalog.envSets?.find(
-                (item) => item.resourceId === rule.resourceId,
+              const { resource, source, envSet, title } = restrictedItem(
+                rule.resourceId,
               );
               return (
                 <li key={`${rule.resourceId}:${rule.userId}`}>
                   <div className="settings-restriction-content">
-                    <strong>
-                      {resource
-                        ? resourceDisplayTitle(
-                            resource.title ||
-                              resource.logicalPath ||
-                              "Untitled content",
-                            source?.path ?? project.path,
-                          )
-                        : source?.name ||
-                          envSet?.title ||
-                          "Content unavailable"}
-                    </strong>
+                    <strong>{title}</strong>
                     <span>
                       {resource
                         ? [source?.name, resource.logicalPath]
@@ -739,6 +949,42 @@ export const SettingsPermissions = forwardRef<
             })}
           </ul>
         </details>
+      )}
+      {roleReview && (
+        <ReviewRoles
+          preview={roleReview}
+          call={call}
+          user={user}
+          members={catalog?.members}
+          itemName={(resourceId) => restrictedItem(resourceId).title}
+          online={online}
+          onClose={() => setRoleReview(null)}
+          onCloseAutoFocus={(event) => {
+            if (!focusHeading.current) return;
+            focusHeading.current = false;
+            event.preventDefault();
+            heading.current?.focus();
+          }}
+          onChanged={() => void query.refresh()}
+          onConverted={(conversion, differsFromChoices) => {
+            focusHeading.current = true;
+            setRoleReview(null);
+            setRecord(null);
+            permissionDrafts.delete(scope);
+            if (conversion) showConversion(conversion);
+            setNotice(
+              differsFromChoices
+                ? "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices."
+                : "This project now uses knowledge roles.",
+            );
+            void query.refresh();
+          }}
+          onLost={() => {
+            focusHeading.current = true;
+            setRoleReview(null);
+            setLost(true);
+          }}
+        />
       )}
       {migrationOpen && migration && (
         <Modal
