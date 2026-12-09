@@ -2,7 +2,6 @@ import { productAction } from "../platform/desktop-usage.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { save } from "@tauri-apps/plugin-dialog";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import type {
   SessionSnapshotSelection,
   WorkspaceResource as Resource,
@@ -63,8 +62,7 @@ export function useResourceActions({
   scope: string;
   sessionSelection?: SessionSnapshotSelection | null;
 }) {
-  const { resourceId: id, source, owner, title, kind } = resource;
-  const startFeature = useDesktopFeature();
+  const { resourceId: id, owner, title, kind } = resource;
   const commandKey = JSON.stringify([
     scope,
     id,
@@ -133,16 +131,13 @@ export function useResourceActions({
         return result.text;
       },
       resume: (
-        target?: Pick<SessionLaunchOption, "tool" | "destination">,
+        target: Pick<SessionLaunchOption, "tool" | "destination">,
         fork = false,
       ) => {
         if (launching.current) return Promise.resolve();
         launching.current = true;
         const record = productAction();
         record(fork ? "session_fork_started" : "session_resume_started");
-        const recordLaunch = startFeature(
-          fork ? "feature:session_forked" : "feature:session_resumed",
-        );
         return act(
           async () => {
             setLaunchFailure(null);
@@ -155,10 +150,8 @@ export function useResourceActions({
               destinationLabel?: string;
             }>("resume_session", {
               id,
-              tool: source,
-              ...(target
-                ? { tool: target.tool, destination: target.destination }
-                : {}),
+              tool: target.tool,
+              destination: target.destination,
               ...(fork ? { fork: true } : {}),
             }).catch((error: unknown) => {
               record("session_launch_failed");
@@ -172,8 +165,13 @@ export function useResourceActions({
               r.opened === true &&
               !r.manualCommand &&
               !r.handoff &&
-              target?.destination !== "iterm2";
-            if (fork ? r.forked === true : resumed) recordLaunch();
+              target.destination !== "iterm2";
+            if (fork ? r.forked === true : resumed)
+              record(
+                fork ? "session_forked" : "session_resumed",
+                target.tool,
+                target.destination,
+              );
             if (activeKey.current !== commandKey) return;
             if (r.manualCommand) {
               setManualCommand({
@@ -235,8 +233,9 @@ export function useResourceActions({
         conflictId: string | null = null,
         selected: SessionVersion | null = null,
         recovery = false,
-      ) =>
-        act(
+      ) => {
+        const record = productAction();
+        return act(
           async () => {
             if (recovery && conflictId) {
               await invoke("resolve_session_recovery", {
@@ -259,6 +258,8 @@ export function useResourceActions({
                 conflictId,
                 selected,
               });
+            if (conflictId && action !== "delete")
+              record("conflict_resolved", kind, action);
             onNotice(
               action === "copy"
                 ? "Session copy queued"
@@ -275,12 +276,12 @@ export function useResourceActions({
                   ? "Couldn’t queue session removal"
                   : "Couldn’t queue conflict choice",
           },
-        ),
+        );
+      },
     }),
     [
       act,
       id,
-      source,
       owner,
       title,
       kind,
@@ -293,7 +294,6 @@ export function useResourceActions({
       resource.revision,
       resource.projectId,
       sessionSelection,
-      startFeature,
     ],
   );
 }

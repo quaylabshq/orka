@@ -24,8 +24,6 @@ export type DesktopScreen =
   | "screen:settings";
 
 type DesktopFeature =
-  | "feature:session_resumed"
-  | "feature:session_forked"
   | "feature:skill_imported"
   | "feature:memory_shared"
   | "feature:skill_shared"

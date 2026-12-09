@@ -104,13 +104,18 @@ fn valid_signal(origin: &str, wire: &str) -> bool {
     false
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum UsageSupport {
     Disabled,
     Standard,
     Expanded,
     Catalogue,
+    Surfaces,
 }
+
+/// Rows that event set 5 gave dimensions. Earlier catalogues list them by name
+/// alone, and one unknown value rejects the whole batch.
+const SURFACE_DIMENSIONS: [&str; 3] = ["conflict_resolved", "session_resumed", "session_forked"];
 
 impl UsageSupport {
     fn from_instance(value: &Value) -> Self {
@@ -120,6 +125,12 @@ impl UsageSupport {
             || value["desktopUsageAnalytics"] != 1
         {
             return Self::Disabled;
+        }
+        if value["desktopUsageEventSet"]
+            .as_u64()
+            .is_some_and(|set| set >= 5)
+        {
+            return Self::Surfaces;
         }
         if value["desktopUsageEventSet"]
             .as_u64()
@@ -155,8 +166,52 @@ impl UsageSupport {
                     | UsageEvent::MemoryShared
             ),
             Self::Expanded => !matches!(event, UsageEvent::Catalogue(_)),
-            Self::Catalogue => true,
+            Self::Catalogue | Self::Surfaces => true,
         }
+    }
+
+    /// Rewrites a batch into what this service accepts.
+    fn translate(self, events: Vec<UsageEvent>) -> Vec<UsageEvent> {
+        events
+            .into_iter()
+            .filter_map(|event| {
+                let UsageEvent::Catalogue(signal) = event else {
+                    return Some(event);
+                };
+                let name = signal.0.split(':').next().unwrap_or_default();
+                let wire = if self < Self::Surfaces && SURFACE_DIMENSIONS.contains(&name) {
+                    name
+                } else {
+                    &signal.0
+                };
+                if self >= Self::Catalogue {
+                    return Some(UsageEvent::Catalogue(CatalogueSignal(wire.to_owned())));
+                }
+                Some(match wire {
+                    "project_home_viewed" | "project_list_viewed" => UsageEvent::Projects,
+                    "resource_list_viewed:session" => UsageEvent::Sessions,
+                    "resource_list_viewed:memory" => UsageEvent::Memories,
+                    "resource_list_viewed:plan" => UsageEvent::Plans,
+                    "resource_list_viewed:skill" => UsageEvent::Skills,
+                    "review_list_viewed" => UsageEvent::Reviews,
+                    "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
+                    "settings_section_viewed:account" => UsageEvent::Settings,
+                    "project_logs_viewed" => UsageEvent::Logs,
+                    "env_list_viewed" => UsageEvent::Envs,
+                    "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
+                    "session_resumed" => UsageEvent::SessionResumed,
+                    "session_forked" => UsageEvent::SessionForked,
+                    value
+                        if value.starts_with("settings_")
+                            && (value.contains("_changed") || value.ends_with("_saved")) =>
+                    {
+                        UsageEvent::SettingsSaved
+                    }
+                    _ => return None,
+                })
+            })
+            .filter(|event| self.accepts(event))
+            .collect()
     }
 }
 
@@ -239,7 +294,7 @@ fn valid_batch(events: &[UsageEvent]) -> bool {
 }
 
 async fn submit_usage(
-    mut events: Vec<UsageEvent>,
+    events: Vec<UsageEvent>,
     account_id: String,
     service_origin: String,
     connector: bool,
@@ -255,40 +310,10 @@ async fn submit_usage(
         return false;
     };
     let support = transport.support(&service_origin).await;
-    if connector && support != UsageSupport::Catalogue {
+    if connector && support < UsageSupport::Catalogue {
         return false;
     }
-    if matches!(support, UsageSupport::Standard | UsageSupport::Expanded) {
-        events = events
-            .into_iter()
-            .filter_map(|event| {
-                let UsageEvent::Catalogue(signal) = &event else {
-                    return Some(event);
-                };
-                Some(match signal.0.as_str() {
-                    "project_home_viewed" | "project_list_viewed" => UsageEvent::Projects,
-                    "resource_list_viewed:session" => UsageEvent::Sessions,
-                    "resource_list_viewed:memory" => UsageEvent::Memories,
-                    "resource_list_viewed:plan" => UsageEvent::Plans,
-                    "resource_list_viewed:skill" => UsageEvent::Skills,
-                    "review_list_viewed" => UsageEvent::Reviews,
-                    "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
-                    "settings_section_viewed:account" => UsageEvent::Settings,
-                    "project_logs_viewed" => UsageEvent::Logs,
-                    "env_list_viewed" => UsageEvent::Envs,
-                    "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
-                    value
-                        if value.starts_with("settings_")
-                            && (value.contains("_changed") || value.ends_with("_saved")) =>
-                    {
-                        UsageEvent::SettingsSaved
-                    }
-                    _ => return None,
-                })
-            })
-            .collect();
-    }
-    events.retain(|event| support.accepts(event));
+    let events = support.translate(events);
     if events.is_empty() {
         return false;
     }
@@ -339,7 +364,7 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         let Ok(mut transport) = TRANSPORT.try_lock() else {
             return;
         };
-        if transport.support(&origin).await != UsageSupport::Catalogue {
+        if transport.support(&origin).await < UsageSupport::Catalogue {
             return;
         }
         if let Some(client) = CLIENT.as_ref() {
@@ -615,6 +640,64 @@ mod tests {
             serde_json::to_value(UsageEvent::Catalogue(CatalogueSignal(tool.into()))).unwrap(),
             json!(tool)
         );
+    }
+
+    #[test]
+    fn set_five_dimensions_reach_only_a_service_that_lists_them() {
+        let service = |set: u64| {
+            UsageSupport::from_instance(
+                &json!({"version":1,"auth":{},"mode":"cloud","desktopUsageAnalytics":1,"desktopUsageEventSet":set}),
+            )
+        };
+        let batch = || {
+            serde_json::from_value::<Vec<UsageEvent>>(json!([
+                "session_resumed:codex:terminal",
+                "session_forked:claude:iterm2",
+                "conflict_resolved:memory:override",
+                "project_home_viewed"
+            ]))
+            .unwrap()
+        };
+        assert_eq!(
+            json!(service(5).translate(batch())),
+            json!([
+                "session_resumed:codex:terminal",
+                "session_forked:claude:iterm2",
+                "conflict_resolved:memory:override",
+                "project_home_viewed"
+            ])
+        );
+        for set in [3, 4] {
+            assert_eq!(
+                json!(service(set).translate(batch())),
+                json!([
+                    "session_resumed",
+                    "session_forked",
+                    "conflict_resolved",
+                    "project_home_viewed"
+                ])
+            );
+        }
+        assert_eq!(
+            json!(service(2).translate(batch())),
+            json!([
+                "feature:session_resumed",
+                "feature:session_forked",
+                "screen:projects"
+            ])
+        );
+        assert_eq!(
+            json!(UsageSupport::Standard.translate(batch())),
+            json!(["feature:session_resumed", "screen:projects"])
+        );
+        for private in [
+            "session_resumed",
+            "session_resumed:codex:/Users/alice/project",
+            "conflict_resolved:memory:merge",
+            "conflict_resolved:instructions:keep",
+        ] {
+            assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
+        }
     }
 
     #[test]
