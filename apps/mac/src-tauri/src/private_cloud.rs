@@ -65,22 +65,37 @@ pub(crate) fn transcript(records: &[Value], provider: &str, include_tools: bool)
     }))
 }
 
-/// The IDs the team may hold an item under: its own and, for a memory, the one
-/// an Owner's or Admin's sharing publishes it as.
+/// The IDs an item can be shared under: its own and, for a memory, the one
+/// Share with team… and governed projects publish it as.
 fn team_ids(db: &Connection, project: &str, resource: &Value) -> Result<String> {
     let id = resource["resourceId"].as_str().ok_or("Missing item")?;
     let published = crate::context_sharing::publication_id(db, project, resource)?;
     Ok(json!([id, published]).to_string())
 }
 
-/// Whether the team holds an item under either of its IDs.
-pub(crate) fn team_has(db: &Connection, project: &str, resource: &Value) -> Result<bool> {
+/// Whether the team holds the signed-in account's own copy of an item under the
+/// ID automatic sharing updates: a memory's publication ID in a governed
+/// project, and the item's own ID otherwise. A teammate's item under the same ID
+/// doesn't count.
+pub(crate) fn team_has(db: &Connection, project: &Value, resource: &Value) -> Result<bool> {
+    let user = db::get(db, "user")?;
+    let Some(user) = user.as_str() else {
+        return Ok(false);
+    };
+    let project_id = project["id"].as_str().ok_or("Missing project")?;
+    let id = if project["governed"] == true {
+        crate::context_sharing::publication_id(db, project_id, resource)?
+    } else {
+        resource["resourceId"]
+            .as_str()
+            .ok_or("Missing item")?
+            .to_owned()
+    };
     db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM resources WHERE project=?1
-            AND id IN (SELECT value FROM json_each(?2))
+        "SELECT EXISTS(SELECT 1 FROM resources WHERE project=?1 AND id=?2
             AND coalesce(json_extract(value,'$.revision'),0)>0
-            AND coalesce(json_extract(value,'$.deleted'),0)=0)",
-        rusqlite::params![project, team_ids(db, project, resource)?],
+            AND coalesce(json_extract(value,'$.deleted'),0)=0 AND json_extract(value,'$.owner')=?3)",
+        rusqlite::params![project_id, id, user],
         |row| row.get(0),
     )
     .map_err(|error| error.to_string())
@@ -89,11 +104,12 @@ pub(crate) fn team_has(db: &Connection, project: &str, resource: &Value) -> Resu
 /// Whether an item the team doesn't hold is on its way to it: an upload sync
 /// still sends, a draft waiting for automatic sharing or a memory review, or a
 /// request waiting for the Owner's approval.
-pub(crate) fn waiting_to_share(db: &Connection, project: &str, resource: &Value) -> Result<bool> {
+pub(crate) fn waiting_to_share(db: &Connection, project: &Value, resource: &Value) -> Result<bool> {
     // Uploads of an item the team doesn't hold carry it in `resource`.
     if team_has(db, project, resource)? {
         return Ok(false);
     }
+    let project = project["id"].as_str().ok_or("Missing project")?;
     let id = resource["resourceId"].as_str().ok_or("Missing item")?;
     db.query_row(
         &format!(
@@ -149,11 +165,7 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     {
         return Err("This item can’t be saved as Only me.".into());
     }
-    if waiting_to_share(
-        &db,
-        project["id"].as_str().ok_or("Missing project")?,
-        &resource,
-    )? {
+    if waiting_to_share(&db, &project, &resource)? {
         return Err(WAITING.into());
     }
     if bulk {
@@ -441,12 +453,17 @@ pub(crate) async fn reconcile(
     let last = listing["listedAt"]
         .as_str()
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
-    if last.is_some_and(|at| {
-        chrono::Utc::now().signed_duration_since(at) < chrono::Duration::minutes(LISTING_MINUTES)
-    }) {
+    // Automatic sharing waits for the first listing, so each sync tries until
+    // one succeeds. After that, a failed listing waits as long as a successful
+    // one before the next try.
+    if listing["complete"] == true
+        && last.is_some_and(|at| {
+            chrono::Utc::now().signed_duration_since(at)
+                < chrono::Duration::minutes(LISTING_MINUTES)
+        })
+    {
         return Ok(());
     }
-    // A failed listing waits as long as a successful one before the next try.
     let started = db::now();
     listing["listedAt"] = json!(started);
     db::set(db, LISTING, &listing)?;

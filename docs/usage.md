@@ -268,12 +268,14 @@ the save. Only you and cloud connections you authorize can read the copy, and
 the Library marks the item **Only me**. For an item the team already has, the
 menu offers **Save a private copy…** instead. The team's item stays as it is.
 An item you saved as Only me isn't shared automatically, even when its project
-shares that category automatically. Your other Macs hold it back too once they
-learn about the save, within 15 minutes on a service that keeps Only me items
-in projects. Until then, another Mac with the same item, such as a plan in the
-same repository, can still share it. An item already waiting to be shared, such
-as a memory that sync has queued or a suggestion waiting for the Owner's
-approval, can't be saved as Only me. Save a private copy once the team has it.
+shares that category automatically. On a service that keeps Only me items in
+projects, your other Macs hold it back too once they learn about the save. They
+check when they sync, at most once every 15 minutes. Until then, another Mac
+with the same item, such as a plan in the same repository, can still share it,
+and a share that Mac already queued still goes out. An item already waiting to
+be shared, such as a memory that sync has queued or a suggestion waiting for
+the Owner's approval, can't be saved as Only me. Save a private copy once the
+team has it.
 
 An Only me item belongs to your account. A service that keeps Only me items in
 projects files each item under the project you saved it from. You keep the item
@@ -285,10 +287,10 @@ Saving as Only me does not publish to any team project. Choose
 shared item stays with the team. When the team then holds the same content as
 your Only me copy, the service removes the copy, so you see one item. For a
 session, the team's copy must hold every turn of your copy, with the tool
-calls and file paths your copy saved; it may also continue past it. A copy you
-edited since, a session copy whose saved tool calls or files the team's copy
-doesn't match, and the transcript of a session shared through a review, stay
-until you remove them. So does the Only me copy of a shared memory.
+calls your copy saved; it may also continue past it. A copy you edited since, a
+session copy whose saved tool calls the team's copy doesn't match, and the
+transcript of a session shared through a review, stay until you remove them.
+So does the Only me copy of a shared memory.
 
 The project Owner can turn off **Allow Only me saves** under
 **Settings → Permissions**. Members then can't make new Only me saves in that

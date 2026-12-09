@@ -928,7 +928,7 @@ fn collect_with_session(
         && crate::private_cloud::kept_only_me(db, &id)?
         && !crate::private_cloud::team_has(
             db,
-            project_id,
+            project,
             &json!({"resourceId":id,"kind":kind,"source":source}),
         )?
     {

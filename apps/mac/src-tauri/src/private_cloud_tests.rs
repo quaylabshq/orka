@@ -508,7 +508,7 @@ fn what_keeps_an_item_waiting_to_be_shared() {
     let plan = write_plan(&f, &f.db);
     let id = plan["resourceId"].as_str().unwrap();
     let project = f.project["id"].as_str().unwrap();
-    let waiting = || private_cloud::waiting_to_share(&f.db, project, &plan).unwrap();
+    let waiting = || private_cloud::waiting_to_share(&f.db, &f.project, &plan).unwrap();
     assert!(!waiting());
     // The project shares plans automatically, so the scan queues this one.
     indexer::scan(&f.db, &f.project).unwrap();
@@ -540,13 +540,19 @@ fn what_keeps_an_item_waiting_to_be_shared() {
         db::upsert(&f.db, "drafts", "draft", project, &draft).unwrap();
         assert_eq!(waiting(), waits, "{draft}");
     }
-    // Once the team holds the plan, a queued update doesn't hold back a private copy.
+    // Once the team holds this account's plan, a queued update doesn't hold back
+    // a private copy. A teammate's item under the same ID doesn't count.
     f.db.execute("UPDATE outbox SET error=NULL", []).unwrap();
-    f.db.execute(
-        "UPDATE resources SET value=json_set(value,'$.revision',1) WHERE id=?",
-        [id],
-    )
-    .unwrap();
+    let publish = |owner: &str| {
+        f.db.execute(
+            "UPDATE resources SET value=json_set(value,'$.revision',1,'$.owner',?1) WHERE id=?2",
+            [owner, id],
+        )
+        .unwrap();
+    };
+    publish("teammate");
+    assert!(waiting());
+    publish(db::get(&f.db, "user").unwrap().as_str().unwrap());
     assert!(!waiting());
 }
 
@@ -576,7 +582,7 @@ fn a_memory_published_under_another_id_keeps_reaching_the_team() {
     let memory = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap()[0]["resource"].clone();
     let mut published = first["value"]["resource"].clone();
     assert_ne!(published["resourceId"], memory["resourceId"]);
-    let waiting = || private_cloud::waiting_to_share(&f.db, &project, &memory).unwrap();
+    let waiting = || private_cloud::waiting_to_share(&f.db, &f.project, &memory).unwrap();
     assert!(waiting());
     published["projectId"] = json!(project);
     published["revision"] = json!(1);
@@ -598,6 +604,54 @@ fn a_memory_published_under_another_id_keeps_reaching_the_team() {
     );
     assert_eq!(update["value"]["baseRevision"], 1);
     assert!(!waiting());
+}
+
+#[test]
+fn another_copy_under_a_memory_s_published_id_keeps_it_only_me() {
+    for governed in [false, true] {
+        let mut f = Fixture::new();
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        f.project["sharing"] = json!({"memory":true});
+        if governed {
+            f.project["governed"] = json!(true);
+            let access = json!({"create":"owner"});
+            let governance = json!({"owner":true,"access":{"memory":access,"instructions":access}});
+            db::set(&f.db, &format!("governance:{project}"), &governance).unwrap();
+        }
+        db::upsert(&f.db, "projects", &project, "", &f.project).unwrap();
+        let origin = "https://orka.example";
+        db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
+        let user = db::get(&f.db, "user").unwrap();
+        let directory = indexer::claude_memory(&f.root).unwrap();
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(directory.join("MEMORY.md"), "Kept to myself\n").unwrap();
+        let catalog = local_resources::catalog(&f.db, &f.project, "memory").unwrap();
+        let memory = catalog["resources"][0].clone();
+        let published = crate::context_sharing::publication_id(&f.db, &project, &memory).unwrap();
+        assert_ne!(memory["resourceId"], published);
+        // Without governance, Share with team… published this account's memory
+        // under that ID, but automatic sharing writes to the memory's own ID. In
+        // a governed project, a teammate's memory holds the same ID.
+        let owner = if governed {
+            json!("teammate")
+        } else {
+            user.clone()
+        };
+        let team = json!({"resourceId":published,"projectId":project,"kind":"memory","source":"shared","revision":1,"owner":owner});
+        db::upsert(&f.db, "resources", &published, &project, &team).unwrap();
+        let listing = json!({"scope":[user, origin],"ids":[memory["resourceId"]]});
+        db::set(&f.db, "privateItems", &listing).unwrap();
+        indexer::scan(&f.db, &f.project).unwrap();
+        let queued = db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap();
+        assert_eq!(queued, Vec::<Value>::new(), "governed: {governed}");
+        // This account's own upload under that ID is still on its way.
+        let upload = json!({"id":"queued","projectId":project,"resource":{"resourceId":published,"kind":"memory"}});
+        indexer::queue(&f.db, &project, "/v2/sync/push", &upload).unwrap();
+        assert!(
+            private_cloud::waiting_to_share(&f.db, &f.project, &memory).unwrap(),
+            "governed: {governed}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -645,16 +699,17 @@ async fn save_all_lists_each_item_as_soon_as_it_is_saved() {
         }
     });
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
-    let (result, ()) = tokio::join!(
-        private_cloud::bulk_command("save-all-private-cloud", &owner, &origin, None),
-        async {
-            second_save.await.unwrap();
-            // A sync while the second plan saves leaves the first one out.
-            let db = db::open().unwrap();
-            assert!(private_cloud::kept_only_me(&db, &ids[0]).unwrap());
-            release.send(()).unwrap();
-        }
-    );
+    let bulk = private_cloud::bulk_command("save-all-private-cloud", &owner, &origin, None);
+    tokio::pin!(bulk);
+    tokio::select! {
+        result = &mut bulk => panic!("Save all ended before the second save: {result:?}"),
+        arrived = second_save => arrived.unwrap(),
+    }
+    // A sync while the second plan saves leaves the first one out.
+    let db = db::open().unwrap();
+    assert!(private_cloud::kept_only_me(&db, &ids[0]).unwrap());
+    release.send(()).unwrap();
+    let result = bulk.await;
     server.abort();
     assert_eq!(
         result.unwrap(),
@@ -853,13 +908,30 @@ async fn a_failed_relist_waits_before_trying_again() {
     let f = Fixture::new();
     let service = Service::start(&f).await;
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
-    let (db, server) = service.expect(vec![(
+    let unavailable = (
         "GET /v2/cloud/private-items?limit=100&cursor=",
         Value::Null,
         503,
         json!({"error":"Unavailable"}),
-    )]);
+    );
+    let listed = (
+        "GET /v2/cloud/private-items?limit=100&cursor=",
+        Value::Null,
+        200,
+        json!({"items":[]}),
+    );
+    let (db, server) = service.expect(vec![unavailable.clone(), listed, unavailable]);
     let one_space = json!({"oneSpace":1});
+    // Until a first listing succeeds, the next sync tries again.
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap_err();
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    let mut listing = db::get(&db, "privateItems").unwrap();
+    listing["listedAt"] = json!("2026-01-01T00:00:00Z");
+    db::set(&db, "privateItems", &listing).unwrap();
     private_cloud::reconcile(&db, &one_space, &owner, &origin)
         .await
         .unwrap_err();
@@ -902,9 +974,6 @@ async fn automatic_sharing_waits_for_the_first_list_of_only_me_items() {
         .unwrap_err();
     indexer::scan(&db, &f.project).unwrap();
     assert_eq!(queued(), 0);
-    let mut listing = db::get(&db, "privateItems").unwrap();
-    listing["listedAt"] = json!("2026-01-01T00:00:00Z");
-    db::set(&db, "privateItems", &listing).unwrap();
     private_cloud::reconcile(&db, &one_space, &owner, &origin)
         .await
         .unwrap();
