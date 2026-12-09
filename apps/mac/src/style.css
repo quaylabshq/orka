@@ -445,7 +445,8 @@
   .project-section[aria-current="page"] {
     @apply text-foreground;
   }
-  .project-section-total {
+  .project-section-total,
+  .project-section-review-count {
     @apply ml-auto font-sans text-body-2xs tabular-nums text-muted;
   }
   .project-section-badge {
@@ -453,11 +454,8 @@
     background: var(--action-solid);
     color: var(--text-on-solid);
   }
-  .project-section-badge[data-status="reviews"] {
-    background: var(--amber-surface);
-    color: var(--amber-text);
-  }
-  .sidebar-collapsed .project-section-badge {
+  .sidebar-collapsed .project-section-badge,
+  .sidebar-collapsed .project-section-review-count {
     @apply absolute end-0 top-0 px-1 py-0 leading-none;
   }
   .project-menu {
@@ -482,7 +480,8 @@
     box-shadow: inset 0 0 0 100vmax var(--state-hover);
   }
   .project-section:hover:not(:disabled),
-  .project-section:hover:not(:disabled) .project-section-total,
+  .project-section:hover:not(:disabled)
+    :is(.project-section-total, .project-section-review-count),
   .navigation-action:hover:not(:disabled) {
     @apply text-foreground;
   }

@@ -1249,7 +1249,7 @@ test("sync updates the Reviews count and the open list together", async ({
   const pending = req("skill-1", "release-checklist");
   const waiting = req("skill-2", "awaiting approval", { canReview: false });
   await setReviewRequests(page, [pending, waiting]);
-  await expect(sidebarReviews.getByText("1 to review")).toBeVisible();
+  await expect(sidebarReviews.locator("small")).toHaveText("1");
   await expect(sidebarReviews).toHaveAccessibleDescription("1 pending review");
   const actionable = reviews(page).getByRole("region", { name: "To decide 1" });
   await expect(

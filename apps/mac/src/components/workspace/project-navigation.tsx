@@ -39,9 +39,8 @@ const sections = [
 ] as const;
 type NavigationSection = (typeof sections)[number];
 type SidebarPage = ProjectPage | "inbox";
-type QueueBadge = {
+type QueueCount = {
   count: number;
-  status: "open" | "to review";
   description: string;
 };
 
@@ -347,7 +346,7 @@ function Section({
   item,
   index,
   count,
-  badge,
+  queueCount,
   selected,
   collapsed,
   disabled,
@@ -357,7 +356,7 @@ function Section({
   item: NavigationSection;
   index: number;
   count?: number;
-  badge?: QueueBadge;
+  queueCount?: QueueCount;
   selected: boolean;
   collapsed: boolean;
   disabled: boolean;
@@ -368,6 +367,7 @@ function Section({
   const descriptionId = React.useId();
   useRegisterFluidHoverItem(registerItem, index, ref);
   const Icon = item.icon;
+  const isInbox = item.kind === "inbox";
   return (
     <button
       ref={ref}
@@ -375,11 +375,11 @@ function Section({
       className="project-section"
       title={
         collapsed
-          ? [item.label, badge?.description].filter(Boolean).join(" · ")
+          ? [item.label, queueCount?.description].filter(Boolean).join(" · ")
           : undefined
       }
-      aria-label={collapsed || badge ? item.label : undefined}
-      aria-describedby={badge ? descriptionId : undefined}
+      aria-label={collapsed || queueCount ? item.label : undefined}
+      aria-describedby={queueCount ? descriptionId : undefined}
       aria-current={selected ? "page" : undefined}
       disabled={disabled}
       onClick={(event) => onNavigate(item.kind, event.detail === 0)}
@@ -394,21 +394,19 @@ function Section({
       {count !== undefined && (
         <small className="project-section-total">{count}</small>
       )}
-      {badge && (
+      {queueCount && (
         <>
           <small
-            className="project-section-badge"
-            data-status={item.kind}
+            className={
+              isInbox ? "project-section-badge" : "project-section-review-count"
+            }
             aria-hidden="true"
           >
-            {collapsed
-              ? badge.count > 99
-                ? "99+"
-                : badge.count
-              : `${badge.count} ${badge.status}`}
+            {collapsed && queueCount.count > 99 ? "99+" : queueCount.count}
+            {!collapsed && isInbox && " open"}
           </small>
           <span id={descriptionId} hidden>
-            {badge.description}
+            {queueCount.description}
           </span>
         </>
       )}
@@ -455,18 +453,16 @@ export function ProjectNavigation({
     ({ kind }) => kind === activeKind && (kind === "inbox" || selected),
   );
   const openCount = inbox?.openCount;
-  const badges: Partial<Record<"inbox" | "reviews", QueueBadge>> = {
+  const queueCounts: Partial<Record<"inbox" | "reviews", QueueCount>> = {
     ...(openCount && {
       inbox: {
         count: openCount,
-        status: "open",
         description: `${openCount} open ${openCount === 1 ? "message" : "messages"}`,
       },
     }),
     ...(reviewCount && {
       reviews: {
         count: reviewCount,
-        status: "to review",
         description: `${reviewCount} pending ${reviewCount === 1 ? "review" : "reviews"}`,
       },
     }),
@@ -511,9 +507,9 @@ export function ProjectNavigation({
               ? undefined
               : (counts[item.kind] ?? 0)
           }
-          badge={
+          queueCount={
             item.kind === "inbox" || item.kind === "reviews"
-              ? badges[item.kind]
+              ? queueCounts[item.kind]
               : undefined
           }
           selected={activeIndex === index}
