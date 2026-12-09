@@ -95,14 +95,17 @@ fn fail(error: Error, json: bool) -> i32 {
     error.kind.exit_code()
 }
 
-/// JSON text with DEL and the C1 controls escaped as well, so no terminal
-/// reads one as a control sequence. They occur only inside strings, where the
-/// escape stands for the same character.
+/// JSON text with DEL, the C1 controls and `hidden` characters escaped as
+/// well, so no terminal reads one as a control sequence and nothing reorders
+/// or hides the text around it. They occur only inside strings, where the
+/// escape stands for the same character; past U+FFFF it is a UTF-16 pair.
 fn escaped(json: &str) -> String {
     let mut out = String::with_capacity(json.len());
     for c in json.chars() {
-        if ('\u{7f}'..='\u{9f}').contains(&c) {
-            out.push_str(&format!("\\u{:04x}", u32::from(c)));
+        if ('\u{7f}'..='\u{9f}').contains(&c) || hidden(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
         } else {
             out.push(c);
         }
@@ -189,7 +192,7 @@ mod tests {
     use super::{escaped, printable};
 
     #[test]
-    fn hidden_characters_are_dropped_and_json_escapes_c1() {
+    fn hidden_characters_are_dropped_and_json_escapes_them() {
         assert_eq!(
             printable("Team\u{202e}gnp.exe\u{2066}\u{200b} line\u{2028}two"),
             "Teamgnp.exe linetwo"
@@ -197,6 +200,19 @@ mod tests {
         assert_eq!(printable("family 👩\u{200d}💻"), "family 👩\u{200d}💻");
         let json = serde_json::json!({"name":"a\u{7f}b\u{9b}2Jc\u{a0}d"}).to_string();
         assert_eq!(escaped(&json), "{\"name\":\"a\\u007fb\\u009b2Jc\u{a0}d\"}");
+        // Bidirectional and invisible format characters are escaped too, as
+        // UTF-16 pairs past U+FFFF, and joiners stay.
+        let name = "a\u{202a}\u{202e}b\u{2066}\u{2069}c\u{200e}\u{200f}d\u{61c}e\u{2028}\u{2029}f\u{e0041}g\u{200d}";
+        let json = serde_json::json!({ "name": name }).to_string();
+        let out = escaped(&json);
+        assert_eq!(
+            out,
+            "{\"name\":\"a\\u202a\\u202eb\\u2066\\u2069c\\u200e\\u200fd\\u061ce\\u2028\\u2029f\\udb40\\udc41g\u{200d}\"}"
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out).unwrap()["name"],
+            name
+        );
     }
 
     #[test]

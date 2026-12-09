@@ -1396,7 +1396,8 @@ fn blocks_of_removed_worktrees_go() {
 }
 
 /// Names and titles teammates set print on one line, without characters that
-/// reorder or hide text, and `--json` escapes DEL and the C1 controls.
+/// reorder or hide text, and `--json` escapes DEL, the C1 controls and those
+/// characters.
 #[test]
 fn teammates_names_print_on_one_line() {
     let project = Project::start(false);
@@ -1420,11 +1421,13 @@ fn teammates_names_print_on_one_line() {
         run.stdout
     );
     let run = home.run(&checkout.root, &["status", "--json"]);
-    assert!(
-        run.stdout.contains("\\u007f") && !run.stdout.contains('\u{7f}'),
-        "{}",
-        run.stdout
-    );
+    for (raw, escape) in [('\u{7f}', "\\u007f"), ('\u{202e}', "\\u202e")] {
+        assert!(
+            run.stdout.contains(escape) && !run.stdout.contains(raw),
+            "{}",
+            run.stdout
+        );
+    }
     assert_eq!(run.json()["links"][0]["projectName"], name);
 }
 
