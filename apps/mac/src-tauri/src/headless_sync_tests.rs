@@ -55,28 +55,36 @@ fn files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 type Received = (String, String, Value);
 
 /// A fake Orka service for whole sync passes. It lists `catalog`, accepts
-/// every upload into its first project, serves blobs back, and records each
-/// request. A teammate's edit of the last upload arrives with the next pull.
+/// every upload into its first project, serves blobs back, takes sync reports,
+/// and records each request. A teammate's edit of the last upload arrives with
+/// the next pull.
 struct Service {
     origin: String,
     received: Arc<Mutex<Vec<Received>>>,
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
+    /// Routes that fail: a path prefix and the status it answers with.
+    failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
+    /// Whether `GET /v2/instance` advertises `syncHeartbeat: 1`.
+    heartbeat: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Service {
-    /// Answers every request with `status` when it isn't 200.
-    fn start(catalog: Vec<Value>, status: u16) -> Self {
+    fn start(catalog: Vec<Value>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let received = Arc::new(Mutex::new(Vec::new()));
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
+        let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
+        let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, edit, stopped) = (
+        let (log, edit, fails, beats, stopped) = (
             Arc::clone(&received),
             Arc::clone(&teammate),
+            Arc::clone(&failing),
+            Arc::clone(&heartbeat),
             Arc::clone(&stop),
         );
         let thread = std::thread::spawn(move || {
@@ -101,8 +109,18 @@ impl Service {
                     let _ = stream.write_all(head.as_bytes());
                     let _ = stream.write_all(bytes);
                 };
-                if status != 200 {
-                    reply(&mut stream, status, br#"{"error":"Session expired"}"#);
+                let failure = fails
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(prefix, _)| path.starts_with(prefix))
+                    .map(|(_, status)| *status);
+                if let Some(status) = failure {
+                    let error = match status {
+                        401 => br#"{"error":"Session expired"}"#.as_slice(),
+                        _ => br#"{"error":"Service unavailable"}"#.as_slice(),
+                    };
+                    reply(&mut stream, status, error);
                     continue;
                 }
                 let hash = path.rsplit('/').next().unwrap_or("").to_owned();
@@ -121,6 +139,14 @@ impl Service {
                     ("GET", p) if p.starts_with("/v2/projects/capabilities") => json!({}),
                     ("GET", p) if p.starts_with("/v2/projects") => json!(catalog),
                     ("GET", "/v2/devices") => json!([]),
+                    ("GET", "/v2/instance") => {
+                        let mut instance = json!({"version": 1, "auth": {"password": true}});
+                        if beats.load(Ordering::Relaxed) {
+                            instance["syncHeartbeat"] = json!(1);
+                        }
+                        instance
+                    }
+                    ("POST", "/v2/sync/report") => json!({"ok": true}),
                     ("GET", p) if p.starts_with("/v2/sync/pull") => {
                         let cursor: u64 = p
                             .split(['?', '&'])
@@ -154,9 +180,35 @@ impl Service {
             origin,
             received,
             teammate,
+            failing,
+            heartbeat,
             stop,
             thread: Some(thread),
         }
+    }
+
+    /// Requests whose path starts with `prefix` fail with `status`.
+    fn fail(&self, prefix: &'static str, status: u16) {
+        self.failing.lock().unwrap().push((prefix, status));
+    }
+
+    fn recover(&self) {
+        self.failing.lock().unwrap().clear();
+    }
+
+    fn advertise_heartbeat(&self) {
+        self.heartbeat.store(true, Ordering::Relaxed);
+    }
+
+    /// The bodies of the sync reports sent so far.
+    fn reports(&self) -> Vec<Value> {
+        self.received
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, path, _)| method == "POST" && path == "/v2/sync/report")
+            .map(|(_, _, body)| body.clone())
+            .collect()
     }
 
     /// A teammate replaces the last uploaded file with `bytes`.
@@ -397,7 +449,7 @@ fn a_matching_account_syncs_and_summarizes_each_project() {
     let project = f.project["id"].as_str().unwrap().to_owned();
     let agents = f.root.join("AGENTS.md");
     fs::write(&agents, "# Agents\n").unwrap();
-    let service = Service::start(vec![f.project.clone()], 200);
+    let service = Service::start(vec![f.project.clone()]);
     let owner = sign_in(&mut f, &service.origin);
     let request = parse(&[
         "--json",
@@ -456,7 +508,8 @@ fn a_failed_pass_exits_1() {
 #[test]
 fn a_pass_the_service_signs_out_exits_3() {
     let mut f = Fixture::new();
-    let service = Service::start(vec![f.project.clone()], 401);
+    let service = Service::start(vec![f.project.clone()]);
+    service.fail("/", 401);
     let owner = sign_in(&mut f, &service.origin);
     let request = parse(&["--expect-account", &owner]).unwrap();
     let (code, output) = exit(&request.execute(proceed));
@@ -539,7 +592,7 @@ fn a_sync_kept_busy_past_wait_exits_6() {
 #[test]
 fn a_sync_waits_for_another_to_finish_then_runs() {
     let mut f = Fixture::new();
-    let service = Service::start(vec![f.project.clone()], 200);
+    let service = Service::start(vec![f.project.clone()]);
     let owner = sign_in(&mut f, &service.origin);
     let slot = hold_sync_slot();
     let release = std::thread::spawn(move || {
@@ -563,7 +616,7 @@ fn project_syncs_only_that_project() {
     fs::create_dir(&folder).unwrap();
     let other_id = Uuid::new_v4().to_string();
     let other = json!({"id": other_id, "name": "other", "path": folder.canonicalize().unwrap()});
-    let service = Service::start(vec![f.project.clone(), other.clone()], 200);
+    let service = Service::start(vec![f.project.clone(), other.clone()]);
     let owner = sign_in(&mut f, &service.origin);
     db::upsert(&f.db, "projects", &other_id, &other_id, &other).unwrap();
     let (code, output) = exit(
@@ -617,4 +670,72 @@ fn project_syncs_only_that_project() {
         output["error"]["message"],
         "Project is removed, archived, or unavailable. Restore it in Settings → Projects first."
     );
+}
+
+#[test]
+fn a_pass_reports_its_run_when_the_service_takes_reports() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let request = parse(&["--expect-account", &owner]).unwrap();
+
+    // A service without sync heartbeats takes no report.
+    assert_eq!(exit(&request.execute(proceed)).0, 0);
+    assert_eq!(service.reports(), Vec::<Value>::new());
+
+    service.advertise_heartbeat();
+    assert_eq!(exit(&request.execute(proceed)).0, 0);
+    assert_eq!(
+        service.reports(),
+        vec![json!({
+            "deviceId": db::get(&f.db, "device").unwrap(),
+            "outcome": "synced",
+            "projects": [{"projectId": project, "written": 0, "unchanged": 0, "held": 0, "failed": 0}],
+            "error": null,
+        })]
+    );
+
+    service.fail("/v2/sync/pull", 503);
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 1, "{output}");
+    let failed = service.reports().pop().unwrap();
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(failed["error"], output["error"]["message"]);
+
+    // A report the service refuses leaves the exit code alone.
+    service.recover();
+    service.fail("/v2/sync/report", 500);
+    assert_eq!(exit(&request.execute(proceed)).0, 0);
+    assert_eq!(service.reports().len(), 3);
+}
+
+#[test]
+fn a_pass_that_never_ran_sends_no_report() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    let slot = hold_sync_slot();
+    let request = parse(&["--expect-account", &owner, "--wait", "0"]).unwrap();
+    assert_eq!(exit(&request.execute(proceed)).0, 6);
+    drop(slot);
+    service.fail("/", 401);
+    assert_eq!(exit(&request.execute(proceed)).0, 3);
+    assert_eq!(service.reports(), Vec::<Value>::new());
+}
+
+#[test]
+fn a_reported_error_fits_the_protocol_limit() {
+    assert_eq!(shorten("Cloud unavailable", 500), "Cloud unavailable");
+    let exact = "e".repeat(500);
+    assert_eq!(shorten(&exact, 500), exact);
+    // 499 one-unit characters, then emoji of two units each.
+    let long = format!("{}😀😀", "é".repeat(499));
+    let short = shorten(&long, 500);
+    assert_eq!(short, format!("{}…", "é".repeat(499)));
+    assert_eq!(short.encode_utf16().count(), 500);
+    let body = report_body("device", &[], Some(&long));
+    assert_eq!(body["error"], json!(short));
+    assert_eq!(body["outcome"], "failed");
 }

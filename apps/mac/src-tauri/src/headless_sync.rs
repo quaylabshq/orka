@@ -1,7 +1,7 @@
 //! `--orka-sync` with flags: the guarded headless sync that thencee runs when
 //! the Orka app is installed. It runs before the Tauri builder, so it never
 //! opens a window. A bare `--orka-sync` keeps its old behaviour in `main`.
-use crate::{db, projects, session_cleanup, sync, updates};
+use crate::{auth, db, projects, session_cleanup, sync, updates};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -14,6 +14,9 @@ const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--ex
 /// How long a sync waits for another sync or project operation, in seconds.
 const DEFAULT_WAIT: u64 = 300;
 const MAX_WAIT: u64 = 3600;
+
+/// How long the run's report may take before the command gives up on it.
+const REPORT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Runs `--orka-sync` with flags and returns its exit code, or `None` for any
 /// other launch, a bare `--orka-sync` included.
@@ -244,22 +247,38 @@ impl Request {
             .ok_or(Failure::UpdateInProgress)?;
         let started = Instant::now();
         let mut headless = sync::Headless::until(started + self.wait());
-        tokio::runtime::Runtime::new()
-            .map_err(|error| error.to_string())
-            .and_then(|runtime| {
-                runtime.block_on(sync::headless_once(
-                    (&scope.account, &scope.service),
-                    self.project.as_deref(),
-                    &mut headless,
-                ))
-            })
-            .map_err(|error| self.failure(error))?;
+        let runtime =
+            tokio::runtime::Runtime::new().map_err(|error| Failure::Failed(error.to_string()))?;
+        let project = self.project.as_deref();
+        let pass = runtime
+            .block_on(sync::headless_once(
+                (&scope.account, &scope.service),
+                project,
+                &mut headless,
+            ))
+            .map_err(|error| self.failure(error));
+        let duration = started.elapsed();
+        // A pass that never started, or lost its sign-in, has no run to report.
+        let error = match pass {
+            Ok(()) => None,
+            Err(Failure::Failed(error)) => Some(error),
+            Err(failure) => return Err(failure),
+        };
+        let projects = summary(&scope, project, &headless);
+        runtime.block_on(report(
+            &scope,
+            projects.as_deref().unwrap_or_default(),
+            error.as_deref(),
+        ));
+        if let Some(error) = error {
+            return Err(Failure::Failed(error));
+        }
         Ok(json!({
             "ok": true,
             "account": scope.account,
             "service": scope.service,
-            "projects": summary(&scope, self.project.as_deref(), &headless).map_err(Failure::Failed)?,
-            "durationMs": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "projects": projects.map_err(Failure::Failed)?,
+            "durationMs": u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
         }))
     }
 
@@ -277,6 +296,77 @@ impl Request {
         }
         Failure::Failed(error)
     }
+}
+
+/// Reports a finished pass with `POST /v2/sync/report`, so the account's sync
+/// status shows it. Only a service that advertises `syncHeartbeat: 1` takes
+/// reports, and only from a device it registered. This is best effort: a report
+/// that fails or takes too long changes nothing.
+async fn report(scope: &Scope, projects: &[Value], error: Option<&str>) {
+    let send = async {
+        let instance = auth::capabilities(scope.service.clone()).await?;
+        if instance["syncHeartbeat"] != 1 {
+            return Ok(());
+        }
+        let device = db::get(&scope.cache.open()?, "device")?;
+        let Some(device) = device.as_str() else {
+            return Ok(());
+        };
+        let body = report_body(device, projects, error);
+        sync::api_at(
+            &scope.account,
+            &scope.service,
+            "POST",
+            "/v2/sync/report",
+            Some(&body),
+        )
+        .await
+        .map(drop)
+    };
+    let _: Result<db::Result<()>, _> = tokio::time::timeout(REPORT_TIMEOUT, send).await;
+}
+
+/// The report of a run: the API's `syncReportRequest`, in
+/// `packages/protocol/src/sync.ts` of orka-api. `written` counts what the pull
+/// brought and applied, and `failed` the project's open errors. The app keeps
+/// no count of unchanged or held files, so those stay 0.
+fn report_body(device: &str, projects: &[Value], error: Option<&str>) -> Value {
+    let projects = projects
+        .iter()
+        .take(1000)
+        .map(|project| {
+            json!({
+                "projectId": project["id"],
+                "written": project["pulled"],
+                "unchanged": 0,
+                "held": 0,
+                "failed": project["errors"].as_array().map_or(0, Vec::len),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "deviceId": device,
+        "outcome": if error.is_some() { "failed" } else { "synced" },
+        "projects": projects,
+        "error": error.map(|error| shorten(error, 500)),
+    })
+}
+
+/// Cuts `text` to at most `limit` UTF-16 code units, the length the protocol
+/// counts, ending it with "…" if cut.
+fn shorten(text: &str, limit: usize) -> String {
+    if text.encode_utf16().count() <= limit {
+        return text.to_owned();
+    }
+    let mut units = 1;
+    let kept = text
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= limit
+        })
+        .collect::<String>();
+    format!("{kept}…")
 }
 
 /// Each active project the pass covered, `project` or all of them: what it
