@@ -8,6 +8,7 @@ mod config;
 mod credentials;
 mod desktop;
 mod error;
+mod exclude;
 mod files;
 mod git;
 mod layout;

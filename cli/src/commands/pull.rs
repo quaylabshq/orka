@@ -4,6 +4,7 @@ use crate::apply::{self, Outcome, State};
 use crate::config;
 use crate::desktop;
 use crate::error::{Error, Result};
+use crate::exclude;
 use crate::files::digest;
 use crate::git;
 use crate::layout::{self, Target, Unit};
@@ -146,7 +147,7 @@ pub fn pull() -> Result<Output> {
     for (path, _) in &visible {
         hidden.remove(path);
     }
-    let exclude_file = match git::exclude(&root, &hidden, worktrees.as_deref()) {
+    let exclude_file = match exclude::update(&root, &hidden, worktrees.as_deref()) {
         Ok(file) => Some(display(&file)),
         Err(error) => {
             warnings.push(format!(
