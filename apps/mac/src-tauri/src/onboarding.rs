@@ -1238,6 +1238,89 @@ async fn run_onboarding_command(
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn batch_sync_reports_a_new_connection_once_and_a_failure_never() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let f = crate::tests::Fixture::new();
+        let service = "http://127.0.0.1:1";
+        db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+        crate::env::test_support::install_memory_keychain();
+        let owner = db::get(&f.db, "user").unwrap();
+        let scope = (owner.as_str().unwrap(), service);
+        let second = f.root.with_file_name("second");
+        fs::create_dir(&second).unwrap();
+        let folders = [f.root.clone(), second.canonicalize().unwrap()];
+        // Setup created a project for each folder, which still has to connect.
+        let ids = [
+            f.project["id"].as_str().unwrap().to_owned(),
+            uuid::Uuid::new_v4().to_string(),
+        ];
+        let (mut created, mut missing, mut sources) = (json!({}), json!({}), json!({}));
+        for (folder, id) in folders.iter().zip(&ids) {
+            let source = uuid::Uuid::new_v4();
+            let project = json!({"id":id,"name":"Folder","sources":[{"id":source,"name":"folder","path":null}]});
+            db::upsert(&f.db, "projects", id, "", &project).unwrap();
+            let key = db::digest(folder.to_string_lossy().as_bytes());
+            created[&key] = json!(id);
+            missing[&key] = json!(uuid::Uuid::new_v4());
+            sources[folder.to_str().unwrap()] = json!(source);
+        }
+        let batch = |reviewed: bool, connected: &Value| {
+            let draft = json!({
+                "step":"syncing","reviewed":reviewed,"selected":folders,"sourceChoices":sources,
+                "projects":folders.iter().map(|path| json!({"path":path,"name":"Folder"})).collect::<Vec<_>>(),
+                "sharing":{"skill":true,"memory":true,"plan":true,"session":false,"env":false}
+            });
+            write_draft(&json!({"active":true,"owner":owner,"service":service,"connected":connected,"draft":draft}))
+                .unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counted = calls.clone();
+            let completion: Completion = Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            let result = tokio::runtime::Runtime::new().unwrap().block_on(batch_sync(
+                true,
+                true,
+                Some(scope),
+                Some(completion),
+            ));
+            (result, calls.load(Ordering::SeqCst))
+        };
+
+        let (refused, calls) = batch(false, &created);
+        assert_eq!(
+            refused.unwrap_err(),
+            "Review what will sync before connecting projects"
+        );
+        assert_eq!(calls, 0);
+        let (failed, calls) = batch(true, &missing);
+        let failed = failed.unwrap()["projects"].clone();
+        assert!(
+            failed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["status"] == "error"),
+            "{failed}"
+        );
+        assert_eq!(calls, 0);
+        let (connected, calls) = batch(true, &created);
+        let connected = connected.unwrap()["projects"].clone();
+        assert!(
+            connected
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["projectId"].is_string()),
+            "{connected}"
+        );
+        assert_eq!(calls, 1);
+    }
+
     #[test]
     fn saved_folder_recheck_distinguishes_missing_folders_and_offline_volumes() {
         let directory = tempfile::tempdir().unwrap();

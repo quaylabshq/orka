@@ -976,6 +976,51 @@ async fn snapshot_progress_is_scoped_and_freezes_the_single_discovery() {
     assert!(f.outbox().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_progress_reaches_the_callback_from_each_thread_that_reports_it() {
+    use std::{
+        collections::HashSet,
+        sync::{Arc, Mutex},
+        thread::ThreadId,
+    };
+    /// Each update with the thread that reported it.
+    #[derive(Clone, Default)]
+    struct Updates(Arc<Mutex<Vec<(ThreadId, Value)>>>);
+    impl crate::host::Progress for Updates {
+        fn report(&self, update: Value) {
+            let thread = std::thread::current().id();
+            self.0.lock().unwrap().push((thread, update));
+        }
+    }
+    let mut f = Fixture::new();
+    let mut input = prepare(&mut f);
+    sharing_tests::seed(&f);
+    let local = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .remove(0);
+    input["resourceId"] = local["resource"]["resourceId"].clone();
+    let updates = Updates::default();
+    let preview = actions::run_command(
+        "preview-share".into(),
+        input,
+        Some(Box::new(updates.clone())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["files"], local["resource"]["files"]);
+    let updates = updates.0.lock().unwrap().clone();
+    assert_eq!(updates[0].1, json!({"label":"Preparing snapshot review"}));
+    assert!(updates
+        .iter()
+        .any(|(_, update)| update["label"] == "Reading local history"));
+    assert_eq!(
+        updates.last().unwrap().1,
+        json!({"label":"Snapshot ready for review","completed":1,"total":1})
+    );
+    let threads: HashSet<_> = updates.iter().map(|(thread, _)| thread).collect();
+    assert!(threads.len() > 1, "{updates:?}");
+}
+
 #[tokio::test]
 async fn snapshot_progress_starts_before_the_project_lock_is_checked() {
     let mut f = Fixture::new();
