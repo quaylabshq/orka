@@ -128,7 +128,13 @@ export function ReviewRoles({
       size="wide"
       className="settings-migration settings-roles-review"
       closeDisabled={busy}
-      error={error}
+      error={
+        error ||
+        (changed
+          ? "Members or permissions changed. Your choices are kept. Review the roles again, then confirm."
+          : "")
+      }
+      fullWidthError
       onClose={() => {
         if (!inFlight.current) onClose();
       }}
@@ -150,12 +156,6 @@ export function ReviewRoles({
         </>
       }
     >
-      {changed && (
-        <p role="alert">
-          Members or permissions changed. Your choices are kept. Review the
-          roles again, then confirm.
-        </p>
-      )}
       <p>
         Contributors publish to the team. Consumers read, and post and reply in
         the Inbox. Everyone keeps the sharing choices on their Mac.

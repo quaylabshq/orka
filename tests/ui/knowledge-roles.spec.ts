@@ -203,6 +203,7 @@ for (const [size, viewport] of [
 test("a join before the confirmation reloads the review and keeps the Owner’s choices", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
   const settings = await settingsFixture(page, {
     knowledgeRoles: "unconverted",
     policyFailure: "conflict",
@@ -214,9 +215,12 @@ test("a join before the confirmation reloads the review and keeps the Owner’s 
   const ack = dialog.getByRole("checkbox");
   await ack.check();
   await button(dialog, "Confirm roles").click();
-  await expect(dialog.getByRole("alert").first()).toHaveText(
+  const changed = dialog.getByRole("alert").first();
+  await expect(changed).toHaveText(
     "Members or permissions changed. Your choices are kept. Review the roles again, then confirm.",
   );
+  // The Owner confirmed from the end of the list, so the message stays in view.
+  await expect(changed).toBeInViewport();
   await expect(
     dialog.getByRole("combobox", { name: "Role for Riley Park" }),
   ).toHaveText("Consumer");
