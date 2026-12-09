@@ -679,9 +679,9 @@ export function BrowserHandoffDialog({
   };
 
   const sessionTitle = candidates?.session.title || resource.title;
-  const sessionSource = handoffSourceLabel(
-    candidates?.session.source ?? resource.source,
-  );
+  const source = candidates?.session.source ?? resource.source;
+  const sessionSource = handoffSourceLabel(source);
+  const toolCallsRead = source !== "opencode" && source !== "antigravity";
   const expiresLabel = formatHandoffDate(receipt?.expiresAt);
 
   const footer = showReceipt ? (
@@ -797,13 +797,13 @@ export function BrowserHandoffDialog({
                   candidates.session.messageCount,
                   "message",
                   "messages",
-                )}{" "}
-                ·{" "}
-                {countLabel(
-                  candidates.session.toolCallCount,
-                  "tool call",
-                  "tool calls",
                 )}
+                {toolCallsRead &&
+                  ` · ${countLabel(
+                    candidates.session.toolCallCount,
+                    "tool call",
+                    "tool calls",
+                  )}`}
               </span>
             )}
           </div>
@@ -1040,7 +1040,9 @@ export function BrowserHandoffDialog({
                 <p id={toolsHintId}>
                   {hasTools
                     ? "Tool inputs and outputs are redacted and size-capped."
-                    : "This session has no tool calls."}
+                    : toolCallsRead
+                      ? "This session has no tool calls."
+                      : `Handoffs don’t include tool calls from ${sessionSource} sessions.`}
                 </p>
               </div>
               <Switch

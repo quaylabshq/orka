@@ -157,6 +157,15 @@ impl Scope {
             supports_skills: instance["browserHandoffSkills"] == 1,
         }))
     }
+
+    /// Whether the service stores handoffs from this source. One without
+    /// `assistantSources` answers OpenCode and Antigravity with a server error.
+    async fn stores_source(&self, source: &str) -> Result<bool> {
+        if !matches!(source, "opencode" | "antigravity") {
+            return Ok(true);
+        }
+        Ok(self.api("GET", "/v2/projects/capabilities", None).await?["assistantSources"] == 1)
+    }
 }
 
 pub(crate) fn browser_origin(instance: &Value) -> Result<reqwest::Url> {
@@ -192,13 +201,16 @@ pub(crate) fn checked_link(raw: &str, browser: &reqwest::Url) -> Result<String> 
 }
 
 type SentKey = (String, String, String);
+/// A handoff's exact bytes, the counts reported for them and its session source.
+type Sent = (Vec<u8>, [usize; 5], &'static str);
 
-/// What one request ID sent: its exact bytes and the counts reported for them.
+/// What one request ID sent: its exact bytes, their counts and their source.
 struct Sending {
     key: SentKey,
     selection: Value,
     body: Vec<u8>,
     summary: [usize; 5],
+    source: &'static str,
 }
 
 /// Recent unconfirmed handoffs. A retry after a timeout or lost acknowledgement
@@ -250,7 +262,7 @@ fn remember(sending: Sending) {
 }
 
 /// The bytes already sent for this request ID with the same selection.
-fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 5])>> {
+fn resend(key: &SentKey, selection: &Value) -> Result<Option<Sent>> {
     let cache = sent();
     let Some(sending) = cache.iter().find(|sending| sending.key == *key) else {
         return Ok(None);
@@ -259,7 +271,11 @@ fn resend(key: &SentKey, selection: &Value) -> Result<Option<(Vec<u8>, [usize; 5
         // Keep the original bytes recoverable after a lost acknowledgement.
         return Err("This request ID was already used for a different handoff".into());
     }
-    Ok(Some((sending.body.clone(), sending.summary)))
+    Ok(Some((
+        sending.body.clone(),
+        sending.summary,
+        sending.source,
+    )))
 }
 
 /// Map a rejected create to user copy. A secret keeps its leading code.
@@ -723,7 +739,12 @@ fn session(
         Some("claude") => "claude",
         Some("codex") => "codex",
         Some("pi") => "pi",
-        _ => return Err("Browser handoffs support Claude Code, Codex and Pi sessions.".into()),
+        Some("opencode") => "opencode",
+        Some("antigravity") => "antigravity",
+        _ => return Err(
+            "Browser handoffs support Claude Code, Codex, Pi, OpenCode and Antigravity sessions."
+                .into(),
+        ),
     };
     let project =
         governance::project(db, resource["projectId"].as_str().ok_or("Missing project")?)?;
@@ -1045,6 +1066,7 @@ pub(crate) struct Prepared {
     pub(crate) body: Value,
     /// The exact checked bytes that are sent.
     pub(crate) bytes: Vec<u8>,
+    source: &'static str,
     pub(crate) redactions: usize,
     pub(crate) messages: usize,
     pub(crate) tools: usize,
@@ -1211,6 +1233,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         #[cfg(test)]
         body,
         bytes,
+        source: session.source,
         redactions: redactor.count,
         messages: message_count(&turns),
         tools: tool_count(&turns),
@@ -1324,7 +1347,7 @@ async fn create_in(
         };
         return Err((message.into(), earlier));
     }
-    let (body, summary) = match cached {
+    let (body, summary, source) = match cached {
         Some(sent) => sent,
         None => {
             let prepared = {
@@ -1339,15 +1362,33 @@ async fn create_in(
                 prepared.memories,
                 prepared.skills,
             ];
-            remember(Sending {
-                key: key.clone(),
-                selection,
-                body: prepared.bytes.clone(),
-                summary,
-            });
-            (prepared.bytes, summary)
+            (prepared.bytes, summary, prepared.source)
         }
     };
+    match scope.stores_source(source).await {
+        Ok(true) => {}
+        Ok(false) => {
+            let message = format!(
+                "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                crate::agent_sessions::name(source)
+            );
+            return Err((message, earlier));
+        }
+        Err(error) if error == UNREACHABLE => return Err((unsent.into(), earlier)),
+        Err(error) => {
+            let preserve = earlier && error != SCOPE_CHANGED;
+            return Err((error, preserve));
+        }
+    }
+    if !earlier {
+        remember(Sending {
+            key: key.clone(),
+            selection,
+            body: body.clone(),
+            summary,
+            source,
+        });
+    }
     if let Err(error) = scope.recheck() {
         if !earlier {
             forget(key);

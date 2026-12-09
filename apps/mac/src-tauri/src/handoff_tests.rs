@@ -156,7 +156,7 @@ fn save_project(f: &mut Fixture, governed: bool) {
 fn stored_session(f: &Fixture, source: &str, records: &[Value]) -> (String, String) {
     let native_id = match source {
         "codex" => records[0]["payload"]["id"].as_str(),
-        "pi" => records[0]["id"].as_str(),
+        "pi" | "opencode" | "antigravity" => records[0]["id"].as_str(),
         _ => records[0]["sessionId"].as_str(),
     }
     .unwrap()
@@ -2831,5 +2831,313 @@ fn handoff_links_are_redacted_from_the_outgoing_snapshot() {
     assert_eq!(
         crate::session_redaction::SessionRedactor::text(&unrelated),
         unrelated
+    );
+}
+
+/// A short readable session from each source. The OpenCode and Antigravity
+/// sessions also hold every kind of record their reader leaves out, each
+/// marked "hidden".
+fn source_records(source: &str) -> Vec<Value> {
+    let cwd = "/tmp/handoff-project";
+    let id = uuid::Uuid::new_v4().to_string();
+    match source {
+        "claude" => {
+            claude_records(&[
+                user(json!("Continue")),
+                assistant(json!([{"type":"text","text":"Ok"}])),
+            ])
+            .1
+        }
+        "codex" => vec![
+            json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Continue"}]}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ok"}]}}),
+        ],
+        "pi" => vec![
+            json!({"type":"session","version":3,"id":id,"cwd":cwd}),
+            json!({"type":"message","id":"a","parentId":null,"message":{"role":"user","content":"Tune the parser"}}),
+            json!({"type":"message","id":"b","parentId":"a","message":{"role":"assistant","content":[{"type":"text","text":"Reading it"},{"type":"toolCall","id":"p1","name":"read","arguments":{"path":"parser.rs"}}]}}),
+            json!({"type":"message","id":"c","parentId":"b","message":{"role":"toolResult","toolCallId":"p1","toolName":"read","content":[{"type":"text","text":"parser source"}],"isError":false}}),
+            json!({"type":"message","id":"d","parentId":"c","message":{"role":"assistant","content":[{"type":"text","text":"Parser tuned"}]}}),
+        ],
+        "opencode" => {
+            let id = format!("ses_{}", id.replace('-', ""));
+            vec![
+                json!({"type":"opencode.session","version":1,"id":id,"cwd":cwd,"info":{"id":id,"title":"Fix login","location":{"directory":cwd}}}),
+                json!({"type":"opencode.message","message":{"id":"msg_1","type":"system","text":"Hidden system prompt"}}),
+                json!({"type":"opencode.message","message":{"id":"msg_2","type":"synthetic","text":"Hidden goal prompt"}}),
+                json!({"type":"opencode.message","message":{"id":"msg_3","type":"user","text":"Fix the login form"}}),
+                json!({"type":"opencode.message","message":{"id":"msg_4","type":"assistant","content":[
+                    {"type":"reasoning","text":"Hidden reasoning"},
+                    {"type":"tool","tool":"read","input":{"filePath":"hidden-argument.ts"},"output":"Hidden output"},
+                    {"type":"text","text":"Fixed the form"},
+                ]}}),
+                json!({"type":"opencode.message","message":{"id":"msg_5","type":"idle","outcome":"succeeded"}}),
+            ]
+        }
+        "antigravity" => vec![
+            json!({"type":"antigravity.conversation","version":1,"id":id,"cwd":cwd,"surface":"cli","title":"Build the parser"}),
+            json!({"type":"antigravity.step","index":0,"stepType":14,"role":"user","text":"Build the parser"}),
+            json!({"type":"antigravity.step","index":1,"stepType":15,"role":"assistant","thinking":"Hidden reasoning"}),
+            json!({"type":"antigravity.step","index":2,"stepType":8,"role":"tool","tool":{"name":"hidden_view_file","arguments":"{\"path\":\"hidden-argument.rs\"}"}}),
+            json!({"type":"antigravity.step","index":3,"stepType":15,"role":"assistant","text":"Parser built","thinking":"Hidden thinking"}),
+        ],
+        _ => unreachable!("{source}"),
+    }
+}
+
+fn readable_turns(turns: &[Value]) -> Vec<(&str, &str)> {
+    turns
+        .iter()
+        .filter(|turn| turn["text"] != "")
+        .map(|turn| {
+            (
+                turn["role"].as_str().unwrap(),
+                turn["text"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn tool_calls(turns: &[Value]) -> usize {
+    turns
+        .iter()
+        .map(|turn| turn["tools"].as_array().map_or(0, Vec::len))
+        .sum()
+}
+
+const ASSISTANT_TURNS: [(&str, [(&str, &str); 2]); 2] = [
+    (
+        "opencode",
+        [
+            ("user", "Fix the login form"),
+            ("assistant", "Fixed the form"),
+        ],
+    ),
+    (
+        "antigravity",
+        [("user", "Build the parser"), ("assistant", "Parser built")],
+    ),
+];
+
+#[test]
+fn opencode_and_antigravity_handoffs_send_only_the_readable_conversation() {
+    let mut f = Fixture::new();
+    signed_in(&mut f, "https://handoffs.example");
+    save_project(&mut f, false);
+    for (source, expected) in ASSISTANT_TURNS {
+        let (session, _) = stored_session(&f, source, &source_records(source));
+        let candidates = handoffs::candidates_with(&f.db, &session, None, false).unwrap();
+        assert_eq!(candidates["session"]["source"], source);
+        assert_eq!(candidates["session"]["messageCount"], 2, "{source}");
+        // Orka reads no tool calls from these sources.
+        assert_eq!(candidates["session"]["toolCallCount"], 0, "{source}");
+        for include_tools in [false, true] {
+            let prepared = prepare(&session, json!({"includeToolCalls":include_tools}));
+            assert_eq!(prepared.body["source"], source);
+            assert_eq!(prepared.body["includeToolCalls"], include_tools);
+            let turns = turns_of(&prepared);
+            assert_eq!(readable_turns(&turns), expected, "{source}");
+            assert_eq!(turns.len(), 2, "{source}");
+            assert_eq!(tool_calls(&turns), 0, "{source}");
+            assert_eq!((prepared.messages, prepared.tools), (2, 0), "{source}");
+            let text = prepared.body.to_string().to_lowercase();
+            assert!(!text.contains("hidden"), "{source}: {text}");
+        }
+    }
+}
+
+fn capabilities(assistant_sources: bool) -> (String, u16, Value) {
+    let mut capabilities = json!({"piSessions":1,"openCodeSessions":1,"antigravitySessions":1});
+    if assistant_sources {
+        capabilities["assistantSources"] = json!(1);
+    }
+    ("GET /v2/projects/capabilities".into(), 200, capabilities)
+}
+
+fn handoff_receipt(browser: &str) -> (String, u16, Value) {
+    (
+        "POST /v2/handoffs".into(),
+        201,
+        json!({"id":uuid::Uuid::new_v4().to_string(),"url":format!("{browser}/handoff/{}", "c".repeat(64)),"createdAt":"2026-12-09T00:00:00Z","expiresAt":"2026-12-16T00:00:00Z"}),
+    )
+}
+
+#[tokio::test]
+async fn opencode_and_antigravity_handoffs_are_sent_only_to_a_service_that_stores_them() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    for (source, expected) in ASSISTANT_TURNS {
+        // Without browser handoffs, nothing else is asked.
+        let service = Service::start(
+            vec![
+                (
+                    "GET /v2/instance".into(),
+                    200,
+                    json!({"version":1,"auth":{"browserOrigin":browser}}),
+                ),
+                capabilities(true),
+            ],
+            None,
+        )
+        .await;
+        let mut input = signed_in(&mut f, &service.url);
+        save_project(&mut f, false);
+        input["sessionId"] = json!(stored_session(&f, source, &source_records(source)).0);
+        review(&f.db, &mut input);
+        assert_eq!(
+            handoffs::create(input).await.unwrap_err(),
+            handoffs::UNSUPPORTED
+        );
+        assert_eq!(service.routes(), vec!["GET /v2/instance"]);
+
+        // A service that predates `assistantSources` would fail this insert
+        // with a server error, so the handoff is not sent. Once the service
+        // is updated, the same request goes through.
+        let service = Service::start(
+            vec![
+                instance(browser),
+                capabilities(false),
+                capabilities(true),
+                handoff_receipt(browser),
+            ],
+            None,
+        )
+        .await;
+        let mut input = signed_in(&mut f, &service.url);
+        input["sessionId"] = json!(stored_session(&f, source, &source_records(source)).0);
+        input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        review(&f.db, &mut input);
+        let error = handoffs::create_outcome(input.clone()).await.unwrap_err();
+        assert_eq!(
+            error.message,
+            format!(
+                "This Orka service doesn’t support browser handoffs from {} sessions yet. Update the service and try again.",
+                crate::agent_sessions::name(source)
+            )
+        );
+        assert_eq!(error.kind, "general");
+        assert!(!error.preserve_request_id);
+        assert_eq!(
+            service.routes(),
+            vec!["GET /v2/instance", "GET /v2/projects/capabilities"]
+        );
+        assert!(service.raw_bodies("POST /v2/handoffs").is_empty());
+        assert!(f.outbox().is_empty());
+
+        let created = handoffs::create(input).await.unwrap();
+        assert_eq!(created["messageCount"], 2);
+        assert_eq!(created["toolCallCount"], 0);
+        assert_eq!(
+            service.routes()[2..],
+            [
+                "GET /v2/instance",
+                "GET /v2/projects/capabilities",
+                "POST /v2/handoffs"
+            ]
+        );
+        let body = service.body("POST /v2/handoffs").unwrap();
+        assert_eq!(body["source"], source);
+        assert_eq!(readable_turns(body["turns"].as_array().unwrap()), expected);
+        assert!(f.outbox().is_empty());
+    }
+
+    // Claude, Codex and Pi handoffs never ask for the capability.
+    for source in ["claude", "codex", "pi"] {
+        let service = Service::start(
+            vec![
+                instance(browser),
+                capabilities(false),
+                handoff_receipt(browser),
+            ],
+            None,
+        )
+        .await;
+        let mut input = signed_in(&mut f, &service.url);
+        input["sessionId"] = json!(stored_session(&f, source, &source_records(source)).0);
+        review(&f.db, &mut input);
+        handoffs::create(input).await.unwrap();
+        assert_eq!(
+            service.routes(),
+            vec!["GET /v2/instance", "POST /v2/handoffs"],
+            "{source}"
+        );
+        assert_eq!(service.body("POST /v2/handoffs").unwrap()["source"], source);
+    }
+}
+
+#[tokio::test]
+async fn only_me_copies_keep_the_readable_pi_opencode_and_antigravity_conversation() {
+    const SAVE: &str = "POST /v2/cloud/private-items?metadata=1";
+    let mut f = Fixture::new();
+    let service = Service::start(
+        vec![
+            (SAVE.into(), 200, json!({"revision":1})),
+            capabilities(false),
+        ],
+        None,
+    )
+    .await;
+    let mut input = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    input["projectId"] = f.project["id"].clone();
+    for (source, expected) in [
+        (
+            "pi",
+            vec![
+                ("user", "Tune the parser"),
+                ("assistant", "Reading it"),
+                ("assistant", "Parser tuned"),
+            ],
+        ),
+        ("opencode", ASSISTANT_TURNS[0].1.to_vec()),
+        ("antigravity", ASSISTANT_TURNS[1].1.to_vec()),
+    ] {
+        let (session, _) = stored_session(&f, source, &source_records(source));
+        input["resourceId"] = json!(session);
+        for include_tools in [false, true] {
+            input["includeToolCalls"] = json!(include_tools);
+            // The service has no copy yet.
+            let preview = crate::private_cloud::run("preview-private-cloud", &input)
+                .await
+                .unwrap();
+            assert_eq!(preview["saved"], false, "{source}");
+            input["snapshotHash"] = preview["snapshotHash"].clone();
+            input["expectedRevision"] = preview["expectedRevision"].clone();
+            let saved = crate::private_cloud::run("save-private-cloud", &input)
+                .await
+                .unwrap();
+            assert_eq!(saved["revision"], 1);
+            let body: Value =
+                serde_json::from_slice(service.raw_bodies(SAVE).last().unwrap()).unwrap();
+            assert_eq!(body["id"], session);
+            assert_eq!(body["kind"], "session");
+            assert_eq!(body["expectedRevision"], 0);
+            assert_eq!(body["toolDetailsConsent"] == "selected", include_tools);
+            // What the service validates, stores and serves back to the person.
+            let content = &body["content"];
+            assert_eq!(content["format"], "orka-transcript-v1");
+            assert_eq!(content["provider"], source);
+            assert_eq!(content["includeToolCalls"], include_tools);
+            let turns = content["turns"].as_array().unwrap();
+            assert_eq!(readable_turns(turns), expected, "{source}");
+            assert_eq!(
+                tool_calls(turns),
+                usize::from(include_tools && source == "pi"),
+                "{source}"
+            );
+            assert!(
+                !content.to_string().to_lowercase().contains("hidden"),
+                "{source}: {content}"
+            );
+        }
+    }
+    assert_eq!(
+        service
+            .routes()
+            .iter()
+            .filter(|route| route.as_str() == SAVE)
+            .count(),
+        6
     );
 }

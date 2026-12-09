@@ -15,7 +15,8 @@ interface HandoffControls {
     | "invalid-request"
     | "bad-payload-object"
     | "conflict"
-    | "secret";
+    | "secret"
+    | "outdated-service";
   createAttempts: number;
   createdInputs: Record<string, unknown>[];
   memories: {
@@ -56,12 +57,14 @@ async function handoffFixture(
     browserHandoffSkills?: boolean;
     extraMemories?: number;
     skillCount?: number;
+    antigravitySession?: boolean;
   } = {},
 ) {
   await resourceLibraryFixture(page, {
     browserHandoffs: options.browserHandoffs ?? true,
     browserHandoffSkills: options.browserHandoffSkills,
     piSession: true,
+    antigravitySession: options.antigravitySession,
   });
   await page.evaluate(
     ({ extraMemories, skillCount, validUrl }) => {
@@ -134,6 +137,7 @@ async function handoffFixture(
             controls.candidatesError = undefined;
             throw new Error(msg);
           }
+          const antigravity = args.sessionId === "session-agy";
           return {
             session: {
               id: args.sessionId,
@@ -142,10 +146,17 @@ async function handoffFixture(
                   ? "Private session notes"
                   : args.sessionId === "session-pi"
                     ? "Private Pi session"
-                    : "My shared session",
-              source: args.sessionId === "session-pi" ? "pi" : "codex",
-              messageCount: 12,
-              toolCallCount: 4,
+                    : antigravity
+                      ? "Fixture conversation"
+                      : "My shared session",
+              source:
+                args.sessionId === "session-pi"
+                  ? "pi"
+                  : antigravity
+                    ? "antigravity"
+                    : "codex",
+              messageCount: antigravity ? 2 : 12,
+              toolCallCount: antigravity ? 0 : 4,
             },
             sessionSnapshot: {
               snapshotHash: "candidate-hash",
@@ -187,6 +198,15 @@ async function handoffFixture(
           if (controls.createBehavior === "conflict") {
             controls.createBehavior = "ok";
             throw "This request ID was already used for a different handoff";
+          }
+          if (controls.createBehavior === "outdated-service") {
+            controls.createBehavior = "ok";
+            throw {
+              kind: "general",
+              message:
+                "This Orka service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
+              preserveRequestId: false,
+            };
           }
           if (controls.createBehavior === "secret") {
             controls.createBehavior = "ok";
@@ -693,6 +713,60 @@ for (const viewport of [
       .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
       .analyze();
     expect(receiptAxe.violations).toEqual([]);
+  });
+
+  test(`hands off an Antigravity conversation once the service stores it at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await handoffFixture(page, { antigravitySession: true });
+    await openSessions(page);
+    await openHandoffFromRow(page, "Fixture conversation");
+
+    const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+    const summary = dialog.getByRole("region", { name: "Session summary" });
+    await expect(
+      summary.getByText("Antigravity", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      summary.getByText("2 messages", { exact: true }),
+    ).toBeVisible();
+    await expect(summary).not.toContainText("tool call");
+    await expect(
+      dialog.getByText(
+        "Handoffs don’t include tool calls from Antigravity sessions.",
+      ),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("switch", { name: "Include tool calls" }),
+    ).toBeDisabled();
+    const axe = await new AxeBuilder({ page })
+      .include('[role="dialog"]')
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+      .analyze();
+    expect(axe.violations).toEqual([]);
+
+    await page.evaluate(() => {
+      (window as unknown as HandoffWindow).handoffControls.createBehavior =
+        "outdated-service";
+    });
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    const alert = dialog.locator(".ui-modal-error[role='alert']");
+    await expect(alert).toHaveText(
+      "This Orka service doesn’t support browser handoffs from Antigravity sessions yet. Update the service and try again.",
+    );
+    await expect(alert).toBeInViewport();
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Handoff link ready" }),
+    ).toBeVisible();
+    const ids = await page.evaluate(() =>
+      (window as unknown as HandoffWindow).handoffControls.createdInputs.map(
+        (input) => input.requestId,
+      ),
+    );
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
   });
 }
 

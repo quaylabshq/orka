@@ -194,7 +194,9 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     let content = match kind {
         "session" => {
             let provider = match resource["source"].as_str() {
-                Some(provider @ ("codex" | "claude" | "pi")) => provider,
+                Some(provider @ ("codex" | "claude" | "pi" | "opencode" | "antigravity")) => {
+                    provider
+                }
                 _ => return Err("Unsupported session provider".into()),
             };
             let read = crate::session_forks::reading_resource(&db, &resource)?;

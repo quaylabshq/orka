@@ -509,6 +509,69 @@ test("handles an empty handoff after retrying the load", async () => {
   ).toBe(true);
 });
 
+test("hands off an OpenCode session without claiming it has no tool calls", async () => {
+  const outdated =
+    "This Orka service doesn’t support browser handoffs from OpenCode sessions yet. Update the service and try again.";
+  const seenRequestIds: string[] = [];
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    if (command === "handoff_candidates")
+      return {
+        ...defaultCandidates,
+        session: {
+          ...defaultCandidates.session,
+          source: "opencode",
+          messageCount: 2,
+          toolCallCount: 0,
+        },
+      } satisfies HandoffCandidates;
+    if (command === "create_handoff") {
+      const input = (args as { input: { requestId: string } }).input;
+      seenRequestIds.push(input.requestId);
+      if (seenRequestIds.length === 1)
+        throw { kind: "general", message: outdated, preserveRequestId: false };
+      return defaultReceipt(input.requestId, { messageCount: 2 });
+    }
+    return {};
+  });
+
+  render(
+    <BrowserHandoffDialog
+      resource={{ ...sessionResource, kind: "session", source: "opencode" }}
+      accountId="alice"
+      serviceOrigin="https://api.example"
+      linkOrigin="https://dashboard.example"
+      stale={false}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const summary = await screen.findByRole("region", {
+    name: "Session summary",
+  });
+  expect(within(summary).getByText("OpenCode")).toBeTruthy();
+  expect(within(summary).getByText("2 messages")).toBeTruthy();
+  expect(summary.textContent).not.toContain("tool call");
+  expect(
+    await screen.findByText(
+      "Handoffs don’t include tool calls from OpenCode sessions.",
+    ),
+  ).toBeTruthy();
+  expect(
+    (
+      screen.getByRole("switch", {
+        name: "Include tool calls",
+      }) as HTMLInputElement
+    ).disabled,
+  ).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(outdated);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByLabelText("Handoff link");
+  expect(seenRequestIds).toHaveLength(2);
+  expect(seenRequestIds[1]).not.toBe(seenRequestIds[0]);
+});
+
 test("rejects malformed receipt URLs and handles clipboard copy failure gracefully", async () => {
   let callCount = 0;
   vi.mocked(invoke).mockImplementation(async (command, args) => {
