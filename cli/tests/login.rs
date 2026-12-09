@@ -169,7 +169,7 @@ fn login_errors_are_explained() {
         (
             (404, json!({"error":"Not found"})),
             1,
-            "This server doesn't offer thencee sign-in yet.".into(),
+            "This server doesn't offer thencee sign-in: it is turned off there, or the server is too old for it.".into(),
         ),
         (api("invalidRequest"), 1, "Invalid request (HTTP 400)".into()),
     ];

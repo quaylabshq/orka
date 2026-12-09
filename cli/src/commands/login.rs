@@ -79,9 +79,11 @@ pub fn login(
         // and when a replayed ticket signed its sign-in out.
         (400, Some("invalid_ticket")) if !said.is_empty() => return Err(Error::sign_in(said)),
         (400, Some("invalid_ticket")) => return Err(Error::sign_in(TICKET_REFUSED)),
+        // The exchange is missing where sign-in is turned off, and on servers
+        // from before it.
         (404, _) => {
             return Err(Error::failed(
-                "This server doesn't offer thencee sign-in yet.",
+                "This server doesn't offer thencee sign-in: it is turned off there, or the server is too old for it.",
             ))
         }
         // Too many sign-ins on the connection or account; the ticket stays
