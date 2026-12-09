@@ -49,26 +49,26 @@ thencee never prints a credential. In a sandbox an assistant can also run `thenc
 
 Every command takes `--json` and then prints one JSON object with `"ok"`; failures add `"error": {"code", "message"}`.
 
-| Command                                                                            | What it does                                                                                                                                                 |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]` | Exchanges a ticket for a 30-day credential. The default server is `https://api.tryorka.ai`.                                                                  |
-| `thencee logout`                                                                   | Revokes and removes the credential.                                                                                                                          |
-| `thencee status`                                                                   | Shows the server, account, access, expiry, linked checkouts and whether Orka for Mac is installed. Offline, it shows the last known state and says so.       |
-| `thencee link [--project <id>]`                                                    | Binds the current Git checkout to a project. Without `--project` it picks the project whose repository matches the checkout's Git remote.                    |
-| `thencee pull`                                                                     | Writes the linked project's shared memory, instruction files, skills and plans into the checkout, once.                                                      |
-| `thencee share <path> [--project <id>]`                                            | Shares one instruction file (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`), Claude memory file, Codex or Claude plan, or skill folder. Needs write access. |
+| Command                                                                            | What it does                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]` | Exchanges a ticket for a 30-day credential. The default server is `https://api.tryorka.ai`.                                                                    |
+| `thencee logout`                                                                   | Revokes and removes the credential.                                                                                                                            |
+| `thencee status`                                                                   | Shows the server, account, access, expiry, linked checkouts and whether the Orka desktop app is installed. Offline, it shows the last known state and says so. |
+| `thencee link [--project <id>]`                                                    | Binds the current Git checkout to a project. Without `--project` it picks the project whose repository matches the checkout's Git remote.                      |
+| `thencee pull`                                                                     | Writes the linked project's shared memory, instruction files, skills and plans into the checkout, once.                                                        |
+| `thencee share <path> [--project <id>]`                                            | Shares one instruction file (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`), Claude memory file, Codex or Claude plan, or skill folder. Needs write access.   |
 
 `link` refuses the home folder, disk roots and system folders. `share` reports the service's answer: published, waiting for an owner's review, a conflict, held aside, rejected, or a review that is already closed. When the files already match the shared version, it says so and sends nothing. So when the answer is lost on the way, running the same command again is safe: a share that arrived is already shared, and one that didn't is sent again with the same request ID.
 
 Like the app, a share names the shared items it may draw on, so that what you write from restricted items stays restricted: the memories, skills and instruction files that pulls wrote into this checkout and that an assistant in the current folder could read. Instruction files count in their own folder and below, memories within their scope, and plans don't count.
 
-| Exit code | Meaning                                                            |
-| --------- | ------------------------------------------------------------------ |
-| 0         | Done                                                               |
-| 1         | Error                                                              |
-| 2         | Usage error                                                        |
-| 3         | Sign-in needed, expired or revoked                                 |
-| 4         | Refused because Orka for Mac keeps folders on this machine in sync |
+| Exit code | Meaning                                                               |
+| --------- | --------------------------------------------------------------------- |
+| 0         | Done                                                                  |
+| 1         | Error                                                                 |
+| 2         | Usage error                                                           |
+| 3         | Sign-in needed, expired or revoked                                    |
+| 4         | Refused because the desktop app keeps folders on this machine in sync |
 
 ## What is written where
 
@@ -96,9 +96,9 @@ A pull removes only files that thencee wrote, when their item was deleted or mov
 
 `.thencee/` and each file or skill folder that thencee wrote or staged, and Git doesn't track, go in a marked block of Git's own exclude file (`.git/info/exclude`), never in `.gitignore`. Files that were already there and anything Git tracks stay visible. To commit a pulled file, add it with `git add --force`; once Git tracks it, thencee leaves it out of the block. The exclude file is shared by all worktrees of a repository.
 
-## Orka for Mac on the same machine
+## The desktop app on the same machine
 
-When Orka for Mac is installed it keeps folders in sync, so thencee doesn't write into them: `link` and `pull` stop with exit code 4 and ask you to connect the folder in the app. `status`, `login`, `logout` and `share` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications`, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka` on Windows, and the app's data folder.
+When the Orka desktop app (Orka for Mac on macOS) is installed it keeps folders in sync, so thencee doesn't write into them: `link` and `pull` stop with exit code 4, name what they found and ask you to connect the folder in the app. `status`, `login`, `logout` and `share` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications`, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka` on Windows, and the app's data folder. The data folder can stay behind after you uninstall the app; if you don't need its data, removing it lets thencee write again.
 
 ## Development
 

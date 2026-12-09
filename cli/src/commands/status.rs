@@ -2,12 +2,11 @@ use super::{days_left, describe_date, describe_expiry, describe_grant, in_days, 
 use crate::api::{self, Api};
 use crate::config::{self, Link};
 use crate::credentials::{self, Origin, SIGN_IN};
-use crate::desktop;
+use crate::desktop::{self, Found};
 use crate::error::{Kind, Result};
 use crate::paths::display;
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::path::Path;
 
 pub fn status() -> Result<Output> {
     let mut config = config::load()?;
@@ -15,7 +14,11 @@ pub fn status() -> Result<Output> {
     let desktop = desktop::installed();
     let keyring = credentials::system_keyring();
     let mut lines = Vec::new();
-    let mut json = json!({"links":links,"desktop":{"installed":desktop.is_some(),"path":desktop.as_deref().map(display)}});
+    let mut json = json!({"links":links,"desktop":{
+        "installed":desktop.is_some(),
+        "path":desktop.as_ref().map(|found| display(&found.path)),
+        "dataFolderOnly":desktop.as_ref().is_some_and(|found| !found.app),
+    }});
     let Some(credential) = credentials::current(&config, keyring.as_ref())? else {
         lines.push(if config.session.is_some() {
             format!("The stored thencee credential is missing. {SIGN_IN}")
@@ -24,7 +27,7 @@ pub fn status() -> Result<Output> {
         });
         json["signedIn"] = json!(false);
         json["state"] = json!("signed_out");
-        return Ok(finish(lines, json, &links, desktop.as_deref()).with_code(Kind::SignIn));
+        return Ok(finish(lines, json, &links, desktop.as_ref()).with_code(Kind::SignIn));
     };
     let session = config
         .session
@@ -147,7 +150,7 @@ pub fn status() -> Result<Output> {
     json["grant"] = grant;
     json["credential"] = json!(credential.origin.key());
     json["checkedAt"] = json!(checked_at);
-    let output = finish(lines, json, &links, desktop.as_deref());
+    let output = finish(lines, json, &links, desktop.as_ref());
     Ok(match state {
         "revoked" | "expired" => output.with_code(Kind::SignIn),
         "unavailable" => output.with_code(Kind::Failed),
@@ -155,7 +158,7 @@ pub fn status() -> Result<Output> {
     })
 }
 
-fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&Path>) -> Output {
+fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&Found>) -> Output {
     if links.is_empty() {
         lines.push("Linked checkouts: none".into());
     } else {
@@ -174,12 +177,18 @@ fn finish(mut lines: Vec<String>, json: Value, links: &[Link], desktop: Option<&
             ));
         }
     }
+    let app = desktop::APP;
     lines.push(match desktop {
-        Some(path) => format!(
-            "Orka for Mac: installed ({}). It keeps folders in sync here, so `thencee link` and `thencee pull` are turned off.",
-            display(path)
+        Some(found) if found.app => format!(
+            "{app}: installed ({}). It keeps folders in sync here, so `thencee link` and `thencee pull` are turned off.",
+            display(&found.path)
         ),
-        None => "Orka for Mac: not installed".into(),
+        Some(found) => format!(
+            "{app}: its data folder is at {}, so `thencee link` and `thencee pull` are turned off. {}",
+            display(&found.path),
+            found.uninstalled()
+        ),
+        None => format!("{app}: not installed"),
     });
     let mut text = lines.join("\n");
     text.push('\n');

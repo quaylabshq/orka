@@ -1,13 +1,45 @@
-//! Detects Orka for Mac, the desktop app, without touching its locks or files.
-//! When it's installed it owns sync on this machine, so thencee doesn't write
-//! into folders.
+//! Detects the Orka desktop app without touching its locks or files. When
+//! it's installed it owns sync on this machine, so thencee doesn't write into
+//! folders.
 
 use crate::error::{Error, Result};
-use crate::paths;
+use crate::paths::{self, display};
 use std::path::{Path, PathBuf};
 
-/// The first sign of an installed desktop app, if any.
-pub fn installed() -> Option<PathBuf> {
+/// The desktop app's name on this platform.
+pub const APP: &str = if cfg!(target_os = "macos") {
+    "Orka for Mac"
+} else {
+    "Orka"
+};
+
+/// A sign of the desktop app on this machine.
+pub struct Found {
+    pub path: PathBuf,
+    /// False when only the app's data folder is there, as after uninstalling.
+    pub app: bool,
+}
+
+impl Found {
+    /// Why `link` and `pull` don't write here.
+    pub fn reason(&self) -> String {
+        let path = display(&self.path);
+        if self.app {
+            format!("{APP} is installed on this machine ({path}), so it keeps this checkout in sync. Connect the folder in the app instead; thencee won't write into folders here.")
+        } else {
+            format!("{APP}'s data folder is on this machine ({path}), so thencee treats {APP} as installed and won't write into folders here. {}", self.uninstalled())
+        }
+    }
+
+    /// What to do when the app is gone but its data folder isn't.
+    pub fn uninstalled(&self) -> String {
+        format!("If you've uninstalled {APP} and don't need its data, removing that folder lets thencee write here.")
+    }
+}
+
+/// The first sign of the desktop app, if any: the app itself, or else its
+/// data folder.
+pub fn installed() -> Option<Found> {
     let (system, home, data, local_app_data) = match paths::test_home() {
         Some(test) => (
             test.join("system"),
@@ -22,18 +54,21 @@ pub fn installed() -> Option<PathBuf> {
             std::env::var_os("LOCALAPPDATA").map(PathBuf::from),
         ),
     };
-    candidates(&system, &home, data.as_deref(), local_app_data.as_deref())
-        .into_iter()
-        .find(|path| path.exists())
+    let (apps, data) = candidates(&system, &home, data.as_deref(), local_app_data.as_deref());
+    let found = |path: &PathBuf| path.exists();
+    apps.into_iter()
+        .find(found)
+        .map(|path| Found { path, app: true })
+        .or_else(|| data.filter(found).map(|path| Found { path, app: false }))
 }
 
-/// Where the desktop app leaves a trace on this platform.
+/// Where the desktop app is installed on this platform, and its data folder.
 fn candidates(
     system: &Path,
     home: &Path,
     data: Option<&Path>,
     local_app_data: Option<&Path>,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, Option<PathBuf>) {
     let mut found = Vec::new();
     if cfg!(target_os = "macos") {
         found.push(system.join("Applications/Orka.app"));
@@ -48,16 +83,13 @@ fn candidates(
         found.extend(local_app_data.map(|path| path.join("Orka").join("uninstall.exe")));
     }
     // The app's data root, from `db::base_root`.
-    found.extend(data.map(|path| path.join("com.orka.v1")));
-    found
+    (found, data.map(|path| path.join("com.orka.v1")))
 }
-
-pub const OWNS_SYNC: &str = "Orka for Mac is installed on this machine, so it keeps this checkout in sync. Connect the folder in the app instead; thencee won't write into folders here.";
 
 /// Refuses commands that write into folders when the desktop app is installed.
 pub fn refuse_writes() -> Result<()> {
     match installed() {
-        Some(_) => Err(Error::desktop(OWNS_SYNC)),
+        Some(found) => Err(Error::desktop(found.reason())),
         None => Ok(()),
     }
 }
@@ -68,13 +100,13 @@ mod tests {
 
     #[test]
     fn data_root_counts_on_every_platform() {
-        let found = candidates(
+        let (found, data) = candidates(
             Path::new("/"),
             Path::new("/home/me"),
             Some(Path::new("/data")),
             None,
         );
-        assert!(found.contains(&PathBuf::from("/data/com.orka.v1")));
+        assert_eq!(data, Some(PathBuf::from("/data/com.orka.v1")));
         if cfg!(target_os = "macos") {
             assert!(found.contains(&PathBuf::from("/Applications/Orka.app")));
             assert!(found.contains(&PathBuf::from("/home/me/Applications/Orka.app")));

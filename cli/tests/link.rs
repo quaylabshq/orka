@@ -146,24 +146,64 @@ fn explains_when_no_project_or_several_match() {
 
 #[test]
 fn refuses_to_write_where_the_desktop_app_is_installed() {
+    let app = if cfg!(target_os = "macos") {
+        "Orka for Mac"
+    } else {
+        "Orka"
+    };
     let server = service(projects());
     let home = signed_in(&server);
-    home.install_desktop();
     let checkout = Checkout::new("app", Some("https://github.com/org/app"));
-    for command in ["link", "pull"] {
-        let run = home.run(&checkout.root, &[command, "--json"]);
-        assert_eq!(run.code, 4, "{command}");
-        let error = run.json()["error"].clone();
-        assert_eq!(error["code"], "desktop_owns_sync");
-        assert!(error["message"]
-            .as_str()
-            .unwrap()
-            .contains("Orka for Mac is installed on this machine"));
-    }
-    assert!(server.requests().is_empty());
+    // Refused before anything is sent.
+    let refusal = |home: &Home| {
+        let sent = server.requests().len();
+        let mut messages = Vec::new();
+        for command in ["link", "pull"] {
+            let run = home.run(&checkout.root, &[command, "--json"]);
+            assert_eq!(run.code, 4, "{command}");
+            let error = run.json()["error"].clone();
+            assert_eq!(error["code"], "desktop_owns_sync");
+            messages.push(error["message"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(messages[0], messages[1]);
+        assert_eq!(server.requests().len(), sent);
+        messages.remove(0)
+    };
+
+    // Only the data folder: it may be left over after uninstalling.
+    home.install_desktop();
+    let data = home.path.join("data/com.orka.v1");
+    let message = refusal(&home);
+    assert_eq!(
+        message,
+        format!("{app}'s data folder is on this machine ({}), so thencee treats {app} as installed and won't write into folders here. If you've uninstalled {app} and don't need its data, removing that folder lets thencee write here.", data.display())
+    );
     let run = home.run(&checkout.root, &["status"]);
     assert!(
-        run.stdout.contains("Orka for Mac: installed"),
+        run.stdout
+            .contains(&format!("{app}: its data folder is at {}", data.display())),
+        "{}",
+        run.stdout
+    );
+
+    // The app itself is named, without the hint.
+    let installed = if cfg!(target_os = "macos") {
+        home.path.join("system/Applications/Orka.app")
+    } else if cfg!(windows) {
+        home.path.join("data/Orka/uninstall.exe")
+    } else {
+        home.path.join("system/usr/bin/orka")
+    };
+    std::fs::create_dir_all(&installed).unwrap();
+    let message = refusal(&home);
+    assert_eq!(
+        message,
+        format!("{app} is installed on this machine ({}), so it keeps this checkout in sync. Connect the folder in the app instead; thencee won't write into folders here.", installed.display())
+    );
+    let run = home.run(&checkout.root, &["status"]);
+    assert!(
+        run.stdout
+            .contains(&format!("{app}: installed ({})", installed.display())),
         "{}",
         run.stdout
     );
