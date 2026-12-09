@@ -768,6 +768,33 @@ mod tests {
         assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 
+    /// A rule is thencee's only when the line Git names holds that very
+    /// rule, inside a block: not when the line holds another, as after a
+    /// pull rewrote the file, nor outside the blocks, nor in another file.
+    #[test]
+    fn only_rules_on_a_blocks_own_lines_are_managed() {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let info = root.path().join(".git/info");
+        fs::create_dir_all(&info).unwrap();
+        let start = block_start(root.path());
+        fs::write(
+            info.join("exclude"),
+            format!("*.log\n{start}\n/AGENTS.md\n{BLOCK_END}\n"),
+        )
+        .unwrap();
+        let source = ".git/info/exclude";
+        assert!(managed(root.path(), source, "3", "/AGENTS.md").unwrap());
+        assert!(!managed(root.path(), source, "3", "/CLAUDE.md").unwrap());
+        assert!(!managed(root.path(), source, "1", "*.log").unwrap());
+        assert!(!managed(root.path(), ".gitignore", "3", "/AGENTS.md").unwrap());
+    }
+
     #[test]
     fn patterns_read_back_as_paths() {
         for path in [".thencee/", ".claude/skills/my skill/", "a\\b*c?[d]#e!f.md"] {
