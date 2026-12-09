@@ -1,0 +1,140 @@
+{
+  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at df39b93, unchanged apart from this note. Copy it again when the API's sign-in contract changes.",
+  "loginRequest": {
+    "ticket": "thencee_ticket_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "label": "work laptop",
+    "platform": "linux",
+    "clientVersion": "0.1.0"
+  },
+  "loginResponse": {
+    "credential": "thencee_cli_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+    "credentialId": "8f14e45f-ceea-467a-9575-6b8d7b6d3f21",
+    "expiresAt": "2027-01-08T18:00:00.000Z",
+    "accountId": "6f1ed002-ab56-4594-9d38-2c9a1e1f8a6b",
+    "server": "https://api.example.test",
+    "grant": {
+      "connectionId": "1679091c-5a88-4faf-afb5-e6087eb1b2dc",
+      "clientName": "Claude",
+      "projectIds": [
+        "c4ca4238-a0b9-4382-8dcc-509a6f75849b",
+        "c81e728d-9d4c-4f63-af06-7f89cc14862c"
+      ],
+      "personal": true,
+      "kinds": [
+        "memory",
+        "instructions",
+        "plan",
+        "skill"
+      ],
+      "write": false
+    }
+  },
+  "credentialStatus": {
+    "credentialId": "8f14e45f-ceea-467a-9575-6b8d7b6d3f21",
+    "expiresAt": "2027-01-08T18:00:00.000Z",
+    "accountId": "6f1ed002-ab56-4594-9d38-2c9a1e1f8a6b",
+    "grant": {
+      "connectionId": "1679091c-5a88-4faf-afb5-e6087eb1b2dc",
+      "clientName": "Claude",
+      "projectIds": [
+        "c4ca4238-a0b9-4382-8dcc-509a6f75849b"
+      ],
+      "personal": false,
+      "kinds": [
+        "memory",
+        "instructions",
+        "plan"
+      ],
+      "write": false
+    }
+  },
+  "invalidLoginRequests": [
+    {},
+    {
+      "ticket": "thencee_ticket_short"
+    },
+    {
+      "ticket": "thencee_cli_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
+    },
+    {
+      "ticket": "thencee_ticket_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "label": ""
+    },
+    {
+      "ticket": "thencee_ticket_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "server": "https://api.example.test"
+    }
+  ],
+  "errors": {
+    "invalidRequest": {
+      "status": 400,
+      "body": {
+        "error": "Invalid request",
+        "code": "invalid_request"
+      }
+    },
+    "invalidTicket": {
+      "status": 400,
+      "body": {
+        "error": "That thencee ticket is used, expired or unknown. Ask your assistant for a new one.",
+        "code": "invalid_ticket"
+      }
+    },
+    "replayedTicket": {
+      "status": 400,
+      "body": {
+        "error": "This ticket was already used, so the sign-in it created has been signed out. Ask your assistant for a new ticket.",
+        "code": "invalid_ticket"
+      }
+    },
+    "signInLimit": {
+      "status": 429,
+      "body": {
+        "error": "This connection has 10 thencee sign-ins. Sign one out, then run the same command again before the ticket expires.",
+        "code": "sign_in_limit"
+      }
+    },
+    "credentialInvalid": {
+      "status": 401,
+      "body": {
+        "error": "This thencee sign-in expired or was revoked. Sign in again with a new ticket.",
+        "code": "cli_credential_invalid"
+      }
+    },
+    "cliLoginUnavailable": {
+      "status": 403,
+      "body": {
+        "error": "This server has turned off thencee sign-in.",
+        "code": "cli_login_unavailable"
+      }
+    },
+    "routeUnavailable": {
+      "status": 403,
+      "body": {
+        "error": "thencee can't use this request.",
+        "code": "cli_route_unavailable"
+      }
+    },
+    "readOnly": {
+      "status": 403,
+      "body": {
+        "error": "This thencee sign-in is read-only.",
+        "code": "not_granted"
+      }
+    },
+    "projectNotGranted": {
+      "status": 403,
+      "body": {
+        "error": "Project access denied",
+        "code": "not_granted"
+      }
+    },
+    "kindNotGranted": {
+      "status": 403,
+      "body": {
+        "error": "This thencee sign-in can't save this kind of item.",
+        "code": "not_granted"
+      }
+    }
+  }
+}

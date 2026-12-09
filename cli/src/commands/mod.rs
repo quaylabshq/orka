@@ -84,38 +84,48 @@ pub fn days_left(expires_at: &str) -> Option<i64> {
     })
 }
 
-/// Whether the grant can save changes: `write`, or the `cli_writes` data type.
-/// `None` when the grant doesn't say.
+/// Whether the grant can save changes. `None` when there is no grant to read.
 pub fn writable(grant: &Value) -> Option<bool> {
-    if let Some(write) = grant["write"].as_bool() {
-        return Some(write);
-    }
-    grant["dataTypes"]
-        .as_array()
-        .map(|types| types.iter().any(|kind| kind == "cli_writes"))
+    grant["write"].as_bool()
 }
 
+/// The service's grant, `{connectionId, clientName, projectIds, personal,
+/// kinds, write}`, in words: read-only or not, its projects, the kinds of
+/// items, and whether Only me items are included.
 pub fn describe_grant(grant: &Value) -> String {
     let mut parts = vec![match writable(grant) {
         Some(true) => "read and write".to_owned(),
         Some(false) => "read-only".to_owned(),
         None => "as granted by your Hosted MCP connection".to_owned(),
     }];
-    let projects = grant["projects"]
-        .as_array()
-        .map(|projects| projects.len() as u64)
-        .or_else(|| grant["projects"].as_u64());
-    if let Some(count) = projects {
+    if let Some(projects) = grant["projectIds"].as_array() {
+        let count = projects.len();
         parts.push(format!(
             "{count} project{}",
             if count == 1 { "" } else { "s" }
         ));
     }
-    if let Some(types) = grant["dataTypes"].as_array() {
-        let names: Vec<_> = types.iter().filter_map(Value::as_str).collect();
-        if !names.is_empty() {
-            parts.push(names.join(", "));
-        }
+    if let Some(kinds) = grant["kinds"].as_array() {
+        let names: Vec<&str> = kinds
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|kind| match kind {
+                "plan" => "plans",
+                "skill" => "skills",
+                "session" => "sessions",
+                other => other,
+            })
+            .collect();
+        parts.push(match names.as_slice() {
+            [] => "no items".to_owned(),
+            [one] => (*one).to_owned(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        });
+    }
+    match grant["personal"].as_bool() {
+        Some(true) => parts.push("Only me items included".into()),
+        Some(false) => parts.push("no Only me items".into()),
+        None => {}
     }
     parts.join("; ")
 }
@@ -236,14 +246,23 @@ mod tests {
 
     #[test]
     fn grants_are_described() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/cli-login.json")).unwrap();
+        assert_eq!(
+            describe_grant(&fixture["loginResponse"]["grant"]),
+            "read-only; 2 projects; memory, instructions, plans and skills; Only me items included"
+        );
+        assert_eq!(
+            describe_grant(&fixture["credentialStatus"]["grant"]),
+            "read-only; 1 project; memory, instructions and plans; no Only me items"
+        );
         assert_eq!(
             describe_grant(
-                &json!({"write":false,"projects":["a","b"],"dataTypes":["context","cli_login"]})
+                &json!({"write":true,"projectIds":[],"kinds":["skill"],"personal":false})
             ),
-            "read-only; 2 projects; context, cli_login"
+            "read and write; 0 projects; skills; no Only me items"
         );
-        assert_eq!(writable(&json!({"dataTypes":["cli_writes"]})), Some(true));
-        assert_eq!(writable(&json!({})), None);
+        assert_eq!(writable(&Value::Null), None);
     }
 
     #[test]

@@ -5,23 +5,29 @@ mod common;
 use common::*;
 use serde_json::{json, Value};
 
-fn grant() -> Value {
-    json!({"write":true,"projects":["6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f"],"dataTypes":["context","skills","cli_login","cli_writes"]})
+/// The API's own sign-in answers.
+fn contract() -> Value {
+    fixture("cli-login.json")
 }
 
-/// A service that signs `ticket`s in as `account` with `credential`.
+fn grant() -> Value {
+    contract()["loginResponse"]["grant"].clone()
+}
+
+/// A service that signs `ticket`s in as `account` with `credential`,
+/// answering as the API's fixture does.
 fn service(account: &'static str, credential: &'static str) -> Server {
+    let contract = contract();
+    let mut login = contract["loginResponse"].clone();
+    login["credential"] = json!(credential);
+    login["accountId"] = json!(account);
+    let mut status = contract["credentialStatus"].clone();
+    status["accountId"] = json!(account);
     Server::start(
         move |request| match (request.method.as_str(), request.path()) {
-            ("POST", "/v2/cli/login") => reply(
-                201,
-                json!({"credential":credential,"credentialId":"cred-1","expiresAt":"2099-01-08T18:10:00Z","accountId":account,"server":"https://example.com","grant":grant()}),
-            ),
+            ("POST", "/v2/cli/login") => reply(201, login.clone()),
             ("GET", "/v2/profile") => reply(200, json!({"displayName":"Ada"})),
-            ("GET", "/v2/cli/credential") => reply(
-                200,
-                json!({"credentialId":"cred-1","expiresAt":"2099-01-08T18:10:00Z","accountId":account,"grant":grant()}),
-            ),
+            ("GET", "/v2/cli/credential") => reply(200, status.clone()),
             ("DELETE", "/v2/cli/credential") => reply(200, json!({"ok":true})),
             _ => reply(404, json!({"error":"Not found"})),
         },
@@ -50,7 +56,13 @@ fn login_status_and_logout() {
         "Signed in to {} as Ada ({ACCOUNT})",
         server.origin
     )));
-    assert!(run.stdout.contains("read and write"));
+    assert!(
+        run.stdout.contains(
+            "Access: read-only; 2 projects; memory, instructions, plans and skills; Only me items included."
+        ),
+        "{}",
+        run.stdout
+    );
 
     let login = &server.find("POST", "/v2/cli/login")[0];
     assert!(!login.headers.contains_key("authorization"));
@@ -86,7 +98,16 @@ fn login_status_and_logout() {
     assert_eq!(status["state"], "live");
     assert_eq!(status["accountId"], ACCOUNT);
     assert_eq!(status["credential"], "file");
-    assert_eq!(status["grant"], grant());
+    // The live grant can be narrower than the one at sign-in.
+    assert_eq!(status["grant"], contract()["credentialStatus"]["grant"]);
+    let run = home.run(&home.path, &["status"]);
+    assert!(
+        run.stdout.contains(
+            "Access: read-only; 1 project; memory, instructions and plans; no Only me items"
+        ),
+        "{}",
+        run.stdout
+    );
     assert_eq!(
         server.find("GET", "/v2/cli/credential")[0].bearer(),
         Some(CREDENTIAL)
@@ -262,7 +283,11 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
     let run = home.run(&home.path, &["status"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(run.stdout.contains("cached state"), "{}", run.stdout);
-    assert!(run.stdout.contains("read and write"));
+    assert!(
+        run.stdout.contains("read-only; 2 projects"),
+        "{}",
+        run.stdout
+    );
 
     let revoked = Server::start(|_| {
         reply(
