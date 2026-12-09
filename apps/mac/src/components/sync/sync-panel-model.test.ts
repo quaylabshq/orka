@@ -964,12 +964,15 @@ describe("Needs you", () => {
         }),
       ).map((row) => row.reason);
     const refusal =
-      "403: Publishing requires permission; save a draft or submit a suggestion";
-    expect(rejected("consumer", refusal)).toEqual([
-      "Rejected by server · You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
-    ]);
-    expect(rejected("contributor", refusal)).toEqual([
-      `Rejected by server · ${refusal}`,
+      "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
+    const notice =
+      "Rejected by server · You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+    // The service's code decides, since the role on this Mac can be stale.
+    expect(rejected("consumer", refusal)).toEqual([notice]);
+    expect(rejected("contributor", refusal)).toEqual([notice]);
+    const other = "403: Resource access denied";
+    expect(rejected("consumer", other)).toEqual([
+      `Rejected by server · ${other}`,
     ]);
     // A lost membership keeps its own message.
     expect(rejected("consumer", "403: not_member: Not a member")).toEqual([

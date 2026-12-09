@@ -430,7 +430,7 @@ export function ShareDialog({
     phase.step === "preview-failed" ||
     phase.step === "share-failed" ||
     phase.step === "conflict"
-      ? phase.error && writeError(phase.error, project)
+      ? phase.error && writeError(phase.error)
       : undefined;
   const kindIcon = resourceKindIcons[resource.kind];
   const title = preview?.title ?? resource.title;

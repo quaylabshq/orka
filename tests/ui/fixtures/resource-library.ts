@@ -36,6 +36,8 @@ export async function resourceLibraryFixture(
     restricted?: boolean;
     /** The project uses knowledge roles, and this person is a Member with this role. */
     knowledgeRole?: "contributor" | "consumer";
+    /** The service's current role when it differs from the one this Mac last saw. */
+    catalogKnowledgeRole?: "contributor" | "consumer";
     memoryAccess?: Pick<
       NonNullable<ProjectResource["access"]>,
       "mode" | "create"
@@ -287,10 +289,11 @@ export async function resourceLibraryFixture(
               })),
           ];
     // A contributor publishes in every category but ENV; a consumer reads.
+    const catalogRole = options.catalogKnowledgeRole ?? options.knowledgeRole;
     const roleAccess = Object.fromEntries(
       ["instructions", "memory", "skill", "plan", "session"].map((category) => [
         category,
-        options.knowledgeRole === "contributor"
+        catalogRole === "contributor"
           ? { mode: "publish", create: "publish" }
           : { mode: "read", create: "hidden" },
       ]),
@@ -328,7 +331,7 @@ export async function resourceLibraryFixture(
                   role: "member",
                   rolePolicies,
                   knowledgeRoles: true,
-                  knowledgeRole: options.knowledgeRole,
+                  knowledgeRole: catalogRole,
                   access: roleAccess,
                 }
               : {

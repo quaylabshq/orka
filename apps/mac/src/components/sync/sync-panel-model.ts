@@ -566,7 +566,7 @@ function itemRow(
     if (isTerminalUploadError(failed.error))
       return row(key, "uploadRejected", {
         ...subject,
-        error: writeError(failed.error, project),
+        error: writeError(failed.error),
       });
     return {
       ...row(key, "uploadFailed", { ...subject, error: failed.error }),

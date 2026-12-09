@@ -1,5 +1,4 @@
-import type { Project } from "../../types.js";
-import { consumerNotice, isConsumer } from "../access/knowledge-roles.js";
+import { consumerNotice } from "../access/knowledge-roles.js";
 
 export function localOnlyReason(
   error: string,
@@ -36,17 +35,7 @@ export function serviceMessage(error: unknown): string {
   return String(error).replace(/^(?:Error:\s*)?(?:\d{3}:\s*)?/, "");
 }
 
-export function writeError(
-  error: string,
-  project?: Pick<Project, "knowledgeRole"> | null,
-): string {
-  if (/^(?:Error:\s*)?403: knowledge_role_consumer:/.test(error))
-    return consumerNotice;
-  return isConsumer(project) &&
-    serviceStatus(error) === 403 &&
-    !/^(?:Error:\s*)?403: (?:project_archived|project_deleted|not_member):/.test(
-      error,
-    )
+export const writeError = (error: string) =>
+  /^(?:Error:\s*)?403: knowledge_role_consumer:/.test(error)
     ? consumerNotice
     : error;
-}
