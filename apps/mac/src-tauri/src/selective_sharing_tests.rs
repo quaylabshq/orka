@@ -5,7 +5,7 @@ fn input(f: &Fixture) -> Value {
     json!({"accountId":db::get(&f.db,"user").unwrap(),"serviceOrigin":"https://selected.example","projectId":f.project["id"]})
 }
 
-fn prepare(f: &mut Fixture) {
+pub(super) fn prepare(f: &mut Fixture) {
     f.project["sharing"] = json!(crate::projects::Sharing::default());
     db::upsert(
         &f.db,
@@ -1310,7 +1310,9 @@ fn corrected_share_preserves_unrelated_waiting_held_and_more_recent_attempts() {
 }
 
 /// A stand-in `opencode` that answers `session list` and `session export`
-/// from fixture files, so the test never reads the developer's history.
+/// from fixture files, so the test never reads the developer's history. Each
+/// call is logged to `calls.log`. A `fail` file fails every call, and
+/// `<id>.fail` or `<id>.sleep` (seconds) fails or delays that session's export.
 fn fake_opencode(home: &Path) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = home.join("opencode-fixtures");
@@ -1319,7 +1321,7 @@ fn fake_opencode(home: &Path) -> PathBuf {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nset -e\ncd '{0}'\n[ -f fail ] && exit 1\nif [ \"$2\" = list ]; then cat list.json; else cat \"$4.json\"; fi\n",
+            "#!/bin/sh\nset -e\ncd '{0}'\necho \"$2 $4\" >> calls.log\n[ -f fail ] && exit 1\nif [ \"$2\" = list ]; then cat list.json; exit 0; fi\n[ -f \"$4.fail\" ] && exit 1\n[ -f \"$4.sleep\" ] && sleep \"$(cat \"$4.sleep\")\"\ncat \"$4.json\"\n",
             fixtures.display()
         ),
     )
@@ -1407,13 +1409,14 @@ async fn opencode_session_discovery_mirrors_exports_and_queues_only_an_explicit_
     let prompt = crate::session_launcher::handoff_prompt(resource_id).unwrap();
     assert!(prompt["text"].as_str().unwrap().contains("Fixed it"));
 
-    let mut auto = f.project.clone();
-    auto["sharing"]["session"] = json!(true);
-    indexer::scan(&f.db, &auto).unwrap();
+    // Only when asked, a scan queues nothing for the session.
+    indexer::scan(&f.db, &f.project).unwrap();
     assert!(f
         .outbox()
         .iter()
         .all(|entry| entry["resource"]["source"] != "opencode"));
+    let mut auto = f.project.clone();
+    auto["sharing"]["session"] = json!(true);
 
     let mut request = input(&f);
     request["kind"] = json!("session");
@@ -1764,13 +1767,14 @@ async fn antigravity_conversations_are_decoded_read_only_and_queue_only_an_expli
     let prompt = crate::session_launcher::handoff_prompt(resource_id).unwrap();
     assert!(prompt["text"].as_str().unwrap().contains("Fixed it"));
 
-    let mut auto = f.project.clone();
-    auto["sharing"]["session"] = json!(true);
-    indexer::scan(&f.db, &auto).unwrap();
+    // Only when asked, a scan queues nothing for the session.
+    indexer::scan(&f.db, &f.project).unwrap();
     assert!(f
         .outbox()
         .iter()
         .all(|entry| entry["resource"]["source"] != "antigravity"));
+    let mut auto = f.project.clone();
+    auto["sharing"]["session"] = json!(true);
 
     let mut request = input(&f);
     request["kind"] = json!("session");
@@ -1917,14 +1921,14 @@ fn antigravity_snapshot_preview_keeps_governed_handoff_sources() {
 
 /// One Pi, OpenCode or Antigravity session for the fixture's project, kept the
 /// way its agent keeps it, so a test can share it and then continue it.
-struct AgentSession {
+pub(super) struct AgentSession {
     source: &'static str,
-    id: String,
+    pub(super) id: String,
     _opencode: Option<OpenCodeOverride>,
 }
 
 impl AgentSession {
-    fn start(f: &Fixture, source: &'static str) -> Self {
+    pub(super) fn start(f: &Fixture, source: &'static str) -> Self {
         let opencode = (source == "opencode").then(|| {
             std::env::set_var("ORKA_TEST_OPENCODE", fake_opencode(f._home.path()));
             OpenCodeOverride
@@ -1943,7 +1947,7 @@ impl AgentSession {
     }
 
     /// Replace the agent's history with these prompts, each with its answer.
-    fn write(&self, f: &Fixture, prompts: &[&str]) {
+    pub(super) fn write(&self, f: &Fixture, prompts: &[&str]) {
         let home = f._home.path();
         let answer = |prompt: &str| format!("Answer to {prompt}");
         match self.source {
@@ -2018,14 +2022,14 @@ impl AgentSession {
     }
 
     /// OpenCode is only listed again after its database changes.
-    fn touch_opencode(&self, f: &Fixture, contents: &str) {
+    pub(super) fn touch_opencode(&self, f: &Fixture, contents: &str) {
         let database = f._home.path().join(".local/share/opencode/opencode.db");
         fs::create_dir_all(database.parent().unwrap()).unwrap();
         fs::write(database, contents).unwrap();
     }
 
     /// The agent no longer has the session.
-    fn remove(&self, f: &Fixture) {
+    pub(super) fn remove(&self, f: &Fixture) {
         let home = f._home.path();
         match self.source {
             "pi" => fs::remove_file(
@@ -2045,14 +2049,14 @@ impl AgentSession {
     }
 
     /// The session as a fresh discovery finds it on this Mac.
-    fn discovered(&self, f: &Fixture) -> Option<Value> {
+    pub(super) fn discovered(&self, f: &Fixture) -> Option<Value> {
         indexer::discover(&f.db, &f.project, "session")
             .unwrap()
             .into_iter()
             .find(|item| item["nativeId"] == self.id)
     }
 
-    fn resource_id(&self, f: &Fixture) -> String {
+    pub(super) fn resource_id(&self, f: &Fixture) -> String {
         self.discovered(f).unwrap()["resource"]["resourceId"]
             .as_str()
             .unwrap()
@@ -2060,12 +2064,12 @@ impl AgentSession {
     }
 
     /// The hash of the agent's own copy, which a compact snapshot does not have.
-    fn native_manifest(&self, f: &Fixture) -> String {
+    pub(super) fn native_manifest(&self, f: &Fixture) -> String {
         indexer::manifest_hash(&self.discovered(f).unwrap()["resource"]["files"])
     }
 
     /// The session's row in the Library after a refresh.
-    fn listed(&self, f: &Fixture) -> Option<Value> {
+    pub(super) fn listed(&self, f: &Fixture) -> Option<Value> {
         crate::local_resources::catalog(&f.db, &f.project, "session").unwrap()["resources"]
             .as_array()
             .unwrap()
@@ -2131,7 +2135,7 @@ fn publish(f: &Fixture, resource_id: &str, compact: bool, revision: u64) -> Valu
 /// Turn on automatic session sharing for the project, as Settings saves it.
 /// A scan treats a session it no longer finds as removed only when the Codex
 /// and Claude history folders are both there to read.
-fn share_sessions_automatically(f: &mut Fixture) {
+pub(super) fn share_sessions_automatically(f: &mut Fixture) {
     fs::create_dir_all(native::claude_home().unwrap().join("projects")).unwrap();
     f.project["sharing"]["session"] = json!(true);
     db::upsert(
@@ -2144,14 +2148,14 @@ fn share_sessions_automatically(f: &mut Fixture) {
     .unwrap();
 }
 
-fn queued_for(f: &Fixture, source: &str) -> Vec<Value> {
+pub(super) fn queued_for(f: &Fixture, source: &str) -> Vec<Value> {
     f.outbox()
         .into_iter()
         .filter(|change| change["resource"]["source"] == source)
         .collect()
 }
 
-fn bindings_for(f: &Fixture, source: &str) -> Vec<Value> {
+pub(super) fn bindings_for(f: &Fixture, source: &str) -> Vec<Value> {
     db::rows(
         &f.db,
         "SELECT value FROM bindings WHERE json_extract(value,'$.base.source')=?",
@@ -2528,7 +2532,7 @@ fn an_opencode_copy_of_a_teammates_session_is_its_own_session_and_survives_a_los
 /// `collect` in `indexer.rs` at 9b8ea7e, for a session that is not open and
 /// has no upload queued. The service stores it only at the resource's current
 /// path and revision.
-fn released_deletion(f: &Fixture, binding: &Value) -> Option<Value> {
+pub(super) fn released_deletion(f: &Fixture, binding: &Value) -> Option<Value> {
     let base = &binding["base"];
     let id = base["resourceId"].as_str()?;
     if crate::pi_sessions::is_private_copy(binding)

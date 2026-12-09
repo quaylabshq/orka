@@ -9,6 +9,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
+#[path = "agent_session_sharing_tests.rs"]
+mod agent_session_sharing_tests;
 #[path = "attention_tests.rs"]
 mod attention_tests;
 #[path = "claude_memory_tests.rs"]

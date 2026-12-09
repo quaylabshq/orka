@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -19,6 +19,14 @@ use std::{
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
+
+/// How long a sync spends exporting changed sessions while it holds the
+/// project. Sessions left over are exported by a later refresh.
+pub(crate) const AUTOMATIC_EXPORTS: Duration = COMMAND_TIMEOUT;
+
+/// Sessions whose export failed earlier in this run of Orka. They are exported
+/// last, so one slow session cannot use up every sync's time.
+static FAILED_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Orka-owned mirror of OpenCode exports, one `<session id>.jsonl` per session.
 pub(crate) fn directory() -> Result<PathBuf> {
@@ -133,6 +141,10 @@ pub(crate) fn only_unsupported() -> bool {
 }
 
 fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    run_until(binary, cwd, args, Instant::now() + COMMAND_TIMEOUT)
+}
+
+fn run_until(binary: &Path, cwd: &Path, args: &[&str], deadline: Instant) -> Result<Vec<u8>> {
     let mut child = Command::new(binary)
         .args(args)
         .env("XDG_DATA_HOME", data_home()?)
@@ -151,7 +163,6 @@ fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
@@ -260,17 +271,20 @@ fn ensure_directory(directory: &Path) -> Result<()> {
 /// Bring the mirror up to date for OpenCode sessions started under `root`.
 /// `relevant` decides which listed directories belong to the connected folder
 /// (including its worktrees). Sessions OpenCode no longer lists for those
-/// directories leave the mirror; a listing failure removes nothing.
+/// directories leave the mirror; a listing failure removes nothing. No export
+/// starts or keeps running past `deadline`; `Ok(false)` means changed sessions
+/// were left for a later refresh.
 pub(crate) fn refresh(
     db: &rusqlite::Connection,
     root: &Path,
     relevant: &dyn Fn(&Path) -> bool,
-) -> Result<()> {
+    deadline: Option<Instant>,
+) -> Result<bool> {
     let Some(binary) = binary() else {
         if only_unsupported() {
             return Err("Install OpenCode 2.4 or later to list its sessions.".into());
         }
-        return Ok(());
+        return Ok(true);
     };
     let directory = directory()?;
     let key = format!("opencodeMirror:{}", root.display());
@@ -307,6 +321,7 @@ pub(crate) fn refresh(
     if sessions.len() >= 100000 {
         failures.push("OpenCode session listing reached its limit".into());
     }
+    let mut changed = Vec::new();
     for session in sessions {
         let (Some(id), Some(cwd)) = (session["id"].as_str(), session["directory"].as_str()) else {
             failures.push("Incomplete OpenCode session list entry".into());
@@ -321,26 +336,55 @@ pub(crate) fn refresh(
         }
         current.insert(id.to_owned());
         let path = directory.join(format!("{id}.jsonl"));
-        if mirrored_update(&path).is_some_and(|updated| updated == session["updated"])
-            && mirrored_cwd(&path).as_deref() == Some(Path::new(cwd))
+        if mirrored_update(&path).is_none_or(|updated| updated != session["updated"])
+            || mirrored_cwd(&path).as_deref() != Some(Path::new(cwd))
         {
+            changed.push((id, cwd));
+        }
+    }
+    let failed = |id: &str| {
+        FAILED_EXPORTS
+            .lock()
+            .is_ok_and(|failed| failed.contains(id))
+    };
+    changed.sort_by_key(|(id, _)| failed(id));
+    let mut complete = true;
+    for (id, cwd) in changed {
+        let until = Instant::now() + COMMAND_TIMEOUT;
+        let until = deadline.map_or(until, |deadline| deadline.min(until));
+        if Instant::now() >= until {
+            complete = false;
             continue;
         }
-        let exported = run(&binary, root, &["session", "export", "--standalone", id])
-            .and_then(|bytes| {
-                serde_json::from_slice::<Value>(&bytes)
-                    .map_err(|_| "Unknown OpenCode export format".into())
-            })
-            .and_then(|export| records(&export));
-        match exported {
+        let exported = run_until(
+            &binary,
+            root,
+            &["session", "export", "--standalone", id],
+            until,
+        )
+        .and_then(|bytes| {
+            serde_json::from_slice::<Value>(&bytes)
+                .map_err(|_| "Unknown OpenCode export format".into())
+        })
+        .and_then(|export| records(&export));
+        let result = match exported {
             Ok(records) if records[0]["id"] == id && records[0]["cwd"] == cwd => {
                 mirror(&directory, &records)?;
+                Ok(())
             }
-            Ok(_) => failures.push(format!(
+            Ok(_) => Err(format!(
                 "{id}: OpenCode exported a different session or directory"
             )),
-            Err(error) => failures.push(format!("{id}: {error}")),
+            Err(error) => Err(format!("{id}: {error}")),
+        };
+        if let Ok(mut failed) = FAILED_EXPORTS.lock() {
+            if result.is_ok() {
+                failed.remove(id);
+            } else {
+                failed.insert(id.to_owned());
+            }
         }
+        failures.extend(result.err());
     }
     if !failures.is_empty() {
         return Err(format!(
@@ -361,7 +405,8 @@ pub(crate) fn refresh(
             fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
     }
-    db::set(db, &key, &json!({"source": source, "sessions": listed}))
+    db::set(db, &key, &json!({"source": source, "sessions": listed}))?;
+    Ok(complete)
 }
 
 /// OpenCode identifiers: a prefix, six bytes of millisecond time and a

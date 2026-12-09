@@ -62,7 +62,9 @@ or change a teammate's session. Orka blocks a second Orka launch of the same
 file. It cannot reliably detect Pi processes started outside Orka. If Pi uses
 Node.js, make sure `node` is on the PATH available to Orka; shell-only version
 manager setup may not be available to a Mac app launched from Finder.
-Automatic Pi sharing and cross-provider launch to or from Pi are not included.
+Automatic sharing sends Pi sessions only as compact transcripts; see
+[automatic sharing](#sharing-pi-opencode-and-antigravity-sessions-automatically).
+Cross-provider launch to or from Pi is not included.
 
 ## OpenCode session discovery and sharing
 
@@ -99,8 +101,9 @@ on the Mac. Deploy the compatible API and upgrade recipient desktops before
 sharing OpenCode sessions in a project: an older desktop can read the
 conversation through its connector, but its session sync can report
 `Unknown tool`. Updated desktops keep incoming OpenCode snapshots for reading,
-export and handoffs without installing them into OpenCode. Automatic sharing is
-not included.
+export and handoffs without installing them into OpenCode. OpenCode sessions are
+also shared by
+[automatic sharing](#sharing-pi-opencode-and-antigravity-sessions-automatically).
 
 **Open in OpenCode** opens a session in an installed Terminal, Warp, or iTerm2.
 The terminal runs the CLI Orka found, by its full path, with `--session <id>`:
@@ -152,8 +155,9 @@ conversation in Antigravity untouched.
 Share one conversation through the existing snapshot preview. The uploader
 checks for `antigravitySessions: 1`, and an older service leaves the snapshot
 queued on the Mac. As with OpenCode, upgrade recipient desktops before sharing:
-an older desktop's session sync can report `Unknown tool`. Automatic sharing is
-not included.
+an older desktop's session sync can report `Unknown tool`. Antigravity
+conversations are also shared by
+[automatic sharing](#sharing-pi-opencode-and-antigravity-sessions-automatically).
 
 Antigravity has no way to import a conversation, so Orka never resumes or forks
 one. **Start in Antigravity** continues a conversation, yours or a teammate's,
@@ -186,8 +190,8 @@ collection marks it **Local edits**, the same state a changed, explicitly shared
 Codex or Claude session shows. **Share with team…** then publishes the next
 revision of the same session, at the same path, and teammates receive it as an
 update. A session that has not changed is not marked and nothing is sent, with
-automatic session sharing on or off. New turns are still shared only when you
-choose to share them.
+automatic session sharing on or off. With **Only when asked**, new turns are
+shared only when you choose to share them.
 
 Orka compares content, not revision numbers. A session stays unmarked while the
 shared revision holds the snapshot this Mac last sent, whether this Mac
@@ -208,6 +212,56 @@ the service. Without it, or without the capability for the session's own
 source, the uploader sends nothing, the snapshot stays queued on the Mac as
 waiting for a service update, and sync sends it once the service has been
 updated. Other sessions and projects keep syncing meanwhile.
+
+## Sharing Pi, OpenCode and Antigravity sessions automatically
+
+With **Share automatically** for Sessions in **Settings → General → Sharing**,
+sync shares Pi, OpenCode and Antigravity sessions of the connected folder and
+its worktrees the way it shares Codex and Claude sessions. A session is sent the
+first time sync finds it. Each later turn is sent as the next revision of the
+same session, at the path and identity the Library shows it with, from the
+revision this Mac last received. A session that has not changed since it was
+sent is not sent again by later syncs, pulls or restarts. **Only when asked**
+shares these sessions only through **Share with team…**.
+
+Sync sends a compact transcript when the service advertises
+`teamCompactSessions`, and otherwise a full redacted snapshot, as it does for
+Codex and Claude. Pi sessions are shared automatically only as compact
+transcripts: sharing the complete Pi session still needs **Include the complete
+Pi session** in a preview. Orka learns whether the service compacts sessions
+each time a sync connects to it, so Pi sessions are picked up from the sync
+after that.
+
+A service without the source's capability, or a compact OpenCode or Antigravity
+transcript without `assistantSources: 1`, is sent nothing for the session. The
+session stays queued on the Mac with "Update the Orka service to share …
+sessions automatically", shown as **Upload failed** in the Library and under
+**Sync → Needs you**. Everything else keeps syncing, and the next sync after the
+service is updated sends the session, then any turns added while it waited.
+
+Sync refreshes the OpenCode and Antigravity mirrors at most once per sync
+interval; the Library still refreshes them whenever it lists sessions. A sync
+spends at most 30 seconds exporting changed OpenCode sessions and leaves the
+rest for the next refresh. An OpenCode export that fails or does not answer in
+time is skipped for that sync and tried again at the next refresh, exported
+after the others. It records no error and does not hold the project.
+
+These sessions are never shared automatically:
+
+- Sessions of another folder, a teammate's session, and a private Orka copy of a
+  Pi session.
+- An OpenCode copy of a teammate's session, or a fork, until you continue it in
+  OpenCode. It is then shared as your own session, at its own path, never as
+  an update to the session it was copied from. Its record keeps the base and
+  mirror it was opened with, as after a selected share.
+- A session removed from the team, which stays private on this Mac, and in a
+  governed project a session whose access for you is not publish. These are not
+  suggested for approval either.
+
+A session missing from its agent or Orka's mirror is never deleted for the
+team. A session that an earlier version of Orka shared is picked up by its next
+automatic share: a full snapshot that matches the session is kept as it is, and
+a compact one is sent once.
 
 ## Codex multi-agent rollout replacements
 

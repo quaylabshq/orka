@@ -1168,8 +1168,19 @@ pub(crate) fn acknowledge_session(
             .ok_or("Missing resource")?;
         let mut binding = indexer::binding(db, id)?;
         if !binding["nativeId"].is_null() {
-            binding["previous"] = binding["base"].clone();
-            binding["base"] = receipt["event"]["resource"].clone();
+            let shared = &receipt["event"]["resource"];
+            let agent = crate::agent_sessions::snapshot_source(&input["resource"]["source"]);
+            // As after a selected share, an OpenCode copy keeps the base it was
+            // opened with: earlier versions delete that base once its mirror
+            // is gone.
+            if !agent || binding["paths"].as_array().is_none_or(Vec::is_empty) {
+                binding["previous"] = binding["base"].clone();
+                binding["base"] = shared.clone();
+            }
+            if agent {
+                // A compact snapshot differs from the agent's own session.
+                binding["writeGuard"] = json!(indexer::manifest_hash(&shared["files"]));
+            }
             db::upsert(db, "bindings", id, project, &binding)?;
         }
     }
@@ -2768,6 +2779,7 @@ impl<'a> SyncPass<'a> {
             .ok_or("Configure the service")?
             .to_string();
         let capabilities = register_device(owner, &origin, &device).await?;
+        crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
         let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
@@ -2941,23 +2953,26 @@ impl<'a> SyncPass<'a> {
                 }
                 if automatic_team_session(&q) {
                     if team_session_capabilities.is_none() {
-                        team_session_capabilities = Some(
+                        let capabilities =
                             api_at(owner, &origin, "GET", "/v2/projects/capabilities", None)
-                                .await?,
-                        );
+                                .await?;
+                        crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
+                        team_session_capabilities = Some(capabilities);
+                    }
+                    let capabilities = team_session_capabilities
+                        .as_ref()
+                        .expect("loaded capabilities");
+                    // A service without the session's source answers its upload
+                    // with a server error, which would hold every project.
+                    if let Some(upgrade) =
+                        crate::agent_sessions::automatic_wait(&input["resource"], capabilities)
+                    {
+                        return Err(upgrade);
                     }
                     let old_id = q["id"].clone();
-                    if let Some(receipt) = prepare_automatic_team_session(
-                        db,
-                        owner,
-                        &origin,
-                        p,
-                        &mut q,
-                        team_session_capabilities
-                            .as_ref()
-                            .expect("loaded capabilities"),
-                    )
-                    .await?
+                    if let Some(receipt) =
+                        prepare_automatic_team_session(db, owner, &origin, p, &mut q, capabilities)
+                            .await?
                     {
                         return Ok(Some(receipt));
                     }
@@ -3778,13 +3793,17 @@ pub(crate) fn service_error(error: &str) -> bool {
 }
 
 fn defer_upload(queued: &Value, error: &str) -> bool {
+    let source = queued["value"]["resource"]["source"].as_str().unwrap_or("");
+    let upgrade = if queued["path"] == crate::selective_sharing::QUEUE_PATH {
+        crate::agent_sessions::service_upgrade(source)
+    } else if automatic_team_session(queued) {
+        crate::agent_sessions::automatic_service_upgrade(source)
+    } else {
+        None
+    };
     consolidation_pending(queued, error)
         || error.starts_with("Local upload: ")
-        || (queued["path"] == crate::selective_sharing::QUEUE_PATH
-            && queued["value"]["resource"]["source"]
-                .as_str()
-                .and_then(crate::agent_sessions::service_upgrade)
-                .is_some_and(|upgrade| error == upgrade))
+        || upgrade.is_some_and(|upgrade| error == upgrade)
 }
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
@@ -4896,6 +4915,30 @@ mod queue_tests {
         pi["path"] = json!(crate::selective_sharing::QUEUE_PATH);
         pi["value"]["resource"]["source"] = json!("codex");
         assert!(!defer_upload(&pi, upgrade));
+    }
+
+    #[test]
+    fn automatic_agent_sessions_defer_only_while_the_service_needs_an_update() {
+        let mut row = queued(1, "session");
+        row["value"]["resource"]["kind"] = json!("session");
+        for source in crate::agent_sessions::SOURCES {
+            row["path"] = json!("/v2/sync/push");
+            row["value"]["resource"]["source"] = json!(source);
+            let automatic = crate::agent_sessions::automatic_service_upgrade(source).unwrap();
+            let selected = crate::agent_sessions::service_upgrade(source).unwrap();
+            assert!(defer_upload(&row, &automatic), "{source}");
+            assert!(!defer_upload(&row, &selected), "{source}");
+            assert!(!defer_upload(&row, "500: Unknown tool"), "{source}");
+            row["path"] = json!(crate::selective_sharing::QUEUE_PATH);
+            assert!(!defer_upload(&row, &automatic), "{source}");
+        }
+        // Another source's update and Codex sessions never wait.
+        row["path"] = json!("/v2/sync/push");
+        let opencode = crate::agent_sessions::automatic_service_upgrade("opencode").unwrap();
+        row["value"]["resource"]["source"] = json!("pi");
+        assert!(!defer_upload(&row, &opencode));
+        row["value"]["resource"]["source"] = json!("codex");
+        assert!(!defer_upload(&row, &opencode));
     }
 
     #[test]

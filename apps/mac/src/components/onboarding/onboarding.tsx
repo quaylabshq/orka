@@ -41,7 +41,7 @@ import { UpdatedTime } from "../ui/updated-time.js";
 
 const descriptions = {
   memory: ["Memories", "Project instructions and knowledge."],
-  session: ["Sessions", "Codex and Claude conversations."],
+  session: ["Sessions", "Conversations from your coding tools."],
   plan: ["Plans", "Saved files and conversation plans."],
   skill: ["Skills", "Reusable instructions and files."],
 };
