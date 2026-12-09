@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -316,6 +317,7 @@ pub fn plan_destination(root: &Path, resource: &Value) -> Result<String> {
 
 /// Mirrors `plans::project_directory`, relative to the checkout: Codex plans
 /// live in `.codex/plans`, Claude plans in `.claude/plans` or its `plansDirectory`.
+/// It reads the settings files with `settings_file`, not `fs::read`.
 pub fn plan_directory(root: &Path, source: &str) -> Result<String> {
     if source == "codex" {
         return Ok(".codex/plans".into());
@@ -329,7 +331,7 @@ pub fn plan_directory(root: &Path, source: &str) -> Result<String> {
         root.join(".claude/settings.json"),
         root.join(".claude/settings.local.json"),
     ] {
-        let Ok(bytes) = fs::read(&settings) else {
+        let Some(bytes) = settings_file(&settings)? else {
             continue;
         };
         let value: Value = serde_json::from_slice(&bytes)
@@ -341,6 +343,40 @@ pub fn plan_directory(root: &Path, source: &str) -> Result<String> {
         }
     }
     Ok(directory)
+}
+
+/// The most of a Claude settings file thencee reads.
+const SETTINGS_LIMIT: u64 = 1024 * 1024;
+
+/// A Claude settings file's bytes, or `None` when it can't be opened. This
+/// deliberately differs from the app's `plans::project_directory`, which uses
+/// `fs::read`: a checkout can hold a link to a pipe, which would block, or to
+/// a device, which would fill memory. thencee reads only a regular file,
+/// through any links, of at most 1 MiB.
+fn settings_file(path: &Path) -> Result<Option<Vec<u8>>> {
+    let Ok(metadata) = fs::metadata(path) else {
+        return Ok(None);
+    };
+    let refused = || {
+        Error::failed(format!(
+            "Can't read {}: it isn't a regular file of at most 1 MiB",
+            paths::display(path)
+        ))
+    };
+    if !metadata.is_file() || metadata.len() > SETTINGS_LIMIT {
+        return Err(refused());
+    }
+    let Ok(file) = fs::File::open(path) else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(SETTINGS_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| Error::failed(format!("Can't read {}: {error}", paths::display(path))))?;
+    if bytes.len() as u64 > SETTINGS_LIMIT {
+        return Err(refused());
+    }
+    Ok(Some(bytes))
 }
 
 /// Mirrors `native::claude_home`.
@@ -355,6 +391,27 @@ pub fn claude_home() -> Result<PathBuf> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_files_are_read_only_when_regular_and_small() {
+        let folder = tempfile::tempdir().unwrap();
+        let refused = |path: &Path| settings_file(path).unwrap_err().message;
+        let device = folder.path().join("device.json");
+        std::os::unix::fs::symlink("/dev/zero", &device).unwrap();
+        assert!(refused(&device).ends_with("isn't a regular file of at most 1 MiB"));
+        let large = folder.path().join("large.json");
+        fs::write(&large, vec![b' '; SETTINGS_LIMIT as usize + 1]).unwrap();
+        assert!(refused(&large).ends_with("isn't a regular file of at most 1 MiB"));
+        let linked = folder.path().join("linked.json");
+        fs::write(folder.path().join("dotfiles.json"), b"{}").unwrap();
+        std::os::unix::fs::symlink(folder.path().join("dotfiles.json"), &linked).unwrap();
+        assert_eq!(settings_file(&linked).unwrap(), Some(b"{}".to_vec()));
+        assert_eq!(
+            settings_file(&folder.path().join("missing.json")).unwrap(),
+            None
+        );
+    }
 
     fn file(hash: &str) -> Value {
         json!([{"path":"content.md","hash":hash,"size":1,"executable":false}])

@@ -1029,6 +1029,35 @@ fn make_pipe(path: &Path) {
     assert!(status.success());
 }
 
+/// A link to a pipe at Claude's settings never blocks a pull: thencee can't
+/// tell where Claude keeps plans, so it skips them and says why.
+#[cfg(unix)]
+#[test]
+fn a_pipe_at_claudes_settings_is_never_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    fs::create_dir_all(checkout.root.join(".claude")).unwrap();
+    make_pipe(&checkout.root.join("pipe"));
+    std::os::unix::fs::symlink(
+        checkout.root.join("pipe"),
+        checkout.root.join(".claude/settings.json"),
+    )
+    .unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["skipped"],
+        json!([{
+            "resourceId": DESIGN,
+            "title": "API design",
+            "reason": format!(
+                "Can't read {}: it isn't a regular file of at most 1 MiB",
+                checkout.root.join(".claude/settings.json").display()
+            ),
+        }])
+    );
+    assert!(checkout.root.join(".codex/plans/ship.md").is_file());
+}
+
 #[cfg(unix)]
 #[test]
 fn pipes_at_destinations_are_never_read() {
