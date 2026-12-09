@@ -278,7 +278,9 @@ pub fn folder_hashes(root: &Path) -> Result<BTreeMap<String, String>> {
         .collect()
 }
 
-fn walk_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
+/// Every file below `root`, by portable relative path, with its path. A
+/// symlink anywhere below it is an error.
+pub fn walk_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
     while let Some(folder) = pending.pop() {

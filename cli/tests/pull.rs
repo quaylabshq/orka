@@ -456,20 +456,35 @@ fn pull_writes_what_the_app_writes() {
     );
     assert!(!checkout.root.join(".codex/plans/ship.md").exists());
     assert!(!checkout.root.join(".codex/plans").exists());
-    // The kept plan stays excluded; the tracked file no longer is.
+    // What you changed, the kept plan included, shows in Git, as does the
+    // tracked file; the rest stays excluded.
     assert_eq!(
         exclude_block(&checkout),
         [
-            "/.agents/skills/review/",
-            "/.claude/plans/design/web.md",
             "/.claude/skills/review/",
             "/.thencee/",
-            "/AGENTS.md",
             "/AGENTS.md.incoming",
             "/docs/CLAUDE.md.incoming",
         ]
     );
-    assert_eq!(untracked(&checkout), Vec::<String>::new());
+    let root = checkout.root.display().to_string();
+    assert_eq!(
+        output["leftVisible"],
+        json!([
+            {"path":".agents/skills/review/","worktree":root},
+            {"path":".claude/plans/design/web.md","worktree":root},
+            {"path":"AGENTS.md","worktree":root},
+        ])
+    );
+    assert_eq!(
+        untracked(&checkout),
+        [
+            ".agents/skills/review/SKILL.md",
+            ".agents/skills/review/scripts/check.sh",
+            ".claude/plans/design/web.md",
+            "AGENTS.md",
+        ]
+    );
 
     // Taking the incoming version settles it; the staged copy goes away.
     fs::rename(
@@ -990,10 +1005,10 @@ fn edits_to_a_staged_copy_are_kept() {
         checkout.read("AGENTS.md.incoming"),
         "Half-merged: my rules plus the team's.\n"
     );
-    // It stays the copy thencee staged, out of Git's way, and the next pull
-    // says the same.
+    // Your edits make it yours, so Git shows it, and the next pull says the
+    // same.
     assert!(
-        !untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()),
+        untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()),
         "{:?}",
         untracked(&checkout)
     );
@@ -1290,8 +1305,9 @@ fn a_moved_item_keeps_its_old_copy_until_the_new_one_is_written() {
 }
 
 /// Linked worktrees share one exclude file. Each keeps its own block, so a
-/// pull in one never brings back another's pulled files as untracked, and
-/// no block hides a file another worktree has of its own.
+/// pull in one never brings back another's pulled files as untracked. Git
+/// applies every block in every worktree, so a file another worktree has of
+/// its own takes its path out of every block, and Git shows it everywhere.
 #[test]
 fn worktrees_keep_their_own_exclude_blocks() {
     let project = Project::start(false);
@@ -1320,7 +1336,11 @@ fn worktrees_keep_their_own_exclude_blocks() {
     fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
     let output = home.run(&other, &["pull", "--json"]).json();
     assert_eq!(output["staged"][0]["incoming"], "AGENTS.md.incoming");
-    assert_eq!(untracked(&checkout), Vec::<String>::new());
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(untracked(&checkout), ["AGENTS.md"]);
 
     let text = checkout.read(".git/info/exclude");
     assert_eq!(
@@ -1329,8 +1349,7 @@ fn worktrees_keep_their_own_exclude_blocks() {
         2,
         "{text}"
     );
-    // Every block applies in every worktree, so this one leaves out the
-    // AGENTS.md the other worktree has of its own, and says so.
+    // A pull here leaves the path out of its own block again, and says so.
     let output = pull(&home, &checkout);
     assert_eq!(
         output["leftVisible"],
@@ -1345,7 +1364,7 @@ fn worktrees_keep_their_own_exclude_blocks() {
     let run = home.run(&checkout.root, &["pull"]);
     assert!(
         run.stdout.contains(&format!(
-            "Left visible to Git, because another worktree has its own file there:\n  AGENTS.md (in {})\n",
+            "Left visible to Git, because a worktree has a file of yours there:\n  AGENTS.md (in {})\n",
             other.display()
         )),
         "{}",
@@ -1514,6 +1533,108 @@ fn worktrees_moved_or_deleted_by_hand() {
     let text = checkout.read(".git/info/exclude");
     assert!(!text.contains(&block(&moved)), "{text}");
     assert!(text.contains(&block(&checkout.root)), "{text}");
+}
+
+/// What `git status` shows as untracked in `root`, every file listed.
+fn shown(root: &Path) -> String {
+    git(root, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+/// Git applies every block in every worktree. A file of yours in one
+/// worktree takes its path out of all of them, also the blocks of worktrees
+/// that didn't pull, so Git shows it and won't remove the worktree.
+#[test]
+fn a_file_of_yours_leaves_every_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let third = add_worktree(&home, &checkout, "app-third");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&third, &["pull"]).code, 0);
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains("\n/AGENTS.md\n"), "{text}");
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+    let removed = std::process::Command::new("git")
+        .args(["worktree", "remove", other.to_str().unwrap()])
+        .current_dir(&checkout.root)
+        .output()
+        .unwrap();
+    assert!(!removed.status.success());
+    assert!(other.join("AGENTS.md").exists());
+}
+
+/// A pull sees the files that are there when it runs. A file you add after
+/// a pull stays hidden until the next pull, in any worktree, finds it.
+#[test]
+fn a_file_added_after_a_pull_shows_once_a_pull_finds_it() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    assert_eq!(shown(&other), "");
+
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(output["staged"][0]["incoming"], "AGENTS.md.incoming");
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+}
+
+/// A skill folder you added a file to is yours from the pull that finds it,
+/// and no block hides it, not even the block of a worktree where the folder
+/// is still thencee's.
+#[test]
+fn a_skill_folder_of_yours_leaves_every_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let added = ".claude/skills/review/local-config.json";
+    fs::write(other.join(added), "{\"mine\":true}\n").unwrap();
+    project.delete(SKILL);
+
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(output["kept"][0]["reason"], "unrecorded");
+    let worktree = other.display().to_string();
+    assert_eq!(
+        output["leftVisible"],
+        json!([
+            {"path":".agents/skills/review/","worktree":worktree},
+            {"path":".claude/skills/review/","worktree":worktree},
+        ])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains("/skills/review/\n"), "{text}");
+    assert!(shown(&other).contains(&format!("?? {added}\n")));
+}
+
+/// Exclude rules never hide a file Git tracks, so a file another worktree
+/// tracks at a path leaves the path in the blocks.
+#[test]
+fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    git(&other, &["add", "AGENTS.md"]);
+    git(&other, &["commit", "--quiet", "-m", "Rules"]);
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains("\n/AGENTS.md\n"), "{text}");
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
 }
 
 /// Names and titles teammates set print on one line, without characters that

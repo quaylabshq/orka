@@ -3,11 +3,12 @@
 //! `env::files::exclude` writes its own.
 
 use crate::error::{Error, Result};
+use crate::files::{self, digest};
 use crate::git;
 use crate::paths::{canonical, display};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -34,20 +35,20 @@ fn named(line: &str) -> Option<&str> {
 }
 
 /// A checkout of this repository, whose block stays.
-pub struct Checkout {
-    pub path: PathBuf,
+struct Checkout {
+    path: PathBuf,
     /// Whether its folder is there: a locked worktree's may be on a drive
     /// that isn't mounted.
-    pub readable: bool,
+    readable: bool,
 }
 
 /// The checkouts of this repository: the worktrees Git lists that are still
-/// there or that `git worktree lock` keeps, and those that blocks name and
-/// that are still checkouts of this repository. Git doesn't list a checkout
-/// whose Git folder is elsewhere, as with `--separate-git-dir` or a
-/// submodule, where it names that folder instead, nor one moved by hand.
-/// `None` when Git can't list its worktrees.
-pub fn checkouts(root: &Path) -> Option<Vec<Checkout>> {
+/// there or that `git worktree lock` keeps, and those that the blocks in
+/// `text` name and that are still checkouts of this repository. Git doesn't
+/// list a checkout whose Git folder is elsewhere, as with
+/// `--separate-git-dir` or a submodule, where it names that folder instead,
+/// nor one moved by hand. `None` when Git can't list its worktrees.
+fn checkouts(root: &Path, text: &str) -> Option<Vec<Checkout>> {
     let common = git::common_dir(root)?;
     let mut found = Vec::new();
     for worktree in git::worktrees(root)? {
@@ -65,7 +66,6 @@ pub fn checkouts(root: &Path) -> Option<Vec<Checkout>> {
             Err(_) => {}
         }
     }
-    let text = fs::read_to_string(git::exclude_file(root).ok()?).unwrap_or_default();
     for named in text.lines().filter_map(named) {
         let Ok(path) = canonical(Path::new(named)) else {
             continue;
@@ -80,16 +80,28 @@ pub fn checkouts(root: &Path) -> Option<Vec<Checkout>> {
     Some(found)
 }
 
+/// What a pull did with Git's exclude file.
+pub struct Update {
+    pub file: PathBuf,
+    /// The paths no block hides, because a checkout has a file of yours
+    /// there, each with that checkout.
+    pub visible: Vec<(String, PathBuf)>,
+}
+
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
 /// of `info/exclude`, never `.gitignore`. The file is found the way the app's
-/// `env::files::exclude` finds it, so worktrees share it. The blocks of the
-/// other `checkouts` stay as they are, and those of checkouts that are gone
-/// go; without the list, every other block stays.
+/// `env::files::exclude` finds it, so worktrees share it, and Git applies
+/// every block in every worktree. So a path stays in the blocks only while
+/// no checkout thencee can read has a file of yours there; otherwise it
+/// leaves every block. `recorded` gives what thencee wrote or staged in a
+/// checkout, by path with its hash, or `None` when it has no record there.
+/// The blocks of checkouts that are gone go; when Git can't list them,
+/// every other block stays.
 pub fn update(
     root: &Path,
     paths: &BTreeSet<String>,
-    checkouts: Option<&[Checkout]>,
-) -> Result<PathBuf> {
+    recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
+) -> Result<Update> {
     let file = git::exclude_file(root)?;
     let current = match fs::read_to_string(&file) {
         Ok(text) => text,
@@ -101,20 +113,111 @@ pub fn update(
             )))
         }
     };
-    let live: Option<BTreeSet<String>> = checkouts.map(|checkouts| {
+    let start = block_start(root);
+    let checkouts = checkouts(root, &current);
+    let live: Option<BTreeSet<String>> = checkouts.as_ref().map(|checkouts| {
         checkouts
             .iter()
             .map(|checkout| block_start(&checkout.path))
             .collect()
     });
-    let updated = with_block(&current, &block_start(root), paths, live.as_ref());
+    // Every path a block will hide: these, and those in the other blocks
+    // that stay.
+    let mut hidden = paths.clone();
+    let lines: Vec<&str> = current.lines().collect();
+    for (first, last) in blocks(&lines) {
+        if lines[first] != start && live.as_ref().is_none_or(|live| live.contains(lines[first])) {
+            hidden.extend(
+                lines[first + 1..last]
+                    .iter()
+                    .filter_map(|line| unpattern(line)),
+            );
+        }
+    }
+    let mut readable = vec![root.to_path_buf()];
+    readable.extend(
+        checkouts
+            .iter()
+            .flatten()
+            .filter(|checkout| checkout.readable && checkout.path != root)
+            .map(|checkout| checkout.path.clone()),
+    );
+    let pathspecs: BTreeSet<String> = hidden
+        .iter()
+        .map(|path| path.trim_end_matches('/').to_owned())
+        .collect();
+    let mut visible = Vec::new();
+    for checkout in readable {
+        let recorded = recorded(&checkout);
+        // A tracked file is never hidden. When Git can't say, every file
+        // counts as untracked.
+        let tracked = git::tracked(&checkout, &pathspecs).unwrap_or_default();
+        for path in &hidden {
+            if yours(&checkout, path, recorded.as_ref(), &tracked) {
+                visible.push((path.clone(), checkout.clone()));
+            }
+        }
+    }
+    visible.sort();
+    let removed: BTreeSet<String> = visible.iter().map(|(path, _)| path.clone()).collect();
+    let kept: BTreeSet<String> = paths.difference(&removed).cloned().collect();
+    let updated = with_block(&current, &start, &kept, live.as_ref(), &removed);
     if updated != current {
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         crate::files::atomic(&file, updated.as_bytes())?;
     }
-    Ok(file)
+    Ok(Update { file, visible })
+}
+
+/// Whether `checkout` has a file of yours at `path`, which a block would
+/// hide there: one Git doesn't track, unless thencee wrote it there and it
+/// is unchanged since. For a folder (ending in `/`), any such file in it.
+/// `recorded` is what thencee wrote or staged in the checkout; without a
+/// record, every file is yours. What thencee can't read counts as yours.
+fn yours(
+    checkout: &Path,
+    path: &str,
+    recorded: Option<&BTreeMap<String, String>>,
+    tracked: &BTreeSet<String>,
+) -> bool {
+    let relative = path.trim_end_matches('/');
+    let full = checkout.join(relative);
+    // Git doesn't look past a link or a file on the way, so nothing there is
+    // hidden.
+    if full
+        .parent()
+        .is_none_or(|parent| files::check_existing_directory(checkout, parent).is_err())
+    {
+        return false;
+    }
+    let metadata = match fs::symlink_metadata(&full) {
+        Ok(metadata) => metadata,
+        Err(error) => return error.kind() != io::ErrorKind::NotFound,
+    };
+    // Unchanged since thencee wrote or staged it.
+    let thencees = |relative: &str, file: &Path| {
+        recorded
+            .and_then(|recorded| recorded.get(relative))
+            .is_some_and(|hash| fs::read(file).is_ok_and(|bytes| digest(&bytes) == *hash))
+    };
+    if path.ends_with('/') {
+        // A folder's pattern matches only a folder.
+        if !metadata.is_dir() {
+            return false;
+        }
+        // A link in it counts as yours: thencee never writes one.
+        let Ok(found) = files::walk_files(&full) else {
+            return true;
+        };
+        found.iter().any(|(name, file)| {
+            let relative = format!("{relative}/{name}");
+            !tracked.contains(&relative) && !thencees(&relative, file)
+        })
+    } else {
+        !tracked.contains(relative) && !(metadata.is_file() && thencees(relative, &full))
+    }
 }
 
 /// Whether a rule `git check-ignore --verbose` names is a line of one of
@@ -157,7 +260,8 @@ fn blocks(lines: &[&str]) -> Vec<(usize, usize)> {
 /// several worktrees leave the shared file stable. A new block goes at the
 /// end after a blank line. Given the start lines of the `live` worktrees'
 /// blocks, any other block goes too: a removed worktree's, or one from
-/// earlier builds, which named no worktree. A block that goes takes the
+/// earlier builds, which named no worktree. The blocks that stay lose the
+/// `removed` paths, and one left empty goes. A block that goes takes the
 /// blank line that separates it. A start line of such a block with no end
 /// goes, and the lines after it stay.
 fn with_block(
@@ -165,13 +269,11 @@ fn with_block(
     start: &str,
     paths: &BTreeSet<String>,
     live: Option<&BTreeSet<String>>,
+    removed: &BTreeSet<String>,
 ) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let replaced = |line: &str| line == start || live.is_some_and(|live| !live.contains(line));
-    let found: BTreeMap<usize, usize> = blocks(&lines)
-        .into_iter()
-        .filter(|(first, _)| replaced(lines[*first]))
-        .collect();
+    let found: BTreeMap<usize, usize> = blocks(&lines).into_iter().collect();
     let mut block = Vec::new();
     if !paths.is_empty() {
         block.push(start.to_owned());
@@ -189,10 +291,23 @@ fn with_block(
             index += 1;
             continue;
         };
+        let kept: Vec<&str> = if replaced(line) {
+            Vec::new()
+        } else {
+            lines[index + 1..last]
+                .iter()
+                .copied()
+                .filter(|line| unpattern(line).is_none_or(|path| !removed.contains(&path)))
+                .collect()
+        };
         index = last + 1;
         // The block goes in the first one's place; any other copy goes.
         if line == start && !block.is_empty() {
             out.append(&mut block);
+        } else if !kept.is_empty() {
+            out.push(line.to_owned());
+            out.extend(kept.iter().map(|line| (*line).to_owned()));
+            out.push(BLOCK_END.to_owned());
         } else if out.last().is_some_and(|line| line.trim().is_empty()) {
             out.pop();
         } else if out.is_empty() && lines.get(index).is_some_and(|line| line.trim().is_empty()) {
@@ -228,6 +343,16 @@ fn pattern(path: &str) -> String {
     escaped
 }
 
+/// The path a line of a block names, as `pattern` wrote it.
+fn unpattern(line: &str) -> Option<String> {
+    let mut chars = line.strip_prefix('/')?.chars();
+    let mut path = String::new();
+    while let Some(c) = chars.next() {
+        path.push(if c == '\\' { chars.next()? } else { c });
+    }
+    Some(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,26 +368,30 @@ mod tests {
             start,
             format!("{BLOCK_START} in /work/app (managed; edits inside are replaced)")
         );
-        let text = with_block("# mine\n*.log\n", &start, &paths, None);
+        let text = with_block("# mine\n*.log\n", &start, &paths, None, &BTreeSet::new());
         assert_eq!(
             text,
             format!(
                 "# mine\n*.log\n\n{start}\n/.claude/skills/my\\ skill/\n/.thencee/\n{BLOCK_END}\n"
             )
         );
-        assert_eq!(with_block(&text, &start, &paths, None), text);
+        assert_eq!(
+            with_block(&text, &start, &paths, None, &BTreeSet::new()),
+            text
+        );
         let fewer = with_block(
             &text,
             &start,
             &BTreeSet::from([".thencee/".to_owned()]),
             None,
+            &BTreeSet::new(),
         );
         assert_eq!(
             fewer,
             format!("# mine\n*.log\n\n{start}\n/.thencee/\n{BLOCK_END}\n")
         );
         assert_eq!(
-            with_block(&fewer, &start, &BTreeSet::new(), None),
+            with_block(&fewer, &start, &BTreeSet::new(), None, &BTreeSet::new()),
             "# mine\n*.log\n"
         );
     }
@@ -273,8 +402,8 @@ mod tests {
         let first = block_start(Path::new("/work/app"));
         let second = block_start(Path::new("/work/feature"));
         let paths = BTreeSet::from(["AGENTS.md".to_owned()]);
-        let text = with_block("# mine\n", &first, &paths, None);
-        let both = with_block(&text, &second, &paths, None);
+        let text = with_block("# mine\n", &first, &paths, None, &BTreeSet::new());
+        let both = with_block(&text, &second, &paths, None, &BTreeSet::new());
         assert_eq!(
             both,
             format!(
@@ -283,27 +412,28 @@ mod tests {
         );
         let mut text = both.clone();
         for start in [&first, &second, &first, &first, &second] {
-            text = with_block(&text, start, &paths, None);
+            text = with_block(&text, start, &paths, None, &BTreeSet::new());
             assert_eq!(text, both);
         }
         // A block that changes stays in its place, and one that empties goes
         // with the blank line before it.
         let more = BTreeSet::from(["AGENTS.md".to_owned(), "CLAUDE.md".to_owned()]);
         assert_eq!(
-            with_block(&both, &first, &more, None),
+            with_block(&both, &first, &more, None, &BTreeSet::new()),
             format!("# mine\n\n{first}\n/AGENTS.md\n/CLAUDE.md\n{BLOCK_END}\n\n{second}\n/AGENTS.md\n{BLOCK_END}\n")
         );
         assert_eq!(
-            with_block(&both, &first, &BTreeSet::new(), None),
+            with_block(&both, &first, &BTreeSet::new(), None, &BTreeSet::new()),
             format!("# mine\n\n{second}\n/AGENTS.md\n{BLOCK_END}\n")
         );
-        let alone = with_block("", &first, &paths, None);
+        let alone = with_block("", &first, &paths, None, &BTreeSet::new());
         assert_eq!(
             with_block(
-                &with_block(&alone, &second, &paths, None),
+                &with_block(&alone, &second, &paths, None, &BTreeSet::new()),
                 &first,
                 &BTreeSet::new(),
-                None
+                None,
+                &BTreeSet::new()
             ),
             format!("{second}\n/AGENTS.md\n{BLOCK_END}\n")
         );
@@ -323,11 +453,14 @@ mod tests {
         );
         let worktrees = BTreeSet::from([start.clone(), live.clone()]);
         assert_eq!(
-            with_block(&text, &start, &paths, Some(&worktrees)),
+            with_block(&text, &start, &paths, Some(&worktrees), &BTreeSet::new()),
             format!("# mine\n\n{start}\n/AGENTS.md\n{BLOCK_END}\n\n{live}\n/AGENTS.md\n{BLOCK_END}\n*.log\n")
         );
         // When Git can't list the worktrees, every other block stays.
-        assert_eq!(with_block(&text, &start, &paths, None), text);
+        assert_eq!(
+            with_block(&text, &start, &paths, None, &BTreeSet::new()),
+            text
+        );
     }
 
     #[test]
@@ -337,16 +470,49 @@ mod tests {
         let paths = BTreeSet::from([".thencee/".to_owned()]);
         let text = format!("# mine\n{start}\n/.thencee/\n*.log\n");
         assert_eq!(
-            with_block(&text, &start, &paths, None),
+            with_block(&text, &start, &paths, None, &BTreeSet::new()),
             format!("# mine\n/.thencee/\n*.log\n\n{start}\n/.thencee/\n{BLOCK_END}\n")
         );
         // Another worktree's block after an unfinished one of ours stays whole.
         let text = format!("{start}\n*.log\n{other}\n/AGENTS.md\n{BLOCK_END}\n");
         assert_eq!(
-            with_block(&text, &start, &BTreeSet::new(), None),
+            with_block(&text, &start, &BTreeSet::new(), None, &BTreeSet::new()),
             format!("*.log\n{other}\n/AGENTS.md\n{BLOCK_END}\n")
         );
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(blocks(&lines), [(2, 4)]);
+    }
+
+    /// A path leaves every block: the other blocks lose its line, and one
+    /// left empty goes. Lines thencee didn't write stay.
+    #[test]
+    fn removed_paths_leave_every_block() {
+        let start = block_start(Path::new("/work/app"));
+        let other = block_start(Path::new("/work/other"));
+        let third = block_start(Path::new("/work/third"));
+        let text = format!(
+            "# mine\n\n{other}\n/AGENTS.md\n/my\\ notes.md\n{BLOCK_END}\n\n{third}\n/AGENTS.md\n{BLOCK_END}\n\n{start}\n/AGENTS.md\n{BLOCK_END}\n"
+        );
+        let live = BTreeSet::from([start.clone(), other.clone(), third.clone()]);
+        let removed = BTreeSet::from(["AGENTS.md".to_owned(), "my notes.md".to_owned()]);
+        let paths = BTreeSet::from([".thencee/".to_owned()]);
+        assert_eq!(
+            with_block(&text, &start, &paths, Some(&live), &removed),
+            format!("# mine\n\n{start}\n/.thencee/\n{BLOCK_END}\n")
+        );
+        let text = format!("{other}\n# edited\n/AGENTS.md\n{BLOCK_END}\n");
+        assert_eq!(
+            with_block(&text, &start, &BTreeSet::new(), Some(&live), &removed),
+            format!("{other}\n# edited\n{BLOCK_END}\n")
+        );
+    }
+
+    #[test]
+    fn patterns_read_back_as_paths() {
+        for path in [".thencee/", ".claude/skills/my skill/", "a\\b*c?[d]#e!f.md"] {
+            assert_eq!(unpattern(&pattern(path)).as_deref(), Some(path));
+        }
+        assert_eq!(unpattern("*.log"), None);
+        assert_eq!(unpattern("# a comment"), None);
     }
 }

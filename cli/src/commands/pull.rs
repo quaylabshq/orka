@@ -141,26 +141,23 @@ pub fn pull() -> Result<Output> {
     paths::write_json(&state_path, &report.state)?;
 
     let mut warnings = Vec::new();
-    let checkouts = exclude::checkouts(&root);
-    let readable: Vec<PathBuf> = checkouts
-        .iter()
-        .flatten()
-        .filter(|checkout| checkout.readable)
-        .map(|checkout| checkout.path.clone())
-        .collect();
-    let mut hidden = excluded(&report.state, &tracked);
-    let visible = theirs(&root, &readable, &hidden);
-    for (path, _) in &visible {
-        hidden.remove(path);
-    }
-    let exclude_file = match exclude::update(&root, &hidden, checkouts.as_deref()) {
-        Ok(file) => Some(display(&file)),
+    let hidden = excluded(&report.state, &tracked);
+    let exclusion = match exclude::update(&root, &hidden, |checkout| {
+        recorded(checkout, &root, &report.state)
+    }) {
+        Ok(update) => Exclusion {
+            file: Some(display(&update.file)),
+            visible: update.visible,
+        },
         Err(error) => {
             warnings.push(format!(
                 "Couldn't update Git's exclude file, so pulled files may show as untracked: {}",
                 error.message
             ));
-            None
+            Exclusion {
+                file: None,
+                visible: Vec::new(),
+            }
         }
     };
     Ok(summary(
@@ -169,12 +166,30 @@ pub fn pull() -> Result<Output> {
         snapshot.governed,
         &plan,
         &report,
-        Exclusion {
-            file: exclude_file,
-            visible,
-        },
+        exclusion,
         warnings,
     ))
+}
+
+/// What thencee wrote or staged in `checkout`, by path with its hash, from
+/// the record of its last pull there: for `root`, the pull just made.
+/// `None` when there is no record it can read.
+fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<String, String>> {
+    let other: State;
+    let state = if checkout == root {
+        state
+    } else {
+        other = paths::read_json(&apply::state_path(checkout).ok()?).ok()??;
+        &other
+    };
+    Some(
+        state
+            .files
+            .iter()
+            .chain(&state.staged)
+            .map(|(path, hash)| (path.clone(), hash.clone()))
+            .collect(),
+    )
 }
 
 /// What Git doesn't need to see: thencee's own folder, and each file it
@@ -206,40 +221,12 @@ fn excluded(state: &State, tracked: &BTreeSet<String>) -> BTreeSet<String> {
     excluded
 }
 
-/// The `hidden` paths where another worktree of this repository has a file
-/// or folder that its own pulls didn't write, each with the first such
-/// worktree. Every worktree's block applies in every worktree, and `git
-/// worktree remove` deletes what Git ignores, so these stay out of the
-/// block: Git shows them in both worktrees.
-fn theirs(root: &Path, worktrees: &[PathBuf], hidden: &BTreeSet<String>) -> Vec<(String, PathBuf)> {
-    let mut found: Vec<(String, PathBuf)> = Vec::new();
-    for worktree in worktrees.iter().filter(|worktree| *worktree != root) {
-        let pulled: State = apply::state_path(worktree)
-            .ok()
-            .and_then(|path| paths::read_json(&path).ok().flatten())
-            .unwrap_or_default();
-        let written = excluded(&pulled, &BTreeSet::new());
-        for path in hidden {
-            let thencees = written.iter().any(|entry| {
-                entry == path || (entry.ends_with('/') && path.starts_with(entry.as_str()))
-            });
-            if !thencees
-                && !found.iter().any(|(seen, _)| seen == path)
-                && fs::symlink_metadata(worktree.join(path.trim_end_matches('/'))).is_ok()
-            {
-                found.push((path.clone(), worktree.clone()));
-            }
-        }
-    }
-    found
-}
-
 /// What the pull did with Git's exclude file.
 struct Exclusion {
     /// The file, when the pull could update it.
     file: Option<String>,
-    /// The paths left out because another worktree has its own file there,
-    /// with that worktree.
+    /// The paths no block hides because a checkout has a file of yours
+    /// there, with that checkout.
     visible: Vec<(String, PathBuf)>,
 }
 
@@ -521,7 +508,7 @@ fn summary(
         }
     }
     if !exclusion.visible.is_empty() {
-        text.push_str("Left visible to Git, because another worktree has its own file there:\n");
+        text.push_str("Left visible to Git, because a worktree has a file of yours there:\n");
         for (path, worktree) in &exclusion.visible {
             text.push_str(&format!("  {path} (in {})\n", display(worktree)));
         }
