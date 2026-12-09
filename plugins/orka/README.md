@@ -113,6 +113,7 @@ Reads require `orka.read`. Shared writes and local maintenance require `orka.wri
 | Local installation        | `list_local_skills`, `install_skill`                                                                                                                        |
 | Session opening           | `open_session`                                                                                                                                              |
 | Cloud inbox               | `list_inbox_messages`, `read_inbox_message`, `send_inbox_message`, `list_inbox_replies`, `reply_to_inbox_message`, `update_inbox_message`                   |
+| Browser handoffs          | `list_handoffs`, `create_handoff`                                                                                                                           |
 | This Mac's sync           | `get_sync_status`, `retry_sync`, `repair_sync`                                                                                                              |
 
 `get_resource_history` and `compare_revisions` apply to memories, plans, and
@@ -146,6 +147,12 @@ Use `list_inbox_replies` with the original `messageId` to read its replies. Pass
 For sends and replies, Orka uses the recognized desktop assistant when it can identify one. If the connector cannot identify its host, the optional `sourceAgent` reports a known sender ID such as `codex`, `claude`, `opencode`, or `antigravity`. `authorName` remains the signed-in account.
 
 ## Selected sharing and handoffs
+
+On a compatible Orka Cloud service, `list_handoffs` lists active browser handoffs you created or that were shared with projects you can access. Pass `nextCursor` as `cursor` to see older handoffs. Links in the list require sign-in as the creator or a current project member. Unlisted bearer links are returned when created.
+
+Open **Advanced permissions** when approving a connection and select the permissions to list or publish browser handoffs. Existing connections can gain either permission by revoking the connection and reconnecting. Publication requires its own approval.
+
+Use `create_handoff` only when the user explicitly asks to publish a reviewed, redacted snapshot and chooses the audience. The tool uses the supplied turns and selected attachments. Set `projectId` for a members-only project link. Omit it only when the user wants anyone with the link to have access. Use a new `requestId` for a new submission and repeat it only to retry the same snapshot after an unconfirmed result. Retrying a successful unlisted create replaces the previous link.
 
 Only an explicit request authorizes publishing one selected frozen snapshot. Use `list_local_resources`, identify the actual item, `preview_share`, then `share_selected`. Pi sharing requires explicit consent to the complete saved tree, including abandoned branches and tool records or reasoning omitted from the reader. Recency alone does not identify the current conversation. Sharing once does not authorize future turns or enable automatic category sharing. Complete skills include their supporting files; arbitrary paths and ENV files cannot be shared.
 

@@ -6,7 +6,10 @@
 //! desktop. Shared connector tools get their contracts from the service catalog
 //! (`connector-tools.json`) and are intentionally absent here.
 
-use super::inbox_tools::{image_content_type_schema, source_agent_schema};
+use super::{
+    handoff_tools,
+    inbox_tools::{image_content_type_schema, source_agent_schema},
+};
 use crate::db::Result;
 use serde_json::{json, Value};
 
@@ -338,6 +341,28 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
             &["items", "nextCursor"],
         ),
         "reply_to_inbox_message" => inbox_reply(),
+        handoff_tools::LIST => closed(
+            json!({
+                "items":{"type":"array","items":closed(
+                    json!({
+                        "id":{"type":"string","format":"uuid"},
+                        "title":{"type":"string"},"creatorId":{"type":"string","format":"uuid"},
+                        "projectId":nullable("string"),"projectName":nullable("string"),
+                        "createdAt":{"type":"string"},"url":{"type":"string"}
+                    }),
+                    &["id", "title", "creatorId", "projectId", "projectName", "createdAt", "url"]
+                )},
+                "nextCursor":nullable("string")
+            }),
+            &["items", "nextCursor"],
+        ),
+        handoff_tools::CREATE => closed(
+            json!({
+                "id":{"type":"string","format":"uuid"},"url":{"type":"string"},
+                "createdAt":{"type":"string"},"expiresAt":{"type":"string"}
+            }),
+            &["id", "url", "createdAt", "expiresAt"],
+        ),
         "get_sync_status" => sync_status(),
         "retry_sync" => sync_run(false),
         "repair_sync" => sync_run(true),

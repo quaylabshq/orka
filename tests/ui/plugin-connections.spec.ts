@@ -116,6 +116,41 @@ test("desktop consent includes product feedback by default", async ({
   ).toHaveLength(0);
 });
 
+test("browser handoff permissions require individual consent", async ({
+  page,
+}) => {
+  await settingsFixture(page);
+  const dialog = await openConnection(page);
+  const advanced = dialog.getByRole("button", { name: "Advanced permissions" });
+  await advanced.click();
+  const discover = dialog.getByRole("checkbox", {
+    name: /^List browser handoffs/,
+  });
+  const publish = dialog.getByRole("checkbox", {
+    name: /^Publish a browser handoff/,
+  });
+  await expect(discover).not.toBeChecked();
+  await expect(publish).not.toBeChecked();
+  await discover.check();
+  await expect(publish).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(
+    dialog.getByText(/Read .*browser handoff details/),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Allow connection" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Connection approved");
+  const approval = (await settingsCalls(page)).find(
+    ({ command, args }) =>
+      command === "plugin_authorization" && args.operation === "approve",
+  );
+  expect(approval?.args.input).toMatchObject({
+    scopes: expect.arrayContaining(["orka.handoffs.read"]),
+  });
+  expect(approval?.args.input).not.toMatchObject({
+    scopes: expect.arrayContaining(["orka.handoffs.create"]),
+  });
+});
+
 test("consent remains fixed while loading and fits a compact window", async ({
   page,
 }) => {
@@ -1167,7 +1202,7 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   await advanced.focus();
   await page.keyboard.press("Enter");
   const checks = dialog.getByRole("checkbox");
-  await expect(checks).toHaveCount(6);
+  await expect(checks).toHaveCount(8);
   expect(await dialog.locator("footer").boundingBox()).toEqual(footer);
   const inbox = dialog.getByRole("checkbox", {
     name: /read your private cloud and team inbox/i,

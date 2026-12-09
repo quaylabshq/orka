@@ -50,6 +50,7 @@ export async function resourceLibraryFixture(
     teamSessionFiles?: boolean;
     compactTeamPreviewDisabled?: boolean;
     browserHandoffSkills?: boolean;
+    browserHandoffProjects?: boolean;
     piSession?: boolean;
     antigravitySession?: boolean;
     localSkill?: boolean;
@@ -344,6 +345,9 @@ export async function resourceLibraryFixture(
               }),
               ...(options.teamCompactSessions && { teamCompactSessions: 1 }),
               ...(options.browserHandoffSkills && { browserHandoffSkills: 1 }),
+              ...(options.browserHandoffProjects && {
+                browserHandoffProjects: 1,
+              }),
               auth: { browserOrigin: "https://dashboard.example" },
             };
           if (

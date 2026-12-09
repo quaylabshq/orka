@@ -54,6 +54,7 @@ import type {
   ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
+import { inactiveReason } from "../projects/project-inactive.js";
 import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { skillReviewState } from "../skills/skill-review-state.js";
 import {
@@ -212,6 +213,7 @@ export function ResourceMenuProvider({
     privateCloud: boolean;
     teamCompactSessions: boolean;
     browserHandoffSkills: boolean;
+    browserHandoffProjects: boolean;
   } | null>(null);
   useEffect(() => {
     if (!account || !service) {
@@ -225,6 +227,7 @@ export function ResourceMenuProvider({
       privateCloud?: number;
       teamCompactSessions?: number;
       browserHandoffSkills?: number;
+      browserHandoffProjects?: number;
       auth?: { browserOrigin?: string };
     }>("auth_capabilities", { apiUrl: service })
       .then((instance) => {
@@ -242,6 +245,7 @@ export function ResourceMenuProvider({
           privateCloud: instance?.privateCloud === 1,
           teamCompactSessions: instance?.teamCompactSessions === 1,
           browserHandoffSkills: instance?.browserHandoffSkills === 1,
+          browserHandoffProjects: instance?.browserHandoffProjects === 1,
         });
       })
       .catch(() => {});
@@ -299,6 +303,15 @@ export function ResourceMenuProvider({
   const requestedArtifact =
     request?.kind === "public-link"
       ? sharedArtifact(request.resource)
+      : undefined;
+  const handoffProject =
+    request?.kind === "browser-handoff" &&
+    currentCapabilities?.browserHandoffProjects
+      ? props.state.projects.find(
+          (project) =>
+            project.id === request.resource.projectId &&
+            !inactiveReason(project),
+        )
       : undefined;
   const isCurrent = (resource: ProjectResource) =>
     active.current &&
@@ -423,6 +436,7 @@ export function ResourceMenuProvider({
             sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
+            project={handoffProject}
             stale={!hasHandoffSession(request.resource)}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}

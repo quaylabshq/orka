@@ -1,6 +1,7 @@
 use crate::{db::Result, plugin_broker, plugin_connection, plugin_operations, selective_sharing};
 
 mod decision_context;
+mod handoff_tools;
 mod inbox_tools;
 mod output_schema;
 #[cfg(test)]
@@ -12,6 +13,16 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 static CAPABILITIES: LazyLock<Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+// Match the browser handoff request budget plus the MCP framing overhead.
+pub(crate) const MAX_REQUEST_SIZE: usize = 3_600_000 + 65_536;
+
+pub(crate) fn request_limit(tool: Option<&str>) -> usize {
+    match tool {
+        Some(handoff_tools::CREATE) => MAX_REQUEST_SIZE,
+        _ => 2_000_000,
+    }
+}
 
 pub fn tools() -> Value {
     let status = tool_annotations("get_connection_status");
@@ -37,6 +48,7 @@ pub fn tools() -> Value {
         result.push(json!({"name":name,"title":annotations["title"],"annotations":annotations,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required_fields,"additionalProperties":false}}));
     }
     result.extend(inbox_tools::definitions());
+    result.extend(handoff_tools::definitions());
     for tool in &mut result {
         let name = tool["name"].as_str().unwrap_or_default().to_owned();
         tool["outputSchema"] = output_schema::for_tool(&name).expect("Local tool output schema");
@@ -88,6 +100,8 @@ pub(crate) fn tool_annotations(name: &str) -> Value {
         "send_inbox_message" => ("Send inbox message", false, false, true, false),
         "update_inbox_message" => ("Update inbox message", false, false, false, false),
         "reply_to_inbox_message" => ("Reply to inbox message", false, false, true, false),
+        handoff_tools::LIST => ("List browser handoffs", true, false, true, false),
+        handoff_tools::CREATE => ("Create browser handoff", false, false, false, true),
         "get_profile" => ("Get profile", true, false, true, false),
         "list_projects" => ("List projects", true, false, true, false),
         "get_project_context" => ("Get project context", true, false, true, false),
@@ -130,6 +144,7 @@ fn validate(schema: &Value, input: &Value) -> Result<()> {
             || rule["type"] == "integer" && value.as_u64().is_none()
             || rule["type"] == "object" && !value.is_object()
             || rule["type"] == "array" && !value.is_array()
+            || rule["type"] == "boolean" && !value.is_boolean()
         {
             return Err(format!("Invalid tool argument: {key}"));
         }
@@ -225,10 +240,14 @@ pub(crate) async fn call_session(
     }
     let shared: Vec<Value> = serde_json::from_str(include_str!("connector-tools.json"))
         .map_err(|_| "Invalid connector catalog")?;
-    let scope = shared
-        .iter()
-        .find(|t| t["name"] == name)
-        .and_then(|t| t["scope"].as_str())
+    let handoff_scope = handoff_tools::scope(name);
+    let scope = handoff_scope
+        .or_else(|| {
+            shared
+                .iter()
+                .find(|t| t["name"] == name)
+                .and_then(|t| t["scope"].as_str())
+        })
         .unwrap_or(match name {
             "open_session" => plugin_connection::OPEN_SESSION_SCOPE,
             "share_selected" | "install_skill" | "retry_sync" | "repair_sync" => "orka.write",
@@ -236,6 +255,9 @@ pub(crate) async fn call_session(
         });
     let binding = plugin_connection::authorize(id, secret, &[scope])?;
     let outcome = async {
+        if handoff_scope.is_some() {
+            return handoff_tools::run(&binding, name, arguments).await;
+        }
         if shared.iter().any(|t| t["name"] == name) {
             let _operation = crate::projects::lock()?;
             binding.check_current()?;
@@ -384,9 +406,13 @@ pub fn run() -> Result<()> {
         let mut input = io::stdin().lock();
         loop {
             let mut bytes = Vec::new();
-            match input.by_ref().take(2_000_002).read_until(b'\n', &mut bytes) {
+            match input
+                .by_ref()
+                .take((MAX_REQUEST_SIZE + 1) as u64)
+                .read_until(b'\n', &mut bytes)
+            {
                 Ok(0) => break,
-                Ok(_) if bytes.len() > 2_000_000 => {
+                Ok(_) if bytes.len() > MAX_REQUEST_SIZE => {
                     let _ = requests.send(Err("Plugin request exceeds size limit".to_string()));
                     break;
                 }
@@ -441,12 +467,23 @@ pub fn run() -> Result<()> {
         };
         let request: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
+            Err(_) if line.len() > request_limit(None) => {
+                return Err("Plugin request exceeds size limit".into());
+            }
             Err(_) => {
                 writeln!(stdout,"{}",json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Invalid JSON"}})).map_err(|e|e.to_string())?;
                 stdout.flush().map_err(|e| e.to_string())?;
                 continue;
             }
         };
+        let tool = if request["method"] == "tools/call" {
+            request["params"]["name"].as_str()
+        } else {
+            None
+        };
+        if line.len() > request_limit(tool) {
+            return Err("Plugin request exceeds size limit".into());
+        }
         let Some(rpc_id) = request.get("id") else {
             continue;
         };

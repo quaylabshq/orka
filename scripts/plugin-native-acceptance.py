@@ -50,7 +50,7 @@ if service_fixture:
     pid = service_fixture["projectId"]
 active_user = uid
 scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox", "orka.feedback"]
-TOOL_COUNT = 35
+TOOL_COUNT = 37
 FEEDBACK_MESSAGE = "Feedback sent to Orka administrators."
 FEEDBACK_ID = str(uuid.uuid4())
 feedback_capability = 1
