@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ProjectResource } from "../../types.js";
 import { isShared } from "../library/index-pages.js";
 import { invoke } from "../platform/product-command.js";
+import { readsToolCalls, sourceName } from "../projects/source-label.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import { Switch } from "../ui/switch.js";
@@ -40,8 +41,9 @@ export function PrivateCloudDialog({
   const { projectId, resourceId, kind } = resource;
   const teamItem = isShared(resource);
   const title = teamItem ? "Save a private copy" : "Save as Only me";
+  const offerTools = kind === "session" && readsToolCalls(resource.source);
   const [includeTools, setIncludeTools] = useState<boolean | null>(
-    kind === "session" ? null : false,
+    offerTools ? null : false,
   );
   const [preview, setPreview] = useState<PrivatePreview | null>(null);
   const [error, setError] = useState("");
@@ -156,6 +158,7 @@ export function PrivateCloudDialog({
             ? "The Owner turned off Only me saves for this project."
             : error
       }
+      fullWidthError
       footer={
         <>
           {error && !stale && !savingOff && (
@@ -196,7 +199,7 @@ export function PrivateCloudDialog({
         </p>
       )}
       {!preview && !error && !stale && <p role="status">Preparing preview…</p>}
-      {kind === "session" && includeTools !== null && (
+      {offerTools && includeTools !== null && (
         <label>
           <Switch
             checked={includeTools}
@@ -209,6 +212,12 @@ export function PrivateCloudDialog({
           />{" "}
           Include tool calls and results
         </label>
+      )}
+      {kind === "session" && !offerTools && (
+        <p>
+          Copies don’t include tool calls from {sourceName(resource.source)}{" "}
+          sessions.
+        </p>
       )}
       {preview?.files.length ? (
         <details>

@@ -33,7 +33,7 @@ import {
 
 const REPLY_LIMIT = 8000;
 
-function inboxAgentBrand(source: string) {
+function inboxAgent(source: string): { name: string; icon?: string } {
   switch (source) {
     case "claude":
       return { name: "Claude", icon: "claude.svg" };
@@ -43,15 +43,19 @@ function inboxAgentBrand(source: string) {
       return { name: "Cursor", icon: "cursor.svg" };
     case "grok":
       return { name: "Grok Bot", icon: "grok.jpg" };
+    case "opencode":
+      return { name: "OpenCode" };
+    case "pi":
+      return { name: "Pi" };
+    case "antigravity":
+      return { name: "Antigravity" };
     default:
-      return undefined;
+      return { name: source };
   }
 }
 
 export function inboxSenderName(account: string, sourceAgent?: string) {
-  return sourceAgent
-    ? (inboxAgentBrand(sourceAgent)?.name ?? sourceAgent)
-    : account;
+  return sourceAgent ? inboxAgent(sourceAgent).name : account;
 }
 
 export function InboxSourceMark({
@@ -62,14 +66,14 @@ export function InboxSourceMark({
   fallback?: ReactNode;
 }) {
   if (!sourceAgent) return fallback;
-  const brand = inboxAgentBrand(sourceAgent);
-  if (!brand) {
+  const { name, icon } = inboxAgent(sourceAgent);
+  if (!icon) {
     return (
       <span
         className="inbox-source-mark"
         role="img"
-        aria-label={sourceAgent}
-        title={sourceAgent}
+        aria-label={name}
+        title={name}
       >
         <Icon icon={InboxAgentIcon} size="sm" />
       </span>
@@ -78,11 +82,11 @@ export function InboxSourceMark({
   return (
     <img
       className="inbox-source-mark"
-      src={`${import.meta.env.BASE_URL}source-icons/${brand.icon}`}
+      src={`${import.meta.env.BASE_URL}source-icons/${icon}`}
       width={16}
       height={16}
-      alt={brand.name}
-      title={brand.name}
+      alt={name}
+      title={name}
       draggable={false}
     />
   );

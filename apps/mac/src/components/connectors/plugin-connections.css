@@ -73,6 +73,12 @@
   .connector-card-section + .connector-card-section {
     border-top: 1px solid var(--border-default);
   }
+  .connector-card-section > p {
+    overflow-wrap: anywhere;
+  }
+  .connector-path-part {
+    display: inline-block;
+  }
   .connector-card-actions {
     display: flex;
     flex-direction: column;
@@ -136,6 +142,10 @@
     margin: 0;
     color: var(--text-secondary);
     overflow-wrap: anywhere;
+  }
+  .connector-plugin-update-status dd > span {
+    flex: 1 1 0;
+    min-width: 0;
   }
   .connector-setup {
     display: flex;

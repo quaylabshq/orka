@@ -231,3 +231,26 @@ fn unrelated_hooks_are_ignored_and_preserved_even_in_a_shared_group() {
     }
     assert_eq!(f.state("claude"), HookState::Configured);
 }
+
+#[test]
+fn antigravity_hooks_belong_to_its_cli_or_language_server() {
+    for command in [
+        "/Users/someone/.local/bin/agy",
+        "agy",
+        "antigravity",
+        "/Applications/Antigravity.app/Contents/Resources/app/extensions/antigravity/bin/language_server_macos_arm",
+        "language_server",
+    ] {
+        assert!(runs_hooks("antigravity", command), "{command}");
+    }
+    for command in [
+        "/bin/sh",
+        "node",
+        "/usr/local/bin/agy-wrapper",
+        "MainThread",
+    ] {
+        assert!(!runs_hooks("antigravity", command), "{command}");
+    }
+    assert!(runs_hooks("pi", "/opt/homebrew/bin/pi"));
+    assert!(!runs_hooks("pi", "/bin/zsh"));
+}

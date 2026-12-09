@@ -1757,6 +1757,108 @@ test("a changed shared resource invalidates an open deletion review", async ({
   expect(await resourceCalls(page, "delete")).toEqual([]);
 });
 
+const assistantPlans = [
+  ["Pi", "Pi release plan"],
+  ["OpenCode", "OpenCode migration plan"],
+  ["Antigravity", "Antigravity implementation plan"],
+] as const;
+
+const menuEntries = (page: Page) =>
+  page
+    .getByRole("menu")
+    .locator('[role="menuitem"], [role="separator"]')
+    .evaluateAll((entries) =>
+      entries.map((entry) =>
+        entry.getAttribute("role") === "separator" ? "---" : entry.textContent,
+      ),
+    );
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+])
+  test(`teammate plans from Pi, OpenCode and Antigravity read and delete like a Claude plan at ${viewport.width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await menuFixture(page, { emptyLocal: true, assistantPlans: true });
+    await collection(page, "Plans");
+    await resourceMenu(page, "Mira's plan");
+    const claudePlan = await menuEntries(page);
+    expect(claudePlan).toContain("Delete shared plan…");
+    await page.keyboard.press("Escape");
+    for (const [agent, title] of assistantPlans) {
+      await page
+        .getByRole("table")
+        .getByRole("button", { name: title, exact: true })
+        .click();
+      const detail = page.getByRole("region", {
+        name: "Plan details",
+        exact: true,
+      });
+      await expect(
+        detail.getByRole("heading", { name: "Private project notes" }),
+      ).toBeVisible();
+      await expect(detail.locator(".source-label").first()).toHaveText(agent);
+      await page
+        .getByRole("button", { name: "Back to Plans", exact: true })
+        .click();
+
+      await resourceMenu(page, title);
+      expect(await menuEntries(page)).toEqual(claudePlan);
+      await page
+        .getByRole("menuitem", { name: "Delete shared plan…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", {
+        name: "Delete shared plan",
+        exact: true,
+      });
+      await expect(dialog).not.toContainText(/session|conversation|history/i);
+      await dialog
+        .getByRole("button", { name: "Confirm deletion", exact: true })
+        .click();
+      await expect(dialog).toHaveCount(0);
+      const toast = page.locator("[data-orka-toast]");
+      await expect(toast).toHaveCount(1);
+      await expect(toast).toContainText(
+        "Shared item deleted. Local copies follow sync and review rules",
+      );
+      await expect(toast).not.toContainText("Snapshot removed");
+      await toast.getByRole("button", { name: "Dismiss" }).click();
+      await expect(toast).toHaveCount(0);
+      await expect(resourceRow(page, title)).toHaveCount(0);
+    }
+  });
+
+test("a changed Antigravity plan invalidates an open deletion review", async ({
+  page,
+}) => {
+  await menuFixture(page, { emptyLocal: true, assistantPlans: true });
+  await collection(page, "Plans");
+  await resourceMenu(
+    page,
+    "Antigravity implementation plan",
+    "Delete shared plan…",
+  );
+  const dialog = page.getByRole("dialog", {
+    name: "Delete shared plan",
+    exact: true,
+  });
+  await expect(
+    dialog.getByRole("button", { name: "Confirm deletion", exact: true }),
+  ).toBeEnabled();
+  await page.evaluate(() => {
+    (window as unknown as MenuWindow).resourceMenu.resourceVersion += 1;
+  });
+  await expect(dialog.getByRole("alert")).toContainText(
+    "This item or account changed",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Confirm deletion", exact: true }),
+  ).toBeDisabled();
+  expect(await resourceCalls(page, "delete")).toEqual([]);
+});
+
 test("a late snapshot preview cannot be submitted after changing accounts", async ({
   page,
 }) => {

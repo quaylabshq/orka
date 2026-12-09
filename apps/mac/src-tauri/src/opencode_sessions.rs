@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -19,6 +19,48 @@ use std::{
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
+
+/// How long a sync spends exporting changed sessions while it holds the
+/// project. The next sync exports the sessions left over.
+pub(crate) fn automatic_exports() -> Duration {
+    #[cfg(test)]
+    if let Some(budget) = TEST_EXPORTS.with(std::cell::Cell::get) {
+        return budget;
+    }
+    COMMAND_TIMEOUT
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_EXPORTS: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Sessions whose export failed earlier in this run of Orka, with how many
+/// times in a row it timed out. They are exported last, so one slow session
+/// cannot use up every sync's time.
+static FAILED_EXPORTS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+
+/// Sessions a sync ran out of time for before their export had all of a sync's
+/// time, whether it stopped the export or never started it. The next refresh
+/// exports them first.
+static CUT_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// For each connected folder, the sessions whose export timed out with all of a
+/// sync's time since its last finished refresh. Its later syncs skip them until
+/// the next interval.
+static WAITING_EXPORTS: Mutex<BTreeMap<PathBuf, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
+
+/// How many times in a row a session's export timed out.
+#[cfg(test)]
+pub(crate) fn timeouts(id: &str) -> u32 {
+    FAILED_EXPORTS
+        .lock()
+        .map_or(0, |failed| failed.get(id).copied().unwrap_or(0))
+}
+
+/// Timeouts in a row after which a session's export is logged as stuck.
+const STUCK_AFTER: u32 = 3;
 
 /// Orka-owned mirror of OpenCode exports, one `<session id>.jsonl` per session.
 pub(crate) fn directory() -> Result<PathBuf> {
@@ -124,7 +166,7 @@ fn supported(binary: &Path) -> bool {
 }
 
 /// Whether only copies too old for Orka are installed.
-fn only_unsupported() -> bool {
+pub(crate) fn only_unsupported() -> bool {
     #[cfg(debug_assertions)]
     if std::env::var_os("ORKA_TEST_HOME").is_some() {
         return false;
@@ -133,14 +175,25 @@ fn only_unsupported() -> bool {
 }
 
 fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let mut child = Command::new(binary)
+    run_until(binary, cwd, args, Instant::now() + COMMAND_TIMEOUT)
+}
+
+const TIMED_OUT: &str = "OpenCode did not respond in time";
+
+fn run_until(binary: &Path, cwd: &Path, args: &[&str], deadline: Instant) -> Result<Vec<u8>> {
+    let mut command = Command::new(binary);
+    command
         .args(args)
         .env("XDG_DATA_HOME", data_home()?)
         .current_dir(cwd)
         .env("PATH", crate::native::cli_path(binary))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    // Its own process group, so a timeout also stops whatever it started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("Could not run OpenCode: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("OpenCode output unavailable")?;
@@ -151,15 +204,19 @@ fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let deadline = Instant::now() + COMMAND_TIMEOUT;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
         }
         if Instant::now() >= deadline {
+            #[cfg(unix)]
+            if let Ok(group) = i32::try_from(child.id()) {
+                // SAFETY: signals only the group this child leads.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+            }
             let _ = child.kill();
             let _ = child.wait();
-            return Err("OpenCode did not respond in time".into());
+            return Err(TIMED_OUT.into());
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -195,10 +252,27 @@ pub(crate) fn records(export: &Value) -> Result<Vec<Value>> {
             .as_array()
             .ok_or("Missing OpenCode messages")?
             .iter()
-            .map(|message| json!({"type": "opencode.message", "message": message})),
+            .map(|message| {
+                json!({"type": "opencode.message", "message": without_orka_context(message)})
+            }),
     );
     crate::native::session_info("opencode", &records)?;
     Ok(records)
+}
+
+/// Orka's OpenCode plugin keeps the context it adds to a prompt in that
+/// message's `metadata.orka`. The context was chosen for this person, so
+/// snapshots, shares and imported copies leave it out.
+fn without_orka_context(message: &Value) -> Value {
+    let mut message = message.clone();
+    if let Some(fields) = message.as_object_mut() {
+        if let Some(metadata) = fields.get_mut("metadata").and_then(Value::as_object_mut) {
+            if metadata.remove("orka").is_some() && metadata.is_empty() {
+                fields.remove("metadata");
+            }
+        }
+    }
+    message
 }
 
 /// The `info.time.updated` stamp of a mirrored session, read from its header.
@@ -243,17 +317,39 @@ fn ensure_directory(directory: &Path) -> Result<()> {
 /// Bring the mirror up to date for OpenCode sessions started under `root`.
 /// `relevant` decides which listed directories belong to the connected folder
 /// (including its worktrees). Sessions OpenCode no longer lists for those
-/// directories leave the mirror; a listing failure removes nothing.
+/// directories leave the mirror; a listing failure removes nothing. No export
+/// starts or keeps running past `deadline`; `Ok(false)` means changed sessions
+/// were left for the next refresh, which should not wait for the interval. A
+/// session that times out with all of a sync's time is tried once per
+/// interval.
 pub(crate) fn refresh(
     db: &rusqlite::Connection,
     root: &Path,
     relevant: &dyn Fn(&Path) -> bool,
-) -> Result<()> {
+    deadline: Option<Instant>,
+) -> Result<bool> {
+    let refreshed = refresh_mirrors(db, root, relevant, deadline);
+    if deadline.is_some() && refreshed != Ok(false) {
+        // A sync's refresh that finished, or failed, ends the interval for
+        // this folder: the next one tries each waiting session again.
+        if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
+            waiting.remove(root);
+        }
+    }
+    refreshed
+}
+
+fn refresh_mirrors(
+    db: &rusqlite::Connection,
+    root: &Path,
+    relevant: &dyn Fn(&Path) -> bool,
+    deadline: Option<Instant>,
+) -> Result<bool> {
     let Some(binary) = binary() else {
         if only_unsupported() {
             return Err("Install OpenCode 2.4 or later to list its sessions.".into());
         }
-        return Ok(());
+        return Ok(true);
     };
     let directory = directory()?;
     let key = format!("opencodeMirror:{}", root.display());
@@ -290,6 +386,7 @@ pub(crate) fn refresh(
     if sessions.len() >= 100000 {
         failures.push("OpenCode session listing reached its limit".into());
     }
+    let mut changed = Vec::new();
     for session in sessions {
         let (Some(id), Some(cwd)) = (session["id"].as_str(), session["directory"].as_str()) else {
             failures.push("Incomplete OpenCode session list entry".into());
@@ -304,28 +401,119 @@ pub(crate) fn refresh(
         }
         current.insert(id.to_owned());
         let path = directory.join(format!("{id}.jsonl"));
-        if mirrored_update(&path).is_some_and(|updated| updated == session["updated"])
-            && mirrored_cwd(&path).as_deref() == Some(Path::new(cwd))
+        if mirrored_update(&path).is_none_or(|updated| updated != session["updated"])
+            || mirrored_cwd(&path).as_deref() != Some(Path::new(cwd))
         {
-            continue;
-        }
-        let exported = run(&binary, root, &["session", "export", "--standalone", id])
-            .and_then(|bytes| {
-                serde_json::from_slice::<Value>(&bytes)
-                    .map_err(|_| "Unknown OpenCode export format".into())
-            })
-            .and_then(|export| records(&export));
-        match exported {
-            Ok(records) if records[0]["id"] == id && records[0]["cwd"] == cwd => {
-                mirror(&directory, &records)?;
-            }
-            Ok(_) => failures.push(format!(
-                "{id}: OpenCode exported a different session or directory"
-            )),
-            Err(error) => failures.push(format!("{id}: {error}")),
+            changed.push((id, cwd));
         }
     }
+    let failed = |id: &str| {
+        FAILED_EXPORTS
+            .lock()
+            .is_ok_and(|failed| failed.contains_key(id))
+    };
+    let cut = |id: &str| CUT_EXPORTS.lock().is_ok_and(|cut| cut.contains(id));
+    let stop = |id: &str| {
+        if let Ok(mut cut) = CUT_EXPORTS.lock() {
+            cut.insert(id.to_owned());
+        }
+    };
+    let waiting = |id: &str| {
+        WAITING_EXPORTS
+            .lock()
+            .is_ok_and(|waiting| waiting.get(root).is_some_and(|ids| ids.contains(id)))
+    };
+    changed.sort_by_key(|(id, _)| (!cut(id), failed(id)));
+    // A sync's refresh is finished once each changed session is exported or
+    // has had all of a sync's time in this interval.
+    let mut complete = true;
+    let mut first = true;
+    for (id, cwd) in changed {
+        if deadline.is_some() && waiting(id) {
+            continue;
+        }
+        let until = Instant::now() + COMMAND_TIMEOUT;
+        let until = deadline.map_or(until, |deadline| deadline.min(until));
+        if Instant::now() >= until {
+            stop(id);
+            complete = false;
+            continue;
+        }
+        if let Ok(mut cut) = CUT_EXPORTS.lock() {
+            cut.remove(id);
+        }
+        let exported = run_until(
+            &binary,
+            root,
+            &["session", "export", "--standalone", id],
+            until,
+        )
+        .and_then(|bytes| {
+            serde_json::from_slice::<Value>(&bytes)
+                .map_err(|_| "Unknown OpenCode export format".into())
+        })
+        .and_then(|export| records(&export));
+        // The first export has all the time the sync has left after the
+        // listing. One after it that runs out of that time was stopped early,
+        // not slow: it is not counted as timing out, and the next sync exports
+        // it first. One that timed out with all of it waits for the next
+        // interval.
+        let whole = deadline.is_some() && first;
+        let cut_short = deadline.is_some() && !first;
+        first = false;
+        if exported.as_ref().is_err_and(|error| error == TIMED_OUT) {
+            if cut_short {
+                stop(id);
+                complete = false;
+                continue;
+            }
+            if whole {
+                if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
+                    waiting
+                        .entry(root.to_owned())
+                        .or_default()
+                        .insert(id.to_owned());
+                }
+            }
+        }
+        let result = match exported {
+            Ok(records) if records[0]["id"] == id && records[0]["cwd"] == cwd => {
+                mirror(&directory, &records)?;
+                Ok(())
+            }
+            Ok(_) => Err(format!(
+                "{id}: OpenCode exported a different session or directory"
+            )),
+            Err(error) => Err(format!("{id}: {error}")),
+        };
+        if let Ok(mut failed) = FAILED_EXPORTS.lock() {
+            match &result {
+                Ok(()) => {
+                    failed.remove(id);
+                }
+                Err(error) => {
+                    let timeouts = failed.entry(id.to_owned()).or_default();
+                    *timeouts = if error.ends_with(TIMED_OUT) {
+                        *timeouts + 1
+                    } else {
+                        0
+                    };
+                    if *timeouts == STUCK_AFTER {
+                        eprintln!(
+                            "OpenCode did not export session {id} in time {STUCK_AFTER} times in a row. Its new turns stay unshared until it does."
+                        );
+                    }
+                }
+            }
+        }
+        failures.extend(result.err());
+    }
     if !failures.is_empty() {
+        // A sync that left changed sessions unexported continues at the next
+        // sync, retrying these after the others.
+        if !complete {
+            return Ok(false);
+        }
         return Err(format!(
             "Some OpenCode sessions could not be read: {}",
             failures.join("; ")
@@ -344,7 +532,8 @@ pub(crate) fn refresh(
             fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
     }
-    db::set(db, &key, &json!({"source": source, "sessions": listed}))
+    db::set(db, &key, &json!({"source": source, "sessions": listed}))?;
+    Ok(complete)
 }
 
 /// OpenCode identifiers: a prefix, six bytes of millisecond time and a
@@ -388,7 +577,7 @@ pub(crate) fn copy_export(records: &[Value], root: &Path) -> Result<Value> {
         .iter()
         .enumerate()
         .map(|(index, record)| {
-            let mut message = record["message"].clone();
+            let mut message = without_orka_context(&record["message"]);
             message["id"] = json!(new_id("msg", false, index as u64));
             message
         })
@@ -511,12 +700,31 @@ mod tests {
         path
     }
 
+    /// Every OpenCode found with `home` as the home folder and `path` ahead
+    /// of the real `PATH`. Copies installed on this machine are found too.
     #[cfg(unix)]
-    #[test]
-    fn the_opencode_installer_copy_and_path_are_searched_before_package_manager_folders() {
+    fn installed_from(home: &Path, path: &[&Path]) -> Vec<PathBuf> {
         let _lock = crate::tests::SERIAL
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
+        let mut listed: Vec<_> = path.iter().map(|path| path.to_path_buf()).collect();
+        listed.extend(saved.1.iter().flat_map(std::env::split_paths));
+        std::env::set_var("ORKA_TEST_HOME", home);
+        std::env::set_var("PATH", std::env::join_paths(listed).unwrap());
+        let found = crate::native::installed("opencode");
+        for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
+            match value {
+                Some(value) => std::env::set_var(key, value),
+                None => std::env::remove_var(key),
+            }
+        }
+        found.unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opencode_installer_copy_and_path_are_searched_before_package_manager_folders() {
         let home = tempfile::tempdir().unwrap();
         let installer = home.path().join(".opencode/bin");
         let local = home.path().join(".local/bin");
@@ -527,25 +735,51 @@ mod tests {
         let old = fake_cli(&installer, "opencode", "-s, --session");
         let current = fake_cli(&listed, "opencode", "--session --standalone");
         fake_cli(&local, "opencode", "--session --standalone");
-        let saved = (std::env::var_os("ORKA_TEST_HOME"), std::env::var_os("PATH"));
-        let mut path = vec![listed.clone(), installer.clone()];
-        path.extend(saved.1.iter().flat_map(std::env::split_paths));
-        std::env::set_var("ORKA_TEST_HOME", home.path());
-        std::env::set_var("PATH", std::env::join_paths(path).unwrap());
-        let found = crate::native::installed("opencode");
-        for (key, value) in [("ORKA_TEST_HOME", saved.0), ("PATH", saved.1)] {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
-        let found = found.unwrap();
+        let found = installed_from(home.path(), &[&listed, &installer]);
         let position = |path: &Path| found.iter().position(|found| found == path).unwrap();
         assert_eq!(position(&old), 0);
         assert!(position(&current) < position(&local.join("opencode")));
         assert_eq!(found.iter().filter(|path| **path == old).count(), 1);
         // The older installer copy is skipped for the next copy on PATH.
         assert_eq!(first_supported(found), Some(current));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_desktop_app_cli_is_used_when_no_supported_standalone_copy_is_installed() {
+        let home = tempfile::tempdir().unwrap();
+        let installer = home.path().join(".opencode/bin");
+        let manager = home.path().join(".volta/bin");
+        let app = home
+            .path()
+            .join("Applications/OpenCode.app/Contents/Resources");
+        for directory in [&installer, &manager, &app] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        // Only the fixture's copies are compared, not this machine's.
+        let found = || -> Vec<PathBuf> {
+            installed_from(home.path(), &[])
+                .into_iter()
+                .filter(|path| path.starts_with(home.path()))
+                .collect()
+        };
+        // An app older than 2.4 is found, and fails the same check as any copy.
+        let bundled = fake_cli(&app, "opencode-cli", "-s, --session");
+        assert_eq!(found(), [bundled.as_path()]);
+        assert_eq!(first_supported(found()), None);
+        fake_cli(&app, "opencode-cli", "--session --standalone");
+        assert_eq!(first_supported(found()).as_ref(), Some(&bundled));
+        // A standalone copy too old for Orka does not hide the app's.
+        let old = fake_cli(&installer, "opencode", "-s, --session");
+        assert_eq!(found(), [old.as_path(), bundled.as_path()]);
+        assert_eq!(first_supported(found()).as_ref(), Some(&bundled));
+        // A supported standalone copy wins, wherever it is installed.
+        let standalone = fake_cli(&manager, "opencode", "--session --standalone");
+        assert_eq!(
+            found(),
+            [old.as_path(), standalone.as_path(), bundled.as_path()]
+        );
+        assert_eq!(first_supported(found()), Some(standalone));
     }
 
     #[cfg(unix)]
@@ -623,6 +857,31 @@ mod tests {
             shown,
             [("user", "Fix the login form"), ("assistant", "Fixed")]
         );
+    }
+
+    #[test]
+    fn orka_context_stays_out_of_snapshots_and_imported_copies() {
+        let context = json!({"orka": {"additionalContext": "Orka context for this person"}});
+        let mut exported = export();
+        exported["messages"][1]["metadata"] = context.clone();
+        exported["messages"][2]["metadata"] = json!({"orka": "added by Orka", "cost": 3});
+        let snapshot = records(&exported).unwrap();
+        let mut plain = export();
+        plain["messages"][2]["metadata"] = json!({"cost": 3});
+        assert_eq!(snapshot, records(&plain).unwrap());
+
+        // A snapshot stored before Orka left the context out is cleaned on import.
+        let mut stored = snapshot.clone();
+        stored[2]["message"]["metadata"] = context;
+        let copy = copy_export(&stored, Path::new(TEST_CWD)).unwrap();
+        assert!(!copy.to_string().contains("orka"));
+        assert_eq!(copy["messages"][2]["metadata"], json!({"cost": 3}));
+        let compact = |records: &[Value]| {
+            crate::private_cloud::transcript(records, "opencode", true).unwrap()
+        };
+        // Compact shares only carry the conversation text.
+        assert_eq!(compact(&stored), compact(&snapshot));
+        assert!(!compact(&stored).to_string().contains("Orka context"));
     }
 
     #[test]

@@ -11,6 +11,7 @@ type BulkResult = {
   skipped: number;
   failed: number;
   scanErrors: number;
+  serviceUpdate?: string | null;
 };
 
 export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
@@ -138,6 +139,9 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
                     ? " · Some folders could not be scanned"
                     : ""}
                 </p>
+              )}
+              {result?.serviceUpdate && (
+                <p role="status">{result.serviceUpdate}</p>
               )}
               {error && <p role="alert">{error}</p>}
             </div>

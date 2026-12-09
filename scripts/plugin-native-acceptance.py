@@ -50,7 +50,8 @@ if service_fixture:
     pid = service_fixture["projectId"]
 active_user = uid
 scopes = ["orka.read", "orka.write", "orka.manage", "orka.open_session", "orka.inbox", "orka.feedback"]
-TOOL_COUNT = 35
+requested_scopes = [*scopes, "orka.handoffs.read", "orka.handoffs.create"]
+TOOL_COUNT = 37
 FEEDBACK_MESSAGE = "Feedback sent to Orka administrators."
 FEEDBACK_ID = str(uuid.uuid4())
 feedback_capability = 1
@@ -515,7 +516,8 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
             preview["account"]["id"] == active_user
             and preview["serviceOrigin"] == origin
         ), preview
-        assert preview["scopes"] == scopes and "secret" not in compact(preview)
+        assert preview["scopes"] == requested_scopes, preview["scopes"]
+        assert "secret" not in compact(preview)
         result = native(
             {
                 "action": "plugin-authorization",

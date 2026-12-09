@@ -48,6 +48,39 @@ test("private bulk save requires confirmation and can pause MCP reads", async ({
   expect(rowEdges).toEqual([rowEdges[0], rowEdges[0], rowEdges[0]]);
 });
 
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`Save all says why it skipped OpenCode and Antigravity sessions at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const reason =
+      "This Orka service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again.";
+    const settings = await settingsFixture(page, {
+      privateCloudBulk: true,
+      privateCloudServiceUpdate: reason,
+    });
+    await settings
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+    const cloud = settings.getByRole("region", { name: "Only me items" });
+    await cloud.getByRole("switch", { name: "Save all as Only me" }).check();
+    await cloud.getByRole("button", { name: "Save all", exact: true }).click();
+    const status = cloud.getByRole("status");
+    await expect(status).toHaveText([
+      "3 saved · 2 skipped · 0 could not be saved",
+      reason,
+    ]);
+    await expect(status.last()).toBeInViewport();
+    const fits = await status
+      .last()
+      .evaluate((node) => node.scrollWidth <= node.clientWidth + 1);
+    expect(fits).toBe(true);
+  });
+}
+
 test("older services do not show Only me bulk settings", async ({ page }) => {
   const settings = await settingsFixture(page, { olderService: true });
   await settings

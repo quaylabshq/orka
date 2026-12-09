@@ -54,6 +54,7 @@ import type {
   ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
+import { inactiveReason } from "../projects/project-inactive.js";
 import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { skillReviewState } from "../skills/skill-review-state.js";
 import {
@@ -114,11 +115,14 @@ interface ResourceMenuContextValue {
 const ResourceMenuContext = createContext<ResourceMenuContextValue | null>(
   null,
 );
-// A Pi, OpenCode or Antigravity row exposes Orka's private copy of the live
-// session, not the shared snapshot. Later private turns must not invalidate a
-// review of that snapshot.
+const isSnapshotSession = (resource: ProjectResource) =>
+  resource.kind === "session" && isSnapshotSource(resource.source);
+
+// A Pi, OpenCode or Antigravity session row exposes Orka's private copy of the
+// live session, not the shared snapshot. Later private turns must not
+// invalidate a review of that snapshot.
 const identity = (resource: ProjectResource) => {
-  const snapshot = isSnapshotSource(resource.source);
+  const snapshot = isSnapshotSession(resource);
   return JSON.stringify([
     resource.projectId,
     resource.resourceId,
@@ -141,7 +145,7 @@ export function canDeleteSharedResource(
 ) {
   if (
     resource.local ||
-    (resource.localChanges && !isSnapshotSource(resource.source)) ||
+    (resource.localChanges && !isSnapshotSession(resource)) ||
     resource.revision < 1 ||
     resource.deleted
   )
@@ -212,6 +216,7 @@ export function ResourceMenuProvider({
     privateCloud: boolean;
     teamCompactSessions: boolean;
     browserHandoffSkills: boolean;
+    browserHandoffProjects: boolean;
   } | null>(null);
   useEffect(() => {
     if (!account || !service) {
@@ -225,6 +230,7 @@ export function ResourceMenuProvider({
       privateCloud?: number;
       teamCompactSessions?: number;
       browserHandoffSkills?: number;
+      browserHandoffProjects?: number;
       auth?: { browserOrigin?: string };
     }>("auth_capabilities", { apiUrl: service })
       .then((instance) => {
@@ -242,6 +248,7 @@ export function ResourceMenuProvider({
           privateCloud: instance?.privateCloud === 1,
           teamCompactSessions: instance?.teamCompactSessions === 1,
           browserHandoffSkills: instance?.browserHandoffSkills === 1,
+          browserHandoffProjects: instance?.browserHandoffProjects === 1,
         });
       })
       .catch(() => {});
@@ -299,6 +306,15 @@ export function ResourceMenuProvider({
   const requestedArtifact =
     request?.kind === "public-link"
       ? sharedArtifact(request.resource)
+      : undefined;
+  const handoffProject =
+    request?.kind === "browser-handoff" &&
+    currentCapabilities?.browserHandoffProjects
+      ? props.state.projects.find(
+          (project) =>
+            project.id === request.resource.projectId &&
+            !inactiveReason(project),
+        )
       : undefined;
   const isCurrent = (resource: ProjectResource) =>
     active.current &&
@@ -423,6 +439,7 @@ export function ResourceMenuProvider({
             sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
+            project={handoffProject}
             stale={!hasHandoffSession(request.resource)}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
@@ -1210,7 +1227,7 @@ function ResourceCommandDialog({
         return;
       }
       context.onNotice(
-        isSnapshotSource(resource.source)
+        isSnapshotSession(resource)
           ? `Snapshot removed from shared history. The ${sourceName(resource.source)} ${resource.source === "antigravity" ? "conversation" : "session"} on its Mac is unchanged.`
           : "Shared item deleted. Local copies follow sync and review rules.",
       );

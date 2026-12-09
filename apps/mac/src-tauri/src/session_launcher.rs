@@ -702,9 +702,11 @@ impl Host for MacHost {
         {
             return true;
         }
-        // OpenCode's server accepts several clients on one session, and its
-        // database is not a transcript file another process holds open.
-        let paths = if tool == Tool::OpenCode { &[] } else { paths };
+        // OpenCode's server accepts several clients on one session, so a turn
+        // its hooks report as running doesn't block another launch.
+        if tool == Tool::OpenCode {
+            return false;
+        }
         native::active_for_resume(db, id, tool.name(), paths)
     }
     fn open_url(&self, tool: Tool, url: &str) -> Result<()> {

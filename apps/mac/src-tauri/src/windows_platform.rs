@@ -271,9 +271,13 @@ pub(crate) fn installed_clis(tool: &str, home: &Path) -> Vec<std::path::PathBuf>
     let path = std::env::var_os("PATH");
     let local_data = dirs::data_local_dir();
     let package_links = local_data.map(|local| local.join("Microsoft/WinGet/Links"));
+    // OpenCode's installer keeps its own copy here, as on macOS and Linux.
+    let installer = (tool == "opencode").then(|| home.join(".opencode/bin"));
     cli_in_paths(
         tool,
-        std::iter::once(home.join(".local/bin"))
+        installer
+            .into_iter()
+            .chain(std::iter::once(home.join(".local/bin")))
             .chain(path.as_ref().into_iter().flat_map(std::env::split_paths))
             .chain(package_links),
     )
@@ -357,6 +361,28 @@ mod tests {
             cli_in_paths("fixture", directories.into_iter()),
             vec![executable, second_executable]
         );
+    }
+
+    #[test]
+    fn the_opencode_installer_folder_is_searched_first_for_opencode_only() {
+        let home = tempfile::tempdir().unwrap();
+        let installer = home.path().join(".opencode/bin");
+        let local = home.path().join(".local/bin");
+        for directory in [&installer, &local] {
+            fs::create_dir_all(directory).unwrap();
+            for tool in ["opencode", "fixture"] {
+                fs::write(directory.join(format!("{tool}.exe")), b"placeholder").unwrap();
+            }
+        }
+        let found = installed_clis("opencode", home.path());
+        assert_eq!(
+            found[..2],
+            [installer.join("opencode.exe"), local.join("opencode.exe")]
+        );
+        // Other tools are not looked up in OpenCode's folder.
+        let found = installed_clis("fixture", home.path());
+        assert_eq!(found.first(), Some(&local.join("fixture.exe")));
+        assert!(!found.contains(&installer.join("fixture.exe")));
     }
 
     #[test]
