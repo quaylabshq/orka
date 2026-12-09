@@ -603,4 +603,19 @@ fn token_variable_overrides_the_stored_sign_in() {
     let run = home.run_with(&home.path, &["status"], &[("THENCEE_TOKEN", "nonsense")]);
     assert_eq!(run.code, 3);
     run.shows_no_secret();
+
+    // Signed in to a self-hosted server, a token without THENCEE_SERVER is
+    // never sent to Orka Cloud.
+    let run = home.run_with(
+        &home.path,
+        &["status", "--json"],
+        &[("THENCEE_TOKEN", OTHER_CREDENTIAL)],
+    );
+    assert_eq!(run.code, 2, "{}", run.stdout);
+    run.shows_no_secret();
+    let message = run.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.contains("Set THENCEE_SERVER to the server the credential is for."),
+        "{message}"
+    );
 }

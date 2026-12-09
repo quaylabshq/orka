@@ -270,7 +270,21 @@ pub fn current(config: &Config, keyring: &dyn Keyring) -> Result<Option<Credenti
                 "{TOKEN_VARIABLE} doesn't hold a thencee credential. They start with {CREDENTIAL_PREFIX}."
             )));
         }
-        let server = server_variable()?.unwrap_or_else(|| config::DEFAULT_SERVER.into());
+        let server = match server_variable()? {
+            Some(server) => server,
+            // A credential for a self-hosted server must never go to Orka
+            // Cloud by default.
+            None if config
+                .session
+                .as_ref()
+                .is_some_and(|session| session.server != config::DEFAULT_SERVER) =>
+            {
+                return Err(Error::usage(format!(
+                    "{TOKEN_VARIABLE} is set without {SERVER_VARIABLE}, and this machine is signed in to another server. Set {SERVER_VARIABLE} to the server the credential is for."
+                )))
+            }
+            None => config::DEFAULT_SERVER.into(),
+        };
         return Ok(Some(Credential {
             secret: Secret(token),
             server,
