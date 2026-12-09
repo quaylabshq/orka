@@ -1705,6 +1705,7 @@ fn deliver_hook_context(
     Ok(json!({}))
 }
 
+#[cfg(unix)]
 fn hook_parent_pid(tool: &str) -> Result<Value> {
     let mut pid = std::process::id();
     let mut found = false;
@@ -1732,9 +1733,18 @@ fn hook_parent_pid(tool: &str) -> Result<Value> {
     Ok(if found { json!(pid) } else { Value::Null })
 }
 
+/// Windows has no `/bin/ps`. Starting it failed with ERROR_PATH_NOT_FOUND
+/// (3) and the hook stopped with that error, as it still does until Windows
+/// hooks are supported.
+#[cfg(not(unix))]
+fn hook_parent_pid(_tool: &str) -> Result<Value> {
+    Err(std::io::Error::from_raw_os_error(3).to_string())
+}
+
 /// Whether the process `ps` names `command` is the one that runs `tool`'s
 /// hooks. Antigravity's CLI is installed as `agy`, and its release archive
 /// names it `antigravity`; the app runs hooks from its language server.
+#[cfg(unix)]
 fn runs_hooks(tool: &str, command: &str) -> bool {
     if tool != "antigravity" {
         return command.contains(tool);
