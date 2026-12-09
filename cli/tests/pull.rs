@@ -24,6 +24,7 @@ const DOCS: &str = "3c000000-0000-4000-8000-000000000002";
 const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
 const SHIP: &str = "5e000000-0000-4000-8000-000000000001";
 const DESIGN: &str = "5e000000-0000-4000-8000-000000000002";
+const NEW_SKILL: &str = "4d000000-0000-4000-8000-000000000002";
 
 /// A fake service for one project, serving the scenario's items in two pages.
 struct Project {
@@ -199,6 +200,32 @@ impl Project {
         );
     }
 
+    /// Adds a new item like `like`, with its own ID, place and files.
+    fn add(&self, like: &str, id: &str, logical_path: &str, files: &[(&str, &str)]) {
+        let mut resources = self.resources.lock().unwrap();
+        let mut resource = resources
+            .iter()
+            .find(|resource| resource["resourceId"] == like)
+            .unwrap()
+            .clone();
+        let mut entries = Vec::new();
+        for (path, text) in files {
+            let hash = digest(text.as_bytes());
+            self.blobs
+                .lock()
+                .unwrap()
+                .insert(hash.clone(), text.as_bytes().to_vec());
+            entries.push(json!({"path":path,"hash":hash,"size":text.len(),"executable":false}));
+        }
+        resource["resourceId"] = json!(id);
+        resource["logicalPath"] = json!(logical_path);
+        resource["title"] = json!(logical_path);
+        resource["files"] = json!(entries);
+        resource["revision"] = json!(1);
+        resource["deleted"] = json!(false);
+        resources.push(resource);
+    }
+
     fn delete(&self, id: &str) {
         let mut resources = self.resources.lock().unwrap();
         let resource = resources
@@ -223,6 +250,15 @@ fn pull(home: &Home, checkout: &Checkout) -> Value {
     let run = home.run(&checkout.root, &["pull", "--json"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     run.json()
+}
+
+/// What the last pull recorded for the checkout, from the test home.
+fn pull_state(home: &Home) -> Value {
+    let folder = home.state("state");
+    let mut found = fs::read_dir(&folder).unwrap();
+    let path = found.next().unwrap().unwrap().path();
+    assert!(found.next().is_none(), "one checkout only");
+    serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
 /// Every file in the checkout outside `.git`, with its hash.
@@ -1057,6 +1093,93 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
         "{}",
         run.stdout
     );
+}
+
+/// A new skill can take a deleted skill's folder. The folder is the new
+/// skill's from then on: nothing of the old one is kept or recorded, so the
+/// next update is written, and `share` counts the new skill.
+#[test]
+fn a_new_skill_takes_a_deleted_skills_folder() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    assert!(checkout
+        .root
+        .join(".claude/skills/review/scripts/check.sh")
+        .exists());
+    project.delete(SKILL);
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("Kept the old files"), "{}", run.stdout);
+    new_skill_owns(&home, &checkout, "review");
+
+    project.update(NEW_SKILL, &[("SKILL.md", "A better review skill.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["kinds"]["skills"], counts(0, 1, 0, 0));
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "A better review skill.\n"
+    );
+}
+
+/// The same when a skill is renamed and a new one takes its old name.
+#[test]
+fn a_renamed_skill_leaves_its_folder_to_a_new_one() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let check = checkout.read(".claude/skills/review/scripts/check.sh");
+    project.edit(SKILL, |resource| {
+        resource["logicalPath"] = json!("renamed");
+        resource["title"] = json!("renamed");
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    });
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kept"], json!([]));
+    new_skill_owns(&home, &checkout, "review");
+    assert_eq!(
+        checkout.read(".claude/skills/renamed/scripts/check.sh"),
+        check
+    );
+    let state = pull_state(&home);
+    for copy in [".agents", ".claude"] {
+        assert_eq!(state["items"][format!("{copy}/skills/renamed")], SKILL);
+    }
+}
+
+/// The new skill's files are all that is in `name`'s folders, and the pull
+/// recorded both folders as the new skill's.
+fn new_skill_owns(home: &Home, checkout: &Checkout, name: &str) {
+    let state = pull_state(home);
+    for copy in [".agents", ".claude"] {
+        let folder = format!("{copy}/skills/{name}");
+        assert_eq!(
+            checkout.read(&format!("{folder}/SKILL.md")),
+            "A fresh review skill.\n"
+        );
+        assert!(!checkout.root.join(format!("{folder}/scripts")).exists());
+        assert_eq!(state["items"][&folder], NEW_SKILL, "{state}");
+        let recorded: Vec<&String> = state["files"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|path| path.starts_with(&format!("{folder}/")))
+            .collect();
+        assert_eq!(recorded, [&format!("{folder}/SKILL.md")], "{state}");
+    }
 }
 
 /// A moved item's old copy stays until its new place is written.

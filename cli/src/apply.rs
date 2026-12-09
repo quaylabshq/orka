@@ -199,13 +199,20 @@ pub fn apply(
         outcomes.push(outcome);
     }
 
-    // What the last pull wrote that this one didn't write or keep again.
+    // What the last pull wrote that this one didn't write or keep again, and
+    // that is still there: a file that is gone has nothing left to keep.
     let left = |path: &str| -> BTreeMap<String, String> {
         recorded(&previous.files, path)
             .into_iter()
-            .filter(|(path, _)| !files.contains_key(path) && !staged.contains_key(path))
+            .filter(|(file, _)| {
+                !files.contains_key(file)
+                    && !staged.contains_key(file)
+                    && fs::symlink_metadata(root.join(file)).is_ok()
+            })
             .collect()
     };
+    // The places this pull planned, whichever item they now belong to.
+    let here: BTreeSet<&str> = units.iter().map(|unit| unit.path.as_str()).collect();
     let mut planned: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     // Items with a place this pull didn't write.
     let mut unwritten = BTreeSet::new();
@@ -230,16 +237,19 @@ pub fn apply(
         if left.is_empty() {
             continue;
         }
+        // An old copy that stays recorded below never takes a place this
+        // pull recorded for another item, such as a new skill of the same
+        // name.
         if deleted.contains(id) || destinations.is_some() && !unwritten.contains(id.as_str()) {
             gone.entry(id).or_default().push(path);
         } else if destinations.is_some() {
             // Moved, but not yet written at its new place: the old copy
             // stays, and stays recorded, until it is.
-            items.insert(path.clone(), id.clone());
+            items.entry(path.clone()).or_insert_with(|| id.clone());
             carried.extend(left);
         } else {
             absent.push(shown(&previous.files, path));
-            items.insert(path.clone(), id.clone());
+            items.entry(path.clone()).or_insert_with(|| id.clone());
             carried.extend(left);
         }
     }
@@ -266,11 +276,15 @@ pub fn apply(
             }
         }
         // The app compares a skill folder whole (`sync::live_hash`), so a
-        // file you added to it keeps the folder too.
+        // file you added to it keeps the folder too. A folder this pull
+        // planned holds another item's files now, such as a new skill of the
+        // same name.
         if blocker.is_none() {
             blocker = paths
                 .iter()
-                .filter(|path| shown(&previous.files, path).ends_with('/'))
+                .filter(|path| {
+                    !here.contains(**path) && shown(&previous.files, path).ends_with('/')
+                })
                 .find_map(|folder| added(root, folder, &left));
         }
         match blocker {
@@ -284,7 +298,9 @@ pub fn apply(
                     reason,
                 });
                 for path in paths {
-                    items.insert(path.to_owned(), id.to_owned());
+                    items
+                        .entry(path.to_owned())
+                        .or_insert_with(|| id.to_owned());
                 }
                 carried.extend(left);
             }
