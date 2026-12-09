@@ -240,13 +240,16 @@ still share each one by hand.
 
 Each sync that connects to the service remembers which of `piSessions`,
 `openCodeSessions`, `antigravitySessions`, `teamCompactSessions` and
-`assistantSources` it advertises. Sync reads an agent's sessions only once the
-configured service is known to store them as compact transcripts: the agent's
-own capability, `teamCompactSessions`, and `assistantSources` for OpenCode and
-Antigravity. Until a sync has learned that, including the first sync after
-updating Orka against a service it has not seen yet, those sessions stay
-private: nothing is queued, sent or reported, and nothing holds the project.
-The sync after the service is updated shares them. If the service changes
+`assistantSources` it advertises, before it scans any project. Sync reads an
+agent's sessions only once the configured service is known to store them as
+compact transcripts: the agent's own capability, `teamCompactSessions`, and
+`assistantSources` for OpenCode and Antigravity. The sessions wait until a sync
+has connected to a service that stores them, which is normally that same sync:
+on a fresh profile, and at the first sync after updating Orka, they are shared
+straight away. Until then, for example against a service without these
+capabilities, they stay private: nothing is queued, sent or reported, and
+nothing holds the project. The first sync after the service is updated shares
+them. If the service changes
 between that sync's scan and its upload, for example by no longer offering
 compact sessions, the upload is dropped instead of sent, so no server error
 holds every project and no full snapshot is stored; the session is left as it
@@ -256,27 +259,41 @@ Sync refreshes the OpenCode and Antigravity mirrors at most once per sync
 interval; the Library still refreshes them whenever it lists sessions. With the
 default 15-minute interval, a manual sync within that window does not pick up
 new OpenCode or Antigravity turns, while a new Pi turn is sent by the next sync.
-A sync spends at most 30 seconds exporting changed OpenCode sessions and leaves
-the rest for the next refresh. An OpenCode export that fails or does not answer
-in time is skipped for that sync and tried again at the next refresh, exported
-after the others. Orka stops an export that does not answer in time together
-with anything it started. It records no error and does not hold the project.
-After three timeouts in a row Orka prints the session's ID to its standard
-error, and the Library reports the failed export when it refreshes.
+A sync spends at most 30 seconds exporting changed OpenCode sessions. A refresh
+that runs out of that time is not finished, so the next sync continues it
+without waiting for the interval, starting with any export it stopped. A large
+backlog, such as existing history at the first sync, therefore takes several
+syncs, each exporting what fits in 30 seconds. The first export of a sync has
+all of that time. An export that fails, or does not finish in its own time, is
+skipped for that sync and tried again at the next refresh, after the others;
+one stopped only because the sync's time ran out does not count as timing out.
+On macOS and Linux each export runs in its own process group, so Orka stops it
+together with anything it started. On Windows Orka stops only the OpenCode
+process itself. A stopped export records no error and does not hold the
+project. After three timeouts in a row Orka prints the session's ID to its
+standard error, and the Library reports the failed export when it refreshes.
 
 A copy, continuation or fork carries the shared sessions it came from in
 `contextSources`, whether it is shared automatically or by hand: the session it
 was opened from, recorded when Orka opened or continued it, the session OpenCode
 (`fork.sessionID`) or Pi (`parentSession`) forked it from, and theirs in turn.
 In a governed project the service hides it from anyone who cannot read all of
-them, as it does for a Codex or Claude copy it makes itself.
+them, as it does for a Codex or Claude copy it makes itself. The service accepts
+at most 100 sources for one session, so a session that would name more is
+shared only by hand.
 
 These sessions are never shared automatically:
 
 - Sessions of another folder, a teammate's session, and a private Orka copy of a
   Pi session, or a Pi fork made from one.
 - An OpenCode or Pi fork whose origin Orka cannot trace, such as a fork of a
-  session OpenCode no longer lists or a Pi session file that was removed.
+  session OpenCode no longer lists or a Pi session file that was removed. Once
+  a session is shared, it keeps updating: each update names the sources it
+  named before and any the sync still finds.
+- A copy or fork that is not yet shared and carries turns from a session
+  automatic sharing would not publish itself, such as one removed from the team
+  or hidden from you. A session it came from that is shared and still live is
+  named in `contextSources` instead.
 - OpenCode subagent sessions, which have a `parentID`. OpenCode 2.4 lists only
   top-level sessions, and Pi's subagents keep no session file.
 - An OpenCode copy of a teammate's session, or a fork, until you continue it in
@@ -288,10 +305,13 @@ These sessions are never shared automatically:
   suggested for approval either.
 
 Sync makes these checks for each session at the same step as for Codex and
-Claude sessions, and queues each upload in the outbox. A session you keep as
-**Only me** is skipped at that step too (orka#387), so an existing session
-saved that way is not shared by the first sync. Both changes must ship in the
-same release; they can merge in either order.
+Claude sessions, and queues each upload in the outbox. One rule,
+`indexer::may_share_automatically`, decides for the session itself and for each
+session an unpublished copy or fork carries turns from. A session you keep as
+**Only me** is skipped too (orka#387), so an existing session saved that way is
+not shared by the first sync. Once orka#387 adds its check to that rule, a copy
+or fork of a session kept as Only me also waits to be shared by hand. Both
+changes must ship in the same release; they can merge in either order.
 
 A session missing from its agent or Orka's mirror is never deleted for the
 team. A session that an earlier version of Orka shared is picked up by its next

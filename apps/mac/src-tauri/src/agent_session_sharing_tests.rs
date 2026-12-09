@@ -687,9 +687,9 @@ fn a_slow_opencode_export_cannot_hold_a_refresh_past_its_deadline() {
     };
 
     // The slow export is stopped at the deadline with everything it started,
-    // and no other export starts.
+    // and no other export starts. The refresh is not finished.
     let (result, took) = refresh();
-    assert!(result.unwrap_err().contains("did not respond in time"));
+    assert_eq!(result, Ok(false));
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert!(!mirrored(&slow) && !mirrored(&quick));
     let sleeping: i32 = fs::read_to_string(fixtures.join(format!("{slow}.sleeping")))
@@ -706,7 +706,7 @@ fn a_slow_opencode_export_cannot_hold_a_refresh_past_its_deadline() {
 
     // The next refresh exports the other session first.
     let (result, took) = refresh();
-    assert!(result.is_err());
+    assert_eq!(result, Ok(false));
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert!(mirrored(&quick) && !mirrored(&slow));
 
@@ -1134,4 +1134,353 @@ async fn sessions_kept_private_or_owned_by_a_teammate_are_never_shared_automatic
         assert_eq!(service.pushed("pi"), Vec::<Value>::new(), "{case}");
         assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new(), "{case}");
     }
+}
+
+/// The identity the Library lists an agent's session with.
+fn library_id(f: &Fixture, native: &str) -> String {
+    indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|item| item["nativeId"] == native)
+        .unwrap()["resource"]["resourceId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// What the service received for one Pi session.
+fn pushed_pi(service: &Echo, native: &str) -> Vec<Value> {
+    service
+        .pushed("pi")
+        .into_iter()
+        .filter(|resource| resource["logicalPath"] == format!("pi/{native}"))
+        .collect()
+}
+
+fn pi_path(native: &str) -> PathBuf {
+    crate::pi_sessions::directory()
+        .unwrap()
+        .join(format!("{native}.jsonl"))
+}
+
+/// The lineage a sync finds for a Pi session of this folder.
+fn pi_lineage(f: &Fixture, native: &str, logical: &str) -> agent_sessions::Lineage {
+    let id = indexer::agent_session_id(&f.db, &f.project, "pi", native).unwrap();
+    let header = agent_sessions::header(&pi_path(native));
+    agent_sessions::lineage(&f.db, &f.project, &id, "pi", logical, native, &header).unwrap()
+}
+
+#[tokio::test]
+async fn a_fork_of_a_session_removed_from_the_team_or_hidden_is_shared_only_by_hand() {
+    for change in ["removed", "hidden"] {
+        let (mut f, service, owner) = connected(service_for("pi", true)).await;
+        if change == "hidden" {
+            govern(&mut f);
+        }
+        let own = AgentSession::start(&f, "pi");
+        let id = own.resource_id(&f);
+        let own_path = own.discovered(&f).unwrap()["paths"][0].clone();
+        assert!(!sync_once(&f, &owner).await, "{change}");
+        assert_eq!(service.pushed("pi").len(), 1, "{change}");
+        let mut pulled = shared(&f, &id);
+        pulled["revision"] = json!(2);
+        if change == "removed" {
+            pulled["deleted"] = json!(true);
+            pulled["files"] = json!([]);
+        } else {
+            pulled["access"] = json!({"mode":"hidden"});
+        }
+        sync::apply_event(&f.db, &json!({"resource":pulled,"conflicts":[]})).unwrap();
+        if change == "removed" {
+            sync::materialize(&f.db, &f.project, &pulled).unwrap();
+        }
+
+        let fork = pi_session(&f, json!({"parentSession": own_path}));
+        for _ in 0..2 {
+            later(&f);
+            sync_once(&f, &owner).await;
+        }
+        assert_eq!(service.pushed("pi").len(), 1, "{change}");
+        assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new(), "{change}");
+        // Shared by hand, it names the session it was forked from.
+        assert_eq!(
+            selected_share(&f, &library_id(&f, &fork))["contextSources"],
+            json!([id]),
+            "{change}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs orka#387's Only me check in indexer::may_share_automatically"]
+async fn a_fork_of_a_session_kept_as_only_me_is_shared_only_by_hand() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    let own = AgentSession::start(&f, "pi");
+    let id = own.resource_id(&f);
+    let own_path = own.discovered(&f).unwrap()["paths"][0].clone();
+    // The account keeps the session as Only me, and the team does not have it.
+    let origin = db::get(&f.db, "config").unwrap()["apiUrl"]
+        .as_str()
+        .unwrap()
+        .trim_end_matches('/')
+        .to_owned();
+    db::set(
+        &f.db,
+        "privateItems",
+        &json!({"scope":[owner, origin],"ids":[id]}),
+    )
+    .unwrap();
+    let fork = pi_session(&f, json!({"parentSession": own_path}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    assert_eq!(service.pushed("pi"), Vec::<Value>::new());
+    assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
+    // It can still be shared by hand.
+    assert_eq!(
+        selected_share(&f, &library_id(&f, &fork))["contextSources"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn a_shared_fork_whose_parent_can_no_longer_be_traced_keeps_updating_with_its_sources() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    let first = AgentSession::start(&f, "pi");
+    let first_id = first.resource_id(&f);
+    let first_path = first.discovered(&f).unwrap()["paths"][0].clone();
+    assert!(!sync_once(&f, &owner).await);
+    // Forked in another folder, then forked again here.
+    let elsewhere = f._home.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let parent = pi_session(&f, json!({"cwd": elsewhere, "parentSession": first_path}));
+    let fork = pi_session(&f, json!({"parentSession": pi_path(&parent)}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = pushed_pi(&service, &fork);
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0]["contextSources"], json!([first_id]));
+
+    // Pi no longer has the parent, and the fork gets a new turn.
+    fs::remove_file(pi_path(&parent)).unwrap();
+    let mut text = fs::read_to_string(pi_path(&fork)).unwrap();
+    text.push_str(
+        &String::from_utf8(native::encode(&[
+            json!({"type":"message","id":"user-1","parentId":"assistant-0","message":{"role":"user","content":"Later turn"}}),
+            json!({"type":"message","id":"assistant-1","parentId":"user-1","message":{"role":"assistant","content":"Later answer"}}),
+        ]))
+        .unwrap(),
+    );
+    fs::write(pi_path(&fork), text).unwrap();
+    // A fork of it that was never shared waits to be shared by hand.
+    let orphan = pi_session(&f, json!({"parentSession": pi_path(&parent)}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = pushed_pi(&service, &fork);
+    assert_eq!(pushed.len(), 2, "{pushed:?}");
+    assert_eq!(pushed[1]["contextSources"], json!([first_id]));
+    assert_eq!(pushed_pi(&service, &orphan), Vec::<Value>::new());
+    assert_eq!(issues(&f), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_session_naming_more_sources_than_the_service_accepts_is_shared_only_by_hand() {
+    for count in [100, 101] {
+        let (f, service, owner) = connected(service_for("pi", true)).await;
+        let session = AgentSession::start(&f, "pi");
+        let sources = (0..count)
+            .map(|n| format!("source-{n}"))
+            .collect::<Vec<_>>();
+        db::set(
+            &f.db,
+            &format!(
+                "sessionSources:{}:{}",
+                f.project["id"].as_str().unwrap(),
+                session.id
+            ),
+            &json!(sources),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            later(&f);
+            assert!(!sync_once(&f, &owner).await);
+        }
+        let pushed = service.pushed("pi");
+        if count == 100 {
+            assert_eq!(pushed.len(), 1);
+            assert_eq!(pushed[0]["contextSources"], json!(sources));
+        } else {
+            assert_eq!(pushed, Vec::<Value>::new());
+            assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_opencode_backlog_a_sync_ran_out_of_time_for_continues_at_the_next_sync() {
+    let (f, _service, _owner) = connected(service_for("opencode", true)).await;
+    let template = AgentSession::start(&f, "opencode");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let fixtures = f._home.path().join("opencode-fixtures");
+    let export = fs::read_to_string(fixtures.join(format!("{}.json", template.id))).unwrap();
+    let mut list: Vec<Value> =
+        serde_json::from_slice(&fs::read(fixtures.join("list.json")).unwrap()).unwrap();
+    // Each export takes two seconds, and a sync has three for them.
+    let ids = [(); 4].map(|_| format!("ses_{}", uuid::Uuid::new_v4().simple()));
+    let mut add = |id: &str, newest: bool| {
+        fs::write(
+            fixtures.join(format!("{id}.json")),
+            export.replace(&template.id, id),
+        )
+        .unwrap();
+        fs::write(fixtures.join(format!("{id}.sleep")), "2").unwrap();
+        let mut entry = list[0].clone();
+        entry["id"] = json!(id);
+        if newest {
+            list.insert(0, entry);
+        } else {
+            list.push(entry);
+        }
+        fs::write(fixtures.join("list.json"), json!(list).to_string()).unwrap();
+        template.touch_opencode(&f, id);
+    };
+    for id in &ids[..3] {
+        add(id, false);
+    }
+    crate::opencode_sessions::TEST_EXPORTS.with(|time| time.set(Some(Duration::from_secs(3))));
+    let mirrored = || {
+        ids.clone().map(|id| {
+            crate::opencode_sessions::directory()
+                .unwrap()
+                .join(format!("{id}.jsonl"))
+                .exists()
+        })
+    };
+    let calls = || {
+        fs::read_to_string(fixtures.join("calls.log"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    later(&f);
+
+    // The first sync exports one session and runs out of time during the
+    // next. Each following sync starts with the session the last one stopped,
+    // even when OpenCode lists a newer session first.
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(mirrored(), [true, false, false, false]);
+    add(&ids[3], true);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(mirrored(), [true, true, false, false]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(mirrored(), [true, true, false, true]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(mirrored(), [true, true, true, true]);
+
+    // Finished, the mirror waits for the sync interval again.
+    let before = calls();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(calls(), before);
+}
+
+#[tokio::test]
+async fn a_lineage_walk_stops_at_a_cycle_and_after_64_steps() {
+    let (f, _service, _owner) = connected(service_for("pi", true)).await;
+    fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+    let chain = |length: usize| {
+        let mut last = pi_session(&f, json!({}));
+        for _ in 0..length {
+            last = pi_session(&f, json!({"parentSession": pi_path(&last)}));
+        }
+        last
+    };
+    let short = chain(63);
+    assert!(pi_lineage(&f, &short, &format!("pi/{short}")).known);
+    let long = chain(64);
+    assert!(!pi_lineage(&f, &long, &format!("pi/{long}")).known);
+
+    // Two sessions that name each other as parent.
+    let [a, b] = [(); 2].map(|_| uuid::Uuid::new_v4().to_string());
+    for (id, parent) in [(&a, &b), (&b, &a)] {
+        fs::write(
+            pi_path(id),
+            native::encode(&[
+                json!({"type":"session","version":3,"id":id,"cwd":f.root,"parentSession":pi_path(parent)}),
+            ]),
+        )
+        .unwrap();
+    }
+    let cycle = pi_lineage(&f, &a, &format!("pi/{a}"));
+    assert!(cycle.known);
+    assert_eq!(cycle.sources, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_handoff_names_the_session_it_continues_only_from_a_well_formed_path() {
+    let (f, _service, _owner) = connected(service_for("pi", true)).await;
+    fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+    let parent = teammates_session(&f, "pi");
+    let parent_id = parent["resourceId"].as_str().unwrap();
+    let native = pi_session(&f, json!({}));
+    for (logical, sources) in [
+        (
+            format!("pi/forks/{parent_id}/terminal/{native}"),
+            json!([parent_id, "restricted-plan"]),
+        ),
+        (format!("pi/forks/not-a-uuid/terminal/{native}"), json!([])),
+        (format!("pi/forks/{parent_id}/{native}"), json!([])),
+    ] {
+        let lineage = pi_lineage(&f, &native, &logical);
+        assert_eq!(json!(lineage.sources), sources, "{logical}");
+        assert!(lineage.known, "{logical}");
+    }
+}
+
+#[tokio::test]
+async fn an_antigravity_session_names_the_sessions_it_was_opened_with() {
+    let (f, service, owner) = connected(service_for("antigravity", true)).await;
+    let parent = teammates_session(&f, "antigravity");
+    let session = AgentSession::start(&f, "antigravity");
+    db::set(
+        &f.db,
+        &format!(
+            "sessionSources:{}:{}",
+            f.project["id"].as_str().unwrap(),
+            session.id
+        ),
+        &json!([parent["resourceId"]]),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = service.pushed("antigravity");
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(
+        pushed[0]["contextSources"],
+        json!([parent["resourceId"], "restricted-plan"])
+    );
+}
+
+#[tokio::test]
+async fn a_pi_fork_of_a_shared_session_names_it() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    let own = AgentSession::start(&f, "pi");
+    let id = own.resource_id(&f);
+    let own_path = own.discovered(&f).unwrap()["paths"][0].clone();
+    assert!(!sync_once(&f, &owner).await);
+    let fork = pi_session(&f, json!({"parentSession": own_path}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = pushed_pi(&service, &fork);
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0]["contextSources"], json!([id]));
 }

@@ -150,13 +150,18 @@ pub(crate) fn subagent(source: &str, header: &Value) -> bool {
     source == "opencode" && header["info"]["parentID"].is_string()
 }
 
+/// The most `contextSources` the service accepts for one resource
+/// (`server/internal/server/permissions.go`); more is refused.
+pub(crate) const MAX_CONTEXT_SOURCES: usize = 100;
+
 /// Where a Pi, OpenCode or Antigravity session's turns came from.
 pub(crate) struct Lineage {
     /// The shared sessions it carries turns from. The service hides it from
     /// anyone who cannot read all of them, as it does for a copy it makes.
     pub(crate) sources: Vec<Value>,
-    /// False when part of its history is a private copy or cannot be traced,
-    /// so it is never shared automatically.
+    /// False when part of its history cannot be traced, is a session automatic
+    /// sharing may not publish, or names more sources than the service
+    /// accepts. A session not yet shared is then shared only by hand.
     pub(crate) known: bool,
 }
 
@@ -164,7 +169,7 @@ pub(crate) struct Lineage {
 /// opened from, the session the agent forked it from, and theirs in turn.
 pub(crate) fn lineage(
     db: &rusqlite::Connection,
-    project: &str,
+    project: &Value,
     id: &str,
     source: &str,
     logical: &str,
@@ -181,12 +186,15 @@ pub(crate) fn lineage(
         seen: HashSet::from([id.to_owned(), format!("{source}:{native_id}")]),
     };
     walk.session(Some(id), source, Some(logical), native_id, header)?;
+    if walk.lineage.sources.len() > MAX_CONTEXT_SOURCES {
+        walk.lineage.known = false;
+    }
     Ok(walk.lineage)
 }
 
 struct Walk<'a> {
     db: &'a rusqlite::Connection,
-    project: &'a str,
+    project: &'a Value,
     lineage: Lineage,
     seen: HashSet<String>,
 }
@@ -196,6 +204,36 @@ impl Walk<'_> {
         if !self.lineage.sources.contains(&id) {
             self.lineage.sources.push(id);
         }
+    }
+
+    fn cached(&self, id: &str) -> Result<Value> {
+        Ok(
+            db::rows(self.db, "SELECT value FROM resources WHERE id=?", &[&id])?
+                .into_iter()
+                .next()
+                .unwrap_or(Value::Null),
+        )
+    }
+
+    /// Something this session carries turns from, as this Mac has it. Once
+    /// shared it is named, with what it carries in turn. Unless it is shared
+    /// and still live, it must also be one automatic sharing may publish.
+    fn carried(&mut self, id: &str, cached: &Value) -> Result<()> {
+        let shared = cached["revision"]
+            .as_u64()
+            .is_some_and(|revision| revision > 0);
+        if shared {
+            self.add(json!(id));
+            for known in cached["contextSources"].as_array().into_iter().flatten() {
+                self.add(known.clone());
+            }
+        }
+        let live = shared && cached["deleted"] != true && cached["access"]["mode"] != "hidden";
+        let source = cached["source"].as_str().unwrap_or("");
+        if !live && !crate::indexer::may_share_automatically(self.db, self.project, id, source)? {
+            self.lineage.known = false;
+        }
+        Ok(())
     }
 
     /// Whether this step is new. A long or circular history is not traced.
@@ -217,12 +255,19 @@ impl Walk<'_> {
     ) -> Result<()> {
         // Sources a continuation was opened with, as the session launcher and
         // handoffs record them.
-        for known in crate::native::session_sources(self.db, self.project, native_id)?
+        let project = self.project["id"].as_str().ok_or("Missing project")?;
+        for known in crate::native::session_sources(self.db, project, native_id)?
             .as_array()
             .into_iter()
             .flatten()
         {
             self.add(known.clone());
+            if let Some(id) = known.as_str() {
+                let cached = self.cached(id)?;
+                if !cached.is_null() {
+                    self.carried(id, &cached)?;
+                }
+            }
         }
         if let Some(id) = id {
             if let Some(parent) = crate::session_forks::info(self.db, id)?["parentId"].as_str() {
@@ -268,10 +313,11 @@ impl Walk<'_> {
         if !self.visit(format!("{source}:{native_id}")) {
             return Ok(());
         }
+        let project = self.project["id"].as_str().ok_or("Missing project")?;
         let bound = db::rows(
             self.db,
             "SELECT value FROM bindings WHERE project=? AND json_extract(value,'$.nativeId')=? AND json_extract(value,'$.base.source')=?",
-            &[&self.project, &native_id, &source],
+            &[&project, &native_id, &source],
         )?;
         if let Some(id) = bound
             .first()
@@ -284,7 +330,12 @@ impl Walk<'_> {
             self.lineage.known = false;
             return Ok(());
         }
-        self.session(None, source, None, native_id, &header)
+        // A session of this Mac that was never shared.
+        let id = crate::indexer::agent_session_id(self.db, self.project, source, native_id)?;
+        if !crate::indexer::may_share_automatically(self.db, self.project, &id, source)? {
+            self.lineage.known = false;
+        }
+        self.session(Some(&id), source, None, native_id, &header)
     }
 
     /// A session resource this one carries turns from.
@@ -292,10 +343,7 @@ impl Walk<'_> {
         if !self.visit(id.to_owned()) {
             return Ok(());
         }
-        let cached = db::rows(self.db, "SELECT value FROM resources WHERE id=?", &[&id])?
-            .into_iter()
-            .next()
-            .unwrap_or(Value::Null);
+        let cached = self.cached(id)?;
         let binding = crate::indexer::binding(self.db, id)?;
         if crate::pi_sessions::is_private_copy(&binding) {
             // A private copy carries the shared session it was opened from.
@@ -310,15 +358,7 @@ impl Walk<'_> {
             self.lineage.known = false;
             return Ok(());
         }
-        if cached["revision"]
-            .as_u64()
-            .is_some_and(|revision| revision > 0)
-        {
-            self.add(json!(id));
-            for known in cached["contextSources"].as_array().into_iter().flatten() {
-                self.add(known.clone());
-            }
-        }
+        self.carried(id, &cached)?;
         // A session of this Mac also carries its own lineage, which a revision
         // shared before Orka recorded it may lack.
         let Some(native_id) = binding["nativeId"].as_str() else {

@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -21,13 +21,29 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
 
 /// How long a sync spends exporting changed sessions while it holds the
-/// project. Sessions left over are exported by a later refresh.
-pub(crate) const AUTOMATIC_EXPORTS: Duration = COMMAND_TIMEOUT;
+/// project. The next sync exports the sessions left over.
+pub(crate) fn automatic_exports() -> Duration {
+    #[cfg(test)]
+    if let Some(budget) = TEST_EXPORTS.with(std::cell::Cell::get) {
+        return budget;
+    }
+    COMMAND_TIMEOUT
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_EXPORTS: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
 
 /// Sessions whose export failed earlier in this run of Orka, with how many
 /// times in a row it timed out. They are exported last, so one slow session
 /// cannot use up every sync's time.
 static FAILED_EXPORTS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+
+/// Sessions whose export a sync stopped when its time ran out, though they had
+/// not had a whole export's time. The next refresh exports them first.
+static CUT_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Timeouts in a row after which a session's export is logged as stuck.
 const STUCK_AFTER: u32 = 3;
@@ -289,7 +305,7 @@ fn ensure_directory(directory: &Path) -> Result<()> {
 /// (including its worktrees). Sessions OpenCode no longer lists for those
 /// directories leave the mirror; a listing failure removes nothing. No export
 /// starts or keeps running past `deadline`; `Ok(false)` means changed sessions
-/// were left for a later refresh.
+/// were left for the next refresh, which should not wait for the interval.
 pub(crate) fn refresh(
     db: &rusqlite::Connection,
     root: &Path,
@@ -363,14 +379,19 @@ pub(crate) fn refresh(
             .lock()
             .is_ok_and(|failed| failed.contains_key(id))
     };
-    changed.sort_by_key(|(id, _)| failed(id));
+    let cut = |id: &str| CUT_EXPORTS.lock().is_ok_and(|cut| cut.contains(id));
+    changed.sort_by_key(|(id, _)| (!cut(id), failed(id)));
     let mut complete = true;
+    let mut first = true;
     for (id, cwd) in changed {
         let until = Instant::now() + COMMAND_TIMEOUT;
         let until = deadline.map_or(until, |deadline| deadline.min(until));
         if Instant::now() >= until {
             complete = false;
             continue;
+        }
+        if let Ok(mut cut) = CUT_EXPORTS.lock() {
+            cut.remove(id);
         }
         let exported = run_until(
             &binary,
@@ -383,6 +404,21 @@ pub(crate) fn refresh(
                 .map_err(|_| "Unknown OpenCode export format".into())
         })
         .and_then(|export| records(&export));
+        // The first export has all the time the sync has left. One after it
+        // that runs out of that time was stopped early, not slow: it is not
+        // counted as timing out, and the next refresh exports it first unless
+        // it has already timed out on its own.
+        let cut_short = deadline.is_some() && !first;
+        first = false;
+        if cut_short && exported.as_ref().is_err_and(|error| error == TIMED_OUT) {
+            if !failed(id) {
+                if let Ok(mut cut) = CUT_EXPORTS.lock() {
+                    cut.insert(id.to_owned());
+                }
+            }
+            complete = false;
+            continue;
+        }
         let result = match exported {
             Ok(records) if records[0]["id"] == id && records[0]["cwd"] == cwd => {
                 mirror(&directory, &records)?;
@@ -416,6 +452,11 @@ pub(crate) fn refresh(
         failures.extend(result.err());
     }
     if !failures.is_empty() {
+        // A sync that left changed sessions unexported continues at the next
+        // sync, retrying these after the others.
+        if !complete {
+            return Ok(false);
+        }
         return Err(format!(
             "Some OpenCode sessions could not be read: {}",
             failures.join("; ")
