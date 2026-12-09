@@ -154,6 +154,15 @@ fn unix_binaries(tool: &str, executable: &str, home: &Path) -> Vec<PathBuf> {
             candidates.push(applications.join("ChatGPT.app/Contents/Resources/codex"));
         }
     }
+    if tool == "opencode" {
+        // The desktop app ships the CLI as `opencode-cli`, searched last so a
+        // standalone copy wins. The app runs its background service from a
+        // copy in a folder named for the version, which an update replaces.
+        // The path inside the app stays the same.
+        for applications in [PathBuf::from("/Applications"), home.join("Applications")] {
+            candidates.push(applications.join("OpenCode.app/Contents/Resources/opencode-cli"));
+        }
+    }
     let mut seen = std::collections::HashSet::new();
     candidates
         .into_iter()

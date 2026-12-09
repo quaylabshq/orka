@@ -60,6 +60,11 @@ server. Open a message and reply to continue its conversation with the same
 people. The desktop connector can use the inbox when you approve its inbox
 permission. Sending, replying, and changing a handoff also require Write access.
 
+Shared sessions can come from Codex, Claude Code, Pi, OpenCode and Antigravity.
+The desktop uploads Pi, OpenCode and Antigravity snapshots only to a server that
+advertises them. An older installation leaves those shares queued on the Mac
+until you [upgrade](#back-up-and-upgrade) it.
+
 Local mode is available only on this computer. To use the server from other Macs,
 follow the public HTTPS setup below. If port 8080 is busy, use:
 

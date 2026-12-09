@@ -125,34 +125,63 @@ impl AssistantApp {
         }
     }
 
+    /// The signing identifiers each assistant starts the connector under, and
+    /// its Apple team. Keep alternatives in parentheses: `or` binds looser
+    /// than `and`, so a bare alternative would skip the team check.
+    #[cfg(target_os = "macos")]
+    const SIGNED: [(Self, &'static str, &'static str); 5] = [
+        (
+            Self::Codex,
+            r#"(identifier "codex" or identifier "com.openai.codex")"#,
+            "2DC432GLL2",
+        ),
+        (
+            Self::ClaudeCode,
+            r#"identifier "com.anthropic.claude-code""#,
+            "Q6L2SF6YDW",
+        ),
+        (
+            Self::ClaudeDesktop,
+            r#"identifier "com.anthropic.claudefordesktop""#,
+            "Q6L2SF6YDW",
+        ),
+        // The standalone CLI, which also runs as its background service, is signed
+        // as "opencode". The desktop app's copy of both is signed as "opencode-cli".
+        (
+            Self::OpenCode,
+            r#"(identifier "opencode" or identifier "opencode-cli")"#,
+            "5NZ4Q7NXJ4",
+        ),
+        // `agy` is signed as "cli". The app starts MCP servers from its bundled
+        // language server. Both identifiers are anchored to Google's team.
+        (
+            Self::Antigravity,
+            r#"(identifier "cli" or identifier "language_server" or identifier "com.google.antigravity")"#,
+            "EQHXZ8M8AV",
+        ),
+    ];
+
+    /// Developer ID code from `team` signed under one of `identifiers`.
+    #[cfg(target_os = "macos")]
+    fn requirement(identifiers: &str, team: &str) -> Option<SecRequirement> {
+        format!(
+            r#"{identifiers} and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "{team}""#
+        )
+        .parse()
+        .ok()
+    }
+
     #[cfg(target_os = "macos")]
     fn verify(process: &ProcessIdentity) -> Option<Self> {
         // Check running code from the kernel, not a path or a client-supplied name.
         let code = running_code(process.pid)?;
-        let app = [
-            (Self::Codex, r#"(identifier "codex" or identifier "com.openai.codex")"#, "2DC432GLL2"),
-            (Self::ClaudeCode, r#"identifier "com.anthropic.claude-code""#, "Q6L2SF6YDW"),
-            (Self::ClaudeDesktop, r#"identifier "com.anthropic.claudefordesktop""#, "Q6L2SF6YDW"),
-            // OpenCode's CLI and its background service are the same signed binary.
-            (Self::OpenCode, r#"identifier "opencode""#, "5NZ4Q7NXJ4"),
-            // `agy` is signed as "cli". The app starts MCP servers from its bundled
-            // language server. Both identifiers are anchored to Google's team.
-            (
-                Self::Antigravity,
-                r#"(identifier "cli" or identifier "language_server" or identifier "com.google.antigravity")"#,
-                "EQHXZ8M8AV",
-            ),
-        ]
-        .into_iter()
-        .find_map(|(app, identifier, team)| {
-            let requirement = format!(
-                r#"{identifier} and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "{team}""#
-            )
-            .parse::<SecRequirement>()
-            .ok()?;
-            code.check_validity(Flags::empty(), &requirement).ok()?;
-            Some(app)
-        })?;
+        let app = Self::SIGNED
+            .into_iter()
+            .find_map(|(app, identifiers, team)| {
+                let requirement = Self::requirement(identifiers, team)?;
+                code.check_validity(Flags::empty(), &requirement).ok()?;
+                Some(app)
+            })?;
         process.alive().then_some(app)
     }
 }
@@ -336,6 +365,81 @@ mod tests {
         assert_eq!(AssistantApp::verify(&identity), None);
         child.kill().unwrap();
         child.wait().unwrap();
+    }
+
+    /// A system tool signed on this Mac as `identifier`, without a Developer ID.
+    #[cfg(target_os = "macos")]
+    fn locally_signed(
+        directory: &std::path::Path,
+        identifier: &str,
+    ) -> security_framework::os::macos::code_signing::SecStaticCode {
+        use security_framework::os::macos::code_signing::SecStaticCode;
+        let path = directory.join(identifier);
+        std::fs::copy("/bin/sleep", &path).unwrap();
+        let signed = std::process::Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier", identifier])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            signed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&signed.stderr)
+        );
+        let url = core_foundation::url::CFURL::from_path(&path, false).unwrap();
+        SecStaticCode::from_path(&url, Flags::empty()).unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn opencode_is_named_by_either_cli_identifier_under_its_team() {
+        let (_, identifiers, team) = AssistantApp::SIGNED
+            .into_iter()
+            .find(|(app, ..)| *app == AssistantApp::OpenCode)
+            .unwrap();
+        assert_eq!(team, "5NZ4Q7NXJ4");
+        let named: SecRequirement = identifiers.parse().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        for (identifier, is_named) in [
+            ("opencode", true),
+            // The CLI inside the desktop app, which also runs as its service.
+            ("opencode-cli", true),
+            ("opencode-cli-helper", false),
+            ("ai.opencode.desktop", false),
+        ] {
+            assert_eq!(
+                locally_signed(directory.path(), identifier)
+                    .check_validity(Flags::empty(), &named)
+                    .is_ok(),
+                is_named,
+                "{identifier}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_matching_name_without_the_assistants_developer_id_is_never_trusted() {
+        let directory = tempfile::tempdir().unwrap();
+        for (app, identifiers, team) in AssistantApp::SIGNED {
+            let named: SecRequirement = identifiers.parse().unwrap();
+            // One that doesn't parse would quietly stop that assistant verifying.
+            let trusted =
+                AssistantApp::requirement(identifiers, team).unwrap_or_else(|| panic!("{app:?}"));
+            // The quoted names. An alternative outside parentheses would be
+            // trusted here, because the team check would no longer apply to it.
+            for identifier in identifiers.split('"').skip(1).step_by(2) {
+                let code = locally_signed(directory.path(), identifier);
+                assert!(
+                    code.check_validity(Flags::empty(), &named).is_ok(),
+                    "{app:?} {identifier}"
+                );
+                assert!(
+                    code.check_validity(Flags::empty(), &trusted).is_err(),
+                    "{app:?} {identifier}"
+                );
+            }
+        }
     }
 
     /// Set ORKA_ASSISTANT_PID and ORKA_ASSISTANT_APP (for example `opencode`)

@@ -242,6 +242,9 @@ func (s *Store) change(q *Queries, user string, input Object, options ChangeOpti
 			return nil
 		}
 	}
+	if !s.validateNativeSnapshot(q, project, incoming) {
+		return nil
+	}
 	// A composed skill must come from a client that verified the package
 	// against the current revision. Generic text merging can break its steps.
 	exactVersion := text(existing["kind"]) == "skill" ||
@@ -412,9 +415,12 @@ func (s *Store) resolve(q *Queries, user string, input Object) Object {
 		if !q.Require(text(selected["owner"]) == user, 403, "Only the selected version owner can promote it to a copy") {
 			return nil
 		}
+		if !s.validateNativeSnapshot(q, project, selected) {
+			return nil
+		}
 		q.Exec("update orka.conflicts set resolved=true where id=$1", candidate["id"])
 		copyID := text(input["id"])
-		copy := merge(selected, Object{"resourceId": copyID, "logicalPath": "copies/" + copyID, "title": text(current["title"]) + " (copy)", "revision": revision, "owner": user, "updatedBy": user, "updatedAt": stamp()})
+		copy := merge(selected, Object{"resourceId": copyID, "logicalPath": sessionCopyPath(selected, copyID), "title": text(current["title"]) + " (copy)", "revision": revision, "owner": user, "updatedBy": user, "updatedAt": stamp()})
 		remaining := []any{}
 		for _, raw := range conflicts {
 			if field(raw, "id") != candidate["id"] {
@@ -439,6 +445,9 @@ func (s *Store) resolve(q *Queries, user string, input Object) Object {
 	selected := object(candidate["candidate"])
 	if text(input["selected"]) == "current" {
 		selected = current
+	}
+	if !s.validateNativeSnapshot(q, project, selected) {
+		return nil
 	}
 	q.Exec("update orka.conflicts set resolved=true where project_id=$1 and resource_id=$2", project, id)
 	return s.saveChange(q, user, input, revision, merge(selected, Object{"revision": revision, "updatedBy": user, "updatedAt": stamp()}), []any{}, nil, nil)
@@ -472,10 +481,20 @@ func (s *Store) copySession(q *Queries, user string, input Object) Object {
 		return nil
 	}
 	copyID := text(input["id"])
-	resource := merge(source, Object{"resourceId": copyID, "logicalPath": "copies/" + copyID, "title": text(source["title"]) + " (copy)", "revision": revision, "owner": user, "updatedBy": user, "updatedAt": stamp()})
+	resource := merge(source, Object{"resourceId": copyID, "logicalPath": sessionCopyPath(source, copyID), "title": text(source["title"]) + " (copy)", "revision": revision, "owner": user, "updatedBy": user, "updatedAt": stamp()})
 	resource["contextSources"] = unique(append(stringsOf(resource["contextSources"]), id))
 	s.sourcePermissions(q, user, project, resource, nil, false)
+	if !s.validateNativeSnapshot(q, project, resource) {
+		return nil
+	}
 	return s.saveChange(q, user, input, revision, resource, []any{}, Object{"id": input["id"], "type": "session_copied", "resourceId": id, "copyId": copyID, "author": user, "notifyOwner": current["owner"]}, nil)
+}
+
+func sessionCopyPath(source Object, id string) string {
+	if nativeSnapshotSource(source["source"]) {
+		return text(source["source"]) + "/" + id
+	}
+	return "copies/" + id
 }
 
 // saveSnapshot keeps revision history for documents, but a session's complete

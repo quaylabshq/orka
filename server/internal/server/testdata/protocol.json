@@ -18905,6 +18905,26 @@
       "value": {
         "resourceId": "12345678-1234-4123-8123-123456789012",
         "kind": "memory",
+        "source": "pi",
+        "logicalPath": "instructions/AGENTS.md",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "content.md",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
         "source": "shared",
         "logicalPath": "instructions/AGENTS.md",
         "title": "Instructions",
@@ -18983,6 +19003,396 @@
           },
           {
             "path": ".env",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "pi",
+        "logicalPath": "pi/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "pi",
+        "logicalPath": "pi/session",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "pi",
+        "logicalPath": "copies/12345678-1234-4123-8123-123456789012",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "pi",
+        "logicalPath": "copies/wrong-id",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "pi",
+        "logicalPath": "codex/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "pi",
+        "logicalPath": "pi/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          },
+          {
+            "path": "lineage/older.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "opencode",
+        "logicalPath": "opencode/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "opencode",
+        "logicalPath": "opencode/session",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "opencode",
+        "logicalPath": "copies/12345678-1234-4123-8123-123456789012",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "opencode",
+        "logicalPath": "pi/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "opencode",
+        "logicalPath": "opencode/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "opencode",
+        "logicalPath": "opencode/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": true
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "opencode",
+        "logicalPath": "opencode/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          },
+          {
+            "path": "lineage/older.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "antigravity",
+        "logicalPath": "antigravity/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "antigravity",
+        "logicalPath": "antigravity/session",
+        "title": "Instructions",
+        "files": [],
+        "deleted": true
+      },
+      "valid": true
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "antigravity",
+        "logicalPath": "copies/12345678-1234-4123-8123-123456789012",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "antigravity",
+        "logicalPath": "pi/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "memory",
+        "source": "antigravity",
+        "logicalPath": "antigravity/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "antigravity",
+        "logicalPath": "antigravity/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": true
+          }
+        ],
+        "deleted": false
+      },
+      "valid": false
+    },
+    {
+      "name": "resourceInput",
+      "value": {
+        "resourceId": "12345678-1234-4123-8123-123456789012",
+        "kind": "session",
+        "source": "antigravity",
+        "logicalPath": "antigravity/session",
+        "title": "Instructions",
+        "files": [
+          {
+            "path": "session.jsonl",
+            "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size": 12,
+            "executable": false
+          },
+          {
+            "path": "lineage/older.jsonl",
             "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "size": 12,
             "executable": false
