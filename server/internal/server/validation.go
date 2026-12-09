@@ -273,6 +273,10 @@ func validateResource(r Object) error {
 	if (!deleted && len(files) == 0) || (deleted && len(files) > 0) {
 		return fail()
 	}
+	if nativeSnapshotSource(source) && (kind != "session" || !validNativeSnapshotPath(source, path, text(r["resourceId"])) ||
+		(!deleted && (len(files) != 1 || !sessionFile || flag(field(files[0], "executable"))))) {
+		return fail()
+	}
 	switch kind {
 	case "skill":
 		if (!deleted && (!skillFile || size > 4000000)) || strings.Contains(path, "/") || strings.HasPrefix(path, ".") || jsLength(path) > 128 {

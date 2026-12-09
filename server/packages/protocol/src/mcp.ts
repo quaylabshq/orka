@@ -110,7 +110,9 @@ export const orkaTools = [
         ...project,
         memberId: id.optional(),
         sourceId,
-        provider: z.enum(["codex", "claude"]).optional(),
+        provider: z
+          .enum(["codex", "claude", "pi", "opencode", "antigravity"])
+          .optional(),
         query: z.string().max(200).optional(),
         since: z.iso.datetime().optional(),
         cursor,
