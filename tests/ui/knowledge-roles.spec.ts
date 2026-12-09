@@ -203,6 +203,31 @@ for (const [size, viewport] of [
     ).toHaveText("Contributor");
   });
 
+test("a name stays on one line beside long access notes", async ({ page }) => {
+  await page.setViewportSize({ width: 1160, height: 800 });
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await choose(dialog, "Role for Jamie Rivera", "Contributor");
+  const jamie = dialog.getByRole("row").filter({ hasText: "Jamie Rivera" });
+  await expect(jamie.locator("[data-changed]").last()).toHaveText(
+    "Gains publishing for project instructions, memories, skills, plans and sessions",
+  );
+  const lines = await jamie
+    .getByText("Jamie Rivera", { exact: true })
+    .evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return new Set(
+        [...range.getClientRects()].map((rect) => Math.round(rect.top)),
+      ).size;
+    });
+  expect(lines).toBe(1);
+});
+
 test("a join before the confirmation reloads the review and keeps the Owner’s choices", async ({
   page,
 }) => {

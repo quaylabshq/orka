@@ -956,6 +956,9 @@
   .settings-migration .permission-select-trigger {
     @apply max-w-full;
   }
+  .settings-roles-review td:first-child {
+    @apply min-w-32;
+  }
   .settings-roles-review section {
     @apply flex flex-col gap-2;
   }
