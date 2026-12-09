@@ -1,20 +1,22 @@
 //! The sync heartbeat. While Orka runs, it tells a service that advertises
 //! `syncHeartbeat: 1`, about once a minute, which projects this Mac syncs and
-//! how far each has pulled. The answer hands out the sync requests made for
-//! this Mac, which queue their projects, and the next heartbeats report how
-//! each request ended. The bodies are `syncHeartbeatRequest` and
-//! `syncHeartbeatResponse` in orka-api's `packages/protocol/src/sync.ts`.
+//! how far each has pulled. The answer names the projects that changed since
+//! and those the account joined, and hands out the sync requests made for
+//! this Mac. Each queues the jobs that bring this Mac up to date, and the next
+//! heartbeats report how each request ended. The bodies are
+//! `syncHeartbeatRequest` and `syncHeartbeatResponse` in orka-api's
+//! `packages/protocol/src/sync.ts`.
 
 use crate::{
     db::{self, Result},
     sync::{api_at, SyncError},
-    sync_queue::{Job, Outcome, Priority, SyncQueue},
+    sync_queue::{Job, Outcome, Priority, SyncQueue, WORKSPACE},
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     time::{Duration, Instant},
 };
 
@@ -43,6 +45,8 @@ pub(crate) struct Heartbeat {
     /// The service last asked, whether it takes heartbeats, and, if it
     /// doesn't, when to ask again.
     service: Option<(String, bool, Instant)>,
+    /// Each account's joined projects that refreshed the project list.
+    joined: HashSet<(String, String)>,
 }
 
 impl Heartbeat {
@@ -50,6 +54,7 @@ impl Heartbeat {
         Self {
             due: Instant::now(),
             service: None,
+            joined: HashSet::new(),
         }
     }
 
@@ -103,9 +108,27 @@ impl Heartbeat {
             })?;
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
-            answered(&scope.open()?, &reported, &answer)?;
+            let db = scope.open()?;
+            answered(&db, &reported, &answer)?;
+            self.refresh(&db, owner, &answer["joined"])?;
         }
         Ok(Some(spacing(&answer)))
+    }
+
+    /// Refreshes the project list for projects the account joined that this
+    /// Mac doesn't know. Each project refreshes it once, so one the list
+    /// doesn't bring can't refresh it every minute.
+    fn refresh(&mut self, db: &Connection, owner: &str, joined: &Value) -> Result<()> {
+        let mut unknown = false;
+        for project in ids(joined) {
+            if !known(db, project)? && self.joined.insert((owner.to_owned(), project.to_owned())) {
+                unknown = true;
+            }
+        }
+        if unknown {
+            hint(db, WORKSPACE, "joined")?;
+        }
+        Ok(())
     }
 
     /// Whether `origin` takes heartbeats. A service that does is believed
@@ -261,13 +284,18 @@ fn completions(db: &Connection, now: i64) -> Result<Vec<Value>> {
         .collect())
 }
 
-/// Forgets the requests the service took outcomes for, and queues the
-/// projects of each request the answer hands out.
+/// Forgets the requests the service took outcomes for, queues the projects
+/// of each request the answer hands out, and syncs the projects that changed.
 fn answered(db: &Connection, reported: &[String], answer: &Value) -> Result<()> {
     let tx = immediate(db)?;
     let mut requests = load(&tx)?;
     for id in reported {
         requests.remove(id);
+    }
+    for project in ids(&answer["changed"]) {
+        if crate::projects::is_active(&tx, project)? {
+            hint(&tx, project, "remote-change")?;
+        }
     }
     for notice in answer["requests"].as_array().into_iter().flatten() {
         let Some(id) = notice["id"]
@@ -276,12 +304,7 @@ fn answered(db: &Connection, reported: &[String], answer: &Value) -> Result<()> 
         else {
             continue;
         };
-        let projects = notice["projectIds"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect::<BTreeSet<_>>();
+        let projects = ids(&notice["projectIds"]).collect::<BTreeSet<_>>();
         let mut request = Request {
             received_at: SyncQueue::now(),
             full: notice["full"] == true,
@@ -314,6 +337,33 @@ fn store(db: &Connection, requests: &BTreeMap<String, Request>) -> Result<()> {
     } else {
         db::set(db, REQUESTS, &json!(requests))
     }
+}
+
+/// Queues `project` unless a job for it waits already. A waiting job brings
+/// the same changes, and joining it would cut a retry's wait short.
+fn hint(db: &Connection, project: &str, reason: &str) -> Result<()> {
+    if SyncQueue::queued(db, project)? {
+        return Ok(());
+    }
+    SyncQueue::request(db, project, Priority::Local, reason)
+}
+
+/// The IDs in a list of the answer.
+fn ids(list: &Value) -> impl Iterator<Item = &str> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+/// Whether this Mac's project list has `project`, in any state.
+fn known(db: &Connection, project: &str) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?)",
+        [project],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 /// A write transaction that waits for the sync worker's own.

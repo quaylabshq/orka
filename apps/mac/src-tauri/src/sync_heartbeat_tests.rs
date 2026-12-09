@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     db,
-    sync_queue::{Job, Outcome, Priority, SyncQueue},
+    sync_queue::{Job, Outcome, Priority, SyncQueue, WORKSPACE},
     test_http::{read_request, respond},
     tests::Fixture,
 };
@@ -530,4 +530,59 @@ async fn the_worker_answers_a_request_when_its_job_finishes() {
             "error": "This Mac doesn't sync the requested project."
         }])
     );
+}
+
+#[tokio::test]
+async fn a_change_on_the_service_queues_its_project_unless_a_job_waits() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let retrying = add_project(&f, json!({}));
+    let later = SyncQueue::now() + 10 * 60 * 1000;
+    SyncQueue::request_at(&f.db, &retrying, Priority::Local, "retry", later).unwrap();
+    let unknown = uuid::Uuid::new_v4().to_string();
+    service.takes_heartbeats();
+    service.reply(200, answer(json!({"changed": [id, retrying, unknown]})));
+    heartbeat.beat().await;
+
+    let mut expected = vec![
+        (id, 1, "remote-change".to_owned()),
+        (retrying.clone(), 1, "retry".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(queue(&f), expected);
+    // The waiting job keeps its time, so a change doesn't cut a retry's wait.
+    let not_before: i64 =
+        f.db.query_row(
+            "SELECT not_before FROM sync_queue WHERE project=?",
+            [&retrying],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(not_before, later);
+}
+
+#[tokio::test]
+async fn a_project_the_account_joined_refreshes_the_project_list_once() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    // The service lists a project hidden on this Mac as joined, but this
+    // Mac already knows it.
+    let hidden = add_project(&f, json!({"hidden": true}));
+    service.takes_heartbeats();
+    service.reply(200, answer(json!({"joined": [hidden]})));
+    heartbeat.beat().await;
+    assert_eq!(queue(&f), []);
+
+    let joined = uuid::Uuid::new_v4().to_string();
+    next(
+        &mut heartbeat,
+        &service,
+        json!({"joined": [hidden, joined]}),
+    )
+    .await;
+    assert_eq!(queue(&f), [(WORKSPACE.to_owned(), 1, "joined".to_owned())]);
+
+    // A project the refresh didn't bring doesn't refresh the list again.
+    f.db.execute("DELETE FROM sync_queue", []).unwrap();
+    next(&mut heartbeat, &service, json!({"joined": [joined]})).await;
+    assert_eq!(queue(&f), []);
 }
