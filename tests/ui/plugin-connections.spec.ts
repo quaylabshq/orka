@@ -1178,13 +1178,14 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
   });
   await expect(feedback).toBeChecked();
   await capture(page, "consent-advanced");
-  await feedback.uncheck();
   await expect(checks.nth(0)).toBeDisabled();
   const permission = dialog.locator(".connector-permission").first();
   const box = await permission.locator("input").boundingBox();
   const label = await permission.locator("span").boundingBox();
   expect(label!.x).toBeGreaterThan(box!.x + box!.width);
   expect(Math.abs(label!.y - box!.y)).toBeLessThan(4);
+  await feedback.uncheck();
+  expect(await dialog.locator("footer").boundingBox()).toEqual(footer);
   await inbox.uncheck();
   await inbox.check();
   await expect(inbox).toBeChecked();
