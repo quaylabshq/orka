@@ -218,7 +218,13 @@ function withoutTests(code: string) {
 /** Expands a use tree such as `crate::{db::{self, Result}, sync}` into its paths. */
 function expand(tree: string): string[][] {
   const open = tree.indexOf("{");
-  if (open < 0) return [tree.split("::").map((part) => part.trim())];
+  if (open < 0)
+    return [
+      tree
+        .replace(/^\s*::/, "")
+        .split("::")
+        .map((part) => part.trim()),
+    ];
   const head = tree
     .slice(0, open)
     .split("::")
@@ -241,6 +247,12 @@ function expand(tree: string): string[][] {
     .filter((part) => part.trim())
     .flatMap((part) => expand(part).map((path) => [...head, ...path]));
 }
+
+/** The Tauri crate or one of its plugins, as the first segment of a path. */
+const tauriCrate = /^tauri(?:_plugin_\w+)?$/;
+
+/** Where a path starts: not inside a word or after `::`. A single colon may come first, as in `json!({"key":crate::x})`. */
+const pathStart = String.raw`(?<!\w|::\s*)`;
 
 /** What breaks the boundary in the crate whose root module is `source/main.rs`. */
 export function check(source: string, boundary: Boundary) {
@@ -345,45 +357,85 @@ export function check(source: string, boundary: Boundary) {
     const commands = [...code.matchAll(/#\[tauri::command\b[^\]]*\]/g)].map(
       (match) => [match.index, itemEnd(code, match.index + match[0].length)],
     );
-    for (const match of code.matchAll(/(?<![\w:])tauri(?:_plugin_\w+)?\s*::/g))
+    const recordTauri = (offset: number) => {
+      if (!commands.some(([start, end]) => offset >= start && offset < end))
+        record(offset, "tauri");
+    };
+    const uses = [...code.matchAll(/\buse\s+([^;]+);/g)].flatMap((match) =>
+      expand(match[1]).map((path) => {
+        const [last, alias] = path[path.length - 1].split(/\s+as\s+/);
+        return {
+          offset: match.index,
+          path: [...path.slice(0, -1), last],
+          alias,
+        };
+      }),
+    );
+    // Other names for the Tauri crate, as in `use tauri as t;`, and for this crate.
+    const tauriNames = ["tauri(?:_plugin_\\w+)?"];
+    const crateNames = new Set(["crate"]);
+    for (const { offset, path, alias } of uses)
       if (
-        !commands.some(
-          ([start, end]) => match.index >= start && match.index < end,
-        )
-      )
-        record(match.index, "tauri");
+        tauriCrate.test(path[0]) &&
+        (path.length === 1 || (path.length === 2 && path[1] === "self"))
+      ) {
+        if (path.length === 1) recordTauri(offset);
+        if (alias) tauriNames.push(alias);
+      }
+    for (const match of code.matchAll(
+      /\bextern\s+crate\s+(\w+)(?:\s+as\s+(\w+))?\s*;/g,
+    )) {
+      const [, name, alias] = match;
+      if (tauriCrate.test(name)) {
+        recordTauri(match.index);
+        if (alias) tauriNames.push(alias);
+      } else if (name === "self" && alias) crateNames.add(alias);
+    }
+    const tauriPaths = new RegExp(
+      `${pathStart}(?:::\\s*)?(?:${tauriNames.join("|")})\\s*::`,
+      "g",
+    );
+    for (const match of code.matchAll(tauriPaths)) recordTauri(match.index);
 
     const aliases = new Map<string, string>(
       file.depth > 1 && /\buse\s+super\s*::\s*\*/.test(code)
         ? imports.get(file.module)
         : [],
     );
-    for (const match of code.matchAll(/\buse\s+([^;]+);/g)) {
-      for (const path of expand(match[1])) {
-        const [last, alias] = path[path.length - 1].split(/\s+as\s+/);
-        const [name, symbol] =
-          resolve([...path.slice(0, -1), last], match.index) ?? [];
-        if (name === undefined) continue;
+    // A path may lead through an imported module, as in `self::updates::executable`.
+    const locate = (path: string[], offset: number) => {
+      const local = path[0] === "self" ? path.slice(1) : path;
+      if (crateNames.has(local[0]))
+        return resolve(["crate", ...local.slice(1)], offset);
+      const module = aliases.get(local[0]);
+      return module ? [module, ...local.slice(1)] : resolve(path, offset);
+    };
+    const imported = (name?: string, symbol?: string) =>
+      name !== undefined && modules.has(name) && (symbol ?? "self") === "self";
+    // Repeat until no import is new: `use self::updates as u;` builds on `use crate::updates;`.
+    for (let size = -1; size !== aliases.size;) {
+      size = aliases.size;
+      for (const { offset, path, alias } of uses) {
+        const [name, symbol] = locate(path, offset) ?? [];
         if (name === "*")
           for (const module of modules) aliases.set(module, module);
-        else if (modules.has(name) && (symbol ?? "self") === "self")
-          aliases.set(alias ?? name, name);
-        else reach(match.index, name, symbol);
+        else if (imported(name, symbol)) aliases.set(alias ?? name, name);
       }
-      // The path scan below would count this declaration again.
-      code =
-        code.slice(0, match.index) +
-        blank(match[0]) +
-        code.slice(match.index + match[0].length);
+    }
+    for (const { offset, path } of uses) {
+      const [name, symbol] = locate(path, offset) ?? [];
+      if (name !== undefined && name !== "*" && !imported(name, symbol))
+        reach(offset, name, symbol);
     }
     if (file.depth === 1) imports.set(file.module, aliases);
+    // The path scan below would count use declarations again.
+    code = code.replace(/\buse\s+[^;]+;/g, blank);
 
-    for (const match of code.matchAll(/(?<![\w:])\w+(?:\s*::\s*\w+)+/g)) {
+    for (const match of code.matchAll(
+      new RegExp(`${pathStart}\\w+(?:\\s*::\\s*\\w+)+`, "g"),
+    )) {
       const path = match[0].split("::").map((part) => part.trim());
-      const alias = aliases.get(path[0]);
-      const [name, symbol] = alias
-        ? [alias, path[1]]
-        : (resolve(path, match.index) ?? []);
+      const [name, symbol] = locate(path, match.index) ?? [];
       if (name !== undefined) reach(match.index, name, symbol);
     }
   }
