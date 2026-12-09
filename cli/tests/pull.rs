@@ -1726,6 +1726,26 @@ fn shown(root: &Path) -> String {
     git(root, &["status", "--porcelain", "--untracked-files=all"])
 }
 
+/// Where a file's name can differ only in case, as on most Mac and Windows
+/// volumes, a worktree's committed `Agents.md` is its `AGENTS.md`, which Git
+/// shows anyway, so the pulled AGENTS.md stays hidden in the other worktrees.
+/// On a volume where case matters, the two are different files.
+#[test]
+fn a_file_git_tracks_in_another_case_is_tracked() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    fs::write(other.join("Agents.md"), "Rules for this branch.\n").unwrap();
+    if !other.join("AGENTS.md").exists() {
+        return;
+    }
+    git(&other, &["add", "Agents.md"]);
+    git(&other, &["commit", "--quiet", "-m", "Rules"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    assert_eq!(shown(&checkout.root), "");
+}
+
 /// Git lists a worktree moved or deleted by hand at its old place, which is
 /// missing, so no pull can read it, and a file you changed there may stay
 /// hidden. Each pull says so until `git worktree repair` tells Git where it

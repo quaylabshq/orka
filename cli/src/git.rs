@@ -365,22 +365,45 @@ pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
     }
 }
 
-/// The tracked files under the given top-level folders or files, relative to the checkout.
+/// The tracked files under the given top-level folders or files, relative to
+/// the checkout. With `core.ignorecase`, as on most Mac and Windows volumes,
+/// a name that differs only in case is the same file, so it counts too,
+/// spelled as `tops` spells the part they share.
 pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>> {
     if tops.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let mut args = vec!["--literal-pathspecs", "ls-files", "-z", "--"];
-    args.extend(tops.iter().map(String::as_str));
+    let ignorecase = git(root, &["config", "--type=bool", "--get", "core.ignorecase"])
+        .is_ok_and(|output| output.stdout.trim_ascii() == b"true");
+    let magic = if ignorecase {
+        ":(literal,icase)"
+    } else {
+        ":(literal)"
+    };
+    let pathspecs: Vec<String> = tops.iter().map(|top| format!("{magic}{top}")).collect();
+    let mut args = vec!["ls-files", "-z", "--"];
+    args.extend(pathspecs.iter().map(String::as_str));
     let output = git(root, &args)?;
     if !output.status.success() {
         return Err(Error::failed("Can't list the files Git tracks here"));
     }
+    // Git ignores only ASCII case, so the spellings are as long.
+    let under = |path: &str, top: &str| {
+        path.len() >= top.len()
+            && path.as_bytes()[..top.len()].eq_ignore_ascii_case(top.as_bytes())
+            && (path.len() == top.len() || path.as_bytes()[top.len()] == b'/')
+    };
     Ok(output
         .stdout
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
-        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .map(|path| {
+            let path = String::from_utf8_lossy(path).into_owned();
+            match tops.iter().find(|top| ignorecase && under(&path, top)) {
+                Some(top) => format!("{top}{}", &path[top.len()..]),
+                None => path,
+            }
+        })
         .collect())
 }
 
@@ -581,5 +604,34 @@ mod tests {
             checkout_root(&home.join("notes/deep"), Some(&home)).unwrap(),
             Some(home.join("notes"))
         );
+    }
+
+    /// With `core.ignorecase`, a tracked file whose name differs only in
+    /// case is the same file, spelled as asked; without it, it isn't.
+    #[test]
+    fn tracked_files_follow_core_ignorecase() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        git(root, &["init", "--quiet"]).unwrap();
+        fs::create_dir_all(root.join(".claude/Skills/review")).unwrap();
+        fs::write(root.join(".claude/Skills/review/SKILL.md"), "skill").unwrap();
+        fs::write(root.join("Agents.md"), "rules").unwrap();
+        fs::write(root.join("a*b"), "star").unwrap();
+        git(root, &["add", "--all"]).unwrap();
+        let tops = BTreeSet::from([
+            "AGENTS.md".to_owned(),
+            ".claude/skills/review".to_owned(),
+            "A*".to_owned(),
+        ]);
+        git(root, &["config", "core.ignorecase", "true"]).unwrap();
+        assert_eq!(
+            tracked(root, &tops).unwrap(),
+            BTreeSet::from([
+                "AGENTS.md".to_owned(),
+                ".claude/skills/review/SKILL.md".to_owned(),
+            ])
+        );
+        git(root, &["config", "core.ignorecase", "false"]).unwrap();
+        assert!(tracked(root, &tops).unwrap().is_empty());
     }
 }
