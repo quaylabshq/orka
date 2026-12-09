@@ -753,6 +753,9 @@ export const SettingsPermissions = forwardRef<
           {owner && dirty && (
             <p>Save or discard your changes before you review roles.</p>
           )}
+          {owner && !online && (
+            <p>You’re offline. Reconnect to review roles.</p>
+          )}
           {owner && (
             <Button
               variant="primary"

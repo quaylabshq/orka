@@ -412,12 +412,16 @@ test("unsaved permission edits wait before the review, and offline stops it", as
   await expect(button(settings, "Review roles")).toBeDisabled();
   await choose(settings, "Member default memory access", "Reader");
   await expect(button(settings, "Review roles")).toBeEnabled();
+  await expect(settings.getByText(/You’re offline/)).toHaveCount(0);
   await page.evaluate(() => {
     (window as any).settingsState.sync.online = false;
   });
   await expect(button(settings, "Review roles")).toBeDisabled({
     timeout: 10000,
   });
+  await expect(
+    settings.getByText("You’re offline. Reconnect to review roles."),
+  ).toBeVisible();
 });
 
 test("a review that loads slowly returns focus to Review roles when it closes", async ({
