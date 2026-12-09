@@ -590,6 +590,36 @@ fn a_sync_kept_busy_past_wait_exits_6() {
 }
 
 #[test]
+fn a_pass_yields_to_a_waiting_project_operation_until_wait() {
+    use fs2::FileExt;
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // A project operation waiting for the workspace, as `wait_for_lock` waits.
+    let waiter = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(db::root().unwrap().join("workspace-waiters.lock"))
+        .unwrap();
+    FileExt::lock_shared(&waiter).unwrap();
+    let request = parse(&["--json", "--expect-account", &owner, "--wait", "1"]).unwrap();
+    let started = Instant::now();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 6, "{output}");
+    assert!(started.elapsed() >= Duration::from_secs(1));
+
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(waiter);
+    });
+    let request = parse(&["--expect-account", &owner, "--wait", "30"]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    release.join().unwrap();
+}
+
+#[test]
 fn a_sync_waits_for_another_to_finish_then_runs() {
     let mut f = Fixture::new();
     let service = Service::start(vec![f.project.clone()]);
@@ -676,6 +706,7 @@ fn project_syncs_only_that_project() {
 fn a_pass_reports_its_run_when_the_service_takes_reports() {
     let mut f = Fixture::new();
     let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
     let service = Service::start(vec![f.project.clone()]);
     let owner = sign_in(&mut f, &service.origin);
     let request = parse(&["--expect-account", &owner]).unwrap();
@@ -685,16 +716,35 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
     assert_eq!(service.reports(), Vec::<Value>::new());
 
     service.advertise_heartbeat();
+    service.teammate_edits(b"# Agents\nFrom a teammate.\n");
     assert_eq!(exit(&request.execute(proceed)).0, 0);
     assert_eq!(
         service.reports(),
         vec![json!({
             "deviceId": db::get(&f.db, "device").unwrap(),
             "outcome": "synced",
-            "projects": [{"projectId": project, "written": 0, "unchanged": 0, "held": 0, "failed": 0}],
+            "projects": [{"projectId": project, "written": 1, "unchanged": 0, "held": 0, "failed": 0}],
             "error": null,
         })]
     );
+
+    // A project's error leaves the pass synced, and the report counts it.
+    service.fail("/v2/sync/pull", 404);
+    let (code, output) = exit(
+        &parse(&["--json", "--expect-account", &owner])
+            .unwrap()
+            .execute(proceed),
+    );
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        output["projects"][0]["errors"].as_array().unwrap().len(),
+        1,
+        "{output}"
+    );
+    let synced = service.reports().pop().unwrap();
+    assert_eq!(synced["projects"][0]["failed"], 1);
+    assert_eq!(synced["outcome"], "synced");
+    service.recover();
 
     service.fail("/v2/sync/pull", 503);
     let (code, output) = exit(&request.execute(proceed));
@@ -707,7 +757,7 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
     service.recover();
     service.fail("/v2/sync/report", 500);
     assert_eq!(exit(&request.execute(proceed)).0, 0);
-    assert_eq!(service.reports().len(), 3);
+    assert_eq!(service.reports().len(), 4);
 }
 
 #[test]
@@ -726,7 +776,7 @@ fn a_pass_that_never_ran_sends_no_report() {
 }
 
 #[test]
-fn a_reported_error_fits_the_protocol_limit() {
+fn a_report_fits_the_protocol_limits() {
     assert_eq!(shorten("Cloud unavailable", 500), "Cloud unavailable");
     let exact = "e".repeat(500);
     assert_eq!(shorten(&exact, 500), exact);
@@ -738,6 +788,14 @@ fn a_reported_error_fits_the_protocol_limit() {
     let body = report_body("device", &[], Some(&long));
     assert_eq!(body["error"], json!(short));
     assert_eq!(body["outcome"], "failed");
+    let projects = vec![json!({"id": Uuid::new_v4().to_string(), "pulled": 0, "errors": []}); 1001];
+    assert_eq!(
+        report_body("device", &projects, None)["projects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1000
+    );
 }
 
 #[test]
