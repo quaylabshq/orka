@@ -151,7 +151,13 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
         response.body.len()
     );
     let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(&response.body);
+    // In pieces: Windows can refuse a single send of many megabytes, which
+    // would cut the answer short.
+    for piece in response.body.chunks(64 << 10) {
+        if stream.write_all(piece).is_err() {
+            return;
+        }
+    }
 }
 
 pub fn digest(bytes: &[u8]) -> String {
