@@ -627,6 +627,49 @@ fn a_credential_that_cant_be_stored_is_revoked() {
     assert_eq!(run.json()["state"], "live");
 }
 
+/// A sign-in that worked stays when only saving the name fails.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_name_that_cant_be_saved_is_a_warning() {
+    use std::sync::{Arc, Mutex};
+    let home = Home::new();
+    let config = home.state("config.json");
+    let locked: Arc<Mutex<Option<Locked>>> = Arc::default();
+    let lock = locked.clone();
+    let mut login = contract()["loginResponse"].clone();
+    login["credential"] = json!(CREDENTIAL);
+    login["accountId"] = json!(ACCOUNT);
+    let server = Server::start(
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/v2/cli/login") => reply(201, login.clone()),
+            // The sign-in's settings are saved by now; saving the name fails.
+            ("GET", "/v2/profile") => {
+                *lock.lock().unwrap() = Some(Locked::new(config.clone()));
+                reply(200, json!({"displayName":"Ada"}))
+            }
+            _ => reply(404, json!({"error":"Not found"})),
+        },
+    );
+    let run = home.run(
+        &home.path,
+        &["login", "--ticket", TICKET, "--server", &server.origin],
+    );
+    drop(locked.lock().unwrap().take());
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout.contains(
+            "Note: Couldn't save your name to thencee's settings, so `thencee status` shows only your account ID: "
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        home.read_state("config.json")["session"]["accountId"],
+        ACCOUNT
+    );
+    assert!(server.find("DELETE", "/v2/cli/credential").is_empty());
+}
+
 /// When the settings can't be saved, the new credential is revoked and the
 /// previous one is put back, so the previous sign-in keeps working.
 #[cfg(target_os = "macos")]

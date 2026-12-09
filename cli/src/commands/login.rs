@@ -226,9 +226,16 @@ pub fn login(
         .get("/v2/profile")
         .ok()
         .and_then(|profile| profile["displayName"].as_str().map(str::to_owned));
+    // The name only labels the account, so failing to save it doesn't undo
+    // a sign-in that worked.
     if let (Some(session), Some(_)) = (config.session.as_mut(), &display_name) {
         session.display_name = display_name.clone();
-        config::save(&config)?;
+        if let Err(error) = config::save(&config) {
+            warnings.push(format!(
+                "Couldn't save your name to thencee's settings, so `thencee status` shows only your account ID: {}",
+                error.message
+            ));
+        }
     }
     if credentials::token_variable_set() {
         warnings.push(format!(
