@@ -158,6 +158,7 @@ export function PrivateCloudDialog({
             ? "The Owner turned off Only me saves for this project."
             : error
       }
+      fullWidthError
       footer={
         <>
           {error && !stale && !savingOff && (

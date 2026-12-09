@@ -788,6 +788,28 @@ const states: Record<string, State> = {
       return dialog;
     },
   },
+  "save as Only me: save failed": {
+    kind: "error",
+    open: async (page) => {
+      await resourceLibraryFixture(page, {
+        privateCloud: true,
+        privateCloudSaveFails: true,
+      });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await actions(page, "Private session notes").click();
+      await page
+        .getByRole("menuitem", { name: "Save as Only me…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+      await dialog
+        .getByRole("button", { name: "Save as Only me", exact: true })
+        .click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Review the updated copy before saving.",
+      );
+      return dialog;
+    },
+  },
   "add global skills: list": {
     kind: "dialog",
     opener: addSkills,

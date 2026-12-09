@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./support/test.js";
+import { expect, test, type Locator, type Page } from "./support/test.js";
 import {
   resourceLibraryFixture,
   type LibraryWindow,
@@ -19,6 +19,28 @@ async function openSessionMenu(page: Page, title: string) {
     position: { x: 8, y: 8 },
   });
   await expect(page.getByRole("menu")).toBeVisible();
+}
+
+// The dialog's error takes the footer's full width above the buttons and shows
+// all of its text.
+async function expectReadable(alert: Locator) {
+  await expect(alert).toBeInViewport();
+  const layout = await alert.evaluate((element) => {
+    const footer = element.parentElement!;
+    const style = getComputedStyle(footer);
+    return {
+      clipped:
+        element.scrollWidth > element.clientWidth ||
+        element.scrollHeight > element.clientHeight,
+      width: element.getBoundingClientRect().width,
+      room:
+        footer.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+    };
+  });
+  expect(layout.clipped).toBe(false);
+  expect(layout.width).toBeCloseTo(layout.room, 0);
 }
 
 test("review and save a session as Only me with an explicit tool choice", async ({
@@ -156,7 +178,7 @@ for (const viewport of [
     await expect(alert).toHaveText(
       "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.",
     );
-    await expect(alert).toBeInViewport();
+    await expectReadable(alert);
     await expect(
       dialog.getByRole("button", { name: "Save as Only me", exact: true }),
     ).toBeDisabled();
@@ -169,6 +191,32 @@ for (const viewport of [
     expect(
       calls.some((call) => call.args.action === "save-private-cloud"),
     ).toBe(false);
+  });
+
+  test(`shows a failed save in full at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await resourceLibraryFixture(page, {
+      privateCloud: true,
+      privateCloudSaveFails: true,
+    });
+    await openSessionMenu(page, "Private session notes");
+    await page
+      .getByRole("menuitem", { name: "Save as Only me…", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+    await dialog
+      .getByRole("button", { name: "Save as Only me", exact: true })
+      .click();
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toHaveText(
+      "This item changed. Review the updated copy before saving.",
+    );
+    await expectReadable(alert);
+    await expect(
+      dialog.getByRole("button", { name: "Refresh preview" }),
+    ).toBeEnabled();
   });
 }
 
