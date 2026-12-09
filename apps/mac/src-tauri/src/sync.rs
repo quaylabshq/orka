@@ -4301,7 +4301,7 @@ fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
     uploads
 }
 
-pub(crate) struct SyncError<'a>(&'a str);
+pub(crate) struct SyncError<'a>(pub(crate) &'a str);
 
 impl<'a> SyncError<'a> {
     const ACCESS: [&'static str; 3] = ["project_archived", "project_deleted", "not_member"];
@@ -4327,7 +4327,7 @@ impl<'a> SyncError<'a> {
         }
     }
 
-    fn status(&self) -> Option<u16> {
+    pub(crate) fn status(&self) -> Option<u16> {
         self.0
             .split_once(':')
             .and_then(|(status, _)| status.parse().ok())
@@ -4465,6 +4465,7 @@ async fn run_mode(foreground: bool) {
     let executable_identity = db::executable_identity().unwrap_or_default();
     let mut queue = SyncQueue::new(SyncQueue::now());
     let mut beat = Instant::now();
+    let mut requests = crate::sync_heartbeat::Heartbeat::new();
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
     let mut network = String::new();
@@ -4523,6 +4524,9 @@ async fn run_mode(foreground: bool) {
         if !onboarding_active && !user.is_empty() && Instant::now() >= beat {
             let _ = heartbeat().await;
             beat = Instant::now() + Duration::from_secs(60);
+        }
+        if !onboarding_active && !user.is_empty() {
+            requests.beat().await;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

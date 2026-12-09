@@ -69,6 +69,7 @@ mod skill_reconciliation;
 mod skill_usage;
 mod sources;
 mod sync;
+mod sync_heartbeat;
 mod sync_queue;
 mod sync_schedule;
 mod team_compact_session;
