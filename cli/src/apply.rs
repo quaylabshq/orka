@@ -234,6 +234,14 @@ pub fn apply(
                 break;
             }
         }
+        // The app compares a skill folder whole (`sync::live_hash`), so a
+        // file you added to it keeps the folder too.
+        if blocker.is_none() {
+            blocker = paths
+                .iter()
+                .filter(|path| shown(&previous.files, path).ends_with('/'))
+                .find_map(|folder| added(root, folder, &left));
+        }
         match blocker {
             Some((file, reason)) => {
                 kept.push(Kept {
@@ -314,6 +322,23 @@ fn recorded(previous: &BTreeMap<String, String>, path: &str) -> BTreeMap<String,
         .filter(|(file, _)| *file == path || file.starts_with(&prefix))
         .map(|(file, hash)| (file.clone(), hash.clone()))
         .collect()
+}
+
+/// A file in a folder thencee wrote that isn't one of its `recorded` files,
+/// or the folder itself when it can't be read whole.
+fn added(
+    root: &Path,
+    folder: &str,
+    recorded: &BTreeMap<String, String>,
+) -> Option<(String, Reason)> {
+    match local(root, folder, true) {
+        Ok(Local::Files(current)) => current
+            .into_keys()
+            .find(|file| !recorded.contains_key(file))
+            .map(|file| (file, Reason::Unrecorded)),
+        Ok(Local::Missing) => None,
+        Err(_) => Some((format!("{folder}/"), Reason::Changed)),
+    }
 }
 
 /// A recorded path as the summary shows it: folders end in `/`.

@@ -979,6 +979,47 @@ fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
     );
 }
 
+/// A deleted skill stays whole when you added a file to its folder, as the
+/// app compares the whole folder.
+#[test]
+fn a_file_you_added_keeps_a_deleted_skill_whole() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let skill: BTreeMap<String, String> = files(&checkout.root)
+        .into_iter()
+        .filter(|(path, _)| path.contains("skills/review/"))
+        .collect();
+    assert!(!skill.is_empty());
+    checkout.write(
+        ".claude/skills/review/local-config.json",
+        "{\"mine\":true}\n",
+    );
+    project.delete(SKILL);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(
+        output["kept"],
+        json!([{
+            "paths": [".agents/skills/review/", ".claude/skills/review/"],
+            "file": ".claude/skills/review/local-config.json",
+            "reason": "unrecorded",
+        }])
+    );
+    let now = files(&checkout.root);
+    for (path, hash) in &skill {
+        assert_eq!(now.get(path), Some(hash), "{path}");
+    }
+    let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout.contains(
+            "  .agents/skills/review/, .claude/skills/review/ (you added .claude/skills/review/local-config.json)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")

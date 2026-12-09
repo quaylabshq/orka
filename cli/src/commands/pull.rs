@@ -448,6 +448,7 @@ fn summary(
             };
             let why = match kept.reason {
                 apply::Reason::Tracked => format!("Git tracks {file}"),
+                apply::Reason::Unrecorded => format!("you added {file}"),
                 _ => format!("you changed {file}"),
             };
             text.push_str(&format!("  {} ({why})\n", kept.paths.join(", ")));
