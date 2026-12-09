@@ -329,9 +329,11 @@ fn create_error(status: u16, body: &Value, source: &str) -> String {
     }
 }
 
-/// Statuses after which the same request ID can never succeed with these bytes.
-fn terminal(status: u16) -> bool {
+/// Responses after which the same request ID can never succeed with these bytes.
+/// A consumer's refusal is one: the next try leaves the project out.
+fn terminal(status: u16, body: &Value) -> bool {
     matches!(status, 400 | 404 | 409 | 413 | 422)
+        || (status == 403 && body["code"] == "knowledge_role_consumer")
 }
 
 fn service_error(error: String) -> String {
@@ -1482,7 +1484,7 @@ async fn create_in(
                 }
                 earlier
             }
-            sync::Sent::Response(status, _) if terminal(*status) => {
+            sync::Sent::Response(status, body) if terminal(*status, body) => {
                 forget(key);
                 false
             }
@@ -1508,7 +1510,7 @@ async fn create_in(
         // Created or not, a retry with these bytes recovers the link.
         sync::Sent::Response(200..=299, _) => return Err((UNCONFIRMED.into(), true)),
         sync::Sent::Response(status, body) => {
-            let is_terminal = terminal(status);
+            let is_terminal = terminal(status, &body);
             if is_terminal {
                 forget(key);
             }

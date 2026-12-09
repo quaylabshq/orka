@@ -226,11 +226,12 @@ async function handoffFixture(
           }
           if (controls.createBehavior === "consumer") {
             controls.createBehavior = "ok";
-            // The native command maps a 403 with code knowledge_role_consumer.
+            // The native command maps a 403 with code knowledge_role_consumer,
+            // and the refusal is final.
             throw {
               kind: "general",
               message: consumerMessage,
-              preserveRequestId: true,
+              preserveRequestId: false,
             };
           }
           if (controls.createBehavior === "secret") {
@@ -372,8 +373,12 @@ test("a project handoff refused because the role changed says an unlisted link s
   });
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   await expect(dialog.getByRole("alert")).toHaveText(CONSUMER_HANDOFF);
-  await restrict.click();
   await expect(restrict).not.toBeChecked();
+  await expect(restrict).toBeDisabled();
+  await expect(restrict).toHaveAccessibleDescription(CONSUMER_HANDOFF);
+  await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(
+    0,
+  );
   await dialog.getByRole("button", { name: "Create handoff link" }).click();
   const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
   await expect(receipt.getByLabel("Handoff link")).toHaveValue(VALID_URL);

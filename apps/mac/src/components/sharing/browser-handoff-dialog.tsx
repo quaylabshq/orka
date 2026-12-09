@@ -423,6 +423,7 @@ export function BrowserHandoffDialog({
   const [handoffNote, setHandoffNote] = useState("");
   const [includeToolCalls, setIncludeToolCalls] = useState(false);
   const [shareProjectId, setShareProjectId] = useState<string | null>(null);
+  const [refusedProject, setRefusedProject] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{
@@ -551,7 +552,7 @@ export function BrowserHandoffDialog({
   const effectiveIncludeTools = hasTools && includeToolCalls;
   const selectedProject = shareProjectId === project?.id ? project : undefined;
   const projectUnavailable = shareProjectId !== null && !selectedProject;
-  const consumer = isConsumer(project);
+  const consumer = isConsumer(project) || refusedProject;
   const selectionSignature = JSON.stringify([
     resource.resourceId,
     orderedMemoryIds,
@@ -694,6 +695,11 @@ export function BrowserHandoffDialog({
       }
       if (!parsed.preserveRequestId) {
         pendingRequestRef.current = null;
+      }
+      if (parsed.message === consumerHandoffNotice) {
+        setRefusedProject(true);
+        setShareProjectId(null);
+        return;
       }
       setSubmitError({ kind: parsed.kind, message: parsed.message });
     } finally {
@@ -977,7 +983,9 @@ export function BrowserHandoffDialog({
                   </label>
                   <p
                     id={projectHintId}
-                    role={projectUnavailable ? "alert" : undefined}
+                    role={
+                      projectUnavailable || refusedProject ? "alert" : undefined
+                    }
                   >
                     {projectUnavailable
                       ? "This project is now unavailable. Turn off the restriction to choose an unlisted link."

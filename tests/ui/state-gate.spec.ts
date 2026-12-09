@@ -1263,15 +1263,14 @@ const refusedHandoffState: State = {
       const invoke = host.__TAURI_INTERNALS__.invoke;
       host.__TAURI_INTERNALS__.invoke = async (command, args) => {
         if (command === "create_handoff")
-          throw { kind: "general", message, preserveRequestId: true };
+          throw { kind: "general", message, preserveRequestId: false };
         return invoke(command, args);
       };
     }, consumerHandoffRefusal);
     await dialog.getByRole("button", { name: "Create handoff link" }).click();
     await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
-    await expect(
-      dialog.getByRole("button", { name: "Try again" }),
-    ).toBeVisible();
+    await expect(restrictHandoff(dialog)).toBeDisabled();
+    await expect(restrictHandoff(dialog)).not.toBeChecked();
     return dialog;
   },
 };
