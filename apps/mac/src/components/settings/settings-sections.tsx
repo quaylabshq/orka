@@ -233,7 +233,6 @@ export function SettingsFolder({
                     disabled: busy,
                     restoreFocus: repairFromMenu ? false : undefined,
                     onSelect: () => {
-                      // The dialog remembers the focused element before it opens.
                       if (repairFromMenu)
                         sourceOptions.current.get(source.id)?.focus();
                       connect();
