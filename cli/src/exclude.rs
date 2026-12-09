@@ -183,44 +183,39 @@ pub fn update(
 
 /// How long a pull waits for another to finish with the exclude file.
 const WAIT: Duration = Duration::from_secs(10);
-/// A lock this old was left by a pull that stopped, so it goes.
-const STALE: Duration = Duration::from_secs(30);
 
-/// Git's exclude file, held by one pull at a time: a lock file beside it,
-/// which only one pull can create, and which goes when this is dropped.
-struct Lock(PathBuf);
+/// Git's exclude file, held by one pull at a time: an OS lock on a file
+/// beside it. The file stays; the lock goes when this is dropped, or when the
+/// process ends, also when it is stopped with Ctrl-C.
+struct Lock(fs::File);
 
 impl Lock {
     fn take(file: &Path, wait: Duration) -> Result<Lock> {
         let path = file.with_file_name("thencee-exclude.lock");
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|error| Error::failed(format!("Can't open {}: {error}", display(&path))))?;
         let deadline = Instant::now() + wait;
         loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(_) => return Ok(Lock(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => {
+            match lock.try_lock() {
+                Ok(()) => return Ok(Lock(lock)),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(Error::failed(
+                        "another thencee pull is updating it".to_owned(),
+                    ))
+                }
+                Err(fs::TryLockError::Error(error)) => {
                     return Err(Error::failed(format!(
-                        "Can't create {}: {error}",
+                        "Can't lock {}: {error}",
                         display(&path)
                     )))
                 }
-            }
-            let stale = fs::metadata(&path)
-                .and_then(|metadata| metadata.modified())
-                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE));
-            if stale {
-                let _ = fs::remove_file(&path);
-            } else if Instant::now() >= deadline {
-                return Err(Error::failed(format!(
-                    "another thencee pull is updating it. If none is running, remove {}",
-                    display(&path)
-                )));
-            } else {
-                thread::sleep(Duration::from_millis(20));
             }
         }
     }
@@ -228,7 +223,7 @@ impl Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = self.0.unlock();
     }
 }
 
@@ -568,37 +563,56 @@ mod tests {
         );
     }
 
-    /// One pull at a time holds the file. Another waits, then gives up; a
-    /// lock left by a pull that stopped long ago goes.
+    /// One pull at a time holds the file; another waits, then gives up. A
+    /// held lock is never taken over, however old its file looks.
     #[test]
     fn one_pull_at_a_time_holds_the_exclude_file() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("exclude");
         let held = Lock::take(&file, Duration::ZERO).unwrap();
-        let error = Lock::take(&file, Duration::from_millis(50)).err().unwrap();
-        assert!(
-            error
-                .message
-                .starts_with("another thencee pull is updating it. If none is running, remove "),
-            "{}",
-            error.message
-        );
-        drop(held);
-        let lock = folder.path().join("thencee-exclude.lock");
-        assert!(!lock.exists());
-
-        std::mem::forget(Lock::take(&file, Duration::ZERO).unwrap());
-        assert!(Lock::take(&file, Duration::ZERO).is_err());
         fs::File::options()
             .write(true)
-            .open(&lock)
+            .open(folder.path().join("thencee-exclude.lock"))
             .unwrap()
-            .set_modified(std::time::SystemTime::now() - STALE * 2)
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
             .unwrap();
-        let taken = Lock::take(&file, Duration::ZERO).unwrap();
-        assert!(lock.exists());
-        drop(taken);
-        assert!(!lock.exists());
+        let error = Lock::take(&file, Duration::from_millis(50)).err().unwrap();
+        assert_eq!(error.message, "another thencee pull is updating it");
+        drop(held);
+        drop(Lock::take(&file, Duration::ZERO).unwrap());
+    }
+
+    /// A pull that stopped, also with Ctrl-C, leaves the lock's file but not
+    /// the lock, so the next pull doesn't wait.
+    #[test]
+    fn a_lock_file_left_behind_doesnt_block() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("thencee-exclude.lock"), "").unwrap();
+        drop(Lock::take(&folder.path().join("exclude"), Duration::ZERO).unwrap());
+    }
+
+    /// Pulls never hold the file at the same time.
+    #[test]
+    fn pulls_take_turns() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("exclude");
+        let holders = AtomicUsize::new(0);
+        let most = AtomicUsize::new(0);
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..300 {
+                        let _lock = Lock::take(&file, WAIT).unwrap();
+                        let now = holders.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        thread::yield_now();
+                        holders.fetch_sub(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        assert_eq!(most.load(Ordering::SeqCst), 1);
     }
 
     #[test]

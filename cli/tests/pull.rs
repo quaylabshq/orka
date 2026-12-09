@@ -1892,10 +1892,12 @@ fn pulls_at_once_keep_every_block() {
             assert!(text.contains(&block(root)), "{text}");
         }
     }
-    assert!(!checkout
-        .root
-        .join(".git/info/thencee-exclude.lock")
-        .exists());
+    // The lock's file stays, and no pull holds it.
+    let lock = fs::File::options()
+        .write(true)
+        .open(checkout.root.join(".git/info/thencee-exclude.lock"))
+        .unwrap();
+    assert!(lock.try_lock().is_ok());
 }
 
 /// Names and titles teammates set print on one line, without characters that
