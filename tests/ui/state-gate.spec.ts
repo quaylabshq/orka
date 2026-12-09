@@ -699,6 +699,19 @@ const states: Record<string, State> = {
       return page.getByRole("dialog", { name: "Add global skills" });
     },
   },
+  "add global skills: empty scan": {
+    kind: "dialog",
+    opener: addSkills,
+    open: async (page) => {
+      await skills(page, { scan: "empty" });
+      await addSkills(page).click();
+      const dialog = page.getByRole("dialog", { name: "Add global skills" });
+      await expect(
+        dialog.getByText("No global skills found on this Mac."),
+      ).toBeVisible();
+      return dialog;
+    },
+  },
   "delete shared skill: confirm": {
     kind: "dialog",
     trapFocus: true,

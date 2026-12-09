@@ -78,6 +78,8 @@ const agentList = new Intl.ListFormat("en", { type: "conjunction" });
 const agentNames = (agents: Agent[]) =>
   agentList.format(agents.map(sourceName));
 const sharesTerminalIcon = (agents: Agent[]) => agents.some(isSnapshotSource);
+const usageCounted = (agents: Agent[]) =>
+  agents.includes("codex") || agents.includes("claude");
 const plural = (count: number) => (count === 1 ? "skill" : "skills");
 
 function AgentLogos({ agents }: { agents: Agent[] }) {
@@ -342,7 +344,9 @@ function AddSkills({
             folder: skill.name,
             name: name || skill.name,
             description,
-            count: scan?.usage?.counts[skill.id],
+            count: usageCounted(skill.sources)
+              ? scan?.usage?.counts[skill.id]
+              : undefined,
           };
         })
         .sort(
@@ -941,7 +945,11 @@ function AddSkills({
             <span>{middle(peeked.path)}</span>
           </p>
           {sharesTerminalIcon(peeked.sources) && (
-            <p className="add-skills-peek-meta" data-agents="">
+            <p
+              className="add-skills-peek-meta"
+              data-agents=""
+              aria-hidden="true"
+            >
               <TerminalIcon size={12} aria-hidden="true" />
               <span>{agentNames(peeked.sources)}</span>
             </p>

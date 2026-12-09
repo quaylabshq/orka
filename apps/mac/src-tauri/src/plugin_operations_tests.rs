@@ -88,6 +88,9 @@ fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_
     let files = r["files"].as_array().unwrap().clone();
     request["snapshotHash"] = json!(indexer::manifest_hash(&r["files"]));
     let home = f._home.path();
+    // Gemini CLI also keeps `~/.gemini`, so that folder alone does not show
+    // that Antigravity has run here.
+    fs::create_dir_all(home.join(".gemini/skills")).unwrap();
     for (target, assistant_home, installed) in [
         (
             "opencode",
@@ -95,7 +98,11 @@ fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_
             ".config/opencode/skills/example",
         ),
         ("pi", ".pi/agent", ".pi/agent/skills/example"),
-        ("antigravity", ".gemini", ".gemini/config/skills/example"),
+        (
+            "antigravity",
+            ".gemini/config",
+            ".gemini/config/skills/example",
+        ),
     ] {
         let installed = home.join(installed);
         request["target"] = json!(target);
@@ -131,14 +138,10 @@ fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_
     let shared = home.join(".agents/skills/shared-example");
     fs::create_dir_all(&shared).unwrap();
     fs::write(shared.join("SKILL.md"), "Shared folder fixture").unwrap();
-    // The shared folder lists the assistants installed here, as the picker does.
-    for executable in ["opencode", "pi"] {
-        super::global_skill_tests::assistant_cli(&f, executable);
-    }
-    let list = operations::skills(&f.db, &f.project, &input(&f)).unwrap();
-    crate::plugin_mcp::check_output("list_local_skills", &list).unwrap();
-    assert!(list["errors"].as_array().unwrap().is_empty(), "{list}");
     let providers = |title: &str| {
+        let list = operations::skills(&f.db, &f.project, &input(&f)).unwrap();
+        crate::plugin_mcp::check_output("list_local_skills", &list).unwrap();
+        assert!(list["errors"].as_array().unwrap().is_empty(), "{list}");
         let mut providers: Vec<_> = list["items"]
             .as_array()
             .unwrap()
@@ -153,6 +156,12 @@ fn plugin_skill_install_reaches_each_assistants_own_global_folder_and_lists_its_
         providers("example"),
         [r#"["antigravity"]"#, r#"["opencode"]"#, r#"["pi"]"#]
     );
+    // The shared folder lists the assistants installed here, as the picker
+    // does, and Codex when none is.
+    assert_eq!(providers("shared-example"), [r#"["codex"]"#]);
+    for executable in ["opencode", "pi"] {
+        super::global_skill_tests::assistant_cli(&f, executable);
+    }
     assert_eq!(providers("shared-example"), [r#"["opencode","pi"]"#]);
     assert!(f.outbox().is_empty());
 }

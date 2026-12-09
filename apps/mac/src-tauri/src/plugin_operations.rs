@@ -227,9 +227,8 @@ pub(crate) fn install(
             (root, paths)
         }
         assistant => {
-            let (home, installed, _) = global_skills::assistant_skills(assistant)?;
-            let path = home.join(installed).join(&name);
-            (home, vec![path])
+            let folders = global_skills::assistant_skills(assistant)?;
+            (folders.home, vec![folders.installed.join(&name)])
         }
     };
     if !base.is_dir() {

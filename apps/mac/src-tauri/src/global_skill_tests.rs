@@ -253,14 +253,17 @@ fn global_skills_scan_nested_roots_deduplicate_links_and_report_unsafe_packages_
     assert!(f.resources().is_empty());
 }
 
-fn sources(scan: &Value, name: &str) -> Value {
+fn listed(scan: &Value, name: &str) -> Option<Value> {
     scan["skills"]
         .as_array()
         .unwrap()
         .iter()
         .find(|skill| skill["name"] == name)
-        .unwrap_or_else(|| panic!("{name} is missing from {scan}"))["sources"]
-        .clone()
+        .map(|skill| skill["sources"].clone())
+}
+
+fn sources(scan: &Value, name: &str) -> Value {
+    listed(scan, name).unwrap_or_else(|| panic!("{name} is missing from {scan}"))
 }
 
 #[test]
@@ -277,8 +280,9 @@ fn global_skills_scan_attributes_each_assistants_folders_and_the_shared_agents_f
     global_in(&f, ".config/opencode/skill", "opencode-singular");
     let pi = global(&f, ".pi/agent", "pi-own");
     global(&f, ".gemini/config", "antigravity-own");
+    global(&f, ".gemini/antigravity", "antigravity-app");
     global(&f, ".gemini/antigravity-cli", "antigravity-cli");
-    global(&f, ".gemini", "antigravity-home");
+    global(&f, ".gemini", "gemini-cli");
 
     let result = scan(&f);
     assert!(result["errors"].as_array().unwrap().is_empty());
@@ -293,11 +297,13 @@ fn global_skills_scan_attributes_each_assistants_folders_and_the_shared_agents_f
         ("opencode-singular", json!(["opencode"])),
         ("pi-own", json!(["pi"])),
         ("antigravity-own", json!(["antigravity"])),
+        ("antigravity-app", json!(["antigravity"])),
         ("antigravity-cli", json!(["antigravity"])),
-        ("antigravity-home", json!(["antigravity"])),
     ] {
         assert_eq!(sources(&result, name), expected, "{name}");
     }
+    // Without Antigravity's CLI, `~/.gemini/skills` is Gemini CLI's.
+    assert_eq!(listed(&result, "gemini-cli"), None);
 
     // One folder reached through several assistants stays one skill.
     let home = f._home.path();
@@ -321,7 +327,11 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
     let f = Fixture::new();
     global(&f, ".agents", "shared");
     global(&f, ".config/opencode", "opencode-own");
+    global(&f, ".gemini", "gemini-shared");
     let shared = || sources(&scan(&f), "shared");
+    // Gemini CLI also reads `~/.gemini/skills`; it is Antigravity's only when
+    // Antigravity's CLI, which reads it too, is installed.
+    let gemini = || listed(&scan(&f), "gemini-shared");
 
     // Codex alone, and no assistant at all, look as they did when only Codex
     // was known.
@@ -338,13 +348,16 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
     assert_eq!(shared(), json!(["opencode", "pi"]));
     assistant_cli(&f, "codex");
     assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
+    assert_eq!(gemini(), None);
     let antigravity = assistant_cli(&f, "agy");
     assert_eq!(shared(), json!(["codex", "opencode", "pi", "antigravity"]));
+    assert_eq!(gemini(), Some(json!(["antigravity"])));
 
     // A file that cannot run is not an installed assistant.
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(antigravity, fs::Permissions::from_mode(0o644)).unwrap();
     assert_eq!(shared(), json!(["codex", "opencode", "pi"]));
+    assert_eq!(gemini(), None);
 
     // An assistant's own folder is its own whether or not it is installed.
     fs::remove_dir_all(f._home.path().join(".local/bin")).unwrap();
@@ -352,6 +365,36 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
     assert_eq!(sources(&result, "opencode-own"), json!(["opencode"]));
     assert_eq!(sources(&result, "shared"), json!(["codex"]));
     assert!(result["errors"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn global_skills_scan_skips_folders_under_a_file_and_reports_unreadable_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let home = f._home.path();
+    global(&f, ".codex", "codex-own");
+    // A file where an assistant's folder would be holds no skills.
+    fs::write(home.join(".pi"), "Not Pi's folder").unwrap();
+    fs::create_dir(home.join(".config")).unwrap();
+    fs::write(home.join(".config/opencode"), "Not OpenCode's folder").unwrap();
+    fs::write(home.join(".gemini"), "Not Antigravity's folder").unwrap();
+    assistant_cli(&f, "agy");
+    let result = scan(&f);
+    assert!(result["errors"].as_array().unwrap().is_empty(), "{result}");
+    assert_eq!(result["skills"].as_array().unwrap().len(), 1, "{result}");
+
+    // A folder Orka is not allowed to read is still reported.
+    let claude = home.join(".claude");
+    fs::create_dir(&claude).unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = scan(&f);
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    let errors = result["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{result}");
+    let error = errors[0].as_str().unwrap();
+    let unreadable = format!("Cannot scan {}: ", claude.join("skills").display());
+    assert!(error.starts_with(&unreadable), "{error}");
+    assert_eq!(sources(&result, "codex-own"), json!(["codex"]));
 }
 
 #[test]
@@ -374,7 +417,7 @@ fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirror
     fs::write(secret.join(".env"), "PRIVATE=value").unwrap();
     let linked = global(&f, ".gemini/antigravity-cli", "linked");
     std::os::unix::fs::symlink(path.join("SKILL.md"), linked.join("outside.md")).unwrap();
-    let large = global(&f, ".gemini", "large");
+    let large = global(&f, ".gemini/antigravity", "large");
     fs::write(large.join("data.bin"), vec![0; 1_000_001]).unwrap();
     let id = |name: &str, source: &str| {
         scan(&f)["skills"]

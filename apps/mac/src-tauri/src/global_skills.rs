@@ -45,39 +45,76 @@ pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "
 /// Assistants that can load `~/.agents/skills`. Claude Code does not.
 const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
 
-/// OpenCode's configuration folder. `XDG_CONFIG_HOME` moves it the way
-/// `XDG_DATA_HOME` moves the data folder Orka reads its sessions from.
-fn opencode_config(configured: Option<OsString>, home: &Path) -> PathBuf {
-    match configured.filter(|path| !path.is_empty()) {
-        Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
-        _ => home.join(".config"),
-    }
-    .join("opencode")
+/// Where an assistant keeps its global skills.
+pub(crate) struct SkillFolders {
+    /// A folder of the assistant's own. Orka installs only once it exists.
+    pub(crate) home: PathBuf,
+    /// The global skill folder inside `home` that Orka installs into.
+    pub(crate) installed: PathBuf,
+    /// The other global skill folders the assistant reads.
+    also_read: Vec<PathBuf>,
 }
 
-/// An assistant's home, the global skill folder inside it that Orka installs
-/// into, and the other folders there that the assistant also reads.
-pub(crate) fn assistant_skills(
+/// An assistant's global skill folders on this machine.
+pub(crate) fn assistant_skills(assistant: &str) -> Result<SkillFolders> {
+    // Tests never read the developer's own configuration.
+    let test_home = cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some();
+    folders(assistant, &db::home()?, |name| {
+        std::env::var_os(name).filter(|_| !test_home)
+    })
+}
+
+/// An assistant's global skill folders for this home and environment.
+fn folders(
     assistant: &str,
-) -> Result<(PathBuf, &'static str, &'static [&'static str])> {
-    let home = db::home()?;
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<SkillFolders> {
+    // A relative folder would resolve against wherever Orka was started, so
+    // the assistant's default stands instead.
+    let moved = |configured: Option<PathBuf>, default: PathBuf| {
+        configured
+            .filter(|path| path.is_absolute())
+            .unwrap_or(default)
+    };
+    let skills_in = |home: PathBuf, also_read| SkillFolders {
+        installed: home.join("skills"),
+        home,
+        also_read,
+    };
     Ok(match assistant {
-        "codex" => (native::codex_home()?, "skills", &[]),
-        "claude" => (native::claude_home()?, "skills", &[]),
+        "codex" => skills_in(native::codex_home()?, vec![]),
+        "claude" => skills_in(native::claude_home()?, vec![]),
         "opencode" => {
-            // Tests never read the developer's own OpenCode configuration.
-            let test_home = cfg!(debug_assertions) && std::env::var_os("ORKA_TEST_HOME").is_some();
-            let configured = std::env::var_os("XDG_CONFIG_HOME").filter(|_| !test_home);
+            // `XDG_CONFIG_HOME` moves it the way `XDG_DATA_HOME` moves the
+            // data folder Orka reads its sessions from.
+            let configured = var("XDG_CONFIG_HOME").map(PathBuf::from);
+            let config = moved(configured, home.join(".config")).join("opencode");
             // OpenCode still reads the folder's older singular name.
-            (opencode_config(configured, &home), "skills", &["skill"])
+            let older = config.join("skill");
+            skills_in(config, vec![older])
         }
-        "pi" => (pi_sessions::agent_directory()?, "skills", &[]),
-        // The app and the CLI both read `config/skills`; only the CLI reads the rest.
-        "antigravity" => (
-            home.join(".gemini"),
-            "config/skills",
-            &["antigravity-cli/skills", "skills"],
-        ),
+        "pi" => {
+            let configured =
+                var("PI_CODING_AGENT_DIR").map(|path| pi_sessions::expand_home(path.into(), home));
+            skills_in(moved(configured, home.join(".pi/agent")), vec![])
+        }
+        "antigravity" => {
+            // `~/.gemini` is Gemini CLI's too, so Antigravity's home is its own
+            // configuration folder. Its app and CLI both read the skills there.
+            // The app also reads its older data folder's, and the CLI its own
+            // data folder's and `~/.gemini/skills`. Gemini CLI reads that last
+            // folder too, so it is Antigravity's only when its CLI is installed.
+            let gemini = home.join(".gemini");
+            let mut also_read = vec![
+                gemini.join("antigravity/skills"),
+                gemini.join("antigravity-cli/skills"),
+            ];
+            if present("antigravity") {
+                also_read.push(gemini.join("skills"));
+            }
+            skills_in(gemini.join("config"), also_read)
+        }
         _ => return Err("Unsupported coding agent".into()),
     })
 }
@@ -112,9 +149,9 @@ fn agents_folder_readers() -> Vec<&'static str> {
 fn roots() -> Result<Vec<(Option<&'static str>, PathBuf)>> {
     let mut roots = Vec::new();
     for assistant in ASSISTANTS {
-        let (home, installed, also_read) = assistant_skills(assistant)?;
-        for folder in std::iter::once(&installed).chain(also_read) {
-            roots.push((Some(assistant), home.join(folder)));
+        let folders = assistant_skills(assistant)?;
+        for folder in std::iter::once(folders.installed).chain(folders.also_read) {
+            roots.push((Some(assistant), folder));
         }
     }
     // The first root to reach a skill names it, so the shared folder stays
@@ -124,19 +161,62 @@ fn roots() -> Result<Vec<(Option<&'static str>, PathBuf)>> {
 }
 
 #[test]
-fn opencode_configuration_follows_only_an_absolute_xdg_config_home() {
-    let home = Path::new("/Users/opencode");
-    let default = home.join(".config/opencode");
-    assert_eq!(opencode_config(None, home), default);
-    assert_eq!(opencode_config(Some("".into()), home), default);
+fn opencode_and_pi_skill_folders_follow_only_absolute_environment_overrides() {
+    let home = Path::new("/Users/test");
+    let installed = |assistant, variables: &[(&str, &str)]| {
+        let lookup = |name: &str| {
+            variables
+                .iter()
+                .find(|(variable, _)| *variable == name)
+                .map(|(_, value)| OsString::from(value))
+        };
+        let found = folders(assistant, home, lookup).unwrap();
+        assert!(found.installed.starts_with(&found.home));
+        (found.installed, found.also_read)
+    };
+    let opencode = home.join(".config/opencode");
+    let pi = home.join(".pi/agent/skills");
     assert_eq!(
-        opencode_config(Some("relative/config".into()), home),
-        default
+        installed("opencode", &[]),
+        (opencode.join("skills"), vec![opencode.join("skill")])
     );
+    assert_eq!(installed("pi", &[]), (pi.clone(), vec![]));
+
+    let custom = Path::new("/custom/opencode");
     assert_eq!(
-        opencode_config(Some("/custom/config".into()), home),
-        Path::new("/custom/config/opencode")
+        installed("opencode", &[("XDG_CONFIG_HOME", "/custom")]),
+        (custom.join("skills"), vec![custom.join("skill")])
     );
+    for (value, expected) in [
+        ("/custom/pi", Path::new("/custom/pi/skills").to_path_buf()),
+        ("~/custom/pi", home.join("custom/pi/skills")),
+    ] {
+        assert_eq!(
+            installed("pi", &[("PI_CODING_AGENT_DIR", value)]).0,
+            expected
+        );
+    }
+    // Each variable moves only its own assistant.
+    let both = [
+        ("XDG_CONFIG_HOME", "/custom"),
+        ("PI_CODING_AGENT_DIR", "/other"),
+    ];
+    assert_eq!(installed("opencode", &both).0, custom.join("skills"));
+    assert_eq!(installed("pi", &both).0, Path::new("/other/skills"));
+    // Empty and relative values would resolve against wherever Orka was
+    // started, so they count as unset.
+    for value in ["", "relative", "./relative", "~other/pi"] {
+        assert_eq!(
+            installed("opencode", &[("XDG_CONFIG_HOME", value)]).0,
+            opencode.join("skills"),
+            "{value}"
+        );
+        assert_eq!(
+            installed("pi", &[("PI_CODING_AGENT_DIR", value)]).0,
+            pi,
+            "{value}"
+        );
+    }
 }
 
 fn inspect(path: &Path) -> Result<(String, usize)> {
@@ -198,7 +278,15 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
     let mut errors = Vec::new();
     for (owner, root) in roots()? {
         match fs::metadata(&root) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            // A folder that does not exist, or whose parent is a file, holds no skills.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
             Err(e) => {
                 errors.push(format!("Cannot scan {}: {e}", root.display()));
                 continue;

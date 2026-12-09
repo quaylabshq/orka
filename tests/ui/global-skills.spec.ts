@@ -315,7 +315,16 @@ async function fixture(page: Page, mode = "normal") {
             usageCount += 1;
             const usage = {
               counts: mode.startsWith("usage-")
-                ? { "extra-0": 15, claude: 12, codex: 8 }
+                ? {
+                    "extra-0": 15,
+                    "extra-1": 0,
+                    claude: 12,
+                    codex: 8,
+                    agents: 2,
+                    opencode: 0,
+                    pi: 0,
+                    antigravity: 0,
+                  }
                 : {},
               partial: false,
             };
@@ -519,6 +528,9 @@ for (const viewport of [
     await pick(page, "Team update").focus();
     await expect(peek).toContainText("/Users/test/.agents/skills/team-update");
     await expect(peek.getByText(shared, { exact: true })).toBeVisible();
+    await expect(pick(page, "Team update")).toHaveAccessibleDescription(
+      new RegExp(`^Team update ${shared} Draft (?!.*Antigravity)`),
+    );
     const peekBox = (await peek.boundingBox())!;
     expect(peekBox.x).toBeGreaterThanOrEqual(0);
     expect(peekBox.y + peekBox.height).toBeLessThanOrEqual(viewport.height);
@@ -652,6 +664,50 @@ test("clearing a no-match search shows rankings that arrived during hover", asyn
   await page.mouse.move(0, 0);
   await search.fill("");
   await expect(names.first()).toHaveText("Extra skill 0");
+});
+
+test("only skills that Codex or Claude load show how many chats used them", async ({
+  page,
+}) => {
+  await fixture(page, "usage-ready");
+  await trigger(page).click();
+  const dialog = popover(page);
+  const names = dialog.locator(".add-skills-name");
+  await expect(names.first()).toHaveText("Extra skill 0");
+  const order = await names.allTextContents();
+  expect(order.slice(0, 4)).toEqual([
+    "Extra skill 0",
+    "Writing guide",
+    "Code review",
+    "Team update",
+  ]);
+  expect(order.slice(-3)).toEqual([
+    "Incident summary",
+    "Migration writer",
+    "Onboarding check",
+  ]);
+  const search = dialog.getByRole("searchbox", {
+    name: "Search global skills",
+  });
+  const peek = dialog.getByRole("tooltip");
+  for (const [name, usage] of [
+    ["Team update", "Detected in 2 chats"],
+    ["Extra skill 1", "Detected in 0 chats"],
+  ]) {
+    await search.fill(name);
+    await pick(page, name).focus();
+    await expect(peek).toContainText(usage);
+  }
+  for (const [name, description] of [
+    ["Incident summary", "Summarize an incident"],
+    ["Migration writer", "Write a reversible migration."],
+    ["Onboarding check", "Walk through first-run setup."],
+  ]) {
+    await search.fill(name);
+    await pick(page, name).focus();
+    await expect(peek).toContainText(description);
+    await expect(peek).not.toContainText("Detected in");
+  }
 });
 
 test("hover and focus open a skill's details beside the popover", async ({

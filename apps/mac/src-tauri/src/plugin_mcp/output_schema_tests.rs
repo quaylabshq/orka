@@ -101,6 +101,20 @@ fn install_skill_accepts_and_reports_the_same_targets_and_names_each_assistant()
 }
 
 #[test]
+fn list_local_skills_describes_which_assistants_a_global_skill_names() {
+    let schema = for_tool("list_local_skills").unwrap();
+    let providers = &schema["properties"]["items"]["items"]["properties"]["providers"];
+    let description = providers["description"].as_str().unwrap();
+    for fact in [
+        "codex, claude, opencode, pi or antigravity",
+        "names only that assistant, even when another assistant also loads it",
+        "or codex when none is found",
+    ] {
+        assert!(description.contains(fact), "{fact}: {description}");
+    }
+}
+
+#[test]
 fn helper_fallback_statuses_conform() {
     for value in [
         local_status("busy", BUSY.into()),

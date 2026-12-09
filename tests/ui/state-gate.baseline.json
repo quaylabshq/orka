@@ -354,5 +354,11 @@
     "focus does not return to what opened the dialog",
     "radius: 11px",
     "shadow: rgba(255, 255, 255, 0.1) 0px 0px 0px 1160px inset"
+  ],
+  "add global skills: empty scan @ regular": [
+    "radius: 11px"
+  ],
+  "add global skills: empty scan @ compact": [
+    "radius: 11px"
   ]
 }
