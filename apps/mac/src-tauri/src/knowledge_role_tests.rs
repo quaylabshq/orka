@@ -159,3 +159,60 @@ async fn a_consumer_refusal_keeps_the_service_code() {
         .expect("The service is still waiting for a request")
         .unwrap();
 }
+
+/// Opening the roles review only reads from the service, so it queues no
+/// sync; a role change does.
+#[tokio::test(flavor = "multi_thread")]
+async fn previewing_roles_queues_no_sync() {
+    use crate::sync_queue::SyncQueue;
+    let f = Fixture::new();
+    let listener = loopback(&f).await;
+    let project = f.project["id"].clone();
+    // The loopback service has its own profile on this Mac.
+    let current = db::open().unwrap();
+    db::upsert(
+        &current,
+        "projects",
+        project.as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    let preview = json!({"action":"knowledge-roles-preview","input":{"projectId":project}});
+    let change = json!({"action":"knowledge-role","input":{"projectId":project,"userId":"member","knowledgeRole":"contributor","expectedPolicyRevision":1}});
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            (
+                "POST /v2/governance/action",
+                preview.clone(),
+                200,
+                json!({"seats":[],"pendingInvites":[],"accessRequests":[]}),
+            ),
+            (
+                "POST /v2/governance/action",
+                change.clone(),
+                200,
+                json!({"userId":"member","knowledgeRole":"contributor","policyRevision":2}),
+            ),
+        ],
+    ));
+    crate::governance::governance_command(
+        preview["action"].as_str().unwrap().into(),
+        preview["input"].clone(),
+    )
+    .await
+    .unwrap();
+    assert!(SyncQueue::next(&current, i64::MAX - 1).unwrap().is_none());
+    crate::governance::governance_command(
+        change["action"].as_str().unwrap().into(),
+        change["input"].clone(),
+    )
+    .await
+    .unwrap();
+    assert!(SyncQueue::next(&current, i64::MAX - 1).unwrap().is_some());
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+}
