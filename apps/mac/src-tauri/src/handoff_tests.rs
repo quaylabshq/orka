@@ -1379,6 +1379,45 @@ async fn browser_handoff_project_receipt_preserves_the_reviewed_audience_on_retr
     );
 }
 
+/// A consumer can't add a handoff to a project with knowledge roles. The
+/// refusal's code says so, and the person reads that an unlisted link works.
+#[tokio::test]
+async fn a_consumers_refused_project_handoff_says_an_unlisted_link_still_works() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let refusal = "Publishing requires permission; save a draft or submit a suggestion";
+    for (body, expected) in [
+        (
+            json!({"error":refusal,"code":"knowledge_role_consumer"}),
+            handoffs::CONSUMER_PROJECT_HANDOFF,
+        ),
+        // Any other refusal keeps the service's message.
+        (json!({"error":refusal}), refusal),
+    ] {
+        let mut capabilities = instance(browser);
+        capabilities.2["browserHandoffProjects"] = json!(1);
+        let service = Service::start(
+            vec![capabilities, ("POST /v2/handoffs".into(), 403, body)],
+            None,
+        )
+        .await;
+        let mut input = signed_in(&mut f, &service.url);
+        save_project(&mut f, false);
+        let (_, records) = claude_records(&[
+            user(json!("Continue")),
+            assistant(json!([{"type":"text","text":"Ok"}])),
+        ]);
+        input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+        input["projectId"] = f.project["id"].clone();
+        review(&f.db, &mut input);
+        assert_eq!(handoffs::create(input).await.unwrap_err(), expected);
+        assert_eq!(
+            service.body("POST /v2/handoffs").unwrap()["projectId"],
+            f.project["id"]
+        );
+    }
+}
+
 #[tokio::test]
 async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_the_service() {
     use crate::plugin_connection;
