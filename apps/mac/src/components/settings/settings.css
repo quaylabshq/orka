@@ -804,6 +804,12 @@
   .settings-member-controls {
     @apply flex shrink-0 items-center gap-2;
   }
+  .settings-seat-role {
+    @apply text-body-xs text-secondary;
+  }
+  .settings-seat-knowledge-role {
+    @apply inline-flex min-w-[7.5rem] justify-end text-body-xs;
+  }
   .settings-panel .settings-member-controls .permission-select-trigger {
     background: var(--surface-secondary);
     border: 1px solid var(--border-default);
@@ -949,6 +955,22 @@
   }
   .settings-migration .permission-select-trigger {
     @apply max-w-full;
+  }
+  .settings-roles-review section {
+    @apply flex flex-col gap-2;
+  }
+  .settings-roles-review .settings-migration-ack {
+    @apply min-h-6;
+  }
+  .modal.settings-roles-review h3 {
+    @apply m-0 text-label-sm;
+  }
+  .modal.settings-roles-review section p {
+    @apply text-body-xs;
+  }
+  .settings-roles-review ul {
+    @apply m-0 flex list-none flex-col gap-1 p-0 text-body-xs text-secondary;
+    overflow-wrap: anywhere;
   }
   .settings-invite {
     @apply w-full resize-none rounded-lg bg-raised p-3 text-body-sm;

@@ -23,3 +23,12 @@ export function isFolderError(error: string): boolean {
 export function isTerminalUploadError(error: string | null): boolean {
   return /^4\d\d:/.test(error ?? "") && !/^(401|408|429):/.test(error ?? "");
 }
+
+export function serviceStatus(error: unknown): number | undefined {
+  const status = /^(?:Error:\s*)?(\d{3}):/.exec(String(error))?.[1];
+  return status ? Number(status) : undefined;
+}
+
+export function serviceMessage(error: unknown): string {
+  return String(error).replace(/^(?:Error:\s*)?(?:\d{3}:\s*)?/, "");
+}

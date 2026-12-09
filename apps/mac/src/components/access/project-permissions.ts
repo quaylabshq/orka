@@ -2,7 +2,7 @@ import { displayText } from "../library/resource-presentation.js";
 import { invoke } from "../platform/product-command.js";
 import { ENV_ENABLED } from "../../lib/features.js";
 import type { FileManifestEntry } from "../reader/diff-model.js";
-import type { ProjectMember } from "../../types.js";
+import type { KnowledgeRole, ProjectMember } from "../../types.js";
 import type {
   AccessMode,
   AccessRule,
@@ -16,13 +16,19 @@ import type {
 export interface GovernanceCatalog {
   role?: "owner" | "admin" | "member";
   rolePolicies?: RolePolicies | null;
+  knowledgeRoles?: boolean;
+  knowledgeRole?: KnowledgeRole | null;
   governed: boolean;
   owner: boolean;
   policyRevision: number;
   policy: ProjectRules;
   access: Record<string, EffectiveAccess>;
   members: ProjectMember[];
-  pendingInvites?: { email: string; expiresAt: string }[];
+  pendingInvites?: {
+    email: string;
+    expiresAt: string;
+    knowledgeRole?: KnowledgeRole | null;
+  }[];
   memberRules: { userId: string; class: keyof ProjectRules; rule: ClassRule }[];
   resourceRules?: { resourceId: string; userId: string; rule: AccessRule }[];
   resourceCount: number;

@@ -41,6 +41,7 @@ export type ProjectResource = WorkspaceResource & {
 export type ProjectPage =
   "home" | "env" | "members" | "reviews" | Resource["kind"];
 export type ProjectSharing = Record<Resource["kind"] | "env", boolean>;
+export type KnowledgeRole = "contributor" | "consumer";
 export interface ProjectMember {
   id: string;
   role: string;
@@ -49,6 +50,7 @@ export interface ProjectMember {
   email?: string | null;
   avatarUrl?: string | null;
   avatarData?: string | null;
+  knowledgeRole?: KnowledgeRole | null;
 }
 export interface Project {
   id: string;
@@ -75,6 +77,8 @@ export interface Project {
   governed?: boolean;
   privateSaving?: boolean;
   rolePolicies?: RolePolicies | null;
+  knowledgeRoles?: boolean;
+  knowledgeRole?: KnowledgeRole | null;
   policyRevision?: number;
   lifecycleRevision?: number;
   archivedAt?: string | null;

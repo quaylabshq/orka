@@ -33,7 +33,7 @@ import { SettingsHeading } from "./settings-shared.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
-const samples: ProjectMember[] = [
+export const sampleMembers: ProjectMember[] = [
   {
     id: "sample-owner",
     name: "Morgan Taylor",
@@ -53,9 +53,9 @@ const samples: ProjectMember[] = [
     role: "member",
   },
 ];
-const roleName = (role: string) =>
+export const roleName = (role: string) =>
   role === "owner" ? "Owner" : role === "admin" ? "Admin" : "Member";
-function MemberIdentity({
+export function MemberIdentity({
   member,
   user,
   userEmail,
@@ -424,7 +424,7 @@ export function SettingsMembers({
         id={`settings-members:${projectId}`}
         label="Loading members…"
         data={members}
-        sample={samples}
+        sample={sampleMembers}
         loading={!members && query.loading}
         empty={members?.length === 0}
         emptyMessage={
