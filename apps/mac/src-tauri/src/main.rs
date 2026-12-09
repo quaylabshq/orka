@@ -445,7 +445,7 @@ fn main() {
                 projects::project_command,
                 settings::settings_command,
                 commands::configure,
-                commands::sign_in,
+                commands::sign_in_problem,
                 commands::switch_service,
                 commands::auth_capabilities,
                 commands::begin_sign_in,

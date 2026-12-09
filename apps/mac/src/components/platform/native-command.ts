@@ -31,7 +31,7 @@ export type NativeCommand =
   | "project_command"
   | "settings_command"
   | "configure"
-  | "sign_in"
+  | "sign_in_problem"
   | "switch_service"
   | "auth_capabilities"
   | "begin_sign_in"
