@@ -161,7 +161,9 @@ fn walk_directories(base: &Path, target: &Path, create: bool) -> Result<()> {
 }
 
 /// Mirrors `db::atomic`: write a sibling temporary file, then rename it over the target.
-/// Unlike the app, it keeps the mode of a file that is there.
+/// Unlike the app, it keeps the mode of a file that is there, and gives a new
+/// one 0644 less what the umask takes away, as Git's template gives its
+/// exclude file.
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or("Missing parent folder")?;
     let failed =
@@ -172,9 +174,16 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
             display(path)
         )));
     }
-    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
-    // The temporary file is private, so a file that is there, such as Git's
-    // exclude file in a folder shared with a group, would lose its mode.
+    // The umask applies to the mode a file is created with.
+    #[cfg(unix)]
+    let created = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644))
+        .tempfile_in(parent);
+    #[cfg(not(unix))]
+    let created = tempfile::NamedTempFile::new_in(parent);
+    let mut staged = created.map_err(failed)?;
+    // A file that is there, such as Git's exclude file in a folder shared
+    // with a group, keeps its mode, which the umask may not allow.
     #[cfg(unix)]
     if let Ok(metadata) = fs::metadata(path) {
         staged

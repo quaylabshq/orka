@@ -1985,19 +1985,28 @@ fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
 }
 
 /// A pull keeps the exclude file's mode, such as 0664 in a repository
-/// shared with a group.
+/// shared with a group. One it creates gets 0644, as Git's template gives
+/// it, less what the umask takes away.
 #[cfg(unix)]
 #[test]
 fn a_pull_keeps_the_exclude_files_mode() {
     use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     let exclude = checkout.root.join(".git/info/exclude");
     fs::set_permissions(&exclude, fs::Permissions::from_mode(0o664)).unwrap();
     pull(&home, &checkout);
     assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
-    let mode = fs::metadata(&exclude).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o664);
+    assert_eq!(mode(&exclude), 0o664);
+
+    fs::remove_file(&exclude).unwrap();
+    // A file created as most are: 0666, less what the umask takes away.
+    let usual = checkout.root.join(".git/usual");
+    fs::File::create(&usual).unwrap();
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    assert_eq!(mode(&exclude), mode(&usual) & 0o644);
 }
 
 /// A pull that can't update the exclude file says what that leaves: pulled
