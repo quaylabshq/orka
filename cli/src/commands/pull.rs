@@ -142,7 +142,13 @@ pub fn pull() -> Result<Output> {
 
     let mut warnings = Vec::new();
     let hidden = excluded(&report.state, &tracked);
-    let exclusion = match exclude::update(&root, &hidden, |checkout| {
+    // Read at the start of the pull, so this fails only if the file changed.
+    let linked: Vec<PathBuf> = config::links()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|link| PathBuf::from(link.root))
+        .collect();
+    let exclusion = match exclude::update(&root, &hidden, &linked, |checkout| {
         recorded(checkout, &root, &report.state)
     }) {
         Ok(update) => {

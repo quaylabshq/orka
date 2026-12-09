@@ -52,11 +52,13 @@ struct Checkout {
 /// The checkouts of this repository: the worktrees Git lists that are still
 /// there or that `git worktree lock` keeps, and those that the blocks in
 /// `text` name and that are still checkouts of this repository. Git doesn't
-/// list a checkout whose Git folder is elsewhere, as with
-/// `--separate-git-dir` or a submodule, where it names that folder instead,
-/// nor one moved by hand. With them, the worktrees Git lists as missing,
-/// with this system's separators. `None` when Git can't list its worktrees.
-fn checkouts(root: &Path, text: &str) -> Option<(Vec<Checkout>, Vec<PathBuf>)> {
+/// list a main checkout whose Git folder is elsewhere, as with
+/// `--separate-git-dir` or a submodule: it names that folder instead, and
+/// keeps no record of the checkout, so it is found among the `linked`
+/// checkouts. Nor does Git list one moved by hand. With them, the worktrees
+/// Git lists as missing, with this system's separators. `None` when Git
+/// can't list its worktrees.
+fn checkouts(root: &Path, text: &str, linked: &[PathBuf]) -> Option<(Vec<Checkout>, Vec<PathBuf>)> {
     let common = git::common_dir(root)?;
     let mut found = Vec::new();
     let mut missing = Vec::new();
@@ -65,7 +67,18 @@ fn checkouts(root: &Path, text: &str) -> Option<(Vec<Checkout>, Vec<PathBuf>)> {
             missing.push(worktree.path.components().collect());
         }
         match canonical(&worktree.path) {
-            Ok(path) if path == common => {}
+            Ok(path) if path == common => {
+                found.extend(
+                    linked
+                        .iter()
+                        .filter(|checkout| git::git_dir(checkout).as_ref() == Some(&common))
+                        .filter_map(|checkout| canonical(checkout).ok())
+                        .map(|path| Checkout {
+                            path,
+                            readable: true,
+                        }),
+                );
+            }
             Ok(path) => found.push(Checkout {
                 path,
                 readable: true,
@@ -110,12 +123,13 @@ pub struct Update {
 /// no checkout thencee can read has a file of yours there; otherwise it
 /// leaves every block. `OWN` always stays. `recorded` gives what thencee
 /// wrote or staged in a checkout, by path with its hash, or `None` when it
-/// has no record there.
+/// has no record there. `linked` lists the checkouts thencee links.
 /// The blocks of checkouts that are gone go; when Git can't list them,
 /// every other block stays.
 pub fn update(
     root: &Path,
     paths: &BTreeSet<String>,
+    linked: &[PathBuf],
     recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
 ) -> Result<Update> {
     let file = git::exclude_file(root)?;
@@ -135,7 +149,7 @@ pub fn update(
         }
     };
     let start = block_start(root);
-    let (checkouts, missing) = checkouts(root, &current).unzip();
+    let (checkouts, missing) = checkouts(root, &current, linked).unzip();
     let live: Option<BTreeSet<String>> = checkouts.as_ref().map(|checkouts| {
         checkouts
             .iter()

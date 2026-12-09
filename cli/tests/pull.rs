@@ -1660,6 +1660,34 @@ fn a_checkout_whose_git_folder_is_elsewhere_keeps_its_block() {
     assert!(text.contains(&block(&other)), "{text}");
 }
 
+/// Git doesn't record where a main checkout whose Git folder is elsewhere
+/// is; it names the Git folder instead. A pull in another worktree finds the
+/// checkout among those thencee links, so a file of yours there shows,
+/// though it never pulled.
+#[test]
+fn a_linked_main_checkout_whose_git_folder_is_elsewhere_is_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let separate = checkout.root.with_file_name("app.git");
+    git(
+        &checkout.root,
+        &[
+            "init",
+            "--quiet",
+            "--separate-git-dir",
+            separate.to_str().unwrap(),
+        ],
+    );
+    checkout.write("AGENTS.md", "My own rules.\n");
+    let other = add_worktree(&home, &checkout, "app-other");
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":checkout.root.display().to_string()}])
+    );
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md\n");
+}
+
 /// A worktree moved by hand, without `git worktree move`, keeps the block it
 /// pulls at its new place, though Git still names the old one, whose block
 /// goes. One deleted by hand loses its block.
