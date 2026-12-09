@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type { Snapshot } from "../../types.js";
 
 export interface SettingsEditor {
@@ -15,15 +15,19 @@ export function SettingsHeading({
   title,
   description,
   action,
+  headingRef,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
+  headingRef?: Ref<HTMLHeadingElement>;
 }) {
   return (
     <div className="settings-heading">
       <div>
-        <h2 tabIndex={-1}>{title}</h2>
+        <h2 ref={headingRef} tabIndex={-1}>
+          {title}
+        </h2>
         {description && <p>{description}</p>}
       </div>
       {action}

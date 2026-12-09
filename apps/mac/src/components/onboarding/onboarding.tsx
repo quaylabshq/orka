@@ -850,6 +850,10 @@ export function Onboarding({
           key={`${state.user}:${state.config?.apiUrl}:${inviteProject.id}`}
           projectId={inviteProject.id}
           projectName={inviteProject.name}
+          knowledgeRoles={state.projects.some(
+            (project) =>
+              project.id === inviteProject.id && project.knowledgeRoles,
+          )}
           onClose={() => setInviteProject(null)}
         />
       )}

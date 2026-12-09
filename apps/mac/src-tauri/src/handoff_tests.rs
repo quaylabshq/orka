@@ -1379,6 +1379,67 @@ async fn browser_handoff_project_receipt_preserves_the_reviewed_audience_on_retr
     );
 }
 
+/// A consumer can't add a handoff to a project with knowledge roles. The
+/// refusal's code says so, and the person reads that an unlisted link works.
+/// The refusal is final, so the unlisted link isn't held to the refused bytes.
+#[tokio::test]
+async fn a_consumers_refused_project_handoff_says_an_unlisted_link_still_works() {
+    let mut f = Fixture::new();
+    let browser = "http://localhost:3000";
+    let refusal = "Only contributors can share a handoff with the project.";
+    let handoff_id = uuid::Uuid::new_v4().to_string();
+    // An unlisted link carries its key, not the handoff's ID.
+    let link = format!("{browser}/handoff/{}", "a".repeat(64));
+    let receipt = json!({"id":handoff_id,"url":link,"createdAt":"2026-11-28T00:00:00Z","expiresAt":"2026-12-05T00:00:00Z"});
+    for (body, expected, consumer) in [
+        (
+            json!({"error":refusal,"code":"knowledge_role_consumer"}),
+            handoffs::CONSUMER_PROJECT_HANDOFF,
+            true,
+        ),
+        // Any other refusal keeps the service's message and the request.
+        (json!({"error":refusal}), refusal, false),
+    ] {
+        let mut capabilities = instance(browser);
+        capabilities.2["browserHandoffProjects"] = json!(1);
+        let service = Service::start(
+            vec![
+                capabilities,
+                ("POST /v2/handoffs".into(), 403, body),
+                ("POST /v2/handoffs".into(), 201, receipt.clone()),
+            ],
+            None,
+        )
+        .await;
+        let mut input = signed_in(&mut f, &service.url);
+        save_project(&mut f, false);
+        let (_, records) = claude_records(&[
+            user(json!("Continue")),
+            assistant(json!([{"type":"text","text":"Ok"}])),
+        ]);
+        input["sessionId"] = json!(stored_session(&f, "claude", &records).0);
+        input["projectId"] = f.project["id"].clone();
+        input["requestId"] = json!(uuid::Uuid::new_v4().to_string());
+        review(&f.db, &mut input);
+        let error = handoffs::create_outcome(input.clone()).await.unwrap_err();
+        assert_eq!(error.message, expected);
+        assert_eq!(error.preserve_request_id, !consumer);
+        assert_eq!(
+            service.body("POST /v2/handoffs").unwrap()["projectId"],
+            f.project["id"]
+        );
+        if !consumer {
+            continue;
+        }
+        let mut unlisted = input;
+        unlisted.as_object_mut().unwrap().remove("projectId");
+        assert_eq!(handoffs::create(unlisted).await.unwrap()["url"], link);
+        let sent = service.raw_bodies("POST /v2/handoffs");
+        assert_eq!(sent.len(), 2);
+        assert!(serde_json::from_slice::<Value>(&sent[1]).unwrap()["projectId"].is_null());
+    }
+}
+
 #[tokio::test]
 async fn desktop_mcp_browser_handoffs_require_separate_consent_and_dispatch_to_the_service() {
     use crate::plugin_connection;

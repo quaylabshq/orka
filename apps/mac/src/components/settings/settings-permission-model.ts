@@ -2,6 +2,7 @@ import {
   categoryAccess,
   roleCategories as categories,
   defaultRolePolicies as defaultPolicies,
+  type AccessMode,
   type CategoryAccess as Access,
   type RolePolicies,
 } from "@portable/protocol";
@@ -26,6 +27,13 @@ export function accessLabel(value: Access, category?: Category) {
   const labels = category === "memory" ? memoryAccessLabels : accessLabels;
   return labels[value];
 }
+
+export const existingAccessNames: Record<AccessMode, string> = {
+  hidden: accessLabel("none"),
+  read: accessLabel("read"),
+  suggest: "Suggest changes for approval",
+  publish: accessLabel("write"),
+};
 
 export function accessOptions(category: Category) {
   return categoryAccess.options

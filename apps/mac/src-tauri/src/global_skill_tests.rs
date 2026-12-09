@@ -742,6 +742,23 @@ fn global_skills_governed_import_stays_a_local_draft_and_sharing_off_stays_local
 }
 
 #[test]
+fn global_skills_a_consumers_import_stays_on_this_mac() {
+    let mut f = Fixture::new();
+    global(&f, ".agents", "example");
+    let id = scan(&f)["skills"][0]["id"].as_str().unwrap().to_string();
+    f.project["governed"] = json!(true);
+    f.project["knowledgeRoles"] = json!(true);
+    f.project["knowledgeRole"] = json!("consumer");
+    let result = global_skills::add(&f.db, &f.project, &id).unwrap();
+    assert_eq!(result["status"], "local");
+    assert!(f.root.join(".agents/skills/example/SKILL.md").is_file());
+    assert!(f.outbox().is_empty());
+    let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0]["status"], "local");
+}
+
+#[test]
 fn global_skills_add_checks_connection_identity_and_revalidates_changed_sources() {
     let mut f = Fixture::new();
     let path = global(&f, ".codex", "example");

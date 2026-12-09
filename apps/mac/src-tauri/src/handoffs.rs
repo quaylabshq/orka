@@ -48,6 +48,10 @@ pub(crate) const TOO_LARGE: &str =
 /// The same, for a session whose tool calls Orka doesn't read.
 pub(crate) const TOO_LARGE_WITHOUT_TOOLS: &str =
     "This handoff is too large for your Orka service. Attach fewer memories or skills. Nothing was shared.";
+/// A consumer in a project with knowledge roles can't add a handoff to it.
+/// The handoff dialog gives the same reason.
+pub(crate) const CONSUMER_PROJECT_HANDOFF: &str =
+    "You’re a consumer in this project. You can share an unlisted link, but not add a handoff to the project.";
 /// The leading code of every error for a secret that blocked a handoff,
 /// whether this Mac or the service found it.
 pub(crate) const SECRET_CODE: &str = "HANDOFF_SECRET";
@@ -311,6 +315,7 @@ fn create_error(status: u16, body: &Value, source: &str) -> String {
         413 => TOO_LARGE.to_owned(),
         404 if message == Some("Project unavailable") =>
             "This project is no longer available. Reopen the handoff and review its audience.".into(),
+        403 if body["code"] == "knowledge_role_consumer" => CONSUMER_PROJECT_HANDOFF.to_owned(),
         404 => UNSUPPORTED.to_owned(),
         429 => message
             .unwrap_or("You reached the limit for new handoffs. Try again later.")
@@ -324,9 +329,11 @@ fn create_error(status: u16, body: &Value, source: &str) -> String {
     }
 }
 
-/// Statuses after which the same request ID can never succeed with these bytes.
-fn terminal(status: u16) -> bool {
+/// Responses after which the same request ID can never succeed with these bytes.
+/// A consumer's refusal is one: the next try leaves the project out.
+fn terminal(status: u16, body: &Value) -> bool {
     matches!(status, 400 | 404 | 409 | 413 | 422)
+        || (status == 403 && body["code"] == "knowledge_role_consumer")
 }
 
 fn service_error(error: String) -> String {
@@ -1479,7 +1486,7 @@ async fn create_in(
                 }
                 earlier
             }
-            sync::Sent::Response(status, _) if terminal(*status) => {
+            sync::Sent::Response(status, body) if terminal(*status, body) => {
                 forget(key);
                 false
             }
@@ -1505,7 +1512,7 @@ async fn create_in(
         // Created or not, a retry with these bytes recovers the link.
         sync::Sent::Response(200..=299, _) => return Err((UNCONFIRMED.into(), true)),
         sync::Sent::Response(status, body) => {
-            let is_terminal = terminal(status);
+            let is_terminal = terminal(status, &body);
             if is_terminal {
                 forget(key);
             }

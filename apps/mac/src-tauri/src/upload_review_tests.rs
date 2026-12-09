@@ -109,6 +109,28 @@ fn upload_review_retry_changes_only_request_identity_and_reviewed_base_and_repla
     assert!(db::blob_read(original["resource"]["files"][0]["hash"].as_str().unwrap()).is_ok());
 }
 
+#[tokio::test]
+async fn a_consumer_cannot_queue_a_reviewed_upload_again() {
+    let (mut f, input, current, original, _) = prepare();
+    let input = review_input(&f, &input, &current);
+    f.project["role"] = json!("member");
+    f.project["knowledgeRoles"] = json!(true);
+    f.project["knowledgeRole"] = json!("consumer");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    assert_eq!(
+        upload_review::retry(&f.db, &input).await.unwrap_err(),
+        crate::sync::CONSUMER_NOTICE
+    );
+    assert_eq!(f.outbox(), vec![original]);
+}
+
 #[test]
 fn upload_review_rejects_remote_changes_and_invalidates_the_preview_without_losing_queue() {
     let (f, input, current, original, path) = prepare();

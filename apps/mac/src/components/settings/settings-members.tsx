@@ -13,13 +13,19 @@ import { RepositoryRequests } from "../projects/repository-connections.js";
 import { invoke } from "../platform/product-command.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { Project, ProjectMember, Snapshot } from "../../types.js";
+import type {
+  KnowledgeRole,
+  Project,
+  ProjectMember,
+  Snapshot,
+} from "../../types.js";
 import {
   governanceCall,
   type GovernanceCatalog,
 } from "../access/project-permissions.js";
 import { Button } from "../ui/button.js";
 import { PermissionSelect } from "../access/permission-select.js";
+import { knowledgeRoleNames } from "../access/knowledge-roles.js";
 import { ProjectInviteDialog } from "../projects/project-invite-dialog.js";
 import {
   ItemContextMenu,
@@ -33,7 +39,7 @@ import { SettingsHeading } from "./settings-shared.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
-const samples: ProjectMember[] = [
+export const sampleMembers: ProjectMember[] = [
   {
     id: "sample-owner",
     name: "Morgan Taylor",
@@ -53,9 +59,9 @@ const samples: ProjectMember[] = [
     role: "member",
   },
 ];
-const roleName = (role: string) =>
+export const roleName = (role: string) =>
   role === "owner" ? "Owner" : role === "admin" ? "Admin" : "Member";
-function MemberIdentity({
+export function MemberIdentity({
   member,
   user,
   userEmail,
@@ -173,6 +179,11 @@ export function MemberRows({
               />
               {busy === member.id && <ActivityIndicator />}
               <div className="settings-member-controls">
+                {member.knowledgeRole && (
+                  <span className="settings-seat-role">
+                    {knowledgeRoleNames[member.knowledgeRole]}
+                  </span>
+                )}
                 {roleEditable && member.role !== "owner" ? (
                   <PermissionSelect
                     label={`Role for ${member.name ?? member.id}`}
@@ -358,14 +369,18 @@ export function SettingsMembers({
       if (active.current) setBusy("");
     }
   }
-  const resend = (email: string) =>
+  const resend = (email: string, knowledgeRole?: KnowledgeRole | null) =>
     void mutate(
       `invite:${email}`,
       async () => {
         try {
           await invoke("cloud_action", {
             action: "invite",
-            input: { projectId, email },
+            input: {
+              projectId,
+              email,
+              ...(knowledgeRole && { knowledgeRole }),
+            },
           });
           markDeliveryUnconfirmed(email, false);
         } catch (error) {
@@ -424,7 +439,7 @@ export function SettingsMembers({
         id={`settings-members:${projectId}`}
         label="Loading members…"
         data={members}
-        sample={samples}
+        sample={sampleMembers}
         loading={!members && query.loading}
         empty={members?.length === 0}
         emptyMessage={
@@ -490,7 +505,7 @@ export function SettingsMembers({
                   label: "Resend",
                   icon: SendIcon,
                   disabled,
-                  onSelect: () => resend(invite.email),
+                  onSelect: () => resend(invite.email, invite.knowledgeRole),
                 },
               ];
               if (!revokeUnsupported)
@@ -531,7 +546,11 @@ export function SettingsMembers({
                     </div>
                     {busy === `invite:${invite.email}` && <ActivityIndicator />}
                     <div className="settings-member-controls">
-                      <span className="settings-member-role">Member</span>
+                      <span className="settings-member-role">
+                        {invite.knowledgeRole
+                          ? knowledgeRoleNames[invite.knowledgeRole]
+                          : "Member"}
+                      </span>
                       <ItemMenuButton
                         actions={actions}
                         label={label}
@@ -574,6 +593,9 @@ export function SettingsMembers({
           title="Invite member"
           projectId={projectId}
           projectName={project.name}
+          knowledgeRoles={Boolean(
+            query.data?.knowledgeRoles ?? project.knowledgeRoles,
+          )}
           onDelivery={(email, confirmed) =>
             markDeliveryUnconfirmed(email, !confirmed)
           }

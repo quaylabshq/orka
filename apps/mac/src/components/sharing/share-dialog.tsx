@@ -41,6 +41,8 @@ import {
   type SharePhase,
 } from "./share-status.js";
 import type { ReviewsView } from "./reviews-page.js";
+import { isConsumer } from "../access/knowledge-roles.js";
+import { writeError } from "../sync/sync-issues.js";
 import "./share-dialog.css";
 
 export const resourceKindIcons: Record<ProjectResource["kind"], IconGlyph> = {
@@ -271,6 +273,7 @@ export function ShareDialog({
     stale,
     files: preview?.files?.length,
     access,
+    consumer: isConsumer(project),
     online: state.sync?.online !== false,
   });
 
@@ -427,7 +430,7 @@ export function ShareDialog({
     phase.step === "preview-failed" ||
     phase.step === "share-failed" ||
     phase.step === "conflict"
-      ? phase.error
+      ? phase.error && writeError(phase.error)
       : undefined;
   const kindIcon = resourceKindIcons[resource.kind];
   const title = preview?.title ?? resource.title;

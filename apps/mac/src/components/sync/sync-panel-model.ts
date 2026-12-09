@@ -1,4 +1,5 @@
 import type { Project, Snapshot, SyncQueueEntry } from "../../types.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 import { homeRelativePath } from "../projects/project-sources.js";
 import { recoveryEpisodes, type RecoveryEpisode } from "./session-recovery.js";
@@ -12,6 +13,7 @@ import {
   isFolderError,
   isTerminalUploadError,
   localOnlyReason,
+  writeError,
 } from "./sync-issues.js";
 import {
   firstSyncLabel,
@@ -537,7 +539,7 @@ function itemRow(
           ? "Your request needs a decision"
           : `${memberName(request.author, projectId)} requested your review`,
     });
-  if (item.binding || item.draft)
+  if (item.binding || (item.draft && !isConsumer(project)))
     return row(key, "review", {
       ...subject,
       reason:
@@ -562,7 +564,10 @@ function itemRow(
   );
   if (failed?.error) {
     if (isTerminalUploadError(failed.error))
-      return row(key, "uploadRejected", { ...subject, error: failed.error });
+      return row(key, "uploadRejected", {
+        ...subject,
+        error: writeError(failed.error),
+      });
     return {
       ...row(key, "uploadFailed", { ...subject, error: failed.error }),
       accessibleLabel: `Retry project uploads for ${projectLabel(project)}`,

@@ -456,7 +456,9 @@ fn install(db: &Connection, project: &Value, skill: &GlobalSkill) -> Result<Valu
     ];
     packages::install_mirrors(db, project, &id, &paths, &files)?;
     db::set(db, &format!("global-skill-origin:{id}"), &json!(true))?;
-    let sharing = projects::sharing_allowed(project, "skill");
+    // A consumer can't publish, so the skill stays on this Mac as with sharing off.
+    let sharing =
+        projects::sharing_allowed(project, "skill") && project["knowledgeRole"] != "consumer";
     let status = if governance::governed(project) || !sharing {
         let resource = json!({"resourceId":id,"kind":"skill","source":"shared","logicalPath":skill.name,"title":skill.name,"files":files,"deleted":false});
         let draft = governance::capture(db, project, &resource, &json!(paths))?;

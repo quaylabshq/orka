@@ -67,6 +67,7 @@ import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import {
   fileSize,
   ShareDialog,
@@ -395,6 +396,11 @@ export function ResourceMenuProvider({
               uploadId: request.upload.id,
             }}
             title={request.upload.title ?? "Queued upload"}
+            consumer={isConsumer(
+              props.state.projects.find(
+                (project) => project.id === request.upload.project,
+              ),
+            )}
             stale={
               !props.state.outbox.some(
                 (upload) =>
@@ -666,6 +672,7 @@ function ResourceMenuTarget({
   ];
   if (
     !oversized &&
+    !isConsumer(project) &&
     (resource.local || resource.localChanges) &&
     resource.sharing !== "queued" &&
     resource.sharing !== "approval" &&
@@ -707,7 +714,7 @@ function ResourceMenuTarget({
             "session_prompt_copied",
           ),
       });
-    if (!oversized && shared && !resource.localChanges)
+    if (!oversized && shared && !resource.localChanges && !isConsumer(project))
       items.push({
         id: "copy",
         label: "Create copy",

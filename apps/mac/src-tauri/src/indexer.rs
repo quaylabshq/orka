@@ -1040,6 +1040,11 @@ fn collect_with_session(
             }
             return Ok(());
         }
+        // A consumer adds nothing to the team, so its new sessions and plans
+        // stay on this Mac. A later scan shares them if it contributes again.
+        if project["knowledgeRole"] == "consumer" {
+            return Ok(());
+        }
     }
     if kind == "session"
         && !paths.is_empty()
@@ -1182,6 +1187,7 @@ fn collect_with_session(
 /// automatically in this project, and the session is not a private Pi copy, a
 /// teammate's, removed from the team, hidden, one this person cannot publish in
 /// a governed project, or one they keep as Only me that the team doesn't have.
+/// A consumer shares none.
 /// A sync checks it for each Pi, OpenCode or Antigravity session it would share
 /// and, while that session is unpublished, for every session it carries turns
 /// from that is not shared and live.
@@ -1193,6 +1199,7 @@ pub(crate) fn may_share_automatically(
 ) -> Result<bool> {
     if !crate::projects::sharing_allowed(project, "session")
         || project["captureOnly"] == true
+        || project["knowledgeRole"] == "consumer"
         || !crate::agent_sessions::shared_automatically(db, source)?
     {
         return Ok(false);

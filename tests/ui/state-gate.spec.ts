@@ -58,6 +58,10 @@ const projectPicker = (page: Page) =>
   page.getByRole("combobox", { name: "Select project" });
 const repositoryPanel = (page: Page) =>
   page.getByRole("region", { name: "Project repositories" });
+const reviewRoles = (page: Page) =>
+  page.getByRole("button", { name: "Review roles", exact: true });
+const inviteMember = (page: Page) =>
+  page.getByRole("button", { name: "Invite member", exact: true });
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
 
@@ -559,6 +563,51 @@ const states: Record<string, State> = {
         .click();
       await page.getByRole("menuitem", { name: "Merge source…" }).click();
       return page.getByRole("dialog", { name: "Merge source folders?" });
+    },
+  },
+  "settings: review knowledge roles": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: reviewRoles,
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        long: true,
+        manySeats: true,
+        pendingInvites: [
+          {
+            email: "invited-without-a-role@example.com",
+            expiresAt: "2026-11-14T12:00:00Z",
+          },
+        ],
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      return page.getByRole("dialog", { name: "Review roles" });
+    },
+  },
+  "settings: review knowledge roles after a change": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: reviewRoles,
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        policyFailure: "conflict",
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      const dialog = page.getByRole("dialog", { name: "Review roles" });
+      await dialog.getByRole("checkbox").check();
+      await dialog.getByRole("button", { name: "Confirm roles" }).click();
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Members or permissions changed.",
+      );
+      return dialog;
     },
   },
   "connect repository: GitHub authorization": {
@@ -1150,10 +1199,15 @@ function disableAnnotationTools(page: Page) {
 
 test.beforeEach(({ page }) => disableAnnotationTools(page));
 
-async function openBrowserHandoff(page: Page, supportsProjects: boolean) {
+async function openBrowserHandoff(
+  page: Page,
+  supportsProjects: boolean,
+  knowledgeRole?: "consumer",
+) {
   await resourceLibraryFixture(page, {
     browserHandoffs: true,
     browserHandoffProjects: supportsProjects,
+    knowledgeRole,
   });
   await page.getByRole("button", { name: /^Sessions/ }).click();
   await page
@@ -1189,38 +1243,128 @@ const projectHandoffState: State = {
   },
 };
 
-async function handoffAudit(page: Page) {
+async function settledAudit(page: Page) {
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 0);
   return settled(page);
 }
 
-for (const [size, viewport] of Object.entries(sizes)) {
-  test(`browser handoff: project members selected at ${size} size holds`, async ({
-    page,
-    context,
-  }) => {
-    const reference = await context.newPage();
-    await disableAnnotationTools(reference);
-    for (const tab of [reference, page]) {
-      await tab.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
-      await tab.setViewportSize(viewport);
-    }
+const consumerHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await openBrowserHandoff(page, true, "consumer");
+    await expect(restrictHandoff(dialog)).toBeDisabled();
+    return dialog;
+  },
+};
+const consumerHandoffRefusal =
+  "You’re a consumer in this project. You can share an unlisted link, but not add a handoff to the project.";
+// The person became a consumer after the dialog opened, so the service
+// refuses the project handoff.
+const refusedHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await projectHandoffState.open(page);
+    await page.evaluate((message) => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (command: string, args?: unknown) => Promise<unknown>;
+        };
+      };
+      const invoke = host.__TAURI_INTERNALS__.invoke;
+      host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command === "create_handoff")
+          throw { kind: "general", message, preserveRequestId: false };
+        return invoke(command, args);
+      };
+    }, consumerHandoffRefusal);
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
+    await expect(restrictHandoff(dialog)).toBeDisabled();
+    await expect(restrictHandoff(dialog)).not.toBeChecked();
+    return dialog;
+  },
+};
 
-    const existing = await openBrowserHandoff(reference, false);
-    await expect(restrictHandoff(existing)).toHaveCount(0);
-    const referenceAudit = await handoffAudit(reference);
-    const selected = await projectHandoffState.open(page);
-    const selectedAudit = await handoffAudit(page);
-    for (const [category, values] of Object.entries(selectedAudit)) {
-      expect(
-        values.filter((value) => !referenceAudit[category]?.includes(value)),
-        category,
-      ).toEqual([]);
-    }
-    expect(await behavior(page, projectHandoffState, selected)).toEqual([]);
+async function openInvite(page: Page, knowledgeRoles: boolean) {
+  const settings = await settingsFixture(page, {
+    emailInvites: true,
+    ...(knowledgeRoles && { knowledgeRoles: "converted" as const }),
   });
+  await settings.getByRole("button", { name: "Members", exact: true }).click();
+  await inviteMember(page).click();
+  const dialog = page.getByRole("dialog", { name: "Invite member" });
+  await expect(dialog.getByLabel("Email address")).toBeFocused();
+  return dialog;
 }
+const inviteRoleState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: inviteMember,
+  open: async (page) => {
+    const dialog = await openInvite(page, true);
+    await expect(
+      dialog.getByRole("combobox", { name: "Role", exact: true }),
+    ).toHaveText("Choose a role");
+    return dialog;
+  },
+};
+
+// These states add to a dialog that predates the state gate, so they may not
+// render anything the same dialog doesn't render today.
+const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
+  [
+    "browser handoff: project members selected",
+    async (page) => {
+      const existing = await openBrowserHandoff(page, false);
+      await expect(restrictHandoff(existing)).toHaveCount(0);
+      return existing;
+    },
+    projectHandoffState,
+  ],
+  [
+    "browser handoff: a consumer shares an unlisted link",
+    (page) => openBrowserHandoff(page, false),
+    consumerHandoffState,
+  ],
+  [
+    "browser handoff: a refused project handoff",
+    (page) => projectHandoffState.open(page),
+    refusedHandoffState,
+  ],
+  [
+    "settings: invite with a role",
+    (page) => openInvite(page, false),
+    inviteRoleState,
+  ],
+];
+
+for (const [name, openReference, state] of referencedStates)
+  for (const [size, viewport] of Object.entries(sizes))
+    test(`${name} at ${size} size holds`, async ({ page, context }) => {
+      const reference = await context.newPage();
+      await disableAnnotationTools(reference);
+      for (const tab of [reference, page]) {
+        await tab.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
+        await tab.setViewportSize(viewport);
+      }
+
+      await openReference(reference);
+      const referenceAudit = await settledAudit(reference);
+      const surface = await state.open(page);
+      const audit = await settledAudit(page);
+      for (const [category, values] of Object.entries(audit)) {
+        expect(
+          values.filter((value) => !referenceAudit[category]?.includes(value)),
+          category,
+        ).toEqual([]);
+      }
+      expect(await behavior(page, state, surface)).toEqual([]);
+    });
 
 for (const [name, state] of Object.entries(states))
   for (const [size, viewport] of Object.entries(sizes))

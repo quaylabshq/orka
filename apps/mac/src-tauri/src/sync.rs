@@ -39,6 +39,12 @@ pub(crate) async fn drain_outbox_once(owner: &str, project: &Value) -> Result<bo
 pub(crate) const SESSION_CONFLICT_CHANGED: &str = "409: Conflict changed; refresh before resolving";
 pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
+/// The same refusal for a consumer, who only reads in this project.
+pub(crate) const CONSUMER_PUBLISH_DENIED: &str = "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
+/// Why this Mac refuses a consumer's share before asking the service. The app
+/// shows the same notice.
+pub(crate) const CONSUMER_NOTICE: &str =
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
 pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
@@ -669,14 +675,14 @@ pub(crate) fn retire_rejected_session_choices(
                 AND c.id=json_extract(o.value,'$.conflictId')
                 AND json_extract(c.value,'$.resourceId')=r.id))
          FROM outbox o JOIN resources r ON r.project=o.project AND r.id=json_extract(o.value,'$.resourceId')
-         WHERE o.project=?1 AND o.path='/v2/sessions/resolve' AND o.error IN (?2,?3)
+         WHERE o.project=?1 AND o.path='/v2/sessions/resolve' AND o.error IN (?2,?3,?5)
            AND json_extract(o.value,'$.projectId')=o.project AND json_extract(o.value,'$.id')=o.id
            AND json_extract(r.value,'$.kind')='session' AND json_type(o.value,'$.conflictId')='text'
            AND (?4 IS NULL OR r.id=?4)
            AND (json_extract(r.value,'$.revision') > json_extract(o.value,'$.expectedRevision')
-                OR (?4 IS NOT NULL AND o.error=?3
+                OR (?4 IS NOT NULL AND o.error IN (?3,?5)
                     AND json_extract(r.value,'$.revision')=json_extract(o.value,'$.expectedRevision')))",
-        &[&project, &SESSION_CONFLICT_CHANGED, &PUBLISH_DENIED, &reviewed_session])?;
+        &[&project, &SESSION_CONFLICT_CHANGED, &PUBLISH_DENIED, &reviewed_session, &CONSUMER_PUBLISH_DENIED])?;
     for row in rows {
         let still_open = row["open"] == 1;
         if still_open && reviewed_session.is_none() {
@@ -4085,7 +4091,7 @@ impl<'a> SyncError<'a> {
         }
         match body["code"]
             .as_str()
-            .filter(|code| Self::ACCESS.contains(code))
+            .filter(|code| Self::ACCESS.contains(code) || *code == "knowledge_role_consumer")
         {
             Some(code) => format!("{status}: {code}: {message}"),
             None => format!("{status}: {message}"),
