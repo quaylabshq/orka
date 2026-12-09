@@ -295,7 +295,7 @@ On a computer with the Orka app installed, thencee syncs through the app rather 
 | 5    | An update is installing                                | `update_in_progress`                   |
 | 6    | Another sync or project operation outlasted `--wait`   | `busy`                                 |
 
-Orka refuses to start a version that was withdrawn or that crashed twice in ten minutes. With flags, that exits 1 with `launch_refused`: open Orka to update or recover it. Exit 5 is only for an update that is installing.
+Orka refuses to start a version that was withdrawn or that crashed twice in ten minutes. With flags, that exits 1 with `launch_refused`: open Orka to update or recover it. Exit 5 is only for an update that is installing. A sync that is waiting for another one also stops with exit 5 when an update starts, so the update can replace the app.
 
 After a pass that ran, Orka sends one `POST /v2/sync/report` to a service that advertises `syncHeartbeat: 1`, so the account's sync status shows the run. A failed report doesn't change the exit code. A bare `--orka-sync` runs as before, without these checks or the report.
 

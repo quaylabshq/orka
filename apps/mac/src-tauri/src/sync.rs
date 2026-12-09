@@ -2076,6 +2076,22 @@ pub(crate) struct Moved {
 pub(crate) const SYNC_BUSY: &str =
     "Orka is still busy with another sync or project operation. Try again after it finishes.";
 
+/// The error of a headless pass that stopped waiting because an app update
+/// started to install. The installer waits for this process to exit.
+pub(crate) const UPDATE_PENDING: &str = "Orka is installing an update. Try again in a minute.";
+
+/// Whether a headless pass may keep waiting for another sync or project
+/// operation: not while an app update installs, and not past its deadline.
+fn keep_waiting(deadline: Instant) -> Result<()> {
+    if crate::host::get().update_pending() {
+        return Err(UPDATE_PENDING.into());
+    }
+    if Instant::now() >= deadline {
+        return Err(SYNC_BUSY.into());
+    }
+    Ok(())
+}
+
 /// What a headless pass (`--orka-sync` with flags) tracks beyond a normal one.
 pub(crate) struct Headless {
     /// When to stop waiting for another sync or project operation.
@@ -2122,10 +2138,10 @@ pub(crate) async fn headless_once(
         match outcome {
             WorkspaceSync::Complete(_) => return Ok(()),
             // A project operation asked for the workspace: let it finish first.
-            WorkspaceSync::Yielded if Instant::now() < headless.deadline => {
+            WorkspaceSync::Yielded => {
+                keep_waiting(headless.deadline)?;
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            WorkspaceSync::Yielded => return Err(SYNC_BUSY.into()),
         }
     }
 }
@@ -2166,8 +2182,8 @@ impl SyncSlot {
         Self::acquire_until(base, None).await
     }
 
-    /// Waits for the slot, until `deadline` when there is one, and then fails
-    /// with [`SYNC_BUSY`].
+    /// Waits for the slot. With a deadline, it stops waiting as [`keep_waiting`]
+    /// says: at the deadline, or when an app update starts to install.
     async fn acquire_until(base: &Path, deadline: Option<Instant>) -> Result<Self> {
         fs::create_dir_all(base).map_err(|e| e.to_string())?;
         let file = fs::OpenOptions::new()
@@ -2180,8 +2196,8 @@ impl SyncSlot {
             match FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(Self { _file: file }),
                 Err(e) if crate::compat::lock_is_contended(&e) => {
-                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-                        return Err(SYNC_BUSY.into());
+                    if let Some(deadline) = deadline {
+                        keep_waiting(deadline)?;
                     }
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
@@ -2192,7 +2208,8 @@ impl SyncSlot {
 }
 
 /// Takes the sync slot and the workspace lock for a headless pass, waiting
-/// for another sync or project operation until `deadline`.
+/// for another sync or project operation as [`keep_waiting`] allows. It
+/// waits for the workspace without the slot, which other profiles share.
 async fn claim_until(base: &Path, deadline: Instant) -> Result<(SyncSlot, fs::File)> {
     loop {
         let slot = SyncSlot::acquire_until(base, Some(deadline)).await?;
@@ -2200,9 +2217,7 @@ async fn claim_until(base: &Path, deadline: Instant) -> Result<(SyncSlot, fs::Fi
             return Ok((slot, lock));
         }
         drop(slot);
-        if Instant::now() >= deadline {
-            return Err(SYNC_BUSY.into());
-        }
+        keep_waiting(deadline)?;
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }

@@ -123,7 +123,7 @@ impl Failure {
             Self::ServiceMismatch { app, expected } => {
                 format!("Orka is connected to {app}, not {expected}.")
             }
-            Self::UpdateInProgress => "Orka is installing an update. Try again in a minute.".into(),
+            Self::UpdateInProgress => sync::UPDATE_PENDING.into(),
             Self::LaunchRefused => "Open Orka to update or recover it.".into(),
             Self::Busy => sync::SYNC_BUSY.into(),
         }
@@ -320,6 +320,9 @@ impl Request {
     fn failure(&self, error: String) -> Failure {
         if error == sync::SYNC_BUSY {
             return Failure::Busy;
+        }
+        if error == sync::UPDATE_PENDING {
+            return Failure::UpdateInProgress;
         }
         if error == sync::SCOPE_CHANGED {
             return self.guard().err().unwrap_or(Failure::Failed(error));

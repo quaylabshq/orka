@@ -647,6 +647,54 @@ fn a_sync_kept_busy_past_wait_exits_6() {
     drop(workspace);
 }
 
+/// A project operation waiting for the workspace, as `wait_for_lock` waits.
+fn wait_for_workspace() -> fs::File {
+    use fs2::FileExt;
+    let waiter = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(db::root().unwrap().join("workspace-waiters.lock"))
+        .unwrap();
+    FileExt::lock_shared(&waiter).unwrap();
+    waiter
+}
+
+#[test]
+fn an_update_that_starts_while_a_sync_waits_exits_5() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let (updates, _host) = Updates::replace();
+    let request = parse(&["--json", "--expect-account", &owner, "--wait", "3"]).unwrap();
+    // Another sync holds the slot, a project operation holds the workspace,
+    // or one waits for it.
+    let holds: [fn() -> fs::File; 3] = [
+        hold_sync_slot,
+        || projects::try_lock().unwrap().unwrap(),
+        wait_for_workspace,
+    ];
+    for hold in holds {
+        updates.installing.store(false, Ordering::Relaxed);
+        let held = hold();
+        let installing = &updates.installing;
+        let install = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            installing.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 5, "{output}");
+        assert_eq!(output["error"]["code"], "update_in_progress");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        install.join().unwrap();
+        drop(held);
+        // The pass let go of the slot and the workspace.
+        drop(hold_sync_slot());
+        drop(projects::try_lock().unwrap().unwrap());
+    }
+}
+
 #[test]
 fn a_pass_yields_to_a_waiting_project_operation_until_wait() {
     use fs2::FileExt;
