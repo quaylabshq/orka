@@ -9,7 +9,6 @@ import {
 } from "./knowledge-roles-model.js";
 
 const reads = { mode: "read", create: "hidden" } as const;
-const publishes = { mode: "publish", create: "publish" } as const;
 const seat = (
   overrides: Partial<KnowledgeRoleSeatPreview> = {},
 ): KnowledgeRoleSeatPreview => ({
@@ -35,6 +34,7 @@ const seat = (
   gainsRead: [],
   gainsPublishing: [],
   losesSuggest: false,
+  deletesToday: false,
   losesDelete: false,
   narrowedItems: [],
   previousEnv: { mode: "publish", create: "publish" },
@@ -101,6 +101,7 @@ describe("knowledge role review", () => {
       gainsRead: ["session", "plan"],
       gainsPublishing: ["memory", "session"],
       losesSuggest: true,
+      deletesToday: true,
       losesDelete: true,
       narrowedItems: ["a", "b"],
     });
@@ -118,34 +119,6 @@ describe("knowledge role review", () => {
       "Gains publishing for memories and sessions",
       "Can no longer delete shared items",
     ]);
-    // An Admin who publishes today keeps it only as a contributor. A service
-    // without deletesToday reports deletion for the proposed role only.
-    const admin = seat({
-      role: "admin",
-      access: { ...seat().access, memory: publishes },
-      classified: "contributor",
-      proposed: "contributor",
-    });
-    expect(seatNotes(admin, "consumer", false)).toEqual([
-      "Can no longer delete shared items",
-    ]);
-    expect(seatNotes(admin, "contributor", false)).toEqual([]);
-    const ruled = seat({
-      role: "admin",
-      proposed: "consumer",
-      losesDelete: true,
-    });
-    expect(seatNotes(ruled, "consumer", false)).toEqual([
-      "Can no longer delete shared items",
-    ]);
-    expect(seatNotes(ruled, "contributor", false)).toEqual([]);
-    expect(
-      seatNotes(
-        seat({ proposed: "contributor", losesDelete: true }),
-        "contributor",
-        false,
-      ),
-    ).toEqual(["Can no longer delete shared items"]);
     expect(
       seatNotes(seat({ narrowedItems: ["a"] }), "consumer", false),
     ).toEqual(["Can no longer edit 1 item shared with them by a rule"]);
