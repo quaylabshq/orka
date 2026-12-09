@@ -1159,6 +1159,46 @@ test("assigns, unassigns, and completes a message using the latest revision", as
   expect(revisions).toEqual([1, 2, 3, 4]);
 });
 
+test("the sidebar counts all open Inbox pages and clears the badge when the queue empties", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await inboxFixture(page, { openPageSize: 1 });
+  const sidebar = page.locator(".sidebar");
+  const inbox = sidebar.getByRole("button", { name: "Inbox", exact: true });
+  const badge = inbox.locator(".project-section-badge");
+  await expect(badge).toHaveText("2 open");
+  await expect(inbox).toHaveAccessibleDescription("2 open messages");
+  await sidebar.getByRole("button", { name: "Home", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(inbox).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(inbox).toHaveAttribute("aria-current", "page");
+
+  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText("2");
+  await expect(inbox).toHaveAccessibleDescription("2 open messages");
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+
+  const list = page.getByRole("list", { name: "Inbox messages" });
+  await list
+    .getByRole("button", { name: /^Review the onboarding copy/ })
+    .click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
+  await expect(badge).toHaveText("1 open");
+  await expect(inbox).toHaveAccessibleDescription("1 open message");
+
+  await page.getByRole("button", { name: "Back to Inbox" }).click();
+  await list
+    .getByRole("button", { name: /^Pick up the export investigation/ })
+    .click();
+  await page.getByRole("button", { name: "Assign to me" }).click();
+  await expect(badge).toHaveCount(0);
+  await expect(inbox).toHaveAccessibleDescription("");
+});
+
 for (const { change, before, after, metadata: expectedMetadata } of [
   {
     change: "reordering metadata keys",

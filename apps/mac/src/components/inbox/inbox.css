@@ -1,11 +1,3 @@
-.sidebar-inbox {
-  @apply shrink-0;
-}
-
-.sidebar-inbox .navigation-action[aria-current="page"] {
-  @apply bg-panel text-foreground;
-}
-
 .inbox-content {
   @apply flex min-h-0 w-full flex-1 flex-col;
 }

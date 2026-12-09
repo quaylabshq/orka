@@ -1,8 +1,10 @@
 import {
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
 } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
@@ -140,15 +142,68 @@ export function useInbox(account: InboxAccount, filter: InboxFilter) {
   const scope = useWorkspaceScope();
   return useInfiniteQuery({
     queryKey: ["inbox", scope, "list", filter],
-    queryFn: ({ pageParam }) =>
-      inboxRequest<InboxPage>(account, "list", {
-        ...(filter === "all" ? {} : { status: filter }),
-        ...(pageParam ? { cursor: pageParam } : {}),
-      }),
+    queryFn: ({ pageParam }) => listInbox(account, filter, pageParam),
     initialPageParam: "",
     getNextPageParam: (page) => page.nextCursor ?? undefined,
     staleTime: 0,
     refetchOnWindowFocus: true,
+  });
+}
+
+function listInbox(
+  account: InboxAccount,
+  filter: InboxFilter,
+  cursor: string | null,
+) {
+  return inboxRequest<InboxPage>(account, "list", {
+    ...(filter === "all" ? {} : { status: filter }),
+    ...(cursor ? { cursor } : {}),
+  });
+}
+
+function inboxCountKey(scope: string) {
+  return ["inbox", scope, "list", "open-count"] as const;
+}
+
+async function countOpenMessages(account: InboxAccount, signal: AbortSignal) {
+  const messages = new Set<string>();
+  const cursors = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    signal.throwIfAborted();
+    const page = await listInbox(account, "open", cursor);
+    for (const message of page.items) messages.add(message.id);
+    cursor = page.nextCursor;
+    if (cursor) {
+      if (cursors.has(cursor))
+        throw new Error("Inbox pagination did not advance");
+      cursors.add(cursor);
+    }
+  } while (cursor);
+  return messages.size;
+}
+
+export function useOpenInboxCount(account: InboxAccount | null) {
+  const scope = useWorkspaceScope();
+  const query = useQuery({
+    queryKey: inboxCountKey(scope),
+    queryFn: account
+      ? ({ signal }) => countOpenMessages(account, signal)
+      : skipToken,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+  });
+  return query.isError ? undefined : query.data;
+}
+
+async function invalidateInbox(
+  client: QueryClient,
+  scope: string,
+  group?: "list",
+) {
+  await client.cancelQueries({ queryKey: inboxCountKey(scope), exact: true });
+  return client.invalidateQueries({
+    queryKey: group ? ["inbox", scope, group] : ["inbox", scope],
   });
 }
 
@@ -180,7 +235,7 @@ export function useInboxImage(
 export function useRefreshInbox() {
   const scope = useWorkspaceScope();
   const client = useQueryClient();
-  return () => void client.invalidateQueries({ queryKey: ["inbox", scope] });
+  return () => void invalidateInbox(client, scope);
 }
 
 export function useInboxReplies(
@@ -219,11 +274,10 @@ export function useReplyToInboxMessage(
     onSuccess: () => {
       // A retried reply may have been accepted before the current reply pages.
       // Refetch with the server's cursors to keep the timeline in order.
-      void client.invalidateQueries({ queryKey: ["inbox", scope] });
+      void invalidateInbox(client, scope);
     },
     onError: (failure) => {
-      if (inboxAccessLost(failure))
-        void client.invalidateQueries({ queryKey: ["inbox", scope] });
+      if (inboxAccessLost(failure)) void invalidateInbox(client, scope);
     },
   });
 }
@@ -235,7 +289,7 @@ export function useSendInboxMessage(account: InboxAccount) {
     mutationFn: (draft: SendMessage) =>
       inboxRequest<InboxDetail>(account, "send", draft),
     onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["inbox", scope, "list"] });
+      void invalidateInbox(client, scope, "list");
     },
   });
 }
@@ -244,14 +298,13 @@ export function useUpdateInboxMessage(account: InboxAccount, id: string) {
   const scope = useWorkspaceScope();
   const client = useQueryClient();
   const detailKey = ["inbox", scope, "message", id];
-  const listKey = ["inbox", scope, "list"];
   return useMutation({
     mutationFn: (input: InboxAction & { expectedRevision: number }) =>
       inboxRequest<InboxDetail>(account, "update", { id, ...input }),
     onSuccess: async (message, { action }) => {
       await client.cancelQueries({ queryKey: detailKey, exact: true });
       client.setQueryData(detailKey, message);
-      void client.invalidateQueries({ queryKey: listKey });
+      void invalidateInbox(client, scope, "list");
       if (action === "release")
         void client.invalidateQueries({ queryKey: detailKey, exact: true });
     },
@@ -260,7 +313,7 @@ export function useUpdateInboxMessage(account: InboxAccount, id: string) {
         inboxFailure(failure, "conflict") ||
         inboxFailure(failure, "unavailable")
       )
-        return client.invalidateQueries({ queryKey: ["inbox", scope] });
+        return invalidateInbox(client, scope);
     },
   });
 }
