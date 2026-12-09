@@ -774,6 +774,42 @@ fn a_sync_kept_busy_past_wait_exits_6() {
     drop(workspace);
 }
 
+#[test]
+fn a_sync_waiting_for_its_workspace_leaves_the_slot_to_other_profiles() {
+    use fs2::FileExt;
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let workspace = projects::try_lock().unwrap().unwrap();
+    // Another profile's sync tries the slot that every profile shares, while
+    // this pass waits for its own profile's workspace.
+    let slot = db::base_root().unwrap().join("sync-slot.lock");
+    let other_profile = std::thread::spawn(move || {
+        let slot = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(slot)
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(250));
+        (0..20)
+            .filter(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                let free = slot.try_lock_exclusive().is_ok();
+                if free {
+                    FileExt::unlock(&slot).unwrap();
+                }
+                free
+            })
+            .count()
+    });
+    let request = parse(&["--json", "--expect-account", &owner, "--wait", "2"]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 6, "{output}");
+    let free = other_profile.join().unwrap();
+    assert!(free >= 15, "the slot was free {free} of 20 times");
+    drop(workspace);
+}
+
 /// A project operation waiting for the workspace, as `wait_for_lock` waits.
 fn wait_for_workspace() -> fs::File {
     use fs2::FileExt;
