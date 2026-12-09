@@ -16,6 +16,9 @@ const FILED_LIMIT: usize = 500;
 const PREFERENCES: &str = "/v2/cloud/session-preferences";
 const SNAPSHOT_CHANGED: &str = "This item changed. Review the updated copy before saving.";
 const TEAM_ITEM: &str = "The team already has this item.";
+/// An item the project shares automatically. The next sync publishes it, and
+/// the team's copy then replaces an Only me copy saved now.
+const AUTOMATIC: &str = "This project shares items like this with your team automatically. To keep this one Only me, choose Only when asked in Settings → General → Sharing.";
 /// The account's Only me items as the service last listed them.
 const LISTING: &str = "privateItems";
 const LISTING_MINUTES: i64 = 15;
@@ -81,6 +84,9 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
         Some(skill) => skill,
         None => local_resources::resource(&db, &id)?,
     };
+    if bulk && resource["local"] != true {
+        return Err(TEAM_ITEM.into());
+    }
     if resource["projectId"] != project["id"]
         || resource["owner"] != input["accountId"]
         || resource["access"]["mode"] == "hidden"
@@ -89,10 +95,12 @@ fn snapshot(input: &Value, bulk: bool) -> Result<Value> {
     {
         return Err("This item can’t be saved as Only me.".into());
     }
+    if resource["local"] == true
+        && projects::sharing_allowed(&project, resource["kind"].as_str().unwrap_or_default())
+    {
+        return Err(AUTOMATIC.into());
+    }
     if bulk {
-        if resource["local"] != true {
-            return Err(TEAM_ITEM.into());
-        }
         let source = crate::sources::for_resource(&project, &resource)
             .ok_or("Connect this item's source folder to this Mac.")?;
         crate::sources::validate(&source)?;
@@ -546,9 +554,10 @@ pub(crate) async fn bulk_command(
     .await
     .map_err(|error| error.to_string())??;
     let (mut saved, mut skipped, mut failed) = (0, 0, 0);
+    let mut switched_off = BTreeSet::new();
     for (project_id, id) in items {
         check_account(owner, origin)?;
-        if saved_ids.contains(&id) {
+        if saved_ids.contains(&id) || switched_off.contains(&project_id) {
             skipped += 1;
             continue;
         }
@@ -559,7 +568,7 @@ pub(crate) async fn bulk_command(
         let mut snapshot = match snapshot {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                if error == TEAM_ITEM {
+                if error == TEAM_ITEM || error == AUTOMATIC {
                     skipped += 1;
                 } else {
                     failed += 1;
@@ -592,6 +601,16 @@ pub(crate) async fn bulk_command(
             }
             // An existing copy, including a removed copy, wins over bulk creation.
             Err(error) if error.starts_with("409: Private cloud item changed") => skipped += 1,
+            // The Owner turned saving off since this Mac last synced.
+            Err(error) if error == SAVING_OFF => {
+                crate::governance::set_private_saving(
+                    &check_account(owner, origin)?,
+                    &project_id,
+                    false,
+                )?;
+                switched_off.insert(project_id);
+                skipped += 1;
+            }
             _ => failed += 1,
         }
     }

@@ -78,6 +78,15 @@ fn plan_body(plan: &Value) -> Value {
     })
 }
 
+/// A project that shares nothing automatically, so its local items stay on
+/// this Mac until someone shares them or saves them as Only me.
+fn local_only() -> Fixture {
+    let mut f = Fixture::new();
+    f.project["sharing"] =
+        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f
+}
+
 fn capabilities(one_space: bool) -> (&'static str, Value, u16, Value) {
     (
         "GET /v2/projects/capabilities",
@@ -90,7 +99,7 @@ fn capabilities(one_space: bool) -> (&'static str, Value, u16, Value) {
 #[tokio::test]
 async fn an_only_me_save_names_its_project_when_the_service_files_items() {
     for one_space in [true, false] {
-        let f = Fixture::new();
+        let f = local_only();
         let service = Service::start(&f).await;
         let plan = write_plan(&f, &service.db);
         let id = plan["resourceId"].as_str().unwrap();
@@ -150,7 +159,7 @@ async fn a_refused_save_reads_in_plain_words() {
             "This project was archived.",
         ),
     ] {
-        let f = Fixture::new();
+        let f = local_only();
         let service = Service::start(&f).await;
         let plan = write_plan(&f, &service.db);
         let mut body = plan_body(&plan);
@@ -185,7 +194,7 @@ async fn a_refused_save_reads_in_plain_words() {
 
 #[tokio::test]
 async fn an_unanswered_capability_check_stops_the_save() {
-    let f = Fixture::new();
+    let f = local_only();
     let service = Service::start(&f).await;
     let plan = write_plan(&f, &service.db);
     let body = plan_body(&plan);
@@ -273,7 +282,7 @@ async fn sync_files_earlier_items_and_lists_only_me_items_for_the_library() {
 
 #[tokio::test]
 async fn save_all_leaves_team_items_and_switched_off_projects_alone() {
-    for switched_off in [false, true] {
+    for (switched_off, publisher) in [(false, None), (false, Some("teammate")), (true, None)] {
         let mut f = Fixture::new();
         f.project["sharing"] = json!({"plan":true});
         if switched_off {
@@ -282,10 +291,13 @@ async fn save_all_leaves_team_items_and_switched_off_projects_alone() {
         let service = Service::start(&f).await;
         write_plan(&f, &service.db);
         if !switched_off {
-            // The team already has the plan.
+            // The team already has the plan, published here or by a teammate.
             indexer::scan(&service.db, &f.project).unwrap();
             for mut plan in db::rows(&service.db, "SELECT value FROM resources", &[]).unwrap() {
                 plan["revision"] = json!(1);
+                if let Some(publisher) = publisher {
+                    plan["owner"] = json!(publisher);
+                }
                 let id = plan["resourceId"].as_str().unwrap();
                 let project = f.project["id"].as_str().unwrap();
                 db::upsert(&service.db, "resources", id, project, &plan).unwrap();
@@ -344,8 +356,7 @@ async fn the_owner_switch_reaches_this_mac_before_the_next_sync() {
 
 #[tokio::test]
 async fn save_all_saves_local_items_under_their_project() {
-    let mut f = Fixture::new();
-    f.project["sharing"] = json!({"plan":true});
+    let f = local_only();
     let service = Service::start(&f).await;
     let plan = write_plan(&f, &service.db);
     let id = plan["resourceId"].as_str().unwrap().to_owned();
@@ -382,6 +393,110 @@ async fn save_all_saves_local_items_under_their_project() {
         json!({"saved":1,"skipped":0,"failed":0,"scanErrors":0})
     );
     assert_eq!(private_cloud::saved(&db).unwrap(), json!([id]));
+}
+
+#[tokio::test]
+async fn an_item_the_project_shares_automatically_stays_out_of_only_me() {
+    let mut f = Fixture::new();
+    f.project["sharing"] = json!({"plan":true});
+    let service = Service::start(&f).await;
+    let plan = write_plan(&f, &service.db);
+    let input = json!({
+        "accountId":service.owner,"serviceOrigin":service.origin,
+        "projectId":f.project["id"],"resourceId":plan["resourceId"],
+    });
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (_db, server) = service.expect(vec![
+        (
+            "GET /v2/cloud/private-items?limit=100&cursor=",
+            Value::Null,
+            200,
+            json!({"items":[]}),
+        ),
+        capabilities(true),
+        (
+            "GET /v2/cloud/session-preferences",
+            Value::Null,
+            200,
+            json!({"includeToolCalls":false}),
+        ),
+    ]);
+    // The next sync publishes the plan, and the team's copy would then replace
+    // an Only me copy saved now.
+    let refused = private_cloud::run("preview-private-cloud", &input)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("Settings → General → Sharing"),
+        "{refused}"
+    );
+    let result = private_cloud::bulk_command("save-all-private-cloud", &owner, &origin, None)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(
+        result,
+        json!({"saved":0,"skipped":1,"failed":0,"scanErrors":0})
+    );
+}
+
+#[tokio::test]
+async fn save_all_learns_the_owner_switch_from_a_refusal() {
+    let f = local_only();
+    let service = Service::start(&f).await;
+    fs::create_dir_all(f.root.join(".codex/plans")).unwrap();
+    fs::write(f.root.join(".codex/plans/second.md"), "# Second plan").unwrap();
+    write_plan(&f, &service.db);
+    let catalog = local_resources::catalog(&service.db, &f.project, "plan").unwrap();
+    // Save all takes items in ID order, so the first one asks the service.
+    let first = catalog["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .min_by_key(|plan| plan["resourceId"].as_str().unwrap().to_owned())
+        .unwrap();
+    let text = if first["title"] == "Second plan" {
+        "# Second plan"
+    } else {
+        "# File plan"
+    };
+    let body = json!({
+        "id":first["resourceId"],"kind":"plan","title":first["title"],
+        "content":{"text":text},"projectId":f.project["id"],
+    });
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        (
+            "GET /v2/cloud/private-items?limit=100&cursor=",
+            Value::Null,
+            200,
+            json!({"items":[]}),
+        ),
+        capabilities(true),
+        (
+            "GET /v2/cloud/session-preferences",
+            Value::Null,
+            200,
+            json!({"includeToolCalls":false}),
+        ),
+        (
+            "POST /v2/cloud/private-items?metadata=1",
+            body,
+            403,
+            json!({"error":"The project owner turned off Only me saving for this project","code":"private_saving_disabled"}),
+        ),
+    ]);
+    let result = private_cloud::bulk_command("save-all-private-cloud", &owner, &origin, None)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(
+        result,
+        json!({"saved":0,"skipped":2,"failed":0,"scanErrors":0})
+    );
+    let id = f.project["id"].as_str().unwrap();
+    let project = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id]).unwrap();
+    assert_eq!(project[0]["privateSaving"], false);
 }
 
 type Answer = std::sync::Arc<dyn Fn(&str) -> Value + Send + Sync>;
@@ -447,7 +562,7 @@ async fn a_sync_pass_lists_only_me_items_for_the_library() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_save_during_a_relist_keeps_its_only_me_label() {
-    let f = Fixture::new();
+    let f = local_only();
     let service = Service::start(&f).await;
     let plan = write_plan(&f, &service.db);
     let id = plan["resourceId"].as_str().unwrap().to_owned();

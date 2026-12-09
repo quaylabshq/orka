@@ -53,6 +53,8 @@ export async function resourceLibraryFixture(
     privateSaving?: boolean;
     /** The Owner turned Only me saving off after this Mac last synced. */
     savingTurnedOff?: boolean;
+    /** The project shares sessions with the team automatically. */
+    automaticSessions?: boolean;
     teamCompactSessions?: boolean;
     teamSessionFiles?: boolean;
     compactTeamPreviewDisabled?: boolean;
@@ -274,7 +276,7 @@ export async function resourceLibraryFixture(
                   privateSaving: library.privateSaving,
                   sharing: {
                     memory: false,
-                    session: false,
+                    session: options.automaticSessions ?? false,
                     plan: false,
                     skill: false,
                     env: false,

@@ -69,7 +69,7 @@ required. The desktop pins the matching versioned 0.5.1 backend packages.
 Sessions, Memories, and Plans list every item in one table that scrolls under a
 fixed toolbar, with no pages to step through. **Search** matches titles, paths,
 and agents. **Filter** narrows by status, owner (**Updated by** on Memories),
-repository, and location (**On this Mac** or **Shared with team**). Sessions also
+repository, and location (**On this Mac**, **Only me** or **Shared with team**). Sessions also
 filter by agent and by type (forks or originals). Memories also filter by agent
 and by kind. **Sort** orders by last updated (the default, newest first), name,
 status, repository, or owner. Ownership stays with the original owner when
@@ -267,6 +267,11 @@ doesn't have and choose **Save as Only me…**. Review the snapshot and confirm
 the save. Only you and cloud connections you authorize can read the copy, and
 the Library marks the item **Only me**. For an item the team already has, the
 menu offers **Save a private copy…** instead. The team's item stays as it is.
+When a project shares a category automatically, for example memories, the next
+sync shares its items with the team, so **Save as Only me…** is unavailable for
+them. Choose **Only when asked** for that category in
+**Settings → General → Sharing** to keep an item Only me, or save a private
+copy once the team has it.
 
 An Only me item belongs to your account. A service that keeps Only me items in
 projects files each item under the project you saved it from. You keep the item
@@ -276,9 +281,12 @@ appear in the Library, where you can open and remove them.
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A
 shared item stays with the team. When the team then holds the same content as
-your Only me copy, the service removes the copy, so you see one item. A copy
-you edited since, and the transcript of a session shared through a review,
-stay until you remove them. So does the Only me copy of a shared memory.
+your Only me copy, the service removes the copy, so you see one item. For a
+session, the team's copy must hold every turn of your copy, tool calls
+included; it may also continue past it. A copy you edited since, a session
+copy with tool calls the team's copy leaves out, and the transcript of a
+session shared through a review, stay until you remove them. So does the Only
+me copy of a shared memory.
 
 The project Owner can turn off **Allow Only me saves** under
 **Settings → Permissions**. Members then can't make new Only me saves in that

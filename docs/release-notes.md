@@ -8,9 +8,11 @@ Private Cloud is now **Only me**: an audience you choose for an item, next to
 sharing with your team. **Save as Only me…** replaces **Save to Private Cloud**,
 and the Library marks saved items **Only me** in the Location filter and on each
 row. An item the team already has offers **Save a private copy…**. On a service
-that keeps Only me items in projects, a save is filed under its project, earlier
-saves are filed the next time Orka syncs, and the project Owner can turn Only me
-saves off under **Settings → Permissions**. Inbox messages read **Only me** or
+that keeps Only me items in projects, a save is filed under its project, an
+earlier save is filed the next time Orka syncs if exactly one project on this
+Mac holds the item, and the project Owner can turn Only me saves off under
+**Settings → Permissions**. An item in a category the project shares
+automatically can't be saved as Only me before the team has it. Inbox messages read **Only me** or
 **Team** with the project name.
 
 ### Project sharing

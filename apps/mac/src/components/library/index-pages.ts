@@ -148,8 +148,10 @@ const locations = {
 };
 export const locationOf = (resource: ProjectResource) =>
   locations[
-    isShared(resource) && !resource.oversizedLocalSession
-      ? "shared"
+    isShared(resource)
+      ? resource.oversizedLocalSession
+        ? "mac"
+        : "shared"
       : resource.onlyMe
         ? "onlyMe"
         : "mac"

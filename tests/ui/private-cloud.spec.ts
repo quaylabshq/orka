@@ -122,6 +122,27 @@ test("a project with Only me saving turned off explains why saving is unavailabl
   );
 });
 
+test("an item the project shares automatically can't be saved as Only me", async ({
+  page,
+}) => {
+  await resourceLibraryFixture(page, {
+    privateCloud: true,
+    automaticSessions: true,
+  });
+  await openSessionMenu(page, "Private session notes");
+  const save = page.getByRole("menuitem", { name: "Save as Only me…" });
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveAttribute(
+    "title",
+    "This project shares sessions automatically",
+  );
+  await page.keyboard.press("Escape");
+  await openSessionMenu(page, "My shared session");
+  await expect(
+    page.getByRole("menuitem", { name: "Save a private copy…", exact: true }),
+  ).toBeEnabled();
+});
+
 test("team session previews are compact by default on a compatible service", async ({
   page,
 }) => {

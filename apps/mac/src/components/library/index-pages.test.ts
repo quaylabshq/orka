@@ -633,6 +633,14 @@ describe("the memory, session, and plan pages", () => {
     expect(locationOf({ ...sessions[0], onlyMe: true })).toMatchObject({
       label: "Shared with team",
     });
+    // The team can read an older version of an oversized session.
+    expect(
+      locationOf({
+        ...sessions[0],
+        onlyMe: true,
+        oversizedLocalSession: { sizeBytes: 200_000_000 },
+      }),
+    ).toMatchObject({ label: "On this Mac" });
     expect(
       run("session", [...sessions, saved], {
         picks: { locations: ["only-me"] },
