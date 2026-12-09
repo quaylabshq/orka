@@ -223,6 +223,19 @@ export function SyncMenu({
       selectedMemberName,
     ],
   );
+  useLayoutEffect(() => {
+    if (!open) return;
+    // Apply the threshold once per opening so a live refresh cannot close
+    // a project while someone is reviewing it.
+    setExpandedProjects((current) => {
+      const defaults = panel.needsYou.flatMap(({ projectId, rows }) =>
+        projectId !== null && !current.has(projectId)
+          ? [[projectId, rows.length <= expandedProjectLimit] as const]
+          : [],
+      );
+      return defaults.length ? new Map([...current, ...defaults]) : current;
+    });
+  }, [open, panel.needsYou]);
   const view = presentNow(panel.now, now);
   useProductView(
     open && panel.needsYouCount > 0 ? "sync_issue_viewed" : undefined,

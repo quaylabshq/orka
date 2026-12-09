@@ -227,6 +227,48 @@ test("a project with a missing folder opens all five prioritized notifications t
   expect(accessibility.violations).toEqual([]);
 });
 
+test("live counts leave project disclosures in place until the panel reopens", async ({
+  page,
+}) => {
+  const dialog = await openPanel(page);
+  const product = dialog.getByRole("list", { name: "Product", exact: true });
+  const toggle = dialog.getByRole("button", {
+    name: /^Product \d+ notifications$/,
+  });
+  const review = product.getByRole("button", {
+    name: "View Release checklist",
+  });
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await review.focus();
+  await addTeamRequest(page);
+  await expect(toggle).toHaveAccessibleName("Product 4 notifications");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(product.getByRole("listitem")).toHaveCount(4);
+  await expect(review).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  await openPanel(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(product).toHaveCount(0);
+  await page.evaluate(() => {
+    const fixture = window.attentionFixture;
+    fixture.state = {
+      ...fixture.state,
+      reviewRequests: fixture.state.reviewRequests?.filter(
+        (row) => row.id !== "team",
+      ),
+    };
+  });
+  await expect(toggle).toHaveAccessibleName("Product 3 notifications");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(product).toHaveCount(0);
+
+  await page.keyboard.press("Escape");
+  await openPanel(page);
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(product.getByRole("listitem")).toHaveCount(3);
+});
+
 test("each sync tab remembers its own scroll position while the panel is open", async ({
   page,
 }) => {
@@ -250,15 +292,18 @@ test("each sync tab remembers its own scroll position while the panel is open", 
     }
     window.attentionFixture.state = state;
   });
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 34 items");
   const dialog = await openPanel(page);
   const needsYou = dialog.getByRole("tab", { name: /Needs you/ });
   const upNext = dialog.getByRole("tab", { name: /Up next/ });
   const list = dialog.getByRole("tabpanel");
   const scrollTop = () => list.evaluate((element) => element.scrollTop);
   await expect(upNext).toContainText("31");
-  await dialog
-    .getByRole("button", { name: "Product 33 notifications" })
-    .click();
+  const product = dialog.getByRole("button", {
+    name: "Product 33 notifications",
+  });
+  await expect(product).toHaveAttribute("aria-expanded", "false");
+  await product.click();
   await expect(list).toHaveAttribute("data-fade", "true");
   await list.evaluate((element) => element.scrollTo(0, 400));
   await expect.poll(scrollTop).toBe(400);
@@ -715,9 +760,10 @@ test("View details brings a failed retry into view when the same error is below 
     };
     fixture.fail = { retry_uploads: cause };
   }, cause);
+  await expect(chip(page)).toHaveAccessibleName("Needs you, 24 items");
   const dialog = await openPanel(page);
   await dialog
-    .getByRole("button", { name: /^Product \d+ notifications$/ })
+    .getByRole("button", { name: "Product 23 notifications" })
     .click();
   await dialog
     .getByRole("button", { name: "Retry project uploads for Docs" })
