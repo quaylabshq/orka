@@ -331,7 +331,7 @@ pub fn current(
     if let Some(token) = variable(TOKEN_VARIABLE) {
         if !is_credential(&token) {
             return Err(Error::sign_in(format!(
-                "{TOKEN_VARIABLE} doesn't hold a thencee credential. They start with {CREDENTIAL_PREFIX}."
+                "{TOKEN_VARIABLE} doesn't hold a thencee credential, which is {CREDENTIAL_PREFIX} followed by 43 letters, digits, dashes or underscores. Check that the whole credential was copied."
             )));
         }
         // Without THENCEE_SERVER the token's server is unknown. Orka Cloud is
@@ -584,11 +584,16 @@ pub mod tests {
             assert_eq!(current.server, "https://self-hosted.example");
             assert_eq!(current.origin, Origin::Environment);
 
-            std::env::set_var(TOKEN_VARIABLE, "not-a-token");
-            assert_eq!(
-                super::current(&config, &keyring, None).unwrap_err().kind,
-                crate::error::Kind::SignIn
-            );
+            // A wrong start and a wrong length get the same explanation.
+            for wrong in ["not-a-token", "thencee_cli_short"] {
+                std::env::set_var(TOKEN_VARIABLE, wrong);
+                let error = super::current(&config, &keyring, None).unwrap_err();
+                assert_eq!(error.kind, crate::error::Kind::SignIn);
+                assert_eq!(
+                    error.message,
+                    "THENCEE_TOKEN doesn't hold a thencee credential, which is thencee_cli_ followed by 43 letters, digits, dashes or underscores. Check that the whole credential was copied."
+                );
+            }
         });
     }
 
