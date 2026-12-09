@@ -688,6 +688,48 @@ test("identifies source agents without hiding the author or sender", async ({
   await expect(post.locator("strong")).toHaveText("future-agent");
   await expect(post.getByText("Reported via Cameron Lee")).toBeVisible();
   await expect(post.getByRole("img", { name: "future-agent" })).toBeVisible();
+
+  // Assistants without their own icon keep the neutral mark under their name.
+  await page.evaluate(() => {
+    const { items, replies } = (window as unknown as InboxFixture).inboxState;
+    Object.assign(items[0], { sourceAgent: "opencode" });
+    Object.assign(items[2], { sourceAgent: "antigravity" });
+    Object.assign(replies[0], { sourceAgent: "pi" });
+  });
+  for (const viewport of [
+    { width: 1160, height: 800 },
+    { width: 900, height: 640 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const back = reader.getByRole("button", { name: "Back to Inbox" });
+    if (await back.isVisible()) await back.click();
+    await page.getByRole("button", { name: "Refresh Inbox" }).click();
+    for (const [name, subject] of [
+      ["OpenCode", "Review the onboarding copy Team · Studio Open"],
+      [
+        "Antigravity",
+        "Collect notes from the sync pilot Team · Research Assigned",
+      ],
+    ]) {
+      const row = list.getByRole("button", { name: `${name} ${subject}` });
+      await expect(row.getByRole("img", { name })).toHaveAttribute(
+        "title",
+        name,
+      );
+      await expect(row.locator("img")).toHaveCount(0);
+    }
+    await list
+      .getByRole("button", { name: /^OpenCode Review the onboarding copy/ })
+      .click();
+    await expect(post.locator("strong")).toHaveText("OpenCode");
+    await expect(post.getByRole("img", { name: "OpenCode" })).toBeVisible();
+    await expect(
+      replies
+        .getByRole("listitem")
+        .filter({ hasText: "Onboarding follow-up 4." })
+        .getByRole("img", { name: "Pi" }),
+    ).toBeVisible();
+  }
 });
 
 test("assigns a specific agent and shows both parties in All and Assigned", async ({
