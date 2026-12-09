@@ -492,6 +492,15 @@ fn status_says_what_the_server_answered() {
             "{}",
             run.stdout
         );
+        // It answered, so it isn't called unreachable.
+        let run = home.run_with(&home.path, &["status", "--json"], &variables);
+        assert_eq!(run.code, 1);
+        let output = run.json();
+        assert_eq!(output["state"], "unchecked", "{output}");
+        assert!(
+            output["error"]["message"].as_str().unwrap().contains(said),
+            "{output}"
+        );
         home.sign_in(&server.origin, grant());
         let run = home.run(&home.path, &["status"]);
         assert_eq!(run.code, 0);
