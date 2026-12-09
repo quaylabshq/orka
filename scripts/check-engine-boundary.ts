@@ -77,6 +77,7 @@ const engine = [
 /** The app around the engine. `main` is the crate root. */
 const desktop = [
   "main",
+  "app_record",
   "auth",
   "bundles",
   "commands",

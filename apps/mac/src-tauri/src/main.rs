@@ -1,6 +1,7 @@
 mod account_profile;
 mod agent_sessions;
 mod antigravity_sessions;
+mod app_record;
 mod attention;
 mod auth;
 mod bundles;
@@ -183,8 +184,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-plugin") {
-        #[cfg(unix)]
-        plugin_update::record_bridge();
+        app_record::record();
         if let Err(error) = plugin_mcp::run() {
             eprintln!("{error}");
             std::process::exit(1);
@@ -412,8 +412,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    #[cfg(unix)]
-    plugin_update::record_bridge();
+    app_record::record();
     let mut context = tauri::generate_context!();
     if profiles::current() != "default" {
         for window in &mut context.config_mut().app.windows {
