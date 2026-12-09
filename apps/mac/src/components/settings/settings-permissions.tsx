@@ -772,7 +772,7 @@ export const SettingsPermissions = forwardRef<
           saving. Existing access rules remain active.
         </p>
       )}
-      {legacy && supported && (
+      {legacy && supported && !rolesOffered && (
         <div className="settings-notice">
           <p>
             Existing access rules are still active. The Owner must review the

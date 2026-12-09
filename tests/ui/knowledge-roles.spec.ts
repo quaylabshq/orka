@@ -333,16 +333,31 @@ test("a save refused because another Mac converted the project shows the roles",
 test("reviewing access changes after another Mac converted the project shows the roles", async ({
   page,
 }) => {
-  const settings = await settingsFixture(page, {
-    knowledgeRoles: "unconverted",
-    legacy: true,
-  });
+  // This Mac last saw no knowledge roles, so it still offers the old review.
+  const settings = await settingsFixture(page, { legacy: true });
   await button(settings, "Permissions").click();
   await convertElsewhere(page);
   await button(settings, "Review access changes").click();
   await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
   await expect(button(settings, "Review access changes")).toHaveCount(0);
   await expect(settings.getByText(/Update Orka/)).toHaveCount(0);
+});
+
+test("an unconverted legacy project offers only the roles review", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    legacy: true,
+  });
+  await button(settings, "Permissions").click();
+  await expect(button(settings, "Review roles")).toHaveClass(
+    /ui-button--primary/,
+  );
+  await expect(button(settings, "Review access changes")).toHaveCount(0);
+  await expect(
+    settings.getByText(/Existing access rules are still active/),
+  ).toHaveCount(0);
 });
 
 test("an unconfirmed save goes once another Mac converts the project", async ({
