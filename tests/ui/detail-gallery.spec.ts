@@ -31,6 +31,29 @@ test("a memory conflict describes the versions and keeps its review controls vis
   await expect(incoming).toHaveAttribute("aria-pressed", "true");
 });
 
+test("a consumer reads a memory conflict but can’t resolve it", async ({
+  page,
+}) => {
+  const view = await open(page, compact, {
+    kind: "memory",
+    conflict: true,
+    consumer: true,
+  });
+  const panel = view.locator(".conflict");
+  await expect(panel).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(
+    panel.getByText("Review the shared and incoming versions.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(panel.getByRole("button")).toHaveText([
+    "View shared version",
+    "View incoming version",
+  ]);
+});
+
 for (const kind of ["memory", "plan"] as const) {
   const folder = kind === "memory" ? "memories" : "plans";
   const label = kind === "memory" ? "Memory" : "Plan";
