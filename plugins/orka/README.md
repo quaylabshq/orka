@@ -124,7 +124,7 @@ This setup was checked with the `agy` 1.5.27 CLI: the plugin, its hooks, skills 
 agy mcp add orka /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-In the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/config/mcp_config.json`:
+For the Antigravity IDE or App, add the same server to its MCP config file. In the IDE, **Manage MCP Servers → View raw config** opens `~/.gemini/config/mcp_config.json`. In the App, **Customizations → Installed → MCP Servers → Copy Config File Path** gives the file's location:
 
 ```json
 {
