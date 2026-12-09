@@ -703,6 +703,55 @@ fn project_syncs_only_that_project() {
 }
 
 #[test]
+fn project_sends_an_edit_made_after_a_full_pass() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let agents = f.root.join("AGENTS.md");
+    fs::write(&agents, "# Agents\n").unwrap();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let full = parse(&["--expect-account", &owner]).unwrap();
+    assert_eq!(exit(&full.execute(proceed)).0, 0);
+    let pushes = || {
+        service
+            .routes()
+            .iter()
+            .filter(|route| *route == "POST /v2/sync/push")
+            .count()
+    };
+    let before = pushes();
+
+    fs::write(&agents, "# Agents\nEdited on this Mac.\n").unwrap();
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &project]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["pushed"], 1, "{output}");
+    assert_eq!(pushes(), before + 1);
+    assert_eq!(
+        db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap(),
+        Vec::<Value>::new()
+    );
+}
+
+#[test]
+fn project_finds_a_project_joined_since_the_last_full_pass() {
+    let mut f = Fixture::new();
+    let joined = Uuid::new_v4().to_string();
+    let service = Service::start(vec![
+        f.project.clone(),
+        json!({"id": joined, "name": "joined"}),
+    ]);
+    let owner = sign_in(&mut f, &service.origin);
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &joined]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        output["projects"],
+        json!([{"id": joined, "name": "joined", "pulled": 0, "pushed": 0, "conflicts": 0, "errors": []}])
+    );
+}
+
+#[test]
 fn a_pass_reports_its_run_when_the_service_takes_reports() {
     let mut f = Fixture::new();
     let project = f.project["id"].as_str().unwrap().to_owned();

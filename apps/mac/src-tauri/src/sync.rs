@@ -2094,7 +2094,8 @@ impl Headless {
 }
 
 /// One pass for `--orka-sync` with flags, for the account and service in
-/// `scope` only, and only `project` when there is one. If the account or
+/// `scope` only. With `project`, it covers that project the way the daemon's
+/// project job does, after refreshing the project list. If the account or
 /// service changes before the pass starts, it fails with [`SCOPE_CHANGED`].
 /// It waits for another sync or project operation until the deadline, then
 /// fails with [`SYNC_BUSY`].
@@ -2103,7 +2104,7 @@ pub(crate) async fn headless_once(
     project: Option<&str>,
     headless: &mut Headless,
 ) -> Result<()> {
-    // Like the plugin's project sync, a one-project pass leaves onboarding's
+    // Like the daemon's project job, a one-project pass leaves onboarding's
     // pending folders to the next full one.
     let preparation = match project {
         Some(_) => Ok(()),
@@ -2230,7 +2231,10 @@ async fn workspace_cycle(
             return Err(SCOPE_CHANGED.into());
         }
     }
-    if let Some(project) = project_filter {
+    // A headless pass over one project checks the project once it has
+    // refreshed the project list, so it finds one joined since the last pass.
+    let headless_project = project_filter.filter(|_| headless.is_some());
+    if let (Some(project), None) = (project_filter, headless_project) {
         crate::projects::active(&db, project)?;
     }
     if project_filter.is_none() {
@@ -2239,9 +2243,10 @@ async fn workspace_cycle(
     }
     progress(&db, "Preparing sync", None, 0, None)?;
     let moved = headless.map(|headless| &mut headless.moved);
-    let result = match preparation {
-        Ok(()) => sync_workspace(&mut db, &owner, project_filter, moved).await,
-        Err(error) => Err(error),
+    let result = match (preparation, headless_project) {
+        (Ok(()), Some(project)) => sync_one_project(&mut db, &owner, project, moved).await,
+        (Ok(()), None) => sync_workspace(&mut db, &owner, project_filter, moved).await,
+        (Err(error), _) => Err(error),
     };
     let status_key = project_filter
         .map(|id| format!("plugin-sync:{id}"))
@@ -3654,6 +3659,43 @@ async fn sync_workspace(
         .map_err(|e| e.to_string())?;
     Ok(WorkspaceSync::Complete(
         !pass.deferred.is_empty() || !pass.held.is_empty() || has_errors,
+    ))
+}
+
+/// A headless pass over one project, like the daemon's project job: it checks
+/// the project's files, sends its queued uploads and pulls its updates. It
+/// registers the device and refreshes the project list first, so it finds a
+/// project joined since the last full pass.
+async fn sync_one_project(
+    db: &mut rusqlite::Connection,
+    owner: &str,
+    project: &str,
+    moved: Option<&mut HashMap<String, Moved>>,
+) -> Result<WorkspaceSync> {
+    let mut pass = SyncPass::new(db, owner, None);
+    pass.moved = moved;
+    if pass.connect().await?.is_break() {
+        return Ok(WorkspaceSync::Yielded);
+    }
+    crate::projects::active(pass.db, project)?;
+    let p = db::rows(
+        pass.db,
+        &format!(
+            "SELECT value FROM projects WHERE id=? AND {}",
+            crate::projects::ACTIVE
+        ),
+        &[&project],
+    )?
+    .into_iter()
+    .next()
+    .ok_or("Missing project")?;
+    if pass.sync_project(&p).await?.is_break() {
+        return Ok(WorkspaceSync::Yielded);
+    }
+    Ok(WorkspaceSync::Complete(
+        !pass.deferred.is_empty()
+            || !pass.held.is_empty()
+            || project_has_retryable_errors(pass.db, project)?,
     ))
 }
 
