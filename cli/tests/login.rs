@@ -362,7 +362,7 @@ fn an_interrupted_replace_keeps_the_new_server() {
         .env_remove("THENCEE_SERVER")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -379,6 +379,13 @@ fn an_interrupted_replace_keeps_the_new_server() {
         .status()
         .unwrap();
     child.wait().unwrap();
+    // It said what it was doing when it was stopped.
+    let mut said = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut said).unwrap();
+    assert_eq!(
+        said,
+        format!("Signing out the previous sign-in on {}…\n", old.origin)
+    );
     assert_eq!(
         home.read_state("config.json")["session"]["server"],
         new.origin

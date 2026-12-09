@@ -204,6 +204,8 @@ pub fn login(
                 "Couldn't read the previous sign-in's credential, so thencee couldn't revoke it",
             ),
             Some(old) => {
+                // A slow server can keep this waiting, so it says why.
+                eprintln!("Signing out the previous sign-in on {}…", current.server);
                 let revoked = Api::new(&current.server, Some(&old))
                     .ok()
                     .and_then(|api| api.send(Method::DELETE, "/v2/cli/credential", None).ok());
