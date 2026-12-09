@@ -682,7 +682,7 @@ export function BrowserHandoffDialog({
   const sessionTitle = candidates?.session.title || resource.title;
   const source = candidates?.session.source ?? resource.source;
   const sessionSource = handoffSourceLabel(source);
-  const toolCallsRead = readsToolCalls(source);
+  const toolCallsRead = readsToolCalls(resource.source);
   const expiresLabel = formatHandoffDate(receipt?.expiresAt);
 
   const footer = showReceipt ? (
@@ -1070,8 +1070,12 @@ export function BrowserHandoffDialog({
                   <p>{submitError.message}</p>
                   <p>
                     {selectedSkills.length > 0
-                      ? "Uncheck a memory or skill, or turn off tool calls, then try again."
-                      : "Uncheck a memory or turn off tool calls, then try again."}
+                      ? toolCallsRead
+                        ? "Uncheck a memory or skill, or turn off tool calls, then try again."
+                        : "Uncheck a memory or skill, then try again."
+                      : toolCallsRead
+                        ? "Uncheck a memory or turn off tool calls, then try again."
+                        : "Uncheck a memory, then try again."}
                   </p>
                 </div>
               </div>

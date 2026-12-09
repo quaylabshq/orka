@@ -45,6 +45,9 @@ pub(crate) const UNCONFIRMED: &str =
     "Your Orka service didn’t confirm this handoff. Try again to get its link.";
 pub(crate) const TOO_LARGE: &str =
     "This handoff is too large for your Orka service. Turn off tool calls or attach fewer memories or skills. Nothing was shared.";
+/// The same, for a session whose tool calls Orka doesn't read.
+pub(crate) const TOO_LARGE_WITHOUT_TOOLS: &str =
+    "This handoff is too large for your Orka service. Attach fewer memories or skills. Nothing was shared.";
 /// The leading code of every error for a secret that blocked a handoff,
 /// whether this Mac or the service found it.
 pub(crate) const SECRET_CODE: &str = "HANDOFF_SECRET";
@@ -164,7 +167,10 @@ impl Scope {
         if !matches!(source, "opencode" | "antigravity") {
             return Ok(true);
         }
-        Ok(self.api("GET", "/v2/projects/capabilities", None).await?["assistantSources"] == 1)
+        match self.api("GET", "/v2/projects/capabilities", None).await {
+            Err(error) if error.starts_with("404:") => Ok(false),
+            other => Ok(other?["assistantSources"] == 1),
+        }
     }
 }
 
@@ -279,7 +285,7 @@ fn resend(key: &SentKey, selection: &Value) -> Result<Option<Sent>> {
 }
 
 /// Map a rejected create to user copy. A secret keeps its leading code.
-fn create_error(status: u16, body: &Value) -> String {
+fn create_error(status: u16, body: &Value, source: &str) -> String {
     let message = body["error"].as_str().filter(|message| !message.is_empty());
     match status {
         422 if body["code"] == SECRET_CODE => format!(
@@ -287,6 +293,9 @@ fn create_error(status: u16, body: &Value) -> String {
             message
                 .unwrap_or("This handoff still contains a recognized secret. Nothing was shared.")
         ),
+        413 if !crate::agent_sessions::reads_tool_calls(source) => {
+            TOO_LARGE_WITHOUT_TOOLS.to_owned()
+        }
         413 => TOO_LARGE.to_owned(),
         404 => UNSUPPORTED.to_owned(),
         429 => message
@@ -687,8 +696,16 @@ pub(crate) fn fit(body: &mut Value, turns: &mut [Turn]) -> Result<usize> {
         size = serde_json::to_vec(body).map_err(|e| e.to_string())?.len();
     }
     if size > PAYLOAD_LIMIT {
+        let advice = if body["source"]
+            .as_str()
+            .is_some_and(crate::agent_sessions::reads_tool_calls)
+        {
+            "Turn off tool calls or attach fewer memories or skills."
+        } else {
+            "Attach fewer memories or skills."
+        };
         return Err(format!(
-            "This handoff is too large to send ({:.1} MB of {:.1} MB). Turn off tool calls or attach fewer memories or skills.",
+            "This handoff is too large to send ({:.1} MB of {:.1} MB). {advice}",
             size as f64 / 1_000_000.0,
             PAYLOAD_LIMIT as f64 / 1_000_000.0
         ));
@@ -1164,7 +1181,9 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
     if title != request.snapshot.title {
         return Err(REVIEW_CHANGED.into());
     }
-    let mut turns = transcript(&session.records, request.include_tools)?;
+    let include_tools =
+        request.include_tools && crate::agent_sessions::reads_tool_calls(session.source);
+    let mut turns = transcript(&session.records, include_tools)?;
     if message_count(&turns) == 0 {
         return Err("This session has no readable conversation to hand off.".into());
     }
@@ -1208,7 +1227,7 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         "requestId":request.id,
         "title":title,
         "source":session.source,
-        "includeToolCalls":request.include_tools,
+        "includeToolCalls":include_tools,
         "memories":memories,
     });
     let skills = skills::prepare(db, &session.project, &request.skills, &mut redactor)?;
@@ -1444,7 +1463,7 @@ async fn create_in(
             if is_terminal {
                 forget(key);
             }
-            return Err((create_error(status, &body), !is_terminal));
+            return Err((create_error(status, &body, source), !is_terminal));
         }
     };
     let [redactions, messages, tools, memories, skills] = summary;

@@ -17,7 +17,7 @@ export const isSnapshotSource = (
 ): source is SnapshotSource =>
   source === "pi" || source === "opencode" || source === "antigravity";
 
-export const readsToolCalls = (source?: string) =>
+export const readsToolCalls = (source: ResourceSource) =>
   source !== "opencode" && source !== "antigravity";
 
 export function SourceLabel({ source }: { source: ResourceSource }) {

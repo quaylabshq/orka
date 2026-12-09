@@ -91,8 +91,10 @@ OpenCode untouched.
 Orka doesn't read OpenCode's tool calls, so neither offers to include them. Only
 me copies, including those from **Save all as Only me**, record no consent to
 tool calls. Before it sends a handoff link, Orka checks that the service
-advertises `assistantSources: 1`. With an older service it sends nothing and
-asks you to update the service.
+advertises `assistantSources: 1`, and before it saves an Only me copy,
+`openCodeSessions: 1`. With an older service it sends nothing and asks you to
+update the service. **Save all as Only me** skips these sessions and gives the
+same reason.
 
 Share one OpenCode session through the existing snapshot preview. The uploader
 checks for `openCodeSessions: 1`, and an older service leaves the snapshot queued
@@ -154,8 +156,9 @@ an older desktop's session sync can report `Unknown tool`. Automatic sharing is
 not included.
 
 **Share handoff link** and **Save as Only me** work as they do for OpenCode:
-they send the readable conversation without reasoning or tool calls, and a
-handoff link needs a service that advertises `assistantSources: 1`.
+they send the readable conversation without reasoning or tool calls. A handoff
+link needs a service that advertises `assistantSources: 1`, and an Only me copy
+one that advertises `antigravitySessions: 1`.
 
 Antigravity has no way to import a conversation, so Orka never resumes or forks
 one. **Start in Antigravity** continues a conversation, yours or a teammate's,

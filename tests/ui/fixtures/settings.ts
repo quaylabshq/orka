@@ -53,6 +53,8 @@ export async function settingsFixture(
     oneSpace?: boolean;
     /** The service refuses the Owner's Only me saving change. */
     refusePrivateSaving?: boolean;
+    /** Why Save all as Only me skipped some sessions on this service. */
+    privateCloudServiceUpdate?: string;
     disabledProjects?: Project[];
     openSettings?: boolean;
     websiteRole?: "owner" | "admin" | "member";
@@ -936,7 +938,13 @@ export async function settingsFixture(
               return { allowMcpRead };
             }
             if (args.action === "save-all-private-cloud")
-              return { saved: 3, skipped: 2, failed: 0, scanErrors: 0 };
+              return {
+                saved: 3,
+                skipped: 2,
+                failed: 0,
+                scanErrors: 0,
+                serviceUpdate: options.privateCloudServiceUpdate ?? null,
+              };
             if (args.action === "memory-newest-edit-wins") {
               state.memoryNewestEditWins = args.input.enabled;
               return null;

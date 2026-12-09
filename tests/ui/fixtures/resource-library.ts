@@ -55,6 +55,8 @@ export async function resourceLibraryFixture(
     savingTurnedOff?: boolean;
     /** The project shares sessions with the team automatically. */
     automaticSessions?: boolean;
+    /** The service predates Only me copies of OpenCode and Antigravity sessions. */
+    privateCloudOutdated?: boolean;
     teamCompactSessions?: boolean;
     teamSessionFiles?: boolean;
     compactTeamPreviewDisabled?: boolean;
@@ -386,6 +388,11 @@ export async function resourceLibraryFixture(
             args.action === "preview-private-cloud"
           ) {
             const input = args.input as Record<string, unknown>;
+            if (
+              options.privateCloudOutdated &&
+              input.resourceId === "session-opencode"
+            )
+              throw "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.";
             return {
               title: "Private session notes",
               snapshotHash: input.includeToolCalls ? "with-tools" : "no-tools",

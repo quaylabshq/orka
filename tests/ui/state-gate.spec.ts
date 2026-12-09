@@ -768,6 +768,26 @@ const states: Record<string, State> = {
       return dialog;
     },
   },
+  "save as Only me: service needs an update": {
+    kind: "error",
+    open: async (page) => {
+      await resourceLibraryFixture(page, {
+        privateCloud: true,
+        privateCloudOutdated: true,
+        openCodeSession: true,
+      });
+      await page.getByRole("button", { name: /^Sessions/ }).click();
+      await actions(page, "Private OpenCode session").click();
+      await page
+        .getByRole("menuitem", { name: "Save as Only me…", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+      await expect(dialog.getByRole("alert")).toContainText(
+        "Update the service and try again.",
+      );
+      return dialog;
+    },
+  },
   "add global skills: list": {
     kind: "dialog",
     opener: addSkills,

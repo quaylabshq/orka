@@ -370,5 +370,11 @@
   "save as Only me: OpenCode session @ compact": [
     "focus does not return to what opened the dialog",
     "radius: 11px"
+  ],
+  "save as Only me: service needs an update @ regular": [
+    "radius: 11px"
+  ],
+  "save as Only me: service needs an update @ compact": [
+    "radius: 11px"
   ]
 }

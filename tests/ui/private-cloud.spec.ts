@@ -134,6 +134,44 @@ for (const viewport of [
   });
 }
 
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`asks for a service update before saving an OpenCode session at ${viewport.width}x${viewport.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await resourceLibraryFixture(page, {
+      privateCloud: true,
+      privateCloudOutdated: true,
+      openCodeSession: true,
+    });
+    await openSessionMenu(page, "Private OpenCode session");
+    await page
+      .getByRole("menuitem", { name: "Save as Only me…", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Save as Only me" });
+    const alert = dialog.getByRole("alert");
+    await expect(alert).toHaveText(
+      "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again.",
+    );
+    await expect(alert).toBeInViewport();
+    await expect(
+      dialog.getByRole("button", { name: "Save as Only me", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      dialog.getByRole("button", { name: "Refresh preview" }),
+    ).toBeEnabled();
+    const calls = await page.evaluate(
+      () => (window as unknown as LibraryWindow).library.calls,
+    );
+    expect(
+      calls.some((call) => call.args.action === "save-private-cloud"),
+    ).toBe(false);
+  });
+}
+
 test("Only me saving is unavailable on older services and on a teammate’s session", async ({
   page,
 }) => {

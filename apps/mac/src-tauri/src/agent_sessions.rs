@@ -17,6 +17,12 @@ pub(crate) fn name(source: &str) -> &'static str {
     }
 }
 
+/// Whether Orka reads tool calls from this source's sessions. It reads none
+/// from OpenCode or Antigravity, so their copies never include or offer them.
+pub(crate) fn reads_tool_calls(source: &str) -> bool {
+    !matches!(source, "opencode" | "antigravity")
+}
+
 /// The service capability that accepts and validates this source's snapshots.
 pub(crate) fn capability(source: &str) -> Option<&'static str> {
     match source {

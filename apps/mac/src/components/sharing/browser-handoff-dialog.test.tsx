@@ -529,6 +529,13 @@ test("hands off an OpenCode session without claiming it has no tool calls", asyn
       seenRequestIds.push(input.requestId);
       if (seenRequestIds.length === 1)
         throw { kind: "general", message: outdated, preserveRequestId: false };
+      if (seenRequestIds.length === 2)
+        throw {
+          kind: "secret",
+          message:
+            "This handoff still contains a recognized secret. Nothing was shared.",
+          preserveRequestId: false,
+        };
       return defaultReceipt(input.requestId, { messageCount: 2 });
     }
     return {};
@@ -567,9 +574,15 @@ test("hands off an OpenCode session without claiming it has no tool calls", asyn
   fireEvent.click(screen.getByRole("button", { name: "Create handoff link" }));
   expect((await screen.findByRole("alert")).textContent).toContain(outdated);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  const secret = await screen.findByText("Secret blocked this handoff");
+  expect(secret.parentElement?.textContent).toContain(
+    "Uncheck a memory, then try again.",
+  );
+  expect(secret.parentElement?.textContent).not.toContain("tool calls");
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await screen.findByLabelText("Handoff link");
-  expect(seenRequestIds).toHaveLength(2);
-  expect(seenRequestIds[1]).not.toBe(seenRequestIds[0]);
+  expect(seenRequestIds).toHaveLength(3);
+  expect(new Set(seenRequestIds).size).toBe(3);
 });
 
 test("rejects malformed receipt URLs and handles clipboard copy failure gracefully", async () => {
