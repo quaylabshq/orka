@@ -1,5 +1,5 @@
 {
-  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at df39b93, unchanged apart from this note. Copy it again when the API's sign-in contract changes.",
+  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at df39b93, unchanged apart from this note and the repository's formatting. Copy it again when the API's sign-in contract changes.",
   "loginRequest": {
     "ticket": "thencee_ticket_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     "label": "work laptop",
@@ -20,12 +20,7 @@
         "c81e728d-9d4c-4f63-af06-7f89cc14862c"
       ],
       "personal": true,
-      "kinds": [
-        "memory",
-        "instructions",
-        "plan",
-        "skill"
-      ],
+      "kinds": ["memory", "instructions", "plan", "skill"],
       "write": false
     }
   },
@@ -36,15 +31,9 @@
     "grant": {
       "connectionId": "1679091c-5a88-4faf-afb5-e6087eb1b2dc",
       "clientName": "Claude",
-      "projectIds": [
-        "c4ca4238-a0b9-4382-8dcc-509a6f75849b"
-      ],
+      "projectIds": ["c4ca4238-a0b9-4382-8dcc-509a6f75849b"],
       "personal": false,
-      "kinds": [
-        "memory",
-        "instructions",
-        "plan"
-      ],
+      "kinds": ["memory", "instructions", "plan"],
       "write": false
     }
   },
