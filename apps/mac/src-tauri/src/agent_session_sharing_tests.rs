@@ -168,7 +168,18 @@ async fn connected(capabilities: Value) -> (Fixture, Echo, String) {
     let service = Echo::start(&owner, capabilities).await;
     signed_in(&mut f, &service.url);
     share_sessions_automatically(&mut f);
+    // A sync connected to the service and saw automatic sharing on before the
+    // test's sessions started.
+    reconnect(&f, &service);
+    agent_sessions::automatic_since(&f.db, f.project["id"].as_str().unwrap()).unwrap();
     (f, service, owner.as_str().unwrap().to_owned())
+}
+
+/// What a sync learns about the service each time it connects.
+fn reconnect(f: &Fixture, service: &Echo) {
+    let origin = db::get(&f.db, "config").unwrap()["apiUrl"].clone();
+    let capabilities = service.capabilities.lock().unwrap().clone();
+    agent_sessions::remember_service(&f.db, origin.as_str().unwrap(), &capabilities).unwrap();
 }
 
 /// One sync of the project: its scan, then its uploads. True while an upload
@@ -195,15 +206,6 @@ fn shared(f: &Fixture, id: &str) -> Value {
         .unwrap()
 }
 
-fn waiting(f: &Fixture, id: &str) -> Vec<Value> {
-    db::rows(
-        &f.db,
-        "SELECT json_object('value',json(value),'error',error) FROM outbox WHERE json_extract(value,'$.resource.resourceId')=?",
-        &[&id],
-    )
-    .unwrap()
-}
-
 #[tokio::test]
 async fn automatic_sharing_sends_each_change_of_an_agent_session_once() {
     for source in agent_sessions::SOURCES {
@@ -227,10 +229,6 @@ async fn automatic_sharing_sends_each_change_of_an_agent_session_once() {
                     ]),
                 )
                 .unwrap();
-                // Pi is shared automatically only once a sync has seen that
-                // the service compacts sessions.
-                sync_once(&f, &owner).await;
-                assert_eq!(service.pushed("pi"), Vec::<Value>::new(), "{case}");
             }
             assert!(!sync_once(&f, &owner).await, "{case}");
             assert_eq!(f.outbox(), Vec::<Value>::new(), "{case}");
@@ -319,59 +317,101 @@ async fn only_when_asked_sync_shares_no_agent_session() {
     }
 }
 
+/// The issues Sync shows: uploads that failed or wait, and scan errors.
+fn issues(f: &Fixture) -> Vec<Value> {
+    db::rows(
+        &f.db,
+        "SELECT json_object('source',source,'error',error) FROM errors UNION ALL SELECT json_object('source',id,'error',error) FROM outbox WHERE error IS NOT NULL",
+        &[],
+    )
+    .unwrap()
+}
+
 #[tokio::test]
-async fn agent_sessions_wait_for_a_service_that_stores_them_while_other_work_syncs() {
+async fn an_older_service_leaves_agent_sessions_private_and_unqueued_until_it_stores_them() {
     for source in agent_sessions::SOURCES {
         let older = json!({"selectedSharing":1,"teamCompactSessions":1,"sessionUploadReconcile":1});
         let mut released = older.clone();
         released[agent_sessions::capability(source).unwrap()] = json!(1);
-        let (f, service, owner) = connected(older).await;
+        released["assistantSources"] = json!(1);
+        let (f, service, owner) = connected(older.clone()).await;
+        // No sync has learned what the service stores yet.
+        f.db.execute("DELETE FROM meta WHERE key='automaticSessionService'", [])
+            .unwrap();
         let session = AgentSession::start(&f, source);
         let id = session.resource_id(&f);
-        let upgrade = agent_sessions::automatic_service_upgrade(source).unwrap();
-        // Pi is queued once the first sync has seen the service compact.
-        if source == "pi" {
-            sync_once(&f, &owner).await;
+        // Neither the first sync nor a later one queues, sends or reports
+        // anything for the agent, nothing waits, and the rest of the project
+        // syncs.
+        for _ in 0..2 {
+            later(&f);
+            indexer::scan(&f.db, &f.project).unwrap();
+            assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{source}");
+            assert!(
+                !sync::drain_outbox_once(&owner, &f.project).await.unwrap(),
+                "{source}"
+            );
         }
-        assert!(sync_once(&f, &owner).await, "{source}");
-        let queued = waiting(&f, &id);
-        assert_eq!(queued.len(), 1, "{source}");
-        assert_eq!(queued[0]["error"], upgrade, "{source}");
-        // Nothing was sent for the session, and the rest of the project synced.
         assert_eq!(service.pushed(source), Vec::<Value>::new(), "{source}");
+        assert_eq!(issues(&f), Vec::<Value>::new(), "{source}");
         assert_eq!(service.pushed("codex").len(), 1, "{source}");
-        assert!(f
-            .resources()
-            .iter()
-            .any(|resource| resource["source"] == "codex" && resource["revision"] == 1));
+        assert!(session.listed(&f).unwrap()["local"] == true, "{source}");
 
-        // A new turn meanwhile does not add another upload.
+        // A sync that learns the service now stores the agent's sessions
+        // shares them.
+        service.update(released.clone());
+        reconnect(&f, &service);
+        later(&f);
+        assert!(!sync_once(&f, &owner).await, "{source}");
+        assert_eq!(service.pushed(source).len(), 1, "{source}");
+        assert_eq!(shared(&f, &id)["revision"], 1, "{source}");
+
+        // A session queued while the service seemed to store it, which it no
+        // longer does, is dropped instead of sent and left as it was.
         session.write(&f, &["First turn", "Second turn"]);
         later(&f);
-        assert!(sync_once(&f, &owner).await, "{source}");
-        assert_eq!(waiting(&f, &id), queued, "{source}");
-
-        // A compact OpenCode or Antigravity transcript also needs
-        // `assistantSources`.
-        service.update(released.clone());
-        if source != "pi" {
-            assert!(sync_once(&f, &owner).await, "{source}");
-            assert_eq!(waiting(&f, &id), queued, "{source}");
-            let mut current = released.clone();
-            current["assistantSources"] = json!(1);
-            service.update(current);
-        }
-
-        // Once the service stores it, the waiting session is sent, then the
-        // turn it missed.
-        assert!(!sync_once(&f, &owner).await, "{source}");
+        indexer::scan(&f.db, &f.project).unwrap();
+        assert_eq!(queued_for(&f, source).len(), 1, "{source}");
+        service.update(older.clone());
+        assert!(
+            !sync::drain_outbox_once(&owner, &f.project).await.unwrap(),
+            "{source}"
+        );
+        assert_eq!(service.pushed(source).len(), 1, "{source}");
+        assert_eq!(f.outbox(), Vec::<Value>::new(), "{source}");
+        assert_eq!(issues(&f), Vec::<Value>::new(), "{source}");
         assert_eq!(shared(&f, &id)["revision"], 1, "{source}");
+        later(&f);
+        assert!(!sync_once(&f, &owner).await, "{source}");
+        assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{source}");
+
+        // Its turn is shared once the service stores it again.
+        service.update(released);
+        reconnect(&f, &service);
+        later(&f);
         assert!(!sync_once(&f, &owner).await, "{source}");
         assert_eq!(service.pushed(source).len(), 2, "{source}");
-        assert_eq!(f.outbox(), Vec::<Value>::new(), "{source}");
         assert_eq!(shared(&f, &id)["revision"], 2, "{source}");
-        assert!(session.listed(&f).unwrap()["localChanges"].is_null());
     }
+}
+
+#[tokio::test]
+async fn a_session_never_shared_is_left_local_when_its_upload_is_dropped() {
+    let (f, service, owner) = connected(service_for("opencode", true)).await;
+    let session = AgentSession::start(&f, "opencode");
+    let id = session.resource_id(&f);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_for(&f, "opencode").len(), 1);
+    service.update(json!({"selectedSharing":1}));
+    assert!(!sync::drain_outbox_once(&owner, &f.project).await.unwrap());
+    assert_eq!(service.pushed("opencode"), Vec::<Value>::new());
+    assert_eq!(f.outbox(), Vec::<Value>::new());
+    assert_eq!(indexer::binding(&f.db, &id).unwrap(), json!({}));
+    assert!(f
+        .resources()
+        .iter()
+        .all(|resource| resource["resourceId"] != id));
+    assert_eq!(session.listed(&f).unwrap()["local"], true);
 }
 
 #[tokio::test]
@@ -589,11 +629,23 @@ fn a_slow_opencode_export_cannot_hold_a_refresh_past_its_deadline() {
         (result, started.elapsed())
     };
 
-    // The slow export is stopped at the deadline, and no other export starts.
+    // The slow export is stopped at the deadline with everything it started,
+    // and no other export starts.
     let (result, took) = refresh();
     assert!(result.unwrap_err().contains("did not respond in time"));
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert!(!mirrored(&slow) && !mirrored(&quick));
+    let sleeping: i32 = fs::read_to_string(fixtures.join(format!("{slow}.sleeping")))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let stopped = Instant::now();
+    // SAFETY: signal 0 only checks that the process exists.
+    while unsafe { libc::kill(sleeping, 0) } == 0 {
+        assert!(stopped.elapsed() < Duration::from_secs(3), "still running");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 
     // The next refresh exports the other session first.
     let (result, took) = refresh();
@@ -645,15 +697,21 @@ async fn timing_an_automatic_sync_with_200_opencode_sessions() {
     let fixtures = f._home.path().join("opencode-fixtures");
     let export = fs::read_to_string(fixtures.join(format!("{}.json", first.id))).unwrap();
     let ids: Vec<_> = (0..200).map(|n| format!("ses_timing{n:03}")).collect();
+    let started = chrono::Utc::now().timestamp_millis();
     let write = |updated: &[usize]| {
         let mut list = Vec::new();
         for (n, id) in ids.iter().enumerate() {
             let turn = if updated.contains(&n) { 2 } else { 1 };
-            list.push(json!({"id":id,"title":"Listed","updated":turn,"directory":f.root}));
-            let text = export
-                .replace(&first.id, id)
-                .replace("First turn", &format!("Turn {turn} of {id}"));
-            fs::write(fixtures.join(format!("{id}.json")), text).unwrap();
+            let stamp = started + turn;
+            list.push(json!({"id":id,"title":"Listed","updated":stamp,"directory":f.root}));
+            let mut text: Value = serde_json::from_str(
+                &export
+                    .replace(&first.id, id)
+                    .replace("First turn", &format!("Turn {turn} of {id}")),
+            )
+            .unwrap();
+            text["info"]["time"]["updated"] = json!(stamp);
+            fs::write(fixtures.join(format!("{id}.json")), text.to_string()).unwrap();
         }
         fs::write(fixtures.join("list.json"), json!(list).to_string()).unwrap();
         first.touch_opencode(&f, &format!("{updated:?}"));
@@ -755,5 +813,315 @@ async fn an_agent_session_removed_from_the_team_or_hidden_from_this_person_stays
             0,
             "{change}"
         );
+    }
+}
+
+#[test]
+fn a_scan_shares_an_agent_automatically_only_once_a_sync_saw_the_service_store_it() {
+    let f = Fixture::new();
+    db::set(&f.db, "config", &json!({"apiUrl": "https://orka.test"})).unwrap();
+    let shared = |source: &str| agent_sessions::shared_automatically(&f.db, source).unwrap();
+    assert!(agent_sessions::SOURCES.iter().all(|source| !shared(source)));
+    let current = json!({"piSessions": 1, "openCodeSessions": 1, "antigravitySessions": 1, "teamCompactSessions": 1, "assistantSources": 1});
+    agent_sessions::remember_service(&f.db, "https://orka.test", &current).unwrap();
+    assert!(agent_sessions::SOURCES.iter().all(|source| shared(source)));
+    // Another service's capabilities say nothing about the configured one.
+    agent_sessions::remember_service(&f.db, "https://other.test", &current).unwrap();
+    assert!(agent_sessions::SOURCES.iter().all(|source| !shared(source)));
+    // A service that keeps full snapshots of OpenCode sessions only.
+    agent_sessions::remember_service(&f.db, "https://orka.test", &json!({"openCodeSessions": 1}))
+        .unwrap();
+    assert!(shared("opencode") && !shared("pi") && !shared("antigravity"));
+}
+
+/// A teammate's session cached on this Mac, itself made from a source this
+/// person may not be allowed to read.
+fn teammates_session(f: &Fixture, source: &str) -> Value {
+    let project = f.project["id"].as_str().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let parent = json!({"resourceId":id,"projectId":project,"kind":"session","source":source,"logicalPath":format!("{source}/teammate"),"title":"Teammate session","owner":uuid::Uuid::new_v4().to_string(),"revision":3,"deleted":false,"files":[],"contextSources":["restricted-plan"]});
+    db::upsert(&f.db, "resources", &id, project, &parent).unwrap();
+    parent
+}
+
+/// Record `session` as the copy of `parent` the session launcher opened here.
+fn open_copy(f: &Fixture, parent: &Value, session: &AgentSession) {
+    let path = session.discovered(f).unwrap()["paths"][0].clone();
+    let mut base = parent.clone();
+    base["resourceId"] = json!(uuid::Uuid::new_v4());
+    let binding = json!({"base":base,"nativeId":session.id,"paths":[path]});
+    crate::session_forks::record(&f.db, parent, &binding, "terminal").unwrap();
+}
+
+fn govern(f: &mut Fixture) {
+    f.project["governed"] = json!(true);
+    f.project["role"] = json!("member");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+}
+
+/// The resource a selected share of this session would send.
+fn selected_share(f: &Fixture, id: &str) -> Value {
+    let request = json!({"accountId":db::get(&f.db,"user").unwrap(),"serviceOrigin":"https://selected.example","projectId":f.project["id"],"kind":"session","resourceId":id,"compactSession":true});
+    let preview = crate::selective_sharing::preview(&f.db, &f.project, &request).unwrap();
+    let token = preview["previewToken"].as_str().unwrap();
+    db::get(&f.db, &format!("share-preview:{token}")).unwrap()["change"]["resource"].clone()
+}
+
+/// Another OpenCode session in the same folder, exported with these fields.
+fn another_opencode_session(f: &Fixture, id: &str, info: Value) {
+    let fixtures = f._home.path().join("opencode-fixtures");
+    let mut export: Value =
+        serde_json::from_slice(&fs::read(fixtures.join("ses_shared1.json")).unwrap()).unwrap();
+    let updated = chrono::Utc::now().timestamp_millis();
+    export["info"]["id"] = json!(id);
+    export["info"]["time"]["updated"] = json!(updated);
+    for (key, value) in info.as_object().unwrap() {
+        export["info"][key] = value.clone();
+    }
+    fs::write(fixtures.join(format!("{id}.json")), export.to_string()).unwrap();
+    let mut list: Vec<Value> =
+        serde_json::from_slice(&fs::read(fixtures.join("list.json")).unwrap()).unwrap();
+    list.push(json!({"id":id,"title":"Listed","updated":updated,"directory":f.root}));
+    fs::write(fixtures.join("list.json"), json!(list).to_string()).unwrap();
+    fs::write(
+        f._home.path().join(".local/share/opencode/opencode.db"),
+        format!("{id} {updated}"),
+    )
+    .unwrap();
+}
+
+/// A Pi session file in Pi's own folder with these header fields.
+fn pi_session(f: &Fixture, header: Value) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut first = json!({"type":"session","version":3,"id":id,"cwd":f.root});
+    for (key, value) in header.as_object().unwrap() {
+        first[key] = value.clone();
+    }
+    fs::write(
+        crate::pi_sessions::directory()
+            .unwrap()
+            .join(format!("{id}.jsonl")),
+        native::encode(&[
+            first,
+            json!({"type":"message","id":"user-0","parentId":null,"message":{"role":"user","content":"Forked turn"}}),
+            json!({"type":"message","id":"assistant-0","parentId":"user-0","message":{"role":"assistant","content":"Forked answer"}}),
+        ]),
+    )
+    .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_continued_copy_names_the_session_it_was_opened_from_however_it_is_shared() {
+    let (mut f, service, owner) = connected(service_for("opencode", true)).await;
+    govern(&mut f);
+    let parent = teammates_session(&f, "opencode");
+    let copy = AgentSession::start(&f, "opencode");
+    open_copy(&f, &parent, &copy);
+    let id = copy.resource_id(&f);
+    // The service hides the copy from anyone who cannot read the teammate's
+    // session or what it was made from.
+    let lineage = json!([parent["resourceId"], "restricted-plan"]);
+    assert_eq!(selected_share(&f, &id)["contextSources"], lineage);
+    // Opened, then continued.
+    assert!(!sync_once(&f, &owner).await);
+    copy.write(&f, &["First turn", "Continued here"]);
+    later(&f);
+    assert!(!sync_once(&f, &owner).await);
+    let pushed = service.pushed("opencode");
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0]["resourceId"], id);
+    assert_eq!(pushed[0]["contextSources"], lineage);
+}
+
+#[tokio::test]
+async fn an_opencode_fork_is_shared_automatically_only_when_its_lineage_is_known() {
+    let (f, service, owner) = connected(service_for("opencode", true)).await;
+    let parent = teammates_session(&f, "opencode");
+    let copy = AgentSession::start(&f, "opencode");
+    open_copy(&f, &parent, &copy);
+    // Forked in OpenCode from the copy, from a session it no longer lists, and
+    // a subagent's session.
+    another_opencode_session(
+        &f,
+        "ses_forked1",
+        json!({"fork":{"sessionID":copy.id,"boundary":{"type":"before","messageID":"msg_reply0"}}}),
+    );
+    another_opencode_session(
+        &f,
+        "ses_orphan1",
+        json!({"fork":{"sessionID":"ses_unknown1","boundary":{"type":"before","messageID":"msg_reply0"}}}),
+    );
+    another_opencode_session(&f, "ses_child01", json!({"parentID":copy.id}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = service.pushed("opencode");
+    assert_eq!(pushed.len(), 1, "{pushed:?}");
+    assert_eq!(pushed[0]["logicalPath"], "opencode/ses_forked1");
+    assert_eq!(
+        pushed[0]["contextSources"],
+        json!([parent["resourceId"], "restricted-plan"])
+    );
+    assert_eq!(f.outbox(), Vec::<Value>::new());
+    // The session forked from one OpenCode no longer lists can still be
+    // shared by hand.
+    let orphan = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|item| item["nativeId"] == "ses_orphan1")
+        .unwrap();
+    let orphan = orphan["resource"]["resourceId"].as_str().unwrap();
+    assert_eq!(selected_share(&f, orphan)["contextSources"], json!([]));
+}
+
+#[tokio::test]
+async fn a_pi_fork_of_a_private_copy_stays_private_and_a_fork_of_an_own_session_is_shared() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    let parent = teammates_session(&f, "pi");
+    // A private copy of the teammate's session, kept outside Pi's folder.
+    let copies = crate::pi_sessions::copy_directory().unwrap();
+    fs::create_dir_all(&copies).unwrap();
+    let copy_id = uuid::Uuid::new_v4().to_string();
+    let copy_path = copies.join(format!("{copy_id}.jsonl"));
+    fs::write(
+        &copy_path,
+        native::encode(&[json!({"type":"session","version":3,"id":copy_id,"cwd":f.root})]),
+    )
+    .unwrap();
+    let copy_binding = json!({"base":{"resourceId":uuid::Uuid::new_v4(),"kind":"session","source":"pi","owner":owner,"revision":0},"nativeId":copy_id,"paths":[copy_path],"piCopyOrigin":parent["resourceId"]});
+    db::upsert(
+        &f.db,
+        "bindings",
+        copy_binding["base"]["resourceId"].as_str().unwrap(),
+        f.project["id"].as_str().unwrap(),
+        &copy_binding,
+    )
+    .unwrap();
+    let own = AgentSession::start(&f, "pi");
+    let own_path = own.discovered(&f).unwrap()["paths"][0].clone();
+    let from_copy = pi_session(&f, json!({"parentSession":copy_path}));
+    let from_own = pi_session(&f, json!({"parentSession":own_path}));
+    for _ in 0..2 {
+        later(&f);
+        assert!(!sync_once(&f, &owner).await);
+    }
+    let pushed = service.pushed("pi");
+    let sent = |native: &str| {
+        let id = indexer::discover(&f.db, &f.project, "session")
+            .unwrap()
+            .into_iter()
+            .find(|item| item["nativeId"] == native)
+            .unwrap()["resource"]["resourceId"]
+            .clone();
+        pushed
+            .iter()
+            .find(|resource| resource["resourceId"] == id)
+            .cloned()
+    };
+    assert!(sent(&own.id).is_some());
+    assert_eq!(sent(&from_own).unwrap()["contextSources"], json!([]));
+    assert!(sent(&from_copy).is_none(), "{pushed:?}");
+    assert_eq!(pushed.len(), 2);
+    // Shared by hand, it names the session the copy was made from.
+    let id = indexer::discover(&f.db, &f.project, "session")
+        .unwrap()
+        .into_iter()
+        .find(|item| item["nativeId"] == from_copy)
+        .unwrap()["resource"]["resourceId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        selected_share(&f, &id)["contextSources"],
+        json!([parent["resourceId"], "restricted-plan"])
+    );
+}
+
+#[tokio::test]
+async fn only_agent_sessions_written_after_automatic_sharing_started_are_shared() {
+    for source in agent_sessions::SOURCES {
+        let (mut f, service, owner) = connected(service_for(source, true)).await;
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        // This version first syncs the project after the session was written.
+        agent_sessions::stop_automatic(&f.db, &project).unwrap();
+        let session = AgentSession::start(&f, source);
+        let id = session.resource_id(&f);
+        std::thread::sleep(Duration::from_millis(20));
+        for _ in 0..2 {
+            later(&f);
+            assert!(!sync_once(&f, &owner).await, "{source}");
+        }
+        assert_eq!(service.pushed(source), Vec::<Value>::new(), "{source}");
+        assert_eq!(session.listed(&f).unwrap()["local"], true, "{source}");
+
+        // Continued, it is shared.
+        session.write(&f, &["First turn", "Second turn"]);
+        later(&f);
+        assert!(!sync_once(&f, &owner).await, "{source}");
+        assert_eq!(service.pushed(source).len(), 1, "{source}");
+        assert_eq!(shared(&f, &id)["revision"], 1, "{source}");
+
+        // Turned off, then on again, only turns after that are shared.
+        f.project["sharing"]["session"] = json!(false);
+        db::upsert(&f.db, "projects", &project, "", &f.project).unwrap();
+        indexer::scan(&f.db, &f.project).unwrap();
+        session.write(&f, &["First turn", "Second turn", "While off"]);
+        std::thread::sleep(Duration::from_millis(20));
+        share_sessions_automatically(&mut f);
+        for _ in 0..2 {
+            later(&f);
+            assert!(!sync_once(&f, &owner).await, "{source}");
+        }
+        assert_eq!(service.pushed(source).len(), 1, "{source}");
+        session.write(&f, &["First turn", "Second turn", "While off", "After"]);
+        later(&f);
+        assert!(!sync_once(&f, &owner).await, "{source}");
+        assert_eq!(service.pushed(source).len(), 2, "{source}");
+        assert_eq!(shared(&f, &id)["revision"], 2, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn sessions_kept_private_or_owned_by_a_teammate_are_never_shared_automatically() {
+    for case in ["private copy", "teammate's binding", "teammate's revision"] {
+        let (f, service, owner) = connected(service_for("pi", true)).await;
+        let session = AgentSession::start(&f, "pi");
+        let id = session.resource_id(&f);
+        let project = f.project["id"].as_str().unwrap();
+        let teammate = uuid::Uuid::new_v4().to_string();
+        let mut resource = json!({"resourceId":id,"projectId":project,"kind":"session","source":"pi","logicalPath":format!("pi/{}", session.id),"title":"Pi session","owner":owner,"revision":0,"deleted":false,"files":[]});
+        let path = session.discovered(&f).unwrap()["paths"][0].clone();
+        match case {
+            "private copy" => {
+                let binding = json!({"base":resource,"nativeId":session.id,"paths":[path],"piCopyOrigin":null});
+                db::upsert(&f.db, "bindings", &id, project, &binding).unwrap();
+            }
+            "teammate's binding" => {
+                resource["owner"] = json!(teammate);
+                resource["revision"] = json!(2);
+                let binding = json!({"base":resource,"nativeId":session.id,"paths":[]});
+                db::upsert(&f.db, "bindings", &id, project, &binding).unwrap();
+            }
+            _ => {
+                resource["owner"] = json!(teammate);
+                resource["revision"] = json!(2);
+                db::upsert(&f.db, "resources", &id, project, &resource).unwrap();
+            }
+        }
+        for _ in 0..2 {
+            later(&f);
+            sync_once(&f, &owner).await;
+        }
+        assert_eq!(service.pushed("pi"), Vec::<Value>::new(), "{case}");
+        assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new(), "{case}");
     }
 }

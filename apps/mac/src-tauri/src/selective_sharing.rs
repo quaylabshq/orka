@@ -254,7 +254,7 @@ pub(crate) fn preview_from_local_with_progress(
     } else if compact {
         "Team members can read this compressed conversation and use it to start a continuation."
     } else if is_pi {
-        "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Later edits and future turns stay private unless you share again."
+        "This snapshot includes all saved branches, including abandoned branches, tool records and reasoning omitted from the reader. Automatic sharing sends later turns only as a compressed conversation; otherwise they stay private unless you share again."
     } else if resource["source"] == "opencode" {
         "This snapshot includes reasoning, tool records and OpenCode prompts not shown in the reader. Future turns stay private unless automatic sharing is enabled or you share again."
     } else if resource["source"] == "antigravity" {

@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -24,9 +24,13 @@ const MAX_OUTPUT: u64 = 256 * 1024 * 1024;
 /// project. Sessions left over are exported by a later refresh.
 pub(crate) const AUTOMATIC_EXPORTS: Duration = COMMAND_TIMEOUT;
 
-/// Sessions whose export failed earlier in this run of Orka. They are exported
-/// last, so one slow session cannot use up every sync's time.
-static FAILED_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Sessions whose export failed earlier in this run of Orka, with how many
+/// times in a row it timed out. They are exported last, so one slow session
+/// cannot use up every sync's time.
+static FAILED_EXPORTS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
+
+/// Timeouts in a row after which a session's export is logged as stuck.
+const STUCK_AFTER: u32 = 3;
 
 /// Orka-owned mirror of OpenCode exports, one `<session id>.jsonl` per session.
 pub(crate) fn directory() -> Result<PathBuf> {
@@ -144,15 +148,22 @@ fn run(binary: &Path, cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
     run_until(binary, cwd, args, Instant::now() + COMMAND_TIMEOUT)
 }
 
+const TIMED_OUT: &str = "OpenCode did not respond in time";
+
 fn run_until(binary: &Path, cwd: &Path, args: &[&str], deadline: Instant) -> Result<Vec<u8>> {
-    let mut child = Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(args)
         .env("XDG_DATA_HOME", data_home()?)
         .current_dir(cwd)
         .env("PATH", crate::native::cli_path(binary))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    // Its own process group, so a timeout also stops whatever it started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("Could not run OpenCode: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("OpenCode output unavailable")?;
@@ -168,9 +179,14 @@ fn run_until(binary: &Path, cwd: &Path, args: &[&str], deadline: Instant) -> Res
             break status;
         }
         if Instant::now() >= deadline {
+            #[cfg(unix)]
+            if let Ok(group) = i32::try_from(child.id()) {
+                // SAFETY: signals only the group this child leads.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+            }
             let _ = child.kill();
             let _ = child.wait();
-            return Err("OpenCode did not respond in time".into());
+            return Err(TIMED_OUT.into());
         }
         std::thread::sleep(Duration::from_millis(20));
     };
@@ -345,7 +361,7 @@ pub(crate) fn refresh(
     let failed = |id: &str| {
         FAILED_EXPORTS
             .lock()
-            .is_ok_and(|failed| failed.contains(id))
+            .is_ok_and(|failed| failed.contains_key(id))
     };
     changed.sort_by_key(|(id, _)| failed(id));
     let mut complete = true;
@@ -378,10 +394,23 @@ pub(crate) fn refresh(
             Err(error) => Err(format!("{id}: {error}")),
         };
         if let Ok(mut failed) = FAILED_EXPORTS.lock() {
-            if result.is_ok() {
-                failed.remove(id);
-            } else {
-                failed.insert(id.to_owned());
+            match &result {
+                Ok(()) => {
+                    failed.remove(id);
+                }
+                Err(error) => {
+                    let timeouts = failed.entry(id.to_owned()).or_default();
+                    *timeouts = if error.ends_with(TIMED_OUT) {
+                        *timeouts + 1
+                    } else {
+                        0
+                    };
+                    if *timeouts == STUCK_AFTER {
+                        eprintln!(
+                            "OpenCode did not export session {id} in time {STUCK_AFTER} times in a row. Its new turns stay unshared until it does."
+                        );
+                    }
+                }
             }
         }
         failures.extend(result.err());

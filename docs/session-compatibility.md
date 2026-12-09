@@ -45,7 +45,7 @@ The uploader checks for `piSessions: 1` before transferring any files. An older 
 selected snapshot queued locally. Deploy the compatible API and upgrade
 recipient desktops before sharing Pi sessions in a project. A pre-Pi desktop
 can fetch the readable conversation through its connector with the resource ID,
-but its local session sync can report `Unknown tool`. Updated desktops cache
+but its local session sync can report an unknown-tool error. Updated desktops cache
 incoming Pi snapshots for reading and export without installing them into Pi.
 **Open in Pi** opens a session in an installed Terminal, Warp, or iTerm2. Your
 own Pi session on this Mac resumes its original file. A teammate's session opens
@@ -98,9 +98,12 @@ OpenCode untouched.
 Share one OpenCode session through the existing snapshot preview. The uploader
 checks for `openCodeSessions: 1`, and an older service leaves the snapshot queued
 on the Mac. Deploy the compatible API and upgrade recipient desktops before
-sharing OpenCode sessions in a project: an older desktop can read the
-conversation through its connector, but its session sync can report
-`Unknown tool`. Updated desktops keep incoming OpenCode snapshots for reading,
+sharing OpenCode sessions in a project: desktops up to 0.3.28 can read the
+conversation through their connector, but their session sync reports an error
+for each OpenCode or Antigravity session they pull (`Unknown session tool` in
+0.3.27 and 0.3.28). From 0.3.29 they keep these sessions without an error: a
+0.3.34 desktop pulled compact Pi, OpenCode and Antigravity sessions with no
+error rows, nothing queued and no `Unknown session tool`. Updated desktops keep incoming OpenCode snapshots for reading,
 export and handoffs without installing them into OpenCode. OpenCode sessions are
 also shared by
 [automatic sharing](#sharing-pi-opencode-and-antigravity-sessions-automatically).
@@ -154,8 +157,8 @@ conversation in Antigravity untouched.
 
 Share one conversation through the existing snapshot preview. The uploader
 checks for `antigravitySessions: 1`, and an older service leaves the snapshot
-queued on the Mac. As with OpenCode, upgrade recipient desktops before sharing:
-an older desktop's session sync can report `Unknown tool`. Antigravity
+queued on the Mac. As with OpenCode, upgrade recipient desktops up to 0.3.28 before
+sharing: their session sync reports an error for each conversation they pull. Antigravity
 conversations are also shared by
 [automatic sharing](#sharing-pi-opencode-and-antigravity-sessions-automatically).
 
@@ -217,39 +220,69 @@ updated. Other sessions and projects keep syncing meanwhile.
 
 With **Share automatically** for Sessions in **Settings → General → Sharing**,
 sync shares Pi, OpenCode and Antigravity sessions of the connected folder and
-its worktrees the way it shares Codex and Claude sessions. A session is sent the
-first time sync finds it. Each later turn is sent as the next revision of the
-same session, at the path and identity the Library shows it with, from the
-revision this Mac last received. A session that has not changed since it was
-sent is not sent again by later syncs, pulls or restarts. **Only when asked**
-shares these sessions only through **Share with team…**.
+its worktrees the way it shares Codex and Claude sessions, with the exceptions
+below. A session is sent the first time sync finds it. Each later turn is sent
+as the next revision of the same session, at the path and identity the Library
+shows it with, from the revision this Mac last received. A session that has not
+changed since it was sent is not sent again by later syncs, pulls or restarts.
+**Only when asked** shares these sessions only through **Share with team…**.
+
+Only sessions created or continued after automatic sharing started are shared.
+It starts the first time a sync of this version finds the project set to
+**Share automatically**: on the first sync after updating Orka, or on the first
+sync after the setting is turned on. A sync that finds the setting off forgets
+that time, so turning it on again starts again. A session the agent last wrote
+before then stays private, and you can still share it by hand; its next turn
+shares it. Orka compares the time the agent last wrote the session: the Pi
+session file's modification time, OpenCode's `time.updated` for the session,
+and the modification time of Antigravity's conversation file.
 
 Sync sends a compact transcript when the service advertises
 `teamCompactSessions`, and otherwise a full redacted snapshot, as it does for
 Codex and Claude. Pi sessions are shared automatically only as compact
 transcripts: sharing the complete Pi session still needs **Include the complete
-Pi session** in a preview. Orka learns whether the service compacts sessions
-each time a sync connects to it, so Pi sessions are picked up from the sync
-after that.
+Pi session** in a preview.
 
-A service without the source's capability, or a compact OpenCode or Antigravity
-transcript without `assistantSources: 1`, is sent nothing for the session. The
-session stays queued on the Mac with "Update the Orka service to share …
-sessions automatically", shown as **Upload failed** in the Library and under
-**Sync → Needs you**. Everything else keeps syncing, and the next sync after the
-service is updated sends the session, then any turns added while it waited.
+Each sync that connects to the service remembers which of `piSessions`,
+`openCodeSessions`, `antigravitySessions`, `teamCompactSessions` and
+`assistantSources` it advertises. Sync reads an agent's sessions only once the
+configured service is known to store them as sync would send them: the agent's
+own capability, `teamCompactSessions` for Pi, and `assistantSources` for a
+compact OpenCode or Antigravity transcript. Until a sync has learned that,
+including the first sync after updating Orka against a service it has not seen
+yet, those sessions stay private: nothing is queued, sent or reported, and
+nothing holds the project. The sync after the service is updated shares them.
+If the service changes between that sync's scan and its upload, the upload is
+dropped instead of sent, so no server error holds every project; the session
+is left as it was and shared once the service stores it again.
 
 Sync refreshes the OpenCode and Antigravity mirrors at most once per sync
-interval; the Library still refreshes them whenever it lists sessions. A sync
-spends at most 30 seconds exporting changed OpenCode sessions and leaves the
-rest for the next refresh. An OpenCode export that fails or does not answer in
-time is skipped for that sync and tried again at the next refresh, exported
-after the others. It records no error and does not hold the project.
+interval; the Library still refreshes them whenever it lists sessions. With the
+default 15-minute interval, a manual sync within that window does not pick up
+new OpenCode or Antigravity turns, while a new Pi turn is sent by the next sync.
+A sync spends at most 30 seconds exporting changed OpenCode sessions and leaves
+the rest for the next refresh. An OpenCode export that fails or does not answer
+in time is skipped for that sync and tried again at the next refresh, exported
+after the others. Orka stops an export that does not answer in time together
+with anything it started. It records no error and does not hold the project.
+After three timeouts in a row Orka prints the session's ID to its standard
+error, and the Library reports the failed export when it refreshes.
+
+A copy, continuation or fork carries the shared sessions it came from in
+`contextSources`, whether it is shared automatically or by hand: the session it
+was opened from, recorded when Orka opened or continued it, the session OpenCode
+(`fork.sessionID`) or Pi (`parentSession`) forked it from, and theirs in turn.
+In a governed project the service hides it from anyone who cannot read all of
+them, as it does for a Codex or Claude copy it makes itself.
 
 These sessions are never shared automatically:
 
 - Sessions of another folder, a teammate's session, and a private Orka copy of a
-  Pi session.
+  Pi session, or a Pi fork made from one.
+- An OpenCode or Pi fork whose origin Orka cannot trace, such as a fork of a
+  session OpenCode no longer lists or a Pi session file that was removed.
+- OpenCode subagent sessions, which have a `parentID`. OpenCode 2.4 lists only
+  top-level sessions, and Pi's subagents keep no session file.
 - An OpenCode copy of a teammate's session, or a fork, until you continue it in
   OpenCode. It is then shared as your own session, at its own path, never as
   an update to the session it was copied from. Its record keeps the base and

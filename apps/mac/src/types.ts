@@ -9,7 +9,7 @@ import type {
   EffectiveAccess,
   RolePolicies,
 } from "@portable/protocol";
-/** Agents whose sessions are shared only as explicitly selected snapshots. */
+/** Agents whose sessions Orka shares as snapshots, selected or automatic. */
 export type SnapshotSource = "pi" | "opencode" | "antigravity";
 export type ResourceSource = Resource["source"] | SnapshotSource;
 export type WorkspaceResource =

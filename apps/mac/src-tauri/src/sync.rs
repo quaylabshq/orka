@@ -2962,12 +2962,19 @@ impl<'a> SyncPass<'a> {
                     let capabilities = team_session_capabilities
                         .as_ref()
                         .expect("loaded capabilities");
-                    // A service without the session's source answers its upload
-                    // with a server error, which would hold every project.
-                    if let Some(upgrade) =
-                        crate::agent_sessions::automatic_wait(&input["resource"], capabilities)
+                    // A session queued while the service seemed to store it,
+                    // but no longer does, is dropped rather than sent: the
+                    // service would answer with a server error that holds every
+                    // project. It stays private until a scan sees a service
+                    // that stores it.
+                    if !crate::agent_sessions::automatic_accepted(&input["resource"], capabilities)
                     {
-                        return Err(upgrade);
+                        indexer::unqueue_agent_session(
+                            db,
+                            q["project"].as_str().ok_or("Missing project")?,
+                            &input["resource"],
+                        )?;
+                        return Ok(None);
                     }
                     let old_id = q["id"].clone();
                     if let Some(receipt) =
@@ -3793,17 +3800,13 @@ pub(crate) fn service_error(error: &str) -> bool {
 }
 
 fn defer_upload(queued: &Value, error: &str) -> bool {
-    let source = queued["value"]["resource"]["source"].as_str().unwrap_or("");
-    let upgrade = if queued["path"] == crate::selective_sharing::QUEUE_PATH {
-        crate::agent_sessions::service_upgrade(source)
-    } else if automatic_team_session(queued) {
-        crate::agent_sessions::automatic_service_upgrade(source)
-    } else {
-        None
-    };
     consolidation_pending(queued, error)
         || error.starts_with("Local upload: ")
-        || upgrade.is_some_and(|upgrade| error == upgrade)
+        || (queued["path"] == crate::selective_sharing::QUEUE_PATH
+            && queued["value"]["resource"]["source"]
+                .as_str()
+                .and_then(crate::agent_sessions::service_upgrade)
+                .is_some_and(|upgrade| error == upgrade))
 }
 
 const CONSOLIDATION_PENDING: &str = "503: Memory consolidation pending: ";
@@ -4915,30 +4918,6 @@ mod queue_tests {
         pi["path"] = json!(crate::selective_sharing::QUEUE_PATH);
         pi["value"]["resource"]["source"] = json!("codex");
         assert!(!defer_upload(&pi, upgrade));
-    }
-
-    #[test]
-    fn automatic_agent_sessions_defer_only_while_the_service_needs_an_update() {
-        let mut row = queued(1, "session");
-        row["value"]["resource"]["kind"] = json!("session");
-        for source in crate::agent_sessions::SOURCES {
-            row["path"] = json!("/v2/sync/push");
-            row["value"]["resource"]["source"] = json!(source);
-            let automatic = crate::agent_sessions::automatic_service_upgrade(source).unwrap();
-            let selected = crate::agent_sessions::service_upgrade(source).unwrap();
-            assert!(defer_upload(&row, &automatic), "{source}");
-            assert!(!defer_upload(&row, &selected), "{source}");
-            assert!(!defer_upload(&row, "500: Unknown tool"), "{source}");
-            row["path"] = json!(crate::selective_sharing::QUEUE_PATH);
-            assert!(!defer_upload(&row, &automatic), "{source}");
-        }
-        // Another source's update and Codex sessions never wait.
-        row["path"] = json!("/v2/sync/push");
-        let opencode = crate::agent_sessions::automatic_service_upgrade("opencode").unwrap();
-        row["value"]["resource"]["source"] = json!("pi");
-        assert!(!defer_upload(&row, &opencode));
-        row["value"]["resource"]["source"] = json!("codex");
-        assert!(!defer_upload(&row, &opencode));
     }
 
     #[test]

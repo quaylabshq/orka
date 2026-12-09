@@ -1321,7 +1321,7 @@ fn fake_opencode(home: &Path) -> PathBuf {
     fs::write(
         &script,
         format!(
-            "#!/bin/sh\nset -e\ncd '{0}'\necho \"$2 $4\" >> calls.log\n[ -f fail ] && exit 1\nif [ \"$2\" = list ]; then cat list.json; exit 0; fi\n[ -f \"$4.fail\" ] && exit 1\n[ -f \"$4.sleep\" ] && sleep \"$(cat \"$4.sleep\")\"\ncat \"$4.json\"\n",
+            "#!/bin/sh\nset -e\ncd '{0}'\necho \"$2 $4\" >> calls.log\n[ -f fail ] && exit 1\nif [ \"$2\" = list ]; then cat list.json; exit 0; fi\n[ -f \"$4.fail\" ] && exit 1\nif [ -f \"$4.sleep\" ]; then sleep \"$(cat \"$4.sleep\")\" & echo $! > \"$4.sleeping\"; wait $!; fi\ncat \"$4.json\"\n",
             fixtures.display()
         ),
     )
@@ -1974,7 +1974,8 @@ impl AgentSession {
             }
             "opencode" => {
                 let fixtures = home.join("opencode-fixtures");
-                let updated = prompts.len();
+                // OpenCode stamps each change in milliseconds.
+                let updated = chrono::Utc::now().timestamp_millis() + prompts.len() as i64;
                 let messages: Vec<_> = prompts
                     .iter()
                     .enumerate()
@@ -1996,7 +1997,7 @@ impl AgentSession {
                         .to_string(),
                 )
                 .unwrap();
-                self.touch_opencode(f, &"1".repeat(updated));
+                self.touch_opencode(f, &updated.to_string());
             }
             _ => {
                 use crate::antigravity_sessions::tests::{

@@ -139,7 +139,7 @@ For the Antigravity IDE or App, add the same server to its MCP config file. In t
 
 For a named Orka profile, add `--profile <name>` after `--orka-plugin`. Antigravity then has Orka's tools, but not the workflow skills or automatic context. To remove it, run `agy mcp remove orka` or delete the entry.
 
-OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your private Sessions collection, and you can share one from there. Connecting the plugin doesn't change which sessions are shared.
+OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your Sessions collection. Share one from there, or set the project to share sessions automatically. Connecting the plugin doesn't change which sessions are shared.
 
 ## Access and tools
 
