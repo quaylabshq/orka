@@ -96,6 +96,20 @@ impl Project {
                     _ => unexpected(request),
                 };
             }
+            // Enough of the service for `share`.
+            match (request.method.as_str(), path) {
+                ("GET", "/v2/cli/credential") => {
+                    return reply(200, json!({"accountId":ACCOUNT,"grant":{"write":true}}))
+                }
+                ("GET", "/v2/projects/capabilities") => {
+                    return reply(200, json!({"selectedSharing":1,"memoryHold":1}))
+                }
+                ("POST", "/v2/devices") | ("PUT", _) => return reply(200, json!({})),
+                ("POST", "/v2/sharing/selected") => {
+                    return reply(200, json!({"status":"published"}))
+                }
+                _ => {}
+            }
             if let Some(hash) = path.strip_prefix(&format!("/v2/blobs/{PROJECT}/")) {
                 return match stored.lock().unwrap().get(hash) {
                     Some(content) => bytes(content),
@@ -699,6 +713,35 @@ fn a_bad_download_fails_only_its_item() {
 }
 
 #[cfg(unix)]
+/// A pulled instruction file is yours to edit and share back, though Git
+/// ignores it through thencee's exclude block.
+#[test]
+fn pulled_instruction_files_can_be_shared_back() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    checkout.write("AGENTS.md", "Run the tests first.\n");
+    let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    let change = sent.last().unwrap().json();
+    assert_eq!(change["resource"]["resourceId"], AGENTS);
+    let current = project.resources.lock().unwrap().clone();
+    let shared = current.iter().find(|r| r["resourceId"] == AGENTS).unwrap();
+    assert_eq!(change["baseRevision"], shared["revision"]);
+
+    // Your own rules still decide.
+    checkout.write(".gitignore", "AGENTS.md\n");
+    let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Git ignores AGENTS.md"),
+        "{}",
+        run.stderr
+    );
+}
+
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")
         .arg(path)

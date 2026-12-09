@@ -339,12 +339,20 @@ fn git(root: &Path, args: &[&str]) -> Result<Output> {
         .map_err(|_| Error::failed("thencee needs Git. Install Git and try again."))
 }
 
-/// Mirrors `indexer::git_instruction_allowed` for a file in a checkout: `None`
-/// outside Git, otherwise whether Git would let it be committed.
+/// Mirrors `indexer::git_instruction_allowed` for a file in a checkout:
+/// whether Git would let it be committed. thencee's own block in the exclude
+/// file doesn't count, so a pulled instruction file can be shared back.
 pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
-    let output = git(root, &["check-ignore", "--quiet", "--", relative])?;
+    let output = git(root, &["check-ignore", "--verbose", "--", relative])?;
     match output.status.code() {
-        Some(0) => Ok(false),
+        // The rule that decided, as `<source>:<line>:<pattern>`.
+        Some(0) => managed(
+            root,
+            String::from_utf8_lossy(&output.stdout)
+                .split('\t')
+                .next()
+                .unwrap_or_default(),
+        ),
         Some(1) => Ok(true),
         _ => Err(Error::failed(format!(
             "Can't check Git's ignore rules for {relative}"
@@ -379,23 +387,7 @@ const BLOCK_END: &str = "# thencee: end";
 /// checkout's `info/exclude`, never `.gitignore`. The file is found the way
 /// the app's `env::files::exclude` finds it, so worktrees share it.
 pub fn exclude(root: &Path, paths: &BTreeSet<String>) -> Result<PathBuf> {
-    let output = git(
-        root,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/exclude",
-        ],
-    )?;
-    if !output.status.success() {
-        return Err(Error::failed("Can't find this checkout's Git exclude file"));
-    }
-    let file = PathBuf::from(
-        String::from_utf8(output.stdout)
-            .map_err(|_| "Invalid Git path")?
-            .trim_end_matches(['\r', '\n']),
-    );
+    let file = exclude_file(root)?;
     let current = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -414,6 +406,48 @@ pub fn exclude(root: &Path, paths: &BTreeSet<String>) -> Result<PathBuf> {
         crate::files::atomic(&file, updated.as_bytes())?;
     }
     Ok(file)
+}
+
+fn exclude_file(root: &Path) -> Result<PathBuf> {
+    let output = git(
+        root,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/exclude",
+        ],
+    )?;
+    if !output.status.success() {
+        return Err(Error::failed("Can't find this checkout's Git exclude file"));
+    }
+    Ok(PathBuf::from(
+        String::from_utf8(output.stdout)
+            .map_err(|_| "Invalid Git path")?
+            .trim_end_matches(['\r', '\n']),
+    ))
+}
+
+/// Whether a rule `git check-ignore --verbose` names is a line of thencee's
+/// block in the exclude file.
+fn managed(root: &Path, rule: &str) -> Result<bool> {
+    let Ok(text) = fs::read_to_string(exclude_file(root)?) else {
+        return Ok(false);
+    };
+    let mut inside = false;
+    for (index, line) in text.lines().enumerate() {
+        if line == BLOCK_START {
+            inside = true;
+        } else if line == BLOCK_END {
+            inside = false;
+        } else if let Some(source) = rule
+            .strip_suffix(&format!(":{}:{line}", index + 1))
+            .filter(|_| inside)
+        {
+            return Ok(Path::new(source).ends_with("info/exclude"));
+        }
+    }
+    Ok(false)
 }
 
 /// Replaces the managed block in an exclude file's text, keeping everything else.
