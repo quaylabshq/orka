@@ -156,12 +156,20 @@ fn another_profile_runs_its_own_hooks_and_connector() {
     );
 }
 
+/// A global `mcp_config.json` whose `orka` server is `server`, with a
+/// comment and trailing commas.
+fn global(server: &str) -> String {
+    format!("{{\n  // Added by hand\n  \"mcpServers\": {{\"orka\": {server},}},\n}}\n")
+}
+
 #[test]
-fn a_global_orka_server_gets_no_second_connector_and_is_never_written() {
+fn a_global_server_for_this_orka_gets_no_second_connector_and_is_never_written() {
     let s = setup();
-    let global = s.config.join("mcp_config.json");
-    let config = "{\n  // Added by hand\n  \"mcpServers\": {\"orka\": {\"command\": \"/Users/someone/orka/libexec/orka-mcp\", \"args\": [\"--orka-plugin\"],},},\n}\n";
-    fs::write(&global, config).unwrap();
+    let path = s.config.join("mcp_config.json");
+    let config = global(&format!(
+        r#"{{"command": "{ORKA}", "args": ["--orka-plugin"],}}"#
+    ));
+    fs::write(&path, &config).unwrap();
     let antigravity = s.antigravity(ORKA);
     assert_eq!(antigravity.install(None).status, Status::Installed);
     assert!(!s.plugin("mcp_config.json").exists());
@@ -169,16 +177,16 @@ fn a_global_orka_server_gets_no_second_connector_and_is_never_written() {
         antigravity.check_or_update(true, None).status,
         Status::UpToDate
     );
-    assert_eq!(fs::read_to_string(&global).unwrap(), config);
+    assert_eq!(fs::read_to_string(&path).unwrap(), config);
 
     // Without the person's server, an update adds the plugin's, and takes it
     // away again once theirs is back.
-    fs::remove_file(&global).unwrap();
+    fs::remove_file(&path).unwrap();
     let alone = s.antigravity(ORKA);
     assert_eq!(alone.inspect(None).status, Status::UpdateAvailable);
     assert_eq!(alone.check_or_update(true, None).status, Status::Updated);
     assert!(s.plugin("mcp_config.json").is_file());
-    fs::write(&global, config).unwrap();
+    fs::write(&path, &config).unwrap();
     let shared = s.antigravity(ORKA);
     assert_eq!(shared.inspect(None).status, Status::UpdateAvailable);
     assert_eq!(shared.check_or_update(true, None).status, Status::Updated);
@@ -192,8 +200,74 @@ fn a_global_orka_server_gets_no_second_connector_and_is_never_written() {
         removed.message.as_deref(),
         Some("The orka connector stays in Antigravity’s configuration until you remove it there.")
     );
-    assert_eq!(fs::read_to_string(&global).unwrap(), config);
+    assert_eq!(fs::read_to_string(&path).unwrap(), config);
     assert!(!s.config.join(PLUGIN).exists());
+}
+
+#[test]
+fn a_global_server_that_cant_run_this_orka_keeps_the_plugins_connector() {
+    for server in [
+        r#"{"command": "/Users/someone/orka/libexec/orka-mcp", "args": ["--orka-plugin"]}"#
+            .to_owned(),
+        format!(r#"{{"command": "{ORKA}", "args": ["--orka-plugin", "--profile", "work"]}}"#),
+        format!(r#"{{"command": "{ORKA}", "args": ["--orka-plugin"], "disabled": true}}"#),
+        r#"{"serverUrl": "https://example.com/mcp"}"#.to_owned(),
+    ] {
+        let s = setup();
+        let path = s.config.join("mcp_config.json");
+        let config = global(&server);
+        fs::write(&path, &config).unwrap();
+        let antigravity = s.antigravity(ORKA);
+        assert_eq!(
+            antigravity.install(None).status,
+            Status::Installed,
+            "{server}"
+        );
+        assert_eq!(
+            s.json("mcp_config.json")["mcpServers"]["orka"]["command"],
+            ORKA,
+            "{server}"
+        );
+        assert_eq!(
+            antigravity.inspect(None).status,
+            Status::UpToDate,
+            "{server}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), config);
+        let removed = antigravity.remove().unwrap();
+        assert!(removed.connector_removed, "{server}");
+        assert_eq!(removed.message, None, "{server}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), config);
+    }
+
+    // A server for this Orka that the person turns off brings the plugin's
+    // back with the next update.
+    let s = setup();
+    let path = s.config.join("mcp_config.json");
+    fs::write(
+        &path,
+        global(&format!(
+            r#"{{"command": "{ORKA}", "args": ["--orka-plugin"]}}"#
+        )),
+    )
+    .unwrap();
+    s.antigravity(ORKA).install(None);
+    assert!(!s.plugin("mcp_config.json").exists());
+    fs::write(
+        &path,
+        global(&format!(
+            r#"{{"command": "{ORKA}", "args": ["--orka-plugin"], "disabled": true}}"#
+        )),
+    )
+    .unwrap();
+    let antigravity = s.antigravity(ORKA);
+    assert_eq!(antigravity.inspect(None).status, Status::UpdateAvailable);
+    assert_eq!(
+        antigravity.check_or_update(true, None).status,
+        Status::Updated
+    );
+    assert!(s.plugin("mcp_config.json").is_file());
+    assert_eq!(antigravity.inspect(None).status, Status::UpToDate);
 }
 
 #[test]
@@ -249,12 +323,13 @@ fn update_keeps_a_skill_the_person_changed_and_replaces_orkas_other_files() {
 }
 
 #[test]
-fn another_plugin_in_orkas_folder_stops_the_install() {
+fn only_another_plugin_in_orkas_folder_stops_the_install() {
     // Orka's package for Claude Code, as `agy plugin install` copies it.
     let s = setup();
     let folder = s.config.join(PLUGIN);
     fs::create_dir_all(folder.join("skills/orka-operate")).unwrap();
-    fs::write(folder.join("plugin.json"), r#"{"name":"orka"}"#).unwrap();
+    let converted = r#"{"author":"Orka","name":"orka","version":"0.3.4"}"#;
+    fs::write(folder.join("plugin.json"), converted).unwrap();
     fs::write(
         folder.join("skills/orka-operate/SKILL.md"),
         bundled("orka/skills/orka-operate/SKILL.md"),
@@ -275,13 +350,71 @@ fn another_plugin_in_orkas_folder_stops_the_install() {
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
     assert_eq!(
         fs::read_to_string(folder.join("plugin.json")).unwrap(),
-        r#"{"name":"orka"}"#
+        converted
     );
 
-    // An empty folder holds no plugin.
+    // So does a folder without a manifest that holds something else.
     let s = setup();
-    fs::create_dir_all(s.config.join(PLUGIN)).unwrap();
-    assert_eq!(s.antigravity(ORKA).install(None).status, Status::Installed);
+    fs::create_dir_all(s.plugin("skills/their-skill")).unwrap();
+    assert_eq!(
+        s.antigravity(ORKA).install(None).status,
+        Status::InstallError
+    );
+    assert!(!s.plugin("plugin.json").exists());
+
+    // A `plugin.json` Orka wrote is still Orka's after the person edits it
+    // and Remove keeps it, so an install replaces it.
+    let s = setup();
+    s.antigravity(ORKA).install(None);
+    let mut manifest = s.json("plugin.json");
+    manifest["description"] = json!("Mine");
+    fs::write(s.plugin("plugin.json"), manifest.to_string()).unwrap();
+    let antigravity = s.antigravity(ORKA);
+    antigravity.remove().unwrap();
+    assert!(s.plugin("plugin.json").is_file());
+    assert_eq!(antigravity.install(None).status, Status::Installed);
+    assert_eq!(
+        fs::read(s.plugin("plugin.json")).unwrap(),
+        antigravity.setup.files[MANIFEST]
+    );
+}
+
+#[test]
+fn finders_ds_store_alone_doesnt_stop_the_install() {
+    for left in [None, Some(".DS_Store")] {
+        let s = setup();
+        fs::create_dir_all(s.config.join(PLUGIN)).unwrap();
+        if let Some(name) = left {
+            fs::write(s.plugin(name), [0u8; 8]).unwrap();
+        }
+        let installed = s.antigravity(ORKA).install(None);
+        assert_eq!(installed.status, Status::Installed, "{left:?}");
+        assert!(s.plugin("hooks.json").is_file());
+    }
+}
+
+#[test]
+fn install_after_a_remove_that_kept_an_edited_skill_keeps_it() {
+    let s = setup();
+    s.antigravity(ORKA).install(None);
+    let changed = s.plugin("skills/orka-operate/SKILL.md");
+    fs::write(&changed, "My own notes").unwrap();
+    let antigravity = s.antigravity(ORKA);
+    antigravity.remove().unwrap();
+    assert!(!s.plugin("plugin.json").exists());
+    let installed = antigravity.install(None);
+    assert_eq!(
+        installed.status,
+        Status::Installed,
+        "{:?}",
+        installed.message
+    );
+    assert_eq!(
+        installed.kept,
+        [s.plugin("skills/orka-operate").display().to_string()]
+    );
+    assert_eq!(fs::read_to_string(&changed).unwrap(), "My own notes");
+    assert_eq!(antigravity.inspect(None).status, Status::UpToDate);
 }
 
 #[test]

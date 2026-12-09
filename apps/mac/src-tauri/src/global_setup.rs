@@ -88,6 +88,14 @@ pub(super) enum Recorded {
     Found(Sidecar),
 }
 
+/// What the folder for Orka's plugin holds while Orka has recorded no setup.
+pub(super) enum PluginFolder {
+    /// Files an earlier Orka setup left, which an install may replace.
+    Orkas,
+    /// Another plugin under Orka's name, which Orka adds no files to.
+    Other(PathBuf),
+}
+
 /// What stops an install, update or removal of Orka's setup.
 pub(super) enum Problem {
     /// A link or a file where Orka needs a folder.
@@ -227,9 +235,10 @@ pub(super) trait Assistant {
     /// Adds the `orka` connector that runs `command`, or replaces it.
     fn register(&self, cli: &Path, command: &[String]) -> std::result::Result<(), Problem>;
 
-    /// A folder under `base` that holds another plugin under Orka's name, as
-    /// a whole, while Orka has recorded no setup. Orka adds no files to it.
-    fn other_plugin(&self, _base: &Path) -> Option<PathBuf> {
+    /// What the plugin folder under `base` holds while Orka has recorded no
+    /// setup, for an assistant that can tell by its contents. Otherwise only
+    /// Orka's sidecar shows that a file in the plugin folder is Orka's.
+    fn plugin_folder(&self, _base: &Path) -> Option<PluginFolder> {
         None
     }
 
@@ -470,17 +479,19 @@ pub(super) trait Assistant {
 
     /// Which of Orka's files an install or update writes into `base`. A file
     /// in the way is replaced only when it is Orka's: in the plugin folder,
-    /// while Orka's sidecar is there; in a skill folder, while it is
-    /// unchanged since Orka wrote it. A skill folder with any other differing
-    /// file is kept as it is. Anything else in the way stops the install.
+    /// while Orka's sidecar is there or the assistant finds Orka's files left
+    /// there; in a skill folder, while it is unchanged since Orka wrote it. A
+    /// skill folder with any other differing file is kept as it is. Anything
+    /// else in the way stops the install.
     fn plan(&self, base: &Path, recorded: &Recorded) -> std::result::Result<Plan, Problem> {
         let mut plan = Plan::default();
-        if let Some(folder) = self
-            .other_plugin(base)
-            .filter(|_| matches!(recorded, Recorded::Missing))
-        {
-            return Err(Problem::OtherPlugin(folder));
-        }
+        let left = match recorded {
+            Recorded::Missing => match self.plugin_folder(base) {
+                Some(PluginFolder::Other(folder)) => return Err(Problem::OtherPlugin(folder)),
+                found => matches!(found, Some(PluginFolder::Orkas)),
+            },
+            _ => false,
+        };
         for (path, bytes) in &self.setup().files {
             let (root, target) = owned(base, path)?;
             let current = match fs::symlink_metadata(&target) {
@@ -494,7 +505,7 @@ pub(super) trait Assistant {
                 continue;
             }
             let ours = current.is_none_or(|current| match (skill_folder(path), recorded) {
-                (None, recorded) => !matches!(recorded, Recorded::Missing),
+                (None, recorded) => left || !matches!(recorded, Recorded::Missing),
                 (Some(_), Recorded::Found(sidecar)) => sidecar
                     .files
                     .get(path)

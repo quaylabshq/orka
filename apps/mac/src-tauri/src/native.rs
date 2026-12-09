@@ -1379,15 +1379,16 @@ fn antigravity_hook(input: &Value) -> Result<Value> {
     let delivered = match event {
         "SessionStart" => vec![run("SessionStart", json!({"source":"startup"}))?],
         "PreInvocation" => {
-            let mut delivered = Vec::new();
-            if !delivered_to("antigravity", id)? {
-                delivered.push(run("SessionStart", json!({"source":"resume"}))?);
-            }
-            delivered.push(run(
+            let resume = if delivered_to("antigravity", id)? {
+                None
+            } else {
+                Some(run("SessionStart", json!({"source":"resume"}))?)
+            };
+            let prompt = run(
                 "UserPromptSubmit",
                 json!({"prompt":input["lastUserInput"].as_str().unwrap_or_default()}),
-            )?);
-            delivered
+            );
+            with_resume(resume, prompt)?
         }
         "Stop" => {
             run("Stop", json!({}))?;
@@ -1405,6 +1406,17 @@ fn antigravity_hook(input: &Value) -> Result<Value> {
     } else {
         json!({"injectSteps":steps})
     })
+}
+
+/// The context of a turn's first model call, after the resume step for a
+/// conversation Orka reaches mid-way. That step has already recorded its
+/// delivery, so its context goes out even when the prompt's step fails.
+fn with_resume(resume: Option<Value>, prompt: Result<Value>) -> Result<Vec<Value>> {
+    match (resume, prompt) {
+        (resume, Ok(prompt)) => Ok(resume.into_iter().chain([prompt]).collect()),
+        (Some(resume), Err(_)) => Ok(vec![resume]),
+        (None, Err(error)) => Err(error),
+    }
 }
 
 /// Whether Orka has delivered context to `tool`'s session `id` in any project.
