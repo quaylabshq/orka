@@ -352,21 +352,29 @@ const SETTINGS_LIMIT: u64 = 1024 * 1024;
 /// deliberately differs from the app's `plans::project_directory`, which uses
 /// `fs::read`: a checkout can hold a link to a pipe, which would block, or to
 /// a device, which would fill memory. thencee reads only a regular file,
-/// through any links, of at most 1 MiB. It checks the file it opened, so the
-/// path can't change in between, and opens a pipe without waiting.
+/// through any links, of at most 1 MiB. Anything else is refused before it
+/// is opened, as opening a device can do something. The file it opened is
+/// checked again, in case the path changed in between, and a pipe put there
+/// opens without waiting.
 fn settings_file(path: &Path) -> Result<Option<Vec<u8>>> {
+    let refused = || {
+        Error::failed(format!(
+            "Can't read {}: it isn't a regular file of at most 1 MiB",
+            paths::display(path)
+        ))
+    };
+    let Ok(metadata) = fs::metadata(path) else {
+        return Ok(None);
+    };
+    if !metadata.is_file() {
+        return Err(refused());
+    }
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
     let Ok(file) = options.open(path) else {
         return Ok(None);
-    };
-    let refused = || {
-        Error::failed(format!(
-            "Can't read {}: it isn't a regular file of at most 1 MiB",
-            paths::display(path)
-        ))
     };
     if !file
         .metadata()
@@ -416,23 +424,63 @@ mod tests {
             settings_file(&folder.path().join("missing.json")).unwrap(),
             None
         );
-        // A pipe is refused at once, without waiting for a writer.
+    }
+
+    /// A pipe or a device, also through a link, is refused before it is
+    /// opened: a writer waiting for the pipe's first reader keeps waiting.
+    #[cfg(unix)]
+    #[test]
+    fn special_files_are_refused_without_being_opened() {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let folder = tempfile::tempdir().unwrap();
         let pipe = folder.path().join("pipe.json");
         let made = std::process::Command::new("mkfifo")
             .arg(&pipe)
             .status()
             .unwrap();
         assert!(made.success());
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            sender.send(settings_file(&pipe).map_err(|error| error.message))
+        let piped = folder.path().join("piped.json");
+        std::os::unix::fs::symlink(&pipe, &piped).unwrap();
+        let device = folder.path().join("device.json");
+        std::os::unix::fs::symlink("/dev/null", &device).unwrap();
+
+        let (opened, writer_opened) = mpsc::channel();
+        let writing = pipe.clone();
+        let writer = std::thread::spawn(move || {
+            let file = fs::OpenOptions::new().write(true).open(&writing);
+            let _ = opened.send(());
+            file
         });
-        let read = receiver
-            .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("reading a pipe waited for a writer");
-        assert!(read
-            .unwrap_err()
-            .ends_with("isn't a regular file of at most 1 MiB"));
+        // Time for the writer to start waiting.
+        std::thread::sleep(Duration::from_millis(200));
+        for path in [pipe.clone(), piped, PathBuf::from("/dev/null"), device] {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                sender.send(settings_file(&path).map_err(|error| error.message))
+            });
+            let read = receiver
+                .recv_timeout(Duration::from_secs(10))
+                .expect("reading a pipe waited for a writer");
+            assert!(read
+                .unwrap_err()
+                .ends_with("isn't a regular file of at most 1 MiB"));
+        }
+        assert!(
+            writer_opened
+                .recv_timeout(Duration::from_millis(200))
+                .is_err(),
+            "thencee opened the pipe"
+        );
+        // Lets the writer go.
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&pipe)
+            .unwrap();
+        writer.join().unwrap().unwrap();
+        drop(reader);
     }
 
     fn file(hash: &str) -> Value {
