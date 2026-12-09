@@ -41,13 +41,15 @@ thread_local! {
 /// cannot use up every sync's time.
 static FAILED_EXPORTS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
 
-/// Sessions whose export a sync stopped when its time ran out, though they had
-/// not had a whole export's time. The next refresh exports them first.
+/// Sessions a sync ran out of time for before their export had all of a sync's
+/// time, whether it stopped the export or never started it. The next refresh
+/// exports them first.
 static CUT_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// Sessions whose export timed out with all of a sync's time since the last
-/// finished refresh. Later syncs skip them until the next interval.
-static WAITING_EXPORTS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// For each connected folder, the sessions whose export timed out with all of a
+/// sync's time since its last finished refresh. Its later syncs skip them until
+/// the next interval.
+static WAITING_EXPORTS: Mutex<BTreeMap<PathBuf, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
 /// How many times in a row a session's export timed out.
 #[cfg(test)]
@@ -326,6 +328,23 @@ pub(crate) fn refresh(
     relevant: &dyn Fn(&Path) -> bool,
     deadline: Option<Instant>,
 ) -> Result<bool> {
+    let refreshed = refresh_mirrors(db, root, relevant, deadline);
+    if deadline.is_some() && refreshed != Ok(false) {
+        // A sync's refresh that finished, or failed, ends the interval for
+        // this folder: the next one tries each waiting session again.
+        if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
+            waiting.remove(root);
+        }
+    }
+    refreshed
+}
+
+fn refresh_mirrors(
+    db: &rusqlite::Connection,
+    root: &Path,
+    relevant: &dyn Fn(&Path) -> bool,
+    deadline: Option<Instant>,
+) -> Result<bool> {
     let Some(binary) = binary() else {
         if only_unsupported() {
             return Err("Install OpenCode 2.4 or later to list its sessions.".into());
@@ -394,10 +413,15 @@ pub(crate) fn refresh(
             .is_ok_and(|failed| failed.contains_key(id))
     };
     let cut = |id: &str| CUT_EXPORTS.lock().is_ok_and(|cut| cut.contains(id));
+    let stop = |id: &str| {
+        if let Ok(mut cut) = CUT_EXPORTS.lock() {
+            cut.insert(id.to_owned());
+        }
+    };
     let waiting = |id: &str| {
         WAITING_EXPORTS
             .lock()
-            .is_ok_and(|waiting| waiting.contains(id))
+            .is_ok_and(|waiting| waiting.get(root).is_some_and(|ids| ids.contains(id)))
     };
     changed.sort_by_key(|(id, _)| (!cut(id), failed(id)));
     // A sync's refresh is finished once each changed session is exported or
@@ -411,6 +435,7 @@ pub(crate) fn refresh(
         let until = Instant::now() + COMMAND_TIMEOUT;
         let until = deadline.map_or(until, |deadline| deadline.min(until));
         if Instant::now() >= until {
+            stop(id);
             complete = false;
             continue;
         }
@@ -438,15 +463,16 @@ pub(crate) fn refresh(
         first = false;
         if exported.as_ref().is_err_and(|error| error == TIMED_OUT) {
             if cut_short {
-                if let Ok(mut cut) = CUT_EXPORTS.lock() {
-                    cut.insert(id.to_owned());
-                }
+                stop(id);
                 complete = false;
                 continue;
             }
             if whole {
                 if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
-                    waiting.insert(id.to_owned());
+                    waiting
+                        .entry(root.to_owned())
+                        .or_default()
+                        .insert(id.to_owned());
                 }
             }
         }
@@ -481,12 +507,6 @@ pub(crate) fn refresh(
             }
         }
         failures.extend(result.err());
-    }
-    if deadline.is_some() && complete {
-        // The next interval tries each waiting session again.
-        if let Ok(mut waiting) = WAITING_EXPORTS.lock() {
-            waiting.clear();
-        }
     }
     if !failures.is_empty() {
         // A sync that left changed sessions unexported continues at the next

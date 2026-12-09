@@ -1475,9 +1475,21 @@ async fn opencode_exports_that_time_out_with_a_whole_sync_wait_for_the_next_inte
     };
     later(&f);
 
-    // Each has one sync's whole time, then the refresh is finished.
+    // Each has one sync's whole time, then the refresh is finished. Another
+    // folder's refresh finishing in between does not end this one's interval.
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(timeouts(), [1, 0]);
+    let elsewhere = f._home.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    assert_eq!(
+        crate::opencode_sessions::refresh(
+            &f.db,
+            &elsewhere,
+            &|_: &Path| false,
+            Some(Instant::now() + Duration::from_secs(2)),
+        ),
+        Ok(true)
+    );
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(timeouts(), [1, 1]);
     let before = opencode_calls(&f);
@@ -1487,6 +1499,39 @@ async fn opencode_exports_that_time_out_with_a_whole_sync_wait_for_the_next_inte
     // The next interval tries them again.
     later(&f);
     indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(timeouts(), [2, 1]);
+}
+
+#[tokio::test]
+async fn an_opencode_export_waiting_when_a_refresh_fails_is_tried_in_the_next_interval() {
+    let (f, _service, _owner) = connected(service_for("opencode", true)).await;
+    let template = AgentSession::start(&f, "opencode");
+    indexer::scan(&f.db, &f.project).unwrap();
+    let stuck = [(); 2].map(|_| new_opencode_id());
+    for id in &stuck {
+        listed_opencode(&f, &template, id, "10", false);
+    }
+    crate::opencode_sessions::TEST_EXPORTS.with(|time| time.set(Some(Duration::from_secs(2))));
+    let timeouts = || {
+        stuck
+            .clone()
+            .map(|id| crate::opencode_sessions::timeouts(&id))
+    };
+    later(&f);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(timeouts(), [1, 0]);
+
+    // The next sync cannot list OpenCode's sessions, which ends the interval.
+    let fail = f._home.path().join("opencode-fixtures/fail");
+    fs::write(&fail, "").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    fs::remove_file(&fail).unwrap();
+
+    // The next interval tries each again.
+    later(&f);
+    for _ in 0..2 {
+        indexer::scan(&f.db, &f.project).unwrap();
+    }
     assert_eq!(timeouts(), [2, 1]);
 }
 
@@ -1502,11 +1547,12 @@ async fn a_stuck_opencode_export_is_counted_while_other_sessions_keep_changing()
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(crate::opencode_sessions::timeouts(&stuck), 1);
 
-    // In the next interval a new session changes before each sync. The stuck
-    // session still has one sync's whole time, so its timeouts are counted.
+    // In the next interval a new session changes before each sync. The first
+    // uses all of its sync's time, so that sync never starts the stuck session.
+    // The next sync starts with it, so its timeout is counted.
     later(&f);
-    for _ in 0..2 {
-        listed_opencode(&f, &template, &new_opencode_id(), "0", true);
+    for sleep in ["10", "0"] {
+        listed_opencode(&f, &template, &new_opencode_id(), sleep, true);
         indexer::scan(&f.db, &f.project).unwrap();
     }
     assert_eq!(crate::opencode_sessions::timeouts(&stuck), 2);
@@ -1609,6 +1655,54 @@ async fn a_pi_fork_of_a_shared_session_names_it() {
     assert_eq!(pushed[0]["contextSources"], json!([id]));
 }
 
+/// A Pi session here that continues a handoff from `parent`.
+fn handoff_continuation(f: &Fixture, parent: &Value) -> String {
+    let handoff = f._home.path().join("handoff.md");
+    fs::write(&handoff, "Handoff").unwrap();
+    crate::session_forks::handoff(&f.db, parent, "pi", "terminal", &handoff).unwrap();
+    let continued = uuid::Uuid::new_v4().to_string();
+    fs::write(
+        pi_path(&continued),
+        native::encode(&[
+            json!({"type":"session","version":3,"id":continued,"cwd":f.root}),
+            json!({"type":"message","id":"user-0","parentId":null,"message":{"role":"user","content":format!("Continue from {}", handoff.display())}}),
+            json!({"type":"message","id":"assistant-0","parentId":"user-0","message":{"role":"assistant","content":"Continued"}}),
+        ]),
+    )
+    .unwrap();
+    continued
+}
+
+#[tokio::test]
+async fn a_fork_of_a_handoff_continuation_is_checked_at_the_id_the_library_lists() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
+    let teammate = teammates_session(&f, "pi");
+    let teammate_id = teammate["resourceId"].as_str().unwrap();
+    let continued = handoff_continuation(&f, &teammate);
+    // The continuation, at the id a scan gives it, was removed from the team.
+    let logical = format!("pi/forks/{teammate_id}/terminal/{continued}");
+    let id = indexer::agent_session_id(&f.db, &f.project, "pi", &continued, &logical).unwrap();
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        &id,
+        project,
+        &json!({"resourceId":id,"projectId":project,"kind":"session","source":"pi","logicalPath":logical,"title":"Continued","owner":owner,"revision":2,"deleted":true,"files":[]}),
+    )
+    .unwrap();
+
+    // A fork of it is not shared automatically.
+    pi_session(&f, json!({"parentSession": pi_path(&continued)}));
+    for _ in 0..2 {
+        later(&f);
+        sync_once(&f, &owner).await;
+    }
+    assert_eq!(service.pushed("pi"), Vec::<Value>::new());
+    assert_eq!(library_id(&f, &continued), id);
+}
+
 #[tokio::test]
 async fn a_fork_of_a_held_handoff_continuation_is_held_too() {
     for change in ["removed", "hidden"] {
@@ -1616,20 +1710,7 @@ async fn a_fork_of_a_held_handoff_continuation_is_held_too() {
         fs::create_dir_all(crate::pi_sessions::directory().unwrap()).unwrap();
         let teammate = teammates_session(&f, "pi");
         let teammate_id = teammate["resourceId"].as_str().unwrap();
-        // A handoff from the teammate's session, continued in Pi here.
-        let handoff = f._home.path().join("handoff.md");
-        fs::write(&handoff, "Handoff").unwrap();
-        crate::session_forks::handoff(&f.db, &teammate, "pi", "terminal", &handoff).unwrap();
-        let continued = uuid::Uuid::new_v4().to_string();
-        fs::write(
-            pi_path(&continued),
-            native::encode(&[
-                json!({"type":"session","version":3,"id":continued,"cwd":f.root}),
-                json!({"type":"message","id":"user-0","parentId":null,"message":{"role":"user","content":format!("Continue from {}", handoff.display())}}),
-                json!({"type":"message","id":"assistant-0","parentId":"user-0","message":{"role":"assistant","content":"Continued"}}),
-            ]),
-        )
-        .unwrap();
+        let continued = handoff_continuation(&f, &teammate);
         // The teammate's session is then removed from the team, or hidden.
         let mut pulled = teammate.clone();
         pulled["revision"] = json!(4);
