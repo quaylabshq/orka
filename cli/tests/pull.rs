@@ -502,21 +502,25 @@ fn pull_writes_what_the_app_writes() {
 }
 
 /// Git still sees what thencee didn't write: a committed copy of a shared
-/// skill, and, once thencee holds files in the checkout, a file of yours
-/// that already has the text of an item the team adds.
+/// skill, and a file of yours that already has the text of an item, at the
+/// first pull and once thencee holds files in the checkout.
 #[test]
 fn git_still_sees_what_thencee_did_not_write() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    // A committed copy of the shared skill.
+    // A committed copy of the shared skill, and an AGENTS.md of yours that
+    // already has the shared text.
     for (path, text) in project.texts(SKILL) {
         checkout.write(&format!(".agents/skills/review/{path}"), &text);
     }
     git(&checkout.root, &["add", ".agents"]);
     git(&checkout.root, &["commit", "--quiet", "-m", "Skill"]);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
     let output = pull(&home, &checkout);
     // One copy is yours and unchanged; thencee adds the other.
     assert_eq!(output["kinds"]["skills"], counts(1, 0, 0, 0));
+    assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
 
     let rules = "Rules for the library.\n";
     checkout.write("lib/AGENTS.md", rules);
@@ -528,16 +532,88 @@ fn git_still_sees_what_thencee_did_not_write() {
     );
     let output = pull(&home, &checkout);
     assert_eq!(output["kinds"]["instructions"], counts(0, 0, 3, 0));
+    assert_eq!(output["yours"], json!(["AGENTS.md", "lib/AGENTS.md"]));
 
     let block = exclude_block(&checkout);
     assert!(block.contains(&"/.claude/skills/review/".to_owned()));
     assert!(!block.contains(&"/.agents/skills/review/".to_owned()));
+    assert!(!block.contains(&"/AGENTS.md".to_owned()));
     assert!(!block.contains(&"/lib/AGENTS.md".to_owned()));
     // A new file of yours in the committed skill folder still shows.
     checkout.write(".agents/skills/review/notes.md", "Mine.\n");
     assert_eq!(
         untracked(&checkout),
-        [".agents/skills/review/notes.md", "lib/AGENTS.md"]
+        [
+            ".agents/skills/review/notes.md",
+            "AGENTS.md",
+            "lib/AGENTS.md"
+        ]
+    );
+}
+
+/// Files you wrote and shared, then pulled for the first time, stay yours
+/// whatever they hold: the summary names them, Git shows them, a team edit
+/// waits beside them, and a deletion upstream leaves them.
+#[test]
+fn files_you_shared_stay_yours_at_the_first_pull() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let deploy = "4d000000-0000-4000-8000-000000000003";
+    let skill = "---\nname: deploy\n---\nShip it.\n";
+    project.add(SKILL, deploy, "deploy", &[("SKILL.md", skill)]);
+    let rules = project.text(AGENTS);
+    checkout.write("AGENTS.md", &rules);
+    checkout.write(".claude/skills/deploy/SKILL.md", skill);
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["yours"],
+        json!([".claude/skills/deploy/", "AGENTS.md"])
+    );
+    let shown = untracked(&checkout);
+    for path in ["AGENTS.md", ".claude/skills/deploy/SKILL.md"] {
+        assert!(shown.contains(&path.to_owned()), "{path}: {shown:?}");
+    }
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["reason"], "unrecorded");
+    assert_eq!(checkout.read("AGENTS.md"), rules);
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+
+    project.delete(AGENTS);
+    project.delete(deploy);
+    let output = pull(&home, &checkout);
+    let removed = output["removed"].as_array().unwrap();
+    for path in ["AGENTS.md", ".claude/skills/deploy/SKILL.md"] {
+        assert!(!removed.contains(&json!(path)), "{path}: {removed:?}");
+        assert!(checkout.root.join(path).exists(), "{path}");
+    }
+}
+
+/// A file of yours in another worktree that already has an item's text
+/// stays yours at that worktree's first pull, and in every worktree.
+#[test]
+fn an_identical_file_in_another_worktree_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let other = add_worktree(&home, &checkout, "app-other");
+    fs::write(other.join("AGENTS.md"), project.text(AGENTS)).unwrap();
+
+    let output = pull_at(&home, &other);
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+
+    project.delete(AGENTS);
+    pull_at(&home, &other);
+    assert_eq!(
+        fs::read_to_string(other.join("AGENTS.md")).unwrap(),
+        project.text(AGENTS)
     );
 }
 
@@ -1878,7 +1954,8 @@ fn a_new_home_finds_the_checkouts_record() {
     fresh.sign_in(&project.server.origin, json!({"write":true}));
     assert_eq!(fresh.run(&checkout.root, &["link"]).code, 0);
 
-    pull(&fresh, &checkout);
+    let output = pull(&fresh, &checkout);
+    assert_eq!(output["yours"], json!(["lib/AGENTS.md"]));
     assert_eq!(shown(&checkout.root), "?? lib/AGENTS.md\n");
     project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
     project.delete(library);

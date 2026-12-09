@@ -6,9 +6,9 @@
 //! is staged beside it: when someone changed it since the last pull, when
 //! thencee didn't write it, when Git tracks it, or when it needs review.
 //!
-//! A file is thencee's only once thencee wrote it, or, in a checkout where
-//! thencee holds nothing yet, when it is exactly what thencee would write.
-//! Files of an item that this pull leaves out stay; only an upstream
+//! A file is thencee's only once thencee wrote it, whatever it holds: one
+//! that already has the team's version, such as a file you shared, stays
+//! yours. Files of an item that this pull leaves out stay; only an upstream
 //! deletion, or a move to another destination, removes them, and only when
 //! nobody changed them.
 
@@ -48,14 +48,6 @@ pub struct State {
     /// item's resource ID.
     #[serde(default)]
     pub items: BTreeMap<String, String>,
-}
-
-impl State {
-    /// Whether thencee holds nothing in the checkout: there is no record of
-    /// a pull there, or one that wrote, staged and kept nothing.
-    fn holds_nothing(&self) -> bool {
-        self.files.is_empty() && self.staged.is_empty() && self.items.is_empty()
-    }
 }
 
 /// Where the record of the last pull in the checkout at `root` is kept: in
@@ -150,6 +142,10 @@ pub struct Report {
     /// Files and skill folders of items this pull left out. They stay, and
     /// stay recorded, as the app keeps files when access is hidden.
     pub absent: Vec<String>,
+    /// Files and skill folders that already had the team version, but that
+    /// thencee didn't write and Git doesn't track, folders ending in `/`.
+    /// They stay yours.
+    pub yours: Vec<String>,
 }
 
 /// The old files of a deleted or moved item, kept together because one of
@@ -184,14 +180,7 @@ pub fn apply(
     let mut staged_items = BTreeMap::new();
     let mut items = BTreeMap::new();
     let mut outcomes = Vec::new();
-    // Where thencee holds nothing yet, as at a checkout's first pull or after
-    // the checkout moved with its Git folder, which leaves its record behind,
-    // a file that is exactly what thencee would write is taken as thencee's,
-    // so a moved checkout recovers. That hides nothing you changed: the file
-    // is the team's version, and from then on a pull replaces or removes it,
-    // as any file thencee wrote, only while it stays that way. A file Git
-    // tracks, or one that needs review, is never taken.
-    let adopting = previous.holds_nothing();
+    let mut identical = BTreeSet::new();
     // The items whose skill folder another item now takes and you added a
     // file to. That folder is yours, as a deleted skill's is: the item
     // planned there is staged beside it, and nothing in it is recorded.
@@ -230,11 +219,7 @@ pub fn apply(
             // it: the last pull did, or it was thencee's, a pull staged this
             // version beside your changes, and you took it. The staged version
             // of a file thencee never wrote stays yours once you take it.
-            // Where thencee holds nothing yet, it is taken (see `adopting`).
             Outcome::Unchanged if !recorded.is_empty() && took_staged(unit, &previous.staged) => {
-                targets(&unit.files)
-            }
-            Outcome::Unchanged if adopting && !unit.review && !tracks(tracked, unit) => {
                 targets(&unit.files)
             }
             Outcome::Unchanged => unit
@@ -275,6 +260,22 @@ pub fn apply(
         };
         if let Some(id) = id.filter(|_| !written.is_empty() || taken) {
             items.insert(unit.path.clone(), id.clone());
+        }
+        // A shared item's file or skill folder that already has the team
+        // version, but that nothing here records, because thencee didn't
+        // write it and you didn't take it from a staged copy, such as one you
+        // shared, stays yours, and the summary says so. One Git tracks is
+        // yours as plainly, so it isn't named.
+        if id.is_some()
+            && outcome == Outcome::Unchanged
+            && !items.contains_key(&unit.path)
+            && !tracks(tracked, unit)
+        {
+            identical.insert(if unit.folder {
+                format!("{}/", unit.path)
+            } else {
+                unit.path.clone()
+            });
         }
         files.extend(written);
         outcomes.push(outcome);
@@ -435,6 +436,7 @@ pub fn apply(
         removed,
         kept,
         absent,
+        yours: identical.into_iter().collect(),
     })
 }
 
@@ -970,86 +972,69 @@ mod tests {
         );
     }
 
-    /// Where thencee holds nothing yet, a file that already matches is
-    /// thencee's: a later version replaces it. One Git tracks, or that needs
-    /// review, isn't.
+    /// A file that already matches the team version stays yours, whether
+    /// thencee holds nothing in the checkout yet or holds other files there:
+    /// nothing records it, the report names it, an upstream deletion leaves
+    /// it, and a later version waits beside it.
     #[test]
-    fn identical_files_are_adopted_where_thencee_holds_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("AGENTS.md"), "shared").unwrap();
-        let (unit, content) = item("a", "AGENTS.md", b"shared");
-        let tracked = BTreeSet::from(["AGENTS.md".to_owned()]);
-        let report = apply(
-            root.path(),
-            std::slice::from_ref(&unit),
-            &content,
-            &State::default(),
-            &tracked,
-            &BTreeSet::new(),
-        )
-        .unwrap();
-        assert!(report.state.files.is_empty());
-        let mut review = unit.clone();
-        review.review = true;
-        let report = run(root.path(), &[review], &content, &State::default());
-        assert!(report.state.files.is_empty());
+    fn identical_files_stay_yours() {
+        let (memory, memory_content) = item("m", ".thencee/memory/m.md", b"m");
+        for holding in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut content = memory_content.clone();
+            let held = if holding {
+                run(
+                    root.path(),
+                    std::slice::from_ref(&memory),
+                    &content,
+                    &State::default(),
+                )
+                .state
+            } else {
+                State::default()
+            };
+            let others: Vec<Unit> = if holding {
+                vec![memory.clone()]
+            } else {
+                Vec::new()
+            };
+            fs::write(root.path().join("AGENTS.md"), "shared").unwrap();
+            let (unit, more) = item("a", "AGENTS.md", b"shared");
+            content.extend(more);
+            // A file of thencee's own, such as the memory index, which no
+            // shared item stands behind, is never named.
+            fs::write(root.path().join("INDEX.md"), "index").unwrap();
+            let (mut index, more) = file_unit("INDEX.md", b"index");
+            index.resource_id = None;
+            content.extend(more);
+            let units = [others.clone(), vec![index, unit]].concat();
+            let report = run(root.path(), &units, &content, &held);
+            assert_eq!(report.outcomes.last(), Some(&Outcome::Unchanged));
+            assert!(!report.state.files.contains_key("AGENTS.md"));
+            assert!(!report.state.items.contains_key("AGENTS.md"));
+            assert_eq!(report.yours, ["AGENTS.md"]);
 
-        let report = run(
-            root.path(),
-            std::slice::from_ref(&unit),
-            &content,
-            &State::default(),
-        );
-        assert_eq!(report.outcomes, [Outcome::Unchanged]);
-        assert_eq!(report.state.files["AGENTS.md"], digest(b"shared"));
-        assert_eq!(report.state.items["AGENTS.md"], "a");
-        let (newer, content) = item("a", "AGENTS.md", b"newer");
-        let report = run(root.path(), &[newer], &content, &report.state);
-        assert_eq!(report.outcomes, [Outcome::Updated]);
-        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"newer");
-    }
+            let report = apply(
+                root.path(),
+                &others,
+                &content,
+                &report.state,
+                &BTreeSet::new(),
+                &ids(&["a"]),
+            )
+            .unwrap();
+            assert!(report.removed.is_empty());
+            assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
 
-    /// Where thencee holds something, a file that already matches stays
-    /// yours: an upstream deletion leaves it, and a later version waits
-    /// beside it.
-    #[test]
-    fn identical_files_stay_yours_where_thencee_holds_something() {
-        let root = tempfile::tempdir().unwrap();
-        let (memory, mut content) = item("m", ".thencee/memory/m.md", b"m");
-        let held = run(
-            root.path(),
-            std::slice::from_ref(&memory),
-            &content,
-            &State::default(),
-        );
-        fs::write(root.path().join("AGENTS.md"), "shared").unwrap();
-        let (unit, more) = item("a", "AGENTS.md", b"shared");
-        content.extend(more);
-        let report = run(root.path(), &[memory.clone(), unit], &content, &held.state);
-        assert_eq!(report.outcomes, [Outcome::Unchanged, Outcome::Unchanged]);
-        assert!(!report.state.files.contains_key("AGENTS.md"));
-        assert!(!report.state.items.contains_key("AGENTS.md"));
-
-        let report = apply(
-            root.path(),
-            std::slice::from_ref(&memory),
-            &content,
-            &report.state,
-            &BTreeSet::new(),
-            &ids(&["a"]),
-        )
-        .unwrap();
-        assert!(report.removed.is_empty());
-        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
-
-        let (newer, more) = item("a", "AGENTS.md", b"newer");
-        content.extend(more);
-        let report = run(root.path(), &[memory, newer], &content, &report.state);
-        assert_eq!(
-            report.outcomes,
-            [Outcome::Unchanged, staged(Reason::Unrecorded)]
-        );
-        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
+            let (newer, more) = item("a", "AGENTS.md", b"newer");
+            content.extend(more);
+            let units = [others, vec![newer]].concat();
+            let report = run(root.path(), &units, &content, &report.state);
+            assert_eq!(report.outcomes.last(), Some(&staged(Reason::Unrecorded)));
+            assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
+            // The summary lists it as staged instead.
+            assert!(report.yours.is_empty());
+        }
     }
 
     /// The staged version of a file thencee never wrote stays yours once
@@ -1080,6 +1065,8 @@ mod tests {
             );
             assert_eq!(report.outcomes, [Outcome::Unchanged]);
             assert!(report.state.files.is_empty());
+            // You chose it, so the report doesn't name it again.
+            assert!(report.yours.is_empty());
         }
     }
 

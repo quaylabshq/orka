@@ -473,6 +473,12 @@ fn summary(
             ));
         }
     }
+    if !report.yours.is_empty() {
+        text.push_str("Already the team version, but not written by thencee, so left as yours:\n");
+        for path in &report.yours {
+            text.push_str(&format!("  {path}\n"));
+        }
+    }
     let waiting = staged
         .iter()
         .filter(|item| item["stagedBefore"] == true)
@@ -573,6 +579,7 @@ fn summary(
             "governed": governed,
             "kinds": kinds,
             "staged": staged,
+            "yours": report.yours,
             "removed": report.removed,
             "kept": kept,
             "notInPull": report.absent,
