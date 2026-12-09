@@ -396,6 +396,11 @@ export function ResourceMenuProvider({
               uploadId: request.upload.id,
             }}
             title={request.upload.title ?? "Queued upload"}
+            consumer={isConsumer(
+              props.state.projects.find(
+                (project) => project.id === request.upload.project,
+              ),
+            )}
             stale={
               !props.state.outbox.some(
                 (upload) =>

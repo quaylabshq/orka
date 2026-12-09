@@ -23,6 +23,8 @@ export async function syncAttentionFixture(
     sessionRecovery?: boolean;
     queuedPlanContent?: string;
     planUnavailable?: "deleted" | "missing";
+    /** This user became a consumer in Product after queuing. */
+    consumer?: boolean;
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -99,8 +101,12 @@ export async function syncAttentionFixture(
             id: "one",
             name: "Product",
             path: "/synthetic/product",
-            role: "owner",
+            role: options.consumer ? "member" : "owner",
             governed: true,
+            ...(options.consumer && {
+              knowledgeRoles: true,
+              knowledgeRole: "consumer",
+            }),
           },
           { id: "two", name: "Docs", path: "/synthetic/docs", role: "owner" },
         ],

@@ -311,6 +311,10 @@ pub(crate) async fn preview(db: &Connection, input: &Value) -> Result<Value> {
 }
 
 pub(crate) async fn retry(db: &Connection, input: &Value) -> Result<Value> {
+    // The service refuses a consumer's upload, so it isn't queued again.
+    if active_context(db, input)?["knowledgeRole"] == "consumer" {
+        return Err(sync::CONSUMER_NOTICE.into());
+    }
     let preview = saved_preview(db, input)?;
     if preview["kind"] == "memory" {
         if preview["result"].is_object() {

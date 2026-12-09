@@ -63,6 +63,67 @@ for (const width of [1160, 900])
     });
   });
 
+test("a consumer reviews a queued upload but can’t queue it again", async ({
+  page,
+}) => {
+  await syncAttentionFixture(page, { planUploadReview: true, consumer: true });
+  await page.goto("/");
+  const review = await openReview(page);
+  await expect(review).toContainText("Queued milestone");
+  await expect(review).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  const actions = review.locator(".ui-modal-footer").getByRole("button");
+  await expect(actions).toHaveText(["Close"]);
+  await actions.click();
+  await expect(review).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      window.attentionFixture.calls.filter(
+        (call) => call.args?.action === "retry-upload",
+      ),
+    ),
+  ).toEqual([]);
+});
+
+test("a consumer can still keep a queued memory as a private draft", async ({
+  page,
+}) => {
+  await syncAttentionFixture(page, {
+    memoryUploadReview: "held",
+    consumer: true,
+  });
+  await page.goto("/");
+  await page.locator(".workspace-header .sync-status").click();
+  await page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .getByRole("listitem")
+    .filter({ hasText: "Release notes" })
+    .getByRole("button", { name: "Review Release notes", exact: true })
+    .click();
+  const review = page.getByRole("dialog", { name: "Review queued upload" });
+  await expect(review).toContainText("rollback steps");
+  await expect(review).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  const actions = review.locator(".ui-modal-footer").getByRole("button");
+  await expect(actions).toHaveText(["Cancel", "Keep as private draft"]);
+  await review
+    .getByRole("button", { name: "Keep as private draft", exact: true })
+    .click();
+  await expect(review).toHaveCount(0);
+  expect(
+    await page.evaluate(() =>
+      window.attentionFixture.calls
+        .map((call) => call.args?.action)
+        .filter(
+          (action) =>
+            action === "retry-upload" || action === "keep-upload-local",
+        ),
+    ),
+  ).toEqual(["keep-upload-local"]);
+});
+
 test("long changed lines wrap inside the review", async ({ page }) => {
   await syncAttentionFixture(page, {
     planUploadReview: true,
