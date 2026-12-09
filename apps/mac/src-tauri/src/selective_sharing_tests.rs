@@ -524,9 +524,25 @@ async fn a_consumer_is_refused_before_a_selected_share_is_previewed_or_queued() 
             selective_sharing::command(action, &request)
                 .await
                 .unwrap_err(),
-            crate::sync::CONSUMER_NOTICE
+            "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor."
         );
     }
+    // Only the Owner changes an Admin's knowledge role.
+    f.project["role"] = json!("admin");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    assert_eq!(
+        selective_sharing::command("share_selected", &request)
+            .await
+            .unwrap_err(),
+        "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner to make you a contributor."
+    );
     assert!(f.outbox().is_empty());
 }
 

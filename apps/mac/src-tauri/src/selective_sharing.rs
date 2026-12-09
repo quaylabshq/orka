@@ -958,7 +958,7 @@ async fn command_bound(
     match action {
         // The service refuses a consumer's share, so nothing is prepared or queued.
         "preview_share" | "share_selected" if project["knowledgeRole"] == "consumer" => {
-            Err(sync::CONSUMER_NOTICE.into())
+            Err(sync::consumer_refusal(&project))
         }
         "list_local_resources" => catalog(&db, &project, input),
         "preview_share" => {

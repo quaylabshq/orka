@@ -126,7 +126,7 @@ async fn a_consumer_cannot_queue_a_reviewed_upload_again() {
     .unwrap();
     assert_eq!(
         upload_review::retry(&f.db, &input).await.unwrap_err(),
-        crate::sync::CONSUMER_NOTICE
+        "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor."
     );
     assert_eq!(f.outbox(), vec![original]);
 }
