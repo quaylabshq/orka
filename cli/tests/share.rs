@@ -34,6 +34,8 @@ struct Service {
     catalog: Arc<Mutex<Value>>,
     /// Whether device registration is refused.
     refuse_devices: Arc<AtomicBool>,
+    /// Whether uploads are refused, with a long answer.
+    refuse_uploads: Arc<AtomicBool>,
     /// The project list.
     projects: Arc<Mutex<Value>>,
 }
@@ -50,7 +52,9 @@ impl Service {
             json!({"owner":false,"access":{"plan":{"create":"suggest"},"skill":{"create":"publish"}}}),
         ));
         let refuse_devices = Arc::new(AtomicBool::new(false));
+        let refuse_uploads = Arc::new(AtomicBool::new(false));
         let (granted, rules, refused) = (grant.clone(), catalog.clone(), refuse_devices.clone());
+        let uploads_refused = refuse_uploads.clone();
         let source = fixture["sourceId"].clone();
         // The project already has AGENTS.md at revision 2. A published share
         // becomes the item's next revision.
@@ -88,6 +92,11 @@ impl Service {
                 ("GET", "/v2/cli/credential") => reply(
                     200,
                     json!({"accountId":ACCOUNT,"expiresAt":"2099-01-01T00:00:00Z","grant":*granted.lock().unwrap()}),
+                ),
+                // Words past the first 64 KiB of an answer aren't read.
+                ("PUT", _) if uploads_refused.load(Ordering::SeqCst) => reply(
+                    500,
+                    json!({"padding":"x".repeat(80 * 1024),"error":"Upload refused"}),
                 ),
                 ("PUT", _) if path.starts_with(&format!("/v2/blobs/{project}/")) => {
                     reply(200, json!({}))
@@ -152,6 +161,7 @@ impl Service {
             grant,
             catalog,
             refuse_devices,
+            refuse_uploads,
             projects,
         }
     }
@@ -533,6 +543,26 @@ fn a_refused_device_is_not_registered_again() {
         run.stderr
     );
     assert_eq!(service.server.find("POST", "/v2/devices").len(), 1);
+    assert!(service
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
+}
+
+/// A refused upload's answer is read only up to 64 KiB, as every error
+/// answer is.
+#[test]
+fn a_refused_upload_is_read_only_so_far() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let path = place(&home, &checkout, &service.case("memory"));
+    service.refuse_uploads.store(true, Ordering::SeqCst);
+    let run = home.run(&checkout.root, &["share", &path]);
+    assert_eq!(run.code, 1);
+    assert_eq!(
+        run.stderr,
+        "thencee: The server refused the request (HTTP 500).\n"
+    );
     assert!(service
         .server
         .find("POST", "/v2/sharing/selected")

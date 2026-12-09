@@ -150,9 +150,7 @@ impl Api {
             .map_err(|_| self.unreachable())?;
         let status = response.status().as_u16();
         if !response.status().is_success() {
-            let mut text = Vec::new();
-            let _ = response.take(64 * 1024).read_to_end(&mut text);
-            let error = failure(status, &serde_json::from_slice(&text).unwrap_or_default());
+            let error = refused(status, response);
             return match error.kind {
                 crate::error::Kind::SignIn => Err(error),
                 _ => Ok(Err(error.message)),
@@ -179,10 +177,16 @@ impl Api {
         if response.status().is_success() {
             return Ok(());
         }
-        let status = response.status().as_u16();
-        let body = response.json().unwrap_or_default();
-        Err(failure(status, &body))
+        Err(refused(response.status().as_u16(), response))
     }
+}
+
+/// The error a refusal explains, read from at most the first 64 KiB of the
+/// answer, so a wrong answer can't fill memory.
+fn refused(status: u16, answer: impl Read) -> Error {
+    let mut text = Vec::new();
+    let _ = answer.take(64 * 1024).read_to_end(&mut text);
+    failure(status, &serde_json::from_slice(&text).unwrap_or_default())
 }
 
 pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes, reconnect Hosted MCP with \"Save changes from the thencee CLI\" turned on, ask your assistant for a new ticket, and run `thencee login --ticket <ticket>` again.";
