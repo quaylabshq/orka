@@ -140,55 +140,49 @@ export function QueuedUploadReview({
       closeLabel="Close queued upload review"
       closeDisabled={busy}
       footer={
-        consumer && preview?.kind !== "memory" ? (
-          <Button size="sm" disabled={busy} onClick={onClose}>
-            Close
-          </Button>
-        ) : (
-          <>
-            {!loading && !preview && !stale && (
-              <Button
-                size="sm"
-                disabled={busy || parentBusy}
-                onClick={() => setAttempt((value) => value + 1)}
-              >
-                Review latest version
-              </Button>
-            )}
+        <>
+          {!loading && !preview && !stale && (
             <Button
               size="sm"
-              variant="tertiary"
-              disabled={busy}
-              onClick={onClose}
+              disabled={busy || parentBusy}
+              onClick={() => setAttempt((value) => value + 1)}
             >
-              Cancel
+              Review latest version
             </Button>
-            {preview?.kind === "memory" && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || parentBusy || stale}
-                onClick={() => void submit(true)}
-              >
-                Keep as private draft
-              </Button>
-            )}
-            {!consumer && (
-              <Button
-                size="sm"
-                disabled={busy || parentBusy || loading || !preview || stale}
-                aria-busy={busy}
-                onClick={() => void submit()}
-              >
-                {busy
-                  ? "Queuing update…"
-                  : preview?.kind === "memory"
-                    ? "Retry after upgrade"
-                    : "Queue reviewed update"}
-              </Button>
-            )}
-          </>
-        )
+          )}
+          <Button
+            size="sm"
+            variant={consumer ? "secondary" : "tertiary"}
+            disabled={busy}
+            onClick={onClose}
+          >
+            {consumer ? "Close" : "Cancel"}
+          </Button>
+          {preview?.kind === "memory" && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || parentBusy || stale}
+              onClick={() => void submit(true)}
+            >
+              Keep as private draft
+            </Button>
+          )}
+          {!consumer && (
+            <Button
+              size="sm"
+              disabled={busy || parentBusy || loading || !preview || stale}
+              aria-busy={busy}
+              onClick={() => void submit()}
+            >
+              {busy
+                ? "Queuing update…"
+                : preview?.kind === "memory"
+                  ? "Retry after upgrade"
+                  : "Queue reviewed update"}
+            </Button>
+          )}
+        </>
       }
     >
       <div className="changes-review-body">
