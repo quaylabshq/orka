@@ -48,9 +48,12 @@ pub(crate) trait Host: Sync {
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
 
-/// The host a test put in place of the registered one.
 #[cfg(test)]
-static REPLACED: std::sync::Mutex<Option<&'static dyn Host>> = std::sync::Mutex::new(None);
+thread_local! {
+    /// The host a test put in place of the registered one on this thread.
+    static REPLACED: std::cell::Cell<Option<&'static dyn Host>> =
+        const { std::cell::Cell::new(None) };
+}
 
 pub(crate) fn register(host: &'static dyn Host) {
     let _ = HOST.set(host);
@@ -59,7 +62,7 @@ pub(crate) fn register(host: &'static dyn Host) {
 fn registered_host() -> Option<&'static dyn Host> {
     #[cfg(test)]
     {
-        if let Some(host) = *replaced() {
+        if let Some(host) = REPLACED.with(std::cell::Cell::get) {
             return Some(host);
         }
         // Tests have no entry point, so the crate supplies their host.
@@ -69,28 +72,29 @@ fn registered_host() -> Option<&'static dyn Host> {
 }
 
 /// Uses `host` in place of the registered host until the guard is dropped.
-/// Hold `crate::tests::SERIAL` meanwhile, since every thread sees it.
+/// Only the calling thread sees it, so tests running in parallel keep the
+/// registered host, and code that should see `host` must run on this thread.
 #[cfg(test)]
 pub(crate) fn replace(host: &'static dyn Host) -> Replaced {
-    Replaced(replaced().replace(host))
+    Replaced(
+        REPLACED.with(|replaced| replaced.replace(Some(host))),
+        std::marker::PhantomData,
+    )
 }
 
-/// Restores the host that `replace` took the place of.
+/// Restores the host that `replace` took the place of. It can't move to
+/// another thread, whose host it would restore instead.
 #[cfg(test)]
-pub(crate) struct Replaced(Option<&'static dyn Host>);
+pub(crate) struct Replaced(
+    Option<&'static dyn Host>,
+    std::marker::PhantomData<*const ()>,
+);
 
 #[cfg(test)]
 impl Drop for Replaced {
     fn drop(&mut self) {
-        *replaced() = self.0;
+        REPLACED.with(|replaced| replaced.set(self.0));
     }
-}
-
-#[cfg(test)]
-fn replaced() -> std::sync::MutexGuard<'static, Option<&'static dyn Host>> {
-    REPLACED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn registered() -> bool {
