@@ -143,6 +143,10 @@
     color: var(--text-secondary);
     overflow-wrap: anywhere;
   }
+  .connector-plugin-update-status dd > span {
+    flex: 1 1 0;
+    min-width: 0;
+  }
   .connector-setup {
     display: flex;
     flex-direction: column;

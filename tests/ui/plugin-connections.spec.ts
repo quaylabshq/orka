@@ -993,6 +993,16 @@ test("can retry removing the OpenCode setup after a failure", async ({
     name: "Remove Orka plugin from OpenCode",
     exact: true,
   });
+  await page.setViewportSize({ width: 900, height: 640 });
+  const status = await plugins
+    .getByText("Not found on this Mac · Orka plugin files remain", {
+      exact: true,
+    })
+    .boundingBox();
+  const action = await remove.boundingBox();
+  expect(status && action).toBeTruthy();
+  expect(action!.x).toBeGreaterThanOrEqual(status!.x + status!.width);
+  expect(action!.y).toBeLessThan(status!.y + status!.height);
   await remove.click();
   await expect(plugins.getByRole("alert")).toHaveText(reason);
   await expect(plugins).toContainText("OpenCode0.3.3 · Update available");
