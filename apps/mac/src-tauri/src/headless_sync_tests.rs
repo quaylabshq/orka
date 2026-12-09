@@ -64,6 +64,8 @@ struct Service {
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
     /// Routes that fail: a path prefix and the status it answers with.
     failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
+    /// Routes with a set answer: a method and path prefix, and the body.
+    answers: Arc<Mutex<Vec<(&'static str, Value)>>>,
     /// Whether `GET /v2/instance` advertises `syncHeartbeat: 1`.
     heartbeat: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -78,12 +80,14 @@ impl Service {
         let received = Arc::new(Mutex::new(Vec::new()));
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
         let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
+        let answers = Arc::new(Mutex::new(Vec::<(&'static str, Value)>::new()));
         let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, edit, fails, beats, stopped) = (
+        let (log, edit, fails, set, beats, stopped) = (
             Arc::clone(&received),
             Arc::clone(&teammate),
             Arc::clone(&failing),
+            Arc::clone(&answers),
             Arc::clone(&heartbeat),
             Arc::clone(&stop),
         );
@@ -121,6 +125,17 @@ impl Service {
                         _ => br#"{"error":"Service unavailable"}"#.as_slice(),
                     };
                     reply(&mut stream, status, error);
+                    continue;
+                }
+                let route = format!("{method} {path}");
+                let answer = set
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(prefix, _)| route.starts_with(prefix))
+                    .map(|(_, answer)| answer.clone());
+                if let Some(answer) = answer {
+                    reply(&mut stream, 200, answer.to_string().as_bytes());
                     continue;
                 }
                 let hash = path.rsplit('/').next().unwrap_or("").to_owned();
@@ -181,6 +196,7 @@ impl Service {
             received,
             teammate,
             failing,
+            answers,
             heartbeat,
             stop,
             thread: Some(thread),
@@ -194,6 +210,12 @@ impl Service {
 
     fn recover(&self) {
         self.failing.lock().unwrap().clear();
+    }
+
+    /// Requests whose method and path start with `route`, such as
+    /// `"POST /v2/sessions/reconcile"`, get `answer`.
+    fn answer(&self, route: &'static str, answer: Value) {
+        self.answers.lock().unwrap().push((route, answer));
     }
 
     fn advertise_heartbeat(&self) {
@@ -544,6 +566,55 @@ fn a_matching_account_syncs_and_summarizes_each_project() {
     let (code, output) = exit(&request.execute(proceed));
     assert_eq!(code, 0, "{output}");
     assert_eq!(output["projects"], summary(0, 0));
+}
+
+#[test]
+fn pushed_counts_only_uploads_sent_to_the_service() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // A queued session upload whose redacted replacement drops it: the
+    // service cancels the reconcile, and the pass removes the row unsent.
+    db::set(&f.db, "sessionOutboxRedactionPrepared", &json!(true)).unwrap();
+    service.answer(
+        "GET /v2/projects/capabilities",
+        json!({"sessionUploadReconcile": 1}),
+    );
+    service.answer(
+        "POST /v2/sessions/reconcile",
+        json!({"status": "cancelled"}),
+    );
+    let id = Uuid::new_v4().to_string();
+    let resource = json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": "session", "title": "Session", "files": []});
+    f.db.execute(
+        "INSERT INTO outbox(id,project,path,value) VALUES(?1,?2,'/v2/sync/push',?3)",
+        rusqlite::params![
+            id,
+            project,
+            json!({"id": id, "projectId": project, "resource": resource}).to_string()
+        ],
+    )
+    .unwrap();
+    db::set(
+        &f.db,
+        &format!("sessionOutboxRedaction:{id}"),
+        &json!({"drop": true}),
+    )
+    .unwrap();
+
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert!(service
+        .routes()
+        .contains(&"POST /v2/sessions/reconcile".to_string()));
+    assert!(!service.routes().contains(&"POST /v2/sync/push".to_string()));
+    assert_eq!(
+        db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap(),
+        Vec::<Value>::new()
+    );
+    assert_eq!(output["projects"][0]["pushed"], 0, "{output}");
 }
 
 #[test]

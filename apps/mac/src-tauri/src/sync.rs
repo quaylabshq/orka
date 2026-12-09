@@ -3242,6 +3242,12 @@ impl<'a> SyncPass<'a> {
             {
                 crate::memory_upload_review::check_terminal(&q, receipt, status)?;
             }
+            // An upload the service answered counts as pushed, also when it
+            // waits for an approval or a review. One dropped unsent has no
+            // receipt.
+            if matches!(result, Ok(Some(_))) {
+                count(&mut self.moved, project, |moved| moved.pushed += 1);
+            }
             match result {
                 Ok(Some(receipt))
                     if receipt["status"] == "approval_required"
@@ -3255,7 +3261,6 @@ impl<'a> SyncPass<'a> {
                     crate::selective_sharing::complete(&tx, &q, &receipt)?;
                     tx.commit().map_err(|e| e.to_string())?;
                     deferred.remove(&q["id"]);
-                    count(&mut self.moved, project, |moved| moved.pushed += 1);
                 }
                 Ok(receipt) => {
                     let tx = db.transaction().map_err(|e| e.to_string())?;
@@ -3283,7 +3288,6 @@ impl<'a> SyncPass<'a> {
                         .map_err(|e| e.to_string())?;
                     tx.commit().map_err(|e| e.to_string())?;
                     deferred.remove(&q["id"]);
-                    count(&mut self.moved, project, |moved| moved.pushed += 1);
                 }
                 Err(error) => {
                     if q["memoryDecisionStatus"].is_string() {
