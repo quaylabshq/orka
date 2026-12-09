@@ -335,6 +335,79 @@ test("confirming again keeps the operation until the choices change", async ({
   await expect(seat(settings, "Jamie Rivera")).toContainText("Contributor");
 });
 
+test("after a lost confirmation the choices wait until the service answers", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "drop",
+    operationCheck: "offline",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn’t check whether the roles were confirmed, so the choices stay as they were sent. Check your connection, then confirm roles again.",
+  );
+  await expect(
+    dialog.getByRole("combobox", {
+      name: "Role for Jamie Rivera",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  const attempts = (await governance(page, "knowledge-roles-confirm")).map(
+    (attempt) => attempt.operationId,
+  );
+  expect(attempts).toEqual([attempts[0], attempts[0]]);
+  await expect(
+    settings.getByText("This project now uses knowledge roles.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+});
+
+test("a confirmation that finds an earlier one applied shows the roles it kept", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "drop",
+    operationCheck: "not_found",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The service has no record of these roles. Confirm roles again to finish.",
+  );
+  // The lost confirmation arrives after the check, so the changed choices come too late.
+  await choose(dialog, "Role for Jamie Rivera", "Contributor");
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    settings.getByText(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  const [first, second] = await governance(page, "knowledge-roles-confirm");
+  expect(second.operationId).not.toBe(first.operationId);
+  expect(await governance(page, "policy-operation")).toEqual([
+    { projectId: "one", operationId: first.operationId },
+    { projectId: "one", operationId: first.operationId },
+  ]);
+});
+
 const convertElsewhere = (page: Page) =>
   page.evaluate(() => {
     (window as any).settingsControls.convertedElsewhere = true;

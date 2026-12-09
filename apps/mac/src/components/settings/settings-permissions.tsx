@@ -963,13 +963,17 @@ export const SettingsPermissions = forwardRef<
             heading.current?.focus();
           }}
           onChanged={() => void query.refresh()}
-          onConverted={(conversion) => {
+          onConverted={(conversion, differsFromChoices) => {
             focusHeading.current = true;
             setRoleReview(null);
             setRecord(null);
             permissionDrafts.delete(scope);
             if (conversion) showConversion(conversion);
-            setNotice("This project now uses knowledge roles.");
+            setNotice(
+              differsFromChoices
+                ? "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices."
+                : "This project now uses knowledge roles.",
+            );
             void query.refresh();
           }}
           onLost={() => {

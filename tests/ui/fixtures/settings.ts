@@ -209,6 +209,8 @@ export async function settingsFixture(
     restoreError?: string;
     failDeletionCapabilities?: boolean;
     policyFailure?: "drop" | "offline" | "conflict";
+    /** The first check of a policy operation fails, or finds no record yet. */
+    operationCheck?: "offline" | "not_found";
     withoutStructuredClone?: boolean;
     legacy?: boolean;
     long?: boolean;
@@ -477,7 +479,8 @@ export async function settingsFixture(
       failedBackground = false,
       failedSnapshot = false,
       failedRename = false,
-      policyFailed = false;
+      policyFailed = false,
+      operationChecked = false;
     let finishPluginInstall = () => {};
     const pendingPluginInstall = options.pluginUpdates?.deferInstall
       ? new Promise<void>((resolve) => {
@@ -1182,6 +1185,13 @@ export async function settingsFixture(
                 );
               return { privateSaving: args.input.enabled };
             }
+            if (args.action === "policy-operation" && !operationChecked) {
+              operationChecked = true;
+              if (options.operationCheck === "offline")
+                throw new Error("Service unavailable");
+              if (options.operationCheck === "not_found")
+                return { status: "not_found" };
+            }
             if (args.action === "policy-operation")
               return operations.has(args.input.operationId)
                 ? {
@@ -1372,6 +1382,10 @@ export async function settingsFixture(
                 throw new Error("Cloud unavailable; local work stays queued");
               if (operations.has(args.input.operationId))
                 return operations.get(args.input.operationId);
+              if (catalog.knowledgeRoles)
+                throw new Error(
+                  "409: This project already uses knowledge roles",
+                );
               if (controls.policyFailure === "conflict" && !policyFailed) {
                 // Someone joins between the preview and the confirmation.
                 policyFailed = true;

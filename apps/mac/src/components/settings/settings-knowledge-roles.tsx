@@ -52,7 +52,10 @@ export function ReviewRoles({
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
   onChanged: () => void;
-  onConverted: (conversion?: KnowledgeRolesConversion) => void;
+  onConverted: (
+    conversion?: KnowledgeRolesConversion,
+    differsFromChoices?: boolean,
+  ) => void;
   onLost: () => void;
 }) {
   const [preview, setPreview] = useState(initial);
@@ -65,10 +68,31 @@ export function ReviewRoles({
   const [ack, setAck] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [changed, setChanged] = useState(false);
+    [changed, setChanged] = useState(false),
+    [choicesLocked, setChoicesLocked] = useState(false);
   const inFlight = useRef(false);
   const operation = useRef<{ id: string; choices: string } | null>(null);
+  const unansweredOperations = useRef<string[]>([]);
   const name = (id: string) => memberLabel(id, user, members);
+  const check = (operationId: string) =>
+    call<KnowledgeRolesConversion & { status: string }>("policy-operation", {
+      operationId,
+    });
+  async function convertedAlready() {
+    for (const operationId of unansweredOperations.current) {
+      const answer = await check(operationId).catch(() => undefined);
+      if (answer?.status === "committed") {
+        onConverted(
+          answer,
+          answer.roles.some(
+            (seat) => choices[seat.userId] !== seat.knowledgeRole,
+          ),
+        );
+        return;
+      }
+    }
+    onConverted();
+  }
   async function reviewAgain() {
     onChanged();
     try {
@@ -79,9 +103,10 @@ export function ReviewRoles({
       setPreview(latest);
       setAck(false);
       setChanged(true);
+      setChoicesLocked(false);
     } catch (reload) {
       const status = serviceStatus(reload);
-      if (status === 409) onConverted();
+      if (status === 409) await convertedAlready();
       else if (status === 403) onLost();
       else
         setError(
@@ -90,20 +115,21 @@ export function ReviewRoles({
     }
   }
   async function committed(operationId: string) {
+    setChoicesLocked(true);
     try {
-      const { status, ...conversion } = await call<
-        KnowledgeRolesConversion & { status: string }
-      >("policy-operation", { operationId });
+      const { status, ...conversion } = await check(operationId);
       if (status === "committed") onConverted(conversion);
-      else
+      else {
+        setChoicesLocked(false);
         setError(
           "The service has no record of these roles. Confirm roles again to finish.",
         );
-    } catch (check) {
-      if (serviceStatus(check) === 403) onLost();
+      }
+    } catch (failed) {
+      if (serviceStatus(failed) === 403) onLost();
       else
         setError(
-          "Couldn’t check whether the roles were confirmed. Check your connection, then confirm roles again.",
+          "Couldn’t check whether the roles were confirmed, so the choices stay as they were sent. Check your connection, then confirm roles again.",
         );
     }
   }
@@ -134,9 +160,14 @@ export function ReviewRoles({
       const status = serviceStatus(cause);
       if (status === 403) onLost();
       else if (status === 409) await reviewAgain();
-      else if (status === 400 || status === 422)
+      else if (status === 400 || status === 422) {
+        setChoicesLocked(false);
         setError(serviceMessage(cause));
-      else await committed(operationId);
+      } else {
+        if (!unansweredOperations.current.includes(operationId))
+          unansweredOperations.current.push(operationId);
+        await committed(operationId);
+      }
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -226,7 +257,7 @@ export function ReviewRoles({
                       value={role}
                       valueLabel={knowledgeRoleNames[role]}
                       options={roleOptions}
-                      disabled={busy}
+                      disabled={busy || choicesLocked}
                       onChange={(value) =>
                         setChoices({ ...choices, [seat.userId]: value })
                       }
