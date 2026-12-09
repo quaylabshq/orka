@@ -4113,6 +4113,23 @@ pub fn start_foreground() {
 pub async fn run() {
     run_mode(false).await;
 }
+/// A digest of this Mac's network interfaces, or nothing where there is no
+/// such probe.
+fn network_state() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/sbin/scutil")
+            .arg("--nwi")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| db::digest(&o.stdout))
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    String::new()
+}
+
 async fn run_mode(foreground: bool) {
     let Ok(lock) = db::daemon_lock() else { return };
     if lock.try_lock_exclusive().is_err() {
@@ -4144,13 +4161,7 @@ async fn run_mode(foreground: bool) {
             .to_string();
         let reconnect = if !user.is_empty() && Instant::now() >= network_poll {
             network_poll = Instant::now() + Duration::from_secs(10);
-            let state = std::process::Command::new("/usr/sbin/scutil")
-                .arg("--nwi")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| db::digest(&o.stdout))
-                .unwrap_or_default();
+            let state = network_state();
             let changed = !network.is_empty() && !state.is_empty() && network != state;
             network = state;
             changed

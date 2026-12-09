@@ -839,7 +839,7 @@ pub fn active_for_resume(
     {
         crate::linux_platform::active_files::any(paths)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         !paths.is_empty()
             && Command::new("/usr/sbin/lsof")
@@ -847,6 +847,11 @@ pub fn active_for_resume(
                 .args(paths)
                 .output()
                 .is_ok_and(|output| !output.stdout.is_empty())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = paths;
+        false
     }
 }
 
@@ -873,7 +878,7 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
             crate::linux_platform::active_files::within(&home.join("projects"))
         })
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
         let home = claude_home().ok();
         if let Some(home) = home {
@@ -887,6 +892,10 @@ pub fn active(db: &rusqlite::Connection, id: &str, tool: &str) -> bool {
                 }
             }
         }
+        false
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
         false
     }
 }
