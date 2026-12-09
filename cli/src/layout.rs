@@ -352,9 +352,14 @@ const SETTINGS_LIMIT: u64 = 1024 * 1024;
 /// deliberately differs from the app's `plans::project_directory`, which uses
 /// `fs::read`: a checkout can hold a link to a pipe, which would block, or to
 /// a device, which would fill memory. thencee reads only a regular file,
-/// through any links, of at most 1 MiB.
+/// through any links, of at most 1 MiB. It checks the file it opened, so the
+/// path can't change in between, and opens a pipe without waiting.
 fn settings_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    let Ok(metadata) = fs::metadata(path) else {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let Ok(file) = options.open(path) else {
         return Ok(None);
     };
     let refused = || {
@@ -363,12 +368,12 @@ fn settings_file(path: &Path) -> Result<Option<Vec<u8>>> {
             paths::display(path)
         ))
     };
-    if !metadata.is_file() || metadata.len() > SETTINGS_LIMIT {
+    if !file
+        .metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= SETTINGS_LIMIT)
+    {
         return Err(refused());
     }
-    let Ok(file) = fs::File::open(path) else {
-        return Ok(None);
-    };
     let mut bytes = Vec::new();
     file.take(SETTINGS_LIMIT + 1)
         .read_to_end(&mut bytes)
@@ -411,6 +416,23 @@ mod tests {
             settings_file(&folder.path().join("missing.json")).unwrap(),
             None
         );
+        // A pipe is refused at once, without waiting for a writer.
+        let pipe = folder.path().join("pipe.json");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            sender.send(settings_file(&pipe).map_err(|error| error.message))
+        });
+        let read = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("reading a pipe waited for a writer");
+        assert!(read
+            .unwrap_err()
+            .ends_with("isn't a regular file of at most 1 MiB"));
     }
 
     fn file(hash: &str) -> Value {

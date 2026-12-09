@@ -24,6 +24,10 @@ sha2 = "0.11"
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "v5"] }
 
+# To open a pipe without waiting for a writer.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 # The keychain errors keyring passes on, to tell when the keychain can't ask.
