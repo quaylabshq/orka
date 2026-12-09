@@ -2094,16 +2094,26 @@ impl Headless {
 }
 
 /// One pass for `--orka-sync` with flags, for the account and service in
-/// `scope` only. If either changes before the pass starts, it fails with
-/// [`SCOPE_CHANGED`]. It waits for another sync or project operation until
-/// the deadline, then fails with [`SYNC_BUSY`].
-pub(crate) async fn headless_once(scope: (&str, &str), headless: &mut Headless) -> Result<()> {
-    let preparation = prepare_connections().await;
+/// `scope` only, and only `project` when there is one. If the account or
+/// service changes before the pass starts, it fails with [`SCOPE_CHANGED`].
+/// It waits for another sync or project operation until the deadline, then
+/// fails with [`SYNC_BUSY`].
+pub(crate) async fn headless_once(
+    scope: (&str, &str),
+    project: Option<&str>,
+    headless: &mut Headless,
+) -> Result<()> {
+    // Like the plugin's project sync, a one-project pass leaves onboarding's
+    // pending folders to the next full one.
+    let preparation = match project {
+        Some(_) => Ok(()),
+        None => prepare_connections().await,
+    };
     loop {
         let outcome = workspace_cycle(
             preparation.clone(),
             Some(scope),
-            None,
+            project,
             None,
             Some(&mut *headless),
         )

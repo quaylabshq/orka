@@ -9,7 +9,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--wait <seconds>]";
+const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--project <uuid>] [--wait <seconds>]";
 
 /// How long a sync waits for another sync or project operation, in seconds.
 const DEFAULT_WAIT: u64 = 300;
@@ -138,6 +138,8 @@ struct Request {
     json: bool,
     account: Option<Uuid>,
     service: Option<String>,
+    /// The one project to sync.
+    project: Option<String>,
     /// Seconds to wait for another sync or project operation.
     wait: Option<u64>,
 }
@@ -165,6 +167,12 @@ impl Request {
                     let service = service_url(raw)
                         .ok_or_else(|| Failure::Usage(format!("{raw} isn't a service URL.")))?;
                     request.service.replace(service).is_some()
+                }
+                "--project" => {
+                    let raw = value()?;
+                    let project = Uuid::parse_str(raw)
+                        .map_err(|_| Failure::Usage(format!("{raw} isn't a project ID.")))?;
+                    request.project.replace(project.to_string()).is_some()
                 }
                 "--wait" => {
                     let raw = value()?;
@@ -241,6 +249,7 @@ impl Request {
             .and_then(|runtime| {
                 runtime.block_on(sync::headless_once(
                     (&scope.account, &scope.service),
+                    self.project.as_deref(),
                     &mut headless,
                 ))
             })
@@ -249,7 +258,7 @@ impl Request {
             "ok": true,
             "account": scope.account,
             "service": scope.service,
-            "projects": summary(&scope, &headless).map_err(Failure::Failed)?,
+            "projects": summary(&scope, self.project.as_deref(), &headless).map_err(Failure::Failed)?,
             "durationMs": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         }))
     }
@@ -270,17 +279,21 @@ impl Request {
     }
 }
 
-/// Each active project after the pass: what it moved, and its open conflicts
-/// and errors.
-fn summary(scope: &Scope, headless: &sync::Headless) -> db::Result<Vec<Value>> {
+/// Each active project the pass covered, `project` or all of them: what it
+/// moved, and its open conflicts and errors.
+fn summary(
+    scope: &Scope,
+    project: Option<&str>,
+    headless: &sync::Headless,
+) -> db::Result<Vec<Value>> {
     let db = scope.cache.open()?;
     let projects = db::rows(
         &db,
         &format!(
-            "SELECT value FROM projects WHERE {} ORDER BY rowid",
+            "SELECT value FROM projects WHERE {} AND (?1 IS NULL OR id=?1) ORDER BY rowid",
             projects::ACTIVE
         ),
-        &[],
+        &[&project],
     )?;
     projects
         .iter()

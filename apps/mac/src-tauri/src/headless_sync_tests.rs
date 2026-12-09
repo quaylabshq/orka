@@ -54,9 +54,9 @@ fn files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 /// A request the fake service received: method, path and JSON body.
 type Received = (String, String, Value);
 
-/// A fake Orka service for whole sync passes. It accepts every upload, serves
-/// blobs back, lists the fixture's project, and records each request. A
-/// teammate's edit of the last upload arrives with the next pull.
+/// A fake Orka service for whole sync passes. It lists `catalog`, accepts
+/// every upload into its first project, serves blobs back, and records each
+/// request. A teammate's edit of the last upload arrives with the next pull.
 struct Service {
     origin: String,
     received: Arc<Mutex<Vec<Received>>>,
@@ -67,7 +67,7 @@ struct Service {
 
 impl Service {
     /// Answers every request with `status` when it isn't 200.
-    fn start(project: Value, status: u16) -> Self {
+    fn start(catalog: Vec<Value>, status: u16) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -119,7 +119,7 @@ impl Service {
                         continue;
                     }
                     ("GET", p) if p.starts_with("/v2/projects/capabilities") => json!({}),
-                    ("GET", p) if p.starts_with("/v2/projects") => json!([project]),
+                    ("GET", p) if p.starts_with("/v2/projects") => json!(catalog),
                     ("GET", "/v2/devices") => json!([]),
                     ("GET", p) if p.starts_with("/v2/sync/pull") => {
                         let cursor: u64 = p
@@ -142,7 +142,7 @@ impl Service {
                     ("POST", "/v2/sync/push") => {
                         uploaded = json_body["resource"].clone();
                         uploaded["revision"] = json!(1);
-                        uploaded["projectId"] = project["id"].clone();
+                        uploaded["projectId"] = catalog[0]["id"].clone();
                         json!({"conflict": false, "event": {"resource": uploaded, "conflicts": [], "related": [], "activity": null}})
                     }
                     _ => json!({}),
@@ -266,7 +266,7 @@ fn a_bare_orka_sync_keeps_its_old_behaviour() {
 
 #[test]
 fn flags_parse_and_bad_usage_exits_2() {
-    let account = Uuid::new_v4();
+    let (account, project) = (Uuid::new_v4(), Uuid::new_v4());
     assert_eq!(
         parse(&[
             "--json",
@@ -274,12 +274,15 @@ fn flags_parse_and_bad_usage_exits_2() {
             &account.to_string().to_uppercase(),
             "--expect-service",
             "https://API.example.com:443/",
+            "--project",
+            &project.to_string().to_uppercase(),
         ])
         .unwrap(),
         Request {
             json: true,
             account: Some(account),
             service: Some("https://api.example.com".into()),
+            project: Some(project.to_string()),
             wait: None,
         }
     );
@@ -292,6 +295,7 @@ fn flags_parse_and_bad_usage_exits_2() {
     );
     for (flags, problem) in [
         (vec!["--verbose"], "--verbose isn't an option."),
+        (vec!["--project", "nope"], "nope isn't a project ID."),
         (vec!["--json", "--json"], "--json is given twice."),
         (vec!["--expect-account"], "--expect-account needs a value."),
         (vec!["--expect-account", "me"], "me isn't an account ID."),
@@ -393,7 +397,7 @@ fn a_matching_account_syncs_and_summarizes_each_project() {
     let project = f.project["id"].as_str().unwrap().to_owned();
     let agents = f.root.join("AGENTS.md");
     fs::write(&agents, "# Agents\n").unwrap();
-    let service = Service::start(f.project.clone(), 200);
+    let service = Service::start(vec![f.project.clone()], 200);
     let owner = sign_in(&mut f, &service.origin);
     let request = parse(&[
         "--json",
@@ -452,7 +456,7 @@ fn a_failed_pass_exits_1() {
 #[test]
 fn a_pass_the_service_signs_out_exits_3() {
     let mut f = Fixture::new();
-    let service = Service::start(f.project.clone(), 401);
+    let service = Service::start(vec![f.project.clone()], 401);
     let owner = sign_in(&mut f, &service.origin);
     let request = parse(&["--expect-account", &owner]).unwrap();
     let (code, output) = exit(&request.execute(proceed));
@@ -535,7 +539,7 @@ fn a_sync_kept_busy_past_wait_exits_6() {
 #[test]
 fn a_sync_waits_for_another_to_finish_then_runs() {
     let mut f = Fixture::new();
-    let service = Service::start(f.project.clone(), 200);
+    let service = Service::start(vec![f.project.clone()], 200);
     let owner = sign_in(&mut f, &service.origin);
     let slot = hold_sync_slot();
     let release = std::thread::spawn(move || {
@@ -548,4 +552,69 @@ fn a_sync_waits_for_another_to_finish_then_runs() {
     assert_eq!(code, 0, "{output}");
     assert!(started.elapsed() >= Duration::from_millis(500));
     release.join().unwrap();
+}
+
+#[test]
+fn project_syncs_only_that_project() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
+    let folder = f.root.parent().unwrap().join("other");
+    fs::create_dir(&folder).unwrap();
+    let other_id = Uuid::new_v4().to_string();
+    let other = json!({"id": other_id, "name": "other", "path": folder.canonicalize().unwrap()});
+    let service = Service::start(vec![f.project.clone(), other.clone()], 200);
+    let owner = sign_in(&mut f, &service.origin);
+    db::upsert(&f.db, "projects", &other_id, &other_id, &other).unwrap();
+    let (code, output) = exit(
+        &parse(&["--expect-account", &owner])
+            .unwrap()
+            .execute(proceed),
+    );
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"].as_array().unwrap().len(), 2);
+    let before = service.routes().len();
+    let workspace = db::get(&f.db, "sync").unwrap();
+
+    service.teammate_edits(b"# Agents\nFrom a teammate.\n");
+    let request = parse(&[
+        "--json",
+        "--expect-account",
+        &owner,
+        "--project",
+        &project.to_uppercase(),
+    ])
+    .unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        output["projects"],
+        json!([{"id": project, "name": "test", "pulled": 1, "pushed": 0, "conflicts": 0, "errors": []}])
+    );
+    let routes = service.routes()[before..].to_vec();
+    assert!(
+        routes
+            .iter()
+            .any(|route| route.contains(&format!("projectId={project}"))),
+        "{routes:?}"
+    );
+    assert!(
+        !routes.iter().any(|route| route.contains(&other_id)),
+        "{routes:?}"
+    );
+    // Like the plugin's project sync, it records its own status, not the workspace's.
+    assert_eq!(
+        db::get(&f.db, &format!("plugin-sync:{project}")).unwrap()["online"],
+        true
+    );
+    assert_eq!(db::get(&f.db, "sync").unwrap(), workspace);
+
+    let missing = Uuid::new_v4().to_string();
+    let request = parse(&["--expect-account", &owner, "--project", &missing]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(
+        output["error"]["message"],
+        "Project is removed, archived, or unavailable. Restore it in Settings → Projects first."
+    );
 }
