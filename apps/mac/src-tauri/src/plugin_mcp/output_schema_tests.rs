@@ -109,7 +109,7 @@ fn list_local_skills_describes_which_assistants_a_global_skill_names() {
         "codex, claude, opencode, pi or antigravity",
         "names only that assistant, even when another assistant also loads it",
         "names whichever of codex, opencode, pi and antigravity are installed on this machine, or codex when none is found",
-        "antigravity is left out when its own folders hold a skill of the same name",
+        "antigravity is left out when ~/.gemini/config/skills holds a skill with the same name (the name in its SKILL.md, or its folder name when that is missing)",
     ] {
         assert!(description.contains(fact), "{fact}: {description}");
     }

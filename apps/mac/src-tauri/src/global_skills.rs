@@ -43,8 +43,8 @@ pub struct Scan {
 pub(crate) const ASSISTANTS: [&str; 5] = ["codex", "claude", "opencode", "pi", "antigravity"];
 
 /// Assistants that load `~/.agents/skills`. Claude Code does not. Antigravity
-/// does from app 2.36.0 and CLI 1.5.16, preferring a skill of the same name in
-/// its own folders. Orka cannot cheaply tell an older Antigravity, which does
+/// does from app 2.36.0 and CLI 1.5.16, preferring a skill with the same name
+/// under `~/.gemini`. Orka cannot cheaply tell an older Antigravity, which does
 /// not read it, so it assumes a current one.
 const AGENTS_FOLDER_READERS: [&str; 4] = ["codex", "opencode", "pi", "antigravity"];
 
@@ -262,6 +262,27 @@ fn inspect(path: &Path) -> Result<(String, usize)> {
     Ok((markdown, count))
 }
 
+/// A skill's name as assistants know it: the top-level `name` in its
+/// `SKILL.md` front matter, or its folder's name when that is missing.
+fn declared_name(skill: &GlobalSkill) -> &str {
+    let mut lines = skill.markdown.trim_start_matches('\u{feff}').lines();
+    let mut name = None;
+    if lines.next() == Some("---") {
+        for line in lines {
+            if line == "---" {
+                return name
+                    .filter(|name: &&str| !name.is_empty())
+                    .unwrap_or(&skill.name);
+            }
+            name = name.or_else(|| {
+                let value = line.strip_prefix("name:")?.trim();
+                Some(value.trim_matches(['"', '\'']).trim())
+            });
+        }
+    }
+    &skill.name
+}
+
 fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
     let id = indexer::scoped_resource_id(db, project, "skill", name)?;
     let resource = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?;
@@ -283,7 +304,8 @@ fn available(db: &Connection, project: &Value, name: &str) -> Result<bool> {
 pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
     let mut skills: BTreeMap<PathBuf, GlobalSkill> = BTreeMap::new();
     let mut errors = Vec::new();
-    let mut antigravity_own = HashSet::new();
+    let antigravity_config = assistant_skills("antigravity")?.installed;
+    let mut config_skills = HashSet::new();
     for (owner, root) in roots()? {
         match fs::metadata(&root) {
             // A folder that does not exist, or whose parent is a file, holds no skills.
@@ -322,8 +344,8 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
                     continue;
                 }
             };
-            if owner == Some("antigravity") {
-                antigravity_own.insert(path.clone());
+            if root == antigravity_config {
+                config_skills.insert(path.clone());
             }
             if let Some(skill) = skills.get_mut(&path) {
                 for reader in &readers {
@@ -360,16 +382,18 @@ pub fn scan(db: &Connection, project: &Value) -> Result<Scan> {
             skills.insert(skill.path.clone(), skill);
         }
     }
-    // Antigravity loads its own folders' skill over one of the same name in
-    // `~/.agents/skills`, so the shared copy is not also its. With no other
-    // reader left, that copy is Codex's, as when no reader is found.
-    let overridden: HashSet<_> = antigravity_own
+    // Antigravity's app and CLI load a skill in its configuration folder over
+    // one with the same declared name in `~/.agents/skills`, so that copy is
+    // not also Antigravity's. Its other folders don't count: the app doesn't
+    // read the CLI's own, and only the IDE reads the legacy one. With no
+    // other reader left, the copy is Codex's, as when no reader is found.
+    let overridden: HashSet<_> = config_skills
         .iter()
         .filter_map(|path| skills.get(path))
-        .map(|skill| skill.name.clone())
+        .map(|skill| declared_name(skill).to_owned())
         .collect();
     for skill in skills.values_mut() {
-        if overridden.contains(&skill.name) && !antigravity_own.contains(&skill.path) {
+        if overridden.contains(declared_name(skill)) && !config_skills.contains(&skill.path) {
             skill.sources.retain(|source| source != "antigravity");
             if skill.sources.is_empty() {
                 skill.sources.push("codex".into());

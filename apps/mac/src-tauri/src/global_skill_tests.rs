@@ -8,12 +8,15 @@ fn global(f: &Fixture, tool: &str, name: &str) -> PathBuf {
 fn global_in(f: &Fixture, folder: &str, name: &str) -> PathBuf {
     let path = f._home.path().join(folder).join(name);
     fs::create_dir_all(&path).unwrap();
-    fs::write(
-        path.join("SKILL.md"),
-        "---\nname: Example\ndescription: Local skill\n---\n# Example\n",
-    )
-    .unwrap();
+    let declared = path.file_name().unwrap().to_string_lossy();
+    let front_matter = format!("name: {declared}\ndescription: Local skill\n");
+    write_skill(&path, &front_matter);
     path
+}
+
+fn write_skill(path: &Path, front_matter: &str) {
+    let markdown = format!("---\n{front_matter}---\n# Example\n");
+    fs::write(path.join("SKILL.md"), markdown).unwrap();
 }
 
 fn scan(f: &Fixture) -> Value {
@@ -230,7 +233,7 @@ fn global_skills_scan_nested_roots_deduplicate_links_and_report_unsafe_packages_
     assert!(example["markdown"]
         .as_str()
         .unwrap()
-        .contains("name: Example"));
+        .contains("name: example"));
     assert!(
         skills.iter().find(|s| s["name"] == "unsafe").unwrap()["error"]
             .as_str()
@@ -371,12 +374,21 @@ fn global_skills_scan_attributes_the_shared_agents_folder_to_the_assistants_inst
 }
 
 #[test]
-fn global_skills_scan_leaves_antigravity_off_shared_skills_its_own_folders_replace() {
+fn global_skills_scan_leaves_antigravity_off_shared_skills_its_configuration_replaces() {
     let f = Fixture::new();
-    let shared = |name| f._home.path().join(".agents/skills").join(name);
-    global(&f, ".agents", "kept");
-    global(&f, ".agents", "review");
-    global(&f, ".gemini/config", "review");
+    let home = f._home.path();
+    let shared = |name| home.join(".agents/skills").join(name);
+    // Antigravity names a skill by its `SKILL.md` front matter, or by its
+    // folder when the front matter has no name.
+    let own = global(&f, ".gemini/config", "review");
+    write_skill(&own, "description: No name\n");
+    write_skill(&global(&f, ".agents", "alpha"), "name: \"review\"\n");
+    write_skill(&global(&f, ".agents", "review"), "name: other\n");
+    // The app reads neither the CLI's own folder nor the IDE's legacy one.
+    global(&f, ".agents", "legacy");
+    global(&f, ".gemini/antigravity", "legacy");
+    global(&f, ".agents", "cli");
+    global(&f, ".gemini/antigravity-cli", "cli");
     let codex = assistant_cli(&f, "codex");
     assistant_cli(&f, "agy");
     let at = |path: PathBuf| {
@@ -386,17 +398,15 @@ fn global_skills_scan_leaves_antigravity_off_shared_skills_its_own_folders_repla
         let skill = skills.iter().find(|skill| skill["path"] == path);
         skill.unwrap_or_else(|| panic!("{path} is missing from {result}"))["sources"].clone()
     };
-    assert_eq!(at(shared("kept")), json!(["codex", "antigravity"]));
-    // Antigravity loads its own `review`, so the shared one is Codex's alone.
-    assert_eq!(at(shared("review")), json!(["codex"]));
-    assert_eq!(
-        at(f._home.path().join(".gemini/config/skills/review")),
-        json!(["antigravity"])
-    );
+    assert_eq!(at(shared("alpha")), json!(["codex"]));
+    assert_eq!(at(own), json!(["antigravity"]));
+    for name in ["review", "legacy", "cli"] {
+        assert_eq!(at(shared(name)), json!(["codex", "antigravity"]), "{name}");
+    }
     // With Antigravity the only reader found, the copy it skips is Codex's.
     fs::remove_file(codex).unwrap();
-    assert_eq!(at(shared("kept")), json!(["antigravity"]));
-    assert_eq!(at(shared("review")), json!(["codex"]));
+    assert_eq!(at(shared("alpha")), json!(["codex"]));
+    assert_eq!(at(shared("review")), json!(["antigravity"]));
 }
 
 #[test]
@@ -909,7 +919,7 @@ fn global_skills_local_catalog_inspects_imports_and_counts_usage_without_publish
     assert!(inspection["content"]
         .as_str()
         .unwrap()
-        .contains("name: Example"));
+        .contains("name: example"));
     assert_eq!(inspection["paths"].as_array().unwrap().len(), 2);
     history(
         &f,
@@ -1054,7 +1064,7 @@ fn global_skills_fresh_import_of_a_previously_deleted_skill_is_readable_locally(
     assert!(inspection["content"]
         .as_str()
         .unwrap()
-        .contains("name: Example"));
+        .contains("name: example"));
     assert_eq!(inspection["paths"].as_array().unwrap().len(), 2);
     assert_eq!(f.resources()[0]["deleted"], true);
     assert!(f.outbox().is_empty());

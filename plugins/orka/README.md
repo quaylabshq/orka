@@ -79,7 +79,7 @@ Sign in to Orka desktop first. For the `agy` CLI, run:
 agy mcp add orka /Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin
 ```
 
-For the Antigravity app, open **Manage MCP servers → View raw config** and add the same server to `~/.gemini/config/mcp_config.json`:
+For the Antigravity IDE or App, add the same server to its MCP config file. In the IDE, **Manage MCP Servers → View raw config** opens `~/.gemini/config/mcp_config.json`. In the App, **Customizations → Installed → MCP Servers → Copy Config File Path** gives the file's location:
 
 ```json
 {
@@ -92,9 +92,9 @@ For the Antigravity app, open **Manage MCP servers → View raw config** and add
 }
 ```
 
-Antigravity loads global skills from `~/.gemini/config/skills/`, and app 2.36.0 and CLI 1.5.16 or later also from `~/.agents/skills/`. Copy each folder from the extracted `orka/skills/` into one of them; if both hold a skill with the same name, Antigravity uses the one under `~/.gemini`. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
+Antigravity loads global skills from `~/.gemini/config/skills/`, and app 2.36.0 and CLI 1.5.16 or later also from `~/.agents/skills/`. Copy each folder from the extracted `orka/skills/` into one of them; if both hold a skill with the same name (the `name` in its `SKILL.md`, or its folder name when that is missing), Antigravity uses the one under `~/.gemini`. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
 
-Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the app's MCP config.
+Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the MCP config file.
 
 OpenCode and Antigravity can fetch shared memories, skills and sessions, and both read `AGENTS.md` instructions. Orka desktop lists OpenCode sessions and Antigravity conversations from connected folders in your private Sessions collection, and you can share one from there. Connecting the plugin doesn't change which sessions are shared.
 
