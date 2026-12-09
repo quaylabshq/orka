@@ -83,10 +83,24 @@ test("desktop consent includes product feedback by default", async ({
     animations: "disabled",
   });
   await capture(page, "consent");
+  const consentHeight = await dialog.evaluate(
+    (element) => element.clientHeight,
+  );
   await dialog
     .getByRole("button", { name: "Allow connection", exact: true })
     .click();
-  await expect(dialog.getByRole("status")).toContainText("Connection approved");
+  const confirmation = page.getByRole("dialog", {
+    name: "Connection approved",
+  });
+  await expect(confirmation.getByRole("status")).toHaveText(
+    "Return to your assistant to use Orka.",
+  );
+  expect(
+    await confirmation.evaluate((element) => element.clientHeight),
+  ).toBeLessThan(consentHeight / 2);
+  const done = confirmation.getByRole("button", { name: "Done", exact: true });
+  await expect(done).toBeFocused();
+  await capture(page, "consent-approved");
   expect(
     (await settingsCalls(page)).find(
       ({ command, args }) =>
@@ -106,8 +120,8 @@ test("desktop consent includes product feedback by default", async ({
       ],
     },
   });
-  await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await done.press("Enter");
+  await expect(confirmation).toHaveCount(0);
   expect(
     (await settingsCalls(page)).filter(
       ({ command, args }) =>
@@ -188,6 +202,7 @@ test("consent remains fixed while loading and fits a compact window", async ({
 test("a verified first connection opens consent from Home", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
   await settingsFixture(page, {
     openSettings: false,
@@ -216,9 +231,14 @@ test("a verified first connection opens consent from Home", async ({
     )?.args.input,
   ).toEqual({ requestId: "fixture-request", automatic: true });
   await dialog.getByRole("button", { name: "Allow connection" }).click();
-  await expect(dialog.getByRole("status")).toContainText("Connection approved");
-  await dialog.getByRole("button", { name: "Done" }).click();
-  await expect(dialog).toHaveCount(0);
+  const confirmation = page.getByRole("dialog", {
+    name: "Connection approved",
+  });
+  await expect(confirmation).toBeInViewport({ ratio: 1 });
+  await expect(confirmation).toHaveCSS("color-scheme", "light");
+  await capture(page, "consent-approved-first-connection");
+  await confirmation.getByRole("button", { name: "Close connection" }).click();
+  await expect(confirmation).toHaveCount(0);
   await expect(
     page.getByRole("region", { name: "Settings", exact: true }),
   ).toHaveCount(0);
@@ -1222,7 +1242,10 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
     dialog.getByText("Read project context.", { exact: true }),
   ).toBeVisible();
   await allow.click();
-  await expect(dialog.getByRole("status")).toContainText("Connection approved");
+  const confirmation = page.getByRole("dialog", {
+    name: "Connection approved",
+  });
+  await expect(confirmation).toBeVisible();
   const approved = { requestId: "fixture-request", scopes: ["orka.read"] };
   expect(
     (await settingsCalls(page))
@@ -1232,7 +1255,7 @@ test("connector scopes can narrow consent and approved sessions can be revoked",
       )
       .map(({ args }) => args.input),
   ).toEqual([approved, approved]);
-  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Done", exact: true }).click();
   const panel = page.locator('.settings-panel[data-section="connections"]');
   await expect(
     panel.getByRole("button", { name: "Revoke access" }),
