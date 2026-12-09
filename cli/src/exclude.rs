@@ -311,21 +311,24 @@ fn yours(
     }
 }
 
-/// Whether a rule `git check-ignore --verbose` names is a line of one of
-/// thencee's blocks in the exclude file.
-pub fn managed(root: &Path, rule: &str) -> Result<bool> {
+/// Whether the rule `git check-ignore --verbose` names, by its source file,
+/// line number and pattern, is a line of one of thencee's blocks in the
+/// exclude file.
+pub fn managed(root: &Path, source: &str, number: &str, pattern: &str) -> Result<bool> {
+    let Some(index) = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
+        return Ok(false);
+    };
+    if !Path::new(source).ends_with("info/exclude") {
+        return Ok(false);
+    }
     let Ok(text) = fs::read_to_string(git::exclude_file(root)?) else {
         return Ok(false);
     };
     let lines: Vec<&str> = text.lines().collect();
-    for (start, end) in blocks(&lines) {
-        for (index, line) in lines.iter().enumerate().take(end).skip(start + 1) {
-            if let Some(source) = rule.strip_suffix(&format!(":{}:{line}", index + 1)) {
-                return Ok(Path::new(source).ends_with("info/exclude"));
-            }
-        }
-    }
-    Ok(false)
+    Ok(lines.get(index) == Some(&pattern)
+        && blocks(&lines)
+            .into_iter()
+            .any(|(start, end)| start < index && index < end))
 }
 
 /// thencee's blocks in an exclude file's lines, as the indexes of their start

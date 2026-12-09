@@ -8,9 +8,9 @@ use crate::paths::{canonical, display};
 use std::{
     collections::BTreeSet,
     fs,
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 /// Mirrors `discovery::source_git_root`: the nearest folder with a `.git`
@@ -328,40 +328,60 @@ fn windows_system_folder(root: &Path, home: Option<&Path>) -> bool {
         .any(|folder| root.starts_with(folder) && (root == folder || folder.ends_with("Windows")))
 }
 
-/// Runs Git in `root` without inherited `GIT_*` settings, as the app does.
-fn git(root: &Path, args: &[&str]) -> Result<Output> {
+const NEEDS_GIT: &str = "thencee needs Git. Install Git and try again.";
+
+/// Git in `root` without inherited `GIT_*` settings, as the app runs it.
+fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("GIT_") {
             command.env_remove(name);
         }
     }
+    command.arg("-C").arg(root).args(args);
     command
-        .arg("-C")
-        .arg(root)
-        .args(args)
+}
+
+/// Runs Git in `root` without inherited `GIT_*` settings, as the app does.
+fn git(root: &Path, args: &[&str]) -> Result<Output> {
+    command(root, args)
         .output()
-        .map_err(|_| Error::failed("thencee needs Git. Install Git and try again."))
+        .map_err(|_| Error::failed(NEEDS_GIT))
 }
 
 /// Mirrors `indexer::git_instruction_allowed` for a file in a checkout:
 /// whether Git would let it be committed. thencee's own block in the exclude
 /// file doesn't count, so a pulled instruction file can be shared back.
 pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
-    let output = git(root, &["check-ignore", "--verbose", "--", relative])?;
+    let unchecked = || Error::failed(format!("Can't check Git's ignore rules for {relative}"));
+    // With `-z` Git quotes nothing in its answer, as it would quote a path
+    // outside ASCII on a line, but it takes `-z` only with `--stdin`.
+    let mut child = command(root, &["check-ignore", "-z", "--stdin", "--verbose"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Error::failed(NEEDS_GIT))?;
+    child
+        .stdin
+        .take()
+        .ok_or_else(unchecked)?
+        .write_all(format!("{relative}\0").as_bytes())
+        .map_err(|_| unchecked())?;
+    let output = child.wait_with_output().map_err(|_| unchecked())?;
     match output.status.code() {
-        // The rule that decided, as `<source>:<line>:<pattern>`.
-        Some(0) => crate::exclude::managed(
-            root,
-            String::from_utf8_lossy(&output.stdout)
-                .split('\t')
-                .next()
-                .unwrap_or_default(),
-        ),
+        // The rule that decided: its source, line number and pattern.
+        Some(0) => {
+            let text = String::from_utf8_lossy(&output.stdout);
+            match text.split('\0').collect::<Vec<_>>()[..] {
+                [source, number, pattern, ..] => {
+                    crate::exclude::managed(root, source, number, pattern)
+                }
+                _ => Err(unchecked()),
+            }
+        }
         Some(1) => Ok(true),
-        _ => Err(Error::failed(format!(
-            "Can't check Git's ignore rules for {relative}"
-        ))),
+        _ => Err(unchecked()),
     }
 }
 

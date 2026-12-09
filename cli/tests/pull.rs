@@ -824,6 +824,27 @@ fn pulled_instruction_files_can_be_shared_back() {
     );
 }
 
+/// Git quotes a path with characters outside ASCII when it prints one on a
+/// line, as it prints the exclude file's in a linked worktree. A pulled
+/// instruction file in a worktree of a checkout whose path has one is still
+/// ignored only through thencee's block, so it can be shared back.
+#[cfg(unix)]
+#[test]
+fn a_pulled_file_in_a_worktree_named_outside_ascii_can_be_shared_back() {
+    let project = Project::start(false);
+    let home = Home::new();
+    home.sign_in(&project.server.origin, json!({"write":true}));
+    let checkout = Checkout::new("équipe", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let other = add_worktree(&home, &checkout, "équipe-other");
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    fs::write(other.join("AGENTS.md"), "Run the tests first.\n").unwrap();
+    let run = home.run(&other, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
 /// A share names the shared items pulled here that an assistant in the
 /// current folder could read, as the app names the ones it showed one.
 #[test]
