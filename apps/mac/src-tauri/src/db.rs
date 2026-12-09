@@ -50,17 +50,33 @@ pub fn default_base_root() -> Option<PathBuf> {
 pub fn set_base_root(path: PathBuf) {
     let _ = BASE_ROOT.set(path);
 }
-/// Sets the folder that holds this process's profile data. Without one,
-/// the data lives in the base root.
+/// Sets the folder that holds this process's profile data, which is the
+/// base root for the default profile. Each entry point calls this once at
+/// startup, after `set_base_root`.
 pub fn set_root(path: PathBuf) {
     let _ = ROOT.set(path);
 }
+/// The folder that holds this process's profile data. Data access fails
+/// until an entry point sets it, so a host that sets only the base root
+/// never reads the default profile's data by mistake.
 pub fn root() -> Result<PathBuf> {
     debug_assert!(
         crate::host::registered(),
         "Register the host before reading Orka data"
     );
-    ROOT.get().cloned().map_or_else(base_root, Ok)
+    if let Some(root) = ROOT.get() {
+        return Ok(root.clone());
+    }
+    // Tests have no entry point to set it, so they use the test home.
+    #[cfg(test)]
+    if std::env::var_os("ORKA_TEST_HOME").is_some() {
+        return base_root();
+    }
+    Err(if BASE_ROOT.get().is_some() {
+        "Set the profile's data folder before reading Orka data".into()
+    } else {
+        "Application data unavailable".into()
+    })
 }
 pub fn base_root() -> Result<PathBuf> {
     #[cfg(debug_assertions)]

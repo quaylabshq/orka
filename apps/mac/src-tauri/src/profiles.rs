@@ -300,6 +300,58 @@ pub fn profile_events(app: tauri::AppHandle) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::db;
+    use std::path::Path;
+
+    /// Runs `case` of `data_roots_case` in a new test process, since each
+    /// process sets its data folders once.
+    fn in_a_fresh_process(case: &str, test_home: Option<&Path>) {
+        let module = module_path!().split_once("::").map_or("", |(_, path)| path);
+        let home = tempfile::tempdir().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", &format!("{module}::data_roots_case")])
+            .args(["--ignored", "--test-threads=1"])
+            .env("ORKA_DATA_ROOTS_CASE", case)
+            .env("HOME", home.path())
+            .env_remove("XDG_DATA_HOME")
+            .env_remove("ORKA_PROFILE")
+            .env_remove("ORKA_TEST_HOME");
+        if let Some(test_home) = test_home {
+            command.env("ORKA_TEST_HOME", test_home);
+        }
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{case}: {stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[test]
+    #[ignore = "Runs in a fresh process started by the data folder tests"]
+    fn data_roots_case() {
+        let Ok(case) = std::env::var("ORKA_DATA_ROOTS_CASE") else {
+            return;
+        };
+        match case.as_str() {
+            "base root only" => {
+                db::set_base_root(std::env::temp_dir().join("orka-base"));
+                assert_eq!(
+                    db::root().unwrap_err(),
+                    "Set the profile's data folder before reading Orka data"
+                );
+            }
+            _ => panic!("Unknown case: {case}"),
+        }
+    }
+
+    #[test]
+    fn a_host_that_sets_only_the_base_root_cannot_read_profile_data() {
+        in_a_fresh_process("base root only", None);
+    }
+
     #[test]
     fn a_focus_request_is_taken_once() {
         let root = tempfile::tempdir().unwrap();
