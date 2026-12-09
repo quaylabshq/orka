@@ -10,6 +10,26 @@ import type {
   SessionVersion,
 } from "../library/use-resource-actions.js";
 
+const summaries = {
+  deletedWithOthers: {
+    text: "Keeping it deleted or restoring this version closes every incoming version for this session. Create a copy to preserve one separately.",
+    consumer:
+      "Keeping it deleted or restoring this version closes every incoming version for this session.",
+  },
+  deleted: {
+    text: "Review the incoming copy before deciding whether to restore the session.",
+    consumer: "Review the incoming copy.",
+  },
+  session: {
+    text: "Open sessions stay untouched. Override applies after the session closes.",
+    consumer: "Open sessions stay untouched.",
+  },
+  item: {
+    text: "Review the shared and incoming versions before choosing which to keep.",
+    consumer: "Review the shared and incoming versions.",
+  },
+};
+
 export function ConflictPanel({
   conflict,
   deviceId,
@@ -53,8 +73,18 @@ export function ConflictPanel({
     conflict.deviceId === deviceId ? "candidate" : "current";
   const remote: SessionVersion = local === "current" ? "candidate" : "current";
   const ownerOnly =
-    busy || sharingOff || owner !== user || canPublish === false || consumer;
+    busy || sharingOff || owner !== user || canPublish === false;
   const session = conflict.candidate.kind === "session";
+  const summary =
+    summaries[
+      recovery
+        ? multipleCandidates
+          ? "deletedWithOthers"
+          : "deleted"
+        : session
+          ? "session"
+          : "item"
+    ];
   return (
     <div className="conflict rounded-xl border border-line bg-panel">
       <strong>
@@ -65,15 +95,7 @@ export function ConflictPanel({
             ? "Two session versions need a choice."
             : "Two versions need a choice."}
       </strong>
-      <p>
-        {recovery
-          ? multipleCandidates
-            ? "Keeping it deleted or restoring this version closes every incoming version for this session. Create a copy to preserve one separately."
-            : "Review the incoming copy before deciding whether to restore the session."
-          : session
-            ? "Open sessions stay untouched. Override applies after the session closes."
-            : "Review the shared and incoming versions before choosing which to keep."}
-      </p>
+      <p>{consumer ? summary.consumer : summary.text}</p>
       {sharingOff && <p>{sessionRecoverySharingHint}</p>}
       {consumer && <p>{consumerNotice}</p>}
       <div className="actions">
@@ -105,42 +127,48 @@ export function ConflictPanel({
         >
           View incoming version
         </Button>
-        <Button
-          disabled={ownerOnly}
-          onClick={() =>
-            onResolve("keep", conflict.id, recovery ? "current" : local)
-          }
-          variant="secondary"
-          size="sm"
-        >
-          {recovery ? "Keep deleted" : "Keep local"}
-        </Button>
-        <Button
-          disabled={ownerOnly}
-          onClick={() =>
-            onResolve("override", conflict.id, recovery ? "candidate" : remote)
-          }
-          variant="secondary"
-          size="sm"
-        >
-          {recovery ? "Restore session" : "Override"}
-        </Button>
         {!consumer && (
-          <Button
-            disabled={
-              busy ||
-              sharingOff ||
-              conflict.author !== user ||
-              canCopy === false
-            }
-            onClick={() =>
-              onResolve("copy", conflict.id, recovery ? "candidate" : local)
-            }
-            variant="tertiary"
-            size="sm"
-          >
-            Create copy
-          </Button>
+          <>
+            <Button
+              disabled={ownerOnly}
+              onClick={() =>
+                onResolve("keep", conflict.id, recovery ? "current" : local)
+              }
+              variant="secondary"
+              size="sm"
+            >
+              {recovery ? "Keep deleted" : "Keep local"}
+            </Button>
+            <Button
+              disabled={ownerOnly}
+              onClick={() =>
+                onResolve(
+                  "override",
+                  conflict.id,
+                  recovery ? "candidate" : remote,
+                )
+              }
+              variant="secondary"
+              size="sm"
+            >
+              {recovery ? "Restore session" : "Override"}
+            </Button>
+            <Button
+              disabled={
+                busy ||
+                sharingOff ||
+                conflict.author !== user ||
+                canCopy === false
+              }
+              onClick={() =>
+                onResolve("copy", conflict.id, recovery ? "candidate" : local)
+              }
+              variant="tertiary"
+              size="sm"
+            >
+              Create copy
+            </Button>
+          </>
         )}
       </div>
     </div>

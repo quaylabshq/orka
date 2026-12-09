@@ -1051,12 +1051,12 @@ test("a consumer reads a session conflict but can’t resolve or copy it", async
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
   await expect(
-    conflict.getByRole("button", { name: "Create copy", exact: true }),
-  ).toHaveCount(0);
-  for (const name of ["Keep local", "Override"])
-    await expect(
-      conflict.getByRole("button", { name, exact: true }),
-    ).toBeDisabled();
+    conflict.getByText("Open sessions stay untouched.", { exact: true }),
+  ).toBeVisible();
+  await expect(conflict.getByRole("button")).toHaveText([
+    "View shared version",
+    "View incoming version",
+  ]);
   await conflict
     .getByRole("button", { name: "View incoming version", exact: true })
     .click();
