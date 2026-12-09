@@ -253,18 +253,26 @@ for (const role of ["owner", "member"] as const) {
       role,
       repositoryRecovery: "repair",
     });
-    await settings
-      .getByRole("button", { name: "Options for desktop", exact: true })
-      .click();
+    const options = settings.getByRole("button", {
+      name: "Options for desktop",
+      exact: true,
+    });
+    await options.press("Enter");
     const repair = page.getByRole("menuitem", { name: "Repair connection" });
     if (role === "member") {
       await expect(repair).toHaveCount(0);
       return;
     }
-    await repair.click();
+    await repair.press("Enter");
     const dialog = page.getByRole("dialog", {
       name: "Connect repository folder",
     });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(options).toBeFocused();
+    await options.press("Enter");
+    await repair.press("Enter");
     await dialog
       .getByRole("button", { name: "Check folder", exact: true })
       .click();
