@@ -1143,6 +1143,40 @@ fn a_pass_that_never_ran_sends_no_report() {
 }
 
 #[test]
+fn the_summary_counts_each_project_s_own_conflicts() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let other = Uuid::new_v4().to_string();
+    db::upsert(
+        &f.db,
+        "projects",
+        &other,
+        &other,
+        &json!({"id": other, "name": "other"}),
+    )
+    .unwrap();
+    let conflict = Uuid::new_v4().to_string();
+    db::upsert(&f.db, "conflicts", &conflict, &project, &json!({})).unwrap();
+    let scope = parse(&["--expect-account", &owner])
+        .unwrap()
+        .guard()
+        .unwrap();
+    let projects = summary(&scope, None, &sync::Headless::until(Instant::now())).unwrap();
+    let conflicts: HashMap<String, Value> = projects
+        .iter()
+        .map(|run| {
+            let id = run.summary["id"].as_str().unwrap().to_owned();
+            (id, run.summary["conflicts"].clone())
+        })
+        .collect();
+    assert_eq!(
+        conflicts,
+        HashMap::from([(project, json!(1)), (other, json!(0))])
+    );
+}
+
+#[test]
 fn the_report_counts_failed_items_and_the_summary_names_each_error_once() {
     let mut f = Fixture::new();
     let owner = sign_in(&mut f, "https://api.example.com");
