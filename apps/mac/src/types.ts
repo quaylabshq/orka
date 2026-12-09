@@ -145,6 +145,7 @@ export interface Snapshot {
   config: {
     apiUrl: string;
     syncMinutes: number;
+    syncMinutesChosen?: boolean;
     mode?: ServiceMode;
     cloudUrl?: string;
     selfHostedUrl?: string;

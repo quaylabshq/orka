@@ -7,11 +7,14 @@ pub(crate) struct Interval(Duration);
 impl Interval {
     const JITTER_DIVISOR: u32 = 5;
     const FIRST_RETRY: Duration = Duration::from_secs(30);
+    /// The interval of a profile that hasn't saved one, in minutes.
+    const DEFAULT_MINUTES: u64 = 5;
 
     pub(crate) fn from_config(config: &Value) -> Self {
-        Self(Duration::from_secs(
-            config["syncMinutes"].as_u64().unwrap_or(15).clamp(1, 1440) * 60,
-        ))
+        let minutes = config["syncMinutes"]
+            .as_u64()
+            .unwrap_or(Self::DEFAULT_MINUTES);
+        Self(Duration::from_secs(minutes.clamp(1, 1440) * 60))
     }
 
     pub(crate) fn duration(&self) -> Duration {
@@ -53,6 +56,12 @@ mod tests {
             assert_ne!(first, offsets("mac-b"));
             assert!(first.windows(2).any(|pair| pair[0] != pair[1]));
         }
+    }
+
+    #[test]
+    fn a_profile_without_an_interval_syncs_every_five_minutes() {
+        let interval = Interval::from_config(&serde_json::json!({}));
+        assert_eq!(interval.duration(), Duration::from_secs(5 * 60));
     }
 
     #[test]

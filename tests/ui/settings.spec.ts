@@ -826,8 +826,12 @@ test("sync offers exactly three single-select presets with revert and partial fa
   await button(settings, "Save changes").click();
   await expect(button(settings, "Save changes")).toBeDisabled();
   expect(
-    (await settingsCalls(page)).filter((call) => call.command === "configure"),
-  ).toHaveLength(1);
+    (await settingsCalls(page))
+      .filter((call) => call.command === "configure")
+      .map((call) => call.args.config),
+  ).toEqual([
+    expect.objectContaining({ syncMinutes: 5, syncMinutesChosen: true }),
+  ]);
 });
 
 test("newer memory edits are preferred by default and the saved choice survives reopening Settings", async ({

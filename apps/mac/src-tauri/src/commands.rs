@@ -329,6 +329,14 @@ fn service_config(config: &Value) -> Result<Value> {
         return Err("Choose Cloud or Self-hosted".into());
     }
     let mut next = json!({"apiUrl":url,"syncMinutes":minutes,"mode":mode});
+    // An interval someone picked in Settings stays picked until it changes,
+    // so a new default never replaces it.
+    let chosen = config["syncMinutesChosen"]
+        .as_bool()
+        .unwrap_or(old["syncMinutesChosen"] == true && old["syncMinutes"] == minutes);
+    if chosen {
+        next["syncMinutesChosen"] = json!(true);
+    }
     for key in ["cloudUrl", "selfHostedUrl"] {
         let saved = config[key].as_str().or(old[key].as_str()).unwrap_or("");
         if !saved.is_empty() {

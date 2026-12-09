@@ -3346,6 +3346,25 @@ for line in sys.stdin:
 }
 
 #[test]
+fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let configure = |config: Value| {
+        crate::commands::configure(config).unwrap();
+        db::get(&f.db, "config").unwrap()
+    };
+    let service = "https://service.example";
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    assert_eq!(configure(picked)["syncMinutesChosen"], true);
+    // Saving the same interval again, as sign-in does, keeps it picked.
+    let saved = configure(json!({"apiUrl":service,"syncMinutes":15}));
+    assert_eq!(saved["syncMinutesChosen"], true);
+    // An interval saved without being picked isn't.
+    let other = configure(json!({"apiUrl":service,"syncMinutes":5}));
+    assert_eq!(other.get("syncMinutesChosen"), None);
+}
+
+#[test]
 fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
     let _f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();

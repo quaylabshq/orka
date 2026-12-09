@@ -79,7 +79,7 @@ function focusSection(panel: HTMLDivElement | null, section: SettingsSection) {
   }
 }
 const syncDraft = (state: Snapshot) => ({
-  minutes: state.config ? String(state.config.syncMinutes ?? 15) : "",
+  minutes: state.config ? String(state.config.syncMinutes ?? 5) : "",
   background: state.background,
   memoryNewestEditWins: state.memoryNewestEditWins ?? true,
 });
@@ -254,7 +254,7 @@ export const SettingsModal = forwardRef<
   useEffect(() => {
     if (!syncDirty) {
       const next = {
-        minutes: hasConfig ? String(syncMinutes ?? 15) : "",
+        minutes: hasConfig ? String(syncMinutes ?? 5) : "",
         background,
         memoryNewestEditWins,
       };
@@ -581,7 +581,11 @@ export const SettingsModal = forwardRef<
             if (!["1", "5", "15"].includes(sync.minutes))
               throw new Error("Choose one of the three sync intervals.");
             await invoke("configure", {
-              config: { ...state.config, syncMinutes: Number(sync.minutes) },
+              config: {
+                ...state.config,
+                syncMinutes: Number(sync.minutes),
+                syncMinutesChosen: true,
+              },
             });
             record(
               "settings_sync_interval_changed",
@@ -1004,7 +1008,7 @@ export const SettingsModal = forwardRef<
                           id="settings-sync-interval"
                           label="Loading sync interval…"
                           data={hasConfig ? sync.minutes : null}
-                          sample="15"
+                          sample="5"
                           loading={!hasConfig}
                         >
                           {(minutes) => (
