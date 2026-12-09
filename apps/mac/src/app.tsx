@@ -1463,6 +1463,9 @@ function WorkspaceApp({
                   triggerRef={syncStatusTrigger}
                   open={syncOpen}
                   onOpenChange={setSyncOpen}
+                  revealActionError={
+                    syncOpen && syncDetailsRequest > 0 && Boolean(error)
+                  }
                   state={state}
                   queue={queue}
                   busy={busy}

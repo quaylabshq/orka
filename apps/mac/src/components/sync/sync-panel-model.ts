@@ -932,7 +932,6 @@ export function resolveSyncPanel(
   const projectGroups = attention.flatMap(({ project, items, episodes }) => {
     const folders = folderRows(project);
     const rows = [
-      ...folders,
       ...episodes.map((episode): SessionRecoveryRow => ({
         kind: "sessionRecovery",
         key: `${project.id}:session-recovery:${episode.sessions[0].id}`,
@@ -945,8 +944,8 @@ export function resolveSyncPanel(
           [],
       ),
     ].sort((a, b) => rowPriority(a.kind) - rowPriority(b.kind));
-    return rows.length
-      ? [{ projectId: project.id, label: projectLabel(project), rows }]
+    return folders.length || rows.length
+      ? [{ projectId: project.id, label: projectLabel(project), folders, rows }]
       : [];
   });
   const workspace: NeedsYouRow[] = [];
@@ -963,15 +962,24 @@ export function resolveSyncPanel(
     );
   if (!signedOut) workspace.push(...setupRows(state));
   const labelled = projectGroups.length > 1;
+  const groupsFor = (section: "folders" | "rows"): NeedsYouGroup[] =>
+    projectGroups.flatMap(({ projectId, label, [section]: rows }) =>
+      rows.length
+        ? [
+            {
+              projectId,
+              label: labelled || projectId !== input.projectId ? label : null,
+              rows,
+            },
+          ]
+        : [],
+    );
   const needsYou: NeedsYouGroup[] = [
+    ...groupsFor("folders"),
     ...(workspace.length
       ? [{ projectId: null, label: null, rows: workspace }]
       : []),
-    ...projectGroups.map((group) => ({
-      ...group,
-      label:
-        labelled || group.projectId !== input.projectId ? group.label : null,
-    })),
+    ...groupsFor("rows"),
   ];
   const needsYouCount = needsYou.reduce((n, g) => n + g.rows.length, 0);
 

@@ -298,6 +298,12 @@
   );
 }
 
+.sync-needs-disclosure {
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin: 4px 16px 0;
+}
+
 .sync-needs-group:first-child {
   padding-top: 4px;
 }

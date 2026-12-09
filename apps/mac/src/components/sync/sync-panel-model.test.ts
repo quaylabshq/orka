@@ -663,6 +663,38 @@ describe("Needs you", () => {
     );
   });
 
+  test("missing folders come before other notifications across project groups", () => {
+    const result = panel(
+      {
+        ...conflicted,
+        projects: [
+          base.projects[0],
+          { ...base.projects[1], folderState: "reconnect" },
+          {
+            id: "three",
+            name: "Site",
+            role: "owner",
+            path: "/Users/me/site",
+            folderState: "reconnect",
+          },
+        ],
+      },
+      [],
+      { refreshError: "Snapshot unavailable" },
+    );
+    expect(
+      result.needsYou.flatMap((group) =>
+        group.rows.map((row) => [group.projectId, row.kind]),
+      ),
+    ).toEqual([
+      ["two", "folder"],
+      ["three", "folder"],
+      [null, "refreshError"],
+      ["one", "conflict"],
+    ]);
+    expect(result.needsYouCount).toBe(4);
+  });
+
   test("a missing folder absorbs its scan errors and keeps the project's other rows", () => {
     const result = panel({
       projects: [
@@ -696,8 +728,8 @@ describe("Needs you", () => {
         },
       ],
     });
-    expect(rows(result).map((row) => row.kind)).toEqual(["review", "folder"]);
-    expect(rows(result)[1]).toEqual({
+    expect(rows(result).map((row) => row.kind)).toEqual(["folder", "review"]);
+    expect(rows(result)[0]).toEqual({
       key: "one:folder:src",
       kind: "folder",
       heading: "Project folder",
@@ -744,9 +776,9 @@ describe("Needs you", () => {
       })),
     });
     expect(rows(result).map((row) => row.kind)).toEqual([
+      "folder",
       "request",
       "conflict",
-      "folder",
     ]);
   });
 

@@ -148,14 +148,17 @@ The footer updates while the panel is open, stays visible below scrolling issues
 and clears when the pass finishes or fails. The header shows **Syncing…** during
 active work, so you can close and reopen the panel without losing progress.
 
-The attention count belongs to the selected project. A resource with a failed
-upload, local edits, and an incoming update appears once, with its related details
-kept together. Requests awaiting your decision contribute to attention; your own
-submissions waiting for another reviewer do not. Completed request decisions and
-session-copy notices remain available in history without keeping the sync warning
-active. Retrying a project's uploads leaves other projects' failed operations
-unchanged. A version conflict still needs review against the current shared
-version.
+Missing source folders appear first under **Needs you**. When more than three
+items need attention, the panel shows the first three and offers to show the
+remaining items. Choose **Show fewer** to return to the first three. The count
+includes all items.
+
+A resource with a failed upload, local edits, and an incoming update appears
+once, with its related details kept together. The attention count includes
+requests awaiting your decision. Your submissions awaiting a reviewer appear
+under **Up next**. Completed request decisions and session-copy notices remain
+available in history. Upload retries apply to the selected project. A version
+conflict still needs review against the current shared version.
 
 Older local draft snapshots move to history only when the accepted revision and
 the current local files establish that the installed version is current, with no
