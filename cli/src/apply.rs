@@ -12,7 +12,7 @@
 
 use crate::error::{Error, Result};
 use crate::files::{self, digest};
-use crate::layout::{Target, Unit};
+use crate::layout::{Target, Unit, INCOMING_SKILLS};
 use crate::paths::{self, display};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -36,6 +36,10 @@ pub struct State {
     /// The incoming versions it staged, with their hashes.
     #[serde(default)]
     pub staged: BTreeMap<String, String>,
+    /// The shared item behind each file in `staged`: its path and the item's
+    /// resource ID.
+    #[serde(default)]
+    pub staged_items: BTreeMap<String, String>,
     /// The shared item behind each file or skill folder in `files`, and
     /// behind each staged copy you took, which stays yours: its path and the
     /// item's resource ID.
@@ -143,6 +147,7 @@ pub fn apply(
 ) -> Result<Report> {
     let mut files = BTreeMap::new();
     let mut staged = BTreeMap::new();
+    let mut staged_items = BTreeMap::new();
     let mut items = BTreeMap::new();
     let mut outcomes = Vec::new();
     for unit in units {
@@ -167,7 +172,11 @@ pub fn apply(
                 .map(|file| (file.path.clone(), file.hash.clone()))
                 .collect(),
             Outcome::Staged(_) => {
-                staged.extend(targets(&unit.incoming_files()));
+                let incoming = targets(&unit.incoming_files());
+                if let Some(id) = &unit.resource_id {
+                    staged_items.extend(incoming.keys().map(|path| (path.clone(), id.clone())));
+                }
+                staged.extend(incoming);
                 recorded
             }
             Outcome::Failed(_) => recorded,
@@ -290,8 +299,24 @@ pub fn apply(
     files.extend(carried);
 
     for (path, hash) in &previous.staged {
-        if !staged.contains_key(path)
-            && !files.contains_key(path)
+        if staged.contains_key(path) {
+            continue;
+        }
+        // A staged copy of an item this pull left out stays, as its files do.
+        let left_out = previous
+            .staged_items
+            .get(path)
+            .filter(|id| !planned.contains_key(id.as_str()) && !deleted.contains(id.as_str()));
+        if let Some(id) = left_out {
+            staged.insert(path.clone(), hash.clone());
+            staged_items.insert(path.clone(), id.clone());
+            let shown = shown_staged(path);
+            if !absent.contains(&shown) {
+                absent.push(shown);
+            }
+            continue;
+        }
+        if !files.contains_key(path)
             && !tracked.contains(path)
             && compare(root, path, hash)? == Found::Same
         {
@@ -306,6 +331,7 @@ pub fn apply(
             pulled_at: previous.pulled_at.clone(),
             files,
             staged,
+            staged_items,
             items,
         },
         outcomes,
@@ -360,6 +386,17 @@ fn added(
             .map(|file| (file, Reason::Unrecorded)),
         Ok(Local::Missing) => None,
         Err(_) => Some((format!("{folder}/"), Reason::Changed)),
+    }
+}
+
+/// A staged path as the summary shows it: a skill's staged copy as its folder.
+fn shown_staged(path: &str) -> String {
+    match path
+        .strip_prefix(&format!("{INCOMING_SKILLS}/"))
+        .and_then(|rest| rest.split_once('/'))
+    {
+        Some((name, _)) => format!("{INCOMING_SKILLS}/{name}/"),
+        None => path.to_owned(),
     }
 }
 

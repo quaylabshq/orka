@@ -1166,6 +1166,45 @@ fn teammates_names_print_on_one_line() {
     assert_eq!(run.json()["links"][0]["projectName"], name);
 }
 
+/// A staged copy of an item a pull leaves out, because access narrowed,
+/// stays, as the item's files do.
+#[test]
+fn staged_copies_of_items_left_out_stay() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".claude/skills/review/SKILL.md", "My own take.\n");
+    project.update(SKILL, &[("SKILL.md", "A newer team version.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["staged"][0]["incoming"],
+        ".thencee/incoming/skills/review"
+    );
+    let staged: BTreeMap<String, String> = files(&checkout.root)
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(".thencee/incoming/skills/review/"))
+        .collect();
+    assert_eq!(staged.len(), 2);
+
+    project.hide(SKILL);
+    for _ in 0..2 {
+        let output = pull(&home, &checkout);
+        assert_eq!(output["removed"], json!([]));
+        assert!(
+            output["notInPull"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(".thencee/incoming/skills/review/")),
+            "{}",
+            output["notInPull"]
+        );
+        let now = files(&checkout.root);
+        for (path, hash) in &staged {
+            assert_eq!(now.get(path), Some(hash), "{path}");
+        }
+    }
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")
