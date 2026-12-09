@@ -1682,6 +1682,71 @@ fn shown(root: &Path) -> String {
     git(root, &["status", "--porcelain", "--untracked-files=all"])
 }
 
+/// What `git add -A`, which assistants run, would add in `root`.
+fn would_add(root: &Path) -> Vec<String> {
+    git(root, &["add", "-A", "--dry-run"])
+        .lines()
+        .filter_map(|line| line.strip_prefix("add '")?.strip_suffix('\''))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `git add -A` in `root` would add anything in `.thencee/`.
+fn adds_thencees_folder(root: &Path) -> bool {
+    would_add(root)
+        .iter()
+        .any(|path| path.starts_with(".thencee/"))
+}
+
+/// `.thencee/` is thencee's own folder, so it stays hidden in every worktree
+/// whatever lands in it, such as a Finder `.DS_Store` or a memory you edited:
+/// `git add -A` never commits the team's mirrored knowledge.
+#[test]
+fn thencees_folder_always_stays_hidden() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    checkout.write(".thencee/memory/.DS_Store", "Finder\n");
+    fs::write(other.join(".thencee/memory/index.md"), "My own index.\n").unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    assert!(checkout
+        .read(".git/info/exclude")
+        .contains("\n/.thencee/\n"));
+    for root in [&checkout.root, &other] {
+        assert!(!adds_thencees_folder(root), "{:?}", would_add(root));
+    }
+}
+
+/// After `git worktree move`, thencee has no record at the worktree's new
+/// place, yet `.thencee/` stays hidden there.
+#[test]
+fn thencees_folder_stays_hidden_in_a_moved_worktree() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "move",
+            other.to_str().unwrap(),
+            moved.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    let run = home.run(&moved, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(!adds_thencees_folder(&moved), "{:?}", would_add(&moved));
+    pull(&home, &checkout);
+    assert!(!adds_thencees_folder(&moved), "{:?}", would_add(&moved));
+}
+
 /// Git applies every block in every worktree. A file of yours in one
 /// worktree takes its path out of all of them, also the blocks of worktrees
 /// that didn't pull, so Git shows it and won't remove the worktree.

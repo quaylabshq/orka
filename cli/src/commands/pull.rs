@@ -203,9 +203,9 @@ fn excluded(state: &State, tracked: &BTreeSet<String>) -> BTreeSet<String> {
             .iter()
             .any(|file| file == path || file.starts_with(&folder))
     };
-    let mut excluded = BTreeSet::from([".thencee/".to_owned()]);
+    let mut excluded = BTreeSet::from([exclude::OWN.to_owned()]);
     for path in state.files.keys().chain(state.staged.keys()) {
-        if path.starts_with(".thencee/") {
+        if path.starts_with(exclude::OWN) {
             continue;
         }
         let folder = state

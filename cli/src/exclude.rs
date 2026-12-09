@@ -14,6 +14,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// thencee's own folder. It stays in the blocks whatever a checkout holds
+/// there: nothing in it is yours to commit, and `git add -A` must never add
+/// the team's mirrored knowledge.
+pub const OWN: &str = ".thencee/";
+
 const BLOCK_START: &str = "# thencee: files written by `thencee pull`";
 const BLOCK_NOTE: &str = " (managed; edits inside are replaced)";
 const BLOCK_END: &str = "# thencee: end";
@@ -95,8 +100,9 @@ pub struct Update {
 /// `env::files::exclude` finds it, so worktrees share it, and Git applies
 /// every block in every worktree. So a path stays in the blocks only while
 /// no checkout thencee can read has a file of yours there; otherwise it
-/// leaves every block. `recorded` gives what thencee wrote or staged in a
-/// checkout, by path with its hash, or `None` when it has no record there.
+/// leaves every block. `OWN` always stays. `recorded` gives what thencee
+/// wrote or staged in a checkout, by path with its hash, or `None` when it
+/// has no record there.
 /// The blocks of checkouts that are gone go; when Git can't list them,
 /// every other block stays.
 pub fn update(
@@ -159,7 +165,7 @@ pub fn update(
         // A tracked file is never hidden. When Git can't say, every file
         // counts as untracked.
         let tracked = git::tracked(&checkout, &pathspecs).unwrap_or_default();
-        for path in &hidden {
+        for path in hidden.iter().filter(|path| *path != OWN) {
             if yours(&checkout, path, recorded.as_ref(), &tracked) {
                 visible.push((path.clone(), checkout.clone()));
             }
