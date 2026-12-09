@@ -254,7 +254,7 @@ impl Service {
         self.answers.lock().unwrap().push((route, answer));
     }
 
-    fn advertise_heartbeat(&self) {
+    pub(crate) fn advertise_heartbeat(&self) {
         self.heartbeat.store(true, Ordering::Relaxed);
     }
 

@@ -731,3 +731,22 @@ fn the_worker_counts_an_upload_the_service_refused_as_a_failure() {
     let run: Run = serde_json::from_value(db::get(&f.db, RUN).unwrap()).unwrap();
     assert_eq!(run.report()["error"], refused);
 }
+
+#[test]
+fn a_sync_outside_the_daemon_sends_no_heartbeat() {
+    let mut f = Fixture::new();
+    std::fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    // A bare `--orka-sync` syncs once and exits, so it never collects a
+    // request it couldn't report.
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(crate::sync::once()).unwrap();
+    let routes = service.routes();
+    assert!(
+        routes.contains(&"POST /v2/sync/push".to_owned()),
+        "{routes:?}"
+    );
+    assert!(!routes.iter().any(|route| route == HEARTBEAT), "{routes:?}");
+}
