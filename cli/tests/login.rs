@@ -128,33 +128,51 @@ fn login_status_and_logout() {
 #[test]
 fn login_errors_are_explained() {
     let home = Home::new();
-    let answers: [(u16, Value, i32, &str); 4] = [
+    let errors = &contract()["errors"];
+    let api = |name: &str| {
         (
-            400,
-            json!({"error":"Invalid ticket","code":"invalid_ticket"}),
+            errors[name]["status"].as_u64().unwrap() as u16,
+            errors[name]["body"].clone(),
+        )
+    };
+    let said = |name: &str| errors[name]["body"]["error"].as_str().unwrap().to_owned();
+    let limit = format!(
+        "{} The ticket stays valid until it expires.",
+        said("signInLimit")
+    );
+    let answers: Vec<((u16, Value), i32, String)> = vec![
+        (api("invalidTicket"), 3, said("invalidTicket")),
+        // A replayed ticket signed its sign-in out, and the service says so.
+        (api("replayedTicket"), 3, said("replayedTicket")),
+        (
+            (400, json!({"code":"invalid_ticket"})),
             3,
-            "That ticket is used, expired or unknown. Ask your assistant for a new one.",
+            "That ticket is used, expired or unknown. Ask your assistant for a new one.".into(),
+        ),
+        (api("signInLimit"), 1, limit),
+        // Servers before the code say it in words.
+        (
+            (
+                429,
+                json!({"error":"This connection has 10 thencee sign-ins. Sign one out before adding another."}),
+            ),
+            1,
+            "This connection has 10 thencee sign-ins. Sign one out before adding another. The ticket stays valid until it expires.".into(),
         ),
         (
-            404,
-            json!({"error":"Not found"}),
+            (429, json!({"error":"Too many"})),
             1,
-            "This server doesn't offer thencee sign-in yet.",
+            "Too many sign-ins; try again later.".into(),
         ),
+        (api("cliLoginUnavailable"), 1, said("cliLoginUnavailable")),
         (
-            429,
-            json!({"error":"Too many"}),
+            (404, json!({"error":"Not found"})),
             1,
-            "Too many sign-ins; try again later.",
+            "This server doesn't offer thencee sign-in yet.".into(),
         ),
-        (
-            400,
-            json!({"error":"Invalid request","code":"invalid_request"}),
-            1,
-            "Invalid request (HTTP 400)",
-        ),
+        (api("invalidRequest"), 1, "Invalid request (HTTP 400)".into()),
     ];
-    for (status, body, code, message) in answers {
+    for ((status, body), code, message) in answers {
         let answer = body.clone();
         let server = Server::start(move |_| reply(status, answer.clone()));
         let run = home.run(
@@ -162,7 +180,7 @@ fn login_errors_are_explained() {
             &["login", "--ticket", TICKET, "--server", &server.origin],
         );
         assert_eq!(run.code, code, "{body}");
-        assert!(run.stderr.contains(message), "{}", run.stderr);
+        assert!(run.stderr.contains(&message), "{}", run.stderr);
         let run = home.run(
             &home.path,
             &[
@@ -238,6 +256,14 @@ fn another_account_needs_replace() {
     );
     assert_eq!(run.code, 1);
     assert!(run.stderr.contains(ACCOUNT) && run.stderr.contains(other));
+    // The exchange spent the ticket, so the same one can't be used with --replace.
+    assert!(
+        run.stderr.contains("the ticket is used up")
+            && run.stderr.contains("ask your assistant for a new ticket")
+            && run.stderr.contains("--replace"),
+        "{}",
+        run.stderr
+    );
     let revoked = switched.find("DELETE", "/v2/cli/credential");
     assert_eq!(revoked[0].bearer(), Some(OTHER_CREDENTIAL));
     assert_eq!(
@@ -273,6 +299,127 @@ fn another_account_needs_replace() {
         .filter_map(|request| request.bearer().map(str::to_owned))
         .collect();
     assert!(revoked.contains(&CREDENTIAL.to_owned()));
+}
+
+/// A sign-in answer without its account or expiry leaves no live credential
+/// that nobody holds.
+#[test]
+fn incomplete_sign_ins_are_revoked() {
+    for missing in ["accountId", "expiresAt"] {
+        let home = Home::new();
+        let mut answer = contract()["loginResponse"].clone();
+        answer["credential"] = json!(CREDENTIAL);
+        answer.as_object_mut().unwrap().remove(missing);
+        let server =
+            Server::start(
+                move |request| match (request.method.as_str(), request.path()) {
+                    ("POST", "/v2/cli/login") => reply(201, answer.clone()),
+                    _ => reply(200, json!({"ok":true})),
+                },
+            );
+        let run = home.run(
+            &home.path,
+            &["login", "--ticket", TICKET, "--server", &server.origin],
+        );
+        assert_eq!(run.code, 1, "{missing}");
+        assert!(
+            run.stderr.contains("left out the account or the expiry"),
+            "{}",
+            run.stderr
+        );
+        let revoked = server.find("DELETE", "/v2/cli/credential");
+        assert_eq!(revoked.len(), 1, "{missing}");
+        assert_eq!(revoked[0].bearer(), Some(CREDENTIAL));
+        assert!(!home.state("config.json").exists());
+        assert!(!home.state("credentials.json").exists());
+    }
+}
+
+/// Keeps a file readable but impossible to replace, until dropped.
+#[cfg(target_os = "macos")]
+struct Locked(std::path::PathBuf);
+
+#[cfg(target_os = "macos")]
+impl Locked {
+    fn new(path: std::path::PathBuf) -> Self {
+        let status = std::process::Command::new("chflags")
+            .arg("uchg")
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        Self(path)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new("chflags")
+            .arg("nouchg")
+            .arg(&self.0)
+            .status();
+    }
+}
+
+/// When the new credential can't be stored, it is revoked and the old
+/// sign-in keeps working. macOS can make a file impossible to replace without
+/// root; other systems can't in a test.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_credential_that_cant_be_stored_is_revoked() {
+    let home = Home::new();
+    let server = Server::start(
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/v2/cli/login") => {
+                let mut answer = contract()["loginResponse"].clone();
+                answer["credential"] = json!(OTHER_CREDENTIAL);
+                answer["accountId"] = json!(ACCOUNT);
+                reply(201, answer)
+            }
+            ("GET", "/v2/cli/credential") => {
+                let mut status = contract()["credentialStatus"].clone();
+                status["accountId"] = json!(ACCOUNT);
+                reply(200, status)
+            }
+            _ => reply(200, json!({"ok":true})),
+        },
+    );
+    home.sign_in(&server.origin, grant());
+    let locked = Locked::new(home.state("credentials.json"));
+    let run = home.run(
+        &home.path,
+        &[
+            "login",
+            "--ticket",
+            TICKET,
+            "--server",
+            &server.origin,
+            "--replace",
+        ],
+    );
+    assert_eq!(run.code, 1);
+    // Only the new credential was revoked.
+    let revoked: Vec<_> = server
+        .find("DELETE", "/v2/cli/credential")
+        .iter()
+        .map(|request| request.bearer().unwrap().to_owned())
+        .collect();
+    assert_eq!(revoked, [OTHER_CREDENTIAL]);
+    assert!(
+        run.stderr
+            .contains("Couldn't store the new credential, so thencee signed it out again; the previous sign-in still works."),
+        "{}",
+        run.stderr
+    );
+    drop(locked);
+    assert_eq!(
+        home.read_state("credentials.json")["credential"],
+        CREDENTIAL
+    );
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json()["state"], "live");
 }
 
 #[test]

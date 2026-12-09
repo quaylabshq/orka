@@ -9,6 +9,8 @@ use serde_json::json;
 const TICKET_REFUSED: &str =
     "That ticket is used, expired or unknown. Ask your assistant for a new one.";
 
+const INCOMPLETE: &str = "The server's answer left out the account or the expiry, so thencee signed the new sign-in out again. The ticket is used up; ask your assistant for a new one.";
+
 /// The platform the service records with a sign-in: Rust's names, which are
 /// `macos`, `linux` and `windows` on the supported systems.
 pub fn platform() -> &'static str {
@@ -56,13 +58,24 @@ pub fn login(
     let reply = Api::new(&server, None)?
         .send(Method::POST, "/v2/cli/login", Some(&body))
         .map_err(|(_, error)| error)?;
+    let said = api::server_text(&reply.body);
     match (reply.status, reply.body["code"].as_str()) {
         (200 | 201, _) => {}
+        // The service says whether the ticket was unknown, expired or used,
+        // and when a replayed ticket signed its sign-in out.
+        (400, Some("invalid_ticket")) if !said.is_empty() => return Err(Error::sign_in(said)),
         (400, Some("invalid_ticket")) => return Err(Error::sign_in(TICKET_REFUSED)),
         (404, _) => {
             return Err(Error::failed(
                 "This server doesn't offer thencee sign-in yet.",
             ))
+        }
+        // Too many sign-ins on the connection or account. Servers before the
+        // `sign_in_limit` code say so in words.
+        (429, code) if code == Some("sign_in_limit") || said.contains("thencee sign-ins") => {
+            return Err(Error::failed(format!(
+                "{said} The ticket stays valid until it expires."
+            )))
         }
         (429, _) => return Err(Error::failed("Too many sign-ins; try again later.")),
         (status, _) => return Err(api::failure(status, &reply.body)),
@@ -73,17 +86,17 @@ pub fn login(
         .filter(|credential| credentials::is_credential(credential))
         .ok_or("The server returned an invalid credential")?;
     let secret = Secret::new(credential.to_owned());
-    let account = granted["accountId"]
-        .as_str()
-        .ok_or("The server didn't say which account signed in")?
-        .to_owned();
-    let expires_at = granted["expiresAt"]
-        .as_str()
-        .ok_or("The server didn't say when the sign-in expires")?
-        .to_owned();
+    // From here on, a credential nobody keeps is revoked.
     let signed_in = Api::new(&server, Some(&secret))?;
     let revoke_new = || {
         let _ = signed_in.send(Method::DELETE, "/v2/cli/credential", None);
+    };
+    let (Some(account), Some(expires_at)) = (
+        granted["accountId"].as_str().map(str::to_owned),
+        granted["expiresAt"].as_str().map(str::to_owned),
+    ) else {
+        revoke_new();
+        return Err(Error::failed(INCOMPLETE));
     };
 
     let keyring = credentials::system_keyring();
@@ -93,35 +106,45 @@ pub fn login(
         if current.server == server && current.account_id != account && !replace {
             revoke_new();
             return Err(Error::failed(format!(
-                "thencee is signed in to {server} as account {} already. This ticket is for account {account}. Run the command again with --replace to switch.",
+                "thencee is signed in to {server} as account {} already, and this ticket was for account {account}. thencee signed the new sign-in out, so the ticket is used up. To switch accounts, ask your assistant for a new ticket and run `thencee login --ticket <ticket> --replace`.",
                 current.account_id
             )));
         }
-        // The new sign-in replaces the old one, which is revoked if possible.
-        if let Ok(Some(old)) = vault.load(current.store) {
-            if old != secret {
-                match Api::new(&current.server, Some(&old))?.send(
-                    Method::DELETE,
-                    "/v2/cli/credential",
-                    None,
-                ) {
-                    Ok(reply) if reply.status < 300 || reply.status == 401 => {}
-                    _ => warnings.push(format!(
-                        "Couldn't revoke the previous sign-in on {}. It stays valid until {} unless you revoke it in Cloud connections.",
-                        current.server,
-                        describe_expiry(&current.expires_at)
-                    )),
-                }
-            }
-        }
     }
+    // The new credential is stored first, so the old sign-in keeps working
+    // when it can't be. Only then is the old one revoked.
+    let old = config
+        .session
+        .as_ref()
+        .and_then(|current| Some((current, vault.load(current.store).ok()??)))
+        .filter(|(_, old)| *old != secret);
     let store = match vault.save(&secret) {
         Ok(store) => store,
         Err(error) => {
             revoke_new();
-            return Err(error);
+            return Err(Error::failed(format!(
+                "Couldn't store the new credential, so thencee signed it out again{}. {}",
+                if config.session.is_some() {
+                    "; the previous sign-in still works"
+                } else {
+                    ""
+                },
+                error.message
+            )));
         }
     };
+    if let Some((current, old)) = old {
+        let revoked = Api::new(&current.server, Some(&old))
+            .ok()
+            .and_then(|api| api.send(Method::DELETE, "/v2/cli/credential", None).ok());
+        if !revoked.is_some_and(|reply| reply.status < 300 || reply.status == 401) {
+            warnings.push(format!(
+                "Couldn't revoke the previous sign-in on {}. It stays valid until {} unless you revoke it in Cloud connections.",
+                current.server,
+                describe_expiry(&current.expires_at)
+            ));
+        }
+    }
     let display_name = signed_in
         .get("/v2/profile")
         .ok()
