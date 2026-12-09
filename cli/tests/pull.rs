@@ -1957,6 +1957,24 @@ fn a_file_added_after_a_pull_shows_once_a_pull_finds_it() {
     assert_eq!(shown(&other), "?? AGENTS.md\n");
 }
 
+/// A skill folder thencee can't read whole counts as yours, as one with a
+/// link in it does: thencee never writes one.
+#[cfg(unix)]
+#[test]
+fn a_skill_folder_with_a_link_in_it_is_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    std::os::unix::fs::symlink("SKILL.md", other.join(".claude/skills/review/link.md")).unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":".claude/skills/review/","worktree":other.display().to_string()}])
+    );
+}
+
 /// A skill folder you added a file to is yours from the pull that finds it,
 /// and no block hides it, not even the block of a worktree where the folder
 /// is still thencee's.
