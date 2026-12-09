@@ -54,7 +54,7 @@ export function ReviewRoles({
   onChanged: () => void;
   onConverted: (
     conversion?: KnowledgeRolesConversion,
-    differsFromChoices?: boolean,
+    conversionNotice?: string,
   ) => void;
   onLost: () => void;
 }) {
@@ -79,6 +79,7 @@ export function ReviewRoles({
       operationId,
     });
   async function convertedAlready() {
+    let unchecked = false;
     for (const operationId of unansweredOperations.current) {
       const answer = await check(operationId).catch(() => undefined);
       if (answer?.status === "committed") {
@@ -86,12 +87,20 @@ export function ReviewRoles({
           answer,
           answer.roles.some(
             (seat) => choices[seat.userId] !== seat.knowledgeRole,
-          ),
+          )
+            ? "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices."
+            : undefined,
         );
         return;
       }
+      if (!answer) unchecked = true;
     }
-    onConverted();
+    onConverted(
+      undefined,
+      unchecked
+        ? "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Review the roles above."
+        : undefined,
+    );
   }
   async function reviewAgain() {
     onChanged();

@@ -408,6 +408,45 @@ test("a confirmation that finds an earlier one applied shows the roles it kept",
   ]);
 });
 
+test("a conversion whose earlier confirmation can’t be checked asks the Owner to review the roles", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "drop",
+    operationCheck: "not_found",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The service has no record of these roles. Confirm roles again to finish.",
+  );
+  await choose(dialog, "Role for Jamie Rivera", "Contributor");
+  await page.evaluate(() => {
+    (window as any).settingsControls.operationChecksOffline = true;
+  });
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    settings.getByText(
+      "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Review the roles above.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  const [first, second] = await governance(page, "knowledge-roles-confirm");
+  expect(second.operationId).not.toBe(first.operationId);
+  expect(await governance(page, "knowledge-roles-preview")).toHaveLength(2);
+  expect(await governance(page, "policy-operation")).toEqual([
+    { projectId: "one", operationId: first.operationId },
+    { projectId: "one", operationId: first.operationId },
+  ]);
+});
+
 const convertElsewhere = (page: Page) =>
   page.evaluate(() => {
     (window as any).settingsControls.convertedElsewhere = true;

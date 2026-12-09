@@ -509,6 +509,7 @@ export async function settingsFixture(
       failSwitch: false,
       policyFailure: options.policyFailure ?? "",
       convertedElsewhere: false,
+      operationChecksOffline: false,
       delay: options.delay ?? 0,
       update: options.update ?? { installedVersion: "0.3.0" },
       updateError: options.updateError ?? "",
@@ -1185,6 +1186,11 @@ export async function settingsFixture(
                 );
               return { privateSaving: args.input.enabled };
             }
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksOffline
+            )
+              throw new Error("Service unavailable");
             if (args.action === "policy-operation" && !operationChecked) {
               operationChecked = true;
               if (options.operationCheck === "offline")
