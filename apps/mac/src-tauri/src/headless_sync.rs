@@ -2,7 +2,11 @@
 //! the Orka app is installed, and `--orka-version`, which thencee checks
 //! first. Both run before the Tauri builder, so they never open a window. A
 //! bare `--orka-sync` keeps its old behaviour in `main`.
-use crate::{auth, db, projects, session_cleanup, sync, updates};
+use crate::{
+    auth, db, projects, session_cleanup,
+    sync::{self, shorten},
+    updates,
+};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -410,23 +414,6 @@ fn report_body(device: &str, projects: &[ProjectRun], error: Option<&str>) -> Va
         "projects": projects,
         "error": error.map(|error| shorten(error, 500)),
     })
-}
-
-/// Cuts `text` to at most `limit` UTF-16 code units, the length the protocol
-/// counts, ending it with "…" if cut.
-fn shorten(text: &str, limit: usize) -> String {
-    if text.encode_utf16().count() <= limit {
-        return text.to_owned();
-    }
-    let mut units = 1;
-    let kept = text
-        .chars()
-        .take_while(|character| {
-            units += character.len_utf16();
-            units <= limit
-        })
-        .collect::<String>();
-    format!("{kept}…")
 }
 
 /// One project's part in a pass: the summary that `--json` prints, and how

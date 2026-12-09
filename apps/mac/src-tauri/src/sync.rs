@@ -3992,6 +3992,23 @@ fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Res
     Ok(!project_errors(db, project)?.is_empty())
 }
 
+/// Cuts `text` to at most `limit` UTF-16 code units, the length orka-api's
+/// sync bodies count, ending it with "…" if cut.
+pub(crate) fn shorten(text: &str, limit: usize) -> String {
+    if text.encode_utf16().count() <= limit {
+        return text.to_owned();
+    }
+    let mut units = 1;
+    let kept = text
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= limit
+        })
+        .collect::<String>();
+    format!("{kept}…")
+}
+
 fn plan_upload_needs_review(
     db: &rusqlite::Connection,
     project: &str,

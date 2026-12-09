@@ -9,7 +9,7 @@
 
 use crate::{
     db::{self, Result},
-    sync::{api_at, SyncError},
+    sync::{api_at, shorten, SyncError},
     sync_queue::{Job, Outcome, Priority, SyncQueue, WORKSPACE},
 };
 use rusqlite::{Connection, Transaction, TransactionBehavior};
@@ -521,23 +521,6 @@ fn sentences(notes: Vec<String>) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Cuts `text` to at most `limit` UTF-16 code units, the length the protocol
-/// counts, ending it with "…" if cut.
-fn shorten(text: &str, limit: usize) -> String {
-    if text.encode_utf16().count() <= limit {
-        return text.to_owned();
-    }
-    let mut units = 1;
-    let kept = text
-        .chars()
-        .take_while(|character| {
-            units += character.len_utf16();
-            units <= limit
-        })
-        .collect::<String>();
-    format!("{kept}…")
 }
 
 #[cfg(all(test, unix))]
