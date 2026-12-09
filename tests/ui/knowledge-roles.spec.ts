@@ -441,6 +441,54 @@ test("reviewing access changes after another Mac converted the project shows the
   await expect(settings.getByText(/Update Orka/)).toHaveCount(0);
 });
 
+test("a review refused because another Mac converted the project says so", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await convertElsewhere(page);
+  await button(settings, "Review roles").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await expect(
+    settings.getByText("This project now uses knowledge roles.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(reviewDialog(page)).toHaveCount(0);
+  await expect(button(settings, "Review roles")).toHaveCount(0);
+  await expect(
+    settings.getByRole("heading", { name: "Permissions", exact: true }),
+  ).toBeFocused();
+});
+
+test("an Owner who loses the role while confirming reads why", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  await page.evaluate(() => {
+    (window as any).settingsCatalog.role = "admin";
+  });
+  await button(dialog, "Confirm roles").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    settings.getByText(
+      "Your editing access changed. Permissions are read-only.",
+    ),
+  ).toBeVisible();
+  await expect(button(settings, "Review roles")).toHaveCount(0);
+  await expect(
+    settings.getByRole("heading", { name: "Permissions", exact: true }),
+  ).toBeFocused();
+});
+
 test("an unconverted legacy project offers only the roles review", async ({
   page,
 }) => {

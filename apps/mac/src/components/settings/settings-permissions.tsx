@@ -581,9 +581,12 @@ export const SettingsPermissions = forwardRef<
     } catch (cause) {
       if (!active.current) return;
       const status = serviceStatus(cause);
+      if (status === 403 || status === 409) heading.current?.focus();
       if (status === 403) setLost(true);
-      else if (status === 409) void query.refresh();
-      else setError(`Couldn’t load the roles to review. ${String(cause)}`);
+      else if (status === 409) {
+        setNotice("This project now uses knowledge roles.");
+        void query.refresh();
+      } else setError(`Couldn’t load the roles to review. ${String(cause)}`);
     } finally {
       locked.current = false;
       if (active.current) setLoadingReview(false);
@@ -977,6 +980,7 @@ export const SettingsPermissions = forwardRef<
             void query.refresh();
           }}
           onLost={() => {
+            focusHeading.current = true;
             setRoleReview(null);
             setLost(true);
           }}
