@@ -1860,6 +1860,22 @@ fn a_pull_keeps_the_exclude_files_mode() {
     assert_eq!(mode & 0o777, 0o664);
 }
 
+/// A pull that can't update the exclude file says what that leaves: pulled
+/// files may show, and files you changed may stay hidden, until a pull can.
+#[test]
+fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    fs::create_dir_all(checkout.root.join(".git/info/thencee-exclude.lock")).unwrap();
+    let output = pull(&home, &checkout);
+    let warning = output["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.starts_with("Couldn't update Git's exclude file: Can't open ")
+            && warning.ends_with(". Until a pull can update it, pulled files may show as untracked, and files you changed may stay hidden."),
+        "{warning}"
+    );
+}
+
 /// Pulls in several worktrees at once keep each other's blocks: one pull at
 /// a time reads and writes the shared exclude file.
 #[test]

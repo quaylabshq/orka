@@ -151,8 +151,8 @@ pub fn pull() -> Result<Output> {
         },
         Err(error) => {
             warnings.push(format!(
-                "Couldn't update Git's exclude file, so pulled files may show as untracked: {}",
-                error.message
+                "Couldn't update Git's exclude file: {}. Until a pull can update it, pulled files may show as untracked, and files you changed may stay hidden.",
+                error.message.trim_end_matches('.')
             ));
             Exclusion {
                 file: None,
