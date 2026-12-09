@@ -1244,6 +1244,37 @@ const consumerHandoffState: State = {
     return dialog;
   },
 };
+const consumerHandoffRefusal =
+  "You’re a consumer in this project. You can share an unlisted link, but not add a handoff to the project.";
+// The person became a consumer after the dialog opened, so the service
+// refuses the project handoff.
+const refusedHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await projectHandoffState.open(page);
+    await page.evaluate((message) => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (command: string, args?: unknown) => Promise<unknown>;
+        };
+      };
+      const invoke = host.__TAURI_INTERNALS__.invoke;
+      host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+        if (command === "create_handoff")
+          throw { kind: "general", message, preserveRequestId: true };
+        return invoke(command, args);
+      };
+    }, consumerHandoffRefusal);
+    await dialog.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText(consumerHandoffRefusal);
+    await expect(
+      dialog.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    return dialog;
+  },
+};
 
 async function openInvite(page: Page, knowledgeRoles: boolean) {
   const settings = await settingsFixture(page, {
@@ -1285,6 +1316,11 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
     "browser handoff: a consumer shares an unlisted link",
     (page) => openBrowserHandoff(page, false),
     consumerHandoffState,
+  ],
+  [
+    "browser handoff: a refused project handoff",
+    (page) => projectHandoffState.open(page),
+    refusedHandoffState,
   ],
   [
     "settings: invite with a role",
