@@ -1059,17 +1059,19 @@ fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
 #[test]
 fn a_file_you_added_keeps_a_deleted_skill_whole() {
     let project = Project::start(false);
+    // Two checkouts of the project, one pulled with --json, one without.
     let (home, checkout) = linked(&project);
-    pull(&home, &checkout);
+    let (other_home, other) = linked(&project);
+    let added = ".claude/skills/review/local-config.json";
+    for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
+        pull(home, checkout);
+        checkout.write(added, "{\"mine\":true}\n");
+    }
     let skill: BTreeMap<String, String> = files(&checkout.root)
         .into_iter()
         .filter(|(path, _)| path.contains("skills/review/"))
         .collect();
-    assert!(!skill.is_empty());
-    checkout.write(
-        ".claude/skills/review/local-config.json",
-        "{\"mine\":true}\n",
-    );
+    assert_eq!(skill.len(), 5);
     project.delete(SKILL);
     let output = pull(&home, &checkout);
     assert_eq!(output["removed"], json!([]));
@@ -1077,22 +1079,43 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
         output["kept"],
         json!([{
             "paths": [".agents/skills/review/", ".claude/skills/review/"],
-            "file": ".claude/skills/review/local-config.json",
+            "file": added,
             "reason": "unrecorded",
         }])
     );
+    let run = other_home.run(&other.root, &["pull"]);
+    assert!(
+        run.stdout.contains(&format!(
+            "  .agents/skills/review/, .claude/skills/review/ (you added {added}, so they're yours now)\n"
+        )),
+        "{}",
+        run.stdout
+    );
+
+    // The folders are yours from then on: thencee no longer records them, so
+    // Git shows them and no later pull removes them.
     let now = files(&checkout.root);
     for (path, hash) in &skill {
         assert_eq!(now.get(path), Some(hash), "{path}");
     }
-    let run = home.run(&checkout.root, &["pull"]);
-    assert!(
-        run.stdout.contains(
-            "  .agents/skills/review/, .claude/skills/review/ (you added .claude/skills/review/local-config.json)\n"
-        ),
-        "{}",
-        run.stdout
-    );
+    let shown = untracked(&checkout);
+    for path in skill.keys() {
+        assert!(shown.contains(path), "{path}: {shown:?}");
+    }
+    let state = pull_state(&home);
+    let recorded = |state: &Value| {
+        state["files"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .chain(state["items"].as_object().unwrap().keys())
+            .any(|path| path.contains("skills/review"))
+    };
+    assert!(!recorded(&state), "{state}");
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kept"], json!([]));
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(files(&checkout.root), now);
 }
 
 /// A new skill can take a deleted skill's folder. The folder is the new

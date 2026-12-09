@@ -111,7 +111,8 @@ pub struct Report {
     pub outcomes: Vec<Outcome>,
     /// Files removed because their item was deleted upstream or moved.
     pub removed: Vec<String>,
-    /// Items deleted upstream or moved whose old files stay.
+    /// Items deleted upstream or moved whose old files stay. Those kept
+    /// because you added files to them are yours from then on.
     pub kept: Vec<Kept>,
     /// Files and skill folders of items this pull left out. They stay, and
     /// stay recorded, as the app keeps files when access is hidden.
@@ -297,6 +298,11 @@ pub fn apply(
                     file,
                     reason,
                 });
+                // A folder you added files to is yours from now on, so it is
+                // no longer recorded: Git shows it and no pull removes it.
+                if reason == Reason::Unrecorded {
+                    continue;
+                }
                 for path in paths {
                     items
                         .entry(path.to_owned())
