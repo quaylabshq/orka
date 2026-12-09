@@ -160,10 +160,11 @@ pub struct Signed {
 
 impl Signed {
     /// Loads the credential and refuses a stored sign-in that has expired.
-    pub fn load() -> Result<Self> {
+    /// `linked` is the server the checkout at hand is linked on, if any.
+    pub fn load(linked: Option<&str>) -> Result<Self> {
         let config = config::load()?;
         let keyring = credentials::system_keyring();
-        let credential = credentials::require(&config, keyring.as_ref())?;
+        let credential = credentials::require(&config, keyring.as_ref(), linked)?;
         let api = Api::new(&credential.server, Some(&credential.secret))?;
         let (account, grant) = match (&config.session, credential.origin) {
             (Some(session), Origin::Stored(_)) => {
@@ -216,6 +217,15 @@ impl Signed {
             config::save(&self.config)?;
         }
         Ok(device)
+    }
+}
+
+/// The server the checkout around the current folder is linked on. Outside a
+/// checkout there is none.
+pub fn linked_here() -> Result<Option<String>> {
+    match current_checkout() {
+        Ok(root) => Ok(config::link_for(&root)?.map(|link| link.server)),
+        Err(_) => Ok(None),
     }
 }
 

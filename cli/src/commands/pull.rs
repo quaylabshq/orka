@@ -1,4 +1,4 @@
-use super::{current_checkout, now, Output, Signed};
+use super::{current_checkout, linked_here, now, Output, Signed};
 use crate::api::Api;
 use crate::apply::{self, Outcome, State};
 use crate::config;
@@ -19,7 +19,7 @@ use std::{
 
 pub fn pull() -> Result<Output> {
     desktop::refuse_writes()?;
-    let mut signed = Signed::load()?;
+    let mut signed = Signed::load(linked_here()?.as_deref())?;
     let root = current_checkout()?;
     let link = config::link_for(&root)?.ok_or_else(|| {
         Error::failed("This checkout isn't linked to a project. Run `thencee link` first.")

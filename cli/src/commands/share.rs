@@ -33,13 +33,6 @@ pub struct Local {
 }
 
 pub fn share(path: String, project: Option<String>) -> Result<Output> {
-    let mut signed = Signed::load()?;
-    // The stored grant may be older than the connection's, and
-    // `THENCEE_TOKEN` has none, so ask the service first.
-    signed.refresh()?;
-    if writable(&signed.grant) == Some(false) {
-        return Err(Error::failed(READ_ONLY));
-    }
     let cwd = std::env::current_dir()
         .map_err(|error| Error::failed(format!("Can't read the current folder: {error}")))?;
     let given = cwd.join(&path);
@@ -63,6 +56,13 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         None => current_checkout()?,
     };
     let link = config::link_for(&root)?;
+    let mut signed = Signed::load(link.as_ref().map(|link| link.server.as_str()))?;
+    // The stored grant may be older than the connection's, and
+    // `THENCEE_TOKEN` has none, so ask the service first.
+    signed.refresh()?;
+    if writable(&signed.grant) == Some(false) {
+        return Err(Error::failed(READ_ONLY));
+    }
     let project_id = match (&project, &link) {
         (Some(id), _) => id.clone(),
         (None, Some(link)) => link.project_id.clone(),

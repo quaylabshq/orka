@@ -924,6 +924,61 @@ fn edits_to_a_staged_copy_are_kept() {
     assert_eq!(checkout.read("AGENTS.md.incoming"), "Newest team rules.\n");
 }
 
+/// In a checkout linked on another server, `THENCEE_TOKEN` without
+/// `THENCEE_SERVER` never goes to Orka Cloud.
+#[test]
+fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // Signed out; the link stays.
+    fs::remove_file(home.state("config.json")).unwrap();
+    checkout.write("AGENTS.md", "Rules.\n");
+    // Requests for Orka Cloud go through this proxy, which refuses them.
+    let cloud = Server::start(|_| reply(502, json!({})));
+    for args in [
+        &["status"][..],
+        &["link"],
+        &["pull"],
+        &["share", "AGENTS.md"],
+    ] {
+        let run = home.run_with(
+            &checkout.root,
+            args,
+            &[
+                ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+                ("HTTPS_PROXY", &cloud.origin),
+            ],
+        );
+        assert_eq!(run.code, 2, "{args:?}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr.contains(&format!(
+                "this checkout is linked on {}. Set THENCEE_SERVER",
+                project.server.origin
+            )),
+            "{args:?}: {}",
+            run.stderr
+        );
+        run.shows_no_secret();
+    }
+    assert!(cloud.requests().is_empty());
+
+    // With its server named, the token works there.
+    let run = home.run_with(
+        &checkout.root,
+        &["status"],
+        &[
+            ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+            ("THENCEE_SERVER", &project.server.origin),
+        ],
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("Server: {}\n", project.server.origin)),
+        "{}",
+        run.stdout
+    );
+}
+
 #[cfg(unix)]
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")

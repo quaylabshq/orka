@@ -290,27 +290,42 @@ pub fn token_variable_set() -> bool {
 }
 
 /// The credential to use: `THENCEE_TOKEN` first, then the stored sign-in.
-pub fn current(config: &Config, keyring: &dyn Keyring) -> Result<Option<Credential>> {
+/// `linked` is the server the checkout at hand is linked on, if any.
+pub fn current(
+    config: &Config,
+    keyring: &dyn Keyring,
+    linked: Option<&str>,
+) -> Result<Option<Credential>> {
     if let Some(token) = variable(TOKEN_VARIABLE) {
         if !is_credential(&token) {
             return Err(Error::sign_in(format!(
                 "{TOKEN_VARIABLE} doesn't hold a thencee credential. They start with {CREDENTIAL_PREFIX}."
             )));
         }
+        // Without THENCEE_SERVER the token's server is unknown. Orka Cloud is
+        // the default only when nothing here points elsewhere, so a credential
+        // for a self-hosted server never goes to Orka Cloud, nor one for
+        // Orka Cloud to a self-hosted server.
+        let elsewhere = |server: &str| server != config::DEFAULT_SERVER;
         let server = match server_variable()? {
             Some(server) => server,
-            // A credential for a self-hosted server must never go to Orka
-            // Cloud by default.
             None if config
                 .session
                 .as_ref()
-                .is_some_and(|session| session.server != config::DEFAULT_SERVER) =>
+                .is_some_and(|session| elsewhere(&session.server)) =>
             {
                 return Err(Error::usage(format!(
                     "{TOKEN_VARIABLE} is set without {SERVER_VARIABLE}, and this machine is signed in to another server. Set {SERVER_VARIABLE} to the server the credential is for."
                 )))
             }
-            None => config::DEFAULT_SERVER.into(),
+            None => match linked.filter(|server| elsewhere(server)) {
+                Some(server) => {
+                    return Err(Error::usage(format!(
+                        "{TOKEN_VARIABLE} is set without {SERVER_VARIABLE}, and this checkout is linked on {server}. Set {SERVER_VARIABLE} to the server the credential is for."
+                    )))
+                }
+                None => config::DEFAULT_SERVER.into(),
+            },
         };
         return Ok(Some(Credential {
             secret: Secret(token),
@@ -331,8 +346,8 @@ pub fn current(config: &Config, keyring: &dyn Keyring) -> Result<Option<Credenti
 }
 
 /// Like `current`, but a missing credential is a sign-in error.
-pub fn require(config: &Config, keyring: &dyn Keyring) -> Result<Credential> {
-    match current(config, keyring)? {
+pub fn require(config: &Config, keyring: &dyn Keyring, linked: Option<&str>) -> Result<Credential> {
+    match current(config, keyring, linked)? {
         Some(credential) => Ok(credential),
         None if config.session.is_some() => Err(Error::sign_in(format!(
             "The stored thencee credential is missing. {SIGN_IN}"
@@ -508,7 +523,7 @@ pub mod tests {
             }
             assert_eq!(vault.load(Store::File).unwrap(), Some(secret.clone()));
             let config = session(Store::File);
-            let current = current(&config, &keyring).unwrap().unwrap();
+            let current = current(&config, &keyring, None).unwrap().unwrap();
             assert_eq!(current.secret, secret);
             assert_eq!(current.origin, Origin::Stored(Store::File));
             // The keychain can't be cleared, which is a warning, not an error.
@@ -527,14 +542,14 @@ pub mod tests {
             let config = session(Store::Keychain);
             std::env::set_var(TOKEN_VARIABLE, CREDENTIAL);
             std::env::set_var(SERVER_VARIABLE, "https://self-hosted.example/");
-            let current = current(&config, &keyring).unwrap().unwrap();
+            let current = current(&config, &keyring, None).unwrap().unwrap();
             assert_eq!(current.secret.expose(), CREDENTIAL);
             assert_eq!(current.server, "https://self-hosted.example");
             assert_eq!(current.origin, Origin::Environment);
 
             std::env::set_var(TOKEN_VARIABLE, "not-a-token");
             assert_eq!(
-                super::current(&config, &keyring).unwrap_err().kind,
+                super::current(&config, &keyring, None).unwrap_err().kind,
                 crate::error::Kind::SignIn
             );
         });
@@ -544,9 +559,9 @@ pub mod tests {
     fn missing_sign_in_needs_a_ticket() {
         with_home(|_| {
             let keyring = FakeKeyring::working();
-            let error = require(&Config::default(), &keyring).unwrap_err();
+            let error = require(&Config::default(), &keyring, None).unwrap_err();
             assert_eq!(error.kind, crate::error::Kind::SignIn);
-            let error = require(&session(Store::Keychain), &keyring).unwrap_err();
+            let error = require(&session(Store::Keychain), &keyring, None).unwrap_err();
             assert!(error.message.contains("missing"));
         });
     }

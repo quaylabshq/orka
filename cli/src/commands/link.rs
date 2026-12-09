@@ -1,4 +1,4 @@
-use super::{current_checkout, now, project_summary, projects, Output, Signed};
+use super::{current_checkout, linked_here, now, project_summary, projects, Output, Signed};
 use crate::config::{self, Link};
 use crate::desktop;
 use crate::error::{Error, Result};
@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 pub fn link(project: Option<String>) -> Result<Output> {
     desktop::refuse_writes()?;
-    let mut signed = Signed::load()?;
+    let mut signed = Signed::load(linked_here()?.as_deref())?;
     let root = current_checkout()?;
     let account = signed.account()?;
     let available = projects(&signed.api)?;

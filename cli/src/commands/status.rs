@@ -19,7 +19,9 @@ pub fn status() -> Result<Output> {
         "path":desktop.as_ref().map(|found| display(&found.path)),
         "dataFolderOnly":desktop.as_ref().is_some_and(|found| !found.app),
     }});
-    let Some(credential) = credentials::current(&config, keyring.as_ref())? else {
+    let linked = super::linked_here()?;
+    let Some(credential) = credentials::current(&config, keyring.as_ref(), linked.as_deref())?
+    else {
         lines.push(if config.session.is_some() {
             format!("The stored thencee credential is missing. {SIGN_IN}")
         } else {
