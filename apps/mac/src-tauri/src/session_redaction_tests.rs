@@ -286,6 +286,7 @@ fn new_snapshots_redact_conversations_and_nested_tools_without_editing_sources()
         format!("rk_live_{}", "a".repeat(24)),
         format!("thencee_cli_{}", "a".repeat(43)),
         format!("thencee_ticket_{}", "a".repeat(43)),
+        format!("thencee_ticket_{}_", "-".repeat(42)),
     ]
     .into_iter()
     .map(|s| (s, "[REDACTED]"))
