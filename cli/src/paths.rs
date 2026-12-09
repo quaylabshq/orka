@@ -22,7 +22,7 @@ pub fn home() -> Result<PathBuf> {
         .ok_or_else(|| Error::failed("Can't find your home folder."))
 }
 
-/// `~/.thencee`, which holds the sign-in metadata, links and pull records.
+/// `~/.thencee`, which holds the sign-in metadata and links.
 pub fn state_root() -> Result<PathBuf> {
     Ok(home()?.join(".thencee"))
 }

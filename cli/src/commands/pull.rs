@@ -9,7 +9,7 @@ use crate::files::digest;
 use crate::git;
 use crate::layout::{self, Target, Unit};
 use crate::memory;
-use crate::paths::{self, display};
+use crate::paths::display;
 use crate::snapshot;
 use serde_json::{json, Value};
 use std::{
@@ -103,8 +103,7 @@ pub fn pull() -> Result<Output> {
         review: false,
     });
 
-    let state_path = apply::state_path(&root)?;
-    let previous: State = paths::read_json(&state_path)?.unwrap_or_default();
+    let previous = apply::load(&root)?.unwrap_or_default();
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan
         .units
@@ -138,7 +137,7 @@ pub fn pull() -> Result<Output> {
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();
-    paths::write_json(&state_path, &report.state)?;
+    apply::save(&root, &report.state)?;
 
     let mut warnings = Vec::new();
     let hidden = excluded(&report.state, &tracked);
@@ -193,7 +192,7 @@ fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<Stri
     let state = if checkout == root {
         state
     } else {
-        other = paths::read_json(&apply::state_path(checkout).ok()?).ok()??;
+        other = apply::load(checkout).ok()??;
         &other
     };
     Some(

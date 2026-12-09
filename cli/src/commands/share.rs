@@ -1,6 +1,6 @@
 use super::{checkout_of, current_checkout, one_line, projects, writable, Output, Signed};
 use crate::api::{Delivery, READ_ONLY};
-use crate::apply::{self, State};
+use crate::apply;
 use crate::config;
 use crate::error::{Error, Result};
 use crate::files::{self, Captured};
@@ -301,7 +301,7 @@ pub fn resource(
 /// `cwd`, skills, and instruction files in `cwd` or a folder above it. Plans
 /// don't count.
 fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Vec<String>> {
-    let pulled: State = paths::read_json(&apply::state_path(root)?)?.unwrap_or_default();
+    let pulled = apply::load(root)?.unwrap_or_default();
     let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
     // An instruction file you took since the last pull staged it: the next
     // pull records it with the items.

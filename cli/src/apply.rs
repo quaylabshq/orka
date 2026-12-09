@@ -1,5 +1,5 @@
 //! Writes planned units into a checkout without losing local work, and keeps
-//! the record of what the last pull wrote in `~/.thencee/state/`.
+//! the record of what the last pull wrote in the checkout's own Git folder.
 //!
 //! A unit is written when it is missing, or when it still matches what the
 //! last pull wrote. Otherwise the local copy is kept and the incoming version
@@ -58,15 +58,33 @@ impl State {
     }
 }
 
-/// Where the record of the last pull in the checkout at `root` is kept. It
-/// is named by the checkout's Git folder, so a worktree's record follows it
-/// through `git worktree move` and `git worktree repair`, or by the
-/// checkout's path when it has no Git folder thencee can read.
-pub fn state_path(root: &Path) -> Result<PathBuf> {
-    let key = git::git_dir(root).unwrap_or_else(|| root.to_path_buf());
-    Ok(paths::state_root()?
-        .join("state")
-        .join(format!("{}.json", digest(key.to_string_lossy().as_bytes()))))
+/// Where the record of the last pull in the checkout at `root` is kept: in
+/// the checkout's own Git folder, `.git/thencee/` in a main checkout and
+/// `.git/worktrees/<name>/thencee/` in a linked worktree. So the record moves
+/// with the checkout, through `git worktree move`, a move by hand and `git
+/// worktree repair`, or a renamed folder, whatever home folder thencee runs
+/// with, and Git removes it with the worktree.
+fn record(root: &Path) -> Result<PathBuf> {
+    let folder = git::git_dir(root).ok_or("Can't find this checkout's Git folder")?;
+    Ok(folder.join("thencee").join("state.json"))
+}
+
+/// The record of the last pull in the checkout at `root`, if there is one.
+pub fn load(root: &Path) -> Result<Option<State>> {
+    paths::read_json(&record(root)?)
+}
+
+/// Keeps the record of the pull just made in the checkout at `root`. Pulls
+/// in other worktrees read it, also those of other users in a repository
+/// shared with a group, so it is not private.
+pub fn save(root: &Path, state: &State) -> Result<()> {
+    let path = record(root)?;
+    let folder = path.parent().ok_or("Missing parent folder")?;
+    fs::create_dir_all(folder)
+        .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(folder))))?;
+    let mut bytes = serde_json::to_vec_pretty(state).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    files::atomic(&path, &bytes)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
