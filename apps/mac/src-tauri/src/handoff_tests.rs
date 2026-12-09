@@ -3219,6 +3219,56 @@ async fn only_me_copies_of_opencode_and_antigravity_need_a_service_that_accepts_
     }
 }
 
+/// Only OpenCode and Antigravity copies read a missing capabilities endpoint
+/// as an older service. Any other save, and Save all, stop as for any failed
+/// read, so nothing goes out without its project.
+#[tokio::test]
+async fn a_missing_capabilities_endpoint_stops_other_only_me_saves() {
+    const SAVE: &str = "POST /v2/cloud/private-items?metadata=1";
+    let mut f = Fixture::new();
+    let service = Service::start(
+        vec![
+            (
+                "GET /v2/cloud/private-items?limit=100&cursor=".into(),
+                200,
+                json!({"items":[]}),
+            ),
+            (SAVE.into(), 200, json!({"revision":1})),
+        ],
+        None,
+    )
+    .await;
+    let mut input = signed_in(&mut f, &service.url);
+    save_project(&mut f, false);
+    input["projectId"] = f.project["id"].clone();
+    for source in ["claude", "codex", "opencode"] {
+        input["resourceId"] = json!(stored_session(&f, source, &source_records(source)).0);
+        let saved = if source == "opencode" {
+            crate::private_cloud::run("preview-private-cloud", &input).await
+        } else {
+            let preview = crate::private_cloud::run("preview-private-cloud", &input)
+                .await
+                .unwrap();
+            input["snapshotHash"] = preview["snapshotHash"].clone();
+            input["expectedRevision"] = preview["expectedRevision"].clone();
+            crate::private_cloud::run("save-private-cloud", &input).await
+        };
+        let expected = if source == "opencode" {
+            "This Orka service doesn’t support Only me copies of OpenCode sessions yet. Update the service and try again."
+        } else {
+            "404: Not found"
+        };
+        assert_eq!(saved.unwrap_err(), expected, "{source}");
+    }
+    let owner = input["accountId"].as_str().unwrap();
+    let error =
+        crate::private_cloud::bulk_command("save-all-private-cloud", owner, &service.url, None)
+            .await
+            .unwrap_err();
+    assert_eq!(error, "404: Not found");
+    assert!(service.raw_bodies(SAVE).is_empty());
+}
+
 /// Unshared Pi, OpenCode and Antigravity sessions of the project folder, as
 /// this Mac finds them. Returns their IDs in the order Save all visits them.
 fn local_sessions(f: &Fixture) -> Vec<String> {
@@ -3329,14 +3379,14 @@ async fn save_all_skips_opencode_and_antigravity_copies_on_an_older_service() {
         assert_eq!(result["saved"], saved.len(), "{result}");
         assert_eq!(result["skipped"], skipped, "{result}");
         assert_eq!(result["failed"], 0, "{result}");
-        assert_eq!(
-            result["serviceUpdate"],
-            if skipped == 0 {
-                Value::Null
-            } else {
-                json!("This Orka service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again.")
-            }
-        );
+        if skipped == 0 {
+            assert!(result.get("serviceUpdate").is_none(), "{result}");
+        } else {
+            assert_eq!(
+                result["serviceUpdate"],
+                "This Orka service doesn’t support Only me copies of Antigravity or OpenCode sessions yet. Update the service and try again."
+            );
+        }
         let bodies: Vec<Value> = service
             .raw_bodies(SAVE)
             .iter()

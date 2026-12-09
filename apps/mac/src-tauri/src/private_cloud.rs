@@ -279,14 +279,10 @@ fn needs_capability(body: &Value) -> Option<&str> {
         .filter(|provider| matches!(*provider, "opencode" | "antigravity"))
 }
 
-/// What the service offers. A service without the endpoint predates all of it.
-/// A failed read stops the save: an item sent without its project would skip
-/// the project's Owner switch.
+/// What the service offers. A failed read stops the save: an item sent without
+/// its project would skip the project's Owner switch.
 async fn capabilities(owner: &str, origin: &str) -> Result<Value> {
-    match sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await {
-        Err(error) if error.starts_with("404:") => Ok(Value::Null),
-        other => other,
-    }
+    sync::api_at(owner, origin, "GET", "/v2/projects/capabilities", None).await
 }
 
 /// Whether the service files Only me items under a project. An earlier service
@@ -308,7 +304,11 @@ pub(crate) async fn run(action: &str, input: &Value) -> Result<Value> {
     let needs = needs_capability(&body);
     // A preview asks only when the copy needs a newer service.
     let service = if action == "save-private-cloud" || needs.is_some() {
-        capabilities(owner, origin).await?
+        match capabilities(owner, origin).await {
+            // A service without the endpoint predates these sources too.
+            Err(error) if needs.is_some() && error.starts_with("404:") => Value::Null,
+            service => service?,
+        }
     } else {
         Value::Null
     };
