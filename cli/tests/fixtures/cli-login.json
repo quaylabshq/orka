@@ -1,5 +1,5 @@
 {
-  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at a4e9244 (feat/cli-login), unchanged apart from this note and the repository's formatting. Copy it again when the API's sign-in contract changes.",
+  "copiedFrom": "quaylabshq/orka-api packages/protocol/fixtures/cli-login.json at 129a99b (main), unchanged apart from this note and the repository's formatting. Copy it again when the API's sign-in contract changes.",
   "loginRequest": {
     "ticket": "thencee_ticket_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     "label": "work laptop",
