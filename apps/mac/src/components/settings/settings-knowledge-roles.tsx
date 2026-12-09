@@ -201,6 +201,11 @@ export function ReviewRoles({
       onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <>
+          {!online && (
+            <p className="review-footer-note" role="status">
+              You’re offline. Reconnect to confirm roles.
+            </p>
+          )}
           <Button size="sm" disabled={busy} onClick={onClose}>
             Stay
           </Button>
@@ -340,9 +345,6 @@ export function ReviewRoles({
         />
         I reviewed the roles for every current Admin and Member.
       </label>
-      {!online && (
-        <p role="status">You’re offline. Reconnect to confirm roles.</p>
-      )}
     </Modal>
   );
 }

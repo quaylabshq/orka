@@ -614,25 +614,33 @@ test("the review says why Confirm roles waits while offline", async ({
 }) => {
   const settings = await settingsFixture(page, {
     knowledgeRoles: "unconverted",
+    long: true,
+    manySeats: true,
   });
   await button(settings, "Permissions").click();
   await button(settings, "Review roles").click();
   const dialog = reviewDialog(page);
   await dialog.getByRole("checkbox").check();
   const confirm = button(dialog, "Confirm roles");
-  const offline = dialog.getByText(
-    "You’re offline. Reconnect to confirm roles.",
-    { exact: true },
-  );
+  const offline = dialog
+    .locator(".ui-modal-footer")
+    .getByRole("status")
+    .filter({ hasText: "You’re offline. Reconnect to confirm roles." });
   await expect(confirm).toBeEnabled();
   await expect(offline).toHaveCount(0);
+  const layout = async () => ({
+    dialog: await dialog.boundingBox(),
+    confirm: await confirm.boundingBox(),
+  });
+  const online = await layout();
   const setOnline = (online: boolean) =>
     page.evaluate((online) => {
       (window as any).settingsState.sync.online = online;
     }, online);
   await setOnline(false);
-  await expect(offline).toBeVisible({ timeout: 10000 });
+  await expect(offline).toBeInViewport({ ratio: 1, timeout: 10000 });
   await expect(confirm).toBeDisabled();
+  expect(await layout()).toEqual(online);
   await setOnline(true);
   await expect(offline).toHaveCount(0, { timeout: 10000 });
   await expect(confirm).toBeEnabled();
