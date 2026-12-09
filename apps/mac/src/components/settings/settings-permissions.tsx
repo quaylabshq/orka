@@ -344,6 +344,7 @@ export const SettingsPermissions = forwardRef<
     Boolean(record?.submission) ||
     Boolean(conflict);
   const online = state.sync?.online !== false;
+  const reviewBlocked = dirty || !online;
   const authority = useRef(owner);
   authority.current = owner;
   const [verifiedMissing, setVerifiedMissing] = useState(false);
@@ -762,7 +763,7 @@ export const SettingsPermissions = forwardRef<
           {owner && (
             <Button
               variant="primary"
-              disabled={dirty || !online}
+              disabled={reviewBlocked}
               aria-disabled={loadingReview || undefined}
               onClick={() => void reviewRoles()}
             >
@@ -960,7 +961,7 @@ export const SettingsPermissions = forwardRef<
           online={online}
           onClose={() => setRoleReview(null)}
           onCloseAutoFocus={(event) => {
-            if (!focusHeading.current) return;
+            if (!focusHeading.current && !reviewBlocked) return;
             focusHeading.current = false;
             event.preventDefault();
             heading.current?.focus();

@@ -646,6 +646,29 @@ test("the review says why Confirm roles waits while offline", async ({
   await expect(confirm).toBeEnabled();
 });
 
+test("a review closed while offline moves focus to the Permissions heading", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await page.evaluate(() => {
+    (window as any).settingsState.sync.online = false;
+  });
+  await expect(
+    dialog.getByText("You’re offline. Reconnect to confirm roles."),
+  ).toBeVisible({ timeout: 10000 });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button(settings, "Review roles")).toBeDisabled();
+  await expect(
+    settings.getByRole("heading", { name: "Permissions", exact: true }),
+  ).toBeFocused();
+});
+
 test("a review that loads slowly returns focus to Review roles when it closes", async ({
   page,
 }) => {
