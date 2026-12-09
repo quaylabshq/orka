@@ -10,6 +10,9 @@ pub(crate) trait Progress: Send + Sync {
     fn report(&self, update: Value);
 }
 
+/// Tells the app, once, that a step it waits for has finished.
+pub(crate) type Completion = Box<dyn FnOnce() + Send>;
+
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 

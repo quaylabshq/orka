@@ -2,6 +2,7 @@ pub(crate) mod discovery;
 mod install;
 use crate::{
     db::{self, Result},
+    host::Completion,
     native, projects, sync,
 };
 use fs2::FileExt;
@@ -11,7 +12,6 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 fn draft_path() -> Result<PathBuf> {
     Ok(db::root()?.join("onboarding.json"))
 }
@@ -626,7 +626,7 @@ async fn batch_sync(
     retry: bool,
     connections_only: bool,
     expected: Option<(&str, &str)>,
-    mut completion: Option<Channel<bool>>,
+    mut completion: Option<Completion>,
 ) -> Result<Value> {
     let lock = sync_lock()?;
     lock.try_lock_exclusive()
@@ -729,7 +729,7 @@ async fn batch_sync(
                 )?;
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
-                        let _ = completion.send(true);
+                        completion();
                     }
                 }
             }
@@ -1022,12 +1022,17 @@ pub async fn onboarding_command_view(
     action: String,
     input: Value,
     context: Option<Value>,
-    on_connection_confirmed: Option<JavaScriptChannelId>,
+    on_connection_confirmed: Option<tauri::ipc::JavaScriptChannelId>,
     webview: tauri::Webview,
 ) -> Result<Value> {
     let completion = on_connection_confirmed
         .filter(|_| webview.label() == "main" && action == "batch-sync" && input["retry"] != true)
-        .map(|id| id.channel_on(webview));
+        .map(|id| -> Completion {
+            let channel = id.channel_on::<_, bool>(webview);
+            Box::new(move || {
+                let _ = channel.send(true);
+            })
+        });
     run_onboarding_command(action, input, context, completion).await
 }
 
@@ -1044,7 +1049,7 @@ async fn run_onboarding_command(
     action: String,
     input: Value,
     context: Option<Value>,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) -> Result<Value> {
     tokio::task::spawn_blocking(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()

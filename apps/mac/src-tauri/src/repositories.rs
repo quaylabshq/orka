@@ -1,5 +1,6 @@
 use crate::{
     db::{self, Result},
+    host::Completion,
     projects, sources, sync,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -405,7 +405,7 @@ async fn clone_job(
     context: Context,
     mut job: Value,
     canceled: Arc<AtomicBool>,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) {
     let mut cloned = false;
     let result: Result<bool> = async {
@@ -473,7 +473,7 @@ async fn clone_job(
     }
     if save(&context, &job).is_ok() && connected {
         if let Some(completion) = completion {
-            let _ = completion.send(true);
+            completion();
         }
     }
     JOBS.lock()
@@ -486,12 +486,17 @@ pub async fn repository_command_view(
     action: String,
     input: Value,
     context: Context,
-    on_clone_connected: Option<JavaScriptChannelId>,
+    on_clone_connected: Option<tauri::ipc::JavaScriptChannelId>,
     webview: tauri::Webview,
 ) -> Result<Value> {
     let completion = on_clone_connected
         .filter(|_| webview.label() == "main" && action == "clone")
-        .map(|id| id.channel_on(webview));
+        .map(|id| -> Completion {
+            let channel = id.channel_on::<_, bool>(webview);
+            Box::new(move || {
+                let _ = channel.send(true);
+            })
+        });
     run_repository_command(action, input, context, completion).await
 }
 
@@ -508,7 +513,7 @@ async fn run_repository_command(
     action: String,
     input: Value,
     context: Context,
-    completion: Option<Channel<bool>>,
+    completion: Option<Completion>,
 ) -> Result<Value> {
     context.check()?;
     if action == "capabilities" {
