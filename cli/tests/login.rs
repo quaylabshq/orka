@@ -696,6 +696,19 @@ fn status_is_cached_offline_and_expired_needs_sign_in() {
         run.stdout
     );
 
+    // The server refuses a sign-in whose expiry has passed, which is expired
+    // rather than revoked.
+    let mut config = home.read_state("config.json");
+    config["session"]["expiresAt"] = json!("2020-01-01T00:00:00Z");
+    std::fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let run = home.run(&home.path, &["status", "--json"]);
+    assert_eq!(run.code, 3);
+    assert_eq!(run.json()["state"], "expired");
+    run.fails_with(
+        "sign_in_required",
+        "This sign-in expired on 1 Jan 2020 at 00:00 UTC.",
+    );
+
     home.move_sign_in("http://127.0.0.1:9");
     let mut config = home.read_state("config.json");
     config["session"]["expiresAt"] = json!("2020-01-01T00:00:00Z");

@@ -85,11 +85,9 @@ pub fn status() -> Result<Output> {
         .as_deref()
         .and_then(days_left)
         .is_some_and(|days| days < 0);
-    let state = if expired && state != "revoked" {
-        "expired"
-    } else {
-        state
-    };
+    // A sign-in past its expiry has expired, even when the server refuses it
+    // the same way it refuses a revoked one.
+    let state = if expired { "expired" } else { state };
     if state == "live" {
         if let Some(session) = config.session.as_mut().filter(|_| session.is_some()) {
             session.expires_at = expires_at.clone().unwrap_or_default();
