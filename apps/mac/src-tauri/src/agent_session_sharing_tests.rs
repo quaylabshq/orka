@@ -1215,32 +1215,68 @@ async fn a_fork_of_a_session_removed_from_the_team_or_hidden_is_shared_only_by_h
     }
 }
 
-#[tokio::test]
-#[ignore = "needs orka#387's Only me check in indexer::may_share_automatically"]
-async fn a_fork_of_a_session_kept_as_only_me_is_shared_only_by_hand() {
-    let (f, service, owner) = connected(service_for("pi", true)).await;
-    let own = AgentSession::start(&f, "pi");
-    let id = own.resource_id(&f);
-    let own_path = own.discovered(&f).unwrap()["paths"][0].clone();
-    // The account keeps the session as Only me, and the team does not have it.
+/// The account's Only me items as this Mac last listed them from a service that
+/// keeps them. Until a listing is `complete`, any item may be one of them.
+fn list_only_me(f: &Fixture, owner: &str, ids: Value, complete: bool) {
     let origin = db::get(&f.db, "config").unwrap()["apiUrl"]
         .as_str()
         .unwrap()
         .trim_end_matches('/')
         .to_owned();
-    db::set(
-        &f.db,
-        "privateItems",
-        &json!({"scope":[owner, origin],"ids":[id]}),
-    )
-    .unwrap();
-    let fork = pi_session(&f, json!({"parentSession": own_path}));
-    for _ in 0..2 {
-        later(&f);
-        assert!(!sync_once(&f, &owner).await);
+    let mut listing = json!({"scope":[owner, origin],"oneSpace":true,"ids":ids});
+    if complete {
+        listing["complete"] = json!(true);
     }
-    assert_eq!(service.pushed("pi"), Vec::<Value>::new());
-    assert_eq!(queued_for(&f, "pi"), Vec::<Value>::new());
+    db::set(&f.db, "privateItems", &listing).unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_session_kept_as_only_me_is_not_shared_by_the_first_sync() {
+    for source in agent_sessions::SOURCES {
+        let (f, service, owner) = connected(service_for(source, true)).await;
+        let session = AgentSession::start(&f, source);
+        let id = session.resource_id(&f);
+        list_only_me(&f, &owner, json!([id]), true);
+        for _ in 0..2 {
+            later(&f);
+            assert!(!sync_once(&f, &owner).await, "{source}");
+        }
+        assert_eq!(service.pushed(source), Vec::<Value>::new(), "{source}");
+        assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{source}");
+        // Once the listing no longer has it, it is shared.
+        list_only_me(&f, &owner, json!([]), true);
+        later(&f);
+        assert!(!sync_once(&f, &owner).await, "{source}");
+        assert_eq!(service.pushed(source).len(), 1, "{source}");
+    }
+}
+
+#[tokio::test]
+async fn a_fork_of_a_session_kept_as_only_me_is_shared_only_by_hand() {
+    let (f, service, owner) = connected(service_for("pi", true)).await;
+    let own = AgentSession::start(&f, "pi");
+    let id = own.resource_id(&f);
+    let own_path = own.discovered(&f).unwrap()["paths"][0].clone();
+    let fork = pi_session(&f, json!({"parentSession": own_path}));
+    // Nothing is shared before the first listing of Only me items, then the
+    // listing keeps the session as Only me, and the team does not have it.
+    for complete in [false, true] {
+        list_only_me(&f, &owner, json!([id]), complete);
+        for _ in 0..2 {
+            later(&f);
+            assert!(!sync_once(&f, &owner).await, "complete: {complete}");
+        }
+        assert_eq!(
+            service.pushed("pi"),
+            Vec::<Value>::new(),
+            "complete: {complete}"
+        );
+        assert_eq!(
+            queued_for(&f, "pi"),
+            Vec::<Value>::new(),
+            "complete: {complete}"
+        );
+    }
     // It can still be shared by hand.
     assert_eq!(
         selected_share(&f, &library_id(&f, &fork))["contextSources"],

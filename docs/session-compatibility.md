@@ -328,10 +328,12 @@ Sync makes these checks for each session at the same step as for Codex and
 Claude sessions, and queues each upload in the outbox. One rule,
 `indexer::may_share_automatically`, decides for the session itself and for each
 session an unpublished copy or fork carries turns from. A session you keep as
-**Only me** is skipped too (orka#387), so an existing session saved that way is
-not shared by the first sync. Once orka#387 adds its check to that rule, a copy
-or fork of a session kept as Only me also waits to be shared by hand. Both
-changes must ship in the same release; they can merge in either order.
+**Only me** that the team doesn't have is skipped too, as for every item, so an
+existing session saved that way is not shared by the first sync. The same rule
+holds back a copy or fork of it that is not yet shared, which waits to be shared
+by hand. Until this Mac has listed your Only me items once from a service that
+keeps them, sync treats every item the team doesn't have as possibly Only me
+and shares none of them automatically.
 
 A session missing from its agent or Orka's mirror is never deleted for the
 team. A session that an earlier version of Orka shared is picked up by its next

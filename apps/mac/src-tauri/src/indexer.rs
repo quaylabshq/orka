@@ -1180,10 +1180,11 @@ fn collect_with_session(
 /// Whether automatic sharing may publish the session with this resource id, or
 /// carry its turns in a copy or fork: sessions from `source` are shared
 /// automatically in this project, and the session is not a private Pi copy, a
-/// teammate's, removed from the team, hidden, or one this person cannot publish
-/// in a governed project. A sync checks it for each Pi, OpenCode or Antigravity
-/// session it would share and, while that session is unpublished, for every
-/// session it carries turns from that is not shared and live.
+/// teammate's, removed from the team, hidden, one this person cannot publish in
+/// a governed project, or one they keep as Only me that the team doesn't have.
+/// A sync checks it for each Pi, OpenCode or Antigravity session it would share
+/// and, while that session is unpublished, for every session it carries turns
+/// from that is not shared and live.
 pub(crate) fn may_share_automatically(
     db: &rusqlite::Connection,
     project: &Value,
@@ -1202,6 +1203,15 @@ pub(crate) fn may_share_automatically(
         .into_iter()
         .next()
         .unwrap_or(Value::Null);
+    if crate::private_cloud::kept_only_me(db, id)?
+        && !crate::private_cloud::team_has(
+            db,
+            project,
+            &json!({"resourceId": id, "kind": "session", "source": source}),
+        )?
+    {
+        return Ok(false);
+    }
     let theirs = |resource: &Value| resource["owner"].is_string() && resource["owner"] != user;
     Ok(!(crate::pi_sessions::is_private_copy(&b)
         || theirs(&b["base"])
