@@ -785,6 +785,9 @@ fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
             // therefore covers one turn: from the prompt to Stop, while that
             // process runs, and for at most the lease if Stop never arrives.
             let opencode = v["source"] == "opencode";
+            // Pi doesn't report its end when it is interrupted or crashes, so
+            // its row, like OpenCode's, counts only while its process runs.
+            let process_only = opencode || v["source"] == "pi";
             let current = !opencode
                 || v["updatedAt"]
                     .as_str()
@@ -802,7 +805,7 @@ fn active_record(db: &rusqlite::Connection, id: &str) -> bool {
                     return true;
                 }
             }
-            if v["pid"].is_null() && !opencode {
+            if v["pid"].is_null() && !process_only {
                 return true;
             }
             let _ = db.execute("DELETE FROM active WHERE native_id=?", [id]);
@@ -1375,7 +1378,7 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     };
     let project = &project;
     let project_id = project["id"].as_str().ok_or("Missing project")?;
-    if matches!(tool, "claude" | "codex" | "opencode") {
+    if matches!(tool, "claude" | "codex" | "opencode" | "pi") {
         let now = json!(db::now());
         db::set(db, &format!("hookSeen:{tool}"), &now)?;
         if let Some(key) = hook_seen_key(tool, project) {
@@ -1395,8 +1398,23 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
                 .map_err(|e| e.to_string())?;
         } else {
             let known = session_sources(db, project_id, id)?;
-            let value = json!({"contextSources":known,"nativeId":id,"project":project["id"],"source":tool,"pid":pid,"ended":false,"updatedAt":db::now(),"transcriptPath":input["transcript_path"]});
-            db.execute("INSERT INTO active VALUES(?,?) ON CONFLICT(native_id) DO UPDATE SET value=excluded.value",params![id,value.to_string()]).map_err(|e|e.to_string())?;
+            let mut value = json!({"contextSources":known,"nativeId":id,"project":project["id"],"source":tool,"pid":pid,"ended":false,"updatedAt":db::now(),"transcriptPath":input["transcript_path"]});
+            // Pi's Stop and SessionEnd run detached and race, and a hook that
+            // outlives Pi finds no Pi above it. So Stop only refreshes a
+            // session that is still open, and no hook forgets a known process.
+            let stored = if tool == "pi" {
+                db::rows(db, "SELECT value FROM active WHERE native_id=?", &[&id])?
+                    .into_iter()
+                    .next()
+            } else {
+                None
+            };
+            if let Some(stored) = stored.as_ref().filter(|_| pid.is_null()) {
+                value["pid"] = stored["pid"].clone();
+            }
+            if tool != "pi" || event != "Stop" || stored.is_some() {
+                db.execute("INSERT INTO active VALUES(?,?) ON CONFLICT(native_id) DO UPDATE SET value=excluded.value",params![id,value.to_string()]).map_err(|e|e.to_string())?;
+            }
             for mut binding in db::rows(
                 db,
                 "SELECT value FROM bindings WHERE json_extract(value,'$.nativeId')=?",
@@ -1425,7 +1443,9 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
     }
     let delivery_key = format!("contextDelivery:{project_id}:{tool}:{id}");
     if matches!(event, "Stop" | "SessionEnd") {
-        if event == "SessionEnd" {
+        // Pi keeps the context it was given in the session, which a resume
+        // reopens, so what it already holds isn't delivered again.
+        if event == "SessionEnd" && tool != "pi" {
             db::set(db, &delivery_key, &Value::Null)?;
         }
         transaction.commit().map_err(|e| e.to_string())?;
@@ -1447,8 +1467,8 @@ fn run_hook(tool: &str, input: Value, worktree_scope: Option<&str>) -> Result<Va
 }
 
 /// The most hook context, in bytes, one session receives from an assistant
-/// that keeps every turn's context, such as OpenCode: the bridge note (about
-/// 1 KB) and three full deliveries of four 1,000-character excerpts, or
+/// that keeps every turn's context, such as OpenCode and Pi: the bridge note
+/// (about 1 KB) and three full deliveries of four 1,000-character excerpts, or
 /// roughly 4,000 tokens re-sent on every call. Later prompts get no new
 /// excerpts; the bridge note says how to ask Orka for more.
 const HOOK_CONTEXT_BUDGET: usize = 16_000;
@@ -1471,10 +1491,11 @@ fn deliver_hook_context(
     let trailer = format!("\nNative provider: {tool}; sessionId: {id}.\n");
     for _ in 0..2 {
         let delivered = db::get(db, &delivery_key)?;
-        // OpenCode keeps every turn's context and sends all of it on every
-        // model call, so a session gets a fixed total instead of a per-turn one.
+        // OpenCode and Pi keep every turn's context and send all of it on
+        // every model call, so a session gets a fixed total instead of a
+        // per-turn one.
         let used = delivered[HOOK_CONTEXT_USED].as_u64().unwrap_or(0) as usize;
-        let limit = (tool == "opencode")
+        let limit = matches!(tool, "opencode" | "pi")
             .then(|| HOOK_CONTEXT_BUDGET.saturating_sub(used + header.len() + trailer.len()));
         let (text, sources, mut fingerprints) = crate::governance::prepare_context(
             db,

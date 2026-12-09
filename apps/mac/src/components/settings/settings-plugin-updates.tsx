@@ -8,6 +8,7 @@ const hostNames = {
   codex: "Codex",
   claude: "Claude Code",
   opencode: "OpenCode",
+  pi: "Pi",
 } as const;
 
 type PluginHost = keyof typeof hostNames;
@@ -69,6 +70,7 @@ const sampleReport: PluginUpdateStatus = {
     { host: "codex", status: "up_to_date", installedVersion: "0.0.0" },
     { host: "claude", status: "up_to_date", installedVersion: "0.0.0" },
     { host: "opencode", status: "up_to_date", installedVersion: "0.0.0" },
+    { host: "pi", status: "up_to_date", installedVersion: "0.0.0" },
   ],
 };
 
@@ -88,6 +90,7 @@ interface PluginState {
   pending: Action | PluginHost | null;
   failed: Action | null;
   reason: string | null;
+  removal: PluginHost | null;
   removed: boolean;
 }
 
@@ -97,6 +100,7 @@ let pluginState: PluginState = {
   pending: null,
   failed: null,
   reason: null,
+  removal: null,
   removed: false,
 };
 const listeners = new Set<() => void>();
@@ -131,6 +135,13 @@ function PathText({ text }: { text: string }) {
         piece
       ),
   );
+}
+
+function removedNote({ host, kept = [], message }: PluginHostUpdate) {
+  const except = kept.length ? `, except ${keptPaths(kept)}` : "";
+  return host === "pi"
+    ? `Removed Orka’s ${message ? "extension and skills" : "extension, skills and connector"} from Pi${except}.${message ? ` ${message}` : ""}`
+    : `Removed Orka’s plugin and skills from ${hostNames[host]}${except}. The orka connector stays in ${hostNames[host]}’s configuration until you delete it there.`;
 }
 
 async function run(action: "check" | "update") {
@@ -190,18 +201,19 @@ async function install(host: PluginHost) {
   setPluginState({ report: { ...report, hosts }, pending: null });
 }
 
-async function remove() {
+async function remove(host: PluginHost) {
   const { report, pending, failed } = pluginState;
   if (!report || pending || failed === "check") return;
   setPluginState({
     pending: "remove",
     failed: null,
     reason: null,
+    removal: host,
     removed: false,
   });
   try {
     const result = await invoke<PluginHostUpdate>("remove_orka_plugin", {
-      host: "opencode",
+      host,
     });
     const hosts = report.hosts.map((entry) =>
       entry.host === result.host ? result : entry,
@@ -213,7 +225,7 @@ async function remove() {
     });
   } catch (error) {
     const latest = await invoke<PluginUpdateStatus>("plugin_update_status")
-      .then(({ hosts }) => hosts.find(({ host }) => host === "opencode"))
+      .then(({ hosts }) => hosts.find((entry) => entry.host === host))
       .catch(() => undefined);
     const hosts = report.hosts.map((entry) =>
       latest && entry.host === latest.host ? latest : entry,
@@ -228,10 +240,8 @@ async function remove() {
 }
 
 export function SettingsPluginUpdates() {
-  const { report, pending, failed, reason, removed } = useSyncExternalStore(
-    subscribe,
-    getPluginState,
-  );
+  const { report, pending, failed, reason, removal, removed } =
+    useSyncExternalStore(subscribe, getPluginState);
 
   useEffect(() => {
     void run("check");
@@ -243,16 +253,21 @@ export function SettingsPluginUpdates() {
   );
   const hasFailure = report?.hosts.some(({ status }) => status === "error");
   const reopen = report?.hosts
-    .filter(({ status }) => status === "updated")
+    .filter(({ host, status }) => status === "updated" && host !== "pi")
     .map(({ host }) => hostNames[host]);
   const installed = report?.hosts
-    .filter(({ status }) => status === "installed")
+    .filter(({ host, status }) => status === "installed" && host !== "pi")
     .map(({ host }) => hostNames[host]);
+  const reloadPi = report?.hosts.find(
+    ({ host, status }) =>
+      host === "pi" && (status === "installed" || status === "updated"),
+  )?.status;
   const kept = report?.hosts
     .filter(({ status }) => status === "installed" || status === "updated")
     .flatMap((host) => host.kept ?? []);
-  const removedKept =
-    report?.hosts.find(({ host }) => host === "opencode")?.kept ?? [];
+  const removedHost = removed
+    ? report?.hosts.find(({ host }) => host === removal)
+    : undefined;
   const messages = report?.hosts.filter(
     ({ message, status }) =>
       message && (status === "install_error" || status === "error"),
@@ -333,14 +348,18 @@ export function SettingsPluginUpdates() {
                       size="sm"
                       disabled={pending !== null || failed === "check"}
                       aria-label={
-                        pending === "remove"
+                        pending === "remove" && removal === host
                           ? `Removing Orka plugin from ${hostNames[host]}`
                           : `Remove Orka plugin from ${hostNames[host]}`
                       }
-                      onClick={() => void remove()}
+                      onClick={() => void remove(host)}
                     >
-                      {pending === "remove" && <ActivityIndicator />}
-                      {pending === "remove" ? "Removing…" : "Remove"}
+                      {pending === "remove" && removal === host && (
+                        <ActivityIndicator />
+                      )}
+                      {pending === "remove" && removal === host
+                        ? "Removing…"
+                        : "Remove"}
                     </Button>
                   )}
                   {(status === "not_installed" ||
@@ -386,6 +405,14 @@ export function SettingsPluginUpdates() {
           </p>
         </div>
       ) : null}
+      {reloadPi && (
+        <div className="connector-card-section">
+          <p aria-live="polite">
+            Restart Pi or run /reload to use the{" "}
+            {reloadPi === "updated" ? "update" : "plugin"}.
+          </p>
+        </div>
+      )}
       {kept?.length ? (
         <div className="connector-card-section">
           <p aria-live="polite">
@@ -400,22 +427,21 @@ export function SettingsPluginUpdates() {
           </p>
         </div>
       ))}
-      {removed && (
+      {removedHost && (
         <div className="connector-card-section">
           <p aria-live="polite">
-            <PathText
-              text={`Removed Orka’s plugin and skills from OpenCode${removedKept.length ? `, except ${keptPaths(removedKept)}` : ""}.`}
-            />{" "}
-            The orka connector stays in OpenCode’s configuration until you
-            delete it there.
+            <PathText text={removedNote(removedHost)} />
           </p>
         </div>
       )}
-      {failed === "remove" && (
+      {failed === "remove" && removal && (
         <div className="connector-card-section">
           <p role="alert">
             <PathText
-              text={reason ?? "Couldn’t remove the Orka plugin from OpenCode."}
+              text={
+                reason ??
+                `Couldn’t remove the Orka plugin from ${hostNames[removal]}.`
+              }
             />
           </p>
         </div>

@@ -96,19 +96,22 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       (await run("unzip", ["-p", output, "orka/README.md"])).stdout,
       await readFile("plugins/orka/README.md", "utf8"),
     );
-    // Orka desktop installs this file as OpenCode's context plugin.
-    assert.equal(
-      (await run("unzip", ["-p", output, "orka/opencode/index.ts"])).stdout,
-      await readFile("plugins/orka/opencode/index.ts", "utf8"),
-    );
-    assert.deepEqual(
-      inventory
-        .split("\n")
-        .filter(
-          (path) => path.startsWith("orka/opencode/") && !path.endsWith("/"),
-        ),
-      ["orka/opencode/index.ts"],
-    );
+    // Orka desktop installs these files as OpenCode's context plugin and
+    // Pi's context extension.
+    for (const host of ["opencode", "pi"]) {
+      assert.equal(
+        (await run("unzip", ["-p", output, `orka/${host}/index.ts`])).stdout,
+        await readFile(`plugins/orka/${host}/index.ts`, "utf8"),
+      );
+      assert.deepEqual(
+        inventory
+          .split("\n")
+          .filter(
+            (path) => path.startsWith(`orka/${host}/`) && !path.endsWith("/"),
+          ),
+        [`orka/${host}/index.ts`],
+      );
+    }
     const verification = JSON.parse(
       await readFile(output + ".verification.json", "utf8"),
     );

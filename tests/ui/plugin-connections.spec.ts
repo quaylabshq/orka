@@ -491,17 +491,22 @@ test("connections show reconnect instructions and refresh recorded approval", as
   ).toEqual([]);
 });
 
-// Desktop reports always list OpenCode; most of these tests run without it.
+// Desktop reports always list OpenCode and Pi; most of these tests run
+// without them.
 const pluginReport = (
   ...hosts: PluginUpdateStatus["hosts"]
 ): PluginUpdateStatus => ({
   bundledVersion: "0.3.3",
-  hosts: hosts.some(({ host }) => host === "opencode")
-    ? hosts
-    : [
-        ...hosts,
-        { host: "opencode", status: "unavailable", installedVersion: null },
-      ],
+  hosts: [
+    ...hosts,
+    ...(["opencode", "pi"] as const)
+      .filter((host) => !hosts.some((entry) => entry.host === host))
+      .map((host) => ({
+        host,
+        status: "unavailable" as const,
+        installedVersion: null,
+      })),
+  ],
 });
 const outdatedPlugins = pluginReport(
   { host: "codex", status: "update_available", installedVersion: "0.3.0" },
@@ -982,6 +987,228 @@ async function expectPathsWrapAtSlashes(note: Locator) {
   expect(parts.length).toBeGreaterThan(0);
   expect(parts.filter(({ lines }) => lines !== 1)).toEqual([]);
 }
+
+for (const viewport of [
+  { width: 1160, height: 800 },
+  { width: 900, height: 640 },
+]) {
+  test(`updates, removes and reinstalls the Pi setup at ${viewport.width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const current = {
+      installedVersion: "0.3.3",
+      status: "up_to_date",
+    } as const;
+    const opencode = { host: "opencode", ...current, removable: true } as const;
+    const settings = await settingsFixture(page, {
+      noProjects: true,
+      pluginUpdates: {
+        status: pluginReport(
+          { host: "codex", ...current },
+          { host: "claude", ...current },
+          opencode,
+          {
+            host: "pi",
+            status: "update_available",
+            installedVersion: "0.3.2",
+            removable: true,
+          },
+        ),
+        results: [
+          pluginReport(
+            { host: "codex", ...current },
+            { host: "claude", ...current },
+            opencode,
+            {
+              host: "pi",
+              status: "updated",
+              installedVersion: "0.3.3",
+              removable: true,
+            },
+          ),
+        ],
+        removeDelay: 600,
+        removeKept: [
+          "~/.pi/agent/skills/orka-operate",
+          "~/.pi/agent/skills/orka-share-selected",
+        ],
+      },
+    });
+    await settings
+      .getByRole("button", { name: "Connections", exact: true })
+      .click();
+    const plugins = page.getByRole("region", {
+      name: "Orka plugin",
+      exact: true,
+    });
+    const update = plugins.getByRole("button", { name: "Update Orka Plugin" });
+    const remove = plugins.getByRole("button", {
+      name: "Remove Orka plugin from Pi",
+      exact: true,
+    });
+    const removeOpenCode = plugins.getByRole("button", {
+      name: "Remove Orka plugin from OpenCode",
+      exact: true,
+    });
+    await expect(plugins).toContainText("Pi0.3.2 · Update available");
+    await update.click();
+    await expect(plugins).toContainText(
+      "Restart Pi or run /reload to use the update.",
+    );
+    await expect(plugins).not.toContainText("Reopen");
+    await expect(plugins).toContainText("Pi0.3.3 · Updated");
+    await plugins.scrollIntoViewIfNeeded();
+    await capture(page, "plugin-pi-updated");
+
+    await remove.press("Enter");
+    const removing = plugins.getByRole("button", {
+      name: "Removing Orka plugin from Pi",
+      exact: true,
+    });
+    await expect(removing).toBeDisabled();
+    await expect(removing).toHaveText("Removing…");
+    // Only the host being removed shows progress.
+    await expect(removeOpenCode).toBeDisabled();
+    await expect(removeOpenCode).toHaveText("Remove");
+    await expect(update).toBeDisabled();
+    const removed =
+      "Removed Orka’s extension, skills and connector from Pi, except ~/.pi/agent/skills/orka-operate and ~/.pi/agent/skills/orka-share-selected, which differ from Orka’s copies.";
+    await expect(plugins.getByText(removed, { exact: true })).toBeVisible();
+    await expectPathsWrapAtSlashes(plugins.getByText(removed, { exact: true }));
+    await expect(plugins).toContainText("PiNot installed");
+    await expect(remove).toHaveCount(0);
+    await expect(removeOpenCode).toBeEnabled();
+    expect(
+      await plugins.evaluate(
+        ({ scrollWidth, clientWidth }) => scrollWidth <= clientWidth,
+      ),
+    ).toBe(true);
+    await plugins.scrollIntoViewIfNeeded();
+    await capture(page, "plugin-pi-removed");
+    expect(
+      (
+        await new AxeBuilder({ page })
+          .include('.settings-panel[data-section="connections"]')
+          .analyze()
+      ).violations,
+    ).toEqual([]);
+
+    await plugins
+      .getByRole("button", { name: "Install Orka plugin for Pi", exact: true })
+      .click();
+    await expect(plugins).toContainText(
+      "Restart Pi or run /reload to use the plugin.",
+    );
+    await expect(plugins.getByText(removed, { exact: true })).toHaveCount(0);
+    await expect(remove).toBeEnabled();
+    expect(
+      (await settingsCalls(page)).filter(({ command }) =>
+        [
+          "update_orka_plugins",
+          "remove_orka_plugin",
+          "install_orka_plugin",
+        ].includes(command),
+      ),
+    ).toEqual([
+      { command: "update_orka_plugins", args: {} },
+      { command: "remove_orka_plugin", args: { host: "pi" } },
+      { command: "install_orka_plugin", args: { host: "pi" } },
+    ]);
+  });
+}
+
+test("says when Pi keeps its connector and retries a failed Pi removal", async ({
+  page,
+}) => {
+  const reason =
+    "Orka won’t delete files in ~/.pi/agent/extensions/orka, because it’s a link or a file, not a folder. Move it away, then try again.";
+  const kept =
+    "The orka connector stays in Pi’s configuration until you remove it there.";
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "opencode", status: "not_found", installedVersion: null },
+        {
+          host: "pi",
+          status: "not_found",
+          installedVersion: "0.3.3",
+          removable: true,
+        },
+      ),
+      removeError: reason,
+      removeMessage: kept,
+      afterRemoveError: {
+        host: "pi",
+        status: "update_available",
+        installedVersion: "0.3.3",
+        removable: true,
+      },
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await expect(plugins).toContainText(
+    "PiNot found on this Mac · Orka plugin files remain",
+  );
+  await expect(plugins).not.toContainText("0.3.3 · Not found");
+  await expect(
+    plugins.getByRole("button", { name: "Install Orka plugin for Pi" }),
+  ).toHaveCount(0);
+  const remove = plugins.getByRole("button", {
+    name: "Remove Orka plugin from Pi",
+    exact: true,
+  });
+  await remove.click();
+  await expect(plugins.getByRole("alert")).toHaveText(reason);
+  await expectPathsWrapAtSlashes(plugins.getByRole("alert"));
+  // The row shows the setup that is still there.
+  await expect(plugins).toContainText("Pi0.3.3 · Update available");
+  await expect(remove).toBeEnabled();
+  await remove.click();
+  await expect(plugins.getByRole("alert")).toHaveCount(0);
+  await expect(
+    plugins.getByText(`Removed Orka’s extension and skills from Pi. ${kept}`, {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(remove).toHaveCount(0);
+});
+
+test("asks for a newer Pi before installing", async ({ page }) => {
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "pi", status: "host_update_required", installedVersion: null },
+      ),
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await expect(plugins).toContainText(
+    "PiUpdate the command-line tools to install",
+  );
+  await expect(
+    plugins.getByRole("button", { name: /Orka plugin for Pi$/ }),
+  ).toHaveCount(0);
+});
 
 test("can retry removing the OpenCode setup after a failure", async ({
   page,

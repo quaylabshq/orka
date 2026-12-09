@@ -281,6 +281,8 @@ fn main() {
             "menu-bar-snapshot"=>menu_bar::menu_bar_snapshot(),
             #[cfg(unix)]
             "opencode-plugin"=>plugin_update::test_opencode(input["operation"].as_str().unwrap_or("")),
+            #[cfg(unix)]
+            "pi-extension"=>plugin_update::test_pi(input["operation"].as_str().unwrap_or("")),
             "session-launch-options"=>session_launcher::options(input["id"].as_str().unwrap_or("")).and_then(|options|serde_json::to_value(options).map_err(|e|e.to_string())),
             "session-handoff-prompt"=>session_launcher::handoff_prompt(input["id"].as_str().unwrap_or("")),
             "resume-session"=>session_launcher::Tool::parse(input["tool"].as_str().unwrap_or("")).and_then(|tool| {
@@ -318,6 +320,7 @@ fn main() {
             "sync-now"=>commands::sync_now().map(|_|json!({"ok":true})),
             "session-action"=>commands::session_action(input["id"].as_str().unwrap_or("").into(),input["operation"].as_str().unwrap_or("").into(),input["conflictId"].as_str().map(str::to_owned),input["selected"].as_str().map(str::to_owned)).map(|_|json!({"ok":true})),
             "scan"=>db::open().and_then(|db|indexer::scan(&db,&input["project"]).map(|_|json!({"resources":db::rows(&db,"SELECT value FROM resources",&[]).unwrap_or_default(),"outbox":db::rows(&db,"SELECT value FROM outbox",&[]).unwrap_or_default()}))),
+            "discover"=>db::open().and_then(|db|indexer::discover(&db,&governance::project(&db,input["projectId"].as_str().unwrap_or(""))?,input["kind"].as_str().unwrap_or("")).map(Value::from)),
             "sync"=>tokio::runtime::Runtime::new().expect("Test runtime").block_on(sync::once()).map(|_|json!({"ok":true})),
             "materialize"=>db::open().and_then(|db|sync::materialize(&db,&input["project"],&input["resource"]).map(|_|json!({"ok":true}))),
             _=>Err("Unknown test action".into())

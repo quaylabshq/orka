@@ -19,8 +19,14 @@ use std::{
 };
 use zip::ZipArchive;
 
+#[path = "global_setup.rs"]
+mod global;
 #[path = "opencode_plugin.rs"]
 mod opencode;
+#[path = "pi_extension.rs"]
+mod pi;
+
+use global::Assistant as _;
 
 const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/orka-plugin.zip"));
 const MARKETPLACE: &str = "orka-production";
@@ -875,6 +881,10 @@ fn plugin_updates(update: bool) -> Result<PluginUpdates> {
         Ok(opencode) => opencode.check_or_update(update, blocked),
         Err(_) => HostStatus::new(Tool::OpenCode, Status::Unavailable, None),
     });
+    updates.hosts.push(match pi::Pi::current() {
+        Ok(pi) => pi.check_or_update(update, blocked),
+        Err(_) => HostStatus::new(Tool::Pi, Status::Unavailable, None),
+    });
     Ok(updates)
 }
 
@@ -904,7 +914,14 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
             .await
             .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
         }
-        Tool::Pi | Tool::Antigravity => {
+        Tool::Pi => {
+            return tauri::async_runtime::spawn_blocking(|| {
+                Ok(pi::Pi::current()?.install(packaged_install_blocked()))
+            })
+            .await
+            .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
+        }
+        Tool::Antigravity => {
             return Err("This assistant does not support plugin installation here.".into())
         }
     };
@@ -919,19 +936,22 @@ pub async fn install_orka_plugin(host: Tool) -> Result<HostStatus> {
     .map_err(|_| "Couldn’t install the Orka plugin. Try again.")?
 }
 
-/// Removes what Orka installed for OpenCode. Codex and Claude Code manage
-/// their plugins themselves.
+/// Removes what Orka installed for OpenCode or Pi. Codex and Claude Code
+/// manage their plugins themselves.
 #[tauri::command]
 pub async fn remove_orka_plugin(host: Tool) -> Result<HostStatus> {
-    if host != Tool::OpenCode {
+    if !matches!(host, Tool::OpenCode | Tool::Pi) {
         return Err("This assistant does not support plugin removal here.".into());
     }
-    tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(move || {
         // Like installing, removing the one global setup is the default profile's.
         if packaged_install_blocked() == Some(Status::DefaultProfileRequired) {
             return Err("Open the default Orka profile to remove the plugin.".into());
         }
-        opencode::OpenCode::current()?.remove()
+        match host {
+            Tool::Pi => pi::Pi::current()?.remove(),
+            _ => opencode::OpenCode::current()?.remove(),
+        }
     })
     .await
     .map_err(|_| "Couldn’t remove the Orka plugin. Try again.")?
@@ -948,6 +968,21 @@ pub fn test_opencode(operation: &str) -> Result<Value> {
         "update" => opencode.check_or_update(true, None),
         "remove" => opencode.remove()?,
         _ => return Err("Unknown OpenCode operation".into()),
+    };
+    serde_json::to_value(status).map_err(|e| e.to_string())
+}
+
+/// Runs a Pi setup operation as Settings does, without the packaged app
+/// checks, for acceptance runs of a debug build in an isolated home.
+#[cfg(debug_assertions)]
+pub fn test_pi(operation: &str) -> Result<Value> {
+    let pi = pi::Pi::current()?;
+    let status = match operation {
+        "status" => pi.inspect(None),
+        "install" => pi.install(None),
+        "update" => pi.check_or_update(true, None),
+        "remove" => pi.remove()?,
+        _ => return Err("Unknown Pi operation".into()),
     };
     serde_json::to_value(status).map_err(|e| e.to_string())
 }

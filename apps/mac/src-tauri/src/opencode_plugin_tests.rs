@@ -1,6 +1,10 @@
+use super::super::{global::shown, Status};
 use super::*;
 use serde_json::json;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::{
+    io::Read,
+    os::unix::fs::{symlink, PermissionsExt},
+};
 
 const ORKA: &str = "/Applications/Orka.app/Contents/MacOS/portable-workspace-mac";
 const SKILLS: [&str; 5] = [
@@ -216,7 +220,7 @@ fn update_refreshes_an_older_setup_and_a_moved_app() {
     assert!(s.calls()[1].ends_with(
         "mcp add --global orka -- /Users/someone/Applications/Orka.app/Contents/MacOS/portable-workspace-mac --orka-plugin"
     ));
-    assert_eq!(s.sidecar()["command"], moved.command);
+    assert_eq!(s.sidecar()["command"], moved.setup.command);
     assert_eq!(moved.inspect(None).status, Status::UpToDate);
 }
 
@@ -724,6 +728,47 @@ fn a_linked_folder_never_leads_into_another_assistants_folder() {
         );
         assert_eq!(written, 0, "{folder}");
     }
+}
+
+#[test]
+fn a_linked_skills_folder_never_leads_into_pis_but_may_be_opencodes_own() {
+    let _lock = crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path().canonicalize().unwrap();
+    let previous = std::env::var_os("ORKA_TEST_HOME");
+    std::env::set_var("ORKA_TEST_HOME", &home);
+    let s = setup();
+    let pi_skills = home.join(".pi/agent/skills");
+    fs::create_dir_all(&pi_skills).unwrap();
+    fs::create_dir_all(&s.config).unwrap();
+    symlink(&pi_skills, s.config.join("skills")).unwrap();
+    let into_pi = s.opencode(ORKA).install(None);
+    // OpenCode's own skills folder, here a link, is not another assistant's.
+    let config = config_dir().unwrap();
+    let dotfiles = home.join("dotfiles/opencode-skills");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(&dotfiles).unwrap();
+    symlink(&dotfiles, config.join("skills")).unwrap();
+    let own = OpenCode::new(Some(s.cli.clone()), false, config, ORKA, "default")
+        .unwrap()
+        .install(None);
+    match previous {
+        Some(value) => std::env::set_var("ORKA_TEST_HOME", value),
+        None => std::env::remove_var("ORKA_TEST_HOME"),
+    }
+    assert_eq!(into_pi.status, Status::InstallError);
+    assert_eq!(
+        into_pi.message.unwrap(),
+        format!(
+            "Orka won’t write into {}, because it links into ~/.pi/agent/skills, which another assistant also reads. Link it to a different folder, then try again.",
+            s.config.join("skills").display()
+        )
+    );
+    assert_eq!(fs::read_dir(&pi_skills).unwrap().count(), 0);
+    assert_eq!(own.status, Status::Installed, "{:?}", own.message);
+    assert!(dotfiles.join("orka-operate/SKILL.md").is_file());
 }
 
 #[test]

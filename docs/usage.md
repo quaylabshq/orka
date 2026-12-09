@@ -31,7 +31,7 @@ bun run dev:profile
 
 Double-click `Open Orka.command` in the repository root to start the worktree-aware development launcher. It selects a stable profile for the checkout and a free frontend port. Keep its Terminal window open while developing. The installed release app does not show frontend development changes.
 
-Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup. OpenCode 2.4 or later gets the same hooks from one global plugin: select **Install** next to OpenCode in **Settings → Connections**, as described in the [plugin guide](../plugins/orka/README.md#connect-opencode).
+Choose Orka Cloud or Self-hosted, configure its HTTPS service URL, sign in with a supported method, create a project or join using an owner's invite, then choose this Mac's folder. Install the app in its permanent location before connecting folders: native hooks and the login agent refer to that executable. Enable the installed project hooks through each tool's native trust UI. Orka preserves other hook entries and makes a first-install backup. OpenCode 2.4 or later gets the same hooks from one global plugin: select **Install** next to OpenCode in **Settings → Connections**, as described in the [plugin guide](../plugins/orka/README.md#connect-opencode). Pi 1.6 or later gets them from one global extension, installed the same way from its own row ([Connect Pi](../plugins/orka/README.md#connect-pi)).
 
 Storage starts fresh at `~/Library/Application Support/com.orka.v1/`. Older development caches and the old `workspace` database schema remain untouched. Accounts have separate SQLite caches; credentials live in macOS Keychain. Do not run the previous development sync agent alongside v1.
 
@@ -107,6 +107,17 @@ deleted, so Orka treats an OpenCode session as in use only while a turn runs, fo
 at most 30 minutes without hearing that the turn ended. If an Install or Update
 reloads the plugin during a turn, OpenCode may not report that turn's end, and
 the session counts as in use until those 30 minutes pass.
+
+Pi receives the same context through Orka's global Pi extension, as one hidden
+message after the prompt. Pi keeps that message in the session file and sends it
+with every later request, so one Pi session also gets at most 16,000 bytes. A
+shared Pi session includes that message and lists the memories Orka delivered
+into it, so the service shows it only to people who can read those memories.
+Orka keeps its record of what a Pi session received after the session ends, so
+resuming it doesn't deliver the same context again. A Pi session counts as in use
+while its Pi process runs; Pi doesn't report its end when it is interrupted or
+crashes, so Orka checks the process instead. Pi runs started from another Pi,
+such as subagents, get no context and don't count as separate sessions.
 
 Codex summaries use their source thread identity, and summaries already represented
 by accepted consolidated entries remain supporting evidence rather than separate

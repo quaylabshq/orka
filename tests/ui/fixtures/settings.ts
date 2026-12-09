@@ -90,6 +90,7 @@ export async function settingsFixture(
       removeDelay?: number;
       removeError?: boolean | string;
       removeKept?: string[];
+      removeMessage?: string;
       afterRemoveError?: PluginUpdateStatus["hosts"][number];
     };
     role?: "owner" | "admin" | "member";
@@ -461,6 +462,7 @@ export async function settingsFixture(
           { host: "codex", status: "not_installed", installedVersion: null },
           { host: "claude", status: "not_installed", installedVersion: null },
           { host: "opencode", status: "not_installed", installedVersion: null },
+          { host: "pi", status: "not_installed", installedVersion: null },
         ],
       },
       pluginUpdateCheckError: options.pluginUpdates?.checkError ?? false,
@@ -772,7 +774,7 @@ export async function settingsFixture(
               status: "installed" as const,
               installedVersion: report.bundledVersion,
               kept: options.pluginUpdates?.installKept,
-              removable: args.host === "opencode",
+              removable: ["opencode", "pi"].includes(args.host),
             };
             report.hosts = report.hosts.map((entry) =>
               entry.host === args.host
@@ -802,6 +804,7 @@ export async function settingsFixture(
               status: "not_installed" as const,
               installedVersion: null,
               kept: options.pluginUpdates?.removeKept,
+              message: options.pluginUpdates?.removeMessage,
             };
             const report = controls.pluginUpdateStatus;
             report.hosts = report.hosts.map((entry) =>

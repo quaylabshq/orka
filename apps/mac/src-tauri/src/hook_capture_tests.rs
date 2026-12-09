@@ -276,3 +276,6 @@ fn hook_activity_is_recorded_per_source_folder_and_tool_wide() {
 
 #[path = "opencode_hook_tests.rs"]
 mod opencode;
+
+#[path = "pi_hook_tests.rs"]
+mod pi;
