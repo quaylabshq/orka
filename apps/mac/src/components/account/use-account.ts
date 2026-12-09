@@ -22,7 +22,6 @@ export function useAccount(
   restoreEmailSignIn = false,
 ) {
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [mode, setMode] = useState<ServiceMode>("cloud");
   const [cloudUrl, setCloudUrl] = useState(buildCloudUrl);
   const [selfHostedUrl, setSelfHostedUrl] = useState("");
@@ -142,15 +141,6 @@ export function useAccount(
     setCapabilities(result);
     setConnectionError("");
   };
-  const signIn = async () => {
-    authRevision.current++;
-    lastAuthAction.current = signIn;
-    await configure();
-    await invoke("sign_in", { email: email.trim(), password });
-    setPassword("");
-    setPending(null);
-    lastAuthAction.current = null;
-  };
   const begin = async (method: "github" | "magic-link") => {
     authRevision.current++;
     lastAuthAction.current = () => begin(method);
@@ -165,7 +155,6 @@ export function useAccount(
     authRevision.current++;
     await invoke("cancel_sign_in");
     setPending(null);
-    setPassword("");
     lastAuthAction.current = null;
   };
   const complete = async (
@@ -179,7 +168,6 @@ export function useAccount(
       code,
     });
     setPending(null);
-    setPassword("");
     lastAuthAction.current = null;
   };
   const retryKeychain = async () => {
@@ -190,7 +178,6 @@ export function useAccount(
       return;
     }
     setPending(null);
-    setPassword("");
     lastAuthAction.current = null;
   };
   const switchService = async (inviteService?: string) => {
@@ -206,7 +193,6 @@ export function useAccount(
     await invoke("auth_capabilities", { apiUrl: next.apiUrl });
     await invoke("switch_service", { config: next });
     setPending(null);
-    setPassword("");
   };
   const changeMode = async (next: ServiceMode) => {
     await cancel();
@@ -219,8 +205,6 @@ export function useAccount(
   return {
     email,
     setEmail,
-    password,
-    setPassword,
     url,
     setUrl,
     mode,
@@ -231,7 +215,6 @@ export function useAccount(
     configure,
     connect,
     configured: Boolean(apiUrl),
-    signIn,
     begin,
     complete,
     retryKeychain,
