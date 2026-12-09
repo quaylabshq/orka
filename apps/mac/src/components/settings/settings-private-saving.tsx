@@ -48,7 +48,10 @@ export function SettingsPrivateSaving({
       ? ""
       : "You’re offline. Reconnect to change this.";
   return (
-    <section className="settings-group" aria-label="Only me saves">
+    <section
+      className="settings-group settings-private-cloud"
+      aria-label="Only me saves"
+    >
       <div className="settings-row">
         <div>
           <h3>Allow Only me saves</h3>
