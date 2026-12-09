@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { settled } from "./fixtures/design-measure.js";
+import { detailGalleryFixture } from "./fixtures/detail-gallery.js";
 import {
   inboxAgents,
   inboxChart,
@@ -19,6 +20,10 @@ import {
   duplicateSourceRows,
   settingsFixture,
 } from "./fixtures/settings.js";
+import {
+  skillFixture,
+  type SkillFixtureOptions,
+} from "./fixtures/skill-detail.js";
 import {
   skillsIndexFixture,
   type SkillsScene,
@@ -64,6 +69,91 @@ const inviteMember = (page: Page) =>
   page.getByRole("button", { name: "Invite member", exact: true });
 const repositoryDialog = (page: Page) =>
   page.getByRole("dialog", { name: "Connect repository", exact: true });
+const consumerNotice =
+  "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+
+const reviewLocalEdits = (page: Page) =>
+  page.getByRole("button", { name: "Review local edits", exact: true });
+const skillReview = async (page: Page, options: SkillFixtureOptions) => {
+  await skillFixture(page, {
+    role: "member",
+    installation: "modified",
+    draft: "local",
+    ...options,
+  });
+  await reviewLocalEdits(page).click();
+  const dialog = page.getByRole("dialog", { name: "Review local edits" });
+  await expect(dialog.locator(".review-footer")).toBeVisible();
+  await expect(dialog.getByText("Loading changes…")).toHaveCount(0);
+  return dialog;
+};
+const refusedSkillReview = async (page: Page) => {
+  const dialog = await skillReview(page, {
+    access: "suggest",
+    submitFailure: "consumer",
+  });
+  await dialog.getByRole("button", { name: "Send for approval" }).click();
+  await expect(dialog.locator(".review-footer").getByRole("status")).toHaveText(
+    consumerNotice,
+  );
+  return dialog;
+};
+
+const queuedUploads = {
+  plan: { title: "Release checklist", text: "Queued milestone" },
+  memory: { title: "Release notes", text: "rollback steps" },
+};
+const queuedUpload = (resourceId: keyof typeof queuedUploads) => (page: Page) =>
+  page.locator(`button[data-resource-id="${resourceId}"]`);
+async function reviewQueuedUpload(
+  page: Page,
+  resourceId: keyof typeof queuedUploads,
+  { consumer = false, failed = false } = {},
+) {
+  await syncAttentionFixture(
+    page,
+    resourceId === "plan"
+      ? { planUploadReview: true, consumer }
+      : { memoryUploadReview: "held", consumer },
+  );
+  await page.goto("/");
+  if (failed)
+    await page.evaluate(() => {
+      window.attentionFixture.failUploadPreview = true;
+    });
+  await page.locator(".workspace-header .sync-status").click();
+  const { title, text } = queuedUploads[resourceId];
+  await page
+    .getByRole("dialog", { name: "Sync status and notifications" })
+    .getByRole("button", { name: `Review ${title}`, exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Review queued upload",
+    exact: true,
+  });
+  if (failed)
+    await expect(dialog.getByRole("alert")).toContainText(
+      "queued snapshot was kept",
+    );
+  else await expect(dialog).toContainText(text);
+  return dialog;
+}
+
+async function conflictPanel(
+  page: Page,
+  kind: "memory" | "session",
+  consumer = false,
+) {
+  const view = await detailGalleryFixture(page, {
+    kind,
+    conflict: true,
+    consumer,
+  });
+  const panel = view.locator(".conflict");
+  await expect(panel).toBeVisible();
+  if (consumer) await expect(panel).toContainText(consumerNotice);
+  return panel;
+}
 
 const openInboxChart = async (page: Page, imageRead?: "error" | "loading") => {
   await inboxFixture(page, { sampleImage: true, imageRead });
@@ -607,6 +697,57 @@ const states: Record<string, State> = {
       await expect(dialog.getByRole("alert")).toContainText(
         "Members or permissions changed.",
       );
+      return dialog;
+    },
+  },
+  "settings: review knowledge roles after a lost confirmation": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: reviewRoles,
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        policyFailure: "drop",
+        operationCheck: "offline",
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      const dialog = page.getByRole("dialog", { name: "Review roles" });
+      await dialog.getByRole("checkbox").check();
+      await dialog.getByRole("button", { name: "Confirm roles" }).click();
+      await expect(
+        dialog.getByRole("combobox", { name: "Role for Jamie Rivera" }),
+      ).toBeDisabled();
+      return dialog;
+    },
+  },
+  "settings: review knowledge roles offline": {
+    kind: "dialog",
+    trapFocus: true,
+    opener: (page) =>
+      page.getByRole("heading", { name: "Permissions", exact: true }),
+    open: async (page) => {
+      const settings = await settingsFixture(page, {
+        knowledgeRoles: "unconverted",
+        long: true,
+        manySeats: true,
+      });
+      await settings
+        .getByRole("button", { name: "Permissions", exact: true })
+        .click();
+      await reviewRoles(page).click();
+      const dialog = page.getByRole("dialog", { name: "Review roles" });
+      await dialog.getByRole("checkbox").check();
+      await page.evaluate(() => {
+        (
+          window as unknown as { settingsState: { sync: { online: boolean } } }
+        ).settingsState.sync.online = false;
+      });
+      await expect(
+        dialog.getByText("You’re offline. Reconnect to confirm roles."),
+      ).toBeVisible({ timeout: 10000 });
       return dialog;
     },
   },
@@ -1340,6 +1481,76 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
     "settings: invite with a role",
     (page) => openInvite(page, false),
     inviteRoleState,
+  ],
+  [
+    "memory: a consumer reads a conflict",
+    (page) => conflictPanel(page, "memory"),
+    { kind: "error", open: (page) => conflictPanel(page, "memory", true) },
+  ],
+  [
+    "session: a consumer reads a conflict",
+    (page) => conflictPanel(page, "session"),
+    { kind: "error", open: (page) => conflictPanel(page, "session", true) },
+  ],
+  [
+    "review queued upload: a consumer reads a queued plan",
+    (page) => reviewQueuedUpload(page, "plan"),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: queuedUpload("plan"),
+      open: (page) => reviewQueuedUpload(page, "plan", { consumer: true }),
+    },
+  ],
+  [
+    "review queued upload: a consumer reads a queued memory",
+    (page) => reviewQueuedUpload(page, "memory"),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: queuedUpload("memory"),
+      open: (page) => reviewQueuedUpload(page, "memory", { consumer: true }),
+    },
+  ],
+  [
+    "review queued upload: a consumer’s review fails to load",
+    (page) => reviewQueuedUpload(page, "memory", { failed: true }),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: queuedUpload("memory"),
+      open: (page) =>
+        reviewQueuedUpload(page, "memory", { consumer: true, failed: true }),
+    },
+  ],
+  [
+    "skill review: a consumer reviews local edits",
+    (page) => skillReview(page, { access: "suggest" }),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: reviewLocalEdits,
+      open: async (page) => {
+        const dialog = await skillReview(page, {
+          access: "read",
+          knowledgeRole: "consumer",
+        });
+        await expect(
+          dialog.locator(".review-footer").getByRole("status"),
+        ).toHaveText(consumerNotice);
+        return dialog;
+      },
+    },
+  ],
+  [
+    "skill review: a submission refused because the role changed",
+    (page) => skillReview(page, { access: "suggest" }),
+    {
+      kind: "dialog",
+      trapFocus: true,
+      opener: reviewLocalEdits,
+      open: refusedSkillReview,
+    },
   ],
 ];
 
