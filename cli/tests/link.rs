@@ -124,6 +124,20 @@ fn explains_when_no_project_or_several_match() {
     let run = home.run(plain.path(), &["link"]);
     assert_eq!(run.code, 1);
     assert!(run.stderr.contains("isn't inside a Git checkout"));
+
+    // A home folder that is a Git repository is refused for what it is.
+    git(&home.path, &["init", "--quiet"]);
+    let notes = home.path.join("notes/deep");
+    std::fs::create_dir_all(&notes).unwrap();
+    for folder in [&notes, &home.path] {
+        let run = home.run(folder, &["link"]);
+        assert_eq!(run.code, 1);
+        assert!(
+            run.stderr.contains("It is your home folder."),
+            "{}",
+            run.stderr
+        );
+    }
 }
 
 #[test]

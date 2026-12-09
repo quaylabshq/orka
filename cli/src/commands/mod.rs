@@ -228,9 +228,14 @@ pub fn current_checkout() -> Result<PathBuf> {
 
 pub fn checkout_of(folder: &std::path::Path) -> Result<PathBuf> {
     let home = git::canonical_home();
-    let root = git::checkout_root(folder, home.as_deref())?.ok_or_else(|| {
-        Error::failed("This folder isn't inside a Git checkout. Run thencee from a checkout.")
-    })?;
+    // The search stops below the home folder, as the app's does. When the
+    // home folder or one above it is a Git repository, that is the reason.
+    let root = match git::checkout_root(folder, home.as_deref())? {
+        Some(root) => root,
+        None => git::checkout_root(folder, None)?.ok_or_else(|| {
+            Error::failed("This folder isn't inside a Git checkout. Run thencee from a checkout.")
+        })?,
+    };
     if let Some(reason) = git::too_broad(&root, home.as_deref()) {
         return Err(Error::failed(format!(
             "thencee won't use {} for a project. {reason}",
