@@ -85,14 +85,20 @@ fn described(error: &Error) -> Value {
 }
 
 fn fail(error: Error, json: bool) -> i32 {
-    if json {
-        println!(
+    // As in `print`, a closed pipe isn't worth a panic.
+    let _ = if json {
+        writeln!(
+            std::io::stdout().lock(),
             "{}",
             escaped(&json!({"ok":false,"error":described(&error)}).to_string())
-        );
+        )
     } else {
-        eprintln!("thencee: {}", printable(&error.message));
-    }
+        writeln!(
+            std::io::stderr().lock(),
+            "thencee: {}",
+            printable(&error.message)
+        )
+    };
     error.kind.exit_code()
 }
 

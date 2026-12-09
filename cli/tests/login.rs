@@ -1042,6 +1042,53 @@ fn token_variable_overrides_the_stored_sign_in() {
     );
 }
 
+/// A failure written into a closed pipe, as in `thencee status | head -0`,
+/// keeps its exit code instead of panicking.
+#[test]
+fn a_failure_into_a_closed_pipe_keeps_its_exit_code() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let home = Home::new();
+    for json in [true, false] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let (stdout, stderr) = if json {
+            (Stdio::from(writer), Stdio::null())
+        } else {
+            (Stdio::null(), Stdio::from(writer))
+        };
+        let mut child = Command::new(env!("CARGO_BIN_EXE_thencee"))
+            .args(if json {
+                &["status", "--json"][..]
+            } else {
+                &["status"]
+            })
+            .current_dir(&home.path)
+            .env("THENCEE_TEST_HOME", &home.path)
+            .env("HOME", &home.path)
+            .env("XDG_CONFIG_HOME", home.path.join(".config"))
+            .env("THENCEE_TOKEN", "nonsense")
+            .env_remove("THENCEE_SERVER")
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                panic!("thencee status didn't finish within 30 seconds");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(3), "--json: {json}");
+    }
+}
+
 /// With nothing here naming a server, `THENCEE_TOKEN` without
 /// `THENCEE_SERVER` goes to Orka Cloud, and thencee says so on stderr.
 #[test]
