@@ -871,6 +871,28 @@ async fn an_agent_session_removed_from_the_team_or_hidden_from_this_person_stays
     }
 }
 
+#[tokio::test]
+async fn a_consumers_agent_sessions_stay_on_this_mac() {
+    for source in agent_sessions::SOURCES {
+        let (mut f, service, owner) = connected(service_for(source, true)).await;
+        govern(&mut f);
+        f.project["knowledgeRoles"] = json!(true);
+        f.project["knowledgeRole"] = json!("consumer");
+        db::upsert(
+            &f.db,
+            "projects",
+            f.project["id"].as_str().unwrap(),
+            "",
+            &f.project,
+        )
+        .unwrap();
+        AgentSession::start(&f, source);
+        sync_once(&f, &owner).await;
+        assert_eq!(service.pushed(source), Vec::<Value>::new(), "{source}");
+        assert_eq!(queued_for(&f, source), Vec::<Value>::new(), "{source}");
+    }
+}
+
 #[test]
 fn a_scan_shares_an_agent_automatically_only_once_a_sync_saw_the_service_store_it() {
     let f = Fixture::new();

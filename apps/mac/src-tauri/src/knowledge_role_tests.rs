@@ -1,5 +1,6 @@
 //! Knowledge roles on this Mac: a new project asks for them when the service
-//! offers them.
+//! offers them, and a consumer's work is never shared automatically.
+use super::sharing_tests::seed;
 use super::*;
 use crate::test_http::serve;
 
@@ -65,4 +66,58 @@ async fn a_new_project_asks_for_knowledge_roles_only_when_the_service_offers_the
         json!({"name":"Roles","governance":1,"rolePolicies":1}),
     )
     .await;
+}
+
+#[test]
+fn a_consumers_scan_shares_nothing_and_keeps_the_sharing_choices_on_this_mac() {
+    for role in ["consumer", "contributor"] {
+        let mut f = Fixture::new();
+        seed(&f);
+        let id = f.project["id"].as_str().unwrap().to_owned();
+        f.project["governed"] = json!(true);
+        f.project["role"] = json!("member");
+        f.project["knowledgeRoles"] = json!(true);
+        f.project["knowledgeRole"] = json!(role);
+        f.project["sharing"] =
+            json!({"memory":true,"skill":true,"session":true,"plan":true,"env":false});
+        db::upsert(&f.db, "projects", &id, &id, &f.project).unwrap();
+        // The catalog the last sync saw: a consumer reads, a contributor publishes.
+        let access = if role == "consumer" {
+            json!({"mode":"read","create":"hidden"})
+        } else {
+            json!({"mode":"publish","create":"publish"})
+        };
+        let access: serde_json::Map<String, Value> =
+            ["instructions", "memory", "skill", "session", "plan"]
+                .into_iter()
+                .map(|category| (category.to_owned(), access.clone()))
+                .collect();
+        db::set(
+            &f.db,
+            &format!("governance:{id}"),
+            &json!({"owner":false,"role":"member","governed":true,"knowledgeRoles":true,"knowledgeRole":role,"access":access}),
+        )
+        .unwrap();
+
+        indexer::scan(&f.db, &f.project).unwrap();
+
+        let kinds: Vec<Value> = f
+            .outbox()
+            .iter()
+            .map(|queued| queued["resource"]["kind"].clone())
+            .collect();
+        if role == "consumer" {
+            assert_eq!(kinds, Vec::<Value>::new());
+            // Memories and skills wait on this Mac as unshared drafts.
+            let drafts = db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
+            assert!(!drafts.is_empty());
+            assert!(drafts.iter().all(|draft| draft["status"] == "local"
+                && matches!(draft["resource"]["kind"].as_str(), Some("memory" | "skill"))));
+        } else {
+            assert!(kinds.contains(&json!("session")), "{kinds:?}");
+            assert!(kinds.contains(&json!("plan")), "{kinds:?}");
+        }
+        let stored = db::rows(&f.db, "SELECT value FROM projects WHERE id=?", &[&id]).unwrap();
+        assert_eq!(stored[0]["sharing"], f.project["sharing"]);
+    }
 }
