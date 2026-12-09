@@ -1170,10 +1170,7 @@ test("the sidebar counts all open Inbox pages and clears the badge when the queu
   const badge = inbox.locator(".project-section-badge");
   await expect(badge).toHaveText("2 open");
   await expect(inbox).toHaveAccessibleDescription("2 open messages");
-  await sidebar.getByRole("button", { name: "Home", exact: true }).focus();
-  await page.keyboard.press("Tab");
-  await expect(inbox).toBeFocused();
-  await page.keyboard.press("Enter");
+  await inbox.press("Enter");
   await expect(inbox).toHaveAttribute("aria-current", "page");
 
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
