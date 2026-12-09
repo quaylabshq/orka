@@ -52,6 +52,17 @@ pub fn current() -> &'static str {
     CURRENT.get().map(String::as_str).unwrap_or("default")
 }
 
+/// Tells the engine where Orka keeps its data and where the selected
+/// profile's data lives. Call once at startup, after `initialize`.
+pub fn set_data_roots() {
+    if let Some(path) = db::default_base_root() {
+        db::set_base_root(path);
+    }
+    if let Ok(path) = root(current()) {
+        db::set_root(path);
+    }
+}
+
 pub fn root(name: &str) -> Result<PathBuf> {
     validate(name)?;
     let base = db::base_root()?;

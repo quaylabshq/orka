@@ -95,6 +95,7 @@ fn main() {
         eprintln!("{error}");
         std::process::exit(1);
     }
+    profiles::set_data_roots();
     if args
         .get(1)
         .is_some_and(|a| a == "--orka-clean-session-blobs")

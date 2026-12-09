@@ -4,9 +4,12 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 use uuid::Uuid;
 pub type Result<T> = std::result::Result<T, String>;
+static BASE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+static ROOT: OnceLock<PathBuf> = OnceLock::new();
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -36,17 +39,32 @@ pub fn home() -> Result<PathBuf> {
     }
     dirs::home_dir().ok_or("Home directory unavailable".into())
 }
+/// The folder where Orka keeps the data of every profile on this machine.
+pub fn default_base_root() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|data| data.join("com.orka.v1"))
+}
+/// Sets the folder that holds the data of every profile. Each entry point
+/// calls this once at startup, before any data access.
+pub fn set_base_root(path: PathBuf) {
+    let _ = BASE_ROOT.set(path);
+}
+/// Sets the folder that holds this process's profile data. Without one,
+/// the data lives in the base root.
+pub fn set_root(path: PathBuf) {
+    let _ = ROOT.set(path);
+}
 pub fn root() -> Result<PathBuf> {
-    crate::profiles::root(crate::profiles::current())
+    ROOT.get().cloned().map_or_else(base_root, Ok)
 }
 pub fn base_root() -> Result<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(p) = std::env::var_os("ORKA_TEST_HOME") {
         return Ok(PathBuf::from(p).join("orka"));
     }
-    Ok(dirs::data_local_dir()
-        .ok_or("Application data unavailable")?
-        .join("com.orka.v1"))
+    BASE_ROOT
+        .get()
+        .cloned()
+        .ok_or_else(|| "Application data unavailable".into())
 }
 pub fn daemon_lock() -> Result<fs::File> {
     let root = root()?;
