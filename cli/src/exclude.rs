@@ -1,6 +1,7 @@
 //! thencee's blocks in Git's exclude file (`info/exclude`), which every
 //! worktree of a repository shares, written the way the app's
-//! `env::files::exclude` writes its own.
+//! `env::files::exclude` writes its own, and the `.gitignore` that keeps
+//! thencee's own folder hidden whatever happens to that file.
 
 use crate::error::{Error, Result};
 use crate::files::{self, digest};
@@ -18,6 +19,36 @@ use std::{
 /// there: nothing in it is yours to commit, and `git add -A` must never add
 /// the team's mirrored knowledge.
 pub const OWN: &str = ".thencee/";
+
+/// The `.gitignore` in thencee's own folder. It ignores everything there,
+/// itself too, so the folder stays hidden when thencee can't update the
+/// exclude file, as when that file is a link or another pull holds it.
+pub const OWN_IGNORE: &str = ".thencee/.gitignore";
+
+/// Writes `OWN_IGNORE` in the checkout at `root` when it's missing. One you
+/// changed, or that Git tracks, stays as it is.
+pub fn hide_own(root: &Path, tracked: &BTreeSet<String>) -> Result<()> {
+    let path = root.join(OWN_IGNORE);
+    if tracked.contains(OWN_IGNORE) || fs::symlink_metadata(&path).is_ok() {
+        return Ok(());
+    }
+    files::write_file(root, &path, b"*\n", false)
+}
+
+/// The exclude file of the checkout at `root`, or the `info` folder that
+/// holds it, when it is a link. Other repositories may share it, so thencee
+/// leaves it alone.
+pub fn link(root: &Path) -> Option<PathBuf> {
+    let file = git::exclude_file(root).ok()?;
+    let found = [file.parent(), Some(file.as_path())]
+        .into_iter()
+        .flatten()
+        .find(|path| {
+            fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        })
+        .map(Path::to_path_buf);
+    found
+}
 
 const BLOCK_START: &str = "# thencee: files written by `thencee pull`";
 const BLOCK_NOTE: &str = " (managed; edits inside are replaced)";
@@ -134,16 +165,15 @@ pub fn update(
     recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
 ) -> Result<Update> {
     let file = git::exclude_file(root)?;
-    for path in [file.parent(), Some(file.as_path())].into_iter().flatten() {
-        if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-            return Err(Error::failed(format!(
-                "{} is a link, which other repositories may share, so thencee left it alone",
-                display(path)
-            )));
-        }
+    if let Some(link) = link(root) {
+        return Err(Error::failed(format!(
+            "{} is a link, which other repositories may share, so thencee left it alone",
+            display(&link)
+        )));
     }
     if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        fs::create_dir_all(parent)
+            .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(parent))))?;
     }
     // Pulls in other worktrees read and write the same file.
     let _lock = Lock::take(&file, WAIT)?;

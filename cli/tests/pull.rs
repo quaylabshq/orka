@@ -287,7 +287,8 @@ fn files(root: &Path) -> BTreeMap<String, String> {
 }
 
 /// The app's layout for the same items as thencee writes it: `.orka/` is
-/// `.thencee/`, the index names thencee, and its file lines are relative.
+/// `.thencee/`, the index names thencee, its file lines are relative, and a
+/// `.gitignore` keeps the folder out of Git.
 fn expected(governed: bool) -> (BTreeMap<String, String>, String) {
     let layout = &fixture("pull-layout.json")[if governed { "governed" } else { "ungoverned" }];
     let mut files: BTreeMap<String, String> = layout["files"]
@@ -310,6 +311,7 @@ fn expected(governed: bool) -> (BTreeMap<String, String>, String) {
         )
         .replace("File: /checkout/.orka/", "File: .thencee/");
     files.insert(".thencee/memory/index.md".into(), digest(index.as_bytes()));
+    files.insert(".thencee/.gitignore".into(), digest(b"*\n"));
     (files, index)
 }
 
@@ -2184,7 +2186,7 @@ fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
 
 /// An exclude file that is a link, or in a linked folder, may be shared by
 /// other repositories, so a pull leaves it as it is, says so, and still
-/// pulls.
+/// pulls. `.thencee/` stays hidden all the same.
 #[cfg(unix)]
 #[test]
 fn a_linked_exclude_file_is_left_alone() {
@@ -2199,32 +2201,29 @@ fn a_linked_exclude_file_is_left_alone() {
     let output = pull(&home, &checkout);
     assert_eq!(
         output["warnings"],
-        json!([format!(
-            "Couldn't update Git's exclude file: {} is a link, which other repositories \
-             may share, so thencee left it alone. Until a pull can update it, pulled \
-             files may show as untracked, and files you changed may stay hidden.",
-            info.join("exclude").display()
-        )])
+        json!([linked_note(&info.join("exclude"))])
     );
     assert_eq!(
         fs::read_to_string(shared.join("exclude")).unwrap(),
         "*.log\n"
     );
     assert!(checkout.root.join("AGENTS.md").exists());
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
 
     fs::remove_file(info.join("exclude")).unwrap();
     fs::rename(&info, shared.join("info")).unwrap();
     std::os::unix::fs::symlink(shared.join("info"), &info).unwrap();
     fs::write(shared.join("info/exclude"), "*.log\n").unwrap();
     let output = pull(&home, &checkout);
-    assert_eq!(
-        output["warnings"],
-        json!([format!(
-            "Couldn't update Git's exclude file: {} is a link, which other repositories \
-             may share, so thencee left it alone. Until a pull can update it, pulled \
-             files may show as untracked, and files you changed may stay hidden.",
-            info.display()
-        )])
+    assert_eq!(output["warnings"], json!([linked_note(&info)]));
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
     );
     assert_eq!(
         fs::read_to_string(shared.join("info/exclude")).unwrap(),
@@ -2262,20 +2261,94 @@ fn a_pull_keeps_the_exclude_files_mode() {
     assert_eq!(mode(&exclude), mode(&usual) & 0o644);
 }
 
-/// A pull that can't update the exclude file says what that leaves: pulled
-/// files may show, and files you changed may stay hidden, until a pull can.
+/// A pull that can't update the exclude file says what that leaves: other
+/// pulled files may show, and files you changed may stay hidden, until a
+/// pull can. `.thencee/` stays hidden all the same.
 #[test]
 fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    fs::create_dir_all(checkout.root.join(".git/info/thencee-exclude.lock")).unwrap();
+    let info = checkout.root.join(".git/info");
+    fs::remove_dir_all(&info).unwrap();
+    fs::write(&info, "").unwrap();
     let output = pull(&home, &checkout);
     let warning = output["warnings"][0].as_str().unwrap();
     assert!(
-        warning.starts_with("Couldn't update Git's exclude file: Can't open ")
-            && warning.ends_with(". Until a pull can update it, pulled files may show as untracked, and files you changed may stay hidden."),
+        warning.starts_with(&format!(
+            "Couldn't update Git's exclude file: Can't create {}: ",
+            info.display()
+        )) && warning.ends_with(
+            ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
+             show as untracked, and files you changed may stay hidden."
+        ),
         "{warning}"
     );
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
+}
+
+/// What a pull says when Git's exclude file, or its `info` folder, is the
+/// link at `link`.
+#[cfg(unix)]
+fn linked_note(link: &Path) -> String {
+    format!(
+        "Left Git's exclude file alone: {} is a link, which other repositories may \
+         share. The files thencee pulls outside .thencee/ show as untracked, and `git \
+         add -A` would add them.",
+        link.display()
+    )
+}
+
+/// Each pull keeps a `.gitignore` in `.thencee/` that hides everything
+/// there, so the folder stays hidden whatever happens to Git's exclude
+/// file. One you changed, or that Git tracks, stays as it is.
+#[test]
+fn thencees_folder_hides_itself() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+    fs::write(checkout.root.join(".git/info/exclude"), "").unwrap();
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
+    fs::remove_file(checkout.root.join(".thencee/.gitignore")).unwrap();
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+
+    checkout.write(".thencee/.gitignore", "*\n!memory/\n");
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n!memory/\n");
+
+    git(&checkout.root, &["add", "--force", ".thencee/.gitignore"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Ignore"]);
+    fs::remove_file(checkout.root.join(".thencee/.gitignore")).unwrap();
+    pull(&home, &checkout);
+    assert!(!checkout.root.join(".thencee/.gitignore").exists());
+}
+
+/// A pull that can't write `.thencee/.gitignore`, here because `.thencee` is
+/// a file, says so and what hides the folder until then.
+#[test]
+fn a_pull_that_cant_hide_thencees_folder_says_so() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write(".thencee", "Mine.\n");
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([format!(
+            "Couldn't write .thencee/.gitignore: {} is a symlink or a file, so thencee left \
+             it alone. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
+            checkout.root.join(".thencee").display()
+        )])
+    );
+    assert_eq!(checkout.read(".thencee"), "Mine.\n");
 }
 
 /// Pulls in several worktrees at once keep each other's blocks: one pull at

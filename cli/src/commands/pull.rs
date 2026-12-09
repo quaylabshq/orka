@@ -122,6 +122,15 @@ pub fn pull() -> Result<Output> {
         .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
         .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
         .collect();
+    let mut warnings = Vec::new();
+    // Before anything lands in `.thencee/`.
+    if let Err(error) = exclude::hide_own(&root, &tracked) {
+        warnings.push(format!(
+            "Couldn't write {}: {}. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
+            exclude::OWN_IGNORE,
+            error.message.trim_end_matches('.')
+        ));
+    }
     let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
     // A file that couldn't be downloaded fails only the items that need it.
     for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
@@ -139,7 +148,6 @@ pub fn pull() -> Result<Output> {
     report.state.pulled_at = now();
     apply::save(&root, &report.state)?;
 
-    let mut warnings = Vec::new();
     let hidden = excluded(&report.state, &tracked);
     // Read at the start of the pull, so this fails only if the file changed.
     let linked: Vec<PathBuf> = config::links()
@@ -147,9 +155,23 @@ pub fn pull() -> Result<Output> {
         .into_iter()
         .map(|link| PathBuf::from(link.root))
         .collect();
-    let exclusion = match exclude::update(&root, &hidden, &linked, |checkout| {
-        recorded(checkout, &root, &report.state)
-    }) {
+    let update = match exclude::link(&root) {
+        // Such a file stays as it is, however many pulls run.
+        Some(link) => Err(format!(
+            "Left Git's exclude file alone: {} is a link, which other repositories may share. The files thencee pulls outside .thencee/ show as untracked, and `git add -A` would add them.",
+            display(&link)
+        )),
+        None => exclude::update(&root, &hidden, &linked, |checkout| {
+            recorded(checkout, &root, &report.state)
+        })
+        .map_err(|error| {
+            format!(
+                "Couldn't update Git's exclude file: {}. Until a pull can update it, the files thencee pulls outside .thencee/ may show as untracked, and files you changed may stay hidden.",
+                error.message.trim_end_matches('.')
+            )
+        }),
+    };
+    let exclusion = match update {
         Ok(update) => {
             for path in &update.missing {
                 warnings.push(format!(
@@ -162,11 +184,8 @@ pub fn pull() -> Result<Output> {
                 visible: update.visible,
             }
         }
-        Err(error) => {
-            warnings.push(format!(
-                "Couldn't update Git's exclude file: {}. Until a pull can update it, pulled files may show as untracked, and files you changed may stay hidden.",
-                error.message.trim_end_matches('.')
-            ));
+        Err(warning) => {
+            warnings.push(warning);
             Exclusion {
                 file: None,
                 visible: Vec::new(),
