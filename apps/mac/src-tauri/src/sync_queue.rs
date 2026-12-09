@@ -417,7 +417,7 @@ impl SyncQueue {
         Ok(db::get(db, &claim_key(project))?.is_string())
     }
 
-    fn queued(db: &Connection, project: &str) -> Result<bool> {
+    pub(crate) fn queued(db: &Connection, project: &str) -> Result<bool> {
         db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE project=?)",
             [project],

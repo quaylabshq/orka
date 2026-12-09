@@ -1,23 +1,41 @@
 //! The sync heartbeat. While Orka runs, it tells a service that advertises
 //! `syncHeartbeat: 1`, about once a minute, which projects this Mac syncs and
-//! how far each has pulled. The bodies are `syncHeartbeatRequest` and
+//! how far each has pulled. The answer hands out the sync requests made for
+//! this Mac, which queue their projects, and the next heartbeats report how
+//! each request ended. The bodies are `syncHeartbeatRequest` and
 //! `syncHeartbeatResponse` in orka-api's `packages/protocol/src/sync.ts`.
 
 use crate::{
     db::{self, Result},
     sync::{api_at, SyncError},
+    sync_queue::{Job, Outcome, Priority, SyncQueue},
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
 
 const PATH: &str = "/v2/sync/heartbeat";
 /// The spacing before the service names one, and after a heartbeat fails.
 const SPACING: Duration = Duration::from_secs(60);
 /// How long to believe a service that takes no heartbeats before asking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
-/// The most projects a heartbeat lists.
+/// The most projects a heartbeat lists, and the most outcomes it reports.
 const MAX_PROJECTS: usize = 1000;
+const MAX_COMPLETED: usize = 100;
+/// The sync requests collected and not yet reported, by ID.
+const REQUESTS: &str = "remoteSyncRequests";
+/// The reason a sync request queues its projects with.
+const REQUESTED: &str = "remote";
+/// How long the service waits for a request's outcome before it times it out.
+const LIFETIME: i64 = 60 * 60 * 1000;
+/// The protocol's limit on an outcome's error, in UTF-16 code units.
+const ERROR_LIMIT: usize = 500;
+const STOPPED: &str = "Sync was stopped on this Mac.";
+const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run full syncs.";
 
 /// The heartbeat of one background worker.
 pub(crate) struct Heartbeat {
@@ -58,11 +76,23 @@ impl Heartbeat {
         if !self.accepts(owner, origin).await? {
             return Ok(None);
         }
-        let body = json!({
-            "deviceId": device,
-            "appVersion": env!("CARGO_PKG_VERSION"),
-            "projects": listed(&scope.open()?)?,
-        });
+        let (body, reported) = {
+            let db = scope.open()?;
+            let completed = completions(&db, SyncQueue::now())?;
+            let reported = completed
+                .iter()
+                .filter_map(|outcome| outcome["requestId"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            let mut body = json!({
+                "deviceId": device,
+                "appVersion": env!("CARGO_PKG_VERSION"),
+                "projects": listed(&db)?,
+            });
+            if !completed.is_empty() {
+                body["completed"] = json!(completed);
+            }
+            (body, reported)
+        };
         let answer = api_at(owner, origin, "POST", PATH, Some(&body))
             .await
             .inspect_err(|error| {
@@ -71,6 +101,10 @@ impl Heartbeat {
                     self.service = None;
                 }
             })?;
+        // The answer is about the account that sent the heartbeat.
+        if db::CacheScope::current()?.matches_account(owner, origin) {
+            answered(&scope.open()?, &reported, &answer)?;
+        }
         Ok(Some(spacing(&answer)))
     }
 
@@ -87,6 +121,204 @@ impl Heartbeat {
         self.service = Some((origin.to_owned(), takes, Instant::now() + RECHECK));
         Ok(takes)
     }
+}
+
+/// Records how `job` ended for each sync request waiting on its project. Jobs
+/// run one at a time, between heartbeats, so a job that finishes after a
+/// request was collected also started after it.
+pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<()> {
+    let Some(verdict) = Verdict::of(result) else {
+        return Ok(());
+    };
+    let tx = immediate(db)?;
+    let mut requests = load(&tx)?;
+    let mut waited = false;
+    for request in requests.values_mut() {
+        if let Some(at) = request.waiting.iter().position(|id| *id == job.project) {
+            request.waiting.remove(at);
+            request.count(&verdict);
+            waited = true;
+        }
+    }
+    if waited {
+        store(&tx, &requests)?;
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// What a finished job tells the sync requests waiting on its project.
+enum Verdict<'a> {
+    Synced,
+    Failed(&'a str),
+    /// Someone stopped the project's sync on this Mac.
+    Stopped,
+    /// This Mac doesn't sync the project.
+    Missing,
+}
+
+impl<'a> Verdict<'a> {
+    /// The verdict of a job's result, or nothing when the job runs again.
+    fn of(result: &'a Result<Outcome>) -> Option<Self> {
+        match result {
+            Ok(Outcome::Synced | Outcome::Deferred) => Some(Self::Synced),
+            Err(error) => Some(Self::Failed(error)),
+            Ok(Outcome::Cancelled) => Some(Self::Stopped),
+            Ok(Outcome::Skipped | Outcome::Captured) => Some(Self::Missing),
+            Ok(Outcome::Yielded) => None,
+        }
+    }
+}
+
+/// A sync request this Mac collected and hasn't reported yet.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Request {
+    received_at: i64,
+    full: bool,
+    /// How many projects it names.
+    total: usize,
+    /// The projects whose jobs haven't finished.
+    waiting: Vec<String>,
+    synced: usize,
+    /// The projects this Mac doesn't sync.
+    missing: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+impl Request {
+    fn count(&mut self, verdict: &Verdict) {
+        match verdict {
+            Verdict::Synced => self.synced += 1,
+            Verdict::Missing => self.missing += 1,
+            Verdict::Failed(error) => {
+                self.error.get_or_insert_with(|| (*error).to_owned());
+            }
+            Verdict::Stopped => {
+                self.error.get_or_insert_with(|| STOPPED.to_owned());
+            }
+        }
+    }
+
+    /// The outcome the service takes once every project's job finished.
+    fn outcome(&self, id: &str) -> Value {
+        let failed = self.error.is_some() || (self.synced == 0 && self.missing > 0);
+        let missing = match (self.missing, self.total) {
+            (0, _) => None,
+            (1, 1) => Some("This Mac doesn't sync the requested project.".to_owned()),
+            (missing, total) if missing == total => Some(format!(
+                "This Mac doesn't sync any of the {total} requested projects."
+            )),
+            (missing, total) => Some(format!(
+                "This Mac doesn't sync {missing} of the {total} requested projects."
+            )),
+        };
+        let notes = [
+            self.error.clone(),
+            missing,
+            self.full.then(|| FULL.to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        let mut outcome = json!({
+            "requestId": id,
+            "outcome": if failed { "failed" } else { "synced" },
+        });
+        if !notes.is_empty() {
+            outcome["error"] = json!(shorten(&sentences(notes), ERROR_LIMIT));
+        }
+        outcome
+    }
+}
+
+/// Drops the requests the service has timed out, finishes those whose sync
+/// was stopped before their jobs ran, and returns the outcomes to report.
+fn completions(db: &Connection, now: i64) -> Result<Vec<Value>> {
+    let tx = immediate(db)?;
+    let mut requests = load(&tx)?;
+    requests.retain(|_, request| request.received_at > now - LIFETIME);
+    for request in requests.values_mut() {
+        for project in std::mem::take(&mut request.waiting) {
+            if SyncQueue::queued(&tx, &project)? {
+                request.waiting.push(project);
+            } else {
+                request.count(&Verdict::Stopped);
+            }
+        }
+    }
+    store(&tx, &requests)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    let mut done = requests
+        .iter()
+        .filter(|(_, request)| request.waiting.is_empty())
+        .collect::<Vec<_>>();
+    done.sort_by_key(|(id, request)| (request.received_at, *id));
+    Ok(done
+        .into_iter()
+        .take(MAX_COMPLETED)
+        .map(|(id, request)| request.outcome(id))
+        .collect())
+}
+
+/// Forgets the requests the service took outcomes for, and queues the
+/// projects of each request the answer hands out.
+fn answered(db: &Connection, reported: &[String], answer: &Value) -> Result<()> {
+    let tx = immediate(db)?;
+    let mut requests = load(&tx)?;
+    for id in reported {
+        requests.remove(id);
+    }
+    for notice in answer["requests"].as_array().into_iter().flatten() {
+        let Some(id) = notice["id"]
+            .as_str()
+            .filter(|id| !requests.contains_key(*id))
+        else {
+            continue;
+        };
+        let projects = notice["projectIds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<BTreeSet<_>>();
+        let mut request = Request {
+            received_at: SyncQueue::now(),
+            full: notice["full"] == true,
+            total: projects.len(),
+            ..Request::default()
+        };
+        for project in projects {
+            if crate::projects::is_active(&tx, project)? {
+                SyncQueue::request(&tx, project, Priority::User, REQUESTED)?;
+                request.waiting.push(project.to_owned());
+            } else {
+                request.missing += 1;
+            }
+        }
+        requests.insert(id.to_owned(), request);
+    }
+    store(&tx, &requests)?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn load(db: &Connection) -> Result<BTreeMap<String, Request>> {
+    Ok(serde_json::from_value(db::get(db, REQUESTS)?).unwrap_or_default())
+}
+
+fn store(db: &Connection, requests: &BTreeMap<String, Request>) -> Result<()> {
+    if requests.is_empty() {
+        db.execute("DELETE FROM meta WHERE key=?", [REQUESTS])
+            .map(drop)
+            .map_err(|e| e.to_string())
+    } else {
+        db::set(db, REQUESTS, &json!(requests))
+    }
+}
+
+/// A write transaction that waits for the sync worker's own.
+fn immediate(db: &Connection) -> Result<Transaction<'_>> {
+    Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(|e| e.to_string())
 }
 
 /// Each project this Mac syncs, with its pull cursor and, once known, its
@@ -137,6 +369,40 @@ fn spacing(answer: &Value) -> Duration {
         .map_or(SPACING, |seconds| {
             Duration::from_secs(seconds.clamp(10, 3600))
         })
+}
+
+/// Joins notes into one text, ending each note before the last as a sentence.
+fn sentences(notes: Vec<String>) -> String {
+    let last = notes.len().saturating_sub(1);
+    notes
+        .into_iter()
+        .enumerate()
+        .map(|(at, note)| {
+            if at < last && !note.ends_with(['.', '!', '?']) {
+                format!("{note}.")
+            } else {
+                note
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Cuts `text` to at most `limit` UTF-16 code units, the length the protocol
+/// counts, ending it with "…" if cut.
+fn shorten(text: &str, limit: usize) -> String {
+    if text.encode_utf16().count() <= limit {
+        return text.to_owned();
+    }
+    let mut units = 1;
+    let kept = text
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= limit
+        })
+        .collect::<String>();
+    format!("{kept}…")
 }
 
 #[cfg(all(test, unix))]

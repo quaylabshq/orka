@@ -326,7 +326,7 @@ pub fn foreground_waiting() -> Result<bool> {
     }
 }
 
-fn is_active(db: &Connection, id: &str) -> Result<bool> {
+pub(crate) fn is_active(db: &Connection, id: &str) -> Result<bool> {
     db.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM projects WHERE id=? AND {ACTIVE})"),
         [id],

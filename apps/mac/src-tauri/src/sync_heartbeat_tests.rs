@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     db,
+    sync_queue::{Job, Outcome, Priority, SyncQueue},
     test_http::{read_request, respond},
     tests::Fixture,
 };
@@ -15,6 +16,8 @@ use tokio::io::BufReader;
 const DEVICE: &str = "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f";
 const HEARTBEAT: &str = "POST /v2/sync/heartbeat";
 const INSTANCE: &str = "GET /v2/instance";
+const REQUEST: &str = "1679091c-5a88-4faf-afb5-e6087eb1b2dc";
+const LATER: &str = "8f14e45f-ceea-467a-9575-2b1f2b5e6c9e";
 
 /// A loopback service that answers each request with the next reply it was
 /// given, or 500 once there is none, and records the requests.
@@ -252,4 +255,279 @@ async fn a_mac_without_a_registered_device_sends_no_heartbeat() {
         .unwrap();
     heartbeat.beat().await;
     assert_eq!(service.routes(), Vec::<String>::new());
+}
+
+/// A sync request as a heartbeat's answer hands it out.
+fn notice(id: &str, projects: &[&str], full: bool) -> Value {
+    json!({
+        "id": id,
+        "projectIds": projects,
+        "full": full,
+        "requestedAt": "2026-12-10T10:00:00.000Z",
+        "client": "Claude Code"
+    })
+}
+
+/// The queued jobs: project, priority and reason.
+fn queue(f: &Fixture) -> Vec<(String, i64, String)> {
+    let mut query =
+        f.db.prepare("SELECT project,priority,reason FROM sync_queue ORDER BY project")
+            .unwrap();
+    query
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// A job for `project`, queued for `reason`, as the worker claims it.
+fn job(project: &str, reason: &str) -> Job {
+    let scratch = tempfile::tempdir().unwrap();
+    let db = db::open_at(scratch.path()).unwrap();
+    SyncQueue::request(&db, project, Priority::User, reason).unwrap();
+    SyncQueue::next(&db, SyncQueue::now()).unwrap().unwrap()
+}
+
+/// Finishes `project`'s requested job with `result`, as the worker does, and
+/// settles its queued row as `settle` would.
+fn finish(f: &Fixture, project: &str, result: Result<Outcome>) {
+    finished(&f.db, &job(project, REQUESTED), &result).unwrap();
+    if matches!(
+        result,
+        Ok(Outcome::Synced | Outcome::Skipped | Outcome::Captured | Outcome::Cancelled)
+    ) {
+        f.db.execute("DELETE FROM sync_queue WHERE project=?", [project])
+            .unwrap();
+    }
+}
+
+/// Sends the next heartbeat, answered with `news`, and returns its body.
+async fn next(heartbeat: &mut Heartbeat, service: &Service, news: Value) -> Value {
+    service.take();
+    due(heartbeat);
+    service.reply(200, answer(news));
+    heartbeat.beat().await;
+    let mut sent = service.heartbeats();
+    assert_eq!(sent.len(), 1);
+    sent.remove(0)
+}
+
+/// Collects `notices` with a first heartbeat.
+async fn collect(heartbeat: &mut Heartbeat, service: &Service, notices: Vec<Value>) {
+    service.takes_heartbeats();
+    service.reply(200, answer(json!({"requests": notices})));
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+}
+
+#[tokio::test]
+async fn a_request_queues_its_projects_and_is_reported_once_they_sync() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let unknown = uuid::Uuid::new_v4().to_string();
+    let hidden = add_project(&f, json!({"hidden": true}));
+    let other = add_project(&f, json!({}));
+    let projects = [id.as_str(), &unknown, &hidden, &id];
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &projects, false)],
+    )
+    .await;
+    assert_eq!(queue(&f), [(id.clone(), 2, "remote".to_owned())]);
+
+    // Until its project syncs, the request isn't reported.
+    finish(&f, &id, Ok(Outcome::Yielded));
+    finish(&f, &other, Ok(Outcome::Synced));
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({}))
+            .await
+            .get("completed"),
+        None
+    );
+
+    finish(&f, &id, Ok(Outcome::Synced));
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["completed"],
+        json!([{
+            "requestId": REQUEST,
+            "outcome": "synced",
+            "error": "This Mac doesn't sync 2 of the 3 requested projects."
+        }])
+    );
+    // The service took it, so no later heartbeat repeats it.
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({}))
+            .await
+            .get("completed"),
+        None
+    );
+    assert_eq!(db::get(&f.db, REQUESTS).unwrap(), Value::Null);
+}
+
+#[tokio::test]
+async fn a_finished_request_waits_for_a_heartbeat_the_service_takes() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    finish(&f, &id, Err("503: Service unavailable".into()));
+    let failed =
+        json!([{"requestId": REQUEST, "outcome": "failed", "error": "503: Service unavailable"}]);
+
+    due(&mut heartbeat);
+    service.reply(503, json!({"error": "Service unavailable"}));
+    heartbeat.beat().await;
+    assert_eq!(service.heartbeats()[0]["completed"], failed);
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["completed"],
+        failed
+    );
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({}))
+            .await
+            .get("completed"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_request_whose_sync_was_stopped_says_so() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![
+            notice(REQUEST, &[&id], false),
+            notice(LATER, &[&other], false),
+        ],
+    )
+    .await;
+    // One is stopped while it waits, the other while it runs.
+    SyncQueue::cancel(&f.db, &id).unwrap();
+    finish(&f, &other, Ok(Outcome::Cancelled));
+    let stopped = |request| json!({"requestId": request, "outcome": "failed", "error": "Sync was stopped on this Mac."});
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["completed"],
+        json!([stopped(REQUEST), stopped(LATER)])
+    );
+}
+
+#[tokio::test]
+async fn a_request_says_what_this_mac_could_not_sync() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let unknown = uuid::Uuid::new_v4().to_string();
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![
+            notice(REQUEST, &[&id], true),
+            notice(LATER, &[&unknown], false),
+        ],
+    )
+    .await;
+    // A project removed from this Mac before its job ran doesn't sync.
+    finish(&f, &id, Ok(Outcome::Skipped));
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["completed"],
+        json!([
+            {
+                "requestId": REQUEST,
+                "outcome": "failed",
+                "error": format!("This Mac doesn't sync the requested project. {FULL}")
+            },
+            {
+                "requestId": LATER,
+                "outcome": "failed",
+                "error": "This Mac doesn't sync the requested project."
+            }
+        ])
+    );
+}
+
+#[tokio::test]
+async fn a_full_request_is_reported_as_the_sync_this_mac_ran() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], true)],
+    )
+    .await;
+    finish(&f, &id, Ok(Outcome::Deferred));
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["completed"],
+        json!([{
+            "requestId": REQUEST,
+            "outcome": "synced",
+            "error": FULL
+        }])
+    );
+}
+
+#[tokio::test]
+async fn a_failure_fits_the_protocol_and_a_timed_out_request_is_dropped() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![
+            notice(REQUEST, &[&id], false),
+            notice(LATER, &[&other], false),
+        ],
+    )
+    .await;
+    // 499 one-unit characters, then emoji of two units each.
+    let long = format!("{}😀😀", "é".repeat(499));
+    finish(&f, &id, Err(long));
+
+    // The service times out a request it heard nothing about for an hour.
+    let mut requests = db::get(&f.db, REQUESTS).unwrap();
+    requests[LATER]["receivedAt"] = json!(SyncQueue::now() - LIFETIME);
+    db::set(&f.db, REQUESTS, &requests).unwrap();
+
+    let completed = next(&mut heartbeat, &service, json!({})).await["completed"].clone();
+    let error = completed[0]["error"].as_str().unwrap();
+    assert_eq!(error, format!("{}…", "é".repeat(499)));
+    assert_eq!(error.encode_utf16().count(), 500);
+    assert_eq!(completed.as_array().unwrap().len(), 1);
+    assert_eq!(db::get(&f.db, REQUESTS).unwrap(), Value::Null);
+}
+
+#[tokio::test]
+async fn the_worker_answers_a_request_when_its_job_finishes() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    // The project is hidden on this Mac before its job runs.
+    let mut hidden = f.project.clone();
+    hidden["hidden"] = json!(true);
+    db::upsert(&f.db, "projects", &id, &id, &hidden).unwrap();
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    assert!(queue
+        .run_next(&interval, crate::sync::run_job)
+        .await
+        .unwrap());
+    assert_eq!(
+        next(&mut heartbeat, &service, json!({})).await["completed"],
+        json!([{
+            "requestId": REQUEST,
+            "outcome": "failed",
+            "error": "This Mac doesn't sync the requested project."
+        }])
+    );
 }
