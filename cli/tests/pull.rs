@@ -990,6 +990,22 @@ fn edits_to_a_staged_copy_are_kept() {
         checkout.read("AGENTS.md.incoming"),
         "Half-merged: my rules plus the team's.\n"
     );
+    // It stays the copy thencee staged, out of Git's way, and the next pull
+    // says the same.
+    assert!(
+        !untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()),
+        "{:?}",
+        untracked(&checkout)
+    );
+    let again = home.run(&checkout.root, &["pull"]);
+    assert_eq!(again.code, 1);
+    assert!(
+        again
+            .stdout
+            .contains("AGENTS.md: AGENTS.md.incoming changed since thencee staged it"),
+        "{}",
+        again.stdout
+    );
 
     // A staged copy nobody changed takes the newer version.
     fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
@@ -997,6 +1013,43 @@ fn edits_to_a_staged_copy_are_kept() {
     project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
     pull(&home, &checkout);
     assert_eq!(checkout.read("AGENTS.md.incoming"), "Newest team rules.\n");
+}
+
+/// A staged skill you changed stays whole while a newer version waits.
+#[test]
+fn edits_to_a_staged_skill_keep_it_whole() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".agents/skills/review/SKILL.md", "My review.\n");
+    project.update(SKILL, &[("SKILL.md", "Team review.\n")]);
+    let output = pull(&home, &checkout);
+    let incoming = ".thencee/incoming/skills/review";
+    assert_eq!(output["staged"][0]["incoming"], incoming);
+    let staged: BTreeMap<String, String> = files(&checkout.root)
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(incoming))
+        .collect();
+    assert_eq!(staged.len(), 2);
+    checkout.write(&format!("{incoming}/SKILL.md"), "Half-merged review.\n");
+
+    project.update(SKILL, &[("SKILL.md", "Newer team review.\n")]);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout
+            .contains(&format!("{incoming} changed since thencee staged it")),
+        "{}",
+        run.stdout
+    );
+    let now = files(&checkout.root);
+    for path in staged.keys() {
+        assert!(now.contains_key(path), "{path}");
+    }
+    assert_eq!(
+        checkout.read(&format!("{incoming}/SKILL.md")),
+        "Half-merged review.\n"
+    );
 }
 
 /// In a checkout linked on another server, `THENCEE_TOKEN` without

@@ -180,7 +180,16 @@ pub fn apply(
                 staged.extend(incoming);
                 recorded
             }
-            Outcome::Failed(_) => recorded,
+            // What the last pull wrote and staged stays as it recorded it,
+            // so a staged copy with your edits stays one, whole.
+            Outcome::Failed(_) => {
+                let before = self::recorded(&previous.staged, &unit.incoming());
+                if let Some(id) = &unit.resource_id {
+                    staged_items.extend(before.keys().map(|path| (path.clone(), id.clone())));
+                }
+                staged.extend(before);
+                recorded
+            }
         };
         // A staged copy you took is still the item, as `share` counts it,
         // for as long as it is here: a governed project's instruction files
