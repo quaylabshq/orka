@@ -17,14 +17,15 @@ pub const MAX_SIZE: u64 = 1_000_000;
 /// `.orka/plans/`.
 const SOURCES: [&str; 5] = ["codex", "claude", "pi", "opencode", "antigravity"];
 
-/// Whether a shared plan comes from an assistant this version does not know.
+/// Whether a shared plan names an assistant this version does not know.
 /// Sync keeps such a plan in Orka's store, writes no file and records no
-/// error, so a later version can install it. A deletion always applies.
+/// error, so a later version can install it. A plan without a source is
+/// invalid, not unknown. A deletion always applies.
 pub(crate) fn unknown_source(resource: &Value) -> bool {
     resource["deleted"] != true
-        && !resource["source"]
+        && resource["source"]
             .as_str()
-            .is_some_and(|source| SOURCES.contains(&source))
+            .is_some_and(|source| !SOURCES.contains(&source))
 }
 
 pub fn project_directory(root: &Path, source: &str) -> Result<PathBuf> {

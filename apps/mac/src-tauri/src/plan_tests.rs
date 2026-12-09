@@ -948,7 +948,7 @@ fn an_upgraded_mac_installs_or_settles_assistant_plans_that_0_3_33_could_not_rea
 }
 
 #[test]
-fn an_edited_teammate_plan_in_orka_plans_syncs_like_a_cached_claude_plan() {
+fn an_edited_or_removed_teammate_plan_in_orka_plans_syncs_like_a_cached_claude_plan() {
     let (mut f, service, runtime) = connected();
     let project = f.project["id"].as_str().unwrap().to_owned();
     let plans = [
@@ -970,24 +970,102 @@ fn an_edited_teammate_plan_in_orka_plans_syncs_like_a_cached_claude_plan() {
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(f.outbox(), Vec::<Value>::new());
 
+    let queued = |f: &Fixture| {
+        let mut rows: Vec<_> = f
+            .outbox()
+            .iter()
+            .map(|row| {
+                (
+                    row["resource"]["source"].as_str().unwrap().to_owned(),
+                    row["resource"]["logicalPath"].as_str().unwrap().to_owned(),
+                    row["resource"]["deleted"] == true,
+                )
+            })
+            .collect();
+        rows.sort();
+        f.db.execute("DELETE FROM outbox", []).unwrap();
+        rows
+    };
+    let expected =
+        |deleted| plans.map(|(source, logical)| (source.to_owned(), logical.to_owned(), deleted));
     f.project["sharing"]["plan"] = json!(true);
     db::upsert(&f.db, "projects", &project, "", &f.project).unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    let mut queued: Vec<_> = f
-        .outbox()
-        .iter()
-        .map(|row| {
-            (
-                row["resource"]["source"].as_str().unwrap().to_owned(),
-                row["resource"]["logicalPath"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
-    queued.sort();
+    assert_eq!(queued(&f), expected(false));
+
+    for (_, logical) in plans {
+        fs::remove_file(f.root.join(".orka/plans").join(logical)).unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued(&f), expected(true));
+}
+
+#[test]
+fn a_plan_without_a_source_reports_an_error_and_its_deletion_still_applies() {
+    let (f, service, runtime) = connected();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let logical = "pi/plans/unsourced.md";
+    let id = indexer::resource_id(&project, "plan", logical);
+    let unsourced = |revision, text| {
+        let mut event = service.plan(&project, "pi", logical, revision, text);
+        event["resource"].as_object_mut().unwrap().remove("source");
+        event
+    };
+
+    service.publish([unsourced(1, Some("# Unsourced"))]);
+    runtime.block_on(sync::once()).unwrap();
     assert_eq!(
-        queued,
-        plans.map(|(source, logical)| (source.to_owned(), logical.to_owned()))
+        sync_errors(&f),
+        [json!({"source":id,"error":"Missing plan source"})]
     );
+    assert!(!f.root.join(".orka/plans").exists());
+    assert_eq!(indexer::binding(&f.db, &id).unwrap(), json!({}));
+
+    service.publish([unsourced(2, None)]);
+    runtime.block_on(sync::once()).unwrap();
+    assert_eq!(sync_errors(&f), Vec::<Value>::new());
+    assert_eq!(
+        indexer::binding(&f.db, &id).unwrap()["base"]["deleted"],
+        true
+    );
+    assert_eq!(reconciliation(&f), 1);
+}
+
+#[test]
+fn a_codex_or_claude_plan_deletion_removes_only_its_bound_file_whatever_its_path() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let decoys = [f.root.join("outside.md"), f.root.join(".orka/outside.md")];
+    fs::create_dir_all(f.root.join(".orka")).unwrap();
+    for decoy in &decoys {
+        fs::write(decoy, "# Not a plan").unwrap();
+    }
+    for (source, logical) in [
+        ("codex", "codex/files/bound.md"),
+        ("claude", "claude/native/bound.md"),
+    ] {
+        let id = indexer::resource_id(&project, "plan", logical);
+        let live = f.accept(&json!({"resourceId":id,"projectId":project,"kind":"plan","source":source,"logicalPath":logical,"title":"Bound plan","files":[plans::content(b"# Bound plan").unwrap()],"deleted":false,"owner":"mira"}));
+        let path = plans::destination(&f.root, &live).unwrap();
+        assert!(path.exists());
+        // Deletion reads only the paths this Mac bound, never the logical path,
+        // so a tombstone with an unsafe one still removes the bound file.
+        let mut tombstone = live.clone();
+        tombstone["revision"] = json!(2);
+        tombstone["deleted"] = json!(true);
+        tombstone["files"] = json!([]);
+        tombstone["logicalPath"] = json!(format!("{source}/../../outside.md"));
+        db::upsert(&f.db, "resources", &id, &project, &tombstone).unwrap();
+        sync::materialize(&f.db, &f.project, &tombstone).unwrap();
+        assert!(!path.exists(), "{source}");
+        assert_eq!(
+            indexer::binding(&f.db, &id).unwrap()["base"]["deleted"],
+            true
+        );
+    }
+    for decoy in &decoys {
+        assert_eq!(fs::read_to_string(decoy).unwrap(), "# Not a plan");
+    }
 }
 
 #[test]
