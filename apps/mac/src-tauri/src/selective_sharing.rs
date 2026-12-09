@@ -954,12 +954,20 @@ async fn command_bound(
         binding.check_current()?;
     }
     let db = db::open()?;
-    let project = context(&db, input)?;
-    match action {
-        // The service refuses a consumer's share, so nothing is prepared or queued.
-        "preview_share" | "share_selected" if project["knowledgeRole"] == "consumer" => {
-            Err(sync::consumer_refusal(&project))
+    let mut project = context(&db, input)?;
+    if matches!(action, "preview_share" | "share_selected")
+        && project["knowledgeRole"] == "consumer"
+    {
+        // The service refuses a consumer's share, so nothing is prepared or
+        // queued unless the service says this user contributes now.
+        let owner = input["accountId"].as_str().ok_or("Sign in required")?;
+        project = projects::refuse_consumer(&db, owner, project).await?;
+        context(&db::open()?, input)?;
+        if let Some(binding) = binding {
+            binding.check_current()?;
         }
+    }
+    match action {
         "list_local_resources" => catalog(&db, &project, input),
         "preview_share" => {
             let mut prepared = input.clone();

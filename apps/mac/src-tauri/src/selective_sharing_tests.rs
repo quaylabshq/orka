@@ -1,4 +1,6 @@
+use super::knowledge_role_tests::{loopback, role_catalog, CATALOG_ROUTE};
 use super::*;
+use crate::test_http::serve;
 use crate::{governance, selective_sharing};
 
 fn input(f: &Fixture) -> Value {
@@ -495,30 +497,59 @@ async fn selected_tools_check_local_account_before_discovering_private_items() {
         .is_empty());
 }
 
-#[tokio::test]
-async fn a_consumer_is_refused_before_a_selected_share_is_previewed_or_queued() {
-    let mut f = Fixture::new();
-    prepare(&mut f);
+/// A session share by a consumer, against a loopback service. Its preview was
+/// made while this user still contributed.
+async fn consumer_share(f: &mut Fixture) -> (Value, tokio::net::TcpListener) {
+    prepare(f);
+    let listener = loopback(f).await;
+    // Signing in moves the cache to this account's database.
+    f.db = db::open().unwrap();
+    let save = |f: &Fixture| {
+        db::upsert(
+            &f.db,
+            "projects",
+            f.project["id"].as_str().unwrap(),
+            "",
+            &f.project,
+        )
+        .unwrap()
+    };
+    save(f);
     let local = indexer::discover(&f.db, &f.project, "session")
         .unwrap()
         .remove(0);
-    let mut request = input(&f);
+    let mut request = input(f);
+    request["serviceOrigin"] = db::get(&f.db, "config").unwrap()["apiUrl"].clone();
     request["kind"] = json!("session");
     request["resourceId"] = local["resource"]["resourceId"].clone();
-    // The preview was made while this user still contributed.
     let preview = selective_sharing::preview(&f.db, &f.project, &request).unwrap();
     request["previewToken"] = preview["previewToken"].clone();
     f.project["role"] = json!("member");
     f.project["knowledgeRoles"] = json!(true);
     f.project["knowledgeRole"] = json!("consumer");
-    db::upsert(
-        &f.db,
-        "projects",
-        f.project["id"].as_str().unwrap(),
-        "",
-        &f.project,
-    )
-    .unwrap();
+    save(f);
+    (request, listener)
+}
+
+#[tokio::test]
+async fn a_consumer_is_refused_before_a_selected_share_is_previewed_or_queued() {
+    let mut f = Fixture::new();
+    let (request, listener) = consumer_share(&mut f).await;
+    let consumer = role_catalog(&f, "member", "consumer");
+    // Each refusal reads the role again, and the service still says consumer.
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            (CATALOG_ROUTE, Value::Null, 200, consumer.clone()),
+            (CATALOG_ROUTE, Value::Null, 200, consumer),
+            (
+                CATALOG_ROUTE,
+                Value::Null,
+                200,
+                role_catalog(&f, "admin", "consumer"),
+            ),
+        ],
+    ));
     for action in ["preview_share", "share_selected"] {
         assert_eq!(
             selective_sharing::command(action, &request)
@@ -528,21 +559,62 @@ async fn a_consumer_is_refused_before_a_selected_share_is_previewed_or_queued() 
         );
     }
     // Only the Owner changes an Admin's knowledge role.
-    f.project["role"] = json!("admin");
-    db::upsert(
-        &f.db,
-        "projects",
-        f.project["id"].as_str().unwrap(),
-        "",
-        &f.project,
-    )
-    .unwrap();
     assert_eq!(
         selective_sharing::command("share_selected", &request)
             .await
             .unwrap_err(),
         "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner to make you a contributor."
     );
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert!(f.outbox().is_empty());
+}
+
+#[tokio::test]
+async fn a_consumer_made_a_contributor_since_the_last_sync_can_share() {
+    let mut f = Fixture::new();
+    let (request, listener) = consumer_share(&mut f).await;
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            (
+                CATALOG_ROUTE,
+                Value::Null,
+                200,
+                role_catalog(&f, "member", "contributor"),
+            ),
+            ("GET /v2/projects/capabilities", Value::Null, 200, json!({})),
+        ],
+    ));
+    let preview = selective_sharing::command("preview_share", &request)
+        .await
+        .unwrap();
+    assert!(preview["previewToken"].is_string());
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert_eq!(
+        governance::project(&f.db, f.project["id"].as_str().unwrap()).unwrap()["knowledgeRole"],
+        "contributor"
+    );
+}
+
+#[tokio::test]
+async fn offline_a_consumer_is_refused_and_told_to_sync_after_a_role_change() {
+    let mut f = Fixture::new();
+    let (request, listener) = consumer_share(&mut f).await;
+    drop(listener);
+    for action in ["preview_share", "share_selected"] {
+        assert_eq!(
+            selective_sharing::command(action, &request)
+                .await
+                .unwrap_err(),
+            "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor. If your role just changed, sync and try again."
+        );
+    }
     assert!(f.outbox().is_empty());
 }
 

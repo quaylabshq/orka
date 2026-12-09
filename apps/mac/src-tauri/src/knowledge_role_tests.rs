@@ -5,7 +5,7 @@ use super::*;
 use crate::test_http::serve;
 
 /// Signs this Mac in to a loopback service.
-async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
+pub(super) async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     db::set(
         &f.db,
@@ -20,6 +20,19 @@ async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
     )
     .unwrap();
     listener
+}
+
+/// The request for the project list that sync reads.
+pub(super) const CATALOG_ROUTE: &str = "GET /v2/projects?includeArchived=true&projectLifecycle=1";
+
+/// The service's project list, which gives this user these roles in the
+/// fixture's project.
+pub(super) fn role_catalog(f: &Fixture, role: &str, knowledge_role: &str) -> Value {
+    let mut project = f.project.clone();
+    project["role"] = json!(role);
+    project["knowledgeRoles"] = json!(true);
+    project["knowledgeRole"] = json!(knowledge_role);
+    json!([project])
 }
 
 /// Creates a project against a loopback service with these capabilities, which
@@ -39,12 +52,7 @@ async fn create(capabilities: Value, expected: Value) {
                 capabilities,
             ),
             ("POST /v2/projects", expected, 200, created.clone()),
-            (
-                "GET /v2/projects?includeArchived=true&projectLifecycle=1",
-                Value::Null,
-                200,
-                json!([created]),
-            ),
+            (CATALOG_ROUTE, Value::Null, 200, json!([created])),
             ("GET /v2/instance", Value::Null, 200, json!({})),
         ],
     ));

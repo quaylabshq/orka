@@ -1,8 +1,22 @@
+use super::knowledge_role_tests::{loopback, role_catalog, CATALOG_ROUTE};
 use super::*;
+use crate::test_http::{read_request, respond, serve};
 use crate::upload_review;
 
 fn prepare() -> (Fixture, Value, Value, Value, PathBuf) {
-    let mut f = Fixture::new();
+    let f = Fixture::new();
+    db::set(
+        &f.db,
+        "config",
+        &json!({"apiUrl":"https://plan-review.example"}),
+    )
+    .unwrap();
+    queued_plan(f)
+}
+
+/// A plan upload queued for the configured service, which refused it because
+/// the shared plan changed.
+fn queued_plan(mut f: Fixture) -> (Fixture, Value, Value, Value, PathBuf) {
     f.project["role"] = json!("owner");
     f.project["governed"] = json!(true);
     f.project["folderIdentity"] = json!(indexer::folder_identity(&f.root).unwrap());
@@ -14,13 +28,8 @@ fn prepare() -> (Fixture, Value, Value, Value, PathBuf) {
         &f.project,
     )
     .unwrap();
-    db::set(
-        &f.db,
-        "config",
-        &json!({"apiUrl":"https://plan-review.example"}),
-    )
-    .unwrap();
     drop(db::open().unwrap());
+    let origin = db::get(&f.db, "config").unwrap()["apiUrl"].clone();
     let resource_id = uuid::Uuid::new_v4().to_string();
     let upload_id = uuid::Uuid::new_v4().to_string();
     let file = |text: &[u8]| json!({"path":"content.md","hash":db::blob(text).unwrap(),"size":text.len(),"executable":false});
@@ -42,7 +51,7 @@ fn prepare() -> (Fixture, Value, Value, Value, PathBuf) {
     current["revision"] = json!(3);
     current["files"] = json!([file(b"# Current shared plan\n")]);
     current["access"] = json!({"mode":"publish"});
-    let input = json!({"accountId":db::get(&f.db,"user").unwrap(),"serviceOrigin":"https://plan-review.example","projectId":f.project["id"],"resourceId":resource_id,"uploadId":upload_id});
+    let input = json!({"accountId":db::get(&f.db,"user").unwrap(),"serviceOrigin":origin,"projectId":f.project["id"],"resourceId":resource_id,"uploadId":upload_id});
     let path = f.root.join(".codex/plans/release.md");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, "# Newer private local edits\n").unwrap();
@@ -109,9 +118,14 @@ fn upload_review_retry_changes_only_request_identity_and_reviewed_base_and_repla
     assert!(db::blob_read(original["resource"]["files"][0]["hash"].as_str().unwrap()).is_ok());
 }
 
-#[tokio::test]
-async fn a_consumer_cannot_queue_a_reviewed_upload_again() {
-    let (mut f, input, current, original, _) = prepare();
+/// A reviewed upload by a consumer, against a loopback service. It was queued
+/// and reviewed while this user still contributed.
+async fn consumer_review() -> (Fixture, Value, Value, Value, tokio::net::TcpListener) {
+    let mut f = Fixture::new();
+    let listener = loopback(&f).await;
+    // Signing in moves the cache to this account's database.
+    f.db = db::open().unwrap();
+    let (mut f, input, current, original, _) = queued_plan(f);
     let input = review_input(&f, &input, &current);
     f.project["role"] = json!("member");
     f.project["knowledgeRoles"] = json!(true);
@@ -124,9 +138,75 @@ async fn a_consumer_cannot_queue_a_reviewed_upload_again() {
         &f.project,
     )
     .unwrap();
+    (f, input, current, original, listener)
+}
+
+#[tokio::test]
+async fn a_consumer_cannot_queue_a_reviewed_upload_again() {
+    let (f, input, _, original, listener) = consumer_review().await;
+    let server = tokio::spawn(serve(
+        listener,
+        vec![(
+            CATALOG_ROUTE,
+            Value::Null,
+            200,
+            role_catalog(&f, "member", "consumer"),
+        )],
+    ));
     assert_eq!(
         upload_review::retry(&f.db, &input).await.unwrap_err(),
         "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor."
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert_eq!(f.outbox(), vec![original]);
+}
+
+#[tokio::test]
+async fn a_consumer_made_a_contributor_since_the_last_sync_can_queue_a_reviewed_upload_again() {
+    let (f, input, current, original, listener) = consumer_review().await;
+    let exchanges = [
+        (
+            CATALOG_ROUTE.to_owned(),
+            role_catalog(&f, "member", "contributor"),
+        ),
+        (
+            format!(
+                "GET /v2/sync/pull?projectId={}&cursor=0&governance=1&policyRevision=-1",
+                f.project["id"].as_str().unwrap()
+            ),
+            json!({"events":[{"resource":current}],"hasMore":false}),
+        ),
+    ];
+    let server = tokio::spawn(async move {
+        for (route, response) in exchanges {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            assert_eq!(read_request(&mut socket).await, (route, Value::Null));
+            respond(socket, 200, &response).await;
+        }
+    });
+    let result = upload_review::retry(&f.db, &input).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert_eq!(result["status"], "queued");
+    let mut expected = original;
+    expected["id"] = result["requestId"].clone();
+    expected["baseRevision"] = json!(3);
+    assert_eq!(f.outbox(), vec![expected]);
+}
+
+#[tokio::test]
+async fn offline_a_consumer_cannot_queue_a_reviewed_upload_again_and_is_told_to_sync() {
+    let (f, input, _, original, listener) = consumer_review().await;
+    drop(listener);
+    assert_eq!(
+        upload_review::retry(&f.db, &input).await.unwrap_err(),
+        "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor. If your role just changed, sync and try again."
     );
     assert_eq!(f.outbox(), vec![original]);
 }

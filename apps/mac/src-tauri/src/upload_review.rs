@@ -311,11 +311,14 @@ pub(crate) async fn preview(db: &Connection, input: &Value) -> Result<Value> {
 }
 
 pub(crate) async fn retry(db: &Connection, input: &Value) -> Result<Value> {
-    // The service refuses a consumer's upload, so it isn't queued again.
-    let project = active_context(db, input)?;
-    if project["knowledgeRole"] == "consumer" {
-        return Err(sync::consumer_refusal(&project));
-    }
+    // The service refuses a consumer's upload, so it isn't queued again unless
+    // the service says this user contributes now.
+    crate::projects::refuse_consumer(
+        db,
+        input["accountId"].as_str().ok_or("Sign in required")?,
+        active_context(db, input)?,
+    )
+    .await?;
     let preview = saved_preview(db, input)?;
     if preview["kind"] == "memory" {
         if preview["result"].is_object() {

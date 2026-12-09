@@ -546,6 +546,28 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a consumer's share or upload, and returns the project otherwise.
+/// The local role changes only when sync connects, so a consumer's role is
+/// read again from the project list sync reads before refusing. Offline, the
+/// local role decides.
+pub(crate) async fn refuse_consumer(db: &Connection, owner: &str, project: Value) -> Result<Value> {
+    if project["knowledgeRole"] != "consumer" {
+        return Ok(project);
+    }
+    let Ok(catalog) = sync::api_as(owner, "GET", CATALOG_PATH, None).await else {
+        return Err(format!(
+            "{} If your role just changed, sync and try again.",
+            sync::consumer_refusal(&project)
+        ));
+    };
+    merge_catalog(db, &catalog)?;
+    let project = crate::governance::project(db, project["id"].as_str().ok_or("Missing project")?)?;
+    if project["knowledgeRole"] == "consumer" {
+        return Err(sync::consumer_refusal(&project));
+    }
+    Ok(project)
+}
+
 pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     let mut project = db::rows(db, "SELECT value FROM projects WHERE id=?", &[&id])?
         .into_iter()
