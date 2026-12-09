@@ -43,15 +43,49 @@ pub(crate) trait Host: Sync {
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
 
+/// The host a test put in place of the registered one.
+#[cfg(test)]
+static REPLACED: std::sync::Mutex<Option<&'static dyn Host>> = std::sync::Mutex::new(None);
+
 pub(crate) fn register(host: &'static dyn Host) {
     let _ = HOST.set(host);
 }
 
 fn registered_host() -> Option<&'static dyn Host> {
-    // Tests have no entry point, so they use the app's host.
     #[cfg(test)]
-    HOST.get_or_init(|| &crate::DesktopHost);
+    {
+        if let Some(host) = *replaced() {
+            return Some(host);
+        }
+        // Tests have no entry point, so the crate supplies their host.
+        HOST.get_or_init(crate::test_host);
+    }
     HOST.get().copied()
+}
+
+/// Uses `host` in place of the registered host until the guard is dropped.
+/// Hold `crate::tests::SERIAL` meanwhile, since every thread sees it.
+#[cfg(test)]
+pub(crate) fn replace(host: &'static dyn Host) -> Replaced {
+    Replaced(replaced().replace(host))
+}
+
+/// Restores the host that `replace` took the place of.
+#[cfg(test)]
+pub(crate) struct Replaced(Option<&'static dyn Host>);
+
+#[cfg(test)]
+impl Drop for Replaced {
+    fn drop(&mut self) {
+        *replaced() = self.0;
+    }
+}
+
+#[cfg(test)]
+fn replaced() -> std::sync::MutexGuard<'static, Option<&'static dyn Host>> {
+    REPLACED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub(crate) fn registered() -> bool {
@@ -61,3 +95,7 @@ pub(crate) fn registered() -> bool {
 pub(crate) fn get() -> &'static dyn Host {
     registered_host().expect("Register the host before running the sync engine")
 }
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod host_tests;

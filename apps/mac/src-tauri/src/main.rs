@@ -118,6 +118,12 @@ impl host::Host for DesktopHost {
     }
 }
 
+/// The host for tests, which have no entry point to register one.
+#[cfg(test)]
+pub(crate) fn test_host() -> &'static dyn host::Host {
+    &DesktopHost
+}
+
 fn main() {
     host::register(&DesktopHost);
     let mut args = std::env::args().collect::<Vec<_>>();
