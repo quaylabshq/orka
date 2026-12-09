@@ -26,6 +26,16 @@ pub(crate) fn pull_applied_resources(project: &str) -> usize {
     PULL_APPLIED_RESOURCES.with_borrow(|counts| counts.get(project).copied().unwrap_or(0))
 }
 
+/// One pass over a project's queued uploads, for tests whose rows are queued by
+/// another module. Returns whether a row is left for the next pass.
+#[cfg(test)]
+pub(crate) async fn drain_outbox_once(owner: &str, project: &Value) -> Result<bool> {
+    let mut db = db::open()?;
+    let mut pass = SyncPass::new(&mut db, owner, None);
+    let flow = pass.drain_outbox(project).await?;
+    Ok(flow.is_break() || !pass.deferred.is_empty())
+}
+
 pub(crate) const SESSION_CONFLICT_CHANGED: &str = "409: Conflict changed; refresh before resolving";
 pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
@@ -1158,8 +1168,19 @@ pub(crate) fn acknowledge_session(
             .ok_or("Missing resource")?;
         let mut binding = indexer::binding(db, id)?;
         if !binding["nativeId"].is_null() {
-            binding["previous"] = binding["base"].clone();
-            binding["base"] = receipt["event"]["resource"].clone();
+            let shared = &receipt["event"]["resource"];
+            let agent = crate::agent_sessions::snapshot_source(&input["resource"]["source"]);
+            // As after a selected share, an OpenCode copy keeps the base it was
+            // opened with: earlier versions delete that base once its mirror
+            // is gone.
+            if !agent || binding["paths"].as_array().is_none_or(Vec::is_empty) {
+                binding["previous"] = binding["base"].clone();
+                binding["base"] = shared.clone();
+            }
+            if agent {
+                // A compact snapshot differs from the agent's own session.
+                binding["writeGuard"] = json!(indexer::manifest_hash(&shared["files"]));
+            }
             db::upsert(db, "bindings", id, project, &binding)?;
         }
     }
@@ -1466,7 +1487,7 @@ fn materialize_install(
     }
     crate::sources::validate(project)?;
     let kind = resource["kind"].as_str().unwrap_or("");
-    if !local_sync_kind(kind) {
+    if !local_sync_kind(kind) || (kind == "plan" && crate::plans::unknown_source(resource)) {
         return Ok(());
     }
     if resource["access"]["mode"] == "hidden" {
@@ -2392,7 +2413,8 @@ impl PullApplyState {
             return false;
         };
         let kind = resource["kind"].as_str().unwrap_or("");
-        if kind == "plan" && crate::plans::validate_manifest(resource).is_err() {
+        let unknown_plan = kind == "plan" && crate::plans::unknown_source(resource);
+        if kind == "plan" && !unknown_plan && crate::plans::validate_manifest(resource).is_err() {
             return false;
         }
         if kind == "skill" && packages::reject_env_files(files).is_err() {
@@ -2400,6 +2422,9 @@ impl PullApplyState {
         }
         if !self.blobs.all_present(files) {
             return false;
+        }
+        if unknown_plan {
+            return true;
         }
         let Some(source) = crate::sources::for_resource(project, resource) else {
             return true;
@@ -2754,6 +2779,7 @@ impl<'a> SyncPass<'a> {
             .ok_or("Configure the service")?
             .to_string();
         let capabilities = register_device(owner, &origin, &device).await?;
+        crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
         let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
@@ -2927,23 +2953,34 @@ impl<'a> SyncPass<'a> {
                 }
                 if automatic_team_session(&q) {
                     if team_session_capabilities.is_none() {
-                        team_session_capabilities = Some(
+                        let capabilities =
                             api_at(owner, &origin, "GET", "/v2/projects/capabilities", None)
-                                .await?,
-                        );
+                                .await?;
+                        crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
+                        team_session_capabilities = Some(capabilities);
+                    }
+                    let capabilities = team_session_capabilities
+                        .as_ref()
+                        .expect("loaded capabilities");
+                    // A Pi, OpenCode or Antigravity session queued while the
+                    // service seemed to store it compacted, but no longer does,
+                    // is dropped rather than sent: the service would answer with
+                    // a server error that holds every project, or store it as a
+                    // full snapshot. It stays private until a scan sees a service
+                    // that stores it.
+                    if !crate::agent_sessions::automatic_accepted(&input["resource"], capabilities)
+                    {
+                        indexer::unqueue_agent_session(
+                            db,
+                            q["project"].as_str().ok_or("Missing project")?,
+                            &input["resource"],
+                        )?;
+                        return Ok(None);
                     }
                     let old_id = q["id"].clone();
-                    if let Some(receipt) = prepare_automatic_team_session(
-                        db,
-                        owner,
-                        &origin,
-                        p,
-                        &mut q,
-                        team_session_capabilities
-                            .as_ref()
-                            .expect("loaded capabilities"),
-                    )
-                    .await?
+                    if let Some(receipt) =
+                        prepare_automatic_team_session(db, owner, &origin, p, &mut q, capabilities)
+                            .await?
                     {
                         return Ok(Some(receipt));
                     }
@@ -4868,6 +4905,13 @@ mod queue_tests {
         assert!(!defer_upload(&pi, upgrade));
         let opencode = crate::agent_sessions::service_upgrade("opencode").unwrap();
         assert!(defer_upload(&pi, &opencode));
+        // A compact snapshot waits on the same message.
+        pi["value"]["resource"]["sessionFormat"] = json!("orka-transcript-v1");
+        assert!(defer_upload(&pi, &opencode));
+        pi["value"]["resource"]["source"] = json!("antigravity");
+        assert!(!defer_upload(&pi, &opencode));
+        let antigravity = crate::agent_sessions::service_upgrade("antigravity").unwrap();
+        assert!(defer_upload(&pi, &antigravity));
         pi["value"]["resource"]["source"] = json!("pi");
         assert!(!defer_upload(&pi, "Service unreachable"));
         pi["path"] = json!("/v2/sync/push");

@@ -104,6 +104,21 @@ pub fn remember_origin(
     )
 }
 
+/// Whether the shared revision already holds the agent's session as this Mac
+/// last sent it, whichever revision or Mac published it. A compact snapshot
+/// never has the session's own files, so the binding keeps both manifests: the
+/// session's in `lastSeenHash` and the snapshot's in `writeGuard`.
+fn shared_snapshot_is_current(db: &Connection, shared: &Value, entry: &Value) -> Result<bool> {
+    if shared["kind"] != "session" || !crate::agent_sessions::snapshot_source(&shared["source"]) {
+        return Ok(false);
+    }
+    let binding = indexer::binding(db, shared["resourceId"].as_str().ok_or("Missing resource")?)?;
+    Ok(binding["nativeId"].is_string()
+        && binding["nativeId"] == entry["nativeId"]
+        && binding["lastSeenHash"] == indexer::manifest_hash(&entry["resource"]["files"])
+        && binding["writeGuard"] == indexer::manifest_hash(&shared["files"]))
+}
+
 fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<Value>> {
     let input = &entry["resource"];
     let Some(source) = sources::for_resource(project, input) else {
@@ -132,7 +147,9 @@ fn normalize(db: &Connection, project: &Value, entry: &Value) -> Result<Option<V
     };
     let mut resource = if let Some(resource) = published.filter(|r| r["deleted"] != true) {
         if resource["owner"] != user
-            || resource["files"] == input["files"] && input["oversizedLocalSession"].is_null()
+            || input["oversizedLocalSession"].is_null()
+                && (resource["files"] == input["files"]
+                    || shared_snapshot_is_current(db, &resource, entry)?)
         {
             return Ok(Some(resource));
         }

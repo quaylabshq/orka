@@ -23,7 +23,6 @@ use std::{
     time::Duration,
 };
 
-const REQUEST_LIMIT: usize = 2_000_000;
 const RESPONSE_LIMIT: usize = 16_000_000;
 pub(crate) const UNAVAILABLE: &str = "Orka desktop is unavailable. Open Orka and try again.";
 
@@ -86,7 +85,7 @@ pub(crate) fn verify_peer(stream: &UnixStream) -> Result<()> {
     }
     Ok(())
 }
-fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<Value> {
+fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<(Value, usize)> {
     let mut header = [0u8; 4];
     stream
         .read_exact(&mut header)
@@ -99,7 +98,58 @@ fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<Value> {
     stream
         .read_exact(&mut body)
         .map_err(|_| "Connector transport closed")?;
-    serde_json::from_slice(&body).map_err(|_| "Invalid connector message".into())
+    serde_json::from_slice(&body)
+        .map(|value| (value, len))
+        .map_err(|_| "Invalid connector message".into())
+}
+
+fn request_limit(request: &Value) -> usize {
+    let tool = if request["operation"] == "call" {
+        request["name"].as_str()
+    } else {
+        None
+    };
+    plugin_mcp::request_limit(tool)
+}
+
+fn read_request(stream: &mut UnixStream) -> Result<Value> {
+    let (request, size) = read_frame(stream, plugin_mcp::MAX_REQUEST_SIZE)?;
+    if size > request_limit(&request) {
+        return Err("Invalid connector frame size".into());
+    }
+    Ok(request)
+}
+
+#[cfg(test)]
+#[test]
+fn request_frame_accepts_larger_browser_handoffs_only() {
+    let regular = plugin_mcp::request_limit(None);
+    let handoff = plugin_mcp::MAX_REQUEST_SIZE;
+    for (operation, name, size, accepted) in [
+        ("call", "list_handoffs", regular, true),
+        ("call", "list_handoffs", regular + 1, false),
+        ("initialize", "create_handoff", regular + 1, false),
+        ("call", "create_handoff", handoff, true),
+        ("call", "create_handoff", handoff + 1, false),
+    ] {
+        let (mut client, mut broker) = UnixStream::pair().unwrap();
+        let mut request = json!({"operation":operation,"name":name,"arguments":{"title":""}});
+        let empty_len = request.to_string().len();
+        request["arguments"]["title"] = json!("a".repeat(size - empty_len));
+        let bytes = serde_json::to_vec(&request).unwrap();
+        assert_eq!(bytes.len(), size);
+        let writer = std::thread::spawn(move || {
+            client.write_all(&(size as u32).to_be_bytes()).unwrap();
+            let _ = client.write_all(&bytes);
+        });
+        assert_eq!(
+            read_request(&mut broker).is_ok(),
+            accepted,
+            "{operation} {name} {size}"
+        );
+        drop(broker);
+        writer.join().unwrap();
+    }
 }
 fn write_frame(stream: &mut UnixStream, value: &Value, limit: usize) -> Result<()> {
     let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
@@ -167,7 +217,7 @@ pub(crate) fn start() -> Result<Broker> {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(35)));
-                        let result = read_frame(&mut stream, REQUEST_LIMIT).and_then(|request| {
+                        let result = read_request(&mut stream).and_then(|request| {
                             tokio::runtime::Runtime::new()
                                 .map_err(|e| e.to_string())?
                                 .block_on(dispatch(&request, &peer))
@@ -269,8 +319,8 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    write_frame(&mut stream, request, REQUEST_LIMIT)?;
-    let response = read_frame(&mut stream, RESPONSE_LIMIT)?;
+    write_frame(&mut stream, request, request_limit(request))?;
+    let (response, _) = read_frame(&mut stream, RESPONSE_LIMIT)?;
     if let Some(error) = response["error"].as_str() {
         return Err(error.into());
     }

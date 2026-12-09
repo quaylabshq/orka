@@ -36,7 +36,7 @@ pub(crate) fn agent_directory() -> Result<PathBuf> {
         )
 }
 
-fn expand_home(path: PathBuf, home: &Path) -> PathBuf {
+pub(crate) fn expand_home(path: PathBuf, home: &Path) -> PathBuf {
     match path.strip_prefix("~") {
         Ok(relative) if relative.as_os_str().is_empty() => home.to_path_buf(),
         Ok(relative) => home.join(relative),

@@ -63,9 +63,12 @@ export async function resourceLibraryFixture(
     teamSessionFiles?: boolean;
     compactTeamPreviewDisabled?: boolean;
     browserHandoffSkills?: boolean;
+    browserHandoffProjects?: boolean;
     piSession?: boolean;
     openCodeSession?: boolean;
     antigravitySession?: boolean;
+    /** Adds a teammate's plan from each of Pi, OpenCode and Antigravity. */
+    assistantPlans?: boolean;
     localSkill?: boolean;
   } = {},
 ) {
@@ -148,6 +151,28 @@ export async function resourceLibraryFixture(
                   source: "antigravity" as const,
                 },
               ]
+            : []),
+          ...(options.assistantPlans && kind === "plan"
+            ? (
+                [
+                  ["pi", "Pi release plan", "pi/plans/release.md"],
+                  [
+                    "opencode",
+                    "OpenCode migration plan",
+                    "opencode/plans/migration.md",
+                  ],
+                  [
+                    "antigravity",
+                    "Antigravity implementation plan",
+                    "antigravity/brain/conversation/implementation_plan.md",
+                  ],
+                ] as const
+              ).map(([source, title, logicalPath]) => ({
+                ...resource("plan", source, title, "mira"),
+                kind: "plan" as const,
+                source,
+                logicalPath,
+              }))
             : []),
           ...Array.from({ length: options.extraRows ?? 0 }, (_, index) =>
             resource(
@@ -378,8 +403,29 @@ export async function resourceLibraryFixture(
               }),
               ...(options.teamCompactSessions && { teamCompactSessions: 1 }),
               ...(options.browserHandoffSkills && { browserHandoffSkills: 1 }),
+              ...(options.browserHandoffProjects && {
+                browserHandoffProjects: 1,
+              }),
               auth: { browserOrigin: "https://dashboard.example" },
             };
+          if (
+            options.browserHandoffs &&
+            command === "handoff_candidates" &&
+            args.sessionId === "session-local"
+          ) {
+            const title = "Private session notes";
+            return {
+              sessionSnapshot: { snapshotHash: "fixture-handoff", title },
+              session: {
+                id: args.sessionId,
+                title,
+                source: "codex",
+                messageCount: 5,
+                toolCallCount: 1,
+              },
+              memories: [],
+            };
+          }
           if (
             command === "settings_command" &&
             args.action === "cloud-session-preferences"

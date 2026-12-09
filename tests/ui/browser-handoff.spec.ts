@@ -49,12 +49,15 @@ type HandoffWindow = LibraryWindow & {
 
 const VALID_TOKEN = "b".repeat(64);
 const VALID_URL = `https://dashboard.example/handoff/${VALID_TOKEN}`;
+const HANDOFF_ID = "33333333-3333-4333-8333-333333333333";
+const PROJECT_URL = `https://dashboard.example/handoff/${HANDOFF_ID}`;
 
 async function handoffFixture(
   page: Page,
   options: {
     browserHandoffs?: boolean;
     browserHandoffSkills?: boolean;
+    browserHandoffProjects?: boolean;
     extraMemories?: number;
     skillCount?: number;
     antigravitySession?: boolean;
@@ -63,11 +66,12 @@ async function handoffFixture(
   await resourceLibraryFixture(page, {
     browserHandoffs: options.browserHandoffs ?? true,
     browserHandoffSkills: options.browserHandoffSkills,
+    browserHandoffProjects: options.browserHandoffProjects,
     piSession: true,
     antigravitySession: options.antigravitySession,
   });
   await page.evaluate(
-    ({ extraMemories, skillCount, validUrl }) => {
+    ({ extraMemories, skillCount, validUrl, handoffId, projectUrl }) => {
       const host = window as unknown as HandoffWindow;
       const memories = [
         {
@@ -214,8 +218,8 @@ async function handoffFixture(
           }
           const memoryIds = (input.memoryIds as string[]) ?? [];
           return {
-            id: "33333333-3333-4333-8333-333333333333",
-            url: validUrl,
+            id: handoffId,
+            url: input.projectId ? projectUrl : validUrl,
             createdAt: "2026-11-28T00:00:00Z",
             expiresAt: "2026-12-05T00:00:00Z",
             requestId: input.requestId,
@@ -233,6 +237,8 @@ async function handoffFixture(
       extraMemories: options.extraMemories ?? 0,
       skillCount: options.skillCount ?? 2,
       validUrl: VALID_URL,
+      handoffId: HANDOFF_ID,
+      projectUrl: PROJECT_URL,
     },
   );
 }
@@ -258,6 +264,40 @@ async function openHandoffFromRow(page: Page, name: string) {
     .getByRole("menuitem", { name: "Share handoff link…", exact: true })
     .click();
 }
+
+test("creates a members-only project handoff only when selected", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await handoffFixture(page, { browserHandoffProjects: true });
+  await openSessions(page);
+  await openHandoffFromRow(page, "Private session notes");
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  const restrict = dialog.getByRole("switch", {
+    name: "Restrict to project members",
+  });
+  await expect(restrict).not.toBeChecked();
+  await expect(dialog.getByText(/Anyone with the link/)).toBeVisible();
+  await restrict.focus();
+  await page.keyboard.press("Space");
+  await expect(restrict).toBeChecked();
+  await expect(
+    dialog.getByText("Recipients must sign in to Library."),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(/This handoff requires project membership/),
+  ).toBeVisible();
+  await dialog.getByRole("button", { name: "Create handoff link" }).click();
+  const receipt = page.getByRole("dialog", { name: "Handoff link ready" });
+  await expect(receipt.getByLabel("Handoff link")).toHaveValue(PROJECT_URL);
+  await expect(
+    receipt.getByText("Only current members of Library can open this link."),
+  ).toBeVisible();
+  const inputs = await page.evaluate(
+    () => (window as unknown as HandoffWindow).handoffControls.createdInputs,
+  );
+  expect(inputs).toEqual([expect.objectContaining({ projectId: "project" })]);
+});
 
 test("hides Share handoff link when capability is absent and for non-session resources", async ({
   page,
@@ -306,6 +346,9 @@ test("creates and copies a handoff link from Sessions menu and SessionDetail lau
 
   const dialog = page.getByRole("dialog", { name: "Share handoff link" });
   await expect(dialog).toBeVisible();
+  await expect(
+    dialog.getByRole("switch", { name: "Restrict to project members" }),
+  ).toHaveCount(0);
   await expect(dialog.getByText("12 messages · 4 tool calls")).toBeVisible();
   await expect(dialog.getByLabel(/CLAUDE\.md/)).toBeChecked();
   await expect(

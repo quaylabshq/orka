@@ -15,13 +15,17 @@ const STATE_FILE: &str = "plugin-connection.json";
 pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
 pub(crate) const INBOX_SCOPE: &str = "orka.inbox";
 const FEEDBACK_SCOPE: &str = "orka.feedback";
-const SCOPES: [&str; 6] = [
+pub(crate) const HANDOFF_READ_SCOPE: &str = "orka.handoffs.read";
+pub(crate) const HANDOFF_CREATE_SCOPE: &str = "orka.handoffs.create";
+const SCOPES: [&str; 8] = [
     "orka.read",
     "orka.write",
     "orka.manage",
     OPEN_SESSION_SCOPE,
     INBOX_SCOPE,
     FEEDBACK_SCOPE,
+    HANDOFF_READ_SCOPE,
+    HANDOFF_CREATE_SCOPE,
 ];
 
 fn state_lock() -> Result<fs::File> {
@@ -280,6 +284,8 @@ fn preview(value: &Value) -> Value {
             OPEN_SESSION_SCOPE => Some("Open selected sessions in Codex or Claude."),
             INBOX_SCOPE => Some("Read your Only me and team inbox messages. Write access also allows sending and managing messages."),
             FEEDBACK_SCOPE => Some("Report product issues to Orka administrators when signed in to Orka Cloud."),
+            HANDOFF_READ_SCOPE => Some("List browser handoffs you own or can access."),
+            HANDOFF_CREATE_SCOPE => Some("Publish a browser handoff, including links anyone can open."),
             _ => None,
         })
         .collect();
@@ -717,7 +723,12 @@ pub async fn plugin_authorization(operation: String, input: Value) -> Result<Val
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|scope| **scope != INBOX_SCOPE && **scope != FEEDBACK_SCOPE)
+            .filter(|scope| {
+                !matches!(
+                    scope.as_str(),
+                    Some(INBOX_SCOPE | FEEDBACK_SCOPE | HANDOFF_READ_SCOPE | HANDOFF_CREATE_SCOPE)
+                )
+            })
             .collect::<Vec<_>>())
     });
     let list = scopes.as_array().ok_or("Choose connector access")?;

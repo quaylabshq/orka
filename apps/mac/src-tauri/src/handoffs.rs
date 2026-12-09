@@ -62,6 +62,7 @@ pub(crate) const REVIEW_CHANGED: &str =
 struct HandoffService {
     origin: reqwest::Url,
     supports_skills: bool,
+    supports_projects: bool,
 }
 
 struct Scope {
@@ -158,6 +159,7 @@ impl Scope {
         Ok(Some(HandoffService {
             origin: browser_origin(&instance)?,
             supports_skills: instance["browserHandoffSkills"] == 1,
+            supports_projects: instance["browserHandoffProjects"] == 1,
         }))
     }
 
@@ -184,22 +186,32 @@ pub(crate) fn browser_origin(instance: &Value) -> Result<reqwest::Url> {
     Ok(url)
 }
 
-/// A link is only returned when it opens a handoff on the service's own browser
-/// origin at exactly `/handoff/<token>`, the token the Dashboard accepts.
-pub(crate) fn checked_link(raw: &str, browser: &reqwest::Url) -> Result<String> {
+/// An authenticated link must name the exact handoff ID. Unlisted links carry
+/// the server's opaque bearer token.
+pub(crate) fn checked_link(
+    raw: &str,
+    browser: &reqwest::Url,
+    authenticated_handoff_id: Option<&str>,
+) -> Result<String> {
     let invalid = "The Orka service returned an unexpected handoff link. Nothing was opened.";
     let url = reqwest::Url::parse(raw).map_err(|_| invalid)?;
     let token = url.path().strip_prefix("/handoff/").unwrap_or("");
+    let valid_key = match authenticated_handoff_id {
+        Some(id) => Uuid::parse_str(id).is_ok_and(|id| token == id.to_string()),
+        None => {
+            token.len() == 64
+                && token
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        }
+    };
     if url.origin() != browser.origin()
         || url.scheme() != browser.scheme()
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || token.len() != 64
-        || !token
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        || !valid_key
     {
         return Err(invalid.into());
     }
@@ -297,6 +309,8 @@ fn create_error(status: u16, body: &Value, source: &str) -> String {
             TOO_LARGE_WITHOUT_TOOLS.to_owned()
         }
         413 => TOO_LARGE.to_owned(),
+        404 if message == Some("Project unavailable") =>
+            "This project is no longer available. Reopen the handoff and review its audience.".into(),
         404 => UNSUPPORTED.to_owned(),
         429 => message
             .unwrap_or("You reached the limit for new handoffs. Try again later.")
@@ -1099,6 +1113,7 @@ struct Request {
     note: Option<String>,
     include_tools: bool,
     skills: skills::Selection,
+    project_id: Option<Uuid>,
     id: String,
 }
 
@@ -1145,6 +1160,11 @@ fn request(input: &Value) -> Result<Request> {
             .to_string(),
         _ => return Err("Invalid handoff request".into()),
     };
+    let project_id = match &input["projectId"] {
+        Value::Null => None,
+        Value::String(id) => Some(Uuid::parse_str(id).map_err(|_| "Invalid handoff project")?),
+        _ => return Err("Invalid handoff project".into()),
+    };
     let snapshot =
         serde_json::from_value(input["sessionSnapshot"].clone()).map_err(|_| REVIEW_CHANGED)?;
     let memory_versions: std::collections::BTreeMap<String, String> =
@@ -1162,6 +1182,7 @@ fn request(input: &Value) -> Result<Request> {
         note,
         include_tools,
         skills: skills::selection(&input["skillVersions"])?,
+        project_id,
         id,
     })
 }
@@ -1176,6 +1197,14 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
                 _ => error,
             }
         })?;
+    if request.project_id.is_some_and(|id| {
+        session.resource["projectId"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            != Some(id)
+    }) {
+        return Err(REVIEW_CHANGED.into());
+    }
     let mut redactor = Redactor::default();
     let title = clamp_title(&redactor.text(&session_title(&session)));
     if title != request.snapshot.title {
@@ -1230,6 +1259,9 @@ fn prepare(db: &Connection, request: &Request) -> Result<Prepared> {
         "includeToolCalls":include_tools,
         "memories":memories,
     });
+    if let Some(project_id) = request.project_id {
+        body["projectId"] = json!(project_id.to_string());
+    }
     let skills = skills::prepare(db, &session.project, &request.skills, &mut redactor)?;
     if !skills.is_empty() {
         body["skills"] = json!(skills);
@@ -1343,6 +1375,7 @@ async fn create_in(
         request.note,
         request.include_tools,
         request.skills,
+        request.project_id.map(|id| id.to_string()),
     ]);
     // An earlier attempt's bytes may already be on the service, so a later
     // failure to reach it cannot say that nothing was shared.
@@ -1358,6 +1391,17 @@ async fn create_in(
         Ok(None) => return Err((UNSUPPORTED.into(), earlier)),
         Ok(Some(service)) => service,
     };
+    if request.project_id.is_some() && !service.supports_projects {
+        return Err((
+            if earlier {
+                UNCONFIRMED
+            } else {
+                "This service does not support project handoffs."
+            }
+            .into(),
+            earlier,
+        ));
+    }
     if !request.skills.is_empty() && !service.supports_skills {
         let message = if earlier {
             UNCONFIRMED
@@ -1482,12 +1526,18 @@ async fn create_in(
             true,
         )
     })?;
-    let url = checked_link(raw_url, &service.origin).map_err(|error| (error, true))?;
+    let id = id.to_string();
+    let url = checked_link(
+        raw_url,
+        &service.origin,
+        request.project_id.map(|_| id.as_str()),
+    )
+    .map_err(|error| (error, true))?;
     // Only a usable receipt releases the snapshot; until then a retry must
     // repeat these exact bytes to recover the link.
     forget(key);
     Ok(json!({
-        "id":id.to_string(),
+        "id":id,
         "url":url,
         "createdAt":receipt["createdAt"],
         "expiresAt":receipt["expiresAt"],
@@ -1550,7 +1600,7 @@ async fn list(scope: Scope) -> Result<Value> {
         }
         entry["url"] = handoff["url"]
             .as_str()
-            .and_then(|url| checked_link(url, &service.origin).ok())
+            .and_then(|url| checked_link(url, &service.origin, None).ok())
             .map_or(Value::Null, Value::String);
         handoffs.push(entry);
     }

@@ -233,11 +233,15 @@ pub(crate) fn preview_from_local_with_progress(
     let change = json!({"version":2,"id":change_id,"projectId":project["id"],"deviceId":db::device(db)?,"baseRevision":base,"resource":resource});
     let edited_at =
         crate::memory_upload_review::edit_time_from_paths(&local["resource"], &local["paths"]);
+    // The shared files of a compact or redacted snapshot differ from the
+    // agent's own session, so the preview keeps the manifest it was made from.
+    let native_manifest = (local["resource"]["nativeSession"] == true)
+        .then(|| indexer::manifest_hash(&local["resource"]["files"]));
     let expires = chrono::Utc::now().timestamp() + 600;
     db::set(
         db,
         &format!("share-preview:{token}"),
-        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
+        &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":project["id"],"sourceId":resource["sourceId"],"path":scoped["path"],"folderIdentity":scoped["folderIdentity"],"paths":local["paths"],"nativeId":local["nativeId"],"nativeManifest":native_manifest,"localResourceId":local["resource"]["resourceId"],"expires":expires,"requireApproval":publication_mode.as_deref() == Some("suggest"),"memoryEditedAtMs":edited_at,"change":change}),
     )?;
     let bytes: u64 = resource["files"]
         .as_array()
@@ -469,6 +473,9 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     }
     let hash = payload_hash(change, require_approval, legacy_consent);
     let mut receipt = json!({"requestId":id,"projectId":project["id"],"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"payloadHash":hash,"requireApproval":require_approval,"status":"queued","automaticSharingChanged":false,"paths":preview["paths"],"nativeId":preview["nativeId"],"localResourceId":preview["localResourceId"],"path":preview["path"],"folderIdentity":preview["folderIdentity"]});
+    if preview["nativeManifest"].is_string() {
+        receipt["nativeManifest"] = preview["nativeManifest"].clone();
+    }
     let edited_at = if prior.is_null() {
         &preview["memoryEditedAtMs"]
     } else {
@@ -726,7 +733,7 @@ pub async fn send(db: &Connection, owner: &str, queued: &Value) -> Result<Value>
         return Err(SELECTED_SHARING_UPGRADE.into());
     }
     let source = queued["value"]["resource"]["source"].as_str().unwrap_or("");
-    if !crate::agent_sessions::supported(source, &capabilities) {
+    if !crate::agent_sessions::accepted(&queued["value"]["resource"], &capabilities) {
         return Err(crate::agent_sessions::service_upgrade(source).unwrap_or_default());
     }
     let device = queued["value"]["deviceId"]
@@ -930,6 +937,9 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
         }
         _ => return Err("Invalid selected share receipt".into()),
     }
+    if crate::agent_sessions::snapshot_source(&queued["value"]["resource"]["source"]) {
+        remember_shared_session(db, queued, &receipt, status, result)?;
+    }
     if !matches!(status, "held" | "rejected")
         && (status != "review_closed" || result["request"]["status"] == "approved")
     {
@@ -950,6 +960,61 @@ pub fn complete(db: &Connection, queued: &Value, result: &Value) -> Result<bool>
     }
     .map_err(|error| error.to_string())?;
     Ok(waiting)
+}
+
+/// Record which Pi, OpenCode or Antigravity session on this Mac a snapshot was
+/// made from: `lastSeenHash` is the session's own manifest and `writeGuard` the
+/// snapshot's, which differ for a compact or redacted snapshot. A conflict or a
+/// suggestion is recorded too, because the person's version can still become
+/// the shared one.
+fn remember_shared_session(
+    db: &Connection,
+    queued: &Value,
+    receipt: &Value,
+    status: &str,
+    result: &Value,
+) -> Result<()> {
+    let selected = &queued["value"]["resource"];
+    // A receipt queued by an earlier version has no session manifest.
+    let (Some(native_id), Some(native)) = (
+        receipt["nativeId"].as_str(),
+        receipt["nativeManifest"].as_str(),
+    ) else {
+        return Ok(());
+    };
+    if !matches!(status, "published" | "conflict" | "approval_required")
+        || selected["resourceId"] != receipt["localResourceId"]
+    {
+        return Ok(());
+    }
+    let project_id = queued["project"].as_str().ok_or("Missing project")?;
+    let project = governance::project(db, project_id)?;
+    if !sources::for_resource(&project, selected).is_some_and(|source| {
+        source["path"] == receipt["path"] && source["folderIdentity"] == receipt["folderIdentity"]
+    }) {
+        return Ok(());
+    }
+    let resource_id = selected["resourceId"].as_str().ok_or("Missing resource")?;
+    let mut binding = indexer::binding(db, resource_id)?;
+    let paths = binding["paths"].as_array().map_or(0, Vec::len);
+    // An OpenCode copy's binding keeps its mirror path and the base it was
+    // opened with. Once every path of a binding is gone, Orka 0.3.34 and
+    // earlier send a deletion at the binding's base, so that base must not
+    // follow a share.
+    if paths == 0 {
+        binding["paths"] = json!([]);
+        binding["nativeId"] = json!(native_id);
+        if status == "published" {
+            let shared = &result["receipt"]["event"]["resource"];
+            binding["base"] = shared.clone();
+            binding["reviewedRevision"] = shared["revision"].clone();
+            binding["installationState"] = json!("current");
+        }
+    }
+    binding["lastSeenHash"] = json!(native);
+    binding["writeGuard"] = json!(indexer::manifest_hash(&selected["files"]));
+    binding["guards"] = json!(vec![native; paths]);
+    db::upsert(db, "bindings", resource_id, project_id, &binding)
 }
 
 pub async fn command(action: &str, input: &Value) -> Result<Value> {

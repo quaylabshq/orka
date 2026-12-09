@@ -9,7 +9,7 @@ const HINTS: [&str; 4] = [
     "openWorldHint",
 ];
 
-const EXPECTED: [(&str, &str, &str); 35] = [
+const EXPECTED: [(&str, &str, &str); 37] = [
     ("get_connection_status", "Check connection status", "TFTF"),
     ("list_local_resources", "List local resources", "TFTF"),
     ("preview_share", "Preview a share", "FFFF"),
@@ -26,6 +26,8 @@ const EXPECTED: [(&str, &str, &str); 35] = [
     ("send_inbox_message", "Send inbox message", "FFTF"),
     ("update_inbox_message", "Update inbox message", "FFFF"),
     ("reply_to_inbox_message", "Reply to inbox message", "FFTF"),
+    ("list_handoffs", "List browser handoffs", "TFTF"),
+    ("create_handoff", "Create browser handoff", "FFFT"),
     ("get_profile", "Get profile", "TFTF"),
     ("list_projects", "List projects", "TFTF"),
     ("get_project_context", "Get project context", "TFTF"),

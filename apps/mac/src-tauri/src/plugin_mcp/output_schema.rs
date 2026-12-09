@@ -6,7 +6,10 @@
 //! desktop. Shared connector tools get their contracts from the service catalog
 //! (`connector-tools.json`) and are intentionally absent here.
 
-use super::inbox_tools::{image_content_type_schema, source_agent_schema};
+use super::{
+    handoff_tools,
+    inbox_tools::{image_content_type_schema, source_agent_schema},
+};
 use crate::db::Result;
 use serde_json::{json, Value};
 
@@ -270,7 +273,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
                     "title":nullable("string"),
                     "logicalPath":nullable("string"),
                     "revision":{},
-                    "providers":{},
+                    "providers":{"type":"array","items":{"type":"string"},"description":"For a global skill, the assistants that the folders it was found in belong to: codex, claude, opencode, pi or antigravity. An assistant's own folder names only that assistant, even when another assistant also loads it. The shared ~/.agents/skills folder names whichever of codex, opencode, pi and antigravity are installed on this machine, or codex when none is found; antigravity is left out when ~/.gemini/config/skills holds a skill with the same name (the name in its SKILL.md, or its folder name when that is missing), which Antigravity loads instead."},
                     "files":objects(),
                     "snapshotHash":{"type":"string"}
                 }), &["skillId","origin","sourceId","title","logicalPath","files","snapshotHash"])},
@@ -284,7 +287,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
         "install_skill" => closed(
             json!({
                 "status":{"type":"string","enum":["installed"]},
-                "target":{"type":"string","enum":["project","codex","claude"]},
+                "target":{"type":"string","enum":crate::plugin_operations::install_targets()},
                 "paths":strings(),
                 "files":{"type":"integer","minimum":1},
                 "snapshotHash":{"type":"string"},
@@ -338,6 +341,28 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
             &["items", "nextCursor"],
         ),
         "reply_to_inbox_message" => inbox_reply(),
+        handoff_tools::LIST => closed(
+            json!({
+                "items":{"type":"array","items":closed(
+                    json!({
+                        "id":{"type":"string","format":"uuid"},
+                        "title":{"type":"string"},"creatorId":{"type":"string","format":"uuid"},
+                        "projectId":nullable("string"),"projectName":nullable("string"),
+                        "createdAt":{"type":"string"},"url":{"type":"string"}
+                    }),
+                    &["id", "title", "creatorId", "projectId", "projectName", "createdAt", "url"]
+                )},
+                "nextCursor":nullable("string")
+            }),
+            &["items", "nextCursor"],
+        ),
+        handoff_tools::CREATE => closed(
+            json!({
+                "id":{"type":"string","format":"uuid"},"url":{"type":"string"},
+                "createdAt":{"type":"string"},"expiresAt":{"type":"string"}
+            }),
+            &["id", "url", "createdAt", "expiresAt"],
+        ),
         "get_sync_status" => sync_status(),
         "retry_sync" => sync_run(false),
         "repair_sync" => sync_run(true),
