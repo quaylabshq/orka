@@ -3,11 +3,17 @@
 //! opens a window. A bare `--orka-sync` keeps its old behaviour in `main`.
 use crate::{db, projects, session_cleanup, sync, updates};
 use serde_json::{json, Value};
-use std::{collections::HashSet, time::Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
-const USAGE: &str =
-    "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>]";
+const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--wait <seconds>]";
+
+/// How long a sync waits for another sync or project operation, in seconds.
+const DEFAULT_WAIT: u64 = 300;
+const MAX_WAIT: u64 = 3600;
 
 /// Runs `--orka-sync` with flags and returns its exit code, or `None` for any
 /// other launch, a bare `--orka-sync` included.
@@ -59,6 +65,8 @@ enum Failure {
     ServiceMismatch { app: String, expected: String },
     /// 5: an update is installing.
     UpdateInProgress,
+    /// 6: another sync or project operation outlasted `--wait`.
+    Busy,
 }
 
 impl Failure {
@@ -69,6 +77,7 @@ impl Failure {
             Self::NotSignedIn => 3,
             Self::AccountMismatch { .. } | Self::ServiceMismatch { .. } => 4,
             Self::UpdateInProgress => 5,
+            Self::Busy => 6,
         }
     }
 
@@ -86,6 +95,7 @@ impl Failure {
                 format!("Orka is connected to {app}, not {expected}.")
             }
             Self::UpdateInProgress => "Orka is installing an update. Try again in a minute.".into(),
+            Self::Busy => sync::SYNC_BUSY.into(),
         }
     }
 
@@ -97,6 +107,7 @@ impl Failure {
             Self::AccountMismatch { .. } => "account_mismatch",
             Self::ServiceMismatch { .. } => "service_mismatch",
             Self::UpdateInProgress => "update_in_progress",
+            Self::Busy => "busy",
         };
         let mut error = json!({"code": code, "message": self.message()});
         match self {
@@ -127,6 +138,8 @@ struct Request {
     json: bool,
     account: Option<Uuid>,
     service: Option<String>,
+    /// Seconds to wait for another sync or project operation.
+    wait: Option<u64>,
 }
 
 impl Request {
@@ -153,6 +166,19 @@ impl Request {
                         .ok_or_else(|| Failure::Usage(format!("{raw} isn't a service URL.")))?;
                     request.service.replace(service).is_some()
                 }
+                "--wait" => {
+                    let raw = value()?;
+                    let seconds = raw
+                        .parse()
+                        .ok()
+                        .filter(|seconds| *seconds <= MAX_WAIT)
+                        .ok_or_else(|| {
+                            Failure::Usage(format!(
+                                "{raw} isn't a number of seconds from 0 to {MAX_WAIT}."
+                            ))
+                        })?;
+                    request.wait.replace(seconds).is_some()
+                }
                 _ => return Err(Failure::Usage(format!("{flag} isn't an option."))),
             };
             if repeated {
@@ -160,6 +186,10 @@ impl Request {
             }
         }
         Ok(request)
+    }
+
+    fn wait(&self) -> Duration {
+        Duration::from_secs(self.wait.unwrap_or(DEFAULT_WAIT))
     }
 
     /// Checks the selected account and service against the expected ones.
@@ -205,7 +235,7 @@ impl Request {
             .map_err(Failure::Failed)?
             .ok_or(Failure::UpdateInProgress)?;
         let started = Instant::now();
-        let mut headless = sync::Headless::default();
+        let mut headless = sync::Headless::until(started + self.wait());
         tokio::runtime::Runtime::new()
             .map_err(|error| error.to_string())
             .and_then(|runtime| {
@@ -227,6 +257,9 @@ impl Request {
     /// The failure for a sync error. When the account or service changed
     /// before the pass started, the guard names the new one.
     fn failure(&self, error: String) -> Failure {
+        if error == sync::SYNC_BUSY {
+            return Failure::Busy;
+        }
         if error == sync::SCOPE_CHANGED {
             return self.guard().err().unwrap_or(Failure::Failed(error));
         }

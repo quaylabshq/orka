@@ -2071,28 +2071,51 @@ pub(crate) struct Moved {
     pub(crate) pushed: usize,
 }
 
+/// The error of a headless pass that another sync or project operation kept
+/// waiting past its deadline.
+pub(crate) const SYNC_BUSY: &str =
+    "Orka is still busy with another sync or project operation. Try again after it finishes.";
+
 /// What a headless pass (`--orka-sync` with flags) tracks beyond a normal one.
-#[derive(Default)]
 pub(crate) struct Headless {
+    /// When to stop waiting for another sync or project operation.
+    deadline: Instant,
     /// What the pass moved, by project.
     pub(crate) moved: HashMap<String, Moved>,
 }
 
+impl Headless {
+    pub(crate) fn until(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            moved: HashMap::new(),
+        }
+    }
+}
+
 /// One pass for `--orka-sync` with flags, for the account and service in
 /// `scope` only. If either changes before the pass starts, it fails with
-/// [`SCOPE_CHANGED`].
+/// [`SCOPE_CHANGED`]. It waits for another sync or project operation until
+/// the deadline, then fails with [`SYNC_BUSY`].
 pub(crate) async fn headless_once(scope: (&str, &str), headless: &mut Headless) -> Result<()> {
-    match workspace_cycle(
-        prepare_connections().await,
-        Some(scope),
-        None,
-        None,
-        Some(headless),
-    )
-    .await?
-    {
-        WorkspaceSync::Complete(_) => Ok(()),
-        WorkspaceSync::Yielded => Err("A sync or project operation is in progress".into()),
+    let preparation = prepare_connections().await;
+    loop {
+        let outcome = workspace_cycle(
+            preparation.clone(),
+            Some(scope),
+            None,
+            None,
+            Some(&mut *headless),
+        )
+        .await?;
+        match outcome {
+            WorkspaceSync::Complete(_) => return Ok(()),
+            // A project operation asked for the workspace: let it finish first.
+            WorkspaceSync::Yielded if Instant::now() < headless.deadline => {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            WorkspaceSync::Yielded => return Err(SYNC_BUSY.into()),
+        }
     }
 }
 
@@ -2129,6 +2152,12 @@ struct SyncSlot {
 
 impl SyncSlot {
     async fn acquire(base: &Path) -> Result<Self> {
+        Self::acquire_until(base, None).await
+    }
+
+    /// Waits for the slot, until `deadline` when there is one, and then fails
+    /// with [`SYNC_BUSY`].
+    async fn acquire_until(base: &Path, deadline: Option<Instant>) -> Result<Self> {
         fs::create_dir_all(base).map_err(|e| e.to_string())?;
         let file = fs::OpenOptions::new()
             .write(true)
@@ -2140,11 +2169,30 @@ impl SyncSlot {
             match FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(Self { _file: file }),
                 Err(e) if crate::compat::lock_is_contended(&e) => {
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                        return Err(SYNC_BUSY.into());
+                    }
                     tokio::time::sleep(Duration::from_millis(250)).await;
                 }
                 Err(e) => return Err(e.to_string()),
             }
         }
+    }
+}
+
+/// Takes the sync slot and the workspace lock for a headless pass, waiting
+/// for another sync or project operation until `deadline`.
+async fn claim_until(base: &Path, deadline: Instant) -> Result<(SyncSlot, fs::File)> {
+    loop {
+        let slot = SyncSlot::acquire_until(base, Some(deadline)).await?;
+        if let Some(lock) = crate::projects::try_lock()? {
+            return Ok((slot, lock));
+        }
+        drop(slot);
+        if Instant::now() >= deadline {
+            return Err(SYNC_BUSY.into());
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
@@ -2155,8 +2203,11 @@ async fn workspace_cycle(
     connection: Option<&crate::plugin_connection::Binding>,
     headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
-    let _slot = SyncSlot::acquire(&db::base_root()?).await?;
-    let _lock = crate::projects::lock()?;
+    let base = db::base_root()?;
+    let (_slot, _lock) = match headless.as_ref().map(|headless| headless.deadline) {
+        Some(deadline) => claim_until(&base, deadline).await?,
+        None => (SyncSlot::acquire(&base).await?, crate::projects::lock()?),
+    };
     if let Some(connection) = connection {
         connection.check_current()?;
     }
@@ -4979,6 +5030,30 @@ mod queue_tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_headless_pass_waits_for_the_sync_slot_only_until_its_deadline() {
+        let base = tempfile::tempdir().unwrap();
+        let held = SyncSlot::acquire(base.path()).await.unwrap();
+        let started = Instant::now();
+        let busy = SyncSlot::acquire_until(base.path(), Some(started + Duration::from_millis(600)))
+            .await
+            .err();
+        assert_eq!(busy.as_deref(), Some(SYNC_BUSY));
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let started = Instant::now();
+        SyncSlot::acquire_until(base.path(), Some(started + Duration::from_secs(5)))
+            .await
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(250));
+        release.join().unwrap();
     }
 
     #[tokio::test]

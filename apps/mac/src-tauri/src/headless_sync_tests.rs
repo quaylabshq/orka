@@ -9,6 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 
 fn args(flags: &[&str]) -> Vec<String> {
@@ -279,6 +280,7 @@ fn flags_parse_and_bad_usage_exits_2() {
             json: true,
             account: Some(account),
             service: Some("https://api.example.com".into()),
+            wait: None,
         }
     );
     assert_eq!(
@@ -472,4 +474,78 @@ fn an_account_switch_before_the_pass_is_named_by_the_guard() {
             expected: owner
         }
     );
+}
+
+/// Holds the sync slot every profile shares, as another sync would.
+fn hold_sync_slot() -> fs::File {
+    use fs2::FileExt;
+    let slot = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(db::base_root().unwrap().join("sync-slot.lock"))
+        .unwrap();
+    slot.try_lock_exclusive().unwrap();
+    slot
+}
+
+#[test]
+fn wait_defaults_to_300_seconds_and_takes_0_to_3600() {
+    assert_eq!(parse(&["--json"]).unwrap().wait(), Duration::from_secs(300));
+    assert_eq!(parse(&["--wait", "0"]).unwrap().wait(), Duration::ZERO);
+    assert_eq!(
+        parse(&["--wait", "3600"]).unwrap().wait(),
+        Duration::from_secs(3600)
+    );
+    for raw in ["3601", "-1", "1.5", "soon"] {
+        assert_eq!(
+            parse(&["--wait", raw]).unwrap_err(),
+            Failure::Usage(format!("{raw} isn't a number of seconds from 0 to 3600.")),
+        );
+    }
+    assert_eq!(
+        parse(&["--wait", "1", "--wait", "2"]).unwrap_err(),
+        Failure::Usage("--wait is given twice.".into())
+    );
+}
+
+#[test]
+fn a_sync_kept_busy_past_wait_exits_6() {
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    let request = parse(&["--json", "--expect-account", &owner, "--wait", "1"]).unwrap();
+
+    let slot = hold_sync_slot();
+    let started = Instant::now();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 6, "{output}");
+    assert_eq!(output["error"]["code"], "busy");
+    assert_eq!(output["error"]["message"], sync::SYNC_BUSY);
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(10));
+    drop(slot);
+
+    // A project operation holding the workspace keeps it busy too.
+    let workspace = projects::try_lock().unwrap().unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 6, "{output}");
+    drop(workspace);
+}
+
+#[test]
+fn a_sync_waits_for_another_to_finish_then_runs() {
+    let mut f = Fixture::new();
+    let service = Service::start(f.project.clone(), 200);
+    let owner = sign_in(&mut f, &service.origin);
+    let slot = hold_sync_slot();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        drop(slot);
+    });
+    let request = parse(&["--expect-account", &owner, "--wait", "30"]).unwrap();
+    let started = Instant::now();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert!(started.elapsed() >= Duration::from_millis(500));
+    release.join().unwrap();
 }
