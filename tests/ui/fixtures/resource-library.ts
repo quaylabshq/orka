@@ -351,6 +351,24 @@ export async function resourceLibraryFixture(
               auth: { browserOrigin: "https://dashboard.example" },
             };
           if (
+            options.browserHandoffs &&
+            command === "handoff_candidates" &&
+            args.sessionId === "session-local"
+          ) {
+            const title = "Private session notes";
+            return {
+              sessionSnapshot: { snapshotHash: "fixture-handoff", title },
+              session: {
+                id: args.sessionId,
+                title,
+                source: "codex",
+                messageCount: 5,
+                toolCallCount: 1,
+              },
+              memories: [],
+            };
+          }
+          if (
             command === "settings_command" &&
             args.action === "cloud-session-preferences"
           )

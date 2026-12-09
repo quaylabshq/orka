@@ -50,6 +50,8 @@ const addSkills = (page: Page) =>
   page.getByRole("button", { name: "Add skills", exact: true });
 const actions = (page: Page, name: string) =>
   page.getByRole("button", { name: `Actions for ${name}`, exact: true });
+const handoffSession = (page: Page) =>
+  page.getByRole("button", { name: "Private session notes", exact: true });
 const syncStatus = (page: Page) =>
   page.getByRole("button", { name: /^Needs you/ });
 const projectPicker = (page: Page) =>
@@ -802,15 +804,89 @@ async function behavior(page: Page, state: State, surface: Locator) {
   return found;
 }
 
-test.beforeEach(async ({ page }) => {
+function disableAnnotationTools(page: Page) {
   // The development annotation toolbar can move its shadow-DOM controls into a dialog.
-  await page.route("**/src/components/dev/annotation-tools.tsx*", (route) =>
+  return page.route("**/src/components/dev/annotation-tools.tsx*", (route) =>
     route.fulfill({
       contentType: "text/javascript",
       body: "export default function AnnotationTools() {return null}",
     }),
   );
-});
+}
+
+test.beforeEach(({ page }) => disableAnnotationTools(page));
+
+async function openBrowserHandoff(page: Page, supportsProjects: boolean) {
+  await resourceLibraryFixture(page, {
+    browserHandoffs: true,
+    browserHandoffProjects: supportsProjects,
+  });
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await page
+    .getByRole("row")
+    .filter({ has: handoffSession(page) })
+    .click({ button: "right", position: { x: 8, y: 8 } });
+  await page
+    .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Share handoff link" });
+  await expect(
+    dialog.getByRole("button", { name: "Create handoff link" }),
+  ).toBeEnabled();
+  return dialog;
+}
+
+const restrictHandoff = (dialog: Locator) =>
+  dialog.getByRole("switch", { name: "Restrict to project members" });
+const projectHandoffState: State = {
+  kind: "dialog",
+  trapFocus: true,
+  opener: handoffSession,
+  open: async (page) => {
+    const dialog = await openBrowserHandoff(page, true);
+    const restriction = restrictHandoff(dialog);
+    await restriction.focus();
+    await page.keyboard.press("Space");
+    await expect(restriction).toBeChecked();
+    await expect(
+      dialog.getByText(/This handoff requires project membership/),
+    ).toBeInViewport();
+    return dialog;
+  },
+};
+
+async function handoffAudit(page: Page) {
+  await page.evaluate(() => document.fonts.ready);
+  await page.mouse.move(0, 0);
+  return settled(page);
+}
+
+for (const [size, viewport] of Object.entries(sizes)) {
+  test(`browser handoff: project members selected at ${size} size holds`, async ({
+    page,
+    context,
+  }) => {
+    const reference = await context.newPage();
+    await disableAnnotationTools(reference);
+    for (const tab of [reference, page]) {
+      await tab.clock.setFixedTime(new Date("2026-11-20T10:30:00Z"));
+      await tab.setViewportSize(viewport);
+    }
+
+    const existing = await openBrowserHandoff(reference, false);
+    await expect(restrictHandoff(existing)).toHaveCount(0);
+    const referenceAudit = await handoffAudit(reference);
+    const selected = await projectHandoffState.open(page);
+    const selectedAudit = await handoffAudit(page);
+    for (const [category, values] of Object.entries(selectedAudit)) {
+      expect(
+        values.filter((value) => !referenceAudit[category]?.includes(value)),
+        category,
+      ).toEqual([]);
+    }
+    expect(await behavior(page, projectHandoffState, selected)).toEqual([]);
+  });
+}
 
 for (const [name, state] of Object.entries(states))
   for (const [size, viewport] of Object.entries(sizes))
