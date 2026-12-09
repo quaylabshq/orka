@@ -2043,30 +2043,44 @@ fn thencees_folder_always_stays_hidden() {
     }
 }
 
-/// After `git worktree move`, thencee has no record at the worktree's new
-/// place, yet `.thencee/` stays hidden there.
+/// A worktree with no record thencee can read, as one an earlier build
+/// pulled, has files in `.thencee/` that thencee can't tell from yours.
+/// `.thencee/` still stays in every block, as it does in a worktree where
+/// you changed a file there: nothing in it is yours to commit.
 #[test]
-fn thencees_folder_stays_hidden_in_a_moved_worktree() {
+fn thencees_folder_stays_in_every_block_without_a_record() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     let other = add_worktree(&home, &checkout, "app-other");
-    assert_eq!(home.run(&other, &["pull"]).code, 0);
-    let moved = checkout.root.with_file_name("app-moved");
-    git(
-        &checkout.root,
-        &[
-            "worktree",
-            "move",
-            other.to_str().unwrap(),
-            moved.to_str().unwrap(),
-        ],
-    );
-    assert_eq!(home.run(&moved, &["link"]).code, 0);
-    let run = home.run(&moved, &["pull"]);
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    assert!(!adds_thencees_folder(&moved), "{:?}", would_add(&moved));
+    pull_at(&home, &other);
+    fs::remove_file(
+        checkout
+            .root
+            .join(".git/worktrees/app-other/thencee/state.json"),
+    )
+    .unwrap();
+
     pull(&home, &checkout);
-    assert!(!adds_thencees_folder(&moved), "{:?}", would_add(&moved));
+    pull_at(&home, &other);
+    let text = checkout.read(".git/info/exclude");
+    for root in [&checkout.root, &other] {
+        assert!(
+            block_lines(&text, root).contains(&"/.thencee/".to_owned()),
+            "{text}"
+        );
+    }
+}
+
+/// The lines of the block a pull in `root` wrote in `text`, Git's exclude
+/// file.
+fn block_lines(text: &str, root: &Path) -> Vec<String> {
+    let start = block(root);
+    text.lines()
+        .skip_while(|line| !line.starts_with(&start))
+        .skip(1)
+        .take_while(|line| *line != "# thencee: end")
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Git applies every block in every worktree. A file of yours in one
