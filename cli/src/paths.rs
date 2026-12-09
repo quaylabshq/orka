@@ -106,7 +106,6 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
-/// A path for messages, without the `\\?\` prefix Windows adds to canonical paths.
 /// `fs::canonicalize` without Windows' `\\?\` prefix on ordinary drive paths,
 /// so Git, Claude Code's folder names and messages see the usual form.
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
@@ -121,6 +120,7 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// A path for messages, without the `\\?\` prefix Windows adds to canonical paths.
 pub fn display(path: &Path) -> String {
     let text = path.display().to_string();
     text.strip_prefix(r"\\?\")
