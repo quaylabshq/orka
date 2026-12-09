@@ -117,7 +117,11 @@ enum UsageSupport {
 /// alone, and one unknown value rejects the whole batch.
 const SURFACE_DIMENSIONS: [&str; 3] = ["conflict_resolved", "session_resumed", "session_forked"];
 /// Rows that event set 5 added. Earlier catalogues reject them.
-const SURFACE_EVENTS: [&str; 1] = ["plugin_install_finished"];
+const SURFACE_EVENTS: [&str; 3] = [
+    "plugin_install_finished",
+    "sync_background_failed",
+    "perf_sync_cycle",
+];
 
 impl UsageSupport {
     fn from_instance(value: &Value) -> Self {
@@ -700,6 +704,8 @@ mod tests {
                 "session_forked:claude:iterm2",
                 "conflict_resolved:memory:override",
                 "plugin_install_finished:pi:remove:done",
+                "sync_background_failed:server:2_3",
+                "perf_sync_cycle:background:5_15s",
                 "project_home_viewed"
             ]))
             .unwrap()
@@ -711,6 +717,8 @@ mod tests {
                 "session_forked:claude:iterm2",
                 "conflict_resolved:memory:override",
                 "plugin_install_finished:pi:remove:done",
+                "sync_background_failed:server:2_3",
+                "perf_sync_cycle:background:5_15s",
                 "project_home_viewed"
             ])
         );
@@ -744,6 +752,8 @@ mod tests {
             "conflict_resolved:instructions:keep",
             "plugin_install_finished:gemini:install:done",
             "plugin_install_finished:codex:install:Permission denied",
+            "sync_background_failed:503: Memory consolidation pending:1",
+            "perf_sync_cycle:background:1234",
         ] {
             assert!(serde_json::from_value::<UsageEvent>(json!(private)).is_err());
         }
