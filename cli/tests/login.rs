@@ -431,6 +431,32 @@ fn an_unreadable_previous_credential_is_mentioned() {
     assert!(server.find("DELETE", "/v2/cli/credential").is_empty());
 }
 
+/// `THENCEE_TOKEN` has nothing cached, so an unreachable server fails.
+#[test]
+fn a_token_and_an_unreachable_server_fail() {
+    let home = Home::new();
+    // Nothing listens on port 9.
+    let variables = [
+        ("THENCEE_TOKEN", CREDENTIAL),
+        ("THENCEE_SERVER", "http://127.0.0.1:9"),
+    ];
+    let run = home.run_with(&home.path, &["status", "--json"], &variables);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    run.shows_no_secret();
+    assert_eq!(run.json()["state"], "unreachable");
+    assert_eq!(run.json()["signedIn"], false);
+    let run = home.run_with(&home.path, &["status"], &variables);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout.contains(
+            "Couldn't reach http://127.0.0.1:9, so thencee couldn't check the credential in THENCEE_TOKEN.\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("cached"), "{}", run.stdout);
+}
+
 #[test]
 fn incomplete_sign_ins_are_revoked() {
     for missing in ["accountId", "expiresAt"] {

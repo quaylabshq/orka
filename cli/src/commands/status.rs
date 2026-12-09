@@ -76,6 +76,8 @@ pub fn status() -> Result<Output> {
             said = api::server_text(&reply.body);
             "unavailable"
         }
+        // `THENCEE_TOKEN` has nothing cached to show.
+        _ if session.is_none() => "unreachable",
         _ => "cached",
     };
     let expired = expires_at
@@ -122,6 +124,11 @@ pub fn status() -> Result<Output> {
             "This sign-in expired on {}. {SIGN_IN}",
             describe_date(expires_at.as_deref().unwrap_or_default())
         )),
+        "unreachable" => lines.push(format!(
+            "Couldn't reach {}, so thencee couldn't check the credential in {}.",
+            credential.server,
+            credentials::TOKEN_VARIABLE
+        )),
         _ => lines.push(match &checked_at {
             Some(at) => format!(
                 "Couldn't reach {}; this is the cached state from {at}.",
@@ -163,7 +170,7 @@ pub fn status() -> Result<Output> {
     let output = finish(lines, json, &links, desktop.as_ref());
     Ok(match state {
         "revoked" | "expired" => output.with_code(Kind::SignIn),
-        "unavailable" => output.with_code(Kind::Failed),
+        "unavailable" | "unreachable" => output.with_code(Kind::Failed),
         _ => output,
     })
 }
