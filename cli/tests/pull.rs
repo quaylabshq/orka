@@ -1333,6 +1333,48 @@ fn worktrees_keep_their_own_exclude_blocks() {
     );
 }
 
+/// A pull drops the blocks of worktrees that are gone, and the block of
+/// earlier builds, which named no worktree.
+#[test]
+fn blocks_of_removed_worktrees_go() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    git(
+        &checkout.root,
+        &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+    );
+    let other = checkout.root.with_file_name("app-other");
+    let other_path = other.to_str().unwrap();
+    git(
+        &checkout.root,
+        &["worktree", "add", "--quiet", "-b", "other", other_path],
+    );
+    assert_eq!(home.run(&other, &["link"]).code, 0);
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let exclude = checkout.root.join(".git/info/exclude");
+    let mut text = fs::read_to_string(&exclude).unwrap();
+    text.push_str("\n# thencee: files written by `thencee pull` (managed; edits inside are replaced)\n/OLD.md\n# thencee: end\n");
+    fs::write(&exclude, text).unwrap();
+    git(&checkout.root, &["worktree", "remove", other_path]);
+
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert_eq!(
+        text.matches("# thencee: files written by").count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "# thencee: files written by `thencee pull` in {} (managed",
+            checkout.root.display()
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("/OLD.md"), "{text}");
+}
+
 /// Names and titles teammates set print on one line, without characters that
 /// reorder or hide text, and `--json` escapes DEL and the C1 controls.
 #[test]

@@ -140,7 +140,12 @@ pub fn pull() -> Result<Output> {
     paths::write_json(&state_path, &report.state)?;
 
     let mut warnings = Vec::new();
-    let exclude_file = match git::exclude(&root, &excluded(&report.state, &tracked)) {
+    let worktrees = git::worktrees(&root);
+    let exclude_file = match git::exclude(
+        &root,
+        &excluded(&report.state, &tracked),
+        worktrees.as_deref(),
+    ) {
         Ok(file) => Some(display(&file)),
         Err(error) => {
             warnings.push(format!(
