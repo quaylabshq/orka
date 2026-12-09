@@ -542,7 +542,10 @@ pub(crate) async fn run_cloud_action(
 ) -> Result<Value> {
     if action == "invite-capabilities" {
         let caps = sync::api("GET", "/v2/instance", None).await?;
-        return Ok(json!({"email": caps["invites"]["email"] == true}));
+        return Ok(json!({
+            "email": caps["invites"]["email"] == true,
+            "knowledgeRoles": caps["invites"]["knowledgeRoles"] == 1,
+        }));
     }
     cloud_action_scoped(action, input, None, progress).await
 }
@@ -633,6 +636,10 @@ pub(crate) async fn cloud_action_scoped(
             }
             if caps["rolePolicies"] == 1 {
                 request["rolePolicies"] = json!(1);
+            }
+            // The project starts with knowledge roles and its Owner contributes.
+            if caps["knowledgeRoles"] == 1 {
+                request["knowledgeRoles"] = json!(1);
             }
         }
     }

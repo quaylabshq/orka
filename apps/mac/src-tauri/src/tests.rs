@@ -375,6 +375,8 @@ mod governance_tests;
 mod handoff_tests;
 #[path = "hook_capture_tests.rs"]
 mod hook_capture_tests;
+#[path = "knowledge_role_tests.rs"]
+mod knowledge_role_tests;
 #[path = "local_resource_tests.rs"]
 mod local_resource_tests;
 #[path = "memory_context_tests.rs"]
