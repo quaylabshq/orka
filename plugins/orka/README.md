@@ -92,7 +92,7 @@ For the Antigravity app, open **Manage MCP servers → View raw config** and add
 }
 ```
 
-Antigravity loads skills from `~/.agents/skills/` and `~/.gemini/config/skills/`. Copy each folder from the extracted `orka/skills/` into one of them. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
+Antigravity loads global skills from `~/.gemini/config/skills/`. Copy each folder from the extracted `orka/skills/` into it. For a named Orka profile, add `--profile <name>` after `--orka-plugin`.
 
 Start a new conversation, ask Antigravity to check the Orka connection, then approve the request in Orka. To remove the setup, run `agy mcp remove orka` or delete the entry from the app's MCP config.
 
