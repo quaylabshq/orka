@@ -41,7 +41,7 @@ npx thencee login --server https://api.tryorka.ai --ticket thencee_ticket_…
 
 ## Cloud sandboxes and CI
 
-Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it. Without `THENCEE_SERVER`, thencee refuses the token when this machine is signed in to another server or the checkout is linked on one, so it never sends the token to a server it may not belong to.
+Set `THENCEE_TOKEN` to a credential (`thencee_cli_…`) and, for any server other than Orka Cloud, `THENCEE_SERVER` to its origin. The variable takes precedence over the stored sign-in, and `logout` doesn't revoke it. Without `THENCEE_SERVER`, thencee refuses the token when this machine is signed in to another server or the checkout is linked on one. When nothing on this machine names a server, the token goes to Orka Cloud, and thencee says so on stderr; set `THENCEE_SERVER` for a credential from a self-hosted server.
 
 thencee never prints a credential. In a sandbox an assistant can also run `thencee login` itself; without a keychain the credential is kept in `~/.thencee/credentials.json` for that sandbox.
 

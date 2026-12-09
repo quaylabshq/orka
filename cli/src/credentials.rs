@@ -7,6 +7,8 @@ use crate::error::{Error, Result};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::io::{self, Write};
+use std::sync::Once;
 
 pub const TOKEN_VARIABLE: &str = "THENCEE_TOKEN";
 pub const SERVER_VARIABLE: &str = "THENCEE_SERVER";
@@ -361,8 +363,9 @@ pub fn current(
             )));
         }
         // Without THENCEE_SERVER the token's server is unknown. Orka Cloud is
-        // the default only when nothing here points elsewhere, so a credential
-        // for a self-hosted server never goes to Orka Cloud, nor one for
+        // the default only when nothing here points elsewhere: a credential
+        // for a self-hosted server isn't sent to Orka Cloud when this machine
+        // is signed in there or the checkout is linked there, nor one for
         // Orka Cloud to a self-hosted server.
         let elsewhere = |server: &str| server != config::DEFAULT_SERVER;
         let server = match server_variable()? {
@@ -382,7 +385,13 @@ pub fn current(
                         "{TOKEN_VARIABLE} is set without {SERVER_VARIABLE}, and this checkout is linked on {server}. Set {SERVER_VARIABLE} to the server the credential is for."
                     )))
                 }
-                None => config::DEFAULT_SERVER.into(),
+                None => {
+                    // Nothing here names a server, so say where the token goes.
+                    if config.session.is_none() && linked.is_none() {
+                        cloud_note();
+                    }
+                    config::DEFAULT_SERVER.into()
+                }
             },
         };
         return Ok(Some(Credential {
@@ -401,6 +410,18 @@ pub fn current(
             server: session.server.clone(),
             origin: Origin::Stored(session.store),
         }))
+}
+
+/// Says once that `THENCEE_TOKEN` goes to Orka Cloud, on stderr, so that
+/// `--json` output stays as it is.
+fn cloud_note() {
+    static SAID: Once = Once::new();
+    SAID.call_once(|| {
+        let _ = writeln!(
+            io::stderr(),
+            "Using Orka Cloud. Set {SERVER_VARIABLE} for a self-hosted server."
+        );
+    });
 }
 
 /// Like `current`, but a missing credential is a sign-in error.

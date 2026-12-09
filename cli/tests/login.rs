@@ -1041,3 +1041,36 @@ fn token_variable_overrides_the_stored_sign_in() {
         "{message}"
     );
 }
+
+/// With nothing here naming a server, `THENCEE_TOKEN` without
+/// `THENCEE_SERVER` goes to Orka Cloud, and thencee says so on stderr.
+#[test]
+fn a_token_without_its_server_says_it_goes_to_orka_cloud() {
+    let home = Home::new();
+    let note = "Using Orka Cloud. Set THENCEE_SERVER for a self-hosted server.\n";
+    // Requests go to a closed port on this machine, never to Orka Cloud.
+    let run = |variables: &[(&str, &str)]| {
+        let mut all = vec![
+            ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ("https_proxy", "http://127.0.0.1:9"),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+        ];
+        all.extend_from_slice(variables);
+        let run = home.run_with(&home.path, &["status", "--json"], &all);
+        run.shows_no_secret();
+        run
+    };
+    let token = ("THENCEE_TOKEN", OTHER_CREDENTIAL);
+    let found = run(&[token]);
+    assert_eq!(found.stderr.matches(note).count(), 1, "{}", found.stderr);
+    assert_eq!(found.json()["server"], "https://api.tryorka.ai");
+    let server = service(ACCOUNT, CREDENTIAL);
+    let found = run(&[token, ("THENCEE_SERVER", &server.origin)]);
+    assert!(!found.stderr.contains(note), "{}", found.stderr);
+    // Signed in to Orka Cloud, the sign-in names it already.
+    home.sign_in("https://api.tryorka.ai", grant());
+    let found = run(&[token]);
+    assert!(!found.stderr.contains(note), "{}", found.stderr);
+    assert_eq!(found.json()["server"], "https://api.tryorka.ai");
+}
