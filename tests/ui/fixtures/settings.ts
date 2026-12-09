@@ -66,6 +66,12 @@ export async function settingsFixture(
     }[];
     /** The service offers knowledge roles, and project one uses them or not yet. */
     knowledgeRoles?: "unconverted" | "converted";
+    /** Rules the Owner set on single items in project one. */
+    resourceRules?: {
+      resourceId: string;
+      userId: string;
+      rule: { mode: "hidden" | "read" | "suggest" | "publish" };
+    }[];
     /** Fourteen more Admins and Members. */
     manySeats?: boolean;
     failEmailInvite?: boolean;
@@ -454,7 +460,7 @@ export async function settingsFixture(
         memory: { mode: "read", create: "hidden", canShare: false },
       },
       memberRules: [],
-      resourceRules: [],
+      resourceRules: clone(options.resourceRules ?? []),
       resourceCount: 0,
       requests,
     };

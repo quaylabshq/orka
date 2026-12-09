@@ -326,6 +326,33 @@ test("the Owner changes any role but their own", async ({ page }) => {
   ).toEqual([]);
 });
 
+test("a converted project keeps Only me saving and the rules on single items", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "converted",
+    oneSpace: true,
+    resourceRules: [
+      { resourceId: "source-one", userId: "member", rule: { mode: "read" } },
+    ],
+  });
+  await button(settings, "Permissions").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await expect(
+    settings.getByRole("region", { name: "Member permissions" }),
+  ).toHaveCount(0);
+  await expect(
+    settings.getByRole("switch", { name: "Allow Only me saves" }),
+  ).toBeChecked();
+  await settings
+    .getByText("Retained file and source restrictions (1)", { exact: true })
+    .click();
+  const rule = settings.locator(".settings-restrictions li");
+  await expect(rule).toContainText("orka");
+  await expect(rule).toContainText("Jamie Rivera");
+  await expect(rule).toContainText("Read only");
+});
+
 test("an Admin changes only Members’ roles, and a Member reads everyone’s", async ({
   page,
 }) => {
