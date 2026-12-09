@@ -229,6 +229,10 @@ fn shares_send_the_apps_payload() {
     let (home, checkout) = setup(&service, true);
     let project = service.fixture["projectId"].as_str().unwrap();
     for case in service.fixture["cases"].as_array().unwrap() {
+        // tests/pull.rs shares the case with sources after pulling them.
+        if case["exposedSources"] != json!([]) {
+            continue;
+        }
         // Windows has no executable bit, so the app and thencee both send false.
         let files = case["local"]["files"].as_array().unwrap();
         if cfg!(windows) && files.iter().any(|file| file["executable"] == true) {

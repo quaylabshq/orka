@@ -742,6 +742,65 @@ fn pulled_instruction_files_can_be_shared_back() {
     );
 }
 
+/// A share names the shared items pulled here that an assistant in the
+/// current folder could read, as the app names the ones it showed one.
+#[test]
+fn shares_name_the_pulled_items_they_may_draw_on() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let case = fixture("share-payload.json")["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["exposedSources"] != json!([]))
+        .unwrap()
+        .clone();
+    checkout.write(
+        ".claude/plans/next.md",
+        case["contents"]["content.md"].as_str().unwrap(),
+    );
+    let share = |folder: &str, path: &str| {
+        let run = home.run(&checkout.root.join(folder), &["share", path]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let sent = project.server.find("POST", "/v2/sharing/selected");
+        sent.last().unwrap().json()["resource"].clone()
+    };
+    let sources = |ids: &[&str]| {
+        let mut ids = ids.to_vec();
+        ids.sort();
+        json!(ids)
+    };
+    const MEMORY: &str = "1a000000-0000-4000-8000-000000000001";
+    const NOTES: &str = "2b000000-0000-4000-8000-000000000001";
+    const TOPIC: &str = "2b000000-0000-4000-8000-000000000002";
+
+    // At the root: what the app records there. The superseded memory, the
+    // plans and docs/CLAUDE.md don't count.
+    assert_eq!(share("", ".claude/plans/next.md"), case["resource"]);
+    assert_eq!(
+        case["resource"]["contextSources"],
+        sources(&[MEMORY, NOTES, TOPIC, AGENTS, SKILL])
+    );
+    // In docs/, its instruction file counts too.
+    assert_eq!(
+        share("docs", "../.claude/plans/next.md")["contextSources"],
+        sources(&[MEMORY, NOTES, TOPIC, AGENTS, DOCS, SKILL])
+    );
+    // An item deleted since the pull, or no longer readable, doesn't count.
+    project.delete(SKILL);
+    project.hide(TOPIC);
+    assert_eq!(
+        share("", ".claude/plans/next.md")["contextSources"],
+        sources(&[MEMORY, NOTES, AGENTS])
+    );
+    // Nor is an item its own source.
+    assert_eq!(
+        share("", "AGENTS.md")["contextSources"],
+        sources(&[MEMORY, NOTES])
+    );
+}
+
 fn make_pipe(path: &Path) {
     let status = std::process::Command::new("mkfifo")
         .arg(path)

@@ -748,7 +748,7 @@ fn share_cases() -> Result<Value> {
     let service = "https://api.tryorka.ai";
     let device = "9c8b7a6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
     let project = json!({"id":PROJECT,"sourceId":SOURCE});
-    // (kind, source, logical, title, files, existing revision)
+    // (kind, source, logical, title, files, existing revision, exposed sources)
     type Case<'a> = (
         &'a str,
         &'a str,
@@ -756,7 +756,19 @@ fn share_cases() -> Result<Value> {
         &'a str,
         Vec<(&'a str, &'a str, bool)>,
         Option<u64>,
+        Vec<&'a str>,
     );
+    // What governance::prepare_context records as exposedSources for a
+    // session at the checkout root once pull-scenario.json has synced: the
+    // current memories of the source in scope, without the superseded one,
+    // then the instruction files on the way to the root and the skill.
+    let exposed = vec![
+        "1a000000-0000-4000-8000-000000000001",
+        "2b000000-0000-4000-8000-000000000001",
+        "2b000000-0000-4000-8000-000000000002",
+        "3c000000-0000-4000-8000-000000000001",
+        "4d000000-0000-4000-8000-000000000001",
+    ];
     let cases: Vec<Case> = vec![
         (
             "memory",
@@ -765,6 +777,7 @@ fn share_cases() -> Result<Value> {
             "deploys.md",
             vec![("content.md", "Deploys go out on Tuesdays.\n", false)],
             None,
+            vec![],
         ),
         (
             "memory",
@@ -777,6 +790,7 @@ fn share_cases() -> Result<Value> {
                 false,
             )],
             Some(2),
+            vec![],
         ),
         (
             "skill",
@@ -792,6 +806,7 @@ fn share_cases() -> Result<Value> {
                 ("scripts/check.sh", "#!/bin/sh\nexit 0\n", true),
             ],
             None,
+            vec![],
         ),
         (
             "plan",
@@ -804,17 +819,30 @@ fn share_cases() -> Result<Value> {
                 false,
             )],
             None,
+            vec![],
+        ),
+        (
+            "plan",
+            "claude",
+            "claude/files/next.md",
+            "Next",
+            vec![(
+                "content.md",
+                "# Next\n\nUse the package manager the team settled on.\n",
+                false,
+            )],
+            None,
+            exposed,
         ),
     ];
     let mut out = Vec::new();
-    for (kind, source, logical, title, files, existing) in cases {
+    for (kind, source, logical, title, files, existing, exposed) in cases {
         let contents: serde_json::Map<String, Value> = files
             .iter()
             .map(|(p, t, _)| ((*p).to_owned(), json!(t)))
             .collect();
         let files: Vec<Value> = files.iter().map(|(p, t, x)| file(p, t, *x)).collect();
-        // indexer::collect, catalog-only branch, for a fresh machine: no planSources
-        // or exposedSources, so contextSources is empty. The ID comes from
+        // indexer::collect, catalog-only branch. The ID comes from
         // indexer::scoped_resource_id: an existing item keeps its ID; the
         // existing item here was created with the same formula.
         let id = resource_id(&project, kind, logical)?;
@@ -823,7 +851,9 @@ fn share_cases() -> Result<Value> {
         if project["sourceId"].is_string() {
             resource["sourceId"] = project["sourceId"].clone();
         }
-        resource["contextSources"] = json!([]);
+        // indexer::scanned_sources: no planSources, as no session wrote the
+        // plan on this machine, then the exposedSources.
+        resource["contextSources"] = json!(exposed);
         let local = resource.clone();
         // selective_sharing::preview_from_local_with_progress
         let resource = publication_resource(PROJECT, &resource)?;
@@ -834,6 +864,7 @@ fn share_cases() -> Result<Value> {
             "local": local,
             "contents": contents,
             "existingRevision": existing,
+            "exposedSources": exposed,
             "resource": resource,
             "changeId": change_id,
             "change": change.to_string(),
@@ -877,7 +908,7 @@ fn main() -> Result<()> {
         }),
     )?;
     let mut share = share_cases()?;
-    share["generatedFrom"] = json!("Copies of the desktop app's indexer::collect (catalog-only), sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and selective_sharing::payload_hash at 9a6efeb.");
+    share["generatedFrom"] = json!("Copies of the desktop app's indexer::collect (catalog-only) and indexer::scanned_sources, sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and selective_sharing::payload_hash at 9a6efeb. exposedSources is what governance::prepare_context records at the checkout root after pull-scenario.json syncs.");
     write("share-payload.json", &share)?;
     Ok(())
 }

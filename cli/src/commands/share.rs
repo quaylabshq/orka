@@ -1,5 +1,6 @@
 use super::{checkout_of, current_checkout, projects, writable, Output, Signed};
 use crate::api::{Delivery, READ_ONLY};
+use crate::apply::{self, State};
 use crate::config;
 use crate::error::{Error, Result};
 use crate::files::{self, Captured};
@@ -13,6 +14,7 @@ use crate::sources;
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -93,7 +95,15 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
     let snapshot = snapshot::fetch(&signed.api, &project_id)?;
-    let resource = resource(&project_id, source_id.as_deref(), &local, &snapshot);
+    let here = paths::canonical(&cwd).unwrap_or(cwd);
+    let sources = context_sources(&root, &here, &snapshot)?;
+    let resource = resource(
+        &project_id,
+        source_id.as_deref(),
+        &local,
+        &snapshot,
+        &sources,
+    );
     let resource_id = resource["resourceId"]
         .as_str()
         .unwrap_or_default()
@@ -213,11 +223,13 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
 
 /// The resource the service receives, built like the app's catalog-only
 /// discovery (`indexer::collect`) and `context_sharing::publication_resource`.
+/// `sources` are the shared items an assistant here could read.
 pub fn resource(
     project: &str,
     source_id: Option<&str>,
     local: &Local,
     snapshot: &snapshot::Snapshot,
+    sources: &[String],
 ) -> Value {
     let id = snapshot
         .existing_id(local.kind, &local.logical, source_id)
@@ -233,8 +245,68 @@ pub fn resource(
     if let Some(source) = source_id {
         resource["sourceId"] = json!(source);
     }
-    resource["contextSources"] = json!([]);
+    // An item isn't its own source, as `governance::capture_as_with_edit_time`
+    // has it, unless it's a personal memory, which is shared under a new ID.
+    let personal = local.kind == "memory" && local.source != "shared";
+    let sources: Vec<&String> = sources
+        .iter()
+        .filter(|source| personal || **source != id)
+        .collect();
+    resource["contextSources"] = json!(sources);
     resources::publication_resource(project, &resource)
+}
+
+/// The shared items the service counts as sources of a share, so that what
+/// you write from restricted items stays restricted. The app adds the items
+/// it showed an assistant (`governance::prepare_context`, recorded as
+/// `exposedSources` and added in `indexer::scanned_sources`). thencee counts
+/// the items its pulls wrote into this checkout by the same rule: current
+/// memories nothing supersedes whose scope holds `cwd`, skills, and
+/// instruction files in `cwd` or a folder above it. Plans don't count.
+fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Vec<String>> {
+    let pulled: State = paths::read_json(&apply::state_path(root)?)?.unwrap_or_default();
+    let superseded: BTreeSet<&str> = snapshot
+        .resources
+        .iter()
+        .filter(|r| r["kind"] == "memory" && r["deleted"] == false)
+        .flat_map(|r| r["memory"]["supersedes"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .collect();
+    let mut sources = BTreeSet::new();
+    for id in pulled.items.values() {
+        let Some(resource) = snapshot.get(id) else {
+            continue;
+        };
+        if resource["deleted"] != false || resource["access"]["mode"] == "hidden" {
+            continue;
+        }
+        let logical = resource["logicalPath"].as_str().unwrap_or_default();
+        let counts = match resource["kind"].as_str() {
+            Some("skill") => true,
+            Some("memory") => match logical.strip_prefix("instructions/") {
+                Some(path) => {
+                    memory::discoverable(Path::new(path))
+                        && files::safe_relative(path).is_ok_and(|path| {
+                            root.join(path)
+                                .parent()
+                                .is_some_and(|folder| cwd.starts_with(folder))
+                        })
+                }
+                None => {
+                    let scope = resource["memory"]["scope"].as_str().unwrap_or("");
+                    !superseded.contains(id.as_str())
+                        && (scope.is_empty()
+                            || files::safe_relative(scope)
+                                .is_ok_and(|scope| cwd.starts_with(root.join(scope))))
+                }
+            },
+            _ => false,
+        };
+        if counts {
+            sources.insert(id.clone());
+        }
+    }
+    Ok(sources.into_iter().collect())
 }
 
 /// A kind of item in words, with instruction files apart from other memory,
@@ -697,7 +769,9 @@ mod tests {
                 resources: existing.into_iter().collect(),
                 governed: false,
             };
-            let resource = resource(project, source, &local, &snapshot);
+            let sources: Vec<String> =
+                serde_json::from_value(case["exposedSources"].clone()).unwrap();
+            let resource = resource(project, source, &local, &snapshot, &sources);
             assert_eq!(resource, case["resource"]);
             let base = snapshot
                 .get(resource["resourceId"].as_str().unwrap())
@@ -776,13 +850,11 @@ mod tests {
                         (root.join(".claude/skills").join(logical), true)
                     }
                     "plan" => {
-                        let relative = logical.strip_prefix("codex/files/").unwrap();
-                        place(
-                            &format!(".codex/plans/{relative}"),
-                            contents["content.md"].as_str().unwrap(),
-                            false,
-                        );
-                        (root.join(".codex/plans").join(relative), false)
+                        let source = shape["source"].as_str().unwrap();
+                        let relative = logical.strip_prefix(&format!("{source}/files/")).unwrap();
+                        let path = format!(".{source}/plans/{relative}");
+                        place(&path, contents["content.md"].as_str().unwrap(), false);
+                        (root.join(path), false)
                     }
                     _ if shape["source"] == "claude" => {
                         let relative = logical.strip_prefix("claude/").unwrap();
