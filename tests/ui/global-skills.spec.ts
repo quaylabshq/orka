@@ -136,8 +136,12 @@ async function fixture(page: Page, mode = "normal") {
                   id: "one",
                   name: "Orka",
                   path: mode === "disconnected" ? null : "/test/orka",
-                  role: "owner",
-                  governed: mode === "governed" || mode === "approval",
+                  role: mode === "consumer" ? "member" : "owner",
+                  governed: ["governed", "approval", "consumer"].includes(mode),
+                  ...(mode === "consumer" && {
+                    knowledgeRoles: true,
+                    knowledgeRole: "consumer",
+                  }),
                   ...(mode === "repositories"
                     ? {
                         sources: [
@@ -396,7 +400,12 @@ async function fixture(page: Page, mode = "normal") {
                       error:
                         "A skill with this folder name is already in the project. Existing files were preserved.",
                     }
-                  : { skillId, result: { status: "queued" } },
+                  : {
+                      skillId,
+                      result: {
+                        status: mode === "consumer" ? "local" : "queued",
+                      },
+                    },
             );
             added ||= results.some(
               (result) => result.skillId === "codex" && result.result,
@@ -449,6 +458,23 @@ const calls = (page: Page, name: string) =>
       (window as any).invokeCalls.filter((call: any) => call.name === name),
     name,
   );
+
+test("a consumer's added skill stays on this Mac and says why", async ({
+  page,
+}) => {
+  await fixture(page, "consumer");
+  await trigger(page).click();
+  await pick(page, "Code review").check();
+  await popover(page)
+    .getByRole("button", { name: "Add 1 skill", exact: true })
+    .click();
+  await expect(
+    page.getByText(
+      "Code review added on this Mac. Consumers can’t share skills.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});
 
 for (const viewport of [
   { width: 1160, height: 800 },

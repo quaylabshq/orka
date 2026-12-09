@@ -37,6 +37,7 @@ import { useToastEscape, useToasts } from "../ui/toasts.js";
 import { useConnectProject } from "../projects/use-project-setup.js";
 import "../ui/item-menu.css";
 import "./global-skill-import.css";
+import { isConsumer } from "../access/knowledge-roles.js";
 
 type Agent = Exclude<ResourceSource, "shared">;
 interface GlobalSkill {
@@ -409,7 +410,7 @@ function AddSkills({
         notify({
           kind: "success",
           ...feedback,
-          title: `${subject} added on this Mac. Sharing is off for skills.`,
+          title: `${subject} added on this Mac. ${isConsumer(project) ? "Consumers can’t share skills." : "Sharing is off for skills."}`,
         });
       else
         notify({
