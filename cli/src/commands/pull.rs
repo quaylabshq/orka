@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub fn pull() -> Result<Output> {
@@ -141,11 +141,12 @@ pub fn pull() -> Result<Output> {
 
     let mut warnings = Vec::new();
     let worktrees = git::worktrees(&root);
-    let exclude_file = match git::exclude(
-        &root,
-        &excluded(&report.state, &tracked),
-        worktrees.as_deref(),
-    ) {
+    let mut hidden = excluded(&report.state, &tracked);
+    let visible = theirs(&root, worktrees.as_deref().unwrap_or_default(), &hidden);
+    for (path, _) in &visible {
+        hidden.remove(path);
+    }
+    let exclude_file = match git::exclude(&root, &hidden, worktrees.as_deref()) {
         Ok(file) => Some(display(&file)),
         Err(error) => {
             warnings.push(format!(
@@ -161,7 +162,10 @@ pub fn pull() -> Result<Output> {
         snapshot.governed,
         &plan,
         &report,
-        exclude_file,
+        Exclusion {
+            file: exclude_file,
+            visible,
+        },
         warnings,
     ))
 }
@@ -193,6 +197,43 @@ fn excluded(state: &State, tracked: &BTreeSet<String>) -> BTreeSet<String> {
         };
     }
     excluded
+}
+
+/// The `hidden` paths where another worktree of this repository has a file
+/// or folder that its own pulls didn't write, each with the first such
+/// worktree. Every worktree's block applies in every worktree, and `git
+/// worktree remove` deletes what Git ignores, so these stay out of the
+/// block: Git shows them in both worktrees.
+fn theirs(root: &Path, worktrees: &[PathBuf], hidden: &BTreeSet<String>) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for worktree in worktrees.iter().filter(|worktree| *worktree != root) {
+        let pulled: State = apply::state_path(worktree)
+            .ok()
+            .and_then(|path| paths::read_json(&path).ok().flatten())
+            .unwrap_or_default();
+        let written = excluded(&pulled, &BTreeSet::new());
+        for path in hidden {
+            let thencees = written.iter().any(|entry| {
+                entry == path || (entry.ends_with('/') && path.starts_with(entry.as_str()))
+            });
+            if !thencees
+                && !found.iter().any(|(seen, _)| seen == path)
+                && fs::symlink_metadata(worktree.join(path.trim_end_matches('/'))).is_ok()
+            {
+                found.push((path.clone(), worktree.clone()));
+            }
+        }
+    }
+    found
+}
+
+/// What the pull did with Git's exclude file.
+struct Exclusion {
+    /// The file, when the pull could update it.
+    file: Option<String>,
+    /// The paths left out because another worktree has its own file there,
+    /// with that worktree.
+    visible: Vec<(String, PathBuf)>,
 }
 
 /// The paths to ask Git about, each once: `.thencee/` as one folder, and
@@ -309,7 +350,7 @@ fn summary(
     governed: bool,
     plan: &layout::Plan,
     report: &apply::Report,
-    exclude_file: Option<String>,
+    exclusion: Exclusion,
     warnings: Vec<String>,
 ) -> Output {
     // One outcome per shared item: a skill's two copies count once, as the
@@ -472,6 +513,12 @@ fn summary(
             text.push_str(&format!("  {path}\n"));
         }
     }
+    if !exclusion.visible.is_empty() {
+        text.push_str("Left visible to Git, because another worktree has its own file there:\n");
+        for (path, worktree) in &exclusion.visible {
+            text.push_str(&format!("  {path} (in {})\n", display(worktree)));
+        }
+    }
     if !plan.skipped.is_empty() {
         text.push_str("Skipped:\n");
         for skipped in &plan.skipped {
@@ -505,6 +552,11 @@ fn summary(
         .iter()
         .map(|kept| json!({"paths":kept.paths,"file":kept.file,"reason":kept.reason.key()}))
         .collect();
+    let visible: Vec<Value> = exclusion
+        .visible
+        .iter()
+        .map(|(path, worktree)| json!({"path":path,"worktree":display(worktree)}))
+        .collect();
     let output = Output::new(
         text,
         json!({
@@ -519,7 +571,8 @@ fn summary(
             "notInPull": report.absent,
             "skipped": skipped,
             "failed": failed,
-            "excludeFile": exclude_file,
+            "leftVisible": visible,
+            "excludeFile": exclusion.file,
             "warnings": warnings,
         }),
     );

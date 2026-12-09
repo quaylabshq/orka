@@ -1286,7 +1286,8 @@ fn a_moved_item_keeps_its_old_copy_until_the_new_one_is_written() {
 }
 
 /// Linked worktrees share one exclude file. Each keeps its own block, so a
-/// pull in one never brings back another's pulled files as untracked.
+/// pull in one never brings back another's pulled files as untracked, and
+/// no block hides a file another worktree has of its own.
 #[test]
 fn worktrees_keep_their_own_exclude_blocks() {
     let project = Project::start(false);
@@ -1324,12 +1325,27 @@ fn worktrees_keep_their_own_exclude_blocks() {
         2,
         "{text}"
     );
-    pull(&home, &checkout);
+    // Every block applies in every worktree, so this one leaves out the
+    // AGENTS.md the other worktree has of its own, and says so.
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains("\n/AGENTS.md.incoming\n"), "{text}");
+    assert!(!text.contains("\n/AGENTS.md\n"), "{text}");
+    let shown = git(&other, &["status", "--porcelain", "--untracked-files=all"]);
+    assert_eq!(shown, "?? AGENTS.md\n");
+    assert_eq!(untracked(&checkout), ["AGENTS.md"]);
+    let run = home.run(&checkout.root, &["pull"]);
     assert!(
-        checkout
-            .read(".git/info/exclude")
-            .contains("\n/AGENTS.md.incoming\n"),
-        "{text}"
+        run.stdout.contains(&format!(
+            "Left visible to Git, because another worktree has its own file there:\n  AGENTS.md (in {})\n",
+            other.display()
+        )),
+        "{}",
+        run.stdout
     );
 }
 
