@@ -14,6 +14,10 @@ const USER_AGENT: &str = concat!("thencee/", env!("CARGO_PKG_VERSION"));
 /// The largest file the service accepts in its blob upload route.
 pub const MAX_BLOB: u64 = 128 * 1024 * 1024;
 
+/// The most of a JSON answer thencee reads. The largest, a page of the
+/// project feed, holds at most 200 items.
+const MAX_JSON: u64 = 64 * 1024 * 1024;
+
 pub struct Api {
     client: Client,
     pub server: String,
@@ -81,9 +85,20 @@ impl Api {
             (delivery, self.unreachable())
         })?;
         let status = response.status().as_u16();
-        let bytes = response
-            .bytes()
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_JSON + 1)
+            .read_to_end(&mut bytes)
             .map_err(|_| (Delivery::Unconfirmed, self.unreachable()))?;
+        if bytes.len() as u64 > MAX_JSON {
+            return Err((
+                Delivery::Unconfirmed,
+                Error::failed(format!(
+                    "{} answered with more than 64 MiB, so thencee stopped reading.",
+                    self.server
+                )),
+            ));
+        }
         Ok(Reply {
             status,
             body: serde_json::from_slice(&bytes).unwrap_or_default(),

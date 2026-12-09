@@ -209,6 +209,27 @@ fn refuses_to_write_where_the_desktop_app_is_installed() {
     );
 }
 
+/// An answer too large to be the service's is never read whole.
+#[test]
+fn oversized_answers_are_refused() {
+    let mut body = b"{\"pad\":\"".to_vec();
+    body.resize(65 << 20, b'a');
+    body.extend(b"\"}");
+    let body = std::sync::Arc::new(body);
+    let server = Server::start(move |_| bytes(&body));
+    let home = signed_in(&server);
+    let checkout = Checkout::new("app", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.stderr,
+        format!(
+            "thencee: {} answered with more than 64 MiB, so thencee stopped reading.\n",
+            server.origin
+        )
+    );
+}
+
 #[test]
 fn needs_a_sign_in() {
     let home = Home::new();
