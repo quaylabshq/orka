@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-pub const QUEUE_PATH: &str = "/local/selected-share";
+pub const QUEUE_PATH: &str = db::SELECTED_SHARE_PATH;
 const SELECTED_SHARING_UPGRADE: &str =
     "Update the Orka service to support one-off sharing. The selected snapshot is queued on this Mac.";
 pub(crate) const LEGACY_UNGOVERNED: &str =
@@ -272,91 +272,6 @@ pub(crate) fn preview_from_local_with_progress(
     Ok(preview)
 }
 
-fn payload_hash(change: &Value, require_approval: bool, legacy_review: Option<&str>) -> String {
-    if let Some(confirmation) = legacy_review {
-        db::digest(
-            json!(["reconcile-before-review", confirmation, change])
-                .to_string()
-                .as_bytes(),
-        )
-    } else if require_approval {
-        db::digest(
-            json!(["submit-for-approval", change])
-                .to_string()
-                .as_bytes(),
-        )
-    } else {
-        db::digest(change.to_string().as_bytes())
-    }
-}
-
-pub(crate) fn migrate_share_destinations(db: &Connection) -> Result<()> {
-    const LEGACY: &str = "key GLOB 'selected-share:*'
-        AND json_extract(value,'$.status')='queued'
-        AND json_type(value,'$.requireApproval') IS NULL";
-    db.execute_batch(&format!(
-        "CREATE INDEX IF NOT EXISTS selected_share_missing_destination ON meta(key) WHERE {LEGACY}"
-    ))
-    .map_err(|e| e.to_string())?;
-    let from = format!(
-        "FROM (SELECT key,value FROM meta WHERE {LEGACY}) m
-         JOIN outbox o ON o.id=substr(m.key,length('selected-share:')+1)
-         LEFT JOIN projects p ON p.id=o.project WHERE o.path=?1"
-    );
-    let exists: bool = db
-        .query_row(
-            &format!("SELECT EXISTS(SELECT 1 {from})"),
-            [QUEUE_PATH],
-            |row| row.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    if !exists {
-        return Ok(());
-    }
-    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    let rows = db::rows(
-        &tx,
-        &format!(
-            "SELECT json_object(
-            'id',o.id, 'project',o.project, 'change',json(o.value), 'receipt',json(m.value),
-            'review',json_type(p.value,'$.governed') IS NOT 'false') {from}"
-        ),
-        &[&QUEUE_PATH],
-    )?;
-    for row in rows {
-        let change = &row["change"];
-        let mut receipt = row["receipt"].clone();
-        if receipt["requestId"] != row["id"]
-            || change["id"] != row["id"]
-            || receipt["projectId"] != row["project"]
-            || change["projectId"] != row["project"]
-            || receipt["payloadHash"] != payload_hash(change, false, None)
-        {
-            continue;
-        }
-        let review = row["review"] != 0;
-        receipt["requireApproval"] = json!(review);
-        if review {
-            receipt["legacyReview"] = json!("inferred");
-        }
-        receipt["payloadHash"] = json!(payload_hash(
-            change,
-            review,
-            receipt["legacyReview"].as_str()
-        ));
-        db::set(
-            &tx,
-            &format!(
-                "selected-share:{}",
-                row["id"].as_str().ok_or("Missing share request")?
-            ),
-            &receipt,
-        )?;
-    }
-    tx.commit().map_err(|e| e.to_string())
-}
-
 pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
     let token = input["previewToken"]
         .as_str()
@@ -413,7 +328,7 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
         .or(legacy_review.then_some("inferred"));
     if !prior.is_null() {
         if prior["payloadHash"]
-            != payload_hash(change, was_approval_only, prior["legacyReview"].as_str())
+            != db::payload_hash(change, was_approval_only, prior["legacyReview"].as_str())
         {
             return Err("Share request no longer matches the preview".into());
         }
@@ -471,7 +386,7 @@ pub fn queue(db: &Connection, project: &Value, input: &Value) -> Result<Value> {
                 .map_err(|e| e.to_string())?;
         }
     }
-    let hash = payload_hash(change, require_approval, legacy_consent);
+    let hash = db::payload_hash(change, require_approval, legacy_consent);
     let mut receipt = json!({"requestId":id,"projectId":project["id"],"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"payloadHash":hash,"requireApproval":require_approval,"status":"queued","automaticSharingChanged":false,"paths":preview["paths"],"nativeId":preview["nativeId"],"localResourceId":preview["localResourceId"],"path":preview["path"],"folderIdentity":preview["folderIdentity"]});
     if preview["nativeManifest"].is_string() {
         receipt["nativeManifest"] = preview["nativeManifest"].clone();
@@ -538,7 +453,7 @@ fn authorization(db: &Connection, queued: &Value) -> Result<Option<(String, Valu
         && receipt["projectId"] == queued["project"]
         && queued["value"]["projectId"] == queued["project"]
         && receipt["payloadHash"]
-            == payload_hash(
+            == db::payload_hash(
                 &queued["value"],
                 require_approval,
                 receipt["legacyReview"].as_str(),

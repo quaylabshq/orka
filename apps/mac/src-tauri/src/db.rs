@@ -10,6 +10,8 @@ use uuid::Uuid;
 pub type Result<T> = std::result::Result<T, String>;
 static BASE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
+/// The outbox path of a snapshot queued for one-off sharing.
+pub const SELECTED_SHARE_PATH: &str = "/local/selected-share";
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -280,8 +282,98 @@ pub fn open_at(root: &Path) -> Result<Connection> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS local_resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS worktree_routes(scope TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS worktree_sessions(tool TEXT NOT NULL,native_id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tool,native_id));").map_err(|e| e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_queue(project TEXT PRIMARY KEY,priority INTEGER NOT NULL,reason TEXT NOT NULL,requested_at INTEGER NOT NULL,not_before INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);").map_err(|e|e.to_string())?;
-    crate::selective_sharing::migrate_share_destinations(&db)?;
+    migrate_share_destinations(&db)?;
     Ok(db)
+}
+
+/// The hash a selected share's receipt records for its queued change.
+pub(crate) fn payload_hash(
+    change: &Value,
+    require_approval: bool,
+    legacy_review: Option<&str>,
+) -> String {
+    if let Some(confirmation) = legacy_review {
+        digest(
+            json!(["reconcile-before-review", confirmation, change])
+                .to_string()
+                .as_bytes(),
+        )
+    } else if require_approval {
+        digest(
+            json!(["submit-for-approval", change])
+                .to_string()
+                .as_bytes(),
+        )
+    } else {
+        digest(change.to_string().as_bytes())
+    }
+}
+
+fn migrate_share_destinations(db: &Connection) -> Result<()> {
+    const LEGACY: &str = "key GLOB 'selected-share:*'
+        AND json_extract(value,'$.status')='queued'
+        AND json_type(value,'$.requireApproval') IS NULL";
+    db.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS selected_share_missing_destination ON meta(key) WHERE {LEGACY}"
+    ))
+    .map_err(|e| e.to_string())?;
+    let from = format!(
+        "FROM (SELECT key,value FROM meta WHERE {LEGACY}) m
+         JOIN outbox o ON o.id=substr(m.key,length('selected-share:')+1)
+         LEFT JOIN projects p ON p.id=o.project WHERE o.path=?1"
+    );
+    let exists: bool = db
+        .query_row(
+            &format!("SELECT EXISTS(SELECT 1 {from})"),
+            [SELECTED_SHARE_PATH],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let rows = rows(
+        &tx,
+        &format!(
+            "SELECT json_object(
+            'id',o.id, 'project',o.project, 'change',json(o.value), 'receipt',json(m.value),
+            'review',json_type(p.value,'$.governed') IS NOT 'false') {from}"
+        ),
+        &[&SELECTED_SHARE_PATH],
+    )?;
+    for row in rows {
+        let change = &row["change"];
+        let mut receipt = row["receipt"].clone();
+        if receipt["requestId"] != row["id"]
+            || change["id"] != row["id"]
+            || receipt["projectId"] != row["project"]
+            || change["projectId"] != row["project"]
+            || receipt["payloadHash"] != payload_hash(change, false, None)
+        {
+            continue;
+        }
+        let review = row["review"] != 0;
+        receipt["requireApproval"] = json!(review);
+        if review {
+            receipt["legacyReview"] = json!("inferred");
+        }
+        receipt["payloadHash"] = json!(payload_hash(
+            change,
+            review,
+            receipt["legacyReview"].as_str()
+        ));
+        set(
+            &tx,
+            &format!(
+                "selected-share:{}",
+                row["id"].as_str().ok_or("Missing share request")?
+            ),
+            &receipt,
+        )?;
+    }
+    tx.commit().map_err(|e| e.to_string())
 }
 fn global_setting(key: &str) -> Result<Value> {
     match fs::read(root()?.join(format!("{key}.json"))) {
