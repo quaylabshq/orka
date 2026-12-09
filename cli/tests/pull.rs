@@ -2022,6 +2022,61 @@ fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
     assert_eq!(untracked(&checkout), Vec::<String>::new());
 }
 
+/// An exclude file that is a link, or in a linked folder, may be shared by
+/// other repositories, so a pull leaves it as it is, says so, and still
+/// pulls.
+#[cfg(unix)]
+#[test]
+fn a_linked_exclude_file_is_left_alone() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let shared = checkout.root.with_file_name("shared");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("exclude"), "*.log\n").unwrap();
+    let info = checkout.root.join(".git/info");
+    fs::remove_file(info.join("exclude")).unwrap();
+    std::os::unix::fs::symlink(shared.join("exclude"), info.join("exclude")).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["warnings"],
+        json!([format!(
+            "Couldn't update Git's exclude file: {} is a link, which other repositories \
+             may share, so thencee left it alone. Until a pull can update it, pulled \
+             files may show as untracked, and files you changed may stay hidden.",
+            info.join("exclude").display()
+        )])
+    );
+    assert_eq!(
+        fs::read_to_string(shared.join("exclude")).unwrap(),
+        "*.log\n"
+    );
+    assert!(checkout.root.join("AGENTS.md").exists());
+
+    fs::remove_file(info.join("exclude")).unwrap();
+    fs::rename(&info, shared.join("info")).unwrap();
+    std::os::unix::fs::symlink(shared.join("info"), &info).unwrap();
+    fs::write(shared.join("info/exclude"), "*.log\n").unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["warnings"],
+        json!([format!(
+            "Couldn't update Git's exclude file: {} is a link, which other repositories \
+             may share, so thencee left it alone. Until a pull can update it, pulled \
+             files may show as untracked, and files you changed may stay hidden.",
+            info.display()
+        )])
+    );
+    assert_eq!(
+        fs::read_to_string(shared.join("info/exclude")).unwrap(),
+        "*.log\n"
+    );
+    let left: Vec<String> = fs::read_dir(shared.join("info"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["exclude"]);
+}
+
 /// A pull keeps the exclude file's mode, such as 0664 in a repository
 /// shared with a group. One it creates gets 0644, as Git's template gives
 /// it, less what the umask takes away.

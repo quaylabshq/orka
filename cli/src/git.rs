@@ -478,24 +478,13 @@ pub fn checkout_of(path: &Path, common: &Path) -> bool {
         .is_some_and(|found| found == [common, path])
 }
 
+/// Git's exclude file for the checkout at `root`: `info/exclude` in the Git
+/// folder its worktrees share, which the app's `env::files::exclude` finds
+/// with `git rev-parse --git-path`. Git follows a link there to what it
+/// points to; this path doesn't, so a pull can tell it is one.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
-    let output = git(
-        root,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "info/exclude",
-        ],
-    )?;
-    if !output.status.success() {
-        return Err(Error::failed("Can't find this checkout's Git exclude file"));
-    }
-    Ok(PathBuf::from(
-        String::from_utf8(output.stdout)
-            .map_err(|_| "Invalid Git path")?
-            .trim_end_matches(['\r', '\n']),
-    ))
+    let common = common_dir(root).ok_or("Can't find this checkout's Git exclude file")?;
+    Ok(common.join("info").join("exclude"))
 }
 
 #[cfg(test)]

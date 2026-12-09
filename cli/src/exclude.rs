@@ -117,9 +117,10 @@ pub struct Update {
 }
 
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
-/// of `info/exclude`, never `.gitignore`. The file is found the way the app's
-/// `env::files::exclude` finds it, so worktrees share it, and Git applies
-/// every block in every worktree. So a path stays in the blocks only while
+/// of `info/exclude`, never `.gitignore`. It is the file the app's
+/// `env::files::exclude` writes, so worktrees share it, and Git applies
+/// every block in every worktree. A link there, or an `info` folder that is
+/// one, may be shared with other repositories, so it is left alone. So a path stays in the blocks only while
 /// no checkout thencee can read has a file of yours there; otherwise it
 /// leaves every block. `OWN` always stays. `recorded` gives what thencee
 /// wrote or staged in a checkout, by path with its hash, or `None` when it
@@ -133,6 +134,14 @@ pub fn update(
     recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
 ) -> Result<Update> {
     let file = git::exclude_file(root)?;
+    for path in [file.parent(), Some(file.as_path())].into_iter().flatten() {
+        if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return Err(Error::failed(format!(
+                "{} is a link, which other repositories may share, so thencee left it alone",
+                display(path)
+            )));
+        }
+    }
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
