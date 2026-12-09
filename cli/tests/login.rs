@@ -740,6 +740,35 @@ fn a_credential_for_another_server_is_never_sent() {
     assert!(server.requests().is_empty());
 }
 
+/// Signing out with a credential stored for another server explains what
+/// happened to both sign-ins, without asking you to sign in.
+#[test]
+fn signing_out_a_credential_for_another_server_explains_both() {
+    let home = Home::new();
+    let server = service(ACCOUNT, CREDENTIAL);
+    home.sign_in(&server.origin, grant());
+    std::fs::write(
+        home.state("credentials.json"),
+        json!({"credential":OTHER_CREDENTIAL,"server":"https://elsewhere.example"}).to_string(),
+    )
+    .unwrap();
+    let run = home.run(&home.path, &["logout", "--json"]);
+    run.shows_no_secret();
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let warnings = run.json()["warnings"].clone();
+    let warning = warnings[0].as_str().unwrap();
+    assert!(
+        warning.starts_with(&format!(
+            "The stored thencee credential is for https://elsewhere.example, but thencee's settings name {}, so thencee didn't send it. It was removed from this machine without being revoked; sign it out on https://elsewhere.example if you no longer use it. The sign-in on {} stays valid until ",
+            server.origin, server.origin
+        )),
+        "{warning}"
+    );
+    assert!(!warning.contains("thencee login"), "{warning}");
+    assert!(!home.state("credentials.json").exists());
+    assert!(server.requests().is_empty());
+}
+
 #[test]
 fn status_is_cached_offline_and_expired_needs_sign_in() {
     let home = Home::new();

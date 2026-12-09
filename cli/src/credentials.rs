@@ -184,6 +184,12 @@ pub fn system_keyring() -> Box<dyn Keyring> {
     }
 }
 
+/// Why a credential stored for another server than the settings name wasn't
+/// sent.
+pub fn elsewhere(stored: &str, server: &str) -> String {
+    format!("The stored thencee credential is for {stored}, but thencee's settings name {server}, so thencee didn't send it.")
+}
+
 /// The credential as stored, with the server it is for. The two are kept
 /// together, so a sign-in interrupted between storing its credential and
 /// saving the settings can't pair the credential with another server.
@@ -235,6 +241,17 @@ impl<'a> Vault<'a> {
     /// The credential stored for `server`. One stored for another server is
     /// refused, so it is never sent to a server it wasn't made for.
     pub fn load(&self, store: Store, server: &str) -> Result<Option<Secret>> {
+        match self.stored(store)? {
+            Some((_, stored)) if stored != server => Err(Error::sign_in(format!(
+                "{} {SIGN_IN}",
+                elsewhere(&stored, server)
+            ))),
+            found => Ok(found.map(|(secret, _)| secret)),
+        }
+    }
+
+    /// The credential in `store`, with the server it is for.
+    pub fn stored(&self, store: Store) -> Result<Option<(Secret, String)>> {
         let stored = match store {
             Store::Keychain => self
                 .keyring
@@ -247,18 +264,9 @@ impl<'a> Vault<'a> {
                 .and_then(|text| serde_json::from_str::<Stored>(&text).ok()),
             Store::File => paths::read_json::<Stored>(&config::credentials_path()?)?,
         };
-        let Some(stored) =
-            stored.filter(|stored| is_credential(&stored.credential) && !stored.server.is_empty())
-        else {
-            return Ok(None);
-        };
-        if stored.server != server {
-            return Err(Error::sign_in(format!(
-                "The stored thencee credential is for {}, but thencee's settings name {server}, so thencee didn't send it. {SIGN_IN}",
-                stored.server
-            )));
-        }
-        Ok(Some(Secret(stored.credential)))
+        Ok(stored
+            .filter(|stored| is_credential(&stored.credential) && !stored.server.is_empty())
+            .map(|stored| (Secret(stored.credential), stored.server)))
     }
 
     /// Removes the secret from both places. Returns a warning when the
