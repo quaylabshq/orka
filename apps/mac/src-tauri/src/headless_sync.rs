@@ -94,8 +94,9 @@ enum Failure {
     /// 1: the launcher refused this version, with no update installing: it
     /// was withdrawn, or it crashed twice in ten minutes.
     LaunchRefused,
-    /// 6: another sync or project operation outlasted `--wait`.
-    Busy,
+    /// 6: another sync or project operation outlasted `--wait`, or session
+    /// storage maintenance is running. It carries which, as its message.
+    Busy(&'static str),
 }
 
 impl Failure {
@@ -106,7 +107,7 @@ impl Failure {
             Self::NotSignedIn => 3,
             Self::AccountMismatch { .. } | Self::ServiceMismatch { .. } => 4,
             Self::UpdateInProgress => 5,
-            Self::Busy => 6,
+            Self::Busy(_) => 6,
         }
     }
 
@@ -125,7 +126,7 @@ impl Failure {
             }
             Self::UpdateInProgress => sync::UPDATE_PENDING.into(),
             Self::LaunchRefused => "Open Orka to update or recover it.".into(),
-            Self::Busy => sync::SYNC_BUSY.into(),
+            Self::Busy(message) => (*message).into(),
         }
     }
 
@@ -138,7 +139,7 @@ impl Failure {
             Self::ServiceMismatch { .. } => "service_mismatch",
             Self::UpdateInProgress => "update_in_progress",
             Self::LaunchRefused => "launch_refused",
-            Self::Busy => "busy",
+            Self::Busy(_) => "busy",
         };
         let mut error = json!({"code": code, "message": self.message()});
         match self {
@@ -271,7 +272,7 @@ impl Request {
     /// launcher withdrew this version or it crashed twice in ten minutes.
     fn execute<G>(&self, launch: impl FnOnce() -> db::Result<Option<G>>) -> Result<Value, Failure> {
         let scope = self.guard()?;
-        let _launch = match launch().map_err(Failure::Failed)? {
+        let _launch = match launch().map_err(|error| self.failure(error))? {
             Some(launch) => launch,
             None if crate::host::get().update_pending() => {
                 return Err(Failure::UpdateInProgress);
@@ -315,11 +316,13 @@ impl Request {
         }))
     }
 
-    /// The failure for a sync error. When the account or service changed
-    /// before the pass started, the guard names the new one.
+    /// The failure for an error of the launch or the pass. When the account or
+    /// service changed before the pass started, the guard names the new one.
     fn failure(&self, error: String) -> Failure {
-        if error == sync::SYNC_BUSY {
-            return Failure::Busy;
+        for busy in [sync::SYNC_BUSY, session_cleanup::MAINTENANCE_RUNNING] {
+            if error == busy {
+                return Failure::Busy(busy);
+            }
         }
         if error == sync::UPDATE_PENDING {
             return Failure::UpdateInProgress;

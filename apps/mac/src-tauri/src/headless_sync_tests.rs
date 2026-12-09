@@ -696,6 +696,29 @@ fn an_update_that_starts_while_a_sync_waits_exits_5() {
 }
 
 #[test]
+fn session_storage_maintenance_keeps_a_sync_busy() {
+    use fs2::FileExt;
+    let mut f = Fixture::new();
+    let owner = sign_in(&mut f, "https://api.example.com");
+    // `--orka-clean-session-blobs --apply` holds the storage lock exclusively.
+    let cleanup = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(db::root().unwrap().join("session-storage.lock"))
+        .unwrap();
+    cleanup.try_lock_exclusive().unwrap();
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(|| session_cleanup::lock_runtime().map(Some)));
+    assert_eq!(code, 6, "{output}");
+    assert_eq!(output["error"]["code"], "busy");
+    assert_eq!(
+        output["error"]["message"],
+        "Orka session storage maintenance is running. Try again shortly."
+    );
+}
+
+#[test]
 fn a_pass_yields_to_a_waiting_project_operation_until_wait() {
     use fs2::FileExt;
     let mut f = Fixture::new();
