@@ -295,7 +295,14 @@ export const SettingsPermissions = forwardRef<
   }, [scope, record]);
   useEffect(() => {
     const catalog = query.data?.catalog;
-    if (
+    if (catalog?.knowledgeRoles) {
+      if (current.current) {
+        permissionDrafts.delete(scope);
+        setRecord(null);
+        setPhase("idle");
+        setError("");
+      }
+    } else if (
       catalog?.rolePolicies &&
       !current.current?.submission &&
       (!current.current ||
@@ -308,7 +315,7 @@ export const SettingsPermissions = forwardRef<
         revision: catalog.policyRevision,
       });
     if (catalog && !catalog.owner) setLost(true);
-  }, [query.data]);
+  }, [query.data, scope]);
   const catalog = query.data?.catalog;
   const converted = Boolean(
     catalog ? catalog.knowledgeRoles : project.knowledgeRoles,
@@ -397,6 +404,15 @@ export const SettingsPermissions = forwardRef<
       }
       return message;
     }
+  }
+  async function convertedElsewhere(cause: unknown, message: string) {
+    if (
+      serviceStatus(cause) !== 422 ||
+      !(await query.refresh())?.catalog.knowledgeRoles
+    )
+      return false;
+    if (active.current) setNotice(message);
+    return true;
   }
   async function loadLatest() {
     setPhase("loading-latest");
@@ -492,6 +508,9 @@ export const SettingsPermissions = forwardRef<
       if (/(?:400|422):/.test(message)) {
         setRecord({ ...record, submission: undefined });
         setPhase("failed");
+        const unsaved =
+          "This project now uses knowledge roles. Your permission changes weren’t saved.";
+        if (await convertedElsewhere(error, unsaved)) return unsaved;
         setError(message);
         return message;
       }
@@ -535,7 +554,15 @@ export const SettingsPermissions = forwardRef<
         setMigrationOpen(true);
       }
     } catch (error) {
-      if (active.current) setError(String(error));
+      if (
+        active.current &&
+        !(await convertedElsewhere(
+          error,
+          "This project now uses knowledge roles.",
+        )) &&
+        active.current
+      )
+        setError(String(error));
     } finally {
       locked.current = false;
     }

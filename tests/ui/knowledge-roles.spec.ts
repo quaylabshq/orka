@@ -307,6 +307,63 @@ test("confirming again keeps the operation until the choices change", async ({
   await expect(seat(settings, "Jamie Rivera")).toContainText("Contributor");
 });
 
+const convertElsewhere = (page: Page) =>
+  page.evaluate(() => {
+    (window as any).settingsControls.convertedElsewhere = true;
+  });
+
+test("a save refused because another Mac converted the project shows the roles", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+  });
+  await button(settings, "Permissions").click();
+  await choose(settings, "Member default memory access", "No access");
+  await convertElsewhere(page);
+  await button(settings, "Save changes").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await expect(button(settings, "Save changes")).toHaveCount(0);
+  await expect(settings.getByText(/Update Orka/)).toHaveCount(0);
+});
+
+test("reviewing access changes after another Mac converted the project shows the roles", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    legacy: true,
+  });
+  await button(settings, "Permissions").click();
+  await convertElsewhere(page);
+  await button(settings, "Review access changes").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await expect(button(settings, "Review access changes")).toHaveCount(0);
+  await expect(settings.getByText(/Update Orka/)).toHaveCount(0);
+});
+
+test("an unconfirmed save goes once another Mac converts the project", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "offline",
+  });
+  await button(settings, "Permissions").click();
+  await choose(settings, "Member default memory access", "No access");
+  await button(settings, "Save changes").click();
+  await expect(button(settings, "Check save outcome")).toBeVisible();
+  await convertElsewhere(page);
+  await button(settings, "Members").click();
+  await button(
+    page.getByRole("dialog", { name: "Save your changes?" }),
+    "Leave and check later",
+  ).click();
+  await button(settings, "Permissions").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await expect(button(settings, "Check save outcome")).toHaveCount(0);
+});
+
 test("an unconverted project tells everyone else that current permissions apply", async ({
   page,
 }) => {

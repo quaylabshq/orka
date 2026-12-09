@@ -503,6 +503,7 @@ export async function settingsFixture(
       failService: false,
       failSwitch: false,
       policyFailure: options.policyFailure ?? "",
+      convertedElsewhere: false,
       delay: options.delay ?? 0,
       update: options.update ?? { installedVersion: "0.3.0" },
       updateError: options.updateError ?? "",
@@ -1129,6 +1130,17 @@ export async function settingsFixture(
             return {};
           }
           if (command === "governance_command") {
+            // Another Mac converted the project to knowledge roles.
+            if (controls.convertedElsewhere && !catalog.knowledgeRoles) {
+              for (const member of catalog.members)
+                member.knowledgeRole =
+                  member.role === "member" ? "consumer" : "contributor";
+              catalog.policyRevision++;
+              Object.assign(catalog, {
+                knowledgeRoles: true,
+                knowledgeRole: ownRole(),
+              });
+            }
             if (args.action === "catalog") {
               const result = clone(catalog);
               // The catalog names an invite's role once the project converts,
@@ -1171,6 +1183,15 @@ export async function settingsFixture(
                     ...(operations.get(args.input.operationId) as object),
                   }
                 : { status: "not_found" };
+            // A converted project refuses the old role-policy endpoints.
+            if (
+              catalog.knowledgeRoles &&
+              (args.action === "save-role-policy" ||
+                args.action === "migration-preview")
+            )
+              throw new Error(
+                "422: This project now uses knowledge roles. Update Orka to change who can publish.",
+              );
             if (args.action === "save-role-policy") {
               const authorizedAtSubmission = catalog.role === "owner";
               await wait(options.saveDelay ?? 0);
