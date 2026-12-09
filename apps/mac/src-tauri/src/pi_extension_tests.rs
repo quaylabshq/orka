@@ -290,6 +290,35 @@ fn pi_older_than_1_6_needs_an_update() {
 }
 
 #[test]
+fn the_pi_orka_finds_must_be_1_6_or_later() {
+    let _lock = crate::tests::SERIAL
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let previous = std::env::var_os("ORKA_TEST_HOME");
+    std::env::set_var("ORKA_TEST_HOME", home.path());
+    // The first place Orka looks for Pi, as Pi's installer puts it there.
+    let cli = home.path().join(".local/bin/pi");
+    let statuses = ["1.5.2", "1.6.0", "1.7.0"].map(|reported| {
+        executable(&cli, &format!("#!/bin/sh\necho '{reported}'\n"));
+        let pi = Pi::current().unwrap();
+        (pi.setup.cli.clone(), pi.inspect(None).status)
+    });
+    match previous {
+        Some(value) => std::env::set_var("ORKA_TEST_HOME", value),
+        None => std::env::remove_var("ORKA_TEST_HOME"),
+    }
+    assert_eq!(
+        statuses,
+        [
+            (None, Status::HostUpdateRequired),
+            (Some(cli.clone()), Status::NotInstalled),
+            (Some(cli), Status::NotInstalled),
+        ]
+    );
+}
+
+#[test]
 fn install_keeps_skill_folders_that_differ_and_installs_the_rest() {
     let s = setup();
     let theirs = s.agent.join("skills/orka-operate/SKILL.md");
@@ -481,6 +510,7 @@ fn a_connector_the_person_deleted_stays_deleted() {
     // a new setup, which adds the connector.
     let removed = pi.remove().unwrap();
     assert_eq!(removed.message, None);
+    assert!(!removed.connector_removed);
     assert_eq!(s.calls().len(), 1);
     assert_eq!(pi.install(None).status, Status::Installed);
     assert_eq!(s.calls().len(), 2);
@@ -548,6 +578,7 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
     assert!(!removed.removable);
     assert_eq!(removed.installed_version, None);
     assert_eq!(removed.message, None);
+    assert!(removed.connector_removed);
     assert_eq!(
         removed.kept,
         [shown(&s.agent.join("skills/orka-team-sessions"))]
@@ -571,6 +602,7 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
     fs::write(s.mcp(), theirs).unwrap();
     let removed = pi.remove().unwrap();
     assert!(removed.message.is_some());
+    assert!(!removed.connector_removed);
     assert_eq!(fs::read_to_string(s.mcp()).unwrap(), theirs);
     assert_eq!(s.calls().len(), 3);
 
@@ -599,6 +631,7 @@ fn remove_deletes_only_unchanged_files_and_the_connector_orka_registered() {
         Some("Pi couldn’t remove Orka’s connector. Check that Pi opens, then try again.")
     );
     assert!(s.agent.join(SIDECAR).is_file());
+    assert_eq!(s.sidecar()["connected"], true);
     assert!(s.agent.join("extensions/orka/index.ts").is_file());
 
     // An unreadable sidecar can still be removed.
@@ -644,6 +677,39 @@ fn remove_fails_with_its_reason_when_the_extension_folder_became_a_link() {
     assert!(!after.removable);
     assert_eq!(pi.registered(), None);
     assert_eq!(fs::read_dir(s.agent.join("skills")).unwrap().count(), 0);
+}
+
+#[test]
+fn an_update_after_a_failed_remove_registers_the_connector_again() {
+    let s = setup();
+    let pi = s.pi(ORKA);
+    pi.install(None);
+    let locked = s.agent.join("skills/orka-team-sessions");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let removed = pi.remove();
+    let between = pi.inspect(None);
+    let updated = pi.check_or_update(true, None);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(
+        removed.err().unwrap(),
+        format!(
+            "Couldn’t delete {}. Check that you can change {}, then try again.",
+            shown(&locked.join("SKILL.md")),
+            shown(&locked)
+        )
+    );
+    assert!(s.calls()[1].ends_with("|mcp remove orka"));
+    // Orka removed the connector, so the setup isn't complete without it.
+    assert_eq!(between.status, Status::UpdateAvailable);
+    assert_eq!(updated.status, Status::Updated, "{:?}", updated.message);
+    assert_eq!(s.calls().len(), 3);
+    assert_eq!(
+        pi.registered(),
+        Some(Some(vec![ORKA.into(), "--orka-plugin".into()]))
+    );
+    assert_eq!(s.sidecar()["connected"], true);
+    assert_eq!(pi.inspect(None).status, Status::UpToDate);
 }
 
 #[test]

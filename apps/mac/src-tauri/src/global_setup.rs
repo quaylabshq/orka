@@ -548,13 +548,35 @@ pub(super) trait Assistant {
         // Even after a failure, record the files Orka wrote so far, so an
         // update or removal still recognizes them.
         let saved = if outcome.is_ok() || recorded.is_some() || sidecar.files != before {
-            let (_, target) = owned(&base, Self::SIDECAR)?;
-            let bytes = serde_json::to_vec_pretty(&sidecar).map_err(|e| e.to_string())?;
-            db::atomic(&target, &bytes).map_err(|_| Problem::Write(target))
+            self.save(&base, &sidecar)
         } else {
             Ok(())
         };
         outcome.and(saved).map(|()| plan.kept)
+    }
+
+    /// Writes the sidecar into `base`, the assistant's folder.
+    fn save(&self, base: &Path, sidecar: &Sidecar) -> std::result::Result<(), Problem> {
+        let (_, target) = owned(base, Self::SIDECAR)?;
+        let bytes = serde_json::to_vec_pretty(sidecar).map_err(|e| e.to_string())?;
+        db::atomic(&target, &bytes).map_err(|_| Problem::Write(target))
+    }
+
+    /// Records whether Orka's connector is registered, so that an install or
+    /// update adds back a connector Orka removed, but not one the person
+    /// deleted. A sidecar behind a link Orka won't follow needs no record: it
+    /// stops counting once that link moves away.
+    fn record_connected(&self, connected: bool) -> std::result::Result<(), Problem> {
+        let folder = &self.setup().folder;
+        match self.recorded() {
+            Recorded::Found(mut sidecar)
+                if sidecar.connected != connected && owned(folder, Self::SIDECAR).is_ok() =>
+            {
+                sidecar.connected = connected;
+                self.save(folder, &sidecar)
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The steps of `apply` after planning. `sidecar.files` follows each file

@@ -154,17 +154,28 @@ impl Assistant for Pi {
 
     /// Removes the connector entry while it runs an Orka app for this
     /// profile, then Orka's files. The result lists what is left under Orka's
-    /// names, and says when an `orka` connector stays.
+    /// names, and says whether the connector went or an `orka` one stays.
     fn remove(&self) -> Result<HostStatus> {
+        let explain = |problem: Problem| problem.explain(&Self::WORDS, true);
+        let mut unregistered = false;
         // First, so that a plugin folder Orka can't reach doesn't leave the
         // connector behind once the person moves it away.
         if let (Some(cli), Some(Some(command))) = (&self.setup.cli, self.registered()) {
             if !matches!(self.recorded(), Recorded::Missing) && self.runs_orka(&command) {
-                self.unregister(cli)
-                    .map_err(|problem| problem.explain(&Self::WORDS, true))?;
+                // Recorded before the connector goes, so that if a file then
+                // can't be removed, Install or Update registers it again.
+                self.record_connected(false).map_err(explain)?;
+                if let Err(problem) = self.unregister(cli) {
+                    // The entry is still there. Failing to say so again only
+                    // means the next install records it.
+                    let _ = self.record_connected(true);
+                    return Err(explain(problem));
+                }
+                unregistered = true;
             }
         }
         let mut status = self.remove_files()?;
+        status.connector_removed = unregistered;
         if self.registered().is_some() {
             status.message = Some(
                 "The orka connector stays in Pi’s configuration until you remove it there.".into(),

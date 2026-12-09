@@ -85,6 +85,9 @@ pub struct HostStatus {
     /// Orka's setup files are present, so Remove can take them away.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     removable: bool,
+    /// Remove also took Orka's connector out of the assistant's configuration.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    connector_removed: bool,
 }
 
 impl HostStatus {
@@ -96,6 +99,7 @@ impl HostStatus {
             message: None,
             kept: Vec::new(),
             removable: false,
+            connector_removed: false,
         }
     }
 }

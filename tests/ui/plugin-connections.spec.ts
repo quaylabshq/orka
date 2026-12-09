@@ -1034,6 +1034,7 @@ for (const viewport of [
           "~/.pi/agent/skills/orka-operate",
           "~/.pi/agent/skills/orka-share-selected",
         ],
+        removeConnector: true,
       },
     });
     await settings
@@ -1099,7 +1100,7 @@ for (const viewport of [
       .getByRole("button", { name: "Install Orka plugin for Pi", exact: true })
       .click();
     await expect(plugins).toContainText(
-      "Restart Pi or run /reload to use the plugin.",
+      "Restart Pi or run /reload to use the extension.",
     );
     await expect(plugins.getByText(removed, { exact: true })).toHaveCount(0);
     await expect(remove).toBeEnabled();
@@ -1168,6 +1169,16 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
     name: "Remove Orka plugin from Pi",
     exact: true,
   });
+  await page.setViewportSize({ width: 900, height: 640 });
+  const status = await plugins
+    .getByText("Not found on this Mac · Orka plugin files remain", {
+      exact: true,
+    })
+    .boundingBox();
+  const action = await remove.boundingBox();
+  expect(status && action).toBeTruthy();
+  expect(action!.x).toBeGreaterThanOrEqual(status!.x + status!.width);
+  expect(action!.y).toBeLessThan(status!.y + status!.height);
   await remove.click();
   await expect(plugins.getByRole("alert")).toHaveText(reason);
   await expectPathsWrapAtSlashes(plugins.getByRole("alert"));
@@ -1182,6 +1193,42 @@ test("says when Pi keeps its connector and retries a failed Pi removal", async (
     }),
   ).toBeVisible();
   await expect(remove).toHaveCount(0);
+});
+
+test("names only what Remove took from Pi when the connector was already gone", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    noProjects: true,
+    pluginUpdates: {
+      status: pluginReport(
+        { host: "codex", status: "up_to_date", installedVersion: "0.3.3" },
+        { host: "claude", status: "up_to_date", installedVersion: "0.3.3" },
+        {
+          host: "pi",
+          status: "up_to_date",
+          installedVersion: "0.3.3",
+          removable: true,
+        },
+      ),
+    },
+  });
+  await settings
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
+  const plugins = page.getByRole("region", {
+    name: "Orka plugin",
+    exact: true,
+  });
+  await plugins
+    .getByRole("button", { name: "Remove Orka plugin from Pi", exact: true })
+    .click();
+  await expect(
+    plugins.getByText("Removed Orka’s extension and skills from Pi.", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(plugins).not.toContainText("connector");
 });
 
 test("asks for a newer Pi before installing", async ({ page }) => {

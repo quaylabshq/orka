@@ -32,32 +32,29 @@ const PARENT = "ORKA_PI_PARENT_PID";
 const ANNOUNCED = Symbol.for("orka.pi.announced");
 
 type Payload = Record<string, unknown>;
-interface Settings {
-  command: string;
-  profile: string;
-}
-export interface Context {
+type Settings = { command: string; profile: string };
+type Context = {
   cwd: string;
   sessionManager: {
     getSessionId: () => string;
     getSessionFile: () => string | undefined;
     getEntries: () => readonly { type: string }[];
   };
-}
-interface Events {
+};
+type Events = {
   session_start: { reason: string };
   before_agent_start: { prompt: string; messageType?: string };
   agent_settled: unknown;
   session_shutdown: { reason: string };
-}
-export interface ExtensionAPI {
+};
+type ExtensionAPI = {
   on: <Name extends keyof Events>(
     name: Name,
     handler: (event: Events[Name], ctx: Context) => unknown,
   ) => void;
-}
+};
 
-function settings() {
+function settings(): Settings | undefined {
   try {
     const sidecar = join(
       dirname(fileURLToPath(import.meta.url)),
@@ -68,7 +65,7 @@ function settings() {
       command &&
       typeof profile === "string" &&
       profile
-      ? ({ command, profile } satisfies Settings)
+      ? { command, profile }
       : undefined;
   } catch {
     return undefined;

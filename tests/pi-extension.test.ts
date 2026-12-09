@@ -13,8 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type extension from "../plugins/orka/pi/index.js";
-import type { Context, ExtensionAPI } from "../plugins/orka/pi/index.js";
 
+// The extension keeps Pi's types to itself, within the syntax Pi's loader
+// was checked against.
+type ExtensionAPI = Parameters<typeof extension>[0];
+type Context = Parameters<Parameters<ExtensionAPI["on"]>[1]>[1];
 type Handler = (event: unknown, ctx: Context) => unknown;
 const PARENT = "ORKA_PI_PARENT_PID";
 

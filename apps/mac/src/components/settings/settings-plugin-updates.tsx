@@ -37,6 +37,7 @@ interface PluginHostUpdate {
   message?: string;
   kept?: string[];
   removable?: boolean;
+  connectorRemoved?: boolean;
 }
 
 export interface PluginUpdateStatus {
@@ -137,10 +138,15 @@ function PathText({ text }: { text: string }) {
   );
 }
 
-function removedNote({ host, kept = [], message }: PluginHostUpdate) {
+function removedNote({
+  host,
+  kept = [],
+  message,
+  connectorRemoved,
+}: PluginHostUpdate) {
   const except = kept.length ? `, except ${keptPaths(kept)}` : "";
   return host === "pi"
-    ? `Removed Orka’s ${message ? "extension and skills" : "extension, skills and connector"} from Pi${except}.${message ? ` ${message}` : ""}`
+    ? `Removed Orka’s ${connectorRemoved ? "extension, skills and connector" : "extension and skills"} from Pi${except}.${message ? ` ${message}` : ""}`
     : `Removed Orka’s plugin and skills from ${hostNames[host]}${except}. The orka connector stays in ${hostNames[host]}’s configuration until you delete it there.`;
 }
 
@@ -409,7 +415,7 @@ export function SettingsPluginUpdates() {
         <div className="connector-card-section">
           <p aria-live="polite">
             Restart Pi or run /reload to use the{" "}
-            {reloadPi === "updated" ? "update" : "plugin"}.
+            {reloadPi === "updated" ? "update" : "extension"}.
           </p>
         </div>
       )}

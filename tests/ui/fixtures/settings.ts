@@ -91,6 +91,7 @@ export async function settingsFixture(
       removeError?: boolean | string;
       removeKept?: string[];
       removeMessage?: string;
+      removeConnector?: boolean;
       afterRemoveError?: PluginUpdateStatus["hosts"][number];
     };
     role?: "owner" | "admin" | "member";
@@ -805,6 +806,7 @@ export async function settingsFixture(
               installedVersion: null,
               kept: options.pluginUpdates?.removeKept,
               message: options.pluginUpdates?.removeMessage,
+              connectorRemoved: options.pluginUpdates?.removeConnector,
             };
             const report = controls.pluginUpdateStatus;
             report.hosts = report.hosts.map((entry) =>
