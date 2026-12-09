@@ -18,22 +18,11 @@ pub(crate) async fn serve(listener: TcpListener, expected: Vec<(&'static str, Va
 
 /// Reads one request: its method and path, and its JSON body or null.
 pub(crate) async fn read_request(socket: &mut BufReader<TcpStream>) -> (String, Value) {
-    let mut line = String::new();
-    socket.read_line(&mut line).await.unwrap();
-    let route = line.trim_end().trim_end_matches(" HTTP/1.1").to_owned();
-    let mut length = 0;
-    loop {
-        line.clear();
-        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            if name.eq_ignore_ascii_case("content-length") {
-                length = value.trim().parse().unwrap();
-            }
-        }
-    }
+    let (route, headers) = read_head(socket).await;
+    let length = headers
+        .iter()
+        .find(|(name, _)| name == "content-length")
+        .map_or(0, |(_, value)| value.parse().unwrap());
     let mut bytes = vec![0; length];
     socket.read_exact(&mut bytes).await.unwrap();
     let body = if bytes.is_empty() {
@@ -42,6 +31,27 @@ pub(crate) async fn read_request(socket: &mut BufReader<TcpStream>) -> (String, 
         serde_json::from_slice(&bytes).unwrap()
     };
     (route, body)
+}
+
+/// Reads a request's method and path, and its headers with lowercase names.
+pub(crate) async fn read_head(
+    socket: &mut BufReader<TcpStream>,
+) -> (String, Vec<(String, String)>) {
+    let mut line = String::new();
+    socket.read_line(&mut line).await.unwrap();
+    let route = line.trim_end().trim_end_matches(" HTTP/1.1").to_owned();
+    let mut headers = Vec::new();
+    loop {
+        line.clear();
+        assert_ne!(socket.read_line(&mut line).await.unwrap(), 0);
+        if line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.to_ascii_lowercase(), value.trim().to_owned()));
+        }
+    }
+    (route, headers)
 }
 
 pub(crate) async fn respond(mut socket: BufReader<TcpStream>, status: u16, response: &Value) {

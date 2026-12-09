@@ -614,7 +614,7 @@ describe("Needs you", () => {
     ]);
   });
 
-  test("groups every project and identifies a lone group outside the selected project", () => {
+  test("names each project group regardless of the selected project", () => {
     const both = panel({
       resources: [
         ...conflicted.resources!,
@@ -657,13 +657,13 @@ describe("Needs you", () => {
       name: "Needs you, 2 items",
       indicator: { kind: "dot", tone: "amber" },
     });
-    expect(panel(conflicted).needsYou[0].label).toBeNull();
+    expect(panel(conflicted).needsYou[0].label).toBe("Product");
     expect(panel(conflicted, [], { projectId: "two" }).needsYou[0].label).toBe(
       "Product",
     );
   });
 
-  test("missing folders come before other notifications across project groups", () => {
+  test("a project with a missing folder comes first and keeps its other notifications", () => {
     const result = panel(
       {
         ...conflicted,
@@ -678,21 +678,34 @@ describe("Needs you", () => {
             folderState: "reconnect",
           },
         ],
+        resources: [
+          ...conflicted.resources!,
+          resource("notes", "two", "plan", "Docs notes"),
+        ],
+        outbox: [
+          {
+            id: "up",
+            project: "two",
+            resourceId: "notes",
+            error: "403: Docs access changed",
+          },
+        ],
       },
       [],
       { refreshError: "Snapshot unavailable" },
     );
     expect(
-      result.needsYou.flatMap((group) =>
-        group.rows.map((row) => [group.projectId, row.kind]),
-      ),
+      result.needsYou.map(({ projectId, rows }) => [
+        projectId,
+        rows.map((row) => row.kind),
+      ]),
     ).toEqual([
-      ["two", "folder"],
-      ["three", "folder"],
-      [null, "refreshError"],
-      ["one", "conflict"],
+      ["two", ["folder", "uploadRejected"]],
+      ["three", ["folder"]],
+      [null, ["refreshError"]],
+      ["one", ["conflict"]],
     ]);
-    expect(result.needsYouCount).toBe(4);
+    expect(result.needsYouCount).toBe(5);
   });
 
   test("a missing folder absorbs its scan errors and keeps the project's other rows", () => {

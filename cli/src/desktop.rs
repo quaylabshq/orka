@@ -82,7 +82,7 @@ fn candidates(
         // The NSIS installer runs per user and installs into %LOCALAPPDATA%\<productName>.
         found.extend(local_app_data.map(|path| path.join("Orka").join("uninstall.exe")));
     }
-    // The app's data root, from `db::base_root`.
+    // The app's data root, from `db::default_base_root`.
     (found, data.map(|path| path.join("com.orka.v1")))
 }
 

@@ -100,7 +100,7 @@ pub fn change(id: &str, project: &str, device: &str, base: u64, resource: &Value
     json!({"version":2,"id":id,"projectId":project,"deviceId":device,"baseRevision":base,"resource":resource})
 }
 
-/// Mirrors `selective_sharing::payload_hash` without the legacy review branch,
+/// Mirrors `db::payload_hash` without the legacy review branch,
 /// which only applies to shares the app queued before reviews existed.
 pub fn payload_hash(change: &Value, require_approval: bool) -> String {
     if require_approval {

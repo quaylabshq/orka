@@ -1,6 +1,6 @@
 use crate::{
-    auth,
     db::{self, Result},
+    host::TokenSource,
     indexer, native, packages,
     sync_queue::{Outcome, Priority, SyncQueue, WORKSPACE},
     sync_schedule::Interval,
@@ -65,6 +65,15 @@ pub(crate) async fn request_at(
     method: &str,
     path: &str,
 ) -> Result<reqwest::RequestBuilder> {
+    request_with(crate::host::get().tokens(), owner, base, method, path).await
+}
+async fn request_with(
+    tokens: &dyn TokenSource,
+    owner: &str,
+    base: &str,
+    method: &str,
+    path: &str,
+) -> Result<reqwest::RequestBuilder> {
     db::validate_url(base)?;
     Ok(reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -79,7 +88,8 @@ pub(crate) async fn request_at(
         )
         .header("X-Orka-Governance", "1")
         .bearer_auth(
-            auth::token_for_service(owner, base)
+            tokens
+                .token(owner, base)
                 .await
                 .map_err(|e| format!("Sync authentication: {e}"))?,
         ))
@@ -4071,10 +4081,15 @@ async fn heartbeat() -> Result<()> {
     })
     .await
 }
+/// Whether background sync is on before the user chooses: only for the
+/// default profile on macOS.
+pub(crate) fn background_default() -> bool {
+    cfg!(target_os = "macos") && crate::host::get().profile() == "default"
+}
 pub(crate) fn foreground_enabled(db: &rusqlite::Connection) -> Result<bool> {
     let enabled = db::get(db, "background")?.as_bool().unwrap_or_else(|| {
         crate::onboarding::snapshot(db)
-            .map(|v| v["active"] != true && crate::profiles::background_default())
+            .map(|v| v["active"] != true && background_default())
             .unwrap_or(false)
     });
     Ok(!enabled && db::get(db, "backgroundHandoff")? != true)
@@ -4103,6 +4118,23 @@ pub fn start_foreground() {
 pub async fn run() {
     run_mode(false).await;
 }
+/// A digest of this Mac's network interfaces, or nothing where there is no
+/// such probe.
+fn network_state() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("/usr/sbin/scutil")
+            .arg("--nwi")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| db::digest(&o.stdout))
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_os = "macos"))]
+    String::new()
+}
+
 async fn run_mode(foreground: bool) {
     let Ok(lock) = db::daemon_lock() else { return };
     if lock.try_lock_exclusive().is_err() {
@@ -4115,7 +4147,7 @@ async fn run_mode(foreground: bool) {
     let _worktrees = crate::worktree_integration::Poll::start();
     let mut network = String::new();
     loop {
-        if !foreground && crate::updates::installation_pending() {
+        if !foreground && crate::host::get().update_pending() {
             return;
         }
         let Ok(db) = db::open() else {
@@ -4134,13 +4166,7 @@ async fn run_mode(foreground: bool) {
             .to_string();
         let reconnect = if !user.is_empty() && Instant::now() >= network_poll {
             network_poll = Instant::now() + Duration::from_secs(10);
-            let state = std::process::Command::new("/usr/sbin/scutil")
-                .arg("--nwi")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| db::digest(&o.stdout))
-                .unwrap_or_default();
+            let state = network_state();
             let changed = !network.is_empty() && !state.is_empty() && network != state;
             network = state;
             changed
@@ -4212,6 +4238,58 @@ pub fn capture_held(db: &rusqlite::Connection, project: &str) -> Result<bool> {
     };
     prepare_local(db, &saved)?;
     scan_held(db, &saved)
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+    use crate::{host::TokenFuture, test_http::read_head};
+    use tokio::io::{AsyncWriteExt, BufReader};
+
+    struct StaticToken;
+
+    impl TokenSource for StaticToken {
+        fn token<'a>(&'a self, _: &'a str, _: &'a str) -> TokenFuture<'a> {
+            Box::pin(async { Ok("static-token".to_owned()) })
+        }
+        fn fresh_token(&self, _: &str, _: &str) -> Result<Option<String>> {
+            Ok(Some("static-token".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_carry_the_token_and_governance_header_and_refuse_redirects() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = BufReader::new(socket);
+            let head = read_head(&mut socket).await;
+            socket
+                .write_all(b"HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            head
+        });
+        let response = request_with(&StaticToken, "owner", &origin, "GET", "/v2/instance")
+            .await
+            .unwrap()
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        let (route, headers) = server.await.unwrap();
+        assert_eq!(route, "GET /v2/instance");
+        for header in [
+            ("authorization", "Bearer static-token"),
+            ("x-orka-governance", "1"),
+        ] {
+            assert!(
+                headers.contains(&(header.0.to_owned(), header.1.to_owned())),
+                "{headers:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5247,7 +5325,7 @@ mod queue_tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let owner = uuid::Uuid::new_v4().to_string();
         db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
-        auth::test_session(
+        crate::auth::test_session(
             &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
         )
         .unwrap();

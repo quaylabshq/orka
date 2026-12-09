@@ -1563,15 +1563,15 @@ fn forwarded_webview_events_do_not_repeat_native_sign_in_delivery() {
     assert!(!bob.join("focus").exists());
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _lock: MutexGuard<'static, ()>,
     _home: tempfile::TempDir,
-    root: PathBuf,
-    db: rusqlite::Connection,
-    project: Value,
+    pub(crate) root: PathBuf,
+    pub(crate) db: rusqlite::Connection,
+    pub(crate) project: Value,
 }
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_home(tempfile::tempdir().unwrap())
     }
 

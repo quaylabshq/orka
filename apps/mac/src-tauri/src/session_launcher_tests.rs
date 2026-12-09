@@ -2943,15 +2943,16 @@ fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
     db::upsert(&f.db, "resources", &decision_id, project_id, &decision).unwrap();
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
-    let snapshot = crate::commands::inspection_source(&f.db, id, None)
+    let snapshot = crate::transcript::inspection_source(&f.db, id, None)
         .unwrap()
         .read(&f.db)
         .unwrap();
     assert!(snapshot.is_live());
-    let hash = crate::commands::session_snapshot_hash(&snapshot.resource);
+    let hash = crate::transcript::session_snapshot_hash(&snapshot.resource);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let copy = |conflict_id| {
-        let selected = crate::commands::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
+        let selected =
+            crate::transcript::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
         runtime
             .block_on(crate::commands::session_handoff_prompt(
                 id.into(),

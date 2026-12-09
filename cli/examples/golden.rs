@@ -1,5 +1,5 @@
 //! Writes the golden fixtures in `tests/fixtures` from copies of the desktop
-//! app's own code in `apps/mac/src-tauri/src`, taken at 9a6efeb. Functions are
+//! app's own code in `apps/mac/src-tauri/src`, as it is at 40be9eb. Functions are
 //! copied as they are, named after their originals; SQLite reads become the
 //! same filter and order over a list, and blob reads a map lookup. The tests
 //! compare thencee with these files. The copies don't follow the app:
@@ -549,7 +549,7 @@ pub fn publication_resource(project: &str, resource: &Value) -> Result<Value> {
     Ok(resource)
 }
 
-// selective_sharing::payload_hash without a legacy review
+// db::payload_hash without a legacy review
 fn payload_hash(change: &Value, require_approval: bool) -> String {
     if require_approval {
         digest(
@@ -903,13 +903,13 @@ fn main() -> Result<()> {
     write(
         "pull-layout.json",
         &json!({
-            "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, plans::unknown_source, indexer::source_memory_index and memory_context::catalog at 9a6efeb, run on pull-scenario.json. Paths are relative to the checkout; the index's File: lines are absolute under /checkout.",
+            "generatedFrom": "Copies of the desktop app's sync::materialize_install destinations, sync::project_memory, plans::destination, plans::unknown_source, indexer::source_memory_index and memory_context::catalog at 40be9eb, run on pull-scenario.json. Paths are relative to the checkout; the index's File: lines are absolute under /checkout.",
             "ungoverned": layout(&items, false)?,
             "governed": layout(&items, true)?,
         }),
     )?;
     let mut share = share_cases()?;
-    share["generatedFrom"] = json!("Copies of the desktop app's indexer::collect (catalog-only) and indexer::scanned_sources, sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and selective_sharing::payload_hash at 9a6efeb. exposedSources is what governance::prepare_context records at the checkout root after pull-scenario.json syncs.");
+    share["generatedFrom"] = json!("Copies of the desktop app's indexer::collect (catalog-only) and indexer::scanned_sources, sources::resource_id, context_sharing::publication_resource, the change in selective_sharing::preview_from_local_with_progress and db::payload_hash at 40be9eb. exposedSources is what governance::prepare_context records at the checkout root after pull-scenario.json syncs.");
     write("share-payload.json", &share)?;
     Ok(())
 }

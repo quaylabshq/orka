@@ -1,7 +1,7 @@
 use crate::{
     db::{self, Result},
-    env,
     governance::DetachProject,
+    host::Progress,
     sync,
     sync_queue::{Priority, SyncQueue},
 };
@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs::{File, OpenOptions},
+    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -77,7 +78,7 @@ impl Sharing {
 }
 
 pub fn sharing_allowed(project: &Value, kind: &str) -> bool {
-    if kind == "env" && !env::enabled() {
+    if kind == "env" && !crate::host::get().env_enabled() {
         return false;
     }
     if !matches!(kind, "memory" | "skill" | "session" | "plan" | "env") {
@@ -286,7 +287,7 @@ pub fn wait_for_lock(timeout: Duration) -> Result<File> {
 pub const FOREGROUND_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 pub async fn wait_for_lock_async(timeout: Duration) -> Result<File> {
-    tauri::async_runtime::spawn_blocking(move || wait_for_lock(timeout))
+    tokio::task::spawn_blocking(move || wait_for_lock(timeout))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -537,7 +538,7 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     retry_legacy_denials(&tx)?;
     tx.commit().map_err(|e| e.to_string())?;
     if revoked {
-        env::clear();
+        crate::host::get().clear_env();
     }
     for id in detached {
         db.detach_project(&id)?;
@@ -593,7 +594,7 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     crate::scan_cache::clear_project(&tx, id)?;
     crate::sync::clear_reconciliation(&tx, id)?;
     tx.commit().map_err(|e| e.to_string())?;
-    env::clear();
+    crate::host::get().clear_env();
     Ok(())
 }
 
@@ -632,7 +633,7 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     SyncQueue::request(&tx, id, Priority::User, "project")?;
     tx.commit().map_err(|e| e.to_string())?;
     if kind == "env" {
-        env::clear();
+        crate::host::get().clear_env();
     }
     Ok(sharing)
 }
@@ -800,7 +801,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             if let Ok(remote) = sync::api_as(&owner, "GET", CATALOG_PATH, None).await {
                 merge_catalog(&db, &remote)?;
             }
-            env::clear();
+            crate::host::get().clear_env();
         }
         "sharing" => {
             active(&db, id)?;
@@ -812,7 +813,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                 .ok_or("Project not found")?;
             project["sharing"] = json!(sharing);
             db::upsert(&db, "projects", id, id, &project)?;
-            env::clear();
+            crate::host::get().clear_env();
         }
         "remove" => remove_local(&db, id)?,
         "show" => {
@@ -842,7 +843,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             )
             .await?;
             db.leave(id)?;
-            env::clear();
+            crate::host::get().clear_env();
         }
         "archive" | "restore" | "delete" | "purge" | "rename" => {
             if action == "rename" {
@@ -868,7 +869,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             let receipt =
                 sync::api_as(&owner, "POST", "/v2/projects/action", Some(&request)).await?;
             if action != "rename" {
-                env::clear();
+                crate::host::get().clear_env();
             }
             if action == "restore" {
                 apply_restore_receipt(&db, id, &receipt)?;
@@ -905,4 +906,181 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
     }
     SyncQueue::request(&db, id, Priority::User, "project")?;
     Ok(json!({"ok":true}))
+}
+
+pub(crate) static PROJECT_SETUP_CANCEL: AtomicU64 = AtomicU64::new(0);
+const PROJECT_SETUP_WAIT: Duration = Duration::from_secs(10 * 60);
+
+async fn project_setup_lock(progress: Option<&dyn Progress>) -> Result<File> {
+    let Some(progress) = progress else {
+        return lock();
+    };
+    let generation = PROJECT_SETUP_CANCEL.load(Ordering::SeqCst);
+    if let Some(lock) = try_lock()? {
+        return Ok(lock);
+    }
+    let account = setup_account()?;
+    progress.report(json!({"waiting": true}));
+    let lock = tokio::task::spawn_blocking(move || {
+        wait_for_lock_unless(PROJECT_SETUP_WAIT, || {
+            PROJECT_SETUP_CANCEL.load(Ordering::SeqCst) != generation
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if setup_account()? != account {
+        return Err(
+            "Your account or service changed while waiting for sync. Nothing was changed.".into(),
+        );
+    }
+    progress.report(json!({"waiting": false}));
+    Ok(lock)
+}
+fn setup_account() -> Result<(Value, Value)> {
+    let db = db::open()?;
+    Ok((
+        db::get(&db, "user")?,
+        db::get(&db, "config")?["apiUrl"].clone(),
+    ))
+}
+pub(crate) async fn cloud_action_scoped(
+    action: String,
+    input: Value,
+    scope: Option<(&str, &str)>,
+    progress: Option<&dyn Progress>,
+) -> Result<Value> {
+    let adding = action == "create" || action == "join";
+    let sharing = if adding {
+        Some(if input.get("sharing").is_some() {
+            serde_json::from_value::<Sharing>(input["sharing"].clone())
+                .map_err(|_| "Invalid project sharing choices")?
+        } else {
+            Sharing::new_project()
+        })
+    } else {
+        None
+    };
+    let _lock = if adding {
+        Some(project_setup_lock(progress).await?)
+    } else {
+        None
+    };
+    if let Some((owner, service)) = scope {
+        let db = db::open()?;
+        if db::get(&db, "user")? != owner || db::get(&db, "config")?["apiUrl"] != service {
+            return Err("Account or service changed. Reopen onboarding.".into());
+        }
+    }
+    let mut request = input;
+    if adding {
+        request
+            .as_object_mut()
+            .ok_or("Invalid project input")?
+            .remove("sharing");
+    }
+    if action == "join" {
+        if let Some(service) = request
+            .as_object_mut()
+            .and_then(|input| input.remove("serviceUrl"))
+        {
+            let config = db::get(&db::open()?, "config")?;
+            validate_invite_service(&service, &config["apiUrl"])?;
+        }
+    }
+    if action == "create" {
+        if let Ok(caps) = sync::api("GET", "/v2/projects/capabilities", None).await {
+            if caps["governance"] == 1 {
+                request["governance"] = json!(1);
+            }
+            if caps["rolePolicies"] == 1 {
+                request["rolePolicies"] = json!(1);
+            }
+        }
+    }
+    let path = project_endpoint(&action)?;
+    let mut r = sync::api("POST", path, Some(&request)).await?;
+    if let Some(sharing) = sharing {
+        let id = r["id"].as_str().ok_or("Missing project")?;
+        let db = db::open()?;
+        let mut project = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| json!({"id":id,"name":request["name"].as_str().unwrap_or("Joined project"),"role":if action == "create" {"owner"} else {"member"}}));
+        project["sharing"] = json!(sharing);
+        if !project["sources"].is_array() {
+            project["sources"] = json!([]);
+        }
+        db::upsert(&db, "projects", id, id, &project)?;
+        SyncQueue::request(&db, id, Priority::User, "project")?;
+        if let Ok(list) = sync::api("GET", CATALOG_PATH, None).await {
+            merge_catalog(&db, &list)?;
+        }
+        let current = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+            .into_iter()
+            .next()
+            .unwrap_or(Value::Null);
+        if (action == "create"
+            || current["sources"].as_array().is_some_and(|sources| {
+                sources
+                    .iter()
+                    .any(|source| source["repository"]["id"].is_string())
+            }))
+            && sync::api("GET", "/v2/instance", None)
+                .await
+                .is_ok_and(|caps| caps["repositories"]["github"] == 1)
+        {
+            r["repositorySetup"] = json!(true);
+        }
+    }
+    Ok(r)
+}
+
+pub(crate) fn project_endpoint(action: &str) -> Result<&'static str> {
+    Ok(match action {
+        "create" => "/v2/projects",
+        "invite" => "/v2/invites",
+        "revoke-invite" => "/v2/invites/revoke",
+        "preview-invite" => "/v2/invites/preview",
+        "join" => "/v2/join",
+        _ => return Err("Unknown project action".into()),
+    })
+}
+
+fn validate_invite_service(expected: &Value, current: &Value) -> Result<()> {
+    let expected = db::validate_url(expected.as_str().ok_or("Invalid invite service")?)?;
+    let current = db::validate_url(current.as_str().ok_or("Configure the service")?)?;
+    if expected.as_str().trim_end_matches('/') != current.as_str().trim_end_matches('/') {
+        return Err(
+            "Switch to the invite's service and sign in before joining this project".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod invite_tests {
+    use super::*;
+
+    #[test]
+    fn invites_are_bound_to_the_selected_service() {
+        assert!(validate_invite_service(
+            &json!("https://ORKA.example:443/"),
+            &json!("https://orka.example")
+        )
+        .is_ok());
+        assert!(validate_invite_service(
+            &json!("http://127.0.0.1:8080"),
+            &json!("http://127.0.0.1:8080/")
+        )
+        .is_ok());
+        for service in [
+            json!(null),
+            json!("https://other.example"),
+            json!("https://orka.example/path"),
+            json!("http://orka.example"),
+            json!("https://user:secret@orka.example"),
+        ] {
+            assert!(validate_invite_service(&service, &json!("https://orka.example")).is_err());
+        }
+    }
 }

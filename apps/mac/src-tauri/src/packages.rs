@@ -173,7 +173,7 @@ fn capture_file(path: &Path, name: &str, skill_package: bool) -> Result<Value> {
 }
 
 fn env_file_error() -> String {
-    if crate::env::enabled() {
+    if crate::host::get().env_enabled() {
         "Skill sharing paused: move ENV files into an encrypted ENV set. Local files are preserved."
     } else {
         "Secret files cannot be included in shared content. Local files are preserved."

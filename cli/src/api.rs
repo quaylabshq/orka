@@ -1,5 +1,5 @@
 //! A blocking client for the service's `/v2` routes, shaped like the desktop
-//! app's `sync::request_at`: a 30-second timeout, no redirects and the
+//! app's `sync::request_with`: a 30-second timeout, no redirects and the
 //! governance header on every request.
 
 use crate::credentials::Secret;

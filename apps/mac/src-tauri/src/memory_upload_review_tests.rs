@@ -22,7 +22,7 @@ async fn verify_memory_sync() {
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let owner = uuid::Uuid::new_v4().to_string();
     db::set(&db::open().unwrap(), "config", &json!({"apiUrl":origin})).unwrap();
-    auth::test_session(
+    crate::auth::test_session(
         &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
     )
     .unwrap();
