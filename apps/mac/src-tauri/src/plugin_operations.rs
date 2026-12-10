@@ -267,7 +267,7 @@ pub(crate) fn install(
 pub(crate) async fn command(
     action: &str,
     input: &Value,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
     if action == "get_sync_status" {
         if let Some(binding) = binding {

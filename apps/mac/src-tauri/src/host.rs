@@ -13,6 +13,14 @@ pub(crate) trait Progress: Send + Sync {
 /// Tells the app, once, that a step it waits for has finished.
 pub(crate) type Completion = Box<dyn FnOnce() + Send>;
 
+/// The connection an assistant's request came through, such as one of the
+/// app's plugin connections. The app can revoke it while the request runs.
+pub(crate) trait AssistantConnection: Sync {
+    /// Fails once the connection is no longer approved for the signed-in
+    /// account and service.
+    fn check_current(&self) -> Result<()>;
+}
+
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 

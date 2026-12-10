@@ -101,8 +101,6 @@ const desktop = [
   "updates",
 ];
 
-const binding =
-  "Plugin requests carry the plugin broker's connection binding. The type moves when the broker is split.";
 const signIn =
   "Sign-in state and service capabilities come from the desktop's Keychain session.";
 
@@ -116,19 +114,6 @@ const known: Known = {
       "An --orka-context process reports its outcome itself. The usage hook would send a different event.",
   },
   "onboarding -> auth::capabilities": { count: 2, reason: signIn },
-  "plugin_operations -> plugin_connection::Binding": {
-    count: 1,
-    reason: binding,
-  },
-  "selective_sharing -> plugin_connection::Binding": {
-    count: 2,
-    reason: binding,
-  },
-  "session_launcher -> plugin_connection::Binding": {
-    count: 1,
-    reason: binding,
-  },
-  "sync -> plugin_connection::Binding": { count: 2, reason: binding },
 };
 
 type File = { module: string; path: string; depth: number; code: string };
