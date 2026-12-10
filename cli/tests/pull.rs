@@ -1073,6 +1073,36 @@ fn taking_the_staged_version_of_your_file_keeps_it_yours() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
+/// A file at the staged copy's place that thencee has no record of staging
+/// stays yours, even one with the team's text: a pull doesn't record, hide
+/// or remove it, and says why it couldn't stage the team version.
+#[test]
+fn an_incoming_file_you_made_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My own rules.\n");
+    checkout.write("AGENTS.md.incoming", &project.text(AGENTS));
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed = run.json()["failed"].clone();
+    assert_eq!(failed[0]["path"], "AGENTS.md", "{failed}");
+    assert!(
+        failed[0]["reason"].as_str().unwrap().starts_with(
+            "AGENTS.md.incoming is already there, and thencee has no record of staging it, \
+             so thencee left it alone"
+        ),
+        "{failed}"
+    );
+    assert!(pull_state(&checkout)["staged"]
+        .get("AGENTS.md.incoming")
+        .is_none());
+    assert!(untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+
+    project.delete(AGENTS);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
+}
+
 /// A committed file at the staged copy's place is never replaced.
 #[test]
 fn staging_never_replaces_a_tracked_incoming_file() {

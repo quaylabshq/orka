@@ -210,7 +210,15 @@ pub fn apply(
             Some(id) if yours.contains(id.as_str()) => BTreeMap::new(),
             _ => recorded(&previous.files, &unit.path),
         };
-        let outcome = match apply_unit(root, unit, content, &recorded, tracked, &previous.staged) {
+        let outcome = match apply_unit(
+            root,
+            unit,
+            content,
+            &recorded,
+            tracked,
+            &previous.staged,
+            &staged,
+        ) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::Failed(error.message),
         };
@@ -518,6 +526,8 @@ fn shown(files: &BTreeMap<String, String>, path: &str) -> String {
     }
 }
 
+/// Applies one unit. `before` is what the last pull staged, and `now` what
+/// this one has staged so far.
 fn apply_unit(
     root: &Path,
     unit: &Unit,
@@ -525,6 +535,7 @@ fn apply_unit(
     recorded: &BTreeMap<String, String>,
     tracked: &BTreeSet<String>,
     before: &BTreeMap<String, String>,
+    now: &BTreeMap<String, String>,
 ) -> Result<Outcome> {
     let desired: BTreeMap<String, String> = unit
         .files
@@ -532,7 +543,7 @@ fn apply_unit(
         .map(|f| (f.path.clone(), f.hash.clone()))
         .collect();
     let staging = |reason, beside| -> Result<Outcome> {
-        let again = match stage(root, unit, content, before, tracked)? {
+        let again = match stage(root, unit, content, before, now, tracked)? {
             Staged::Written => false,
             Staged::Already => staged_before(unit, before),
             // Nothing new since the last pull: your edits to its copy stay.
@@ -662,7 +673,7 @@ fn write(
 enum Staged {
     /// It wrote the incoming version there.
     Written,
-    /// The copy there already is the incoming version.
+    /// The copy there is the incoming version, as an earlier pull staged it.
     Already,
     /// The copy there is tracked by Git, isn't one thencee staged, or changed
     /// since it did, so it stays as it is.
@@ -671,22 +682,30 @@ enum Staged {
 
 /// Writes the incoming version where `Unit::incoming` says. It replaces only
 /// a copy that an earlier pull staged and nobody changed since, the same
-/// check that decides whether a staged copy may be removed.
+/// check that decides whether a staged copy may be removed. `before` is what
+/// the last pull staged, and `now` what this one has staged so far.
 fn stage(
     root: &Path,
     unit: &Unit,
     content: &HashMap<String, Vec<u8>>,
     before: &BTreeMap<String, String>,
+    now: &BTreeMap<String, String>,
     tracked: &BTreeSet<String>,
 ) -> Result<Staged> {
     let wanted = unit.incoming_files();
     let incoming_path = unit.incoming();
     if let Local::Files(current) = local(root, &incoming_path, unit.folder)? {
-        if current == targets(&wanted) {
+        let staged = recorded(before, &incoming_path);
+        // Only a copy that a pull staged is thencee's, even when it already
+        // has the team's text: one you made yourself stays yours. A skill's
+        // two copies share one, which this pull may have staged for the
+        // other.
+        if current == targets(&wanted)
+            && (current == staged || current == recorded(now, &incoming_path))
+        {
             return Ok(Staged::Already);
         }
         let prefix = format!("{incoming_path}/");
-        let staged = recorded(before, &incoming_path);
         if tracked
             .iter()
             .any(|path| *path == incoming_path || path.starts_with(&prefix))
@@ -919,6 +938,8 @@ mod tests {
 
         let previous = State {
             files: BTreeMap::from([("AGENTS.md".to_owned(), digest(b"local"))]),
+            // As the first pull recorded the copy it staged.
+            staged: report.state.staged.clone(),
             ..State::default()
         };
         let tracked = BTreeSet::from(["AGENTS.md".to_owned()]);
@@ -931,7 +952,14 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap();
-        assert_eq!(report.outcomes, [staged(Reason::Tracked)]);
+        assert_eq!(
+            report.outcomes,
+            [Outcome::Staged(Staging {
+                reason: Reason::Tracked,
+                beside: true,
+                again: true,
+            })]
+        );
         assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
     }
 
