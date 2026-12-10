@@ -4,7 +4,7 @@ use crate::{
     sync_heartbeat::Start,
     sync_schedule::{jitter, Interval},
 };
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{named_params, params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
@@ -27,9 +27,20 @@ fn cancelled_at_key(project: &str) -> String {
 
 const RUNNING: i64 = i64::MAX;
 
-/// How long a job the timer queued may wait, once ready, behind local jobs
-/// queued after it, such as for changes on the service that keep coming.
+/// How long a job the timer queued may wait, once ready, behind local jobs,
+/// such as for changes on the service that keep coming.
 const TIMER_WAIT: Duration = Duration::from_secs(60);
+
+/// How jobs line up: the highest priority first, the workspace first among
+/// equals, then the one waiting longest. A job the timer queued counts as a
+/// local one asked for once it has been ready for `:wait`, which is
+/// `TIMER_WAIT`, so local jobs that keep coming can't hold it back for good,
+/// and it doesn't go before local jobs asked for while it waited.
+const RANKING: &str = "
+    CASE WHEN priority=0 AND not_before<=:now-:wait THEN 1 ELSE priority END DESC,
+    project<>'*',
+    CASE WHEN priority=0 AND not_before<=:now-:wait THEN not_before+:wait ELSE requested_at END,
+    requested_at, project";
 
 const CAPTURE_INTERVAL_FACTOR: u32 = 4;
 
@@ -403,7 +414,9 @@ impl SyncQueue {
         tx.commit().map_err(|e| e.to_string())
     }
 
-    /// The state of each project's job, ranked as `next` ranks jobs.
+    /// The state of each project's job. Ready jobs come in the order `next`
+    /// runs them, and the others by their priority, then by when they were
+    /// asked for.
     pub(crate) fn states(db: &Connection, now: i64) -> Result<Value> {
         let mut query = db
             .prepare(&format!(
@@ -412,14 +425,18 @@ impl SyncQueue {
                  SELECT 1 FROM meta claim JOIN meta cancel ON cancel.value=claim.value
                  WHERE claim.key='syncClaim:'||project AND cancel.key='syncCancel:'||project
                  AND json_type(claim.value)='text') FROM sync_queue
-                 WHERE project<>?1 AND project NOT IN (SELECT id FROM projects WHERE {})
-                 ORDER BY CASE WHEN priority=0 AND not_before<=?2 THEN 1 ELSE priority END DESC,
-                 requested_at,project",
+                 WHERE project<>:workspace AND project NOT IN (SELECT id FROM projects WHERE {})
+                 ORDER BY {RANKING}",
                 crate::projects::CAPTURE_ONLY
             ))
             .map_err(|e| e.to_string())?;
+        let ranking = named_params! {
+            ":workspace": WORKSPACE,
+            ":now": now,
+            ":wait": millis(TIMER_WAIT),
+        };
         let jobs = query
-            .query_map(params![WORKSPACE, now - millis(TIMER_WAIT)], |row| {
+            .query_map(ranking, |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -491,17 +508,14 @@ impl SyncQueue {
         .map_err(|e| e.to_string())
     }
 
-    /// The ready job to run next: the highest priority first, the workspace
-    /// first among equals, then the one asked for first. A job the timer
-    /// queued counts as a local one once it has been ready for `TIMER_WAIT`,
-    /// so local jobs that keep coming can't hold it back for good.
+    /// The ready job to run next, as `RANKING` lines jobs up.
     pub(crate) fn next(db: &Connection, now: i64) -> Result<Option<Job>> {
         db.query_row(
-            "SELECT project,priority,reason,requested_at,not_before,attempts FROM sync_queue
-             WHERE not_before<=?1 AND not_before<?2
-             ORDER BY CASE WHEN priority=0 AND not_before<=?3 THEN 1 ELSE priority END DESC,
-                      project<>'*', requested_at, project LIMIT 1",
-            params![now, RUNNING, now - millis(TIMER_WAIT)],
+            &format!(
+                "SELECT project,priority,reason,requested_at,not_before,attempts FROM sync_queue
+                 WHERE not_before<=:now AND not_before<:running ORDER BY {RANKING} LIMIT 1"
+            ),
+            named_params! {":now": now, ":running": RUNNING, ":wait": millis(TIMER_WAIT)},
             |r| {
                 Ok(Job {
                     project: r.get(0)?,
@@ -1025,8 +1039,27 @@ mod tests {
                     .settle_job(&db, job, &result, now + 2, &interval())
                     .unwrap();
             }
-            assert_eq!(ran, ["edited", "timed", "edited"], "{result:?}");
+            assert_eq!(ran, ["edited", "edited", "timed"], "{result:?}");
         }
+    }
+
+    #[test]
+    fn a_timed_sync_lines_up_with_local_work_as_its_wait_ends() {
+        let timed = ["t0", "t1", "t2", "t3", "t4"];
+        let (_root, db) = queue_db(&[&timed[..], &["edited", "later"]].concat());
+        // A backlog of timed syncs, as at startup, then an edit.
+        for (at, project) in timed.iter().enumerate() {
+            SyncQueue::enqueue(&db, project, Priority::Timer, "timer", at as i64).unwrap();
+        }
+        SyncQueue::enqueue(&db, "edited", Priority::Local, "indexer", 5).unwrap();
+        // Another edit comes once each timed sync has waited a minute, while
+        // a long job still runs.
+        let now = 4 + MINUTE + 1;
+        SyncQueue::enqueue(&db, "later", Priority::Local, "indexer", now).unwrap();
+        let order: Vec<_> = std::iter::from_fn(|| SyncQueue::claim(&db, now).unwrap())
+            .map(|job| job.project)
+            .collect();
+        assert_eq!(order, ["edited", "t0", "t1", "t2", "t3", "t4", "later"]);
     }
 
     #[test]
@@ -1668,9 +1701,9 @@ mod tests {
 
     #[test]
     fn queue_state_lists_a_timed_sync_that_waited_where_it_runs() {
-        let (_root, db) = queue_db(&["timed", "local"]);
+        let (_root, db) = queue_db(&["timed", "earlier", "later"]);
         SyncQueue::enqueue(&db, "timed", Priority::Timer, "timer", 0).unwrap();
-        SyncQueue::enqueue(&db, "local", Priority::Local, "local", 1).unwrap();
+        SyncQueue::enqueue(&db, "earlier", Priority::Local, "local", 1).unwrap();
         let listed = |now| {
             let states = SyncQueue::states(&db, now).unwrap();
             let projects = states.as_array().unwrap().iter();
@@ -1678,12 +1711,13 @@ mod tests {
                 .map(|entry| entry["projectId"].clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(listed(2), ["local", "timed"]);
-        assert_eq!(listed(MINUTE), ["timed", "local"]);
-        assert_eq!(
-            SyncQueue::claim(&db, MINUTE).unwrap().unwrap().project,
-            "timed"
-        );
+        assert_eq!(listed(2), ["earlier", "timed"]);
+        SyncQueue::enqueue(&db, "later", Priority::Local, "local", MINUTE + 1).unwrap();
+        assert_eq!(listed(MINUTE + 1), ["earlier", "timed", "later"]);
+        let order: Vec<_> = std::iter::from_fn(|| SyncQueue::claim(&db, MINUTE + 1).unwrap())
+            .map(|job| job.project)
+            .collect();
+        assert_eq!(order, ["earlier", "timed", "later"]);
     }
 
     #[test]
