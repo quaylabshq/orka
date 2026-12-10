@@ -180,18 +180,24 @@ impl Heartbeat {
     }
 }
 
-/// Records how `job` ended for each sync request waiting on its project, and
-/// adds a job that ran to the run the next heartbeat reports. Jobs run one at
-/// a time, between heartbeats, so a job that finishes after a request was
-/// collected also started after it.
-pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<()> {
+/// Records how `job`, which `started` then, ended for each sync request
+/// waiting on its project, and adds a job that ran to the run the next
+/// heartbeat reports. A request collected after the job started waits for
+/// the project's next job, which collecting it queued, since this one may be
+/// past what the request asks it to sync.
+pub(crate) fn finished(
+    db: &Connection,
+    job: &Job,
+    started: i64,
+    result: &Result<Outcome>,
+) -> Result<()> {
     let Some(verdict) = Verdict::of(db, job, result)? else {
         return Ok(());
     };
     let tx = immediate(db)?;
     let mut requests = load(&tx)?;
     let mut waited = false;
-    for request in requests.values_mut() {
+    for request in requests.values_mut().filter(|r| r.received_at <= started) {
         if let Some(at) = request.waiting.iter().position(|id| *id == job.project) {
             request.waiting.remove(at);
             request.count(&verdict);

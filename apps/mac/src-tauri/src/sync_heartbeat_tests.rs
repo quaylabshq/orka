@@ -317,7 +317,7 @@ fn job(project: &str, priority: Priority, reason: &str) -> Job {
 /// settles its queued row as `settle` would.
 fn finish(f: &Fixture, project: &str, result: Result<Outcome>) {
     let job = job(project, Priority::User, REQUESTED);
-    finished(&f.db, &job, &result).unwrap();
+    finished(&f.db, &job, SyncQueue::now(), &result).unwrap();
     if matches!(
         result,
         Ok(Outcome::Synced | Outcome::Skipped | Outcome::Captured | Outcome::Cancelled)
@@ -681,7 +681,13 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     assert_eq!(service.heartbeats()[0].get("lastRun"), None);
 
     let run = |project: &str, priority, reason, result| {
-        finished(&f.db, &job(project, priority, reason), &result).unwrap();
+        finished(
+            &f.db,
+            &job(project, priority, reason),
+            SyncQueue::now(),
+            &result,
+        )
+        .unwrap();
     };
     let started = db::now();
     run(WORKSPACE, Priority::Timer, "timer", Ok(Outcome::Synced));
@@ -761,6 +767,32 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     );
 }
 
+/// A request collected while its project's job runs waits for the next job,
+/// since the running one may be past what the request asks it to sync.
+#[tokio::test]
+async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let started = SyncQueue::now() - 1;
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    let job = job(&id, Priority::User, REQUESTED);
+    finished(&f.db, &job, started, &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert!(sent.get("completed").is_none(), "{sent}");
+
+    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+}
+
 /// A job that finishes while a heartbeat is out is in the next heartbeat's
 /// run, and the run the service took isn't reported again.
 #[tokio::test]
@@ -771,13 +803,14 @@ async fn a_job_that_finishes_during_a_heartbeat_is_in_the_next_run() {
     finished(
         &f.db,
         &job(&id, Priority::Timer, "timer"),
+        SyncQueue::now(),
         &Ok(Outcome::Synced),
     )
     .unwrap();
     service.meanwhile(move || {
         let db = db::open().unwrap();
         let job = job(&other, Priority::User, "sync now");
-        finished(&db, &job, &Ok(Outcome::Synced)).unwrap();
+        finished(&db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
     });
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(sent["lastRun"]["trigger"], "timer");
@@ -795,7 +828,13 @@ async fn a_run_stops_reporting_a_failure_that_is_over() {
     let (id, other) = (project(&f), add_project(&f, json!({})));
     collect(&mut heartbeat, &service, vec![]).await;
     let run = |project: &str, result| {
-        finished(&f.db, &job(project, Priority::Timer, "timer"), &result).unwrap();
+        finished(
+            &f.db,
+            &job(project, Priority::Timer, "timer"),
+            SyncQueue::now(),
+            &result,
+        )
+        .unwrap();
     };
     let offline = "Cloud unavailable; local work stays queued";
 
@@ -836,7 +875,7 @@ async fn a_job_that_answers_a_request_is_a_request_run() {
     // The request runs that job now, and the job keeps its own reason.
     let job = SyncQueue::next(&f.db, SyncQueue::now()).unwrap().unwrap();
     assert_eq!(job.reason(), "new folder");
-    finished(&f.db, &job, &Ok(Outcome::Synced)).unwrap();
+    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
@@ -867,13 +906,13 @@ async fn a_request_waits_for_a_new_folders_first_sync() {
     // The request syncs the rest of the project now, and the job runs again
     // for the folder once its wait ends.
     let job = SyncQueue::next(&f.db, SyncQueue::now()).unwrap().unwrap();
-    finished(&f.db, &job, &Ok(Outcome::Synced)).unwrap();
+    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert!(sent.get("completed").is_none(), "{sent}");
     assert!(sent.get("lastRun").is_none(), "{sent}");
 
     db::set(&f.db, &wait, &json!(SyncQueue::now() - 1)).unwrap();
-    finished(&f.db, &job, &Ok(Outcome::Synced)).unwrap();
+    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
