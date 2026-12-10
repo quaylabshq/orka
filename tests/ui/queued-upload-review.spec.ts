@@ -139,7 +139,7 @@ test("a consumer can still keep a queued memory as a private draft", async ({
   // An action beside it makes the dismiss Cancel, as for everyone else.
   const cancel = review.getByRole("button", { name: "Cancel", exact: true });
   await expect(review.getByRole("alert")).toHaveText(
-    "This upload is unavailable for review. Local work was kept.",
+    "A sync or project operation is in progress. Wait for it to finish and try again.",
   );
   await expect(actions).toHaveText(["Review latest version", "Cancel"]);
   await expect(cancel).toHaveClass(/ui-button--tertiary/);
@@ -308,8 +308,8 @@ for (const unavailable of ["deleted", "missing"] as const)
   }) => {
     await loadFixture(page, unavailable);
     const review = await openReview(page);
-    await expect(review.getByRole("alert")).toContainText(
-      "queued snapshot was kept",
+    await expect(review.getByRole("alert")).toHaveText(
+      "The shared plan is unavailable or its identity changed. The queued snapshot was kept.",
     );
     await expect(
       review.getByRole("button", {

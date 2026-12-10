@@ -386,12 +386,13 @@ export async function syncAttentionFixture(
             // Tauri rejects with the native error's text.
             if (args?.action === "preview-upload") {
               if (options.planUnavailable)
-                throw "The shared plan is unavailable. The queued snapshot was kept.";
-              // A memory review reads only this Mac; a plan review also
-              // reads the shared plan from the service.
+                throw "The shared plan is unavailable or its identity changed. The queued snapshot was kept.";
+              // Failures that a retry can fix. A memory review reads only
+              // this Mac, so it waits only for a sync to let go of the
+              // workspace; a plan review also reads the shared plan.
               if (fixture.failUploadPreview)
                 throw options.memoryUploadReview
-                  ? "This upload is unavailable for review. Local work was kept."
+                  ? "A sync or project operation is in progress. Wait for it to finish and try again."
                   : "Cloud unavailable; local work stays queued";
               fixture.uploadPreviewCount++;
               if (options.memoryUploadReview)

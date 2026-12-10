@@ -133,7 +133,7 @@ async function reviewQueuedUpload(
   });
   if (failed)
     await expect(dialog.getByRole("alert")).toContainText(
-      "This upload is unavailable for review.",
+      "A sync or project operation is in progress.",
     );
   else await expect(dialog).toContainText(text);
   return dialog;
