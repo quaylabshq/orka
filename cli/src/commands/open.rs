@@ -1,5 +1,5 @@
 //! `thencee open`: a browser handoff link's prompt, or a team session as a
-//! handoff, saved as Markdown for a new Claude Code or Codex conversation.
+//! handoff, saved as Markdown for a new conversation with your assistant.
 //! It writes only the handoff, and in a linked checkout the `.gitignore`
 //! that hides it, so it runs where the Orka app is installed too.
 
@@ -208,7 +208,8 @@ fn attachment(disposition: &str) -> Option<&str> {
 }
 
 /// A team session's handoff, as Hosted MCP's `prepare_claude_handoff`
-/// prepares it. `project` is `--project`, or else the linked checkout's.
+/// prepares it, but naming no assistant. `project` is `--project`, or else
+/// the linked checkout's.
 fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Result<Handoff> {
     let signed = Signed::load(link.map(|link| link.server.as_str()))?;
     let project = match (project, link) {
@@ -418,13 +419,13 @@ fn output(handoff: Handoff, saved: Option<Saved>, warnings: Vec<String>) -> Outp
     }
     match (&handoff.starter, &saved) {
         (Some(starter), Some(_)) => text.push_str(&format!(
-            "Start a new Claude Code or Codex conversation in the project's checkout, attach that file and send:\n\n{starter}\n"
+            "Start a new conversation with your assistant in the project's checkout, attach that file and send:\n\n{starter}\n"
         )),
         (Some(starter), None) => text.push_str(&format!(
-            "\n---\n\nStart a new Claude Code or Codex conversation with this handoff attached, and send:\n\n{starter}\n"
+            "\n---\n\nStart a new conversation with your assistant, attach this handoff and send:\n\n{starter}\n"
         )),
         (None, Some(_)) => text.push_str(
-            "Paste its text into a new Claude Code or Codex conversation, or attach the file, to continue.\n",
+            "Paste its text into a new conversation with your assistant, or attach the file, to continue.\n",
         ),
         (None, None) => {}
     }
