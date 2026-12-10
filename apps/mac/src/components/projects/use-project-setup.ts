@@ -16,16 +16,14 @@ import {
 import { useInvitePreview } from "./use-invite-preview.js";
 import { useToastNotice } from "../ui/toasts.js";
 import { useSourceFolders } from "./source-folders.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 
 const LOCK_WAIT_CANCELLED = "Cancelled while waiting for sync to finish.";
 
 export function useConnectProject() {
-  const startFeature = useDesktopFeature();
   return useCallback(
     async (id: string, sourceId?: string, defaultPath?: string) => {
-      const recordConnected = startFeature("feature:source_connected");
-      productAction()("source_picker_opened");
+      const record = productAction();
+      record("source_picker_opened");
       const path = await open({
         directory: true,
         multiple: !sourceId,
@@ -39,10 +37,10 @@ export function useConnectProject() {
         paths,
         sourceId,
       });
-      if (connected) recordConnected();
+      if (connected) record("source_connected");
       return true;
     },
-    [startFeature],
+    [],
   );
 }
 
@@ -54,7 +52,6 @@ export function useProjectSetup(
   existingProjects: readonly Project[] = [],
   accountScope = apiUrl,
 ) {
-  const startFeature = useDesktopFeature();
   const connectProject = useConnectProject();
   const setNotice = useToastNotice();
   const [repositoryEnabled, setRepositoryEnabled] = useState(false);
@@ -128,7 +125,7 @@ export function useProjectSetup(
   };
   const close = () => complete(currentConnection?.id);
   const attachFolders = async (id: string) => {
-    const recordConnected = startFeature("feature:source_connected");
+    const record = productAction();
     const connection = { id, scope: accountScope, error: "" };
     setFolderConnection(connection);
     try {
@@ -136,7 +133,7 @@ export function useProjectSetup(
         id,
         paths: selection.folders,
       });
-      if (connected) recordConnected();
+      if (connected) record("source_connected");
     } catch (error) {
       setFolderConnection({ ...connection, error: String(error) });
       return;

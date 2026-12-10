@@ -249,10 +249,7 @@ test("reports a source connection only after native confirms a new local binding
     {
       accountId: "alice",
       serviceOrigin: origin,
-      events: [
-        ...Array(4).fill("source_picker_opened"),
-        "feature:source_connected",
-      ],
+      events: [...Array(4).fill("source_picker_opened"), "source_connected"],
     },
   ]);
 });

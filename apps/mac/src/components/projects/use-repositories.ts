@@ -10,7 +10,6 @@ import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { useQuery } from "@tanstack/react-query";
 import type { Project, Snapshot } from "../../types.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import { activeSources } from "./project-sources.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
 
@@ -113,7 +112,6 @@ export function useRepositories(
   state: Snapshot,
   refresh: () => Promise<unknown>,
 ) {
-  const startFeature = useDesktopFeature();
   const call = useRepositoryCommand(state);
   const scope = useWorkspaceScope();
   const capabilities = useQuery({
@@ -402,9 +400,12 @@ export function useRepositories(
     directory: string,
     folderName: string,
   ) => {
-    const recordConnected = startFeature("feature:source_connected");
+    const record = productAction();
+    let recorded = false;
     const connected = new Channel<boolean>((confirmed) => {
-      if (confirmed) recordConnected();
+      if (!confirmed || recorded) return;
+      recorded = true;
+      record("source_connected");
     });
     const job = await call<CloneJob>(
       "clone",
