@@ -107,7 +107,6 @@ import { Onboarding } from "./components/onboarding/onboarding.js";
 import { HomeSetup } from "./components/onboarding/home-setup.js";
 import { firstSyncPill } from "./components/onboarding/model.js";
 import { SyncPill } from "./components/ui/onboarding/sync-pill.js";
-import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
 import { SignIn } from "./components/account/sign-in.js";
 import {
   OnboardingButton,
@@ -1061,16 +1060,6 @@ function WorkspaceApp({
         return act(
           () => invoke("retry_uploads", { projectId: action.projectId }),
           { errorTitle: "Couldn’t retry uploads" },
-        );
-      case "resumeSetup":
-        return act(
-          () =>
-            onboardingCommand(
-              "resume-setup",
-              {},
-              { user: state.user, service: state.config?.apiUrl },
-            ),
-          { errorTitle: "Couldn’t reopen project setup" },
         );
       case "reconnect":
         return act(() =>
