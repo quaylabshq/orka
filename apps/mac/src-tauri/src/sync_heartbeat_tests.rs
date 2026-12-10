@@ -859,6 +859,21 @@ async fn a_request_reports_a_sync_cancelled_after_the_jobs_last_check() {
     );
 }
 
+/// A joined project counts as handled only once the workspace sync that
+/// adds it is queued.
+#[tokio::test]
+async fn a_joined_project_is_tried_again_when_its_workspace_sync_cant_queue() {
+    let (f, _service, mut heartbeat) = signed_in().await;
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    let joined = json!([uuid::Uuid::new_v4().to_string()]);
+    let read_only = db::CacheScope::current().unwrap().open_read_only().unwrap();
+    assert!(heartbeat.refresh(&read_only, &owner, &joined).is_err());
+    assert_eq!(queue(&f), []);
+
+    heartbeat.refresh(&f.db, &owner, &joined).unwrap();
+    assert_eq!(queue(&f), [(WORKSPACE.to_owned(), 1, "joined".to_owned())]);
+}
+
 /// A job that finishes while a heartbeat is out is in the next heartbeat's
 /// run, and the run the service took isn't reported again.
 #[tokio::test]

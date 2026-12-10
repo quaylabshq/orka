@@ -209,17 +209,19 @@ impl Heartbeat {
     }
 
     /// Refreshes the project list for projects the account joined that this
-    /// Mac doesn't know. Each project refreshes it once, so one the list
-    /// doesn't bring can't refresh it every minute.
+    /// Mac doesn't know. Each project refreshes it once it's queued, so one
+    /// the list doesn't bring can't refresh it every minute.
     fn refresh(&mut self, db: &Connection, owner: &str, joined: &Value) -> Result<()> {
-        let mut unknown = false;
+        let mut unknown = Vec::new();
         for project in ids(joined) {
-            if !known(db, project)? && self.joined.insert((owner.to_owned(), project.to_owned())) {
-                unknown = true;
+            let key = (owner.to_owned(), project.to_owned());
+            if !known(db, project)? && !self.joined.contains(&key) {
+                unknown.push(key);
             }
         }
-        if unknown {
+        if !unknown.is_empty() {
             hint(db, WORKSPACE, "joined")?;
+            self.joined.extend(unknown);
         }
         Ok(())
     }
