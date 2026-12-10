@@ -610,6 +610,12 @@ fn taken(
             }
         }
     }
+    places.retain(|place, _| {
+        pulled
+            .items
+            .get(place)
+            .is_none_or(|id| pulled.project_of(id) == project)
+    });
     places
 }
 

@@ -114,6 +114,23 @@ impl State {
         self.projects.get(id).unwrap_or(&self.project_id)
     }
 
+    fn belongs_to_other_project(&self, id: &str) -> bool {
+        self.project_of(id) != self.project_id
+    }
+
+    fn other_project_at(&self, path: &str) -> bool {
+        self.items
+            .get(path)
+            .is_some_and(|id| self.belongs_to_other_project(id))
+    }
+
+    fn other_project_staged_at(&self, path: &str) -> bool {
+        let prefix = format!("{path}/");
+        self.staged_items.iter().any(|(file, id)| {
+            (file == path || file.starts_with(&prefix)) && self.belongs_to_other_project(id)
+        })
+    }
+
     /// The record as a pull for `project` starts from: each item in it keeps
     /// the project it came from.
     pub fn for_project(mut self, project: &str) -> State {
@@ -334,6 +351,8 @@ pub enum Reason {
     Tracked,
     /// The project reviews instruction changes first.
     Review,
+    /// Another project supplied the existing copy.
+    OtherProject,
 }
 
 impl Reason {
@@ -343,6 +362,7 @@ impl Reason {
             Reason::Unrecorded => "unrecorded",
             Reason::Tracked => "tracked",
             Reason::Review => "review",
+            Reason::OtherProject => "other_project",
         }
     }
 
@@ -352,6 +372,7 @@ impl Reason {
             Reason::Unrecorded => "already there, and thencee has no record of writing it",
             Reason::Tracked => "tracked by Git",
             Reason::Review => "the project reviews instruction changes first",
+            Reason::OtherProject => "pulled from another project",
         }
     }
 }
@@ -444,7 +465,7 @@ enum Step {
     /// there now.
     Write(Outcome, BTreeMap<String, String>),
     /// Writes the incoming version where `Unit::incoming` says.
-    Stage(Staging),
+    Stage(Staging, Local),
     /// Writes nothing.
     Leave(Outcome),
 }
@@ -498,17 +519,20 @@ pub fn decide(
             content,
             &recorded,
             tracked,
-            &previous.staged,
+            previous,
             &pending.staged,
         )
         .unwrap_or_else(|error| Step::Leave(Outcome::Failed(error.message)));
         // A staged copy you took stays the item where a newer version goes
         // beside it, as `apply` records it, also in a skill's other folder,
         // whose copy the first one stages.
-        if let (Step::Stage(staging) | Step::Leave(Outcome::Staged(staging)), Some(id)) =
+        if let (Step::Stage(staging, _) | Step::Leave(Outcome::Staged(staging)), Some(id)) =
             (&step, &unit.resource_id)
         {
-            if staging.beside && holds_staged(root, unit, &previous.staged) {
+            if staging.beside
+                && !previous.other_project_at(&unit.path)
+                && holds_staged(root, unit, previous)
+            {
                 pending.taken.insert(unit.path.clone(), id.clone());
             }
         }
@@ -526,12 +550,12 @@ pub fn decide(
                 // Only where staging would write it: a copy of yours there
                 // stays as it is, so it never becomes thencee's.
                 let writes = matches!(
-                    stage(root, unit, &previous.staged, &pending.staged, tracked),
-                    Ok(Staged::Write | Staged::Already)
+                    stage(root, unit, previous, &pending.staged, tracked),
+                    Ok(Staged::Write(_) | Staged::Already)
                 );
                 writes.then_some(&mut instead)
             }
-            Step::Stage(_) => Some(&mut pending),
+            Step::Stage(..) => Some(&mut pending),
             Step::Leave(_) => None,
         };
         if let Some(staged) = staged {
@@ -579,6 +603,8 @@ pub fn apply(
     let mut identical = BTreeSet::new();
     let Decisions { steps, pending } = decisions;
     for (unit, (step, recorded)) in units.iter().zip(steps) {
+        let incoming = unit.incoming();
+        let other_project = previous.other_project_at(&unit.path);
         // Whether the pull set out to write the unit's files, or its staged
         // copy: a write that fails part way leaves some of them written.
         let (mut wrote_files, mut wrote_staged) = (false, false);
@@ -605,7 +631,7 @@ pub fn apply(
                     Err(error) => Err(error),
                 }
             }
-            Step::Stage(staging) => {
+            Step::Stage(staging, _) => {
                 wrote_staged = true;
                 let now = (&staged, &pending.staged);
                 stage_now(root, unit, content, staging, tracked, previous, now)
@@ -626,11 +652,12 @@ pub fn apply(
         };
         let written = match &outcome {
             Outcome::Added | Outcome::Updated => targets(&unit.files),
+            Outcome::Unchanged if other_project => recorded,
             // A file that already matched is thencee's only if thencee wrote
             // it: the last pull did, or it was thencee's, a pull staged this
             // version beside your changes, and you took it. The staged version
             // of a file thencee never wrote stays yours once you take it.
-            Outcome::Unchanged if !recorded.is_empty() && took_staged(unit, &previous.staged) => {
+            Outcome::Unchanged if !recorded.is_empty() && took_staged(unit, previous) => {
                 targets(&unit.files)
             }
             Outcome::Unchanged => unit
@@ -652,13 +679,19 @@ pub fn apply(
             // so a staged copy with your edits stays one, whole, but for
             // what this pull wrote before it failed.
             Outcome::Failed(_) => {
-                let mut before = self::recorded(&previous.staged, &unit.incoming());
-                if wrote_staged {
+                let mut before = self::recorded(&previous.staged, &incoming);
+                if wrote_staged && !previous.other_project_staged_at(&incoming) {
                     // It removes a staged copy before it writes it again.
                     before = partly(root, before, &targets(&unit.incoming_files()), |_| true);
                 }
-                if let Some(id) = &unit.resource_id {
-                    staged_items.extend(before.keys().map(|path| (path.clone(), id.clone())));
+                for path in before.keys() {
+                    let original = previous.staged_items.get(path);
+                    let owner = original
+                        .filter(|id| previous.belongs_to_other_project(id))
+                        .or(unit.resource_id.as_ref());
+                    if let Some(owner) = owner {
+                        staged_items.insert(path.clone(), owner.clone());
+                    }
                 }
                 staged.extend(before);
                 recorded
@@ -671,20 +704,26 @@ pub fn apply(
         // version waits beside it now.
         let id = unit.resource_id.as_ref();
         let before = previous.items.get(&unit.path);
-        let took = || holds_staged(root, unit, &previous.staged);
-        let taken = match &outcome {
-            Outcome::Unchanged => staged_before(unit, &previous.staged) || before == id,
-            Outcome::Staged(staging) => staging.beside && (before == id || took()),
-            // A pull that fails the item leaves such a copy as it was.
-            Outcome::Failed(_) => {
-                fs::symlink_metadata(root.join(&unit.path)).is_ok() && (before == id || took())
-            }
-            _ => false,
-        };
+        let took = || holds_staged(root, unit, previous);
+        let taken = !other_project
+            && match &outcome {
+                Outcome::Unchanged => before == id || staged_before(unit, previous),
+                Outcome::Staged(staging) => staging.beside && (before == id || took()),
+                // A pull that fails the item leaves such a copy as it was.
+                Outcome::Failed(_) => {
+                    fs::symlink_metadata(root.join(&unit.path)).is_ok() && (before == id || took())
+                }
+                _ => false,
+            };
         // Where only staging wrote, the place still holds the item that a
         // pull recorded there, also another than this one, such as another
         // project's.
         let holder = match &outcome {
+            Outcome::Unchanged if other_project => before,
+            Outcome::Staged(staging) if other_project && staging.beside => before,
+            Outcome::Failed(_) if other_project && !wrote_files => {
+                before.filter(|_| fs::symlink_metadata(root.join(&unit.path)).is_ok())
+            }
             _ if taken => id,
             _ if written.is_empty() => None,
             Outcome::Staged(_) | Outcome::Failed(_) => before.or(id),
@@ -713,7 +752,6 @@ pub fn apply(
         }
         // So is a copy of yours where the incoming version goes that already
         // has it, also one Git tracks.
-        let incoming = unit.incoming();
         if matches!(outcome, Outcome::Staged(Staging { yours: true, .. }))
             && !incoming.starts_with(crate::exclude::OWN)
         {
@@ -927,11 +965,13 @@ fn targets(files: &[Target]) -> BTreeMap<String, String> {
 }
 
 /// Whether the last pull staged exactly this version.
-fn staged_before(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
-    unit.files
-        .iter()
-        .zip(unit.incoming_files())
-        .all(|(file, incoming)| staged.get(&incoming.path) == Some(&file.hash))
+fn staged_before(unit: &Unit, previous: &State) -> bool {
+    !previous.other_project_staged_at(&unit.incoming())
+        && unit
+            .files
+            .iter()
+            .zip(unit.incoming_files())
+            .all(|(file, incoming)| previous.staged.get(&incoming.path) == Some(&file.hash))
 }
 
 /// The places that hold every file of a staged copy that `state` records,
@@ -962,10 +1002,11 @@ pub fn taken(root: &Path, state: &State, of: impl Fn(&str) -> bool) -> BTreeMap<
 /// Whether the unit's place holds every file that the last pull staged for
 /// it, as `staged` says: a staged copy you took, whatever version the unit
 /// has now.
-fn holds_staged(root: &Path, unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
+fn holds_staged(root: &Path, unit: &Unit, previous: &State) -> bool {
     let incoming = unit.incoming();
-    let copy = recorded(staged, &incoming);
-    !copy.is_empty()
+    let copy = recorded(&previous.staged, &incoming);
+    !previous.other_project_staged_at(&incoming)
+        && !copy.is_empty()
         && copy.iter().all(|(path, hash)| {
             let place = format!("{}{}", unit.path, &path[incoming.len()..]);
             matches!(compare(root, &place, hash), Ok(Found::Same))
@@ -974,8 +1015,8 @@ fn holds_staged(root: &Path, unit: &Unit, staged: &BTreeMap<String, String>) -> 
 
 /// Whether a local copy that matches this version is the staged copy,
 /// taken. A reviewed unit is never thencee's.
-fn took_staged(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
-    !unit.review && staged_before(unit, staged)
+fn took_staged(unit: &Unit, previous: &State) -> bool {
+    !unit.review && staged_before(unit, previous)
 }
 
 /// Whether Git tracks the unit's file, or a file in its folder.
@@ -1047,7 +1088,7 @@ fn decide_unit(
     content: &HashMap<String, Vec<u8>>,
     recorded: &BTreeMap<String, String>,
     tracked: &BTreeSet<String>,
-    before: &BTreeMap<String, String>,
+    previous: &State,
     now: &BTreeMap<String, String>,
 ) -> Result<Step> {
     let staged = |reason, beside| {
@@ -1057,7 +1098,7 @@ fn decide_unit(
             content,
             Staging::new(reason, beside),
             tracked,
-            before,
+            previous,
             now,
         )
     };
@@ -1076,7 +1117,9 @@ fn decide_unit(
     if current == targets(&unit.files) {
         return Ok(Step::Leave(Outcome::Unchanged));
     }
-    let reason = if unit.review {
+    let reason = if previous.other_project_at(&unit.path) {
+        Some(Reason::OtherProject)
+    } else if unit.review {
         Some(Reason::Review)
     } else if tracks(tracked, unit) {
         Some(Reason::Tracked)
@@ -1111,7 +1154,7 @@ fn staging(
     content: &HashMap<String, Vec<u8>>,
     staging: Staging,
     tracked: &BTreeSet<String>,
-    before: &BTreeMap<String, String>,
+    previous: &State,
     now: &BTreeMap<String, String>,
 ) -> Result<Step> {
     let with = |again, yours| Staging {
@@ -1119,15 +1162,15 @@ fn staging(
         yours,
         ..staging
     };
-    Ok(match stage(root, unit, before, now, tracked)? {
-        Staged::Write => {
+    Ok(match stage(root, unit, previous, now, tracked)? {
+        Staged::Write(found) => {
             available(unit, content)?;
-            Step::Stage(with(false, false))
+            Step::Stage(with(false, false), found)
         }
-        Staged::Already => Step::Leave(Outcome::Staged(with(staged_before(unit, before), false))),
+        Staged::Already => Step::Leave(Outcome::Staged(with(staged_before(unit, previous), false))),
         Staged::Yours => Step::Leave(Outcome::Staged(with(true, true))),
         // Nothing new since the last pull: your edits to its copy stay.
-        Staged::Kept(_) if staged_before(unit, before) => {
+        Staged::Kept(_) if staged_before(unit, previous) => {
             Step::Leave(Outcome::Staged(with(true, false)))
         }
         Staged::Kept(why) => Step::Leave(Outcome::Failed(not_staged(unit, why))),
@@ -1147,12 +1190,12 @@ fn stage_now(
     previous: &State,
     (now, named): (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Outcome> {
-    let step = self::staging(root, unit, content, staging, tracked, &previous.staged, now)?;
+    let step = self::staging(root, unit, content, staging, tracked, previous, now)?;
     match step {
         // Only a copy that the record names, so a pull killed after it
         // writes it leaves nothing that Git can commit. One it doesn't name
         // was in the way when the pull began, as a copy of yours.
-        Step::Stage(_)
+        Step::Stage(..)
             if !unit
                 .incoming_files()
                 .iter()
@@ -1164,7 +1207,7 @@ fn stage_now(
                 unit.incoming()
             )))
         }
-        Step::Stage(staging) => Ok(match write_staged(root, unit, content)? {
+        Step::Stage(staging, found) => Ok(match write_staged(root, unit, content, &found)? {
             true => Outcome::Staged(staging),
             // Changed while it was written, as you may meanwhile.
             false => Outcome::Failed(not_staged(
@@ -1318,7 +1361,7 @@ fn write(
 enum Staged {
     /// Nothing, or a copy an earlier pull staged and nobody changed since:
     /// the incoming version goes there.
-    Write,
+    Write(Local),
     /// The incoming version, as an earlier pull staged it, or as this one
     /// stages it for a skill's other copy.
     Already,
@@ -1338,7 +1381,7 @@ enum Staged {
 fn stage(
     root: &Path,
     unit: &Unit,
-    before: &BTreeMap<String, String>,
+    previous: &State,
     now: &BTreeMap<String, String>,
     tracked: &BTreeSet<String>,
 ) -> Result<Staged> {
@@ -1347,27 +1390,37 @@ fn stage(
     if recorded(now, &incoming_path) == wanted {
         return Ok(Staged::Already);
     }
-    if let Local::Files(current) = local(root, &incoming_path, unit.folder)? {
-        let staged = recorded(before, &incoming_path);
-        // Only a copy that a pull staged is thencee's, even when it already
-        // has the team's text: one you made yourself stays yours.
-        if current == wanted && current == staged {
-            return Ok(Staged::Already);
-        }
-        if current == wanted {
-            return Ok(Staged::Yours);
-        }
-        if tracked_at(tracked, &incoming_path, true) {
-            return Ok(Staged::Kept(Reason::Tracked));
-        }
-        if staged.is_empty() {
-            return Ok(Staged::Kept(Reason::Unrecorded));
-        }
-        if current != staged {
-            return Ok(Staged::Kept(Reason::Changed));
-        }
+    let tracked = tracked_at(tracked, &incoming_path, true);
+    let Local::Files(current) = local(root, &incoming_path, unit.folder)? else {
+        // Git still tracks a copy deleted from the working tree.
+        return Ok(if tracked {
+            Staged::Kept(Reason::Tracked)
+        } else {
+            Staged::Write(Local::Missing)
+        });
+    };
+    if previous.other_project_staged_at(&incoming_path) {
+        return Ok(Staged::Kept(Reason::OtherProject));
     }
-    Ok(Staged::Write)
+    let staged = recorded(&previous.staged, &incoming_path);
+    // Only a copy that a pull staged is thencee's, even when it already
+    // has the team's text: one you made yourself stays yours.
+    if current == wanted && current == staged {
+        return Ok(Staged::Already);
+    }
+    if current == wanted {
+        return Ok(Staged::Yours);
+    }
+    if tracked {
+        return Ok(Staged::Kept(Reason::Tracked));
+    }
+    if staged.is_empty() {
+        return Ok(Staged::Kept(Reason::Unrecorded));
+    }
+    if current != staged {
+        return Ok(Staged::Kept(Reason::Changed));
+    }
+    Ok(Staged::Write(Local::Files(current)))
 }
 
 /// Writes the incoming version where `Unit::incoming` says, in place of the
@@ -1375,15 +1428,19 @@ fn stage(
 /// before it replaces it, once the new version is on disk: `false` says it
 /// changed since staging looked, and stays as it is. A skill's copy is
 /// written whole in `files::TEMP` first, then takes the old one's place.
-fn write_staged(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<bool> {
+fn write_staged(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    expected: &Local,
+) -> Result<bool> {
     let wanted = unit.incoming_files();
     let bytes = wanted
         .iter()
         .map(|file| bytes(content, file))
         .collect::<Result<Vec<_>>>()?;
     let relative = unit.incoming();
-    let found = local(root, &relative, unit.folder)?;
-    let still = || Ok(local(root, &relative, unit.folder)? == found);
+    let still = || Ok(local(root, &relative, unit.folder)? == *expected);
     if !unit.folder {
         for (file, bytes) in wanted.iter().zip(bytes) {
             let path = root.join(&file.path);
@@ -1433,6 +1490,10 @@ fn not_staged(unit: &Unit, why: Reason) -> String {
         ),
         Reason::Changed => (
             format!("{incoming} changed since thencee staged it"),
+            "Move it aside and pull again.",
+        ),
+        Reason::OtherProject => (
+            format!("Another project supplied {incoming}"),
             "Move it aside and pull again.",
         ),
         _ => (
@@ -1519,6 +1580,31 @@ mod tests {
             review: false,
         };
         (unit, HashMap::from([(hash, body.to_vec())]))
+    }
+
+    #[test]
+    fn staging_preserves_a_copy_changed_after_the_replacement_check() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        let (unit, content) = file_unit("AGENTS.md", b"new team copy");
+        let incoming = unit.incoming();
+        let path = root.join(&incoming);
+        let old = b"old team copy";
+        fs::write(&path, old).unwrap();
+        let previous = State {
+            staged: BTreeMap::from([(incoming, digest(old))]),
+            ..State::default()
+        };
+        let Staged::Write(expected) =
+            stage(root, &unit, &previous, &BTreeMap::new(), &BTreeSet::new()).unwrap()
+        else {
+            panic!("the previous team copy should allow replacement");
+        };
+
+        fs::write(&path, "my edit").unwrap();
+
+        assert!(!write_staged(root, &unit, &content, &expected).unwrap());
+        assert_eq!(fs::read_to_string(path).unwrap(), "my edit");
     }
 
     fn staged(reason: Reason) -> Outcome {

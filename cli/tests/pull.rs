@@ -267,6 +267,23 @@ impl Project {
         self.other_items.lock().unwrap().push(resource);
     }
 
+    fn add_other_review_skill(&self, identical: bool) -> Vec<(String, String)> {
+        let original = self.texts(SKILL);
+        let files: Vec<_> = original
+            .iter()
+            .map(|(path, text)| {
+                let text = if !identical && path == "SKILL.md" {
+                    "Their review.\n"
+                } else {
+                    text.as_str()
+                };
+                (path.as_str(), text)
+            })
+            .collect();
+        self.add_other(SKILL, OTHER_SKILL, &files);
+        original
+    }
+
     /// A first revision of an item like `like`, with its own ID and files.
     fn like(&self, like: &str, id: &str, files: &[(&str, &str)]) -> Value {
         let mut resource = self
@@ -1926,6 +1943,95 @@ fn a_place_stays_its_projects_item_when_another_has_one_there() {
     }
 }
 
+#[test]
+fn an_unchanged_skill_keeps_its_project_after_relinking() {
+    for identical in [false, true] {
+        let project = Project::start(true);
+        project.with_other(true);
+        let original = project.add_other_review_skill(identical);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        pull(&home, &checkout);
+
+        let state = pull_state(&checkout);
+        for place in places(SKILL) {
+            for (file, text) in &original {
+                assert_eq!(checkout.read(&format!("{place}/{file}")), *text);
+            }
+            assert_eq!(state["items"][place], SKILL);
+        }
+        assert_eq!(state["projects"][SKILL], PROJECT);
+        let run = share_plan(&home, &checkout, Some(OTHER));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), json!([]));
+        let run = share_plan(&home, &checkout, Some(PROJECT));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(last_sources(&project)
+            .as_array()
+            .unwrap()
+            .contains(&json!(SKILL)));
+
+        project.update(SKILL, &[("SKILL.md", "Updated original review.\n")]);
+        let run = home.run(&checkout.root, &["link", "--project", PROJECT]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            assert_eq!(
+                checkout.read(&format!("{place}/SKILL.md")),
+                "Updated original review.\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_staged_skill_keeps_its_project_after_relinking() {
+    for identical in [false, true] {
+        let project = Project::start(true);
+        project.with_other(true);
+        let original = project.add_other_review_skill(identical);
+        let (home, checkout) = linked(&project);
+        for place in places(SKILL) {
+            checkout.write(&format!("{place}/SKILL.md"), "My local skill.\n");
+        }
+        pull(&home, &checkout);
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let run = home.run(&checkout.root, &["pull", "--json"]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert!(run.json()["failed"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Another project supplied"));
+
+        let state = pull_state(&checkout);
+        for (file, text) in &original {
+            let path = format!(".thencee/incoming/skills/review/{file}");
+            assert_eq!(checkout.read(&path), *text);
+            assert_eq!(state["stagedItems"][path], SKILL);
+        }
+        assert_eq!(state["projects"][SKILL], PROJECT);
+
+        // A pull can write to an empty place. The existing incoming copy
+        // still belongs to its project, even when its bytes happen to match.
+        for place in places(SKILL) {
+            fs::remove_dir_all(checkout.root.join(place)).unwrap();
+        }
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            assert_eq!(pull_state(&checkout)["items"][place], OTHER_SKILL);
+        }
+        let run = share_plan(&home, &checkout, Some(PROJECT));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(!last_sources(&project)
+            .as_array()
+            .unwrap()
+            .contains(&json!(SKILL)));
+    }
+}
+
 /// A share never names an item that names the shared item as a source,
 /// directly or through other items: the service refuses that cycle. Here a
 /// teammate's memory draws on your AGENTS.md, and the review skill on that
@@ -2113,6 +2219,16 @@ fn staging_never_replaces_a_tracked_incoming_file() {
         "A committed file that uses this name.\n"
     );
     assert_eq!(git(&checkout.root, &["status", "--porcelain"]), "");
+
+    fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(run.json()["failed"][0], failed[0]);
+    assert!(!checkout.root.join("AGENTS.md.incoming").exists());
+    assert_eq!(
+        git(&checkout.root, &["status", "--porcelain"]),
+        " D AGENTS.md.incoming\n"
+    );
 }
 
 /// Your edits to a staged copy stay: a pull with nothing new leaves them, and
