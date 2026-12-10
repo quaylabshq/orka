@@ -32,8 +32,11 @@ const SPACING: Duration = Duration::from_secs(60);
 const EARLY: Duration = Duration::from_secs(10);
 /// How long to believe a service that takes no heartbeats before asking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
-/// How long a heartbeat's write waits for another process's. A heartbeat
-/// goes without what it couldn't record, and records it with a later one.
+/// How long a heartbeat waits for another process's writes. Each connection
+/// it opens waits only for what is left, not counting the time the
+/// heartbeat is out, so one that finds the database held waits about this
+/// long in all. A heartbeat goes without what it couldn't record, and
+/// records it with a later one.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The most projects a heartbeat lists, and the most outcomes it reports.
 const MAX_PROJECTS: usize = 1000;
@@ -277,13 +280,14 @@ impl Heartbeat {
         let (Some(owner), origin) = (scope.account(), scope.origin()) else {
             return Ok(None);
         };
-        self.save(&scope, owner, origin);
+        let until = Instant::now() + PATIENCE;
+        self.save(&scope, owner, origin, until);
         // Once stopped, a heartbeat sends nothing more.
         if origin.is_empty() || !self.accepts(owner, origin).await? || self.stopping() {
             return Ok(None);
         }
         let (device, body) = {
-            let db = patient(&scope)?;
+            let db = patient(&scope, until)?;
             let device = db::device(&db)?;
             let mut body = json!({
                 "deviceId": device,
@@ -303,6 +307,7 @@ impl Heartbeat {
             }
             (device, body)
         };
+        let left = until.saturating_duration_since(Instant::now());
         let mut answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
         if answer.as_ref().is_err_and(|error| error == UNREGISTERED)
             && self.register(owner, origin, &device).await
@@ -330,7 +335,7 @@ impl Heartbeat {
                 answer: answer.clone(),
                 recorded: false,
             });
-            self.save(&scope, owner, origin);
+            self.save(&scope, owner, origin, Instant::now() + left);
         }
         Ok(Some(spacing(&answer)))
     }
@@ -339,13 +344,16 @@ impl Heartbeat {
     /// came, and keeps those it can't record, as while another process holds
     /// the database, for the next heartbeat. An answer is about the account
     /// that sent its heartbeat, so one for another account is dropped, as is
-    /// one older than the service waits for a request's outcome.
-    fn save(&mut self, scope: &db::CacheScope, owner: &str, origin: &str) {
+    /// one older than the service waits for a request's outcome. Its writes
+    /// wait for another process's only until `until`.
+    fn save(&mut self, scope: &db::CacheScope, owner: &str, origin: &str, until: Instant) {
         let lifetime = Duration::from_millis(LIFETIME as u64);
         self.unsaved.retain(|kept| {
             kept.owner == owner && kept.origin == origin && kept.at.elapsed() < lifetime
         });
-        let Ok(db) = patient(scope) else { return };
+        let Ok(db) = patient(scope, until) else {
+            return;
+        };
         while let Some(kept) = self.unsaved.first_mut() {
             // First, as the service hands out each request once.
             if !kept.recorded && answered(&db, &kept.sent, &kept.answer).is_err() {
@@ -907,10 +915,11 @@ fn immediate(db: &Connection) -> Result<Transaction<'_>> {
 }
 
 /// A connection for the heartbeat, whose writes wait for another process's
-/// only as long as `PATIENCE`.
-fn patient(scope: &db::CacheScope) -> Result<Connection> {
+/// only until `until`.
+fn patient(scope: &db::CacheScope, until: Instant) -> Result<Connection> {
     let db = scope.open()?;
-    db.busy_timeout(PATIENCE).map_err(|e| e.to_string())?;
+    db.busy_timeout(until.saturating_duration_since(Instant::now()))
+        .map_err(|e| e.to_string())?;
     Ok(db)
 }
 

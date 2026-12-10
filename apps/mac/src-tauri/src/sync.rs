@@ -4671,6 +4671,14 @@ mod memory_upload_review_tests;
 mod queue_tests {
     use super::*;
 
+    /// A tick drains the queue a minute at most, so the presence it sends
+    /// after, which the service shows for three minutes, goes between drains
+    /// however many jobs stay ready.
+    #[test]
+    fn a_tick_drains_the_queue_a_minute_at_most() {
+        assert_eq!(DRAIN, Duration::from_secs(60));
+    }
+
     #[test]
     fn device_registration_only_reports_version_when_advertised() {
         let client = reqwest::Client::new();

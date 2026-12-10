@@ -1162,6 +1162,38 @@ async fn a_heartbeat_goes_while_another_process_holds_the_database() {
     assert_eq!(sent["lastRun"]["outcome"], "synced");
 }
 
+/// While another process holds the database, a heartbeat waits for it about
+/// a second in all, not a second for each thing it records, and goes
+/// without what it couldn't record. The answer it couldn't record goes in
+/// with the next heartbeat.
+#[tokio::test]
+async fn a_heartbeat_waits_for_another_processs_writes_a_second_in_all() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    finish(&f, &id, Ok(Outcome::Synced));
+    let other = db::open().unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = Instant::now();
+    let news = json!({"requests": [notice(LATER, &[&id], false)]});
+    let sent = next(&mut heartbeat, &service, news).await;
+    let took = started.elapsed();
+    assert!(sent.get("completed").is_none(), "{sent}");
+    assert!(
+        took > PATIENCE / 2 && took < PATIENCE + Duration::from_millis(800),
+        "{took:?}"
+    );
+
+    other.execute_batch("COMMIT").unwrap();
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
 /// An answer this Mac can't record while another process holds the
 /// database is kept and recorded with the next heartbeat, so a request the
 /// service handed out once isn't lost.
