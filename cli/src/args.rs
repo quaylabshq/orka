@@ -198,10 +198,20 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
     };
     let expected = usize::from(matches!(name.as_str(), "share" | "join" | "open"));
     if rest.len() > expected {
-        return Err(Error::usage(format!(
-            "Unexpected argument `{}` for `thencee {name}`. Run `thencee help {name}`.",
-            rest[expected]
-        )));
+        // Another link would hold its token, so it isn't repeated.
+        return Err(Error::usage(match name.as_str() {
+            "join" => {
+                "`thencee join` takes one invite link or token. Run `thencee help join`.".to_owned()
+            }
+            "open" => {
+                "`thencee open` takes one handoff link or session ID. Run `thencee help open`."
+                    .to_owned()
+            }
+            _ => format!(
+                "Unexpected argument `{}` for `thencee {name}`. Run `thencee help {name}`.",
+                rest[expected]
+            ),
+        }));
     }
     options.finish()?;
     Ok(Args { command, json })
@@ -344,6 +354,12 @@ mod tests {
             let error = parse_words(words).unwrap_err();
             assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
         }
+        // A second link holds its token, so the error doesn't repeat it.
+        let error = parse_words(&["join", "a", "second-token"]).unwrap_err();
+        assert_eq!(
+            error.message,
+            "`thencee join` takes one invite link or token. Run `thencee help join`."
+        );
     }
 
     #[test]
@@ -367,6 +383,11 @@ mod tests {
             let error = parse_words(words).unwrap_err();
             assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
         }
+        let error = parse_words(&["open", "s", "second-token"]).unwrap_err();
+        assert_eq!(
+            error.message,
+            "`thencee open` takes one handoff link or session ID. Run `thencee help open`."
+        );
     }
 
     #[test]
