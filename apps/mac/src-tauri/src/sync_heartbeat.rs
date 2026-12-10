@@ -170,7 +170,7 @@ pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> 
     }
     if let Verdict::Synced | Verdict::Failed(_) = verdict {
         let mut run = serde_json::from_value::<Run>(db::get(&tx, RUN)?).unwrap_or_default();
-        run.add(job, &verdict);
+        run.add(job, &verdict, waited);
         db::set(&tx, RUN, &json!(run))?;
     }
     tx.commit().map_err(|e| e.to_string())
@@ -236,9 +236,12 @@ struct Run {
 }
 
 impl Run {
-    fn add(&mut self, job: &Job, verdict: &Verdict) {
+    /// Adds a finished job. One that `answered` a sync request ran for it,
+    /// even when it kept the reason of a job that already waited, since the
+    /// queue keeps the first reason at a priority.
+    fn add(&mut self, job: &Job, verdict: &Verdict, answered: bool) {
         self.finished_at = db::now();
-        self.trigger = self.trigger.max(if job.reason() == REQUESTED {
+        self.trigger = self.trigger.max(if answered || job.reason() == REQUESTED {
             Trigger::Request
         } else if job.asked() {
             Trigger::Manual

@@ -679,6 +679,31 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
 }
 
 #[tokio::test]
+async fn a_job_that_answers_a_request_is_a_request_run() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    // A folder connected moments ago waits a minute for its first sync.
+    let later = SyncQueue::now() + 60_000;
+    SyncQueue::request_at(&f.db, &id, Priority::User, "new folder", later).unwrap();
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    // The request runs that job now, and the job keeps its own reason.
+    let job = SyncQueue::next(&f.db, SyncQueue::now()).unwrap().unwrap();
+    assert_eq!(job.reason(), "new folder");
+    finished(&f.db, &job, &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+    assert_eq!(sent["lastRun"]["trigger"], "request");
+}
+
+#[tokio::test]
 async fn a_sync_that_left_its_project_with_errors_failed() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
