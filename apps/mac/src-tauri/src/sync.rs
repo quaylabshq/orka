@@ -4119,7 +4119,7 @@ pub(crate) fn cloud_transport_error(error: &str) -> bool {
     )
 }
 
-fn offline_error(error: &str) -> bool {
+pub(crate) fn offline_error(error: &str) -> bool {
     cloud_transport_error(error) || error == "Sync authentication: Cannot reach the sign-in service"
 }
 

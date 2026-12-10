@@ -278,8 +278,17 @@ struct Run {
     trigger: Trigger,
     /// The projects whose jobs ran.
     projects: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    /// The failures that aren't over, in the order they happened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    failures: Vec<Failure>,
+}
+
+/// A job's failure. It's over when a later job for its project syncs, and,
+/// for being offline, when any later job syncs.
+#[derive(Deserialize, Serialize)]
+struct Failure {
+    project: String,
+    error: String,
 }
 
 impl Run {
@@ -301,20 +310,35 @@ impl Run {
         {
             self.projects.push(job.project.clone());
         }
-        if let Verdict::Failed(error) = verdict {
-            self.error
-                .get_or_insert_with(|| shorten(error, ERROR_LIMIT));
+        let project = &job.project;
+        match verdict {
+            Verdict::Failed(error) => {
+                let error = shorten(error, ERROR_LIMIT);
+                if let Some(failure) = self.failures.iter_mut().find(|f| f.project == *project) {
+                    failure.error = error;
+                } else if self.failures.len() < MAX_PROJECTS {
+                    self.failures.push(Failure {
+                        project: project.clone(),
+                        error,
+                    });
+                }
+            }
+            _ => self.failures.retain(|failure| {
+                failure.project != *project && !crate::sync::offline_error(&failure.error)
+            }),
         }
     }
 
-    /// The run as the protocol's `syncRun`.
+    /// The run as the protocol's `syncRun`, with the first failure that isn't
+    /// over.
     fn report(&self) -> Value {
+        let error = self.failures.first().map(|failure| &failure.error);
         json!({
             "finishedAt": self.finished_at,
-            "outcome": if self.error.is_some() { "failed" } else { "synced" },
+            "outcome": if error.is_some() { "failed" } else { "synced" },
             "trigger": self.trigger,
             "projects": self.projects.len(),
-            "error": self.error,
+            "error": error,
         })
     }
 }

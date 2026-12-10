@@ -743,6 +743,39 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     );
 }
 
+/// A run reports a failure only while it lasts: a project's until a later
+/// job for it syncs, and being offline until any later job syncs.
+#[tokio::test]
+async fn a_run_stops_reporting_a_failure_that_is_over() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(&mut heartbeat, &service, vec![]).await;
+    let run = |project: &str, result| {
+        finished(&f.db, &job(project, Priority::Timer, "timer"), &result).unwrap();
+    };
+    let offline = "Cloud unavailable; local work stays queued";
+
+    // The Mac was offline, and the first sync after it reconnected worked.
+    run(&id, Err(offline.into()));
+    run(WORKSPACE, Err(offline.into()));
+    run(&other, Ok(Outcome::Synced));
+    let reconnected = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(reconnected["lastRun"]["outcome"], "synced");
+    assert_eq!(reconnected["lastRun"]["error"], Value::Null);
+
+    // Another project's sync doesn't end a project's own failure.
+    run(&id, Err("Folder unavailable".into()));
+    run(&other, Ok(Outcome::Synced));
+    run(&other, Err(offline.into()));
+    let failed = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(failed["lastRun"]["error"], "Folder unavailable");
+
+    run(&id, Err("Folder unavailable".into()));
+    run(&id, Ok(Outcome::Synced));
+    let synced = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(synced["lastRun"]["outcome"], "synced");
+}
+
 #[tokio::test]
 async fn a_job_that_answers_a_request_is_a_request_run() {
     let (f, service, mut heartbeat) = signed_in().await;
