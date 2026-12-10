@@ -1457,6 +1457,46 @@ const inviteRoleState: State = {
 
 // These states add to a dialog that predates the state gate, so they may not
 // render anything the same dialog doesn't render today.
+/** Permissions after this Owner confirms roles for 16 people. */
+const confirmRoles = async (
+  page: Page,
+  options: Parameters<typeof settingsFixture>[1] = {},
+  before?: (page: Page) => Promise<unknown>,
+) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    long: true,
+    manySeats: true,
+    ...options,
+  });
+  await settings
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  await reviewRoles(page).click();
+  const dialog = page.getByRole("dialog", { name: "Review roles" });
+  await dialog.getByRole("checkbox").check();
+  await before?.(page);
+  await dialog.getByRole("button", { name: "Confirm roles" }).click();
+  await expect(dialog).toHaveCount(0);
+  const notice = settings.locator(".settings-page-status");
+  await expect(notice).not.toBeEmpty();
+  return notice;
+};
+const permissionsPage = async (
+  page: Page,
+  knowledgeRoles: "unconverted" | "converted",
+) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles,
+    long: true,
+    manySeats: true,
+  });
+  await settings
+    .getByRole("button", { name: "Permissions", exact: true })
+    .click();
+  return settings;
+};
+
 const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
   [
     "browser handoff: project members selected",
@@ -1539,6 +1579,67 @@ const referencedStates: [string, (page: Page) => Promise<Locator>, State][] = [
           dialog.locator(".review-footer").getByRole("status"),
         ).toHaveText(consumerNotice);
         return dialog;
+      },
+    },
+  ],
+  [
+    "settings: a conversion notice under the Permissions heading",
+    (page) => permissionsPage(page, "converted"),
+    { kind: "error", open: (page) => confirmRoles(page) },
+  ],
+  [
+    "settings: an Owner who lost the role while confirming reads why",
+    (page) => permissionsPage(page, "unconverted"),
+    {
+      kind: "error",
+      open: (page) =>
+        confirmRoles(page, {}, (page) =>
+          page.evaluate(() => {
+            (
+              window as unknown as { settingsCatalog: { role: string } }
+            ).settingsCatalog.role = "admin";
+          }),
+        ),
+    },
+  ],
+  [
+    "settings: a conversion whose roles couldn’t load says so",
+    (page) => permissionsPage(page, "unconverted"),
+    {
+      kind: "error",
+      open: async (page) => {
+        const settings = await settingsFixture(page, {
+          knowledgeRoles: "unconverted",
+          long: true,
+          manySeats: true,
+          policyFailure: "drop",
+          operationCheck: "not_found",
+        });
+        await settings
+          .getByRole("button", { name: "Permissions", exact: true })
+          .click();
+        await reviewRoles(page).click();
+        const dialog = page.getByRole("dialog", { name: "Review roles" });
+        await dialog.getByRole("checkbox").check();
+        const confirm = dialog.getByRole("button", { name: "Confirm roles" });
+        await confirm.click();
+        await expect(dialog.getByRole("alert")).toBeVisible();
+        await dialog
+          .getByRole("combobox", { name: "Role for Jamie Rivera" })
+          .click();
+        await page.getByRole("option", { name: "Contributor" }).click();
+        await page.evaluate(() => {
+          const { settingsControls } = window as unknown as {
+            settingsControls: Record<string, boolean>;
+          };
+          settingsControls.operationChecksOffline = true;
+          settingsControls.failRefresh = true;
+        });
+        await confirm.click();
+        await expect(dialog).toHaveCount(0);
+        const notice = settings.locator(".settings-page-status");
+        await expect(notice).toContainText("couldn’t load the roles");
+        return notice;
       },
     },
   ],
