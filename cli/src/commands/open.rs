@@ -192,13 +192,19 @@ fn download(origin: &str, token: &str) -> Result<Handoff> {
     })
 }
 
-/// The file name in a `Content-Disposition: attachment; filename=…` header.
+/// The file name in a `Content-Disposition: attachment` header's `filename`
+/// parameter, among any others and in any case.
 fn attachment(disposition: &str) -> Option<&str> {
-    let (kind, rest) = disposition.split_once(';')?;
-    let name = rest.trim().strip_prefix("filename=")?;
-    kind.trim()
-        .eq_ignore_ascii_case("attachment")
-        .then(|| name.trim_matches('"'))
+    let mut parts = disposition.split(';');
+    if !parts.next()?.trim().eq_ignore_ascii_case("attachment") {
+        return None;
+    }
+    parts.find_map(|part| {
+        let (name, value) = part.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("filename")
+            .then(|| value.trim().trim_matches('"'))
+    })
 }
 
 /// A team session's handoff, as Hosted MCP's `prepare_claude_handoff`
@@ -529,6 +535,14 @@ mod tests {
             Some("fix-the-sync-bug.md")
         );
         assert_eq!(attachment("Attachment;filename=a.md"), Some("a.md"));
+        // Parameters come in any case and order.
+        assert_eq!(attachment("attachment; FILENAME=\"b.md\""), Some("b.md"));
+        assert_eq!(
+            attachment("attachment; size=12; filename=\"c.md\"; creation-date=\"x\""),
+            Some("c.md")
+        );
+        // An encoded name alone leaves the default.
+        assert_eq!(attachment("attachment; filename*=UTF-8''d.md"), None);
         assert_eq!(attachment("inline; filename=a.md"), None);
         assert_eq!(attachment("attachment"), None);
         assert_eq!(attachment(""), None);
