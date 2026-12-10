@@ -460,11 +460,17 @@ fn job(project: &str, priority: Priority, reason: &str) -> Job {
     SyncQueue::next(&db, SyncQueue::now()).unwrap().unwrap()
 }
 
+/// Records how `job`, started just now, ended, as the queue does when it
+/// settles the job.
+fn record(db: &rusqlite::Connection, job: &Job, result: &Result<Outcome>) {
+    finished(db, job, &Start::now(), result).unwrap();
+}
+
 /// Finishes `project`'s requested job with `result`, as the worker does, and
 /// settles its queued row as `settle` would.
 fn finish(f: &Fixture, project: &str, result: Result<Outcome>) {
     let job = job(project, Priority::User, REQUESTED);
-    finished(&f.db, &job, SyncQueue::now(), &result).unwrap();
+    record(&f.db, &job, &result);
     if matches!(
         result,
         Ok(Outcome::Synced | Outcome::Skipped | Outcome::Captured | Outcome::Cancelled)
@@ -828,13 +834,7 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     assert_eq!(service.heartbeats()[0].get("lastRun"), None);
 
     let run = |project: &str, priority, reason, result| {
-        finished(
-            &f.db,
-            &job(project, priority, reason),
-            SyncQueue::now(),
-            &result,
-        )
-        .unwrap();
+        record(&f.db, &job(project, priority, reason), &result);
     };
     let started = db::now();
     run(WORKSPACE, Priority::Timer, "timer", Ok(Outcome::Synced));
@@ -920,7 +920,9 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
 async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
-    let started = SyncQueue::now() - 1;
+    let start = Start {
+        at: SyncQueue::now() - 1,
+    };
     collect(
         &mut heartbeat,
         &service,
@@ -928,11 +930,11 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     )
     .await;
     let job = job(&id, Priority::User, REQUESTED);
-    finished(&f.db, &job, started, &Ok(Outcome::Synced)).unwrap();
+    finished(&f.db, &job, &start, &Ok(Outcome::Synced)).unwrap();
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert!(sent.get("completed").is_none(), "{sent}");
 
-    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
@@ -1017,14 +1019,14 @@ async fn a_request_for_a_just_joined_project_waits_for_its_first_sync() {
     expected.sort();
     assert_eq!(queue(&f), expected);
     let workspace = job(WORKSPACE, Priority::User, REQUESTED);
-    finished(&f.db, &workspace, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &workspace, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({"joined": [joined]})).await;
     assert!(sent.get("completed").is_none(), "{sent}");
 
     let value = json!({"id": joined, "name": "Joined"});
     db::upsert(&f.db, "projects", &joined, &joined, &value).unwrap();
     let job = job(&joined, Priority::User, REQUESTED);
-    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
@@ -1080,7 +1082,7 @@ async fn requests_on_jobs_a_crash_left_wait_for_recovery() {
     assert_eq!(queue(&f), [(kept.clone(), 2, REQUESTED.to_owned())]);
 
     let job = job(&kept, Priority::User, REQUESTED);
-    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
@@ -1095,17 +1097,15 @@ async fn a_job_that_finishes_during_a_heartbeat_is_in_the_next_run() {
     let (f, service, mut heartbeat) = signed_in().await;
     let (id, other) = (project(&f), add_project(&f, json!({})));
     collect(&mut heartbeat, &service, vec![]).await;
-    finished(
+    record(
         &f.db,
         &job(&id, Priority::Timer, "timer"),
-        SyncQueue::now(),
         &Ok(Outcome::Synced),
-    )
-    .unwrap();
+    );
     service.meanwhile(move || {
         let db = db::open().unwrap();
         let job = job(&other, Priority::User, "sync now");
-        finished(&db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+        record(&db, &job, &Ok(Outcome::Synced));
     });
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(sent["lastRun"]["trigger"], "timer");
@@ -1123,13 +1123,7 @@ async fn a_run_stops_reporting_a_failure_that_is_over() {
     let (id, other) = (project(&f), add_project(&f, json!({})));
     collect(&mut heartbeat, &service, vec![]).await;
     let run = |project: &str, result| {
-        finished(
-            &f.db,
-            &job(project, Priority::Timer, "timer"),
-            SyncQueue::now(),
-            &result,
-        )
-        .unwrap();
+        record(&f.db, &job(project, Priority::Timer, "timer"), &result);
     };
     let offline = "Cloud unavailable; local work stays queued";
 
@@ -1163,13 +1157,7 @@ async fn a_failure_lasts_across_heartbeats_and_restarts_until_it_is_over() {
     let (id, other) = (project(&f), add_project(&f, json!({})));
     collect(&mut heartbeat, &service, vec![]).await;
     let run = |project: &str, result| {
-        finished(
-            &f.db,
-            &job(project, Priority::Timer, "timer"),
-            SyncQueue::now(),
-            &result,
-        )
-        .unwrap();
+        record(&f.db, &job(project, Priority::Timer, "timer"), &result);
     };
     let outcome = |sent: &Value| {
         let run = &sent["lastRun"];
@@ -1223,7 +1211,7 @@ async fn a_job_that_answers_a_request_is_a_request_run() {
     // The request runs that job now, and the job keeps its own reason.
     let job = SyncQueue::next(&f.db, SyncQueue::now()).unwrap().unwrap();
     assert_eq!(job.reason(), "new folder");
-    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
@@ -1254,19 +1242,72 @@ async fn a_request_waits_for_a_new_folders_first_sync() {
     // The request syncs the rest of the project now, and the job runs again
     // for the folder once its wait ends.
     let job = SyncQueue::next(&f.db, SyncQueue::now()).unwrap().unwrap();
-    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert!(sent.get("completed").is_none(), "{sent}");
     assert!(sent.get("lastRun").is_none(), "{sent}");
 
     db::set(&f.db, &wait, &json!(SyncQueue::now() - 1)).unwrap();
-    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],
         json!([{"requestId": REQUEST, "outcome": "synced"}])
     );
     assert_eq!(sent["lastRun"]["trigger"], "request");
+}
+
+/// Runs the next job as the worker does.
+fn work(queue: &mut SyncQueue, runtime: &tokio::runtime::Runtime) -> Result<bool> {
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    runtime.block_on(queue.run_next(&interval, crate::sync::run_job))
+}
+
+/// A job's ending is recorded with its queued row. When it can't be, as
+/// when another process holds the database longer than a write waits, the
+/// job stays claimed and runs again after recovery. A request waiting on it
+/// isn't reported stopped meanwhile, and the run has the job once it's
+/// recorded.
+#[test]
+fn a_job_whose_ending_cant_be_recorded_runs_again() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let id = project(&f);
+    let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
+    answered(&f.db, &json!({}), &handed_out).unwrap();
+    // The run can't be written, as while the database is busy.
+    f.db.execute_batch(&format!(
+        "CREATE TRIGGER busy BEFORE INSERT ON meta WHEN NEW.key='{RUN}'
+         BEGIN SELECT RAISE(ABORT,'database is locked'); END"
+    ))
+    .unwrap();
+
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _ = work(&mut queue, &runtime);
+    assert!(service
+        .routes()
+        .iter()
+        .any(|route| route.starts_with("GET /v2/sync/pull")));
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        Vec::<Value>::new()
+    );
+    assert_eq!(sending(&f.db).unwrap(), None);
+
+    f.db.execute_batch("DROP TRIGGER busy").unwrap();
+    SyncQueue::recover(&f.db, SyncQueue::now()).unwrap();
+    assert!(work(&mut queue, &runtime).unwrap());
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        [json!({"requestId": REQUEST, "outcome": "synced"})]
+    );
+    let run = sending(&f.db).unwrap().unwrap();
+    assert_eq!(
+        (run["outcome"].clone(), run["projects"].clone()),
+        (json!("synced"), json!(1))
+    );
 }
 
 /// A request's outcome goes as soon as a job finishes it, not with the next

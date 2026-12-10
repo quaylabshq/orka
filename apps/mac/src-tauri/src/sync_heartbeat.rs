@@ -275,24 +275,39 @@ impl Heartbeat {
     }
 }
 
-/// Records how `job`, which `started` then, ended for each sync request
-/// waiting on its project, and adds a job that ran to the run the next
-/// heartbeat reports. A request collected after the job started waits for
-/// the project's next job, which collecting it queued, since this one may be
+/// When a job started.
+#[derive(Default)]
+pub(crate) struct Start {
+    at: i64,
+}
+
+impl Start {
+    pub(crate) fn now() -> Self {
+        Self {
+            at: SyncQueue::now(),
+        }
+    }
+}
+
+/// Records how `job` ended for each sync request waiting on its project,
+/// adds a job that ran to the run the next heartbeat reports, and records
+/// the failures that last. The queue calls it in the transaction that
+/// settles the job, so a job whose ending isn't recorded stays claimed and
+/// runs again. A request collected after the job started waits for the
+/// project's next job, which collecting it queued, since this one may be
 /// past what the request asks it to sync.
 pub(crate) fn finished(
     db: &Connection,
     job: &Job,
-    started: i64,
+    start: &Start,
     result: &Result<Outcome>,
 ) -> Result<()> {
     let Some(verdict) = Verdict::of(db, job, result)? else {
         return Ok(());
     };
-    let tx = immediate(db)?;
-    let mut requests = load(&tx)?;
+    let mut requests = load(db)?;
     let mut waited = false;
-    for request in requests.values_mut().filter(|r| r.received_at <= started) {
+    for request in requests.values_mut().filter(|r| r.received_at <= start.at) {
         if let Some(at) = request.waiting.iter().position(|id| *id == job.project) {
             request.waiting.remove(at);
             request.count(&verdict);
@@ -300,15 +315,15 @@ pub(crate) fn finished(
         }
     }
     if waited {
-        store(&tx, &requests)?;
+        store(db, &requests)?;
     }
     if let Verdict::Synced | Verdict::Failed(_) = verdict {
-        let mut run = stored::<Run>(&tx, RUN)?.unwrap_or_default();
+        let mut run = stored::<Run>(db, RUN)?.unwrap_or_default();
         run.merge(Run::job(job, waited));
-        db::set(&tx, RUN, &json!(run))?;
-        Failure::record(&tx, &job.project, &verdict)?;
+        db::set(db, RUN, &json!(run))?;
+        Failure::record(db, &job.project, &verdict)?;
     }
-    tx.commit().map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// What a finished job tells the sync requests waiting on its project.

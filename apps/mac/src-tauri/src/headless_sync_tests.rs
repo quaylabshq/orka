@@ -235,7 +235,7 @@ impl Service {
 
     /// Requests whose method and path start with `route` run `hook` before
     /// the service answers them.
-    fn before(&self, route: &'static str, hook: impl FnMut() + Send + 'static) {
+    pub(crate) fn before(&self, route: &'static str, hook: impl FnMut() + Send + 'static) {
         self.hooks.lock().unwrap().push((route, Box::new(hook)));
     }
 

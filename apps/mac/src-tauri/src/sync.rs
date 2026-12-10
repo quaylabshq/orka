@@ -3836,17 +3836,12 @@ pub(crate) async fn run_job(
     db: &mut rusqlite::Connection,
     job: &crate::sync_queue::Job,
 ) -> Result<Outcome> {
-    let started = SyncQueue::now();
     let result = sync_job(db, job).await;
     let result = if SyncQueue::cancelled(db, &job.project)? {
         Ok(Outcome::Cancelled)
     } else {
         result
     };
-    if crate::sync_heartbeat::finished(db, job, started, &result).is_err() {
-        // Not the error itself: it can quote a sync error that names a file.
-        eprintln!("Orka sync: the heartbeat couldn't record a finished sync.");
-    }
     let capture_failed = result.is_err() && SyncQueue::is_capture_only(db, &job.project)?;
     let previous = db::get(db, "sync")?;
     let status = match &result {
