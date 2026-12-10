@@ -354,12 +354,12 @@ fn sign_in(f: &mut Fixture, origin: &str) -> String {
 
 /// The test host, with an app update installing while `installing` is set.
 /// Only the thread that puts it in place sees it.
-struct Updates {
-    installing: AtomicBool,
+pub(crate) struct Updates {
+    pub(crate) installing: AtomicBool,
 }
 
 impl Updates {
-    fn replace() -> (&'static Self, crate::host::Replaced) {
+    pub(crate) fn replace() -> (&'static Self, crate::host::Replaced) {
         let updates: &'static Self = Box::leak(Box::new(Self {
             installing: AtomicBool::new(false),
         }));

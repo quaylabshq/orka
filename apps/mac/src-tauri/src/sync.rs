@@ -3791,9 +3791,22 @@ async fn sync_one_project(
     ))
 }
 
-async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
+/// How long the worker drains the queue at most before it goes on with the
+/// rest of its tick, however many jobs stay ready.
+const DRAIN: Duration = Duration::from_secs(60);
+
+/// Runs the jobs that are ready until none is, foreground work waits, or
+/// `until` passes. Between jobs it also stops for what ends the `run_mode`
+/// loop, so jobs that stay ready can't hold that off.
+pub(crate) async fn drain_queue(
+    queue: &mut SyncQueue,
+    interval: &Interval,
+    foreground: bool,
+    until: Instant,
+    run: impl AsyncFn(&mut rusqlite::Connection, &crate::sync_queue::Job) -> Result<Outcome>,
+) {
     let Ok(base) = db::base_root() else { return };
-    loop {
+    while Instant::now() < until && !stopping(foreground) {
         let next = db::open().and_then(|db| SyncQueue::next(&db, SyncQueue::now()));
         let Ok(Some(job)) = next else { return };
         if job.project == WORKSPACE {
@@ -3802,9 +3815,21 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
         let Ok(_slot) = SyncSlot::acquire(&base).await else {
             return;
         };
-        if !matches!(queue.run_next(interval, run_job).await, Ok(true)) {
+        if !matches!(queue.run_next(interval, &run).await, Ok(true)) {
             return;
         }
+    }
+}
+
+/// Whether a worker stops: the background worker while an update waits to
+/// install, the foreground worker once the background worker takes over.
+fn stopping(foreground: bool) -> bool {
+    if foreground {
+        !db::open()
+            .and_then(|db| foreground_enabled(&db))
+            .unwrap_or(false)
+    } else {
+        crate::host::get().update_pending()
     }
 }
 
@@ -4538,7 +4563,8 @@ pub(crate) async fn run_mode(foreground: bool) {
                 queue.enqueue_due(&db, now, &interval)
             });
             if queued.is_ok() {
-                drain_queue(&mut queue, &interval).await;
+                let until = Instant::now() + DRAIN;
+                drain_queue(&mut queue, &interval, foreground, until, run_job).await;
             }
         }
         if !onboarding_active && !user.is_empty() && Instant::now() >= beat {

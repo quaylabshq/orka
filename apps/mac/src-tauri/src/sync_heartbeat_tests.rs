@@ -8,7 +8,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{atomic::Ordering, Arc, Mutex},
 };
 use tokio::io::BufReader;
 
@@ -1132,6 +1132,78 @@ async fn a_request_for_a_just_joined_project_says_why_the_workspace_sync_failed(
         sent["completed"],
         json!([{"requestId": REQUEST, "outcome": "failed", "error": offline}])
     );
+}
+
+/// Teammates' changes can keep the queue ready for good. Between jobs the
+/// background worker still stops for an update waiting to install, and the
+/// foreground worker once the background one takes over.
+#[tokio::test]
+async fn steady_changes_on_the_service_dont_keep_a_worker_from_stopping() {
+    let (f, _service, _) = signed_in().await;
+    let (first, second) = (project(&f), add_project(&f, json!({})));
+    let (updates, _host) = crate::headless_sync::tests::Updates::replace();
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let stop: [&dyn Fn(); 2] = [
+        &|| updates.installing.store(true, Ordering::Relaxed),
+        &|| db::set(&f.db, "background", &json!(true)).unwrap(),
+    ];
+    for (foreground, stop) in [false, true].into_iter().zip(stop) {
+        db::set(&f.db, "background", &json!(!foreground)).unwrap();
+        hint(&f.db, &first, "remote-change").unwrap();
+        let jobs = std::cell::Cell::new(0);
+        let mut worker = SyncQueue::new(SyncQueue::now());
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        crate::sync::drain_queue(&mut worker, &interval, foreground, until, async |_, job| {
+            jobs.set(jobs.get() + 1);
+            if jobs.get() == 3 {
+                stop();
+            }
+            // Each heartbeat brings a change to the other project, up to a
+            // point, so a worker that doesn't stop still ends this test.
+            let other = if job.project == first {
+                &second
+            } else {
+                &first
+            };
+            if jobs.get() < 10 {
+                hint(&f.db, other, "remote-change")?;
+            }
+            Ok(Outcome::Synced)
+        })
+        .await;
+        assert_eq!(jobs.get(), 3, "foreground: {foreground}");
+        f.db.execute("DELETE FROM sync_queue", []).unwrap();
+    }
+}
+
+/// However many jobs stay ready, a worker drains the queue only until the
+/// time it was given passes, then goes on with the rest of its tick.
+#[tokio::test]
+async fn a_drain_ends_when_its_time_is_up() {
+    let (f, _service, _) = signed_in().await;
+    let (first, second) = (project(&f), add_project(&f, json!({})));
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    hint(&f.db, &first, "remote-change").unwrap();
+    let jobs = std::cell::Cell::new(0);
+    let mut worker = SyncQueue::new(SyncQueue::now());
+    let until = std::time::Instant::now() + Duration::from_millis(500);
+    crate::sync::drain_queue(&mut worker, &interval, false, until, async |_, job| {
+        jobs.set(jobs.get() + 1);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let other = if job.project == first {
+            &second
+        } else {
+            &first
+        };
+        if jobs.get() < 30 {
+            hint(&f.db, other, "remote-change")?;
+        }
+        Ok(Outcome::Synced)
+    })
+    .await;
+    // Each job takes 100 ms, and none starts once the 500 ms are up.
+    assert!((1..=5).contains(&jobs.get()), "{} jobs", jobs.get());
 }
 
 /// A workspace sync that runs when the answer names a joined project may
