@@ -3364,39 +3364,54 @@ fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
     assert_eq!(other.get("syncMinutesChosen"), None);
 }
 
+/// A profile still on 15 minutes, the former default, moves to five as the
+/// app starts, once. The move and the note that it happened are one write
+/// of the configuration, and a Settings save keeps the note.
 #[test]
 fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
+    use crate::sync_schedule::MIGRATED;
     let f = Fixture::new();
     let root = db::root().unwrap();
     let service = "https://service.example";
+    let fifteen = json!({"apiUrl":service,"syncMinutes":15});
     let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
     for (stored, moved) in [
-        (json!({"apiUrl":service,"syncMinutes":15}), true),
+        (fifteen.clone(), true),
         (json!({"apiUrl":service,"syncMinutes":1}), false),
         (json!({"apiUrl":service,"syncMinutes":5}), false),
         (picked, false),
-        (Value::Null, false),
     ] {
-        let _ = fs::remove_file(root.join("syncMinutesMigrated.json"));
-        let _ = fs::remove_file(root.join("config.json"));
-        if !stored.is_null() {
-            db::set(&f.db, "config", &stored).unwrap();
-        }
-        crate::sync_schedule::adopt_default(&f.db).unwrap();
+        db::set(&f.db, "config", &stored).unwrap();
+        crate::prepare_profile(&f.db);
         let mut expected = stored.clone();
         if moved {
             expected["syncMinutes"] = json!(5);
         }
+        expected[MIGRATED] = json!(moved);
         assert_eq!(db::get(&f.db, "config").unwrap(), expected, "{stored}");
         let snapshot = crate::commands::snapshot().unwrap();
         assert_eq!(snapshot["syncMinutesMigrated"], moved, "{stored}");
     }
 
-    // It runs once, so 15 saved again later stays.
-    let fifteen = json!({"apiUrl":service,"syncMinutes":15});
+    // A profile without a configuration has nothing to move.
+    fs::remove_file(root.join("config.json")).unwrap();
+    crate::prepare_profile(&f.db);
+    assert_eq!(db::get(&f.db, "config").unwrap(), Value::Null);
+
+    // It moves once, so 15 saved again in Settings stays.
     db::set(&f.db, "config", &fifteen).unwrap();
-    crate::sync_schedule::adopt_default(&f.db).unwrap();
-    assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
+    crate::prepare_profile(&f.db);
+    crate::commands::configure(fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    let config = db::get(&f.db, "config").unwrap();
+    assert_eq!(
+        (&config["syncMinutes"], &config[MIGRATED]),
+        (&json!(15), &json!(true))
+    );
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["syncMinutesMigrated"],
+        true
+    );
 }
 
 /// Only the app moves the interval, as it starts and before it takes a
@@ -3427,9 +3442,6 @@ fn the_background_worker_leaves_the_former_default_interval_alone() {
 
     assert_eq!(db::get(&f.db, "daemon").unwrap()["running"], true);
     assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
-    assert!(db::get(&f.db, crate::sync_schedule::MIGRATED)
-        .unwrap()
-        .is_null());
 }
 
 #[test]

@@ -133,6 +133,13 @@ pub(crate) fn test_host() -> &'static dyn host::Host {
     &DesktopHost
 }
 
+/// Prepares the profile as the app starts, before anything syncs or a
+/// Settings save: an interval still on the former default moves to the
+/// current one.
+fn prepare_profile(db: &rusqlite::Connection) {
+    let _ = sync_schedule::adopt_default(db);
+}
+
 fn main() {
     host::register(&DesktopHost);
     let mut args = std::env::args().collect::<Vec<_>>();
@@ -432,7 +439,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             menu_bar::install(_app.handle())?;
             let db = db::open().map_err(std::io::Error::other)?;
-            let _ = sync_schedule::adopt_default(&db);
+            prepare_profile(&db);
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,
