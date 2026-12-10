@@ -283,6 +283,22 @@ async fn a_heartbeat_lists_each_synced_project_with_its_cursor_and_policy_revisi
     );
 }
 
+/// The spacing the service asks for is held between 10 seconds and an hour.
+/// An answer that names none, or none this Mac reads, gets a minute.
+#[test]
+fn the_spacing_the_service_asks_for_is_held_between_10_seconds_and_an_hour() {
+    let asked = [0, 9, 10, 120, 3600, 3601, u64::MAX]
+        .map(|seconds| json!(seconds))
+        .into_iter()
+        .chain([json!(-5), json!(1.5), json!("120"), Value::Null]);
+    assert_eq!(
+        asked
+            .map(|seconds| spacing(&json!({"nextHeartbeatSeconds": seconds})).as_secs())
+            .collect::<Vec<_>>(),
+        [10, 10, 10, 120, 3600, 3600, 3600, 60, 60, 60, 60]
+    );
+}
+
 #[tokio::test]
 async fn the_next_heartbeat_waits_as_long_as_the_service_asks() {
     let (_f, service, mut heartbeat) = signed_in().await;
