@@ -1,6 +1,7 @@
 use crate::{
     db::{self, Result},
     projects::CAPTURE_ONLY,
+    sync_heartbeat::Start,
     sync_schedule::{jitter, Interval},
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -43,6 +44,18 @@ pub(crate) struct Job {
     requested_at: i64,
     not_before: i64,
     attempts: u32,
+}
+
+impl Job {
+    /// Why the job was queued: the reason of its highest-priority request.
+    pub(crate) fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    /// Whether someone asked for the job, in the app or through an assistant.
+    pub(crate) fn asked(&self) -> bool {
+        self.priority == Priority::User as i64
+    }
 }
 
 #[derive(Debug)]
@@ -272,17 +285,13 @@ impl SyncQueue {
         }
         let capture_only = Self::capture_only(db)?;
         for project in Self::targets(db)? {
-            let every = if capture_only.contains(&project) {
-                interval.duration() * CAPTURE_INTERVAL_FACTOR
-            } else {
-                interval.duration()
-            };
+            let every = Self::every(interval, capture_only.contains(&project));
             let mut base = self
                 .synced
                 .get(&project)
                 .map_or(self.started, |at| at + millis(every));
-            if let Some(at) = db::get(db, &cancelled_at_key(&project))?.as_i64() {
-                base = base.max(at + millis(every));
+            if let Some(end) = Self::hold_end(db, &project, every)? {
+                base = base.max(end);
             }
             if now >= base + millis(jitter(&self.device, &project, every))
                 && !Self::queued(db, &project)?
@@ -291,6 +300,32 @@ impl SyncQueue {
             }
         }
         Ok(())
+    }
+
+    /// How often the timer syncs a project. A capture-only one syncs less often.
+    fn every(interval: &Interval, capture_only: bool) -> Duration {
+        if capture_only {
+            interval.duration() * CAPTURE_INTERVAL_FACTOR
+        } else {
+            interval.duration()
+        }
+    }
+
+    /// When a cancelled sync stops holding `project` back from syncs nobody
+    /// asked for: one timer interval, `every`, after the cancel.
+    fn hold_end(db: &Connection, project: &str, every: Duration) -> Result<Option<i64>> {
+        Ok(db::get(db, &cancelled_at_key(project))?
+            .as_i64()
+            .map(|at| at + millis(every)))
+    }
+
+    /// Whether a cancelled sync still holds `project` back from syncs nobody
+    /// asked for, such as one for a change on the service, as it holds back
+    /// the timer.
+    pub(crate) fn held(db: &Connection, project: &str, now: i64) -> Result<bool> {
+        let interval = Interval::from_config(&db::get(db, "config")?);
+        let every = Self::every(&interval, Self::is_capture_only(db, project)?);
+        Ok(Self::hold_end(db, project, every)?.is_some_and(|end| now < end))
     }
 
     pub(crate) fn cancelled(db: &Connection, project: &str) -> Result<bool> {
@@ -413,11 +448,11 @@ impl SyncQueue {
         Ok(Value::Array(states))
     }
 
-    fn running(db: &Connection, project: &str) -> Result<bool> {
+    pub(crate) fn running(db: &Connection, project: &str) -> Result<bool> {
         Ok(db::get(db, &claim_key(project))?.is_string())
     }
 
-    fn queued(db: &Connection, project: &str) -> Result<bool> {
+    pub(crate) fn queued(db: &Connection, project: &str) -> Result<bool> {
         db.query_row(
             "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE project=?)",
             [project],
@@ -481,6 +516,7 @@ impl SyncQueue {
         &mut self,
         db: &Connection,
         job: Job,
+        start: &Start,
         result: &Result<Outcome>,
         now: i64,
         interval: &Interval,
@@ -488,6 +524,9 @@ impl SyncQueue {
         let project = &job.project;
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
+        // The heartbeat records how the job ran in this same transaction, so
+        // a job whose ending it can't record stays claimed and runs again.
+        crate::sync_heartbeat::finished(&tx, &job, start, result)?;
         // A cancel that lands after the job's last check still stops it, and it
         // stays recorded until the row is settled in this same transaction.
         let result = if Self::cancelled(&tx, project)? {
@@ -574,11 +613,12 @@ impl SyncQueue {
         if job.project != WORKSPACE {
             db.set_transaction_behavior(TransactionBehavior::Immediate);
         }
+        let start = Start::of(&db, &job)?;
         let result = run(&mut db, &job).await;
         let manual = job.project != WORKSPACE
             && job.attempts == 0
             && matches!(job.reason.as_str(), "sync now" | "retry" | "folder");
-        let cancelled = self.settle(&db, job, &result, Self::now(), interval)?;
+        let cancelled = self.settle(&db, job, &start, &result, Self::now(), interval)?;
         if manual && !cancelled {
             match result {
                 Ok(Outcome::Synced) => scope.record_usage("sync_manual_completed"),
@@ -612,6 +652,20 @@ mod tests {
     use serde_json::json;
 
     const MINUTE: i64 = 60_000;
+
+    impl SyncQueue {
+        /// Settles a job no sync request waits on.
+        fn settle_job(
+            &mut self,
+            db: &Connection,
+            job: Job,
+            result: &Result<Outcome>,
+            now: i64,
+            interval: &Interval,
+        ) -> Result<bool> {
+            self.settle(db, job, &Start::default(), result, now, interval)
+        }
+    }
 
     fn queue_db(projects: &[&str]) -> (tempfile::TempDir, Connection) {
         let root = tempfile::tempdir().unwrap();
@@ -697,7 +751,7 @@ mod tests {
                 SyncQueue::enqueue(&db, "a", Priority::User, "sync now", 1).unwrap();
             }
             queue
-                .settle(&db, job, &Ok(Outcome::Skipped), 10, &interval())
+                .settle_job(&db, job, &Ok(Outcome::Skipped), 10, &interval())
                 .unwrap();
 
             let jobs = rows(&db);
@@ -735,7 +789,7 @@ mod tests {
             true
         );
         queue
-            .settle(&db, job, &Ok(Outcome::Cancelled), 3, &interval())
+            .settle_job(&db, job, &Ok(Outcome::Cancelled), 3, &interval())
             .unwrap();
         let state = SyncQueue::states(&app, 3).unwrap();
         assert_eq!(state[0]["state"], "queued");
@@ -761,7 +815,7 @@ mod tests {
             assert_eq!(progress["projectId"], project);
             assert_eq!(progress["completed"], 2);
             queue
-                .settle(&db, job, &Ok(Outcome::Synced), now + 1, &interval())
+                .settle_job(&db, job, &Ok(Outcome::Synced), now + 1, &interval())
                 .unwrap();
             assert!(db::get(&db, "syncProgress").unwrap().is_null());
             assert_eq!(SyncQueue::progress_project(&db).unwrap(), None);
@@ -891,7 +945,7 @@ mod tests {
             let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
             assert_eq!((job.project.as_str(), job.attempts), ("a", attempt - 1));
             queue
-                .settle(&db, job, &Err("offline".into()), 0, &interval)
+                .settle_job(&db, job, &Err("offline".into()), 0, &interval)
                 .unwrap();
             let failed = rows(&db).into_iter().find(|j| j.project == "a").unwrap();
             assert_eq!(failed.attempts, attempt);
@@ -901,7 +955,7 @@ mod tests {
                 .unwrap();
             assert_eq!(other.project, "b");
             queue
-                .settle(&db, other, &Ok(Outcome::Synced), 0, &interval)
+                .settle_job(&db, other, &Ok(Outcome::Synced), 0, &interval)
                 .unwrap();
             assert_eq!(SyncQueue::claim(&db, failed.not_before - 1).unwrap(), None);
             let mut retried = SyncQueue::claim(&db, failed.not_before).unwrap().unwrap();
@@ -912,7 +966,7 @@ mod tests {
         assert!((60_000..=72_000).contains(&waits[1]), "{waits:?}");
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
-            .settle(&db, job, &Ok(Outcome::Deferred), 0, &interval)
+            .settle_job(&db, job, &Ok(Outcome::Deferred), 0, &interval)
             .unwrap();
         SyncQueue::enqueue(&db, "a", Priority::User, "sync now", 1).unwrap();
         let job = SyncQueue::claim(&db, 1).unwrap().unwrap();
@@ -944,7 +998,7 @@ mod tests {
             let job = SyncQueue::claim(&db, now).unwrap().unwrap();
             assert_eq!(job.project, "a");
             queue
-                .settle(&db, job, &Err(error.into()), now, &interval)
+                .settle_job(&db, job, &Err(error.into()), now, &interval)
                 .unwrap();
             let jobs = rows(&db);
             let held = &jobs[..3];
@@ -960,7 +1014,9 @@ mod tests {
         assert!((90_000..=108_000).contains(&now), "{now}");
         let job = SyncQueue::claim(&db, now).unwrap().unwrap();
         let forbidden = Err("403: Forbidden".into());
-        queue.settle(&db, job, &forbidden, now, &interval).unwrap();
+        queue
+            .settle_job(&db, job, &forbidden, now, &interval)
+            .unwrap();
         assert_eq!(SyncQueue::next(&db, now).unwrap().unwrap().project, "b");
     }
 
@@ -976,7 +1032,7 @@ mod tests {
             let workspace = SyncQueue::claim(&db, now).unwrap().unwrap();
             assert_eq!(workspace.project, WORKSPACE);
             queue
-                .settle(
+                .settle_job(
                     &db,
                     workspace,
                     &Err("503: Service unavailable".into()),
@@ -987,7 +1043,7 @@ mod tests {
             let capture = SyncQueue::claim(&db, now).unwrap().unwrap();
             assert_eq!((capture.project.as_str(), capture.attempts), ("held", 0));
             queue
-                .settle(&db, capture, &Ok(Outcome::Captured), now, &interval)
+                .settle_job(&db, capture, &Ok(Outcome::Captured), now, &interval)
                 .unwrap();
             let outage = db::get(&db, OUTAGE).unwrap();
             let held_until = outage["notBefore"].as_i64().unwrap();
@@ -1002,7 +1058,7 @@ mod tests {
         let workspace = SyncQueue::claim(&db, now).unwrap().unwrap();
         assert_eq!(workspace.project, WORKSPACE);
         queue
-            .settle(&db, workspace, &Ok(Outcome::Synced), now, &interval)
+            .settle_job(&db, workspace, &Ok(Outcome::Synced), now, &interval)
             .unwrap();
         assert!(db::get(&db, OUTAGE).unwrap().is_null());
         assert_eq!(
@@ -1018,7 +1074,7 @@ mod tests {
         SyncQueue::enqueue_all(&db, Priority::Local, "local", 0).unwrap();
         let workspace = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
-            .settle(
+            .settle_job(
                 &db,
                 workspace,
                 &Err("503: Service unavailable".into()),
@@ -1061,7 +1117,7 @@ mod tests {
         let capture = SyncQueue::claim(&db, 0).unwrap().unwrap();
         assert_eq!(capture.project, "held");
         queue
-            .settle(
+            .settle_job(
                 &db,
                 capture,
                 &Err("503: Service unavailable".into()),
@@ -1084,7 +1140,7 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Local, "local", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
-            .settle(
+            .settle_job(
                 &db,
                 job,
                 &Err("503: Service unavailable".into()),
@@ -1105,7 +1161,7 @@ mod tests {
         let job = SyncQueue::claim(&db, 3).unwrap().unwrap();
         assert_eq!((job.project.as_str(), job.attempts), ("b", 1));
         queue
-            .settle(
+            .settle_job(
                 &db,
                 job,
                 &Err("503: Service unavailable".into()),
@@ -1129,7 +1185,7 @@ mod tests {
             }
             let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
             queue
-                .settle(&db, job, &Err(error.into()), 0, &interval)
+                .settle_job(&db, job, &Err(error.into()), 0, &interval)
                 .unwrap();
             let held_until = rows(&db)[0].not_before;
             SyncQueue::enqueue(&db, "c", Priority::Local, "indexer", 1).unwrap();
@@ -1155,7 +1211,7 @@ mod tests {
             }
             let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
             queue
-                .settle(&db, job, &Err(error.into()), 0, &interval)
+                .settle_job(&db, job, &Err(error.into()), 0, &interval)
                 .unwrap();
             SyncQueue::enqueue(&db, "c", Priority::Local, "indexer", 1).unwrap();
             assert!(db::get(&db, OUTAGE).unwrap().is_null(), "{error}");
@@ -1174,7 +1230,7 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Local, "local", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
-            .settle(
+            .settle_job(
                 &db,
                 job,
                 &Err("Cloud unavailable; local work stays queued".into()),
@@ -1206,7 +1262,7 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Local, "local", 0).unwrap();
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         queue
-            .settle(
+            .settle_job(
                 &db,
                 job,
                 &Err("503: Service unavailable".into()),
@@ -1217,7 +1273,7 @@ mod tests {
         SyncQueue::enqueue(&db, WORKSPACE, Priority::User, "sync now", 1).unwrap();
         let job = SyncQueue::claim(&db, 1).unwrap().unwrap();
         queue
-            .settle(&db, job, &Ok(Outcome::Synced), 2, &interval)
+            .settle_job(&db, job, &Ok(Outcome::Synced), 2, &interval)
             .unwrap();
         assert!(db::get(&db, OUTAGE).unwrap().is_null());
         SyncQueue::enqueue(&db, "b", Priority::Local, "indexer", 3).unwrap();
@@ -1238,7 +1294,7 @@ mod tests {
         let rerun = SyncQueue::claim(&db, 5).unwrap().unwrap();
         assert_eq!((rerun.project.as_str(), rerun.not_before), ("a", 5));
         queue
-            .settle(&db, rerun, &Ok(Outcome::Synced), 6, &interval)
+            .settle_job(&db, rerun, &Ok(Outcome::Synced), 6, &interval)
             .unwrap();
         assert!(rows(&db).is_empty());
 
@@ -1246,7 +1302,9 @@ mod tests {
         for result in [Ok(Outcome::Synced), Err("offline".into())] {
             let running = SyncQueue::claim(&db, 10).unwrap().unwrap();
             SyncQueue::enqueue(&db, "a", Priority::User, "sync now", 7).unwrap();
-            queue.settle(&db, running, &result, 8, &interval).unwrap();
+            queue
+                .settle_job(&db, running, &result, 8, &interval)
+                .unwrap();
             let kept = rows(&db);
             assert_eq!(kept.len(), 1);
             assert_eq!((kept[0].priority, kept[0].not_before), (2, 7));
@@ -1273,7 +1331,7 @@ mod tests {
         while SyncQueue::claim(&db, i64::MAX).unwrap().is_some() {}
         let done = 1_000;
         queue
-            .settle(&db, job, &Ok(Outcome::Synced), done, &interval)
+            .settle_job(&db, job, &Ok(Outcome::Synced), done, &interval)
             .unwrap();
         let due = done + 15 * MINUTE + offset("a");
         queue.enqueue_due(&db, due - 1, &interval).unwrap();
@@ -1306,7 +1364,7 @@ mod tests {
                 attempts: 0,
             };
             queue
-                .settle(&db, job, &Ok(Outcome::Synced), 0, &interval)
+                .settle_job(&db, job, &Ok(Outcome::Synced), 0, &interval)
                 .unwrap();
         }
         queue
@@ -1456,7 +1514,7 @@ mod tests {
         let job = SyncQueue::claim(&db, 0).unwrap().unwrap();
         SyncQueue::cancel(&db, "a").unwrap();
         queue
-            .settle(&db, job, &Ok(Outcome::Cancelled), 10, &interval)
+            .settle_job(&db, job, &Ok(Outcome::Cancelled), 10, &interval)
             .unwrap();
         assert!(!SyncQueue::cancelled(&db, "a").unwrap());
         SyncQueue::request(&db, "a", Priority::User, "sync now").unwrap();
@@ -1505,7 +1563,7 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Local, "new change", 3).unwrap();
         assert_eq!(SyncQueue::states(&db, 3).unwrap()[0]["state"], "running");
         queue
-            .settle(&db, job, &Ok(Outcome::Cancelled), 4, &interval())
+            .settle_job(&db, job, &Ok(Outcome::Cancelled), 4, &interval())
             .unwrap();
         assert_eq!(SyncQueue::states(&db, 4).unwrap()[0]["state"], "queued");
     }
@@ -1601,7 +1659,7 @@ mod tests {
         assert!(SyncQueue::cancelled(&db, "a").unwrap());
         assert_eq!(SyncQueue::next(&db, i64::MAX - 1).unwrap(), None);
         queue
-            .settle(&db, job, &Ok(Outcome::Cancelled), 2, &interval())
+            .settle_job(&db, job, &Ok(Outcome::Cancelled), 2, &interval())
             .unwrap();
         assert!(rows(&db).is_empty());
     }
@@ -1616,7 +1674,7 @@ mod tests {
         SyncQueue::enqueue(&db, "a", Priority::Local, "new change", 1).unwrap();
         assert!(SyncQueue::cancelled(&db, "a").unwrap());
         queue
-            .settle(&db, job, &Ok(Outcome::Cancelled), 2, &interval())
+            .settle_job(&db, job, &Ok(Outcome::Cancelled), 2, &interval())
             .unwrap();
         let next = SyncQueue::claim(&db, 2).unwrap().unwrap();
         assert_eq!(next.project, "a");
@@ -1804,7 +1862,7 @@ mod tests {
                 SyncQueue::cancel(&db, "a").unwrap();
             }
             assert_eq!(
-                queue.settle(&db, job, &result, 0, &interval).unwrap(),
+                queue.settle_job(&db, job, &result, 0, &interval).unwrap(),
                 cancelled
             );
         }
@@ -1823,7 +1881,7 @@ mod tests {
         )
         .unwrap();
         assert!(queue
-            .settle(&db, job, &Ok(Outcome::Cancelled), 1, &interval())
+            .settle_job(&db, job, &Ok(Outcome::Cancelled), 1, &interval())
             .is_err());
         db.execute_batch("DROP TRIGGER fail").unwrap();
         SyncQueue::recover(&db, 2).unwrap();

@@ -64,6 +64,7 @@ const engine = [
   "skill_usage",
   "sources",
   "sync",
+  "sync_heartbeat",
   "sync_queue",
   "sync_schedule",
   "team_compact_session",

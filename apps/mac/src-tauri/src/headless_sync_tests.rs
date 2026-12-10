@@ -78,8 +78,8 @@ type Hook = (&'static str, Box<dyn FnMut() + Send>);
 /// every upload into its first project, serves blobs back, takes sync reports,
 /// and records each request. A teammate's edit of the last upload arrives with
 /// the next pull.
-struct Service {
-    origin: String,
+pub(crate) struct Service {
+    pub(crate) origin: String,
     received: Arc<Mutex<Vec<Received>>>,
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
     /// Routes that fail: a path prefix and the status it answers with.
@@ -94,7 +94,7 @@ struct Service {
 }
 
 impl Service {
-    fn start(catalog: Vec<Value>) -> Self {
+    pub(crate) fn start(catalog: Vec<Value>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -235,12 +235,12 @@ impl Service {
 
     /// Requests whose method and path start with `route` run `hook` before
     /// the service answers them.
-    fn before(&self, route: &'static str, hook: impl FnMut() + Send + 'static) {
+    pub(crate) fn before(&self, route: &'static str, hook: impl FnMut() + Send + 'static) {
         self.hooks.lock().unwrap().push((route, Box::new(hook)));
     }
 
     /// Requests whose path starts with `prefix` fail with `status`.
-    fn fail(&self, prefix: &'static str, status: u16) {
+    pub(crate) fn fail(&self, prefix: &'static str, status: u16) {
         self.failing.lock().unwrap().push((prefix, status));
     }
 
@@ -254,7 +254,7 @@ impl Service {
         self.answers.lock().unwrap().push((route, answer));
     }
 
-    fn advertise_heartbeat(&self) {
+    pub(crate) fn advertise_heartbeat(&self) {
         self.heartbeat.store(true, Ordering::Relaxed);
     }
 
@@ -274,7 +274,7 @@ impl Service {
         *self.teammate.lock().unwrap() = Some(bytes.to_vec());
     }
 
-    fn routes(&self) -> Vec<String> {
+    pub(crate) fn routes(&self) -> Vec<String> {
         self.received
             .lock()
             .unwrap()
@@ -354,12 +354,12 @@ fn sign_in(f: &mut Fixture, origin: &str) -> String {
 
 /// The test host, with an app update installing while `installing` is set.
 /// Only the thread that puts it in place sees it.
-struct Updates {
-    installing: AtomicBool,
+pub(crate) struct Updates {
+    pub(crate) installing: AtomicBool,
 }
 
 impl Updates {
-    fn replace() -> (&'static Self, crate::host::Replaced) {
+    pub(crate) fn replace() -> (&'static Self, crate::host::Replaced) {
         let updates: &'static Self = Box::leak(Box::new(Self {
             installing: AtomicBool::new(false),
         }));

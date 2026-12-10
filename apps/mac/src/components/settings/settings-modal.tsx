@@ -79,7 +79,8 @@ function focusSection(panel: HTMLDivElement | null, section: SettingsSection) {
   }
 }
 const syncDraft = (state: Snapshot) => ({
-  minutes: state.config ? String(state.config.syncMinutes ?? 15) : "",
+  minutes: state.config ? String(state.config.syncMinutes ?? 5) : "",
+  chosen: state.config?.syncMinutesChosen === true,
   background: state.background,
   memoryNewestEditWins: state.memoryNewestEditWins ?? true,
 });
@@ -199,6 +200,7 @@ export const SettingsModal = forwardRef<
   }, [focusTarget]);
   const scheduleDirty =
     sync.minutes !== savedSync.minutes ||
+    sync.chosen !== savedSync.chosen ||
     sync.background !== savedSync.background;
   const syncDirty =
     scheduleDirty ||
@@ -239,6 +241,11 @@ export const SettingsModal = forwardRef<
     return () => window.cancelAnimationFrame(frame);
   }, [busy, sharingEdit]);
   const syncMinutes = state.config?.syncMinutes;
+  const syncMinutesChosen = state.config?.syncMinutesChosen === true;
+  const movedToNewDefault =
+    state.syncMinutesMigrated === true &&
+    !syncMinutesChosen &&
+    syncMinutes === 5;
   const background = state.background;
   const memoryNewestEditWins = state.memoryNewestEditWins ?? true;
   const hasConfig = Boolean(state.config);
@@ -254,14 +261,22 @@ export const SettingsModal = forwardRef<
   useEffect(() => {
     if (!syncDirty) {
       const next = {
-        minutes: hasConfig ? String(syncMinutes ?? 15) : "",
+        minutes: hasConfig ? String(syncMinutes ?? 5) : "",
+        chosen: syncMinutesChosen,
         background,
         memoryNewestEditWins,
       };
       setSync(next);
       setSavedSync(next);
     }
-  }, [syncMinutes, background, memoryNewestEditWins, syncDirty, hasConfig]);
+  }, [
+    syncMinutes,
+    syncMinutesChosen,
+    background,
+    memoryNewestEditWins,
+    syncDirty,
+    hasConfig,
+  ]);
   const run = async (
     action: () => Promise<unknown>,
     message = "",
@@ -576,24 +591,33 @@ export const SettingsModal = forwardRef<
       return run(async () => {
         let setting: "sync_interval" | "background_sync" | "sync" = "sync";
         try {
-          if (sync.minutes !== savedSync.minutes) {
+          if (
+            sync.minutes !== savedSync.minutes ||
+            sync.chosen !== savedSync.chosen
+          ) {
             setting = "sync_interval";
             if (!["1", "5", "15"].includes(sync.minutes))
               throw new Error("Choose one of the three sync intervals.");
             await invoke("configure", {
-              config: { ...state.config, syncMinutes: Number(sync.minutes) },
+              config: {
+                ...state.config,
+                syncMinutes: Number(sync.minutes),
+                syncMinutesChosen: true,
+              },
             });
-            record(
-              "settings_sync_interval_changed",
-              ["1", "5", "15"].includes(savedSync.minutes)
-                ? savedSync.minutes
-                : "other",
-              sync.minutes,
-            );
+            if (sync.minutes !== savedSync.minutes)
+              record(
+                "settings_sync_interval_changed",
+                ["1", "5", "15"].includes(savedSync.minutes)
+                  ? savedSync.minutes
+                  : "other",
+                sync.minutes,
+              );
             if (active.current)
               setSavedSync((current) => ({
                 ...current,
                 minutes: sync.minutes,
+                chosen: sync.chosen,
               }));
             completed.push("Sync interval saved.");
           }
@@ -999,12 +1023,17 @@ export const SettingsModal = forwardRef<
                                 until you choose a preset.
                               </p>
                             )}
+                          {movedToNewDefault && !sync.chosen && (
+                            <p>
+                              Changed from 15 to 5 minutes, the new default.
+                            </p>
+                          )}
                         </div>
                         <LoadingRegion
                           id="settings-sync-interval"
                           label="Loading sync interval…"
                           data={hasConfig ? sync.minutes : null}
-                          sample="15"
+                          sample="5"
                           loading={!hasConfig}
                         >
                           {(minutes) => (
@@ -1018,7 +1047,11 @@ export const SettingsModal = forwardRef<
                               ]}
                               disabled={busy || !state.config}
                               onChange={(minutes) => {
-                                setSync({ ...sync, minutes });
+                                setSync({
+                                  ...sync,
+                                  minutes,
+                                  chosen: sync.chosen || movedToNewDefault,
+                                });
                                 setNotice("");
                               }}
                             />

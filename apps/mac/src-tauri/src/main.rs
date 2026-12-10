@@ -69,6 +69,7 @@ mod skill_reconciliation;
 mod skill_usage;
 mod sources;
 mod sync;
+mod sync_heartbeat;
 mod sync_queue;
 mod sync_schedule;
 mod team_compact_session;
@@ -130,6 +131,13 @@ impl host::Host for DesktopHost {
 #[cfg(test)]
 pub(crate) fn test_host() -> &'static dyn host::Host {
     &DesktopHost
+}
+
+/// Prepares the profile as the app starts, before anything syncs or a
+/// Settings save: an interval still on the former default moves to the
+/// current one.
+fn prepare_profile(db: &rusqlite::Connection) {
+    let _ = sync_schedule::adopt_default(db);
 }
 
 fn main() {
@@ -430,7 +438,8 @@ fn main() {
             settings_lifecycle::install_quit_menu(_app.handle())?;
             #[cfg(target_os = "macos")]
             menu_bar::install(_app.handle())?;
-            db::open().map_err(std::io::Error::other)?;
+            let db = db::open().map_err(std::io::Error::other)?;
+            prepare_profile(&db);
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,

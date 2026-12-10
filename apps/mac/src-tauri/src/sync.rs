@@ -222,7 +222,7 @@ async fn send_api_request(
     Ok(value)
 }
 
-async fn register_device(owner: &str, origin: &str, device: &str) -> Result<Value> {
+pub(crate) async fn register_device(owner: &str, origin: &str, device: &str) -> Result<Value> {
     let capabilities = api_at(owner, origin, "GET", "/v2/projects/capabilities", None)
         .await
         .unwrap_or(Value::Null);
@@ -3791,9 +3791,22 @@ async fn sync_one_project(
     ))
 }
 
-async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
+/// How long the worker drains the queue at most before it goes on with the
+/// rest of its tick, however many jobs stay ready.
+const DRAIN: Duration = Duration::from_secs(60);
+
+/// Runs the jobs that are ready until none is, foreground work waits, or
+/// `until` passes. Between jobs it also stops for what ends the `run_mode`
+/// loop, so jobs that stay ready can't hold that off.
+pub(crate) async fn drain_queue(
+    queue: &mut SyncQueue,
+    interval: &Interval,
+    foreground: bool,
+    until: Instant,
+    run: impl AsyncFn(&mut rusqlite::Connection, &crate::sync_queue::Job) -> Result<Outcome>,
+) {
     let Ok(base) = db::base_root() else { return };
-    loop {
+    while Instant::now() < until && !stopping(foreground) {
         let next = db::open().and_then(|db| SyncQueue::next(&db, SyncQueue::now()));
         let Ok(Some(job)) = next else { return };
         if job.project == WORKSPACE {
@@ -3802,9 +3815,21 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
         let Ok(_slot) = SyncSlot::acquire(&base).await else {
             return;
         };
-        if !matches!(queue.run_next(interval, run_job).await, Ok(true)) {
+        if !matches!(queue.run_next(interval, &run).await, Ok(true)) {
             return;
         }
+    }
+}
+
+/// Whether a worker stops: the background worker while an update waits to
+/// install, the foreground worker once the background worker takes over.
+fn stopping(foreground: bool) -> bool {
+    if foreground {
+        !db::open()
+            .and_then(|db| foreground_enabled(&db))
+            .unwrap_or(false)
+    } else {
+        crate::host::get().update_pending()
     }
 }
 
@@ -3832,7 +3857,10 @@ fn failed_status(previous: &Value, error: &str) -> Value {
     json!({"online":false,"lastSync":previous["lastSync"],"error":error,"reason":reason,"updatedAt":db::now()})
 }
 
-async fn run_job(db: &mut rusqlite::Connection, job: &crate::sync_queue::Job) -> Result<Outcome> {
+pub(crate) async fn run_job(
+    db: &mut rusqlite::Connection,
+    job: &crate::sync_queue::Job,
+) -> Result<Outcome> {
     let result = sync_job(db, job).await;
     let result = if SyncQueue::cancelled(db, &job.project)? {
         Ok(Outcome::Cancelled)
@@ -3988,6 +4016,23 @@ fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Res
     Ok(!project_errors(db, project)?.is_empty())
 }
 
+/// Cuts `text` to at most `limit` UTF-16 code units, the length orka-api's
+/// sync bodies count, ending it with "…" if cut.
+pub(crate) fn shorten(text: &str, limit: usize) -> String {
+    if text.encode_utf16().count() <= limit {
+        return text.to_owned();
+    }
+    let mut units = 1;
+    let kept = text
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= limit
+        })
+        .collect::<String>();
+    format!("{kept}…")
+}
+
 fn plan_upload_needs_review(
     db: &rusqlite::Connection,
     project: &str,
@@ -4098,11 +4143,11 @@ pub(crate) fn cloud_transport_error(error: &str) -> bool {
     )
 }
 
-fn offline_error(error: &str) -> bool {
+pub(crate) fn offline_error(error: &str) -> bool {
     cloud_transport_error(error) || error == "Sync authentication: Cannot reach the sign-in service"
 }
 
-fn temporary_service_failure(error: &str) -> bool {
+pub(crate) fn temporary_service_failure(error: &str) -> bool {
     offline_error(error) || matches!(SyncError(error).status(), Some(408 | 429 | 500..=599))
 }
 
@@ -4301,7 +4346,7 @@ fn select_uploads(queued: &[Value], cursor: i64) -> Vec<&Value> {
     uploads
 }
 
-pub(crate) struct SyncError<'a>(&'a str);
+pub(crate) struct SyncError<'a>(pub(crate) &'a str);
 
 impl<'a> SyncError<'a> {
     const ACCESS: [&'static str; 3] = ["project_archived", "project_deleted", "not_member"];
@@ -4327,7 +4372,7 @@ impl<'a> SyncError<'a> {
         }
     }
 
-    fn status(&self) -> Option<u16> {
+    pub(crate) fn status(&self) -> Option<u16> {
         self.0
             .split_once(':')
             .and_then(|(status, _)| status.parse().ok())
@@ -4457,7 +4502,7 @@ fn network_state() -> String {
     String::new()
 }
 
-async fn run_mode(foreground: bool) {
+pub(crate) async fn run_mode(foreground: bool) {
     let Ok(lock) = db::daemon_lock() else { return };
     if lock.try_lock_exclusive().is_err() {
         return;
@@ -4465,6 +4510,7 @@ async fn run_mode(foreground: bool) {
     let executable_identity = db::executable_identity().unwrap_or_default();
     let mut queue = SyncQueue::new(SyncQueue::now());
     let mut beat = Instant::now();
+    let _heartbeats = crate::sync_heartbeat::Heartbeats::start();
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
     let mut network = String::new();
@@ -4517,7 +4563,8 @@ async fn run_mode(foreground: bool) {
                 queue.enqueue_due(&db, now, &interval)
             });
             if queued.is_ok() {
-                drain_queue(&mut queue, &interval).await;
+                let until = Instant::now() + DRAIN;
+                drain_queue(&mut queue, &interval, foreground, until, run_job).await;
             }
         }
         if !onboarding_active && !user.is_empty() && Instant::now() >= beat {

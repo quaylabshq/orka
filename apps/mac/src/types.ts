@@ -125,6 +125,7 @@ export interface SyncQueueEntry {
 }
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;
+  syncMinutesMigrated?: boolean;
   onboarding?: import("./components/onboarding/model.js").OnboardingInfo;
   accountProfile?:
     import("./components/onboarding/model.js").AccountProfile | null;
@@ -145,6 +146,7 @@ export interface Snapshot {
   config: {
     apiUrl: string;
     syncMinutes: number;
+    syncMinutesChosen?: boolean;
     mode?: ServiceMode;
     cloudUrl?: string;
     selfHostedUrl?: string;

@@ -157,7 +157,8 @@ pub fn snapshot() -> Result<Value> {
         "sync":db::get(&db,"sync")?, "syncProgress":sync::current_progress(&db,daemon["running"]==true)?,
         "daemon":daemon, "devices":crate::device_metadata::devices(&db,&db::get(&db,"devices")?)?, "deviceId":db::device(&db)?, "localHardwareFamily":crate::device_metadata::local_family(&db)?, "background":background,
         "memoryNewestEditWins": crate::settings::memory_newest_edit_wins(&db)?,
-        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending"
+        "sessionFilesNoticePending": db::get(&db, crate::settings::SESSION_FILES_NOTICE)? == "pending",
+        "syncMinutesMigrated": db::get(&db, "config")?[crate::sync_schedule::MIGRATED] == true
     }))
 }
 
@@ -329,6 +330,19 @@ fn service_config(config: &Value) -> Result<Value> {
         return Err("Choose Cloud or Self-hosted".into());
     }
     let mut next = json!({"apiUrl":url,"syncMinutes":minutes,"mode":mode});
+    // An interval someone picked in Settings stays picked until it changes,
+    // so a new default never replaces it.
+    let chosen = config["syncMinutesChosen"]
+        .as_bool()
+        .unwrap_or(old["syncMinutesChosen"] == true && old["syncMinutes"] == minutes);
+    if chosen {
+        next["syncMinutesChosen"] = json!(true);
+    }
+    // The move to the current default interval happened, or didn't, once.
+    let migrated = &old[crate::sync_schedule::MIGRATED];
+    if migrated.is_boolean() {
+        next[crate::sync_schedule::MIGRATED] = migrated.clone();
+    }
     for key in ["cloudUrl", "selfHostedUrl"] {
         let saved = config[key].as_str().or(old[key].as_str()).unwrap_or("");
         if !saved.is_empty() {
