@@ -92,6 +92,17 @@ const projectSteps: Record<string, OnboardingStep> = {
   projects: "select",
 };
 
+const keptSteps: ReadonlySet<string> = new Set([
+  "profile",
+  "setup",
+  "discover",
+  "empty",
+  "access-error",
+  "partial-access",
+  "select",
+  "sharing",
+]);
+
 const syncSteps: ReadonlySet<string> = new Set([
   "syncing",
   "retrying",
@@ -149,7 +160,7 @@ export function resumedDraft(saved?: SavedDraft | null): OnboardingDraft {
     ...saved,
     step: (saved?.step ?? initialDraft.step) as OnboardingStep,
   };
-  if (draft.at) return draft;
+  if (draft.at || keptSteps.has(draft.step)) return draft;
   const step = resumeStep(saved?.step, {
     setup: draft.setup,
     joined: Boolean(draft.joinedProjectId),
@@ -157,7 +168,7 @@ export function resumedDraft(saved?: SavedDraft | null): OnboardingDraft {
   });
   if (step === "profile" || step === "setup") return { ...draft, step };
   if (step === "projects")
-    return { ...draft, step: projectSteps[draft.step] ?? draft.step };
+    return { ...draft, step: projectSteps[draft.step] ?? "discover" };
   if (step === "sharing")
     return {
       ...draft,

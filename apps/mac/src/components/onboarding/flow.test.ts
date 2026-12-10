@@ -204,6 +204,12 @@ test("a setup saved by this build is left where it was", () => {
   const saved = older("offline", { at: "prompt", agentsSkipped: false });
   expect(place(saved)).toEqual(["offline", "prompt"]);
   expect(saved.share).toBeUndefined();
+  for (const step of ["select", "sharing", "partial-access"]) {
+    const kept = older(step, { choices: {} });
+    expect(place(kept)).toEqual([step, null]);
+    expect(kept.share).toBeUndefined();
+    expect(kept.choices).toEqual({});
+  }
 });
 
 test("an older setup on a path without Invite team goes to the next step it keeps", () => {
