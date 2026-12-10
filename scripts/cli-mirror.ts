@@ -195,7 +195,7 @@ function functionEnd(text: string, start: number) {
     if (
       at === "\n" &&
       open.length === 0 &&
-      /^\}(?:\n|$)/.test(text.slice(index + 1, index + 3))
+      /^\}(?:\r?\n|$)/.test(text.slice(index + 1, index + 4))
     )
       return index + 2;
     if (text.startsWith("//", index)) {
