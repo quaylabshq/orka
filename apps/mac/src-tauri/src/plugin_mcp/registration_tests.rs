@@ -42,11 +42,15 @@ fn a_full_broker_has_the_helper_try_again() {
         .map(|_| UnixStream::connect(&socket).unwrap())
         .collect::<Vec<_>>();
     let message = initialize();
-    assert!(matches!(register(&message), Registration::Busy));
+    // The helper's status gives the broker's reason, not a sync's.
+    assert!(matches!(
+        register(&message),
+        Registration::Busy(plugin_broker::FULL)
+    ));
     drop(waiting);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut registration = register(&message);
-    while matches!(registration, Registration::Busy) && Instant::now() < deadline {
+    while matches!(registration, Registration::Busy(_)) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
         registration = register(&message);
     }
