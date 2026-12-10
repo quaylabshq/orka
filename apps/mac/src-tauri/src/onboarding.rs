@@ -129,8 +129,13 @@ pub fn snapshot(db: &rusqlite::Connection) -> Result<Value> {
     } else {
         Value::Null
     };
+    let home = if matches && completed && draft["at"].is_string() && draft["deferred"] != true {
+        draft.clone()
+    } else {
+        Value::Null
+    };
     Ok(
-        json!({"active":active,"draft":if active && matches {draft.clone()} else {Value::Null},"setup":setup,"firstLaunchAt":first,"location":install::location()?,"auth":Value::Null}),
+        json!({"active":active,"draft":if active && matches {draft.clone()} else {Value::Null},"setup":setup,"home":home,"firstLaunchAt":first,"location":install::location()?,"auth":Value::Null}),
     )
 }
 /// Invites waiting for the signed-in address. A server that cannot look them up reports none.
@@ -153,6 +158,12 @@ async fn pending_invites() -> Result<Value> {
         })
         .unwrap_or_default();
     Ok(json!({"supported":true,"invites":invites}))
+}
+fn background_result(outcome: commands::Background) -> Value {
+    match outcome {
+        commands::Background::Set => json!({"on":true}),
+        commands::Background::NeedsLoginItem => json!({"on":false,"problem":"login-item"}),
+    }
 }
 fn checkpoint(mut input: Value) -> Result<Value> {
     let _state_lock = state_lock()?;
@@ -347,6 +358,11 @@ fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
     if input["perProject"].is_boolean() {
         change["perProject"] = input["perProject"].clone();
         shared = true;
+    }
+    for key in ["agentsSkipped", "backgroundAsked"] {
+        if input[key].is_boolean() {
+            change[key] = input[key].clone();
+        }
     }
     let draft = patch_job(scope, &change)?;
     if shared {
@@ -1409,6 +1425,7 @@ async fn run_onboarding_command(
                 setup_status()
             }
             "open-settings" => install::open_settings(input["kind"].as_str().unwrap_or("privacy")),
+            "background" => commands::set_background(true).map(background_result),
             "app-location" => install::location(),
             "resume-setup" => {
                 let lock = sync_lock()?;
@@ -1493,6 +1510,59 @@ async fn run_onboarding_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turning_on_background_sync_names_the_login_items_refusal() {
+        assert_eq!(
+            background_result(commands::Background::Set),
+            json!({"on":true})
+        );
+        assert_eq!(
+            background_result(commands::Background::NeedsLoginItem),
+            json!({"on":false,"problem":"login-item"})
+        );
+    }
+
+    #[test]
+    fn a_finished_setup_reaches_home_and_remembers_the_background_question() {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let db = db::open().unwrap();
+        let service = "https://api.example.test";
+        db::set(&db, "user", &json!("u1")).unwrap();
+        db::set(&db, "config", &json!({"apiUrl": service})).unwrap();
+        let saved = |draft: Value| {
+            write_draft(&json!({"active":false,"owner":"u1","service":service,"draft":draft}))
+                .unwrap();
+        };
+        let finished = json!({"step":"ready","at":"welcome","setup":"team","projects":[],"selected":[],"completedAt":"2026-12-10T00:00:00Z"});
+        saved(finished.clone());
+        db::set(&db, "onboardingComplete", &json!(true)).unwrap();
+        let shown = snapshot(&db).unwrap();
+        assert_eq!(shown["active"], false);
+        assert_eq!(shown["home"]["setup"], "team");
+        assert!(shown["home"]["backgroundAsked"].is_null());
+
+        adjust(
+            ("u1", service),
+            &json!({"backgroundAsked":true,"agentsSkipped":true,"completedAt":null}),
+        )
+        .unwrap();
+        let shown = snapshot(&db).unwrap();
+        assert_eq!(shown["home"]["backgroundAsked"], true);
+        assert_eq!(shown["home"]["agentsSkipped"], true);
+        assert_eq!(shown["home"]["completedAt"], finished["completedAt"]);
+        assert!(adjust(("u2", service), &json!({"backgroundAsked":true})).is_err());
+
+        let mut deferred = finished.clone();
+        deferred["deferred"] = json!(true);
+        saved(deferred);
+        assert!(snapshot(&db).unwrap()["home"].is_null());
+        let mut legacy = finished;
+        legacy["at"] = Value::Null;
+        saved(legacy);
+        assert!(snapshot(&db).unwrap()["home"].is_null());
+    }
 
     #[test]
     fn the_sharing_step_decides_what_the_team_gets_and_what_stays_private() {

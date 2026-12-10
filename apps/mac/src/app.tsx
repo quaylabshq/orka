@@ -104,6 +104,9 @@ import {
   useRefreshInbox,
 } from "./components/inbox/use-inbox.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
+import { HomeSetup } from "./components/onboarding/home-setup.js";
+import { firstSyncPill } from "./components/onboarding/model.js";
+import { SyncPill } from "./components/ui/onboarding/sync-pill.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
 import { SignIn } from "./components/account/sign-in.js";
 import {
@@ -324,6 +327,7 @@ function WorkspaceApp({
   const [inboxHeaderActions, setInboxHeaderActions] =
     useState<HTMLDivElement | null>(null);
   const inboxOpen = inboxScope === workspaceScope;
+  const firstSync = firstSyncPill(state.onboarding);
   const inboxAccount =
     state.user && state.config?.apiUrl
       ? { accountId: state.user, serviceOrigin: state.config.apiUrl }
@@ -956,7 +960,7 @@ function WorkspaceApp({
         <ToastViewport />
       </>
     );
-  if (state.onboarding?.active && setup.dialog !== "join")
+  if (state.onboarding?.active)
     return (
       <>
         <Onboarding
@@ -964,6 +968,11 @@ function WorkspaceApp({
           state={state}
           refresh={refresh}
           onComplete={setProject}
+          invite={
+            setup.dialog === "join"
+              ? { link: setup.input, onClose: setup.close }
+              : undefined
+          }
         />
         {updatesDialog}
         {connectorsDialog}
@@ -1477,6 +1486,17 @@ function WorkspaceApp({
               <>
                 <SyncMenu
                   key={`${workspaceScope}:${syncDetailsRequest}`}
+                  badge={
+                    firstSync && tab === "home" && !settings && !inboxOpen
+                      ? {
+                          label:
+                            firstSync === "syncing"
+                              ? "Syncing"
+                              : "Needs attention",
+                          content: <SyncPill state={firstSync} quiet />,
+                        }
+                      : undefined
+                  }
                   projectId={project}
                   triggerRef={syncStatusTrigger}
                   open={syncOpen}
@@ -1649,24 +1669,50 @@ function WorkspaceApp({
                     repository={repository}
                   />
                 ) : tab === "home" ? (
-                  <ProjectHome
+                  <HomeSetup
                     key={projectScope}
-                    scope={workspaceScope}
-                    titleCache={titleCache}
+                    state={state}
                     project={selectedProject}
-                    user={state.user}
                     resources={catalogResources}
-                    pendingCounts={localCatalog.pendingCounts}
-                    onNavigate={(kind) => {
-                      setEnvSet("");
-                      setTab(kind);
-                      setResource("");
+                    refresh={refresh}
+                    actions={{
+                      settings: openSettings,
+                      projectSettings: (section) =>
+                        openProjectSettings(selectedProject.id, section),
+                      repository: () => setRepositorySetup(selectedProject.id),
+                      sessions: () => {
+                        setEnvSet("");
+                        setTab("session");
+                        setResource("");
+                      },
+                      open: (item) => {
+                        setTab(item.kind);
+                        openResource(item.resourceId);
+                      },
                     }}
-                    onOpen={(item) => {
-                      setTab(item.kind);
-                      openResource(item.resourceId);
-                    }}
-                  />
+                  >
+                    {({ checklist, toast }) => (
+                      <ProjectHome
+                        scope={workspaceScope}
+                        titleCache={titleCache}
+                        project={selectedProject}
+                        user={state.user}
+                        resources={catalogResources}
+                        pendingCounts={localCatalog.pendingCounts}
+                        checklist={checklist}
+                        overlay={toast}
+                        onNavigate={(kind) => {
+                          setEnvSet("");
+                          setTab(kind);
+                          setResource("");
+                        }}
+                        onOpen={(item) => {
+                          setTab(item.kind);
+                          openResource(item.resourceId);
+                        }}
+                      />
+                    )}
+                  </HomeSetup>
                 ) : selected ? (
                   <ResourceDetail
                     key={`${workspaceScope}:${selected.resourceId}`}

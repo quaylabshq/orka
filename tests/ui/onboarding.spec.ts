@@ -696,6 +696,8 @@ const teamHeading = (page: Page) =>
   page.getByRole("heading", { name: "Who’s on your team?", exact: true });
 const finish = (page: Page) =>
   page.getByRole("button", { name: "Finish setup", exact: true });
+const openThencee = (page: Page) =>
+  page.getByRole("button", { name: "Open Thencee", exact: true });
 
 /** The list row for the project folder at this full path. */
 const projectRow = (page: Page, path: string) =>
@@ -832,6 +834,7 @@ test("pending memories keep owner review available after setup without claiming 
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(teamHeading(page)).toBeVisible();
   await finish(page).click();
+  await openThencee(page).click();
   const chip = page.locator(".workspace-header .sync-status");
   await expect(chip).toHaveAttribute(
     "aria-label",
@@ -886,6 +889,7 @@ test("sync keeps running while onboarding moves on to invites and into Orka", as
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(teamHeading(page)).toBeVisible();
   await finish(page).click();
+  await openThencee(page).click();
   await expect(teamHeading(page)).toHaveCount(0);
   await expect(agentsHeading(page)).toHaveCount(0);
   expect(
@@ -907,6 +911,7 @@ test("onboarding records one confirmed folder attachment after leaving onboardin
   await expect(agentsHeading(page)).toBeVisible();
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await finish(page).click();
+  await openThencee(page).click();
   await expect(teamHeading(page)).toHaveCount(0);
   const features = async () =>
     (await calls(page))
@@ -1078,6 +1083,7 @@ test("profile, projects, sync, agents and the invite step reach the workspace", 
     path: info.outputPath("invites.png"),
   });
   await finish(page).click();
+  await openThencee(page).click();
   await expect(
     page.getByRole("button", { name: "Settings", exact: true }),
   ).toBeVisible();
