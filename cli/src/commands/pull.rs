@@ -498,7 +498,7 @@ fn summary(
         }
     }
     if !report.yours.is_empty() {
-        text.push_str("Already the team version, but not written by thencee, so left as yours:\n");
+        text.push_str("Already the team version, but thencee has no record of writing these. If an earlier pull wrote them, delete them and pull again:\n");
         for path in &report.yours {
             text.push_str(&format!("  {path}\n"));
         }

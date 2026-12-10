@@ -593,6 +593,26 @@ fn files_you_shared_stay_yours_at_the_first_pull() {
     }
 }
 
+/// The summary names a file that already has the team's text but that
+/// thencee has no record of writing, and says what to do if an earlier pull
+/// wrote it.
+#[test]
+fn the_summary_names_files_thencee_has_no_record_of_writing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "Already the team version, but thencee has no record of writing these. If an \
+             earlier pull wrote them, delete them and pull again:\n  AGENTS.md\n"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
 /// A file of yours in another worktree that already has an item's text
 /// stays yours at that worktree's first pull, and in every worktree.
 #[test]
@@ -1497,7 +1517,7 @@ fn says_yours(home: &Home, checkout: &Checkout) {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for line in [
         format!("  .agents/skills/review/, .claude/skills/review/ (you added {ADDED}, so they're yours now)\n"),
-        "  .claude/skills/review → .thencee/incoming/skills/review (already there and not written by thencee)\n".to_owned(),
+        "  .claude/skills/review → .thencee/incoming/skills/review (already there, and thencee has no record of writing it)\n".to_owned(),
     ] {
         assert!(run.stdout.contains(&line), "{}", run.stdout);
     }

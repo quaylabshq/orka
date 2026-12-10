@@ -4,7 +4,8 @@
 //! A unit is written when it is missing, or when it still matches what the
 //! last pull wrote. Otherwise the local copy is kept and the incoming version
 //! is staged beside it: when someone changed it since the last pull, when
-//! thencee didn't write it, when Git tracks it, or when it needs review.
+//! thencee has no record of writing it, when Git tracks it, or when it needs
+//! review.
 //!
 //! A file is thencee's only once thencee wrote it, whatever it holds: one
 //! that already has the team's version, such as a file you shared, stays
@@ -83,7 +84,7 @@ pub fn save(root: &Path, state: &State) -> Result<()> {
 pub enum Reason {
     /// Changed locally since the last pull.
     Changed,
-    /// Already there, and not written by thencee.
+    /// Already there, and thencee has no record of writing it.
     Unrecorded,
     /// Tracked by Git.
     Tracked,
@@ -104,7 +105,7 @@ impl Reason {
     pub fn describe(self) -> &'static str {
         match self {
             Reason::Changed => "changed since the last pull",
-            Reason::Unrecorded => "already there and not written by thencee",
+            Reason::Unrecorded => "already there, and thencee has no record of writing it",
             Reason::Tracked => "tracked by Git",
             Reason::Review => "the project reviews instruction changes first",
         }
@@ -722,7 +723,7 @@ fn not_staged(unit: &Unit, why: Reason) -> String {
     let found = match why {
         Reason::Tracked => format!("Git tracks {incoming}"),
         Reason::Changed => format!("{incoming} changed since thencee staged it"),
-        _ => format!("{incoming} is already there and thencee didn't write it"),
+        _ => format!("{incoming} is already there, and thencee has no record of staging it"),
     };
     format!("{found}, so thencee left it alone and didn't stage the new team version. Move it aside and pull again.")
 }
