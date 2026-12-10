@@ -320,6 +320,7 @@ export const SettingsPermissions = forwardRef<
         draft: catalog.rolePolicies,
         revision: catalog.policyRevision,
       });
+    if (wasOwner.current && catalog && !catalog.owner) setLost(true);
   }, [query.data, scope]);
   const catalog = query.data?.catalog;
   const converted = Boolean(
@@ -360,11 +361,8 @@ export const SettingsPermissions = forwardRef<
   authority.current = owner;
   const [verifiedMissing, setVerifiedMissing] = useState(false);
   useEffect(() => {
-    if (!wasOwner.current) return;
-    const catalog = query.data?.catalog;
-    if ((catalog && !catalog.owner) || query.error.includes("403:"))
-      setLost(true);
-  }, [query.data, query.error]);
+    if (wasOwner.current && query.error.includes("403:")) setLost(true);
+  }, [query.error]);
   const applyResult = (result: SaveResult) => {
     if (query.data)
       query.confirm({

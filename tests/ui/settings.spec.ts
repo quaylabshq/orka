@@ -1298,6 +1298,38 @@ test("loss of Owner access removes policy editing and Save without deleting loca
   ).toBe("/Projects/orka");
 });
 
+test("a member made the Owner while Permissions is open can edit once a failed reload is retried", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, { role: "member" });
+  await button(settings, "Permissions").click();
+  await expect(
+    settings.getByText("Default memory access").first(),
+  ).toBeVisible();
+  await expect(settings.getByRole("combobox")).toHaveCount(0);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.settingsControls.failRefresh = true;
+    w.settingsState.projects[0].role = "owner";
+    w.settingsState.projects[0].policyRevision++;
+    w.settingsCatalog.owner = true;
+    w.settingsCatalog.role = "owner";
+  });
+  // The page still shows the catalog it loaded for the member.
+  const failed = settings
+    .getByRole("alert")
+    .filter({ hasText: "Couldn’t refresh permissions." });
+  await expect(failed).toBeVisible({ timeout: 10000 });
+  await page.evaluate(() => {
+    (window as any).settingsControls.failRefresh = false;
+  });
+  await failed.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(failed).toHaveCount(0);
+  await choose(settings, "Member default memory access", "No access");
+  await expect(button(settings, "Save changes")).toBeVisible();
+  await expect(settings.locator(".settings-page-status")).toBeEmpty();
+});
+
 for (const state of ["empty", "unavailable"] as const)
   test(`devices distinguish ${state} and never infer a connection badge`, async ({
     page,
