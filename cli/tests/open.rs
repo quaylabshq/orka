@@ -179,23 +179,29 @@ fn saves_a_session_in_the_linked_checkout() {
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
 
-    // The same handoff again is already saved.
+    // The same session revision again is already saved, since the file's
+    // name says what it holds, though the API stamps each copy with when it
+    // prepared it. The file stays as it is, even edited.
+    fs::write(&path, "mine").unwrap();
     let run = home.run(&checkout.root, &["open", session()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.starts_with(&format!(
-            "The handoff for \"Parser rewrite\" is already saved at {}.\n",
-            path.display()
-        )),
+        run.stdout
+            .starts_with(&format!("Already saved: {}\n", path.display())),
         "{}",
         run.stdout
     );
-
-    // Anything else there stays.
-    fs::write(&path, "mine").unwrap();
+    assert!(
+        run.stdout.ends_with(&format!("\n\n{}\n", starter())),
+        "{}",
+        run.stdout
+    );
     let run = home.run(&checkout.root, &["open", session(), "--json"]);
-    assert_eq!(run.code, 1);
-    run.fails_with("failed", &format!("{} already exists.", path.display()));
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    assert_eq!(output["alreadySaved"], true);
+    assert_eq!(output["path"], path.to_str().unwrap());
+    assert_eq!(output["starterPrompt"], starter());
     assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
 
     // --out names the file, which it may replace.
@@ -208,6 +214,7 @@ fn saves_a_session_in_the_linked_checkout() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let output = run.json();
     assert_eq!(output["path"], out.to_str().unwrap());
+    assert_eq!(output["alreadySaved"], false);
     assert_eq!(output["starterPrompt"], starter());
     assert_eq!(output["projectId"], project());
     assert_eq!(output["sessionId"], session());
@@ -226,6 +233,40 @@ fn saves_a_session_in_the_linked_checkout() {
         &format!("{} is a folder. Name a file with --out.", folder.display()),
     );
     assert!(folder.is_dir());
+}
+
+#[test]
+fn without_a_revision_only_the_same_session_handoff_counts_as_saved() {
+    // Without the revision, the file's name can't say which one it holds.
+    let server = service(|request| {
+        let mut answer = contract()["handoffResponse"].clone();
+        answer["sources"][0]["id"] = request.json()["sessionId"].clone();
+        answer["sources"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("revision");
+        reply(200, answer)
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let checkout = Checkout::new("app", None);
+    link(&home, &checkout, &server.origin);
+    let run = home.run(&checkout.root, &["open", session()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let path = saved(
+        &checkout,
+        &format!("orka-handoff-{}-{}.md", project(), &session()[..8]),
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
+    let run = home.run(&checkout.root, &["open", session(), "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["alreadySaved"], true);
+
+    fs::write(&path, "mine").unwrap();
+    let run = home.run(&checkout.root, &["open", session(), "--json"]);
+    assert_eq!(run.code, 1);
+    run.fails_with("failed", &format!("{} already exists.", path.display()));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
 }
 
 #[test]
@@ -472,14 +513,18 @@ fn opens_a_handoff_link_without_sending_a_sign_in() {
     let run = home.run(&checkout.root, &["open", &address]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(
-        run.stdout.starts_with(&format!(
-            "The handoff is already saved at {}.\n",
-            path.display()
-        )),
+        run.stdout
+            .starts_with(&format!("Already saved: {}\n", path.display())),
         "{}",
         run.stdout
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), PROMPT);
+    // For a link, only the same text counts as saved.
+    fs::write(&path, "mine").unwrap();
+    let run = home.run(&checkout.root, &["open", &address, "--json"]);
+    assert_eq!(run.code, 1);
+    run.fails_with("failed", &format!("{} already exists.", path.display()));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
 
     // Outside a linked checkout the prompt is printed, and a link to the
     // download works as well as one to the page.

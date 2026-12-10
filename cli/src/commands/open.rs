@@ -40,6 +40,10 @@ struct Handoff {
     /// Its file's name in `.thencee/handoffs/`: the server's, made safe, and
     /// marked with what it holds, since the server's name may not tell.
     filename: String,
+    /// Whether that name says which handoff the file holds, as a session
+    /// revision's does: then a file already there is this handoff, even
+    /// edited. Otherwise only the same text is.
+    named: bool,
     markdown: String,
     /// What to send with a session's handoff. A link's Markdown is the
     /// prompt itself.
@@ -86,7 +90,7 @@ pub fn open(target: String, project: Option<String>, out: Option<String>) -> Res
             )
         }
         (None, Some((root, _))) => {
-            let (saved, warning) = save_in(root, &handoff.filename, &handoff.markdown)?;
+            let (saved, warning) = save_in(root, &handoff)?;
             (Some(saved), warning.into_iter().collect())
         }
         (None, None) => (None, Vec::new()),
@@ -185,6 +189,7 @@ fn download(origin: &str, token: &str) -> Result<Handoff> {
             attachment(&reply.disposition).unwrap_or("handoff"),
             &files::digest(token.as_bytes())[..8],
         ),
+        named: false,
         markdown,
         starter: None,
         title: None,
@@ -253,12 +258,16 @@ fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Resul
     };
     // The server names the file for the project, so the session and the
     // revision it holds tell one handoff from another.
-    let mark = match body["sources"][0]["revision"].as_u64() {
+    let revision = body["sources"][0]["revision"].as_u64();
+    let mark = match revision {
         Some(revision) => format!("{}-r{revision}", &session[..8]),
         None => session[..8].to_owned(),
     };
     Ok(Handoff {
         filename: file_name(filename, &mark),
+        // The server stamps each copy with when it prepared it, so only the
+        // name can say that a file holds this revision.
+        named: revision.is_some(),
         markdown: markdown.to_owned(),
         starter: Some(starter.to_owned()),
         title: body["sources"][0]["title"].as_str().map(str::to_owned),
@@ -333,7 +342,7 @@ fn file_name(name: &str, mark: &str) -> String {
     }
 }
 
-/// Where a handoff went, and whether the same handoff was there before.
+/// Where a handoff went, and whether it was there before.
 struct Saved {
     path: PathBuf,
     before: bool,
@@ -341,9 +350,9 @@ struct Saved {
 
 /// Saves a handoff in the linked checkout at `root`, in `.thencee/handoffs/`,
 /// which `.thencee/.gitignore` hides from Git. It never replaces anything
-/// there: the same handoff, saved before, counts as saved. It says when it
-/// couldn't write that `.gitignore`.
-fn save_in(root: &Path, name: &str, markdown: &str) -> Result<(Saved, Option<String>)> {
+/// there: a file that is already this handoff counts as saved. It says when
+/// it couldn't write that `.gitignore`.
+fn save_in(root: &Path, handoff: &Handoff) -> Result<(Saved, Option<String>)> {
     // When Git can't say what it tracks, nothing counts as tracked.
     let tracked = git::tracked(root, &BTreeSet::from([".thencee".to_owned()])).unwrap_or_default();
     let warning = exclude::hide_own(root, &tracked).err().map(|error| {
@@ -354,12 +363,13 @@ fn save_in(root: &Path, name: &str, markdown: &str) -> Result<(Saved, Option<Str
     });
     let folder = root.join(".thencee").join("handoffs");
     files::safe_directory(root, &folder)?;
-    let path = folder.join(name);
-    let before = !files::create(&path, markdown.as_bytes())?;
+    let path = folder.join(&handoff.filename);
+    let markdown = handoff.markdown.as_bytes();
+    let before = !files::create(&path, markdown)?;
     // A symlink there isn't followed, whatever it leads to.
     let same = || {
         fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
-            && fs::read(&path).is_ok_and(|bytes| bytes == markdown.as_bytes())
+            && (handoff.named || fs::read(&path).is_ok_and(|bytes| bytes == markdown))
     };
     if before && !same() {
         return Err(Error::failed(format!(
@@ -390,20 +400,19 @@ fn save_to(out: &str, markdown: &str) -> Result<PathBuf> {
 fn output(handoff: Handoff, saved: Option<Saved>, warnings: Vec<String>) -> Output {
     let mut json = handoff.details;
     json["path"] = json!(saved.as_ref().map(|saved| display(&saved.path)));
+    json["alreadySaved"] = json!(saved.as_ref().is_some_and(|saved| saved.before));
     json["starterPrompt"] = json!(handoff.starter);
     json["warnings"] = json!(warnings);
     let mut text = String::new();
     match &saved {
         Some(Saved { path, before }) => {
-            let what = match &handoff.title {
-                Some(title) => format!("handoff for \"{}\"", one_line(title)),
-                None => "handoff".to_owned(),
-            };
             let path = display(path);
-            text.push_str(&if *before {
-                format!("The {what} is already saved at {path}.\n")
-            } else {
-                format!("Saved the {what} to {path}.\n")
+            text.push_str(&match (&handoff.title, before) {
+                (_, true) => format!("Already saved: {path}\n"),
+                (Some(title), false) => {
+                    format!("Saved the handoff for \"{}\" to {path}.\n", one_line(title))
+                }
+                (None, false) => format!("Saved the handoff to {path}.\n"),
             });
             for warning in &warnings {
                 text.push_str(&format!("{warning}\n"));
