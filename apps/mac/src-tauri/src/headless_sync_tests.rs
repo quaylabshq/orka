@@ -70,6 +70,10 @@ fn files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 /// A request the fake service received: method, path and JSON body.
 type Received = (String, String, Value);
 
+/// What the fake service does when a request arrives, before it answers: a
+/// method and path prefix, and what to run.
+type Hook = (&'static str, Box<dyn FnMut() + Send>);
+
 /// A fake Orka service for whole sync passes. It lists `catalog`, accepts
 /// every upload into its first project, serves blobs back, takes sync reports,
 /// and records each request. A teammate's edit of the last upload arrives with
@@ -82,6 +86,7 @@ struct Service {
     failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
     /// Routes with a set answer: a method and path prefix, and the body.
     answers: Arc<Mutex<Vec<(&'static str, Value)>>>,
+    hooks: Arc<Mutex<Vec<Hook>>>,
     /// Whether `GET /v2/instance` advertises `syncHeartbeat: 1`.
     heartbeat: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -97,13 +102,15 @@ impl Service {
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
         let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
         let answers = Arc::new(Mutex::new(Vec::<(&'static str, Value)>::new()));
+        let hooks = Arc::new(Mutex::new(Vec::<Hook>::new()));
         let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
-        let (log, edit, fails, set, beats, stopped) = (
+        let (log, edit, fails, set, hooked, beats, stopped) = (
             Arc::clone(&received),
             Arc::clone(&teammate),
             Arc::clone(&failing),
             Arc::clone(&answers),
+            Arc::clone(&hooks),
             Arc::clone(&heartbeat),
             Arc::clone(&stop),
         );
@@ -121,6 +128,12 @@ impl Service {
                 log.lock()
                     .unwrap()
                     .push((method.clone(), path.clone(), json_body.clone()));
+                let route = format!("{method} {path}");
+                for (prefix, hook) in hooked.lock().unwrap().iter_mut() {
+                    if route.starts_with(*prefix) {
+                        hook();
+                    }
+                }
                 let reply = |stream: &mut std::net::TcpStream, status: u16, bytes: &[u8]| {
                     let head = format!(
                         "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -144,7 +157,6 @@ impl Service {
                     reply(&mut stream, status, error);
                     continue;
                 }
-                let route = format!("{method} {path}");
                 let answer = set
                     .lock()
                     .unwrap()
@@ -214,10 +226,17 @@ impl Service {
             teammate,
             failing,
             answers,
+            hooks,
             heartbeat,
             stop,
             thread: Some(thread),
         }
+    }
+
+    /// Requests whose method and path start with `route` run `hook` before
+    /// the service answers them.
+    fn before(&self, route: &'static str, hook: impl FnMut() + Send + 'static) {
+        self.hooks.lock().unwrap().push((route, Box::new(hook)));
     }
 
     /// Requests whose path starts with `prefix` fail with `status`.
@@ -909,6 +928,61 @@ fn a_pass_yields_to_a_waiting_project_operation_until_wait() {
     let (code, output) = exit(&request.execute(proceed));
     assert_eq!(code, 0, "{output}");
     release.join().unwrap();
+}
+
+#[test]
+fn a_pass_yields_to_an_operation_that_starts_waiting_and_connects_once() {
+    use fs2::FileExt;
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // While the pass refreshes the project list, a project operation starts
+    // waiting for the workspace, as `wait_for_lock` waits, then holds it.
+    let root = db::root().unwrap();
+    let operation = Arc::new(Mutex::new(None));
+    let started = Arc::clone(&operation);
+    service.before("GET /v2/projects?", move || {
+        let mut started = started.lock().unwrap();
+        if started.is_some() {
+            return;
+        }
+        let open = |name| {
+            fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(root.join(name))
+                .unwrap()
+        };
+        let (waiting, workspace) = (open("workspace-waiters.lock"), open("workspace.lock"));
+        FileExt::lock_shared(&waiting).unwrap();
+        *started = Some(std::thread::spawn(move || {
+            while workspace.try_lock_exclusive().is_err() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            drop(waiting);
+            let got = Instant::now();
+            std::thread::sleep(Duration::from_millis(200));
+            got
+        }));
+    });
+    let request = parse(&["--json", "--expect-account", &owner, "--wait", "30"]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    let finished = Instant::now();
+    assert_eq!(code, 0, "{output}");
+    let operation = operation.lock().unwrap().take().unwrap();
+    assert!(
+        operation.join().unwrap() < finished,
+        "the pass didn't yield"
+    );
+    let routes = service.routes();
+    for route in ["POST /v2/devices", "GET /v2/projects?"] {
+        assert_eq!(
+            routes.iter().filter(|sent| sent.starts_with(route)).count(),
+            1,
+            "{routes:?}"
+        );
+    }
 }
 
 #[test]

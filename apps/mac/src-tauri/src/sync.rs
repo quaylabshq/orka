@@ -2098,6 +2098,9 @@ fn keep_waiting(deadline: Instant) -> Result<()> {
 pub(crate) struct Headless {
     /// When to stop waiting for another sync or project operation.
     deadline: Instant,
+    /// Whether an attempt registered the device and refreshed the project
+    /// list. An attempt after yielding doesn't do either again.
+    connected: bool,
     /// What the pass moved, by project.
     pub(crate) moved: HashMap<String, Moved>,
 }
@@ -2106,6 +2109,7 @@ impl Headless {
     pub(crate) fn until(deadline: Instant) -> Self {
         Self {
             deadline,
+            connected: false,
             moved: HashMap::new(),
         }
     }
@@ -2257,8 +2261,7 @@ async fn workspace_cycle(
     }
     // A headless pass over one project checks the project once it has
     // refreshed the project list, so it finds one joined since the last pass.
-    let headless_project = project_filter.filter(|_| headless.is_some());
-    if let (Some(project), None) = (project_filter, headless_project) {
+    if let (Some(project), None) = (project_filter, &headless) {
         crate::projects::active(&db, project)?;
     }
     if project_filter.is_none() {
@@ -2266,11 +2269,12 @@ async fn workspace_cycle(
         let _ = crate::account_profile::flush_pending().await;
     }
     progress(&db, "Preparing sync", None, 0, None)?;
-    let moved = headless.map(|headless| &mut headless.moved);
-    let result = match (preparation, headless_project) {
-        (Ok(()), Some(project)) => sync_one_project(&mut db, &owner, project, moved).await,
-        (Ok(()), None) => sync_workspace(&mut db, &owner, project_filter, moved).await,
-        (Err(error), _) => Err(error),
+    let result = match (preparation, headless, project_filter) {
+        (Ok(()), Some(headless), Some(project)) => {
+            sync_one_project(&mut db, &owner, project, headless).await
+        }
+        (Ok(()), headless, _) => sync_workspace(&mut db, &owner, project_filter, headless).await,
+        (Err(error), ..) => Err(error),
     };
     let status_key = project_filter
         .map(|id| format!("plugin-sync:{id}"))
@@ -2964,6 +2968,19 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
+    /// Connects, unless `connected` says an earlier attempt of the same
+    /// headless pass did, and records it when this one does.
+    async fn connect_once(&mut self, connected: Option<&mut bool>) -> Stage {
+        if connected.as_deref() == Some(&true) {
+            return Ok(Continue(()));
+        }
+        let flow = self.connect().await?;
+        if let (Continue(()), Some(connected)) = (flow, connected) {
+            *connected = true;
+        }
+        Ok(flow)
+    }
+
     async fn authorize(&mut self, p: &Value) -> Stage {
         let db = &mut *self.db;
         let owner = self.owner;
@@ -3626,15 +3643,21 @@ async fn sync_workspace(
     db: &mut rusqlite::Connection,
     owner: &str,
     project_filter: Option<&str>,
-    moved: Option<&mut HashMap<String, Moved>>,
+    headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
+    let (moved, connected) = match headless {
+        Some(Headless {
+            moved, connected, ..
+        }) => (Some(moved), Some(connected)),
+        None => (None, None),
+    };
     let mut pass = SyncPass::new(db, owner, project_filter);
     pass.moved = moved;
     if pass.prepare().await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
     let selected = |project: &Value| project_filter.is_none_or(|id| project["id"] == id);
-    let connected = pass.connect().await;
+    let connected = pass.connect_once(connected).await;
     let local = db::rows(
         pass.db,
         &format!(
@@ -3703,11 +3726,14 @@ async fn sync_one_project(
     db: &mut rusqlite::Connection,
     owner: &str,
     project: &str,
-    moved: Option<&mut HashMap<String, Moved>>,
+    headless: &mut Headless,
 ) -> Result<WorkspaceSync> {
+    let Headless {
+        moved, connected, ..
+    } = headless;
     let mut pass = SyncPass::new(db, owner, None);
-    pass.moved = moved;
-    if pass.connect().await?.is_break() {
+    pass.moved = Some(moved);
+    if pass.connect_once(Some(connected)).await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
     crate::projects::active(pass.db, project)?;
