@@ -311,15 +311,20 @@ fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool) -> Vec<S
 
 /// Opens `url` with the program `BROWSER` names, or else the system's
 /// opener, and says whether it took the page. The program gets the address
-/// as one argument, with no shell. Test homes never reach the real browser.
+/// as one argument, with no shell. Under a test home only the stand-in that
+/// `THENCEE_TEST_BROWSER` names runs, never your browser.
 fn browse(url: &str) -> bool {
-    let mut command = match std::env::var_os("BROWSER").filter(|program| !program.is_empty()) {
-        Some(program) => Command::new(program),
-        None if paths::test_home().is_some() => return false,
-        None => match opener() {
-            Some(command) => command,
-            None => return false,
-        },
+    let program = |variable: &str| {
+        std::env::var_os(variable)
+            .filter(|program| !program.is_empty())
+            .map(Command::new)
+    };
+    let command = match paths::test_home() {
+        Some(_) => program("THENCEE_TEST_BROWSER"),
+        None => program("BROWSER").or_else(opener),
+    };
+    let Some(mut command) = command else {
+        return false;
     };
     let Ok(mut child) = command
         .arg(url)

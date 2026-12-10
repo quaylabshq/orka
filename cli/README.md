@@ -133,6 +133,8 @@ What notices the app changing is `mirror.lock`. It records a hash of every app i
 
 Debug builds and unit tests read `THENCEE_TEST_HOME` to use another home folder and no keychain. Release builds ignore it, so the integration tests build only without `--release`.
 
+Under a test home, `join` opens pages only with the program in `THENCEE_TEST_BROWSER`, never `BROWSER` or the system's opener, so the tests can't open your browser.
+
 ## Releasing
 
 The [thencee CLI release workflow](../.github/workflows/cli-release.yml) builds the eight targets, assembles the packages with `node cli/npm/assemble.mjs <version> --binaries <folder>` and publishes them with provenance, platform packages first. The version must match `cli/Cargo.toml`, so change it there and merge that first.

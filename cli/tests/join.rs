@@ -96,8 +96,9 @@ impl Browser {
             .map(|text| text.trim().to_owned())
     }
 
+    /// Under a test home, thencee runs only this stand-in.
     fn variable(&self) -> (&'static str, &str) {
-        ("BROWSER", self.program.to_str().unwrap())
+        ("THENCEE_TEST_BROWSER", self.program.to_str().unwrap())
     }
 }
 
@@ -220,9 +221,16 @@ fn prints_the_link_when_no_browser_opens() {
     // A bare token goes to THENCEE_SERVER.
     let variables = [("THENCEE_SERVER", server.origin.as_str())];
     let page = format!("{}/join/{TOKEN}", server.origin);
-    // A test home never reaches the real browser, so nothing opens here.
-    let run = home.run_with(&home.path, &["join", TOKEN], &variables);
+    // A test home never reaches your browser, even through BROWSER, so
+    // nothing opens here.
+    let yours = Browser::new(true);
+    let run = home.run_with(
+        &home.path,
+        &["join", TOKEN],
+        &[variables[0], ("BROWSER", yours.variable().1)],
+    );
     assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(yours.opened(), None);
     assert!(
         run.stdout
             .contains(&format!("Open this link in a browser to join:\n  {page}\n")),
