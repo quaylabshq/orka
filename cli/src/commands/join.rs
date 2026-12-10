@@ -322,7 +322,8 @@ impl Page {
 }
 
 /// What to do after the page opens. None of it holds the invite. `app` says
-/// the desktop app is installed here, which keeps the project in sync.
+/// the desktop app is installed here, which keeps the project in sync. A
+/// page sent to the browser may not show, so no step says it opened.
 fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool, app: bool) -> Vec<String> {
     let join = match page {
         Page::Dashboard { joins: false, .. } => {
@@ -331,7 +332,7 @@ fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool, app: boo
         Page::Service { joins: false } => {
             "This server joins projects only in the Orka app: the button on the invite page opens the invite there."
         }
-        _ if opened => "Join the project on the page that opened in your browser.",
+        _ if opened => "Join the project on the join page in your browser.",
         _ => "Open the join link in a browser and join the project.",
     };
     // Choose projects changes the connection thencee signed in with.

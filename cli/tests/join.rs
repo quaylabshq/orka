@@ -184,7 +184,7 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     assert_eq!(next.len(), 3, "{next:?}");
     assert_eq!(
         next[0],
-        "Join the project on the page that opened in your browser."
+        "Join the project on the join page in your browser."
     );
     // Choose projects reaches the connection thencee signed in with.
     assert!(
@@ -700,7 +700,7 @@ fn services_that_dont_describe_themselves_get_general_steps() {
         let next = steps(&output);
         assert_eq!(
             next[0],
-            "Join the project on the page that opened in your browser."
+            "Join the project on the join page in your browser."
         );
         assert!(
             next[1].starts_with("Add the project to the assistant connection thencee signed in with: use Choose projects in your server's connections page, or connect the assistant again with the project selected, then sign thencee in again."),
