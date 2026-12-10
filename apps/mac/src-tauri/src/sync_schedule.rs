@@ -37,7 +37,9 @@ impl Interval {
 }
 
 /// Moves a profile still on 15 minutes, the former default, to the current
-/// default, once. An interval someone picked in Settings stays.
+/// default, once. An interval someone picked in Settings stays. Only the app
+/// runs it, as it starts and before it takes a Settings save, so the two
+/// can't race: nothing else writes the configuration.
 pub(crate) fn adopt_default(db: &rusqlite::Connection) -> Result<()> {
     if !db::get(db, MIGRATED)?.is_null() {
         return Ok(());

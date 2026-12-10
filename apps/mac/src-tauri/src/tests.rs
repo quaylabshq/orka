@@ -3399,6 +3399,39 @@ fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
     assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
 }
 
+/// Only the app moves the interval, as it starts and before it takes a
+/// Settings save. The background worker, which may run in another process,
+/// never rewrites the configuration, so the two can't race.
+#[test]
+fn the_background_worker_leaves_the_former_default_interval_alone() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let fifteen = json!({"apiUrl":"https://service.example","syncMinutes":15});
+    db::set(&f.db, "config", &fifteen).unwrap();
+    db::set(&f.db, "background", &json!(false)).unwrap();
+    let worker = std::thread::spawn(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::sync::run_mode(true));
+    });
+    let started = std::time::Instant::now();
+    while db::get(&f.db, "daemon").unwrap()["running"] != true
+        && started.elapsed() < std::time::Duration::from_secs(10)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    worker.join().unwrap();
+
+    assert_eq!(db::get(&f.db, "daemon").unwrap()["running"], true);
+    assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
+    assert!(db::get(&f.db, crate::sync_schedule::MIGRATED)
+        .unwrap()
+        .is_null());
+}
+
 #[test]
 fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
     let _f = Fixture::new();
