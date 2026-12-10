@@ -35,6 +35,11 @@ pub fn hide_own(root: &Path, tracked: &BTreeSet<String>) -> Result<()> {
     }
     let path = root.join(OWN_IGNORE);
     files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
+    // Something there stays as it is, so nothing goes through `files::TEMP`
+    // for it: a pull may be emptying that folder, as `open` doesn't wait.
+    if fs::symlink_metadata(&path).is_ok() {
+        return Ok(());
+    }
     files::create_own(root, &path, b"*\n").map(|_| ())
 }
 
@@ -969,6 +974,20 @@ mod tests {
             fs::read_to_string(other.path().join(".gitignore")).unwrap(),
             "!theirs\n"
         );
+    }
+
+    /// Once it's there, it writes nothing in `.thencee/tmp/`, which a pull
+    /// may be emptying meanwhile, as when `open` saves a handoff.
+    #[test]
+    fn thencees_gitignore_that_is_there_needs_no_temporary_file() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = canonical(checkout.path()).unwrap();
+        hide_own(&root, &BTreeSet::new()).unwrap();
+        let temp = root.join(files::TEMP);
+        fs::remove_dir_all(&temp).unwrap();
+        fs::write(&temp, "").unwrap();
+        hide_own(&root, &BTreeSet::new()).unwrap();
+        assert!(temp.is_file());
     }
 
     #[test]
