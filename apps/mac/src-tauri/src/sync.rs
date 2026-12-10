@@ -3904,46 +3904,52 @@ fn sync_ready_view(db: &rusqlite::Connection, project: &Value) -> Result<(Value,
 /// One error for each item of `project` that failed: the project, a source
 /// of it or a resource, then each upload the service refused. A refused
 /// upload keeps its error on its queued row and later passes don't send it
-/// again, so it counts in every pass until it's retried or discarded, as the
-/// plugin counts it blocked. A headless sync reports a pass that left a
-/// project with any as failed.
+/// again, so it counts in every pass until it's retried or discarded. An
+/// item waiting for someone's review isn't a failure: neither the markers of
+/// local edits to review, nor an upload the app lists to review rather than
+/// as refused. A headless sync reports a pass that left a project with any
+/// failure as failed.
 pub(crate) fn project_failures(db: &rusqlite::Connection, project: &str) -> Result<Vec<String>> {
-    let errors = db::rows(
-        db,
-        "SELECT json_quote(error) FROM errors WHERE source=?1 OR substr(source,1,length(?1)+1)=?1||':' OR source IN (SELECT id FROM resources WHERE project=?1) ORDER BY source",
-        &[&project],
-    )?;
     let refused = db::rows(
         db,
-        "SELECT json_quote(error) FROM outbox WHERE project=? AND error IS NOT NULL ORDER BY rowid",
+        "SELECT json_object('path',path,'error',error,'resource',json_extract(value,'$.resource'))
+         FROM outbox WHERE project=? AND error IS NOT NULL ORDER BY rowid",
         &[&project],
     )?;
-    Ok(errors
-        .iter()
-        .chain(
-            refused
-                .iter()
-                .filter(|error| error.as_str().is_some_and(terminal_error)),
-        )
-        .filter_map(|error| error.as_str().map(str::to_owned))
-        .collect())
+    let mut failures = project_errors(db, project)?;
+    failures.extend(refused.iter().filter_map(|upload| {
+        let error = upload["error"].as_str()?;
+        let path = upload["path"].as_str().unwrap_or("");
+        (terminal_error(error)
+            && !crate::upload_review::reviewable(path, Some(error), &upload["resource"]))
+        .then(|| error.to_owned())
+    }));
+    Ok(failures)
+}
+
+/// The errors of `project`, its sources and its resources, except the markers
+/// of local edits waiting for someone's review, which a retry can't settle.
+fn project_errors(db: &rusqlite::Connection, project: &str) -> Result<Vec<String>> {
+    Ok(db::rows(
+        db,
+        "SELECT json_quote(error) FROM errors
+         WHERE (source=?1 OR substr(source,1,length(?1)+1)=?1||':'
+           OR source IN (SELECT id FROM resources WHERE project=?1))
+         AND error NOT IN (?2,?3,?4) ORDER BY source",
+        &[
+            &project,
+            &crate::skill_reconciliation::LOCAL_EDITS,
+            &indexer::SKILL_MIRROR_REVIEW,
+            &PLAN_REVIEW_PENDING,
+        ],
+    )?
+    .into_iter()
+    .filter_map(|error| error.as_str().map(str::to_owned))
+    .collect())
 }
 
 fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM errors
-         WHERE (source=?1 OR substr(source,1,length(?1)+1)=?1||':'
-           OR source IN (SELECT id FROM resources WHERE project=?1))
-         AND error NOT IN (?2,?3,?4))",
-        params![
-            project,
-            crate::skill_reconciliation::LOCAL_EDITS,
-            indexer::SKILL_MIRROR_REVIEW,
-            PLAN_REVIEW_PENDING
-        ],
-        |row| row.get(0),
-    )
-    .map_err(|error| error.to_string())
+    Ok(!project_errors(db, project)?.is_empty())
 }
 
 fn plan_upload_needs_review(

@@ -1260,6 +1260,68 @@ fn a_refused_upload_is_an_error_of_its_project() {
 }
 
 #[test]
+fn a_project_waiting_only_for_a_review_reports_synced() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    // The service answered this Mac's edit of a shared plan with a conflict,
+    // and a teammate's version of the plan waits behind the edit, which
+    // needs its author's review.
+    let plan = Uuid::new_v4().to_string();
+    let bytes = b"# Launch\nThe teammate's version.\n";
+    let shared = json!({"resourceId": plan, "projectId": project, "kind": "plan", "source": "claude", "logicalPath": "claude/launch.md", "title": "Launch", "revision": 2, "deleted": false, "files": [{"path": "content.md", "executable": false, "size": bytes.len(), "hash": db::blob(bytes).unwrap()}]});
+    db::upsert(&f.db, "resources", &plan, &project, &shared).unwrap();
+    let mut edit = shared.clone();
+    edit["title"] = json!("Launch, edited");
+    let upload = Uuid::new_v4().to_string();
+    f.db.execute(
+        "INSERT INTO outbox(id,project,path,value,error) VALUES(?1,?2,'/v2/sync/push',?3,?4)",
+        rusqlite::params![
+            upload,
+            project,
+            json!({"id": upload, "projectId": project, "baseRevision": 1, "resource": edit})
+                .to_string(),
+            sync::EXACT_REVISION_CONFLICT
+        ],
+    )
+    .unwrap();
+
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+    assert_eq!(
+        service.reports().pop().unwrap(),
+        json!({
+            "deviceId": db::get(&f.db, "device").unwrap(),
+            "outcome": "synced",
+            "projects": [{"projectId": project, "written": 0, "unchanged": 0, "held": 0, "failed": 0}],
+            "error": null,
+        })
+    );
+    // The pass left the plan waiting for the review.
+    assert_eq!(
+        db::rows(
+            &f.db,
+            "SELECT json_quote(error) FROM errors WHERE source=?",
+            &[&plan]
+        )
+        .unwrap(),
+        [json!("Queued plan upload needs review")]
+    );
+    let queued: i64 =
+        f.db.query_row(
+            "SELECT count(*) FROM outbox WHERE id=?1 AND error=?2",
+            rusqlite::params![upload, sync::EXACT_REVISION_CONFLICT],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(queued, 1);
+}
+
+#[test]
 fn a_pass_that_never_ran_sends_no_report() {
     let mut f = Fixture::new();
     let service = Service::start(vec![f.project.clone()]);
