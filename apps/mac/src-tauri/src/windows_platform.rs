@@ -1,5 +1,3 @@
-mod credentials;
-
 use std::{
     ffi::OsStr,
     fs::{self, File, Metadata, OpenOptions},
@@ -31,9 +29,7 @@ use windows_sys::Win32::{
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
-pub(crate) use credentials::credential;
-
-fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
+pub(crate) fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
     let mut units: Vec<u16> = value.encode_wide().collect();
     if units.contains(&0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Embedded NUL"));

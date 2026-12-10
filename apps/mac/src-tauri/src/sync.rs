@@ -2243,7 +2243,7 @@ async fn workspace_cycle(
     preparation: Result<()>,
     scope: Option<(&str, &str)>,
     project_filter: Option<&str>,
-    connection: Option<&crate::plugin_connection::Binding>,
+    connection: Option<&dyn crate::host::AssistantConnection>,
     mut headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
     let base = db::base_root()?;
@@ -2319,7 +2319,7 @@ pub(crate) async fn plugin_once_bound(
     owner: &str,
     origin: &str,
     project: &str,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<()> {
     match workspace_cycle(Ok(()), Some((owner, origin)), Some(project), binding, None).await? {
         WorkspaceSync::Complete(_) => Ok(()),

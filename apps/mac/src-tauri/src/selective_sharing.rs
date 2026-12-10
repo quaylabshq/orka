@@ -939,7 +939,7 @@ pub async fn command(action: &str, input: &Value) -> Result<Value> {
 pub(crate) async fn plugin_command(
     action: &str,
     input: &Value,
-    binding: &crate::plugin_connection::Binding,
+    binding: &dyn crate::host::AssistantConnection,
 ) -> Result<Value> {
     command_bound(action, input, Some(binding)).await
 }
@@ -947,7 +947,7 @@ pub(crate) async fn plugin_command(
 async fn command_bound(
     action: &str,
     input: &Value,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
     let _lock = projects::lock()?;
     if let Some(binding) = binding {

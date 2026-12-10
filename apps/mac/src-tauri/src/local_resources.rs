@@ -321,7 +321,6 @@ fn read_catalog(
     Ok(json!({"resources":resources,"errors":errors}))
 }
 
-#[tauri::command]
 pub async fn local_resource_catalog(
     project_id: String,
     kind: String,

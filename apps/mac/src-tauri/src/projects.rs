@@ -638,7 +638,6 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     Ok(sharing)
 }
 
-#[tauri::command]
 pub async fn project_command(action: String, input: Value) -> Result<Value> {
     if matches!(action.as_str(), "capabilities" | "list") {
         let db = db::open()?;
