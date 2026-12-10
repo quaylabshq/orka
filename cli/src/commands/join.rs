@@ -3,7 +3,9 @@
 //! service joins an account through its own sign-in, never a thencee
 //! credential, so it never calls `/v2/join`.
 
-use super::{connections_page, describe_date, link_server, one_line, parse_time, Output, Signed};
+use super::{
+    connections_page, days_left, describe_date, link_server, one_line, parse_time, Output, Signed,
+};
 use crate::api::{self, Api};
 use crate::config::{self, DEFAULT_SERVER};
 use crate::credentials::{self, TOKEN_VARIABLE};
@@ -55,13 +57,14 @@ pub fn join(link: String) -> Result<Output> {
         }
     );
     let opened = browse(&url);
+    // A stored sign-in that has expired needs a new one, as every command
+    // that uses it says.
     let signed_in = if credentials::token_variable_set() {
         token_accepted(&server)
     } else {
-        config
-            .session
-            .as_ref()
-            .is_some_and(|session| session.server == server)
+        config.session.as_ref().is_some_and(|session| {
+            session.server == server && !days_left(&session.expires_at).is_some_and(|days| days < 0)
+        })
     };
     let app = desktop::installed().is_some_and(|found| found.app);
     let next = next_steps(&page, opened, &server, signed_in, app);

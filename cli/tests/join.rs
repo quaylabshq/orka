@@ -426,6 +426,33 @@ fn a_token_in_the_environment_counts_once_its_server_accepts_it() {
     no_join_request(&server);
 }
 
+#[test]
+fn an_expired_sign_in_needs_a_new_one() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let connect = |home: &Home| {
+        let run = home.run_with(
+            &home.path,
+            &["join", &link, "--json"],
+            &[browser.variable()],
+        );
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        steps(&run.json())[1].to_owned()
+    };
+    assert!(connect(&home).starts_with("Add the project to the assistant connection"));
+    let mut config = home.read_state("config.json");
+    config["session"]["expiresAt"] = json!("2026-01-01T00:00:00Z");
+    fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let step = connect(&home);
+    assert!(
+        step.starts_with("Connect an assistant to Hosted MCP"),
+        "{step}"
+    );
+}
+
 /// As for every command, `THENCEE_TOKEN` without `THENCEE_SERVER` is Orka
 /// Cloud's when nothing here names a server, and thencee says so on stderr.
 #[test]
