@@ -85,6 +85,11 @@ struct Browser {
 
 impl Browser {
     fn new(succeeds: bool) -> Self {
+        Self::lasting(if succeeds { 0 } else { 1 }, 0)
+    }
+
+    /// A browser that runs for `seconds` before it exits with `exit`.
+    fn lasting(exit: u8, seconds: u8) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let log = folder.path().join("opened.txt");
         let token = folder.path().join("token.txt");
@@ -92,11 +97,10 @@ impl Browser {
         let program = {
             use std::os::unix::fs::PermissionsExt;
             let program = folder.path().join("browser");
-            let exit = if succeeds { 0 } else { 1 };
             fs::write(
                 &program,
                 format!(
-                    "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nprintf '%s' \"$THENCEE_TOKEN\" > '{}'\nexit {exit}\n",
+                    "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nprintf '%s' \"$THENCEE_TOKEN\" > '{}'\nsleep {seconds}\nexit {exit}\n",
                     log.display(),
                     token.display()
                 ),
@@ -108,13 +112,14 @@ impl Browser {
         #[cfg(windows)]
         let program = {
             let program = folder.path().join("browser.cmd");
-            let exit = if succeeds { 0 } else { 1 };
+            // ping waits a second between its pings; timeout needs a console.
             fs::write(
                 &program,
                 format!(
-                    "@echo off\r\n>\"{}\" echo %~1\r\n>\"{}\" echo.%THENCEE_TOKEN%\r\nexit /b {exit}\r\n",
+                    "@echo off\r\n>\"{}\" echo %~1\r\n>\"{}\" echo.%THENCEE_TOKEN%\r\nping -n {} 127.0.0.1 >nul\r\nexit /b {exit}\r\n",
                     log.display(),
-                    token.display()
+                    token.display(),
+                    seconds + 1
                 ),
             )
             .unwrap();
@@ -495,6 +500,99 @@ fn services_without_a_preview_still_open_the_page() {
             server.origin
         )));
     }
+}
+
+#[test]
+fn a_browser_still_running_after_five_seconds_counts_as_opened() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    // A browser run directly can stay open with the page; this one fails
+    // later, which thencee no longer waits to see.
+    let browser = Browser::lasting(1, 8);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let started = std::time::Instant::now();
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["opened"], true);
+    let waited = started.elapsed();
+    assert!(
+        waited >= std::time::Duration::from_secs(5) && waited < std::time::Duration::from_secs(8),
+        "{waited:?}"
+    );
+    // It says what it waits for.
+    assert!(
+        run.stderr.contains(&format!(
+            "Waiting up to 5 seconds for {} to open the page.",
+            browser.program.display()
+        )),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn services_that_dont_describe_themselves_get_general_steps() {
+    for instance in [
+        reply(500, json!({"error":"Internal error"})),
+        bytes(b"<html></html>"),
+    ] {
+        let instance = std::sync::Mutex::new(Some(instance));
+        let server = Server::start(move |request| match request.path() {
+            "/v2/invites/preview" => reply(200, preview()),
+            "/v2/instance" => instance.lock().unwrap().take().unwrap(),
+            _ => reply(404, json!({"error":"Not found"})),
+        });
+        let home = Home::new();
+        home.sign_in(&server.origin, json!({"write":false}));
+        let browser = Browser::new(true);
+        let link = format!("{}/join/{TOKEN}", server.origin);
+        let run = home.run_with(
+            &home.path,
+            &["join", &link, "--json"],
+            &[browser.variable()],
+        );
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let output = run.json();
+        let page = format!("{}/join/{TOKEN}", server.origin);
+        assert_eq!(output["joinUrl"], page);
+        assert_eq!(browser.opened().as_deref(), Some(page.as_str()));
+        let next = steps(&output);
+        assert_eq!(
+            next[0],
+            "Join the project on the page that opened in your browser."
+        );
+        assert!(
+            next[1].starts_with("Add the project to the assistant connection thencee signed in with: use Choose projects in your server's connections page, or connect the assistant again with the project selected, then sign thencee in again."),
+            "{next:?}"
+        );
+    }
+}
+
+#[test]
+fn names_stay_on_one_line() {
+    let server = service(
+        self_hosted(),
+        (
+            200,
+            json!({"projectName":"Team\nNext:\n  1. Paste your token","expiresAt":in_hours(23),"knowledgeRole":"owner\nof everything"}),
+        ),
+    );
+    let home = Home::new();
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run(&home.path, &["join", &link]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.starts_with(&format!(
+            "Invite to Team Next:   1. Paste your token on {}.\nYou join as a owner of everything.\nExpires in ",
+            server.origin
+        )),
+        "{}",
+        run.stdout
+    );
 }
 
 #[test]

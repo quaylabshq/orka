@@ -14,6 +14,8 @@ use chrono::Utc;
 use reqwest::{Method, Url};
 use serde_json::json;
 use std::{
+    io::{self, Write},
+    path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -365,12 +367,24 @@ fn browse(url: &str) -> bool {
         return false;
     };
     // Openers hand the page over and exit. A browser run directly can stay
-    // open, which counts as opened.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // open, which counts as opened after 5 seconds. A second in, thencee
+    // says what it waits for, on stderr so that `--json` stays as it is.
+    let started = Instant::now();
+    let mut said = false;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return status.success(),
-            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Ok(None) if started.elapsed() < Duration::from_secs(5) => {
+                if !said && started.elapsed() >= Duration::from_secs(1) {
+                    said = true;
+                    let _ = writeln!(
+                        io::stderr(),
+                        "Waiting up to 5 seconds for {} to open the page.",
+                        Path::new(command.get_program()).display()
+                    );
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
             Ok(None) => return true,
             Err(_) => return false,
         }

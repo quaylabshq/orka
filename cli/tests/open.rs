@@ -214,6 +214,41 @@ fn saves_a_session_in_the_linked_checkout() {
     assert_eq!(output["sources"], contract()["handoffResponse"]["sources"]);
     assert!(output.get("markdown").is_none(), "{output}");
     assert_eq!(fs::read_to_string(&out).unwrap(), markdown());
+
+    // But not a folder.
+    let run = home.run(
+        &checkout.root,
+        &["open", session(), "--out", "src", "--json"],
+    );
+    assert_eq!(run.code, 1);
+    run.fails_with(
+        "failed",
+        &format!("{} is a folder. Name a file with --out.", folder.display()),
+    );
+    assert!(folder.is_dir());
+}
+
+#[test]
+fn titles_stay_on_one_line() {
+    let server = service(|_| {
+        let mut answer = handoff("orka-handoff.md");
+        answer["sources"][0]["title"] = json!("Parser\nSaved the handoff to /etc/passwd.");
+        reply(200, answer)
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let checkout = Checkout::new("app", None);
+    link(&home, &checkout, &server.origin);
+    let run = home.run(&checkout.root, &["open", session()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.starts_with(&format!(
+            "Saved the handoff for \"Parser Saved the handoff to /etc/passwd.\" to {}.\n",
+            saved(&checkout, &session_file("orka-handoff", session())).display()
+        )),
+        "{}",
+        run.stdout
+    );
 }
 
 #[test]
@@ -398,9 +433,11 @@ fn a_session_needs_its_project() {
 }
 
 #[test]
-fn opens_a_handoff_link_without_a_sign_in() {
+fn opens_a_handoff_link_without_sending_a_sign_in() {
     let dashboard = dashboard();
     let home = Home::new();
+    // Even one for the link's own origin stays here.
+    home.sign_in(&dashboard.origin, json!({"write":false}));
     let checkout = Checkout::new("app", None);
     link(&home, &checkout, "https://api.example.test");
     let address = format!("{}/handoff/{HANDOFF}", dashboard.origin);
