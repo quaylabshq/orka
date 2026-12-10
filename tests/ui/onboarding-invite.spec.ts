@@ -345,6 +345,38 @@ test("a server that cannot send email shows the link itself and no way to send",
   ]);
 });
 
+test("more pills than fit on a line wrap, and the area scrolls before it moves the bar", async ({
+  page,
+}) => {
+  await open(page);
+  const bar = page.locator(".ob-invite__bar");
+  const before = await bar.boundingBox();
+  const many = Array.from(
+    { length: 24 },
+    (_, index) => `person${index}@acme.com`,
+  );
+  await emails(page).fill(`${many.join(", ")},`);
+  await expect(pills(page)).toHaveCount(24);
+  const first = await pills(page).first().boundingBox();
+  const fourth = await pills(page).nth(3).boundingBox();
+  expect(fourth!.y).toBeGreaterThan(first!.y);
+  expect(await bar.boundingBox()).toEqual(before);
+  const area = page.locator(".ob-invite__emails");
+  expect(
+    await area.evaluate((node) => node.scrollHeight > node.clientHeight),
+  ).toBe(true);
+  await expect(emails(page)).toBeInViewport();
+  await expect(send(page, "Send 24 invites")).toBeEnabled();
+  for (const email of many.slice(1))
+    await page
+      .getByRole("button", { name: `Remove ${email}`, exact: true })
+      .click();
+  await expect(send(page)).toBeEnabled();
+  await page.getByRole("button", { name: `Remove ${many[0]}` }).click();
+  await expect(send(page)).toBeDisabled();
+  await expect(page.getByText("Add emails, separated by commas")).toBeVisible();
+});
+
 test("a long invited list scrolls inside its block and fades at the bottom", async ({
   page,
 }) => {
@@ -400,4 +432,25 @@ test("someone setting up just for themselves finishes from Try a prompt and neve
     .poll(async () => (await actions(page, "complete")).length)
     .toBe(1);
   expect(await actions(page, "invites")).toEqual([]);
+});
+
+test("a server that takes one project at a time offers each project and no “All projects”", async ({
+  page,
+}) => {
+  await open(page, { team: { batch: false } });
+  await expect(selector(page, "acme-web")).toHaveText("acme-web");
+  await selector(page, "acme-web").click();
+  await expect(page.getByRole("menuitemradio")).toHaveText(names);
+  await page.getByRole("menuitemradio", { name: "mobile-app" }).click();
+  await emails(page).fill("maya@acme.com,");
+  await send(page).click();
+  await expect(invited(page)).toHaveText(["maya@acme.com"]);
+  await page.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByText("Link copied")).toBeVisible();
+  expect(await actions(page, "invite-send")).toEqual([
+    { emails: ["maya@acme.com"], projectIds: ["mobile-app"] },
+  ]);
+  expect(await actions(page, "invite-link")).toEqual([
+    { projectIds: ["mobile-app"] },
+  ]);
 });

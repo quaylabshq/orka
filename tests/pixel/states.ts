@@ -481,7 +481,6 @@ export const states: Record<string, StateOpener> = {
     { hosted: { expired: ["claude"] } },
     pill("Agent sign-in expired"),
   ),
-  "08 Invite team": inviting({ team: { invited: pair } }, rest),
   "08 Invite team · 01 Empty · focused": inviting(),
   "08 Invite team · 02 Typing": inviting({}, (page) =>
     emails(page).fill("maya@acme"),

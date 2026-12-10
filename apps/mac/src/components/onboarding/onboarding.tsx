@@ -295,6 +295,8 @@ function InviteScreen({
   return (
     <InviteStep
       projects={projects}
+      choice={invites.choice}
+      all={invites.all}
       emailAvailable={invites.emailAvailable}
       invited={invites.invited}
       link={invites.link}

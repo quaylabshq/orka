@@ -1,5 +1,6 @@
 pub(crate) mod discovery;
 mod install;
+mod invites;
 use crate::{
     commands,
     db::{self, Result},
@@ -1369,6 +1370,9 @@ async fn run_onboarding_command(
             }
             "progress" => Ok(read_draft()?["draft"].clone()),
             "agents" => runtime.block_on(agents(scope)),
+            "invites" => runtime.block_on(invites::status(&input)),
+            "invite-send" => runtime.block_on(invites::send(&input)),
+            "invite-link" => runtime.block_on(invites::link(&input)),
             "adjust" => adjust(
                 scope.ok_or("Account or service changed. Reopen onboarding.")?,
                 &input,

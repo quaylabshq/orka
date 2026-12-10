@@ -74,6 +74,8 @@ export interface SignedOutOptions {
   /** The Invite step: who is invited, and what sending and linking answer. */
   team?: {
     email?: boolean;
+    /** false is a server that takes one project and one email at a time. */
+    batch?: boolean;
     invited?: (string | { email: string; projectIds: string[] })[];
     send?:
       | "fail"
@@ -372,6 +374,7 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               if (args.action === "invites")
                 return {
                   email: options.team?.email ?? true,
+                  batch: options.team?.batch ?? true,
                   invited: (options.team?.invited ?? []).map((entry) =>
                     typeof entry === "string"
                       ? { email: entry, projectIds: input.projectIds }

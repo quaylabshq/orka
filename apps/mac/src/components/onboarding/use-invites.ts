@@ -5,6 +5,7 @@ import { onboardingCommand } from "./use-onboarding.js";
 type Scope = { user: string | null; service?: string };
 interface InviteStatus {
   email: boolean;
+  batch?: boolean;
   invited: Invited[];
 }
 
@@ -12,7 +13,10 @@ export function useInvites(scope: Scope, projects: InviteProject[]) {
   const { user, service } = scope;
   const ids = projects.map(({ id }) => id).join("\n");
   const active = useRef(true);
+  const first = projects.length > 1 ? projects[0].id : null;
   const choice = useRef<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [all, setAll] = useState(true);
   const [emailAvailable, setEmailAvailable] = useState(true);
   const [invited, setInvited] = useState<Invited[]>([]);
   const [link, setLink] = useState<string | null>(null);
@@ -42,29 +46,40 @@ export function useInvites(scope: Scope, projects: InviteProject[]) {
     ).then(
       (status) => {
         if (!active.current) return;
+        const single = status.batch === false && first !== null;
+        if (single && choice.current === null) {
+          choice.current = first;
+          setChosen(first);
+        }
+        setAll(!single);
         setEmailAvailable(status.email);
         setInvited(status.invited);
-        if (!status.email) void makeLink(choice.current).catch(() => {});
       },
       () => {},
     );
     return () => {
       active.current = false;
     };
-  }, [targets, makeLink, user, service]);
+  }, [targets, first, user, service]);
+  useEffect(() => {
+    if (!emailAvailable) void makeLink(choice.current).catch(() => {});
+  }, [emailAvailable, makeLink]);
   return {
+    choice: chosen,
+    all,
     emailAvailable,
     invited,
     link,
-    choose(projectId: string | null) {
+    choose: (projectId: string | null) => {
       choice.current = projectId;
+      setChosen(projectId);
       setLink(null);
       if (!emailAvailable) void makeLink(projectId).catch(() => {});
     },
-    async send(
+    send: async (
       emails: string[],
       projectId: string | null,
-    ): Promise<InviteResult> {
+    ): Promise<InviteResult> => {
       const result = await onboardingCommand<InviteResult>(
         "invite-send",
         { emails, projectIds: targets(projectId) },

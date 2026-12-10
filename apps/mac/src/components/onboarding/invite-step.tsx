@@ -79,40 +79,43 @@ export function InviteVisual() {
         </ul>
       </div>
       <div className="ob-team__people">
-        {[true, true, false, false].map((joined, index) => (
-          <span key={index} data-pending={joined ? undefined : ""}>
-            {!joined && (
-              <svg viewBox="0 0 64 64" aria-hidden="true">
-                <circle
-                  cx="32"
-                  cy="32"
-                  r="31.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeDasharray="4 4"
-                />
-              </svg>
-            )}
-            <img
-              src={onboardingArt(
-                `invite/user-${joined ? "joined" : "pending"}.svg`,
+        {(["maya", "sam", "lee", "kai"] as const).map((person, index) => {
+          const joined = index < 2;
+          return (
+            <span key={person} data-pending={joined ? undefined : ""}>
+              {!joined && (
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <circle
+                    cx="32"
+                    cy="32"
+                    r="31.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeDasharray="4 4"
+                  />
+                </svg>
               )}
-              width={22}
-              height={22}
-              alt=""
-            />
-            {joined && (
-              <b>
-                <img
-                  src={onboardingArt("invite/check-16.svg")}
-                  width={16}
-                  height={16}
-                  alt=""
-                />
-              </b>
-            )}
-          </span>
-        ))}
+              <img
+                src={onboardingArt(
+                  `invite/user-${joined ? "joined" : "pending"}.svg`,
+                )}
+                width={22}
+                height={22}
+                alt=""
+              />
+              {joined && (
+                <b>
+                  <img
+                    src={onboardingArt("invite/check-16.svg")}
+                    width={16}
+                    height={16}
+                    alt=""
+                  />
+                </b>
+              )}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
@@ -120,6 +123,8 @@ export function InviteVisual() {
 
 export function InviteStep({
   projects,
+  choice,
+  all,
   emailAvailable,
   invited,
   link,
@@ -132,6 +137,8 @@ export function InviteStep({
   onBack,
 }: {
   projects: InviteProject[];
+  choice: string | null;
+  all: boolean;
   emailAvailable: boolean;
   invited: Invited[];
   link: string | null;
@@ -146,12 +153,12 @@ export function InviteStep({
   const toast = useOnboardingToast();
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const area = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const picker = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [chips, setChips] = useState<Chip[]>([]);
   const [typed, setTyped] = useState("");
-  const [choice, setChoice] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -165,6 +172,10 @@ export function InviteStep({
     const node = list.current;
     setMore(Boolean(node && node.scrollHeight > node.clientHeight + 1));
   }, [invited]);
+  useLayoutEffect(() => {
+    const node = area.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, [chips.length]);
   useEffect(() => {
     if (!open) return;
     const close = (event: Event) => {
@@ -292,7 +303,6 @@ export function InviteStep({
   const choose = (id: string | null) => {
     onboardingEvents.control("invite", "invite_project", id ? "one" : "all");
     setOpen(false);
-    setChoice(id);
     update(chips.map((chip) => check(chip.email, id)));
     onChoose(id);
   };
@@ -330,6 +340,8 @@ export function InviteStep({
         <section className="ob-invite__block" aria-label="Invite teammates">
           {emailAvailable ? (
             <div
+              ref={area}
+              role="presentation"
               className="ob-invite__emails"
               data-sending={sending ? "" : undefined}
               onClick={() => field.current?.focus()}
@@ -423,7 +435,7 @@ export function InviteStep({
               </button>
               {open && (
                 <ul className="ob-invite__menu" role="menu">
-                  {[null, ...projects].map((project) => (
+                  {[...(all ? [null] : []), ...projects].map((project) => (
                     <li key={project?.id ?? ""} role="none">
                       <button
                         type="button"
