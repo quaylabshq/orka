@@ -1,3 +1,4 @@
+import { defaultProjectRules } from "@portable/protocol";
 import { displayText } from "../library/resource-presentation.js";
 import { invoke } from "../platform/product-command.js";
 import type { FileManifestEntry } from "../reader/diff-model.js";
@@ -58,6 +59,11 @@ export const governanceCall = <T>(
   action: string,
   input: Record<string, unknown>,
 ) => invoke<T>("governance_command", { action, input });
+export const activationRules = {
+  ...defaultProjectRules,
+  env: { mode: "read", create: "suggest", canShare: false },
+} satisfies ProjectRules & { env: ClassRule };
+
 export const accessModes: AccessMode[] = [
   "hidden",
   "read",

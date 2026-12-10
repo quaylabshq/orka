@@ -13,7 +13,6 @@ const savedProjectRules: ProjectRules = {
   skill: { mode: "suggest", create: "suggest", canShare: false },
   plan: { mode: "suggest", create: "suggest", canShare: false },
   session: { mode: "suggest", create: "suggest", canShare: false },
-  env: defaultProjectRules.env,
 };
 
 async function fixture(
@@ -1543,7 +1542,10 @@ test("legacy activation keeps the consequence visible and migration details avai
     {
       projectId: "project",
       expectedPolicyRevision: 0,
-      rules: defaultProjectRules,
+      rules: {
+        ...defaultProjectRules,
+        env: { mode: "read", create: "suggest", canShare: false },
+      },
     },
   ]);
   await expect(activation).toHaveCount(0);
