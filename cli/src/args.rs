@@ -1,4 +1,4 @@
-//! Command-line parsing. Small on purpose: six commands, a few options each.
+//! Command-line parsing. Small on purpose: a few commands, a few options each.
 
 use crate::error::{Error, Result};
 use std::ffi::OsString;
@@ -23,6 +23,9 @@ pub enum Command {
         path: String,
         project: Option<String>,
     },
+    Join {
+        link: String,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +47,8 @@ Commands:
   pull              Write the project's shared memory, instructions, skills and plans
   share <path> [--project <id>]
                     Share one memory, instruction file, skill folder or plan
+  join <invite link | token>
+                    Preview a project invite and open it in the browser to join
 
 Options:
   --json            Print machine-readable JSON
@@ -62,12 +67,13 @@ pub fn help(command: Option<&str>) -> String {
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
+        Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. With no browser, it prints the link. A bare token goes to THENCEE_SERVER,\nthe signed-in server or https://api.tryorka.ai.\n",
         _ => USAGE,
     };
     text.into()
 }
 
-const COMMANDS: [&str; 6] = ["login", "logout", "status", "link", "pull", "share"];
+const COMMANDS: [&str; 7] = ["login", "logout", "status", "link", "pull", "share", "join"];
 const VALUE_OPTIONS: [&str; 4] = ["--ticket", "--server", "--label", "--project"];
 
 pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
@@ -158,6 +164,12 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             project: options.value("--project")?,
         },
         "pull" => Command::Pull,
+        "join" => Command::Join {
+            link: rest
+                .first()
+                .cloned()
+                .ok_or_else(|| missing(&name, "an invite link or token"))?,
+        },
         _ => Command::Share {
             path: rest
                 .first()
@@ -166,7 +178,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             project: options.value("--project")?,
         },
     };
-    let expected = usize::from(name == "share");
+    let expected = usize::from(matches!(name.as_str(), "share" | "join"));
     if rest.len() > expected {
         return Err(Error::usage(format!(
             "Unexpected argument `{}` for `thencee {name}`. Run `thencee help {name}`.",
@@ -294,6 +306,26 @@ mod tests {
             }
         );
         assert!(parse_words(&["share", "a", "b"]).is_err());
+    }
+
+    #[test]
+    fn join_takes_one_link() {
+        assert_eq!(
+            parse_words(&["join", "orka://join/t?server=https://x.test", "--json"])
+                .unwrap()
+                .command,
+            Command::Join {
+                link: "orka://join/t?server=https://x.test".into()
+            }
+        );
+        for words in [
+            &["join"][..],
+            &["join", "a", "b"],
+            &["join", "t", "--project", "p"],
+        ] {
+            let error = parse_words(words).unwrap_err();
+            assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
+        }
     }
 
     #[test]

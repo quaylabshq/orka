@@ -1,0 +1,356 @@
+//! Previewing project invites and opening them in a browser, against a fake
+//! service and a stand-in for the browser.
+
+// Release builds ignore THENCEE_TEST_HOME, so these tests would use your
+// real ~/.thencee and keychain. They build only without --release.
+#![cfg(debug_assertions)]
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::{fs, path::PathBuf};
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+const DASHBOARD: &str = "https://dashboard.example.test";
+
+fn in_hours(hours: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::hours(hours)).to_rfc3339()
+}
+
+fn preview() -> Value {
+    json!({"projectName":"Team","expiresAt":in_hours(23),"knowledgeRole":"contributor"})
+}
+
+fn cloud() -> Value {
+    json!({"version":1,"mode":"cloud","browserJoin":1,"auth":{"password":false,"browserOrigin":DASHBOARD}})
+}
+
+fn self_hosted() -> Value {
+    json!({"version":1,"mode":"self-hosted","browserJoin":1,"auth":{"password":true}})
+}
+
+/// A service with the instance description and preview answer given.
+fn service(instance: Value, preview: (u16, Value)) -> Server {
+    Server::start(
+        move |request| match (request.method.as_str(), request.path()) {
+            ("POST", "/v2/invites/preview") => reply(preview.0, preview.1.clone()),
+            ("GET", "/v2/instance") => reply(200, instance.clone()),
+            _ => reply(404, json!({"error":"Not found"})),
+        },
+    )
+}
+
+/// A stand-in for the browser: a program that records the address it was
+/// given and succeeds or fails.
+struct Browser {
+    program: PathBuf,
+    log: PathBuf,
+    _folder: tempfile::TempDir,
+}
+
+impl Browser {
+    fn new(succeeds: bool) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let log = folder.path().join("opened.txt");
+        #[cfg(unix)]
+        let program = {
+            use std::os::unix::fs::PermissionsExt;
+            let program = folder.path().join("browser");
+            let exit = if succeeds { 0 } else { 1 };
+            fs::write(
+                &program,
+                format!(
+                    "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nexit {exit}\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            program
+        };
+        #[cfg(windows)]
+        let program = {
+            let program = folder.path().join("browser.cmd");
+            let exit = if succeeds { 0 } else { 1 };
+            fs::write(
+                &program,
+                format!(
+                    "@echo off\r\n>\"{}\" echo %~1\r\nexit /b {exit}\r\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            program
+        };
+        Self {
+            program,
+            log,
+            _folder: folder,
+        }
+    }
+
+    fn opened(&self) -> Option<String> {
+        fs::read_to_string(&self.log)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    }
+
+    fn variable(&self) -> (&'static str, &str) {
+        ("BROWSER", self.program.to_str().unwrap())
+    }
+}
+
+fn no_join_request(server: &Server) {
+    assert!(server
+        .requests()
+        .iter()
+        .all(|request| !request.path().starts_with("/v2/join")));
+}
+
+#[test]
+fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
+    let server = service(cloud(), (200, preview()));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    let page = format!("{DASHBOARD}/join/{TOKEN}");
+    assert_eq!(output["joinUrl"], page);
+    assert_eq!(output["opened"], true);
+    assert_eq!(output["server"], server.origin);
+    assert_eq!(output["project"]["name"], "Team");
+    assert_eq!(output["project"]["knowledgeRole"], "contributor");
+    assert!(output["project"]["expiresAt"].is_string());
+    let next: Vec<&str> = output["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step.as_str().unwrap())
+        .collect();
+    assert_eq!(next.len(), 3, "{next:?}");
+    assert!(next[1].contains("Choose projects"), "{next:?}");
+    assert!(
+        next[1].contains("Owner to turn on assistant access"),
+        "{next:?}"
+    );
+    assert!(next[2].contains("thencee link --project <id>"), "{next:?}");
+    assert_eq!(browser.opened().as_deref(), Some(page.as_str()));
+    // The token appears once, in `joinUrl`.
+    assert_eq!(run.stdout.matches(TOKEN).count(), 1, "{}", run.stdout);
+    assert!(!run.stderr.contains(TOKEN));
+    let previews = server.find("POST", "/v2/invites/preview");
+    assert_eq!(previews[0].json(), json!({"token":TOKEN}));
+    // The preview is signed out.
+    assert_eq!(previews[0].bearer(), None);
+    no_join_request(&server);
+
+    // People read the project, role and expiry, and nothing shows the token.
+    let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run
+        .stdout
+        .starts_with(&format!("Invite to Team on {}.\n", server.origin)));
+    assert!(run.stdout.contains(
+        "You join as a contributor: you can read what the team shares and publish to it."
+    ));
+    assert!(
+        run.stdout.contains("Expires in 23 hours, on "),
+        "{}",
+        run.stdout
+    );
+    assert!(run.stdout.contains("Opened the join page in your browser."));
+    assert!(!run.stdout.contains(TOKEN), "{}", run.stdout);
+    assert!(!run.stderr.contains(TOKEN), "{}", run.stderr);
+}
+
+#[test]
+fn self_hosted_services_open_their_own_join_page() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let browser = Browser::new(true);
+    let link = format!("orka://join/{TOKEN}?server={}", server.origin);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    let page = format!("{}/join/{TOKEN}", server.origin);
+    assert_eq!(output["joinUrl"], page);
+    assert_eq!(browser.opened().as_deref(), Some(page.as_str()));
+    let connect = output["next"][1].as_str().unwrap();
+    assert!(
+        connect.contains(&format!("{}/hosted-mcp/connections", server.origin)),
+        "{connect}"
+    );
+    no_join_request(&server);
+
+    // A service whose page can't join hands the invite to the app.
+    let server = service(
+        json!({"version":1,"mode":"self-hosted","auth":{"password":true}}),
+        (200, preview()),
+    );
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.json()["next"][0]
+        .as_str()
+        .unwrap()
+        .contains("only in the Orka app"));
+}
+
+#[test]
+fn prints_the_link_when_no_browser_opens() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    // A bare token goes to THENCEE_SERVER.
+    let variables = [("THENCEE_SERVER", server.origin.as_str())];
+    let page = format!("{}/join/{TOKEN}", server.origin);
+    // A test home never reaches the real browser, so nothing opens here.
+    let run = home.run_with(&home.path, &["join", TOKEN], &variables);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .contains(&format!("Open this link in a browser to join:\n  {page}\n")),
+        "{}",
+        run.stdout
+    );
+    // Without a sign-in, the next step is one.
+    assert!(
+        run.stdout.contains("ask the assistant to sign in thencee"),
+        "{}",
+        run.stdout
+    );
+
+    let browser = Browser::new(false);
+    let run = home.run_with(
+        &home.path,
+        &["join", TOKEN, "--json"],
+        &[variables[0], browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let output = run.json();
+    assert_eq!(output["opened"], false);
+    assert_eq!(output["joinUrl"], page);
+    assert_eq!(browser.opened().as_deref(), Some(page.as_str()));
+    no_join_request(&server);
+}
+
+#[test]
+fn a_bare_token_goes_to_the_signed_in_server() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let run = home.run(&home.path, &["join", TOKEN, "--json"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.json()["server"], server.origin);
+    assert_eq!(server.find("POST", "/v2/invites/preview").len(), 1);
+}
+
+#[test]
+fn unusable_invites_open_nothing() {
+    let server = service(
+        self_hosted(),
+        (
+            410,
+            json!({"error":"This invite is no longer valid. Ask the project owner for a new invite."}),
+        ),
+    );
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 1);
+    run.fails_with(
+        "failed",
+        "This invite is no longer valid. Ask the project owner for a new invite.",
+    );
+    assert!(!run.stdout.contains(TOKEN), "{}", run.stdout);
+    assert_eq!(browser.opened(), None);
+
+    // A bare token may be for another server, so the message says which
+    // server answered.
+    let run = home.run_with(
+        &home.path,
+        &["join", TOKEN],
+        &[
+            ("THENCEE_SERVER", server.origin.as_str()),
+            browser.variable(),
+        ],
+    );
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains(&server.origin), "{}", run.stderr);
+
+    for input in [
+        "not-an-invite",
+        &TOKEN[1..],
+        &TOKEN.to_uppercase(),
+        &format!("{}/join/{TOKEN}?x=1", server.origin),
+        &format!("orka://join/{TOKEN}?server={}&other=1", server.origin),
+        &format!("http://example.com/join/{TOKEN}"),
+    ] {
+        let run = home.run_with(
+            &home.path,
+            &["join", input, "--json"],
+            &[browser.variable()],
+        );
+        assert_eq!(run.code, 2, "{input}: {}", run.stdout);
+        run.fails_with("usage", "Pass a valid Orka invite link or token.");
+    }
+    assert_eq!(browser.opened(), None);
+    assert!(home
+        .run(&home.path, &["join"])
+        .stderr
+        .contains("`thencee join` needs an invite link or token."));
+}
+
+#[test]
+fn services_without_a_preview_still_open_the_page() {
+    let server = service(self_hosted(), (404, json!({"error":"Not found"})));
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let output = run.json();
+    assert_eq!(output["project"], Value::Null);
+    assert_eq!(output["opened"], true);
+    let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
+    assert!(run.stdout.starts_with(&format!(
+        "Invite on {}. This server can't preview invites",
+        server.origin
+    )));
+}
+
+#[test]
+fn join_runs_where_the_desktop_app_is_installed() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    home.install_desktop();
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+}

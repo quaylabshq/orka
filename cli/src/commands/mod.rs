@@ -1,5 +1,6 @@
-//! The six commands and what they share: output, times and the signed-in client.
+//! The commands and what they share: output, times and the signed-in client.
 
+mod join;
 mod link;
 mod login;
 mod logout;
@@ -7,6 +8,7 @@ mod pull;
 mod share;
 mod status;
 
+pub use join::join;
 pub use link::link;
 pub use login::login;
 pub use logout::logout;

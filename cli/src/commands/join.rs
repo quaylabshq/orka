@@ -1,0 +1,485 @@
+//! `thencee join`: previews a project invite, opens its join page in the
+//! browser and says what comes next. thencee can't join on its own: the
+//! service joins an account through its own sign-in, never a thencee
+//! credential, so it never calls `/v2/join`.
+
+use super::{connections_page, describe_date, one_line, parse_time, Output};
+use crate::api::{self, Api};
+use crate::config::{self, DEFAULT_SERVER};
+use crate::credentials::{self, TOKEN_VARIABLE};
+use crate::error::{Error, Result};
+use crate::paths;
+use chrono::Utc;
+use reqwest::{Method, Url};
+use serde_json::json;
+use std::{
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Orka Cloud's Dashboard, whose join links are for Orka Cloud's service.
+const DASHBOARD: &str = "https://dashboard.tryorka.ai";
+
+/// As the app's `parseProjectInvite` says it.
+const INVALID: &str = "Pass a valid Orka invite link or token.";
+
+const LINK_STEP: &str = "In the project's Git checkout, run `thencee link --project <id>` with the project ID shown after you join.";
+
+pub fn join(link: String) -> Result<Output> {
+    let (token, named) = invite(&link)?;
+    let config = config::load()?;
+    let server = match &named {
+        Some(server) => server.clone(),
+        None => credentials::server_variable()?
+            .or_else(|| {
+                config
+                    .session
+                    .as_ref()
+                    .map(|session| session.server.clone())
+            })
+            .unwrap_or_else(|| DEFAULT_SERVER.to_owned()),
+    };
+    let api = Api::new(&server, None)?;
+    let project = preview(&api, &token, named.is_none())?;
+    let page = Page::read(&api);
+    let url = format!(
+        "{}/join/{token}",
+        match &page {
+            Page::Dashboard(origin) => origin,
+            _ => &server,
+        }
+    );
+    let opened = browse(&url);
+    let signed_in = credentials::token_variable_set()
+        || config
+            .session
+            .as_ref()
+            .is_some_and(|session| session.server == server);
+    let next = next_steps(&page, opened, &server, signed_in);
+
+    let mut text = match &project {
+        Some(project) => format!("Invite to {} on {server}.\n", one_line(&project.name)),
+        None => format!(
+            "Invite on {server}. This server can't preview invites, so thencee can't name the project.\n"
+        ),
+    };
+    if let Some(role) = project.as_ref().and_then(|project| project.role.as_deref()) {
+        text.push_str(&match role {
+            "contributor" => {
+                "You join as a contributor: you can read what the team shares and publish to it.\n"
+                    .to_owned()
+            }
+            "consumer" => "You join as a consumer: you can read what the team shares.\n".to_owned(),
+            other => format!("You join as a {}.\n", one_line(other)),
+        });
+    }
+    if let Some(expiry) = project
+        .as_ref()
+        .and_then(|project| expiry(&project.expires_at))
+    {
+        text.push_str(&format!("{expiry}\n"));
+    }
+    // The link holds the invite, so it shows only when it must.
+    if opened {
+        text.push_str("\nOpened the join page in your browser. If it didn't open, open your invite link in a browser.\n");
+    } else {
+        text.push_str(&format!(
+            "\nOpen this link in a browser to join:\n  {url}\n"
+        ));
+    }
+    text.push_str("\nNext:\n");
+    for (number, step) in next.iter().enumerate() {
+        text.push_str(&format!("  {}. {step}\n", number + 1));
+    }
+    Ok(Output::new(
+        text,
+        json!({
+            "server": server,
+            "project": project.map(|project| json!({
+                "name": project.name,
+                "knowledgeRole": project.role,
+                "expiresAt": project.expires_at,
+            })),
+            "joinUrl": url,
+            "opened": opened,
+            "next": next,
+        }),
+    ))
+}
+
+/// An invite's token, and the server its link names. Accepts what the app's
+/// `parseProjectInvite` accepts: a bare token, `orka://join/<token>` with at
+/// most one `server`, and `https://<host>/join/<token>` on the service, and
+/// also on Orka Cloud's Dashboard.
+fn invite(input: &str) -> Result<(String, Option<String>)> {
+    let input = input.trim();
+    if is_token(input) {
+        return Ok((input.to_owned(), None));
+    }
+    let invalid = || Error::usage(INVALID);
+    let url = Url::parse(input).map_err(|_| invalid())?;
+    if input.len() > 2048
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(invalid());
+    }
+    let token = match url.scheme() {
+        "orka" if url.host_str() == Some("join") && url.port().is_none() => {
+            url.path().strip_prefix('/')
+        }
+        "https" | "http" if url.query().is_none() => url.path().strip_prefix("/join/"),
+        _ => None,
+    }
+    .filter(|token| is_token(token))
+    .ok_or_else(invalid)?
+    .to_owned();
+    if url.scheme() != "orka" {
+        let origin = config::server(&url.origin().ascii_serialization()).map_err(|_| invalid())?;
+        let server = if origin == DASHBOARD {
+            DEFAULT_SERVER.to_owned()
+        } else {
+            origin
+        };
+        return Ok((token, Some(server)));
+    }
+    let mut servers = Vec::new();
+    for (key, value) in url.query_pairs() {
+        if key != "server" {
+            return Err(invalid());
+        }
+        servers.push(value.into_owned());
+    }
+    let server = match servers.as_slice() {
+        [] => None,
+        [server] => {
+            let server = config::server(server).map_err(|_| invalid())?;
+            if !Url::parse(&server).is_ok_and(|url| url.path() == "/") {
+                return Err(invalid());
+            }
+            Some(server)
+        }
+        _ => return Err(invalid()),
+    };
+    Ok((token, server))
+}
+
+fn is_token(text: &str) -> bool {
+    text.len() == 48
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The invite's project, as the service's signed-out preview shows it.
+struct Preview {
+    name: String,
+    role: Option<String>,
+    expires_at: String,
+}
+
+/// The preview, or `None` from a service too old to offer one. `guessed`
+/// says the server wasn't in the link, so the invite may be for another.
+fn preview(api: &Api, token: &str, guessed: bool) -> Result<Option<Preview>> {
+    let reply = api
+        .send(
+            Method::POST,
+            "/v2/invites/preview",
+            Some(&json!({ "token": token })),
+        )
+        .map_err(|(_, error)| error)?;
+    match reply.status {
+        200 => {
+            let body = &reply.body;
+            match (body["projectName"].as_str(), body["expiresAt"].as_str()) {
+                (Some(name), Some(expires_at)) => Ok(Some(Preview {
+                    name: name.to_owned(),
+                    role: body["knowledgeRole"].as_str().map(str::to_owned),
+                    expires_at: expires_at.to_owned(),
+                })),
+                _ => Err(Error::failed(
+                    "The server returned an invalid invite preview.",
+                )),
+            }
+        }
+        410 => {
+            let said = api::server_text(&reply.body);
+            let mut message = if said.is_empty() {
+                "This invite is no longer valid. Ask the project owner for a new invite.".to_owned()
+            } else {
+                said
+            };
+            if guessed {
+                message.push_str(&format!(
+                    " thencee asked {}; for an invite to another server, pass the whole invite link.",
+                    api.server
+                ));
+            }
+            Err(Error::failed(message))
+        }
+        404 | 405 => Ok(None),
+        status => Err(api::failure(status, &reply.body)),
+    }
+}
+
+/// "Expires in 23 hours, on 10 Dec 2026 at 18:10 UTC.", rounded as the
+/// app's `inviteExpiry` rounds.
+fn expiry(expires_at: &str) -> Option<String> {
+    let seconds = (parse_time(expires_at)? - Utc::now()).num_seconds() as f64;
+    let minutes = (seconds / 60.0).round();
+    let hours = (minutes / 60.0).round();
+    let left = if minutes < 1.0 {
+        "less than a minute".to_owned()
+    } else {
+        let (count, unit) = if minutes < 60.0 {
+            (minutes, "minute")
+        } else if hours < 24.0 {
+            (hours, "hour")
+        } else {
+            ((hours / 24.0).round(), "day")
+        };
+        let count = count as i64;
+        format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+    };
+    Some(format!(
+        "Expires in {left}, on {}.",
+        describe_date(expires_at)
+    ))
+}
+
+/// Where the invite is joined in a browser, as `/v2/instance` tells it.
+enum Page {
+    /// Orka Cloud's Dashboard, at this origin. The service's own join page
+    /// sends browsers there too.
+    Dashboard(String),
+    /// The service's own join page, which signs in and joins when `joins`,
+    /// and otherwise hands the invite to the Orka app.
+    Service { joins: bool },
+    /// A service that didn't say.
+    Unknown,
+}
+
+impl Page {
+    fn read(api: &Api) -> Self {
+        let Ok(instance) = api.get("/v2/instance") else {
+            return Page::Unknown;
+        };
+        if !instance.is_object() {
+            return Page::Unknown;
+        }
+        match instance["auth"]["browserOrigin"]
+            .as_str()
+            .and_then(|origin| config::server(origin).ok())
+        {
+            Some(origin) => Page::Dashboard(origin),
+            None => Page::Service {
+                joins: instance["browserJoin"]
+                    .as_u64()
+                    .is_some_and(|version| version >= 1),
+            },
+        }
+    }
+}
+
+/// What to do after the page opens. None of it holds the invite.
+fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool) -> Vec<String> {
+    let join = match page {
+        Page::Service { joins: false } => {
+            "This server joins projects only in the Orka app: on the invite page, choose Join project to open it there."
+        }
+        _ if opened => "Join the project on the page that opened in your browser.",
+        _ => "Open the link above in a browser and join the project.",
+    };
+    let connect = match (signed_in, page) {
+        (false, _) => "Connect an assistant to Hosted MCP and choose the project when you approve it, then ask the assistant to sign in thencee and run the command it gives you.".to_owned(),
+        (true, Page::Dashboard(_)) => "Add the project to the assistant connection thencee signed in with: the page after you join offers it, or use Choose projects in the Orka Dashboard under Account → Cloud connections.".to_owned(),
+        (true, Page::Service { .. }) => format!("Add the project to the assistant connection thencee signed in with: choose it in Hosted MCP connections at {server}/hosted-mcp/connections, or connect the assistant again and select it."),
+        (true, Page::Unknown) => format!("Add the project to the assistant connection thencee signed in with: use Choose projects in {}, or connect the assistant again and select it.", connections_page(server)),
+    };
+    vec![
+        join.to_owned(),
+        format!(
+            "{connect} If the project isn't listed, ask its Owner to turn on assistant access."
+        ),
+        LINK_STEP.to_owned(),
+    ]
+}
+
+/// Opens `url` with the program `BROWSER` names, or else the system's
+/// opener, and says whether it took the page. The program gets the address
+/// as one argument, with no shell. Test homes never reach the real browser.
+fn browse(url: &str) -> bool {
+    let mut command = match std::env::var_os("BROWSER").filter(|program| !program.is_empty()) {
+        Some(program) => Command::new(program),
+        None if paths::test_home().is_some() => return false,
+        None => match opener() {
+            Some(command) => command,
+            None => return false,
+        },
+    };
+    let Ok(mut child) = command
+        .arg(url)
+        .env_remove(TOKEN_VARIABLE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    // Openers hand the page over and exit. A browser run directly can stay
+    // open, which counts as opened.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
+/// The system's own way to open a link, where there is one: none on a
+/// Linux or BSD machine without a graphical session.
+fn opener() -> Option<Command> {
+    if cfg!(target_os = "macos") {
+        Some(Command::new("/usr/bin/open"))
+    } else if cfg!(windows) {
+        let mut command = Command::new("rundll32.exe");
+        command.arg("url.dll,FileProtocolHandler");
+        Some(command)
+    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
+    {
+        Some(Command::new("xdg-open"))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn parsed(input: &str) -> Option<(String, Option<String>)> {
+        invite(input).ok()
+    }
+
+    #[test]
+    fn invites_come_in_four_forms() {
+        let token = || TOKEN.to_owned();
+        assert_eq!(parsed(TOKEN), Some((token(), None)));
+        assert_eq!(parsed(&format!("  {TOKEN}\n")), Some((token(), None)));
+        // The service's join page, self-hosted or Orka Cloud's.
+        assert_eq!(
+            parsed(&format!("https://orka.example.com/join/{TOKEN}")),
+            Some((token(), Some("https://orka.example.com".into())))
+        );
+        assert_eq!(
+            parsed(&format!("https://api.tryorka.ai/join/{TOKEN}")),
+            Some((token(), Some(DEFAULT_SERVER.into())))
+        );
+        assert_eq!(
+            parsed(&format!("http://localhost:8080/join/{TOKEN}")),
+            Some((token(), Some("http://localhost:8080".into())))
+        );
+        // The Dashboard's join page is for Orka Cloud's service.
+        assert_eq!(
+            parsed(&format!("https://dashboard.tryorka.ai/join/{TOKEN}")),
+            Some((token(), Some(DEFAULT_SERVER.into())))
+        );
+        // The app's link, with or without its server.
+        assert_eq!(
+            parsed(&format!(
+                "orka://join/{TOKEN}?server=https%3A%2F%2Forka.example.com"
+            )),
+            Some((token(), Some("https://orka.example.com".into())))
+        );
+        assert_eq!(
+            parsed(&format!(
+                "orka://join/{TOKEN}?server=https://orka.example.com/"
+            )),
+            Some((token(), Some("https://orka.example.com".into())))
+        );
+        assert_eq!(
+            parsed(&format!("orka://join/{TOKEN}")),
+            Some((token(), None))
+        );
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        for input in [
+            String::new(),
+            TOKEN[1..].to_owned(),
+            TOKEN.to_uppercase(),
+            format!("{TOKEN}0"),
+            format!("https://orka.example.com/join/{TOKEN}?x=1"),
+            format!("https://orka.example.com/join/{TOKEN}?"),
+            format!("https://orka.example.com/join/{TOKEN}#top"),
+            format!("https://orka.example.com/join/{TOKEN}/"),
+            format!("https://orka.example.com/base/join/{TOKEN}"),
+            format!("https://user:secret@orka.example.com/join/{TOKEN}"),
+            format!("http://orka.example.com/join/{TOKEN}"),
+            format!("ftp://orka.example.com/join/{TOKEN}"),
+            format!("orka://join/{TOKEN}?server=https://a.test&server=https://b.test"),
+            format!("orka://join/{TOKEN}?server=https://a.test&next=1"),
+            format!("orka://join/{TOKEN}?server=https://a.test/base"),
+            format!("orka://join/{TOKEN}?server=http://a.test"),
+            format!("orka://join:1/{TOKEN}"),
+            format!("orka://open/{TOKEN}"),
+            format!("orka://join/{TOKEN}/more"),
+            // Longer than the app accepts, though valid otherwise.
+            format!(
+                "orka://join/{TOKEN}?server=https://{}test",
+                "a.".repeat(1100)
+            ),
+        ] {
+            let error = invite(&input).unwrap_err();
+            assert_eq!(error.kind, crate::error::Kind::Usage, "{input}");
+            assert_eq!(error.message, INVALID, "{input}");
+        }
+    }
+
+    #[test]
+    fn expiry_reads_like_the_app() {
+        let later = |seconds: i64| (Utc::now() + chrono::Duration::seconds(seconds)).to_rfc3339();
+        let starts = |seconds: i64, text: &str| {
+            let said = expiry(&later(seconds)).unwrap();
+            assert!(said.starts_with(text), "{said}");
+        };
+        starts(20, "Expires in less than a minute, on ");
+        starts(-60, "Expires in less than a minute, on ");
+        starts(65, "Expires in 1 minute, on ");
+        starts(45 * 60 + 5, "Expires in 45 minutes, on ");
+        starts(23 * 3600 + 5, "Expires in 23 hours, on ");
+        starts(3 * 86_400 + 5, "Expires in 3 days, on ");
+        assert_eq!(expiry("soon"), None);
+    }
+
+    #[test]
+    fn next_steps_never_hold_the_invite() {
+        let pages = [
+            Page::Dashboard("https://dashboard.example.test".into()),
+            Page::Service { joins: true },
+            Page::Service { joins: false },
+            Page::Unknown,
+        ];
+        for page in &pages {
+            for opened in [false, true] {
+                for signed_in in [false, true] {
+                    let steps = next_steps(page, opened, "https://orka.example.com", signed_in);
+                    assert_eq!(steps.len(), 3);
+                    assert!(
+                        steps.iter().all(|step| !step.contains("/join/")),
+                        "{steps:?}"
+                    );
+                }
+            }
+        }
+    }
+}
