@@ -416,7 +416,8 @@ pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>>
     if tops.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let ignorecase = git(root, &["config", "--type=bool", "--get", "core.ignorecase"])
+    // Git before 2.18 has no `--type=bool`.
+    let ignorecase = git(root, &["config", "--bool", "--get", "core.ignorecase"])
         .is_ok_and(|output| output.stdout.trim_ascii() == b"true");
     let magic = if ignorecase {
         ":(literal,icase)"
@@ -466,14 +467,21 @@ pub struct Worktree {
 }
 
 /// The worktrees of this repository: its main worktree and the linked ones.
-/// `None` when Git can't list them.
+/// `None` when Git can't list them. Git before 2.36 has no `-z`, and lists
+/// one field a line, the same but for a path with a line break in it. Git
+/// before 2.31 doesn't say which ones are prunable.
 pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
-    let output = git(root, &["worktree", "list", "--porcelain", "-z"]).ok()?;
-    if !output.status.success() {
-        return None;
-    }
+    let list = |args: &[&str]| {
+        git(root, args)
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    let (output, separator) = match list(&["worktree", "list", "--porcelain", "-z"]) {
+        Some(output) => (output, '\0'),
+        None => (list(&["worktree", "list", "--porcelain"])?, '\n'),
+    };
     let text = String::from_utf8_lossy(&output.stdout);
-    let fields: Vec<&str> = text.split('\0').collect();
+    let fields: Vec<&str> = text.split(separator).collect();
     Some(
         fields
             // One record per worktree, each ending with an empty field.
@@ -532,7 +540,7 @@ pub fn checkout_of(path: &Path, common: &Path) -> bool {
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
     // Git before 2.5 has no `--git-common-dir`.
     let common = common_dir(root)
-        .ok_or("Can't find this checkout's Git exclude file. thencee needs Git 2.5 or later.")?;
+        .ok_or("Can't find this checkout's Git exclude file. thencee needs Git 2.7 or later.")?;
     Ok(common.join("info").join("exclude"))
 }
 

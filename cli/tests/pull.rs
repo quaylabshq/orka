@@ -2805,10 +2805,19 @@ fn no_locks() -> String {
 
 /// A stand-in for Git before 2.31, which has no `--path-format`: `rev-parse`
 /// prints it back, as an option it doesn't know, and the paths it gives
-/// relative to the folder it runs in. It runs the Git after it in `PATH`.
+/// relative to the folder it runs in. Nor has it `-z` for `worktree list`,
+/// which came in 2.36. It runs the Git after it in `PATH`.
 #[cfg(unix)]
 const OLD_GIT: &str = r#"#!/bin/sh
 PATH="${PATH#*:}"
+if [ "$3" = worktree ] && [ "$4" = list ]; then
+  for arg do
+    if [ "$arg" = -z ]; then
+      echo "error: unknown switch \`z'" >&2
+      exit 129
+    fi
+  done
+fi
 for arg do
   shift
   if [ "$arg" = --path-format=absolute ]; then
@@ -2821,7 +2830,8 @@ exec git "$@"
 "#;
 
 /// Pulls work with Git before 2.31, in a main checkout and in a worktree,
-/// and hide what they write.
+/// and hide what they write. A file of yours in the other worktree still
+/// takes its path out of the blocks.
 #[cfg(unix)]
 #[test]
 fn pulls_work_with_git_before_2_31() {
@@ -2844,6 +2854,14 @@ fn pulls_work_with_git_before_2_31() {
         assert_eq!(shown(root), "", "{}", root.display());
         assert!(checkout.read(".git/info/exclude").contains(&block(root)));
     }
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &[("PATH", &path)]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
 }
 
 /// Where the file system can't lock files, a pull updates the exclude file
