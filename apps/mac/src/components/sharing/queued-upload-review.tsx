@@ -53,6 +53,7 @@ export function QueuedUploadReview({
   const [attempt, setAttempt] = useState(0);
   const mounted = useRef(true);
   const submitting = useRef(false);
+  const dismiss = useRef<HTMLButtonElement>(null);
   const current = useRef(!stale);
   current.current = !stale;
   const { accountId, serviceOrigin, projectId, resourceId, uploadId } = input;
@@ -149,12 +150,18 @@ export function QueuedUploadReview({
             <Button
               size="sm"
               disabled={busy || parentBusy}
-              onClick={() => setAttempt((value) => value + 1)}
+              onClick={() => {
+                // This button unmounts while the review loads, so focus
+                // waits on the dismiss, which stays.
+                dismiss.current?.focus();
+                setAttempt((value) => value + 1);
+              }}
             >
               Review latest version
             </Button>
           )}
           <Button
+            ref={dismiss}
             size="sm"
             variant={offered ? "tertiary" : "secondary"}
             disabled={busy}

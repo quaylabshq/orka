@@ -149,6 +149,8 @@ test("a consumer can still keep a queued memory as a private draft", async ({
     .getByRole("button", { name: "Review latest version", exact: true })
     .click();
   await expect(review).toContainText("rollback steps");
+  // The retry unmounts, so focus waits on the dismiss, which stays.
+  await expect(cancel).toBeFocused();
   await expect(review).toContainText(
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
@@ -267,6 +269,9 @@ test("offline preview can be retried without sending or losing the queued snapsh
     .getByRole("button", { name: "Review latest version", exact: true })
     .click();
   await expect(review).toContainText("Queued milestone");
+  await expect(
+    review.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
   await review.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(
     await page.evaluate(() =>

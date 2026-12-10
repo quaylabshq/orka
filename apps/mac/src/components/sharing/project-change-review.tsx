@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import type { Resource } from "@portable/protocol";
 import type { LocalDraft } from "../../types.js";
 import { consumerNotice } from "../access/knowledge-roles.js";
@@ -42,6 +42,11 @@ export function ProjectChangeReview({
   const resource = draft.resource;
   const refusedAsConsumer = error === consumerNotice;
   const readOnly = consumer || refusedAsConsumer;
+  const close = useRef<HTMLButtonElement>(null);
+  // The refused action is gone, so focus moves to Close.
+  useEffect(() => {
+    if (refusedAsConsumer) close.current?.focus();
+  }, [refusedAsConsumer]);
   const sharedVersion = detail.baseRevision
     ? `Version ${detail.baseRevision}`
     : Object.keys(detail.before ?? {}).length > 0
@@ -63,7 +68,7 @@ export function ProjectChangeReview({
       closeDisabled={busy}
       footer={
         readOnly ? (
-          <Button size="sm" disabled={busy} onClick={onClose}>
+          <Button ref={close} size="sm" disabled={busy} onClick={onClose}>
             Close
           </Button>
         ) : (
