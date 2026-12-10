@@ -4567,7 +4567,10 @@ pub(crate) async fn run_mode(foreground: bool) {
                 drain_queue(&mut queue, &interval, foreground, until, run_job).await;
             }
         }
-        if !onboarding_active && !user.is_empty() && Instant::now() >= beat {
+        let due = !onboarding_active && !user.is_empty() && Instant::now() >= beat;
+        // A worker that stops, as for an update, leaves without waiting for
+        // the service.
+        if due && !stopping(foreground) {
             let _ = heartbeat().await;
             beat = Instant::now() + Duration::from_secs(60);
         }

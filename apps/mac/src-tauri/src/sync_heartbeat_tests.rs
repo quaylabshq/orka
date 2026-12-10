@@ -2376,6 +2376,37 @@ fn a_stopping_worker_waits_for_a_heartbeat_well_within_the_installers_wait() {
     );
 }
 
+/// A worker that stops for an update sends no presence on its way out, so a
+/// slow service can't keep the installer waiting.
+#[test]
+fn a_worker_stopping_for_an_update_sends_no_presence() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    SyncQueue::request(&f.db, &project(&f), Priority::User, "sync now").unwrap();
+    let (updates, _host) = crate::headless_sync::tests::Updates::replace();
+    // The update starts while the project syncs.
+    service.before("GET /v2/sync/pull", || {
+        updates.installing.store(true, Ordering::Relaxed);
+    });
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(crate::sync::run_mode(false));
+    let routes = service.routes();
+    assert!(
+        routes
+            .iter()
+            .any(|route| route.starts_with("GET /v2/sync/pull")),
+        "{routes:?}"
+    );
+    assert!(
+        !routes.iter().any(|route| route == "POST /v2/presence"),
+        "{routes:?}"
+    );
+}
+
 /// Once the heartbeats stop, a beat makes no new request: none at all when
 /// they stopped before it, and no heartbeat when they stopped while it asked
 /// the service whether it takes heartbeats.
