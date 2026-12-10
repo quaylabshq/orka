@@ -284,8 +284,9 @@ export const SettingsPermissions = forwardRef<
     current = useRef(record),
     heading = useRef<HTMLHeadingElement>(null),
     focusHeading = useRef(false),
-    // What the review's outcome tells the page once the review has closed.
-    reviewOutcome = useRef<{ notice: string } | { lost: true } | null>(null);
+    outcomeOnceReviewCloses = useRef<
+      { notice: string } | { lost: true } | null
+    >(null);
   current.current = record;
   useEffect(() => {
     active.current = true;
@@ -323,14 +324,13 @@ export const SettingsPermissions = forwardRef<
   const converted = Boolean(
     catalog ? catalog.knowledgeRoles : project.knowledgeRoles,
   );
-  // A notice before the roles load says the project converted already.
   const rolesOffered =
     Boolean(query.data?.knowledgeRoles) && !converted && !notice;
-  // That notice can't point at roles that couldn't load.
-  const pageNotice =
-    notice && !converted && query.error
-      ? "This project now uses knowledge roles, but Orka couldn’t load the roles. Retry, then check each person’s role."
-      : notice;
+  const convertedButRolesUnloaded =
+    Boolean(notice) && !converted && Boolean(query.error);
+  const pageNotice = convertedButRolesUnloaded
+    ? "This project now uses knowledge roles, but Orka couldn’t load the roles. Retry, then check each person’s role."
+    : notice;
   const owner =
     project.role === "owner" && Boolean(query.data?.catalog.owner) && !lost;
   const rolesOwner = project.role === "owner" && Boolean(catalog?.owner);
@@ -757,7 +757,6 @@ export const SettingsPermissions = forwardRef<
           )
         }
       />
-      {/* Mounted empty, so each notice that appears is announced. */}
       <div className="settings-page-status" role="status">
         {lost && !converted && <p>{readOnlyNotice}</p>}
         {pageNotice && <p>{pageNotice}</p>}
@@ -970,10 +969,8 @@ export const SettingsPermissions = forwardRef<
           online={online}
           onClose={() => setRoleReview(null)}
           onCloseAutoFocus={(event) => {
-            // The open review hides the page from screen readers, so its
-            // outcome appears only now, where it's announced.
-            const outcome = reviewOutcome.current;
-            reviewOutcome.current = null;
+            const outcome = outcomeOnceReviewCloses.current;
+            outcomeOnceReviewCloses.current = null;
             if (outcome && "lost" in outcome) setLost(true);
             else if (outcome) setNotice(outcome.notice);
             if (!focusHeading.current && !reviewBlocked) return;
@@ -988,7 +985,7 @@ export const SettingsPermissions = forwardRef<
             setRecord(null);
             permissionDrafts.delete(scope);
             if (conversion) showConversion(conversion);
-            reviewOutcome.current = {
+            outcomeOnceReviewCloses.current = {
               notice:
                 conversionNotice ?? "This project now uses knowledge roles.",
             };
@@ -997,7 +994,7 @@ export const SettingsPermissions = forwardRef<
           onLost={() => {
             focusHeading.current = true;
             setRoleReview(null);
-            reviewOutcome.current = { lost: true };
+            outcomeOnceReviewCloses.current = { lost: true };
           }}
         />
       )}

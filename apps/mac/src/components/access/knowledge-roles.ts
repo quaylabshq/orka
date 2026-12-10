@@ -14,7 +14,5 @@ export const consumerHandoffNotice =
 export const isConsumer = (project?: Pick<Project, "knowledgeRole"> | null) =>
   project?.knowledgeRole === "consumer";
 
-/** Whom a consumer asks for the contributor role. Only the Owner changes an
- * Admin's knowledge role. */
 export const contributorApprover = (role?: Project["role"]) =>
   role === "admin" ? "the project’s Owner" : "the project’s Owner or an Admin";

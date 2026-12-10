@@ -43,7 +43,6 @@ export function ProjectChangeReview({
   const refusedAsConsumer = error === consumerNotice;
   const readOnly = consumer || refusedAsConsumer;
   const close = useRef<HTMLButtonElement>(null);
-  // The refused action is gone, so focus moves to Close.
   useEffect(() => {
     if (refusedAsConsumer) close.current?.focus();
   }, [refusedAsConsumer]);

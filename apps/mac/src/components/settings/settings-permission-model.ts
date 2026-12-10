@@ -35,7 +35,6 @@ export const existingAccessNames: Record<AccessMode, string> = {
   publish: accessLabel("write"),
 };
 
-/** Why the page turned read-only for someone who was its Owner. */
 export const readOnlyNotice =
   "Your editing access changed. Permissions are read-only.";
 

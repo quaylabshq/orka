@@ -14,34 +14,43 @@ import type {
   SessionVersion,
 } from "../library/use-resource-actions.js";
 
-// A consumer reads what they can view and the decision someone else makes.
 const summaries = {
   deletedWithOthers: {
     text: "Keeping it deleted or restoring this version closes every incoming version for this session. Create a copy to preserve one separately.",
-    consumer: ["You can view each incoming version.", "whether to restore one"],
+    consumer: {
+      view: "You can view each incoming version.",
+      decision: "whether to restore one",
+    },
   },
   deleted: {
     text: "Review the incoming copy before deciding whether to restore the session.",
-    consumer: ["You can view the incoming copy.", "whether to restore it"],
+    consumer: {
+      view: "You can view the incoming copy.",
+      decision: "whether to restore it",
+    },
   },
   session: {
     text: "Open sessions stay untouched. Override applies after the session closes.",
-    consumer: ["You can view either version.", "which one to keep"],
+    consumer: {
+      view: "You can view either version.",
+      decision: "which one to keep",
+    },
   },
   item: {
     text: "Review the shared and incoming versions before choosing which to keep.",
-    consumer: ["You can view either version.", "which one to keep"],
+    consumer: {
+      view: "You can view either version.",
+      decision: "which one to keep",
+    },
   },
 };
 
-/** Only the person who shared an item decides its conflict, and only while
- * they contribute. */
 function consumerSummary(
-  [view, decision]: string[],
-  shared: boolean,
+  { view, decision }: { view: string; decision: string },
+  sharedByThem: boolean,
   role?: Project["role"],
 ) {
-  return shared
+  return sharedByThem
     ? `${view} To decide ${decision}, ask ${contributorApprover(role)} to make you a contributor.`
     : `${view} The person who shared it decides ${decision}; you can ask them in the Inbox.`;
 }
@@ -75,7 +84,6 @@ export function ConflictPanel({
   canPublish?: boolean;
   canCopy?: boolean;
   consumer?: boolean;
-  /** The user's project role, for whom a consumer asks. */
   projectRole?: Project["role"];
   localTranscript?: { selected: boolean; onSelect: () => void };
   /** The conflict being read, or empty for the shared version. */

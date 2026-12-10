@@ -512,7 +512,6 @@
   .settings-page-status {
     @apply space-y-2;
   }
-  /* Out of the flow while empty, so it adds no gap but is announced. */
   .settings-page-status:empty {
     @apply absolute;
   }

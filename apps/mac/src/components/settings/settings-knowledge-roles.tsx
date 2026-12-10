@@ -89,8 +89,8 @@ export function ReviewRoles({
       try {
         answer = await check(operationId);
       } catch (failure) {
-        // The project converted, and this person is no longer its Owner.
-        if (serviceStatus(failure) === 403) {
+        const noLongerOwner = serviceStatus(failure) === 403;
+        if (noLongerOwner) {
           onConverted(
             undefined,
             `This project now uses knowledge roles. ${readOnlyNotice}`,

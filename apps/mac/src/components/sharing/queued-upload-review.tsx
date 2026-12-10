@@ -118,8 +118,11 @@ export function QueuedUploadReview({
   };
   const retryable = !loading && !preview && !stale;
   const keepable = preview?.kind === "memory";
-  // The dismiss is Cancel beside an action and Close when it stands alone.
-  const offered = retryable || keepable || !consumer;
+  const besideAnAction = retryable || keepable || !consumer;
+  const reloadWithFocusOnDismiss = () => {
+    dismiss.current?.focus();
+    setAttempt((value) => value + 1);
+  };
   return (
     <Modal
       title="Review queued upload"
@@ -150,12 +153,7 @@ export function QueuedUploadReview({
             <Button
               size="sm"
               disabled={busy || parentBusy}
-              onClick={() => {
-                // This button unmounts while the review loads, so focus
-                // waits on the dismiss, which stays.
-                dismiss.current?.focus();
-                setAttempt((value) => value + 1);
-              }}
+              onClick={reloadWithFocusOnDismiss}
             >
               Review latest version
             </Button>
@@ -163,11 +161,11 @@ export function QueuedUploadReview({
           <Button
             ref={dismiss}
             size="sm"
-            variant={offered ? "tertiary" : "secondary"}
+            variant={besideAnAction ? "tertiary" : "secondary"}
             disabled={busy}
             onClick={onClose}
           >
-            {offered ? "Cancel" : "Close"}
+            {besideAnAction ? "Cancel" : "Close"}
           </Button>
           {keepable && (
             <Button
