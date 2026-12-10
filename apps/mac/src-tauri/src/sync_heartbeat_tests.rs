@@ -912,6 +912,47 @@ async fn a_joined_project_is_tried_again_when_its_workspace_sync_cant_queue() {
     assert_eq!(queue(&f), [(WORKSPACE.to_owned(), 1, "joined".to_owned())]);
 }
 
+/// A crash leaves the jobs it claimed. Recovery, by the worker or a headless
+/// pass, queues each again, and their requests wait for it, but drops one
+/// someone cancelled, whose requests then stopped. The cancel still holds
+/// back a change on the service, as it does the timer.
+#[tokio::test]
+async fn requests_on_jobs_a_crash_left_wait_for_recovery() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (kept, stopped) = (project(&f), add_project(&f, json!({})));
+    let notices = vec![
+        notice(REQUEST, &[&kept], false),
+        notice(LATER, &[&stopped], false),
+    ];
+    collect(&mut heartbeat, &service, notices).await;
+    for project in [&kept, &stopped] {
+        f.db.execute(
+            "UPDATE sync_queue SET not_before=?1 WHERE project=?2",
+            rusqlite::params![i64::MAX, project],
+        )
+        .unwrap();
+        let claim = json!(uuid::Uuid::new_v4().to_string());
+        db::set(&f.db, &format!("syncClaim:{project}"), &claim).unwrap();
+    }
+    SyncQueue::cancel(&f.db, &stopped).unwrap();
+    SyncQueue::recover(&f.db, SyncQueue::now()).unwrap();
+
+    let sent = next(&mut heartbeat, &service, json!({"changed": [stopped]})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": LATER, "outcome": "failed", "error": STOPPED}])
+    );
+    assert_eq!(queue(&f), [(kept.clone(), 2, REQUESTED.to_owned())]);
+
+    let job = job(&kept, Priority::User, REQUESTED);
+    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+}
+
 /// A job that finishes while a heartbeat is out is in the next heartbeat's
 /// run, and the run the service took isn't reported again.
 #[tokio::test]
