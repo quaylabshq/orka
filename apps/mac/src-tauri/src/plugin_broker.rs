@@ -7,7 +7,7 @@ use fs2::FileExt;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     os::{
         fd::AsRawFd,
         unix::{
@@ -152,14 +152,20 @@ fn request_frame_accepts_larger_browser_handoffs_only() {
         writer.join().unwrap();
     }
 }
-fn write_frame(stream: &mut UnixStream, value: &Value, limit: usize) -> Result<()> {
-    let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if body.len() > limit {
+/// Encodes a value as a frame: its length, then its JSON.
+fn encode(value: &Value, limit: usize) -> Result<Vec<u8>> {
+    let mut frame = vec![0; 4];
+    serde_json::to_writer(&mut frame, value).map_err(|e| e.to_string())?;
+    let size = frame.len() - 4;
+    if size > limit {
         return Err("Connector response exceeds size limit".into());
     }
+    frame[..4].copy_from_slice(&(size as u32).to_be_bytes());
+    Ok(frame)
+}
+fn write_frame(stream: &mut UnixStream, value: &Value, limit: usize) -> Result<()> {
     stream
-        .write_all(&(body.len() as u32).to_be_bytes())
-        .and_then(|_| stream.write_all(&body))
+        .write_all(&encode(value, limit)?)
         .map_err(|_| CLOSED.into())
 }
 
@@ -322,6 +328,7 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
 
 /// Sends a request on a connection to the broker and returns its answer.
 fn send(mut stream: UnixStream, request: &Value) -> Result<Value> {
+    let frame = encode(request, request_limit(request))?;
     // A full broker answers without reading the request and closes the
     // connection. macOS then refuses these timeouts, and sending fails, but
     // the answer can still be read.
@@ -332,9 +339,14 @@ fn send(mut stream: UnixStream, request: &Value) -> Result<Value> {
             .set_write_timeout(Some(Duration::from_secs(5)))
             .is_ok();
     if open {
-        if let Err(error) = write_frame(&mut stream, request, request_limit(request)) {
-            if error != CLOSED {
-                return Err(error);
+        if let Err(error) = stream.write_all(&frame) {
+            // Only a closed connection can still hold an answer. A desktop
+            // that stopped reading, so that sending timed out, won't answer.
+            if !matches!(
+                error.kind(),
+                ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+            ) {
+                return Err(CLOSED.into());
             }
         }
     }
