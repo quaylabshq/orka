@@ -26,6 +26,31 @@ fn cloud() -> Value {
     json!({"version":1,"mode":"cloud","browserJoin":1,"auth":{"password":false,"browserOrigin":DASHBOARD}})
 }
 
+/// The steps `join` gives after the page.
+fn steps(output: &Value) -> Vec<&str> {
+    output["next"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step.as_str().unwrap())
+        .collect()
+}
+
+/// Makes the desktop app itself look installed, where thencee looks for it
+/// on this platform.
+fn install_app(home: &Home) {
+    let app = if cfg!(target_os = "macos") {
+        "system/Applications/Orka.app"
+    } else if cfg!(windows) {
+        "data/Orka/uninstall.exe"
+    } else {
+        "system/usr/bin/orka"
+    };
+    let path = home.path.join(app);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "").unwrap();
+}
+
 fn self_hosted() -> Value {
     json!({"version":1,"mode":"self-hosted","browserJoin":1,"auth":{"password":true}})
 }
@@ -130,16 +155,20 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     assert_eq!(output["project"]["name"], "Team");
     assert_eq!(output["project"]["knowledgeRole"], "contributor");
     assert!(output["project"]["expiresAt"].is_string());
-    let next: Vec<&str> = output["next"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|step| step.as_str().unwrap())
-        .collect();
+    let next = steps(&output);
     assert_eq!(next.len(), 3, "{next:?}");
-    assert!(next[1].contains("Choose projects"), "{next:?}");
+    assert_eq!(
+        next[0],
+        "Join the project on the page that opened in your browser."
+    );
+    // Choose projects reaches the connection thencee signed in with.
     assert!(
-        next[1].contains("Owner to turn on assistant access"),
+        next[1].starts_with("Add the project to the assistant connection thencee signed in with: use Choose projects in the Orka Dashboard under Account → Cloud connections, or add it on the page you see after joining."),
+        "{next:?}"
+    );
+    assert!(
+        next[1]
+            .ends_with("If the project isn't listed, ask its Owner to turn on assistant access."),
         "{next:?}"
     );
     assert!(next[2].contains("thencee link --project <id>"), "{next:?}");
@@ -170,6 +199,31 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     assert!(run.stdout.contains("Opened the join page in your browser."));
     assert!(!run.stdout.contains(TOKEN), "{}", run.stdout);
     assert!(!run.stderr.contains(TOKEN), "{}", run.stderr);
+
+    // Without browserJoin, the Dashboard's page joins in the Orka app.
+    let server = service(
+        json!({"version":1,"mode":"cloud","auth":{"password":false,"browserOrigin":DASHBOARD}}),
+        (200, preview()),
+    );
+    home.move_sign_in(&server.origin);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    assert_eq!(output["joinUrl"], page);
+    let next = steps(&output);
+    assert_eq!(
+        next[0],
+        "This server joins projects only in the Orka app: on the invite page, choose Open Orka to join there."
+    );
+    assert!(
+        next[1].starts_with("Add the project to the assistant connection thencee signed in with: use Choose projects in the Orka Dashboard under Account → Cloud connections. "),
+        "{next:?}"
+    );
 }
 
 #[test]
@@ -191,7 +245,10 @@ fn self_hosted_services_open_their_own_join_page() {
     assert_eq!(browser.opened().as_deref(), Some(page.as_str()));
     let connect = output["next"][1].as_str().unwrap();
     assert!(
-        connect.contains(&format!("{}/hosted-mcp/connections", server.origin)),
+        connect.starts_with(&format!(
+            "Add the project to the assistant connection thencee signed in with: use Choose projects at {}/hosted-mcp/connections, or connect the assistant again with the project selected, then sign thencee in again.",
+            server.origin
+        )),
         "{connect}"
     );
     no_join_request(&server);
@@ -208,10 +265,10 @@ fn self_hosted_services_open_their_own_join_page() {
         &[browser.variable()],
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(run.json()["next"][0]
-        .as_str()
-        .unwrap()
-        .contains("only in the Orka app"));
+    assert_eq!(
+        run.json()["next"][0],
+        "This server joins projects only in the Orka app: the button on the invite page opens the invite there."
+    );
 }
 
 #[test]
@@ -254,6 +311,10 @@ fn prints_the_link_when_no_browser_opens() {
     let output = run.json();
     assert_eq!(output["opened"], false);
     assert_eq!(output["joinUrl"], page);
+    assert_eq!(
+        output["next"][0],
+        "Open the join link in a browser and join the project."
+    );
     assert_eq!(browser.opened().as_deref(), Some(page.as_str()));
     no_join_request(&server);
 }
@@ -363,9 +424,33 @@ fn services_without_a_preview_still_open_the_page() {
 fn join_runs_where_the_desktop_app_is_installed() {
     let server = service(self_hosted(), (200, preview()));
     let home = Home::new();
-    home.install_desktop();
     let browser = Browser::new(true);
     let link = format!("{}/join/{TOKEN}", server.origin);
-    let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
+    // Only the app's data folder: `thencee link` explains it.
+    home.install_desktop();
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
     assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(steps(&run.json())[2].contains("thencee link --project <id>"));
+
+    // The app keeps the project in sync, so `thencee link` would refuse.
+    install_app(&home);
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let app = if cfg!(target_os = "macos") {
+        "Orka for Mac"
+    } else {
+        "Orka"
+    };
+    assert_eq!(
+        steps(&run.json())[2],
+        format!("{app} keeps the project in sync on this machine: once you've joined, connect its folder in the app.")
+    );
 }

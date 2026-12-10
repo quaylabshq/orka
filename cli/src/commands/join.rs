@@ -7,6 +7,7 @@ use super::{connections_page, describe_date, one_line, parse_time, Output};
 use crate::api::{self, Api};
 use crate::config::{self, DEFAULT_SERVER};
 use crate::credentials::{self, TOKEN_VARIABLE};
+use crate::desktop::{self, APP};
 use crate::error::{Error, Result};
 use crate::paths;
 use chrono::Utc;
@@ -46,7 +47,7 @@ pub fn join(link: String) -> Result<Output> {
     let url = format!(
         "{}/join/{token}",
         match &page {
-            Page::Dashboard(origin) => origin,
+            Page::Dashboard { origin, .. } => origin,
             _ => &server,
         }
     );
@@ -56,7 +57,8 @@ pub fn join(link: String) -> Result<Output> {
             .session
             .as_ref()
             .is_some_and(|session| session.server == server);
-    let next = next_steps(&page, opened, &server, signed_in);
+    let app = desktop::installed().is_some_and(|found| found.app);
+    let next = next_steps(&page, opened, &server, signed_in, app);
 
     let mut text = match &project {
         Some(project) => format!("Invite to {} on {server}.\n", one_line(&project.name)),
@@ -252,12 +254,13 @@ fn expiry(expires_at: &str) -> Option<String> {
 }
 
 /// Where the invite is joined in a browser, as `/v2/instance` tells it.
+/// Either page signs in and joins when `joins`, and otherwise hands the
+/// invite to the Orka app.
 enum Page {
-    /// Orka Cloud's Dashboard, at this origin. The service's own join page
+    /// Orka Cloud's Dashboard, at `origin`. The service's own join page
     /// sends browsers there too.
-    Dashboard(String),
-    /// The service's own join page, which signs in and joins when `joins`,
-    /// and otherwise hands the invite to the Orka app.
+    Dashboard { origin: String, joins: bool },
+    /// The service's own join page.
     Service { joins: bool },
     /// A service that didn't say.
     Unknown,
@@ -271,41 +274,56 @@ impl Page {
         if !instance.is_object() {
             return Page::Unknown;
         }
+        let joins = instance["browserJoin"]
+            .as_u64()
+            .is_some_and(|version| version >= 1);
         match instance["auth"]["browserOrigin"]
             .as_str()
             .and_then(|origin| config::server(origin).ok())
         {
-            Some(origin) => Page::Dashboard(origin),
-            None => Page::Service {
-                joins: instance["browserJoin"]
-                    .as_u64()
-                    .is_some_and(|version| version >= 1),
-            },
+            Some(origin) => Page::Dashboard { origin, joins },
+            None => Page::Service { joins },
         }
     }
 }
 
-/// What to do after the page opens. None of it holds the invite.
-fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool) -> Vec<String> {
+/// What to do after the page opens. None of it holds the invite. `app` says
+/// the desktop app is installed here, which keeps the project in sync.
+fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool, app: bool) -> Vec<String> {
     let join = match page {
+        Page::Dashboard { joins: false, .. } => {
+            "This server joins projects only in the Orka app: on the invite page, choose Open Orka to join there."
+        }
         Page::Service { joins: false } => {
-            "This server joins projects only in the Orka app: on the invite page, choose Join project to open it there."
+            "This server joins projects only in the Orka app: the button on the invite page opens the invite there."
         }
         _ if opened => "Join the project on the page that opened in your browser.",
-        _ => "Open the link above in a browser and join the project.",
+        _ => "Open the join link in a browser and join the project.",
     };
+    // Choose projects changes the connection thencee signed in with.
+    // Connecting again makes a new one, which needs a new sign-in.
+    let again =
+        "or connect the assistant again with the project selected, then sign thencee in again.";
     let connect = match (signed_in, page) {
         (false, _) => "Connect an assistant to Hosted MCP and choose the project when you approve it, then ask the assistant to sign in thencee and run the command it gives you.".to_owned(),
-        (true, Page::Dashboard(_)) => "Add the project to the assistant connection thencee signed in with: the page after you join offers it, or use Choose projects in the Orka Dashboard under Account → Cloud connections.".to_owned(),
-        (true, Page::Service { .. }) => format!("Add the project to the assistant connection thencee signed in with: choose it in Hosted MCP connections at {server}/hosted-mcp/connections, or connect the assistant again and select it."),
-        (true, Page::Unknown) => format!("Add the project to the assistant connection thencee signed in with: use Choose projects in {}, or connect the assistant again and select it.", connections_page(server)),
+        (true, Page::Dashboard { joins, .. }) => format!(
+            "Add the project to the assistant connection thencee signed in with: use Choose projects in the Orka Dashboard under Account → Cloud connections{}",
+            if *joins { ", or add it on the page you see after joining." } else { "." }
+        ),
+        (true, Page::Service { .. }) => format!("Add the project to the assistant connection thencee signed in with: use Choose projects at {server}/hosted-mcp/connections, {again}"),
+        (true, Page::Unknown) => format!("Add the project to the assistant connection thencee signed in with: use Choose projects in {}, {again}", connections_page(server)),
+    };
+    let link = if app {
+        format!("{APP} keeps the project in sync on this machine: once you've joined, connect its folder in the app.")
+    } else {
+        LINK_STEP.to_owned()
     };
     vec![
         join.to_owned(),
         format!(
             "{connect} If the project isn't listed, ask its Owner to turn on assistant access."
         ),
-        LINK_STEP.to_owned(),
+        link,
     ]
 }
 
@@ -470,8 +488,13 @@ mod tests {
 
     #[test]
     fn next_steps_never_hold_the_invite() {
+        let dashboard = |joins| Page::Dashboard {
+            origin: "https://dashboard.example.test".into(),
+            joins,
+        };
         let pages = [
-            Page::Dashboard("https://dashboard.example.test".into()),
+            dashboard(true),
+            dashboard(false),
             Page::Service { joins: true },
             Page::Service { joins: false },
             Page::Unknown,
@@ -479,12 +502,15 @@ mod tests {
         for page in &pages {
             for opened in [false, true] {
                 for signed_in in [false, true] {
-                    let steps = next_steps(page, opened, "https://orka.example.com", signed_in);
-                    assert_eq!(steps.len(), 3);
-                    assert!(
-                        steps.iter().all(|step| !step.contains("/join/")),
-                        "{steps:?}"
-                    );
+                    for app in [false, true] {
+                        let steps =
+                            next_steps(page, opened, "https://orka.example.com", signed_in, app);
+                        assert_eq!(steps.len(), 3);
+                        assert!(
+                            steps.iter().all(|step| !step.contains("/join/")),
+                            "{steps:?}"
+                        );
+                    }
                 }
             }
         }
