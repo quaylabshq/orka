@@ -1,4 +1,4 @@
-use super::knowledge_role_tests::{loopback, role_catalog, CATALOG_ROUTE};
+use super::knowledge_role_tests::{governance_catalog, loopback, role_catalog, CATALOG_ROUTE};
 use super::*;
 use crate::test_http::{read_request, respond, serve};
 use crate::upload_review;
@@ -167,24 +167,30 @@ async fn a_consumer_cannot_queue_a_reviewed_upload_again() {
 #[tokio::test]
 async fn a_consumer_made_a_contributor_since_the_last_sync_can_queue_a_reviewed_upload_again() {
     let (f, input, current, original, listener) = consumer_review().await;
+    let id = f.project["id"].as_str().unwrap();
+    // The new role makes the cached permissions stale, so they're read again.
     let exchanges = [
         (
             CATALOG_ROUTE.to_owned(),
+            Value::Null,
             role_catalog(&f, "member", "contributor"),
         ),
         (
-            format!(
-                "GET /v2/sync/pull?projectId={}&cursor=0&governance=1&policyRevision=-1",
-                f.project["id"].as_str().unwrap()
-            ),
+            "POST /v2/governance/action".to_owned(),
+            json!({"action":"catalog","input":{"projectId":id}}),
+            governance_catalog("contributor"),
+        ),
+        (
+            format!("GET /v2/sync/pull?projectId={id}&cursor=0&governance=1&policyRevision=-1"),
+            Value::Null,
             json!({"events":[{"resource":current}],"hasMore":false}),
         ),
     ];
     let server = tokio::spawn(async move {
-        for (route, response) in exchanges {
+        for (route, body, response) in exchanges {
             let (socket, _) = listener.accept().await.unwrap();
             let mut socket = tokio::io::BufReader::new(socket);
-            assert_eq!(read_request(&mut socket).await, (route, Value::Null));
+            assert_eq!(read_request(&mut socket).await, (route, body));
             respond(socket, 200, &response).await;
         }
     });

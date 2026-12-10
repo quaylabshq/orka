@@ -35,6 +35,22 @@ pub(super) fn role_catalog(f: &Fixture, role: &str, knowledge_role: &str) -> Val
     json!([project])
 }
 
+/// The governance catalog the service gives a member with this knowledge role:
+/// a consumer reads, a contributor publishes.
+pub(super) fn governance_catalog(knowledge_role: &str) -> Value {
+    let access = if knowledge_role == "consumer" {
+        json!({"mode":"read","create":"hidden"})
+    } else {
+        json!({"mode":"publish","create":"publish"})
+    };
+    let access: serde_json::Map<String, Value> =
+        ["instructions", "memory", "skill", "session", "plan"]
+            .into_iter()
+            .map(|category| (category.to_owned(), access.clone()))
+            .collect();
+    json!({"owner":false,"role":"member","governed":true,"knowledgeRoles":true,"knowledgeRole":knowledge_role,"access":access})
+}
+
 /// Creates a project against a loopback service with these capabilities, which
 /// expects this `POST /v2/projects` body.
 async fn create(capabilities: Value, expected: Value) {
@@ -95,21 +111,11 @@ fn a_consumers_scan_shares_nothing_and_keeps_the_sharing_choices_on_this_mac() {
         f.project["sharing"] =
             json!({"memory":true,"skill":true,"session":true,"plan":true,"env":false});
         db::upsert(&f.db, "projects", &id, &id, &f.project).unwrap();
-        // The catalog the last sync saw: a consumer reads, a contributor publishes.
-        let access = if role == "consumer" {
-            json!({"mode":"read","create":"hidden"})
-        } else {
-            json!({"mode":"publish","create":"publish"})
-        };
-        let access: serde_json::Map<String, Value> =
-            ["instructions", "memory", "skill", "session", "plan"]
-                .into_iter()
-                .map(|category| (category.to_owned(), access.clone()))
-                .collect();
+        // The catalog the last sync saw.
         db::set(
             &f.db,
             &format!("governance:{id}"),
-            &json!({"owner":false,"role":"member","governed":true,"knowledgeRoles":true,"knowledgeRole":role,"access":access}),
+            &governance_catalog(role),
         )
         .unwrap();
 

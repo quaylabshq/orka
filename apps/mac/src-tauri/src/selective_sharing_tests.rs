@@ -1,4 +1,4 @@
-use super::knowledge_role_tests::{loopback, role_catalog, CATALOG_ROUTE};
+use super::knowledge_role_tests::{governance_catalog, loopback, role_catalog, CATALOG_ROUTE};
 use super::*;
 use crate::test_http::serve;
 use crate::{governance, selective_sharing};
@@ -600,6 +600,70 @@ async fn a_consumer_made_a_contributor_since_the_last_sync_can_share() {
         governance::project(&f.db, f.project["id"].as_str().unwrap()).unwrap()["knowledgeRole"],
         "contributor"
     );
+}
+
+#[tokio::test]
+async fn a_consumer_made_a_contributor_since_the_last_sync_previews_with_the_new_permissions() {
+    let mut f = Fixture::new();
+    let (request, listener) = consumer_share(&mut f).await;
+    let id = f.project["id"].as_str().unwrap().to_owned();
+    f.project["governed"] = json!(true);
+    db::upsert(&f.db, "projects", &id, "", &f.project).unwrap();
+    // What the last sync saw while this user was a consumer.
+    db::set(
+        &f.db,
+        &format!("governance:{id}"),
+        &governance_catalog("consumer"),
+    )
+    .unwrap();
+    db::set(&f.db, &format!("policyRevision:{id}"), &json!(4)).unwrap();
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            (
+                CATALOG_ROUTE,
+                Value::Null,
+                200,
+                role_catalog(&f, "member", "contributor"),
+            ),
+            (
+                "POST /v2/governance/action",
+                json!({"action":"catalog","input":{"projectId":id}}),
+                200,
+                governance_catalog("contributor"),
+            ),
+            ("GET /v2/projects/capabilities", Value::Null, 200, json!({})),
+            ("GET /v2/projects/capabilities", Value::Null, 200, json!({})),
+        ],
+    ));
+    // A new item follows the catalog the service gives a contributor.
+    let preview = selective_sharing::command("preview_share", &request)
+        .await
+        .unwrap();
+    assert_eq!(preview["publicationMode"], "publish");
+    // A shared item's access came from the last sync, so it's unknown until
+    // the next sync reads every item's access again.
+    db::upsert(
+        &f.db,
+        "resources",
+        request["resourceId"].as_str().unwrap(),
+        &id,
+        &json!({"resourceId":request["resourceId"],"projectId":id,"kind":"session","revision":2,"access":{"mode":"read"}}),
+    )
+    .unwrap();
+    let preview = selective_sharing::command("preview_share", &request)
+        .await
+        .unwrap();
+    assert_eq!(preview["baseRevision"], 2);
+    assert_eq!(preview["publicationMode"], Value::Null);
+    assert_eq!(
+        db::get(&f.db, &format!("policyRevision:{id}")).unwrap(),
+        json!(-1)
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
 }
 
 #[tokio::test]
