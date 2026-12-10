@@ -208,8 +208,9 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     no_join_request(&server);
 
     // People read the project, role and expiry. A program that took the
-    // page may not show it, as a terminal browser can't without a terminal,
-    // so the link they hold already shows too, once, and never on stderr.
+    // page may not show it, as with a terminal browser given no input or
+    // output, so the link they hold already shows too, once, and never on
+    // stderr.
     let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(run

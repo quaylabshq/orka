@@ -384,9 +384,9 @@ fn browse(url: &str) -> bool {
     };
     // Openers hand the page over and exit. A graphical browser run directly
     // can stay open with the page, which counts as opened after 5 seconds.
-    // A terminal browser gets no terminal here, so it can't show the page,
-    // whatever it exits with. A second in, thencee says what it waits for,
-    // on stderr so that `--json` stays as it is.
+    // A terminal browser gets no input or output here, so it may not show
+    // the page, whatever it exits with. A second in, thencee says what it
+    // waits for, on stderr so that `--json` stays as it is.
     let started = Instant::now();
     let mut said = false;
     loop {
