@@ -376,8 +376,8 @@ fn save_in(root: &Path, handoff: &Handoff) -> Result<(Saved, Option<String>)> {
     let markdown = handoff.markdown.as_bytes();
     let before = !files::create(&path, markdown).map_err(|error| {
         Error::failed(format!(
-            "{} Pass --out <file> to save the handoff to a file you name.",
-            error.message
+            "{}. Pass --out <file> to save the handoff to a file you name.",
+            error.message.trim_end_matches('.')
         ))
     })?;
     // A symlink there isn't followed, whatever it leads to.

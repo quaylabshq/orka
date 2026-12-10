@@ -728,6 +728,31 @@ fn says_what_to_do_where_the_file_system_cant_save_safely() {
     );
 }
 
+/// Any other error that stops the save is a sentence of its own before the
+/// hint.
+#[test]
+fn the_out_hint_follows_any_failed_save() {
+    let server = service(handoff_for);
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let checkout = Checkout::new("app", None);
+    link(&home, &checkout, &server.origin);
+    let run = home.run_with(
+        &checkout.root,
+        &["open", session(), "--json"],
+        &[("THENCEE_TEST_CREATE_ERROR", "13")],
+    );
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let path = saved(&checkout, &session_file(&project_stem(), session()));
+    run.fails_with("failed", &format!("Can't write {}: ", path.display()));
+    let message = run.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message
+            .ends_with(" (os error 13). Pass --out <file> to save the handoff to a file you name."),
+        "{message}"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn links_in_the_way_are_left_alone() {
