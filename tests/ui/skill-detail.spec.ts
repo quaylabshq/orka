@@ -538,10 +538,11 @@ test("skill edits refused because the role changed say why and offer no retry", 
     .getByRole("button", { name: "Send for approval", exact: true })
     .click();
   const footer = dialog.locator(".review-footer");
-  await expect(footer.locator(".review-footer-note")).toHaveText(
-    consumerNotice,
-  );
+  await expect(footer.getByRole("status")).toHaveText(consumerNotice);
   await expect(footer.getByRole("button")).toHaveText(["Close"]);
+  const close = footer.getByRole("button", { name: "Close", exact: true });
+  await expect(close).toBeFocused();
+  await expect(close).toHaveAccessibleDescription(consumerNotice);
 });
 
 for (const previous of ["missing", "equal"] as const) {

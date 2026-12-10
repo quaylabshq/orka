@@ -511,6 +511,8 @@ export async function settingsFixture(
       failSwitch: false,
       policyFailure: options.policyFailure ?? "",
       convertedElsewhere: false,
+      operationChecksOffline: false,
+      operationChecksForbidden: false,
       delay: options.delay ?? 0,
       update: options.update ?? { installedVersion: "0.3.0" },
       updateError: options.updateError ?? "",
@@ -1187,6 +1189,17 @@ export async function settingsFixture(
                 );
               return { privateSaving: args.input.enabled };
             }
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksOffline
+            )
+              throw new Error("Service unavailable");
+            // The Owner role changed after the review loaded.
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksForbidden
+            )
+              throw new Error("403: Only the Owner can check role changes");
             if (args.action === "policy-operation" && !operationChecked) {
               operationChecked = true;
               if (options.operationCheck === "offline")

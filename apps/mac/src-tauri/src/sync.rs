@@ -53,10 +53,28 @@ pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
 /// The same refusal for a consumer, who only reads in this project.
 pub(crate) const CONSUMER_PUBLISH_DENIED: &str = "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
-/// Why this Mac refuses a consumer's share before asking the service. The app
-/// shows the same notice.
+/// Why a consumer can't publish. The app shows the same notice.
 pub(crate) const CONSUMER_NOTICE: &str =
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+
+/// Whom a consumer asks for the contributor role, as Hosted MCP says. Only the
+/// Owner changes an Admin's knowledge role.
+pub(crate) fn contributor_approver(project: &Value) -> &'static str {
+    if project["role"] == "admin" {
+        "the project’s Owner"
+    } else {
+        "the project’s Owner or an Admin"
+    }
+}
+
+/// Why this Mac refuses a consumer's share before asking the service, and whom
+/// to ask for the contributor role.
+pub(crate) fn consumer_refusal(project: &Value) -> String {
+    format!(
+        "{CONSUMER_NOTICE} Ask {} to make you a contributor.",
+        contributor_approver(project)
+    )
+}
 pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
