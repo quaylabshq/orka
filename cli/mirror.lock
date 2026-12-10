@@ -1,8 +1,13 @@
 # Desktop app items that thencee copies or follows in cli/, with the SHA-256
-# of each item's source, whitespace collapsed. Files are under
-# apps/mac/src-tauri/src; NAME is a constant and Type::name a method.
+# of each item's source, whitespace collapsed. Rust files are under
+# apps/mac/src-tauri/src, where NAME is a constant and Type::name a method,
+# and TypeScript files under apps/mac/src, where an item is a top-level
+# function.
 # `bun scripts/cli-mirror.ts` checks them, and `--update` records new hashes
 # once thencee's copies match. See cli/README.md.
+components/projects/project-invite.ts inviteExpiry 379ac5ae820f970f6b146894991c9bab44826769667b62316d80660741cc72cc
+components/projects/project-invite.ts normalizeServiceUrl a799922ef81c5621ac7390c3320f22df4d71b26f88c1f0961e4a0395efad8a6b
+components/projects/project-invite.ts parseProjectInvite f7e0cb869572b86e15aa52de17b9848305ffb48aa626c7650bb0e39db7774bc2
 context_sharing.rs known_publication_mode 65294877ca6aadbc111b7f17a2ae1d6829a6f618c29c3db8490638e66620dc15
 context_sharing.rs memory_outcome ca5adc884c1bb8188ec2c8479fb0ff5f5e4a81a16f4779d37d3559642a0b08b4
 context_sharing.rs publication_id 75ea2f82b60861dda9ebff3ce95a292f70479b521da20a243f1e078761e7f0a3

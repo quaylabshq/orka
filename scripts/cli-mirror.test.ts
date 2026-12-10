@@ -13,6 +13,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   extract,
+  extractFunction,
   mirrorProblems,
   mirrorReport,
   updateMirror,
@@ -20,6 +21,9 @@ import {
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 const app = "apps/mac/src-tauri/src";
+const invite = "components/projects/project-invite.ts";
+// Rust files are under the native source, TypeScript under the interface's.
+const folder = (file: string) => (file.endsWith(".ts") ? "apps/mac/src" : app);
 
 // A scratch copy of the lock and the app files it names, never the app.
 function scratch(t: { after: (done: () => void) => void }) {
@@ -31,11 +35,12 @@ function scratch(t: { after: (done: () => void) => void }) {
   for (const line of lock.split("\n")) {
     if (!line || line.startsWith("#")) continue;
     const file = line.split(" ")[0];
-    mkdirSync(dirname(join(root, app, file)), { recursive: true });
-    cpSync(join(repository, app, file), join(root, app, file));
+    const path = join(folder(file), file);
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    cpSync(join(repository, path), join(root, path));
   }
   const edit = (file: string, change: (text: string) => string) => {
-    const path = join(root, app, file);
+    const path = join(root, folder(file), file);
     writeFileSync(path, change(readFileSync(path, "utf8")));
   };
   return { root, edit };
@@ -47,6 +52,7 @@ void test("a changed app item fails the check until the lock is updated", (t) =>
 
   // Reindenting isn't a change.
   edit("sources.rs", (text) => text.replaceAll("\n    ", "\n\t"));
+  edit(invite, (text) => text.replaceAll("\n  ", "\n\t"));
   assert.deepEqual(mirrorProblems(root), []);
 
   edit("sources.rs", (text) =>
@@ -56,8 +62,17 @@ void test("a changed app item fails the check until the lock is updated", (t) =>
   edit("plans.rs", (text) =>
     text.replace(/const MAX_SIZE: u64 = [\d_]+;/, "const MAX_SIZE: u64 = 1;"),
   );
+  // A change after a function's return type counts too.
+  edit(invite, (text) =>
+    text.replace("input.length > 2048", "input.length > 4096"),
+  );
+  edit(invite, (text) =>
+    text.replace(/function inviteExpiry\(/, "function inviteExpiresIn("),
+  );
   const problems = mirrorProblems(root);
   assert.deepEqual(problems, [
+    `${invite} inviteExpiry: not found in apps/mac/src/${invite}`,
+    `${invite} parseProjectInvite`,
     "plans.rs MAX_SIZE",
     `plans.rs title: not found in ${app}/plans.rs`,
     "sources.rs too_broad",
@@ -65,6 +80,10 @@ void test("a changed app item fails the check until the lock is updated", (t) =>
   assert.match(mirrorReport(problems), /bun scripts\/cli-mirror\.ts --update/);
 
   // A missing item can't be recorded; a changed one can.
+  assert.throws(() => updateMirror(root), /inviteExpiry isn't in/);
+  edit(invite, (text) =>
+    text.replace(/function inviteExpiresIn\(/, "function inviteExpiry("),
+  );
   assert.throws(() => updateMirror(root), /title isn't in/);
   edit("plans.rs", (text) => text.replace(/\bfn heading\(/, "fn title("));
   updateMirror(root);
@@ -113,4 +132,34 @@ void test("items end where their definitions end", () => {
     "    pub(crate) fn pick(&self) {}",
   ]);
   assert.deepEqual(extract(text, "missing"), []);
+});
+
+void test("TypeScript functions end at their own closing line", () => {
+  const text = [
+    "export function parse(value: string): {",
+    "  token: string;",
+    "} {",
+    "  const close = `}`;",
+    "  if (value) {",
+    "    return { token: close };",
+    "  }",
+    '  return { token: "" };',
+    "}",
+    "",
+    "async function later() {}",
+    "",
+    "export function after() {",
+    "  return 1;",
+    "}",
+  ].join("\n");
+  assert.deepEqual(extractFunction(text, "parse"), [
+    text.slice(0, text.indexOf("\n\nasync")),
+  ]);
+  assert.deepEqual(extractFunction(text, "later"), [
+    "async function later() {}",
+  ]);
+  assert.deepEqual(extractFunction(text, "after"), [
+    "export function after() {\n  return 1;\n}",
+  ]);
+  assert.deepEqual(extractFunction(text, "par"), []);
 });

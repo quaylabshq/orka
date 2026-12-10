@@ -14,7 +14,16 @@ import { fileURLToPath } from "node:url";
 
 const LOCK = "cli/mirror.lock";
 const APP = "apps/mac/src-tauri/src";
+const INTERFACE = "apps/mac/src";
 const REPOSITORY = fileURLToPath(new URL("..", import.meta.url));
+
+const typeScript = (file: string) => /\.tsx?$/.test(file);
+
+// Where a file in the lock is: Rust under the app's native source, and
+// TypeScript under its interface's.
+function folder(file: string) {
+  return typeScript(file) ? INTERFACE : APP;
+}
 
 type Entry = { file: string; item: string; sha256: string };
 
@@ -122,16 +131,37 @@ export function extract(text: string, item: string): string[] {
   return found;
 }
 
+/**
+ * A top-level TypeScript function, as the repository's formatter lays it
+ * out: its `function` line when that ends with `}`, and otherwise up to the
+ * first line that is only `}`. Its return type can hold braces, so the Rust
+ * rules can't find its end.
+ */
+export function extractFunction(text: string, name: string): string[] {
+  const start = new RegExp(
+    `^(?:export )?(?:async )?function ${name}\\b.*$`,
+    "m",
+  ).exec(text);
+  if (!start) return [];
+  if (start[0].endsWith("}")) return [start[0]];
+  const end = /^\}$/gm;
+  end.lastIndex = start.index;
+  const close = end.exec(text);
+  return [text.slice(start.index, close ? close.index + 1 : text.length)];
+}
+
 // The SHA-256 of the item's definitions with whitespace collapsed, so
 // reformatting alone doesn't count as a change.
 function itemHash(root: string, { file, item }: Entry) {
   let text: string;
   try {
-    text = readFileSync(join(root, APP, file), "utf8");
+    text = readFileSync(join(root, folder(file), file), "utf8");
   } catch {
     return undefined;
   }
-  const definitions = extract(text, item);
+  const definitions = typeScript(file)
+    ? extractFunction(text, item)
+    : extract(text, item);
   if (definitions.length === 0) return undefined;
   return createHash("sha256")
     .update(
@@ -147,7 +177,9 @@ export function mirrorProblems(root = REPOSITORY): string[] {
   return readLock(root).entries.flatMap((entry) => {
     const hash = itemHash(root, entry);
     if (hash === undefined)
-      return [`${entry.file} ${entry.item}: not found in ${APP}/${entry.file}`];
+      return [
+        `${entry.file} ${entry.item}: not found in ${folder(entry.file)}/${entry.file}`,
+      ];
     return hash === entry.sha256 ? [] : [`${entry.file} ${entry.item}`];
   });
 }
@@ -167,7 +199,7 @@ export function updateMirror(root = REPOSITORY) {
     const hash = itemHash(root, entry);
     if (hash === undefined)
       throw new Error(
-        `${entry.item} isn't in ${APP}/${entry.file}. Fix its line in ${LOCK}.`,
+        `${entry.item} isn't in ${folder(entry.file)}/${entry.file}. Fix its line in ${LOCK}.`,
       );
     return `${entry.file} ${entry.item} ${hash}`;
   });
