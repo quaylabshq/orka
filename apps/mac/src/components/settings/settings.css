@@ -972,7 +972,8 @@
   .settings-roles-review .settings-migration-ack {
     @apply min-h-6;
   }
-  .settings-roles-review .review-footer-note {
+  .modal.settings-roles-review .review-footer-note {
+    @apply text-body-xs;
     margin: 0 auto 0 0;
   }
   .modal.settings-roles-review h3 {

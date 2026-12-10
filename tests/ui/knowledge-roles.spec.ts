@@ -745,6 +745,9 @@ test("the review says why Confirm roles waits while offline", async ({
     }, online);
   await setOnline(false);
   await expect(offline).toBeInViewport({ ratio: 1, timeout: 10000 });
+  // A footer note uses the dialog's note size.
+  await expect(offline).toHaveCSS("font-size", "12px");
+  await expect(offline).toHaveCSS("line-height", "18px");
   await expect(confirm).toBeDisabled();
   expect(await layout()).toEqual(online);
   await setOnline(true);
