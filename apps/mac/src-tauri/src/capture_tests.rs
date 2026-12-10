@@ -886,12 +886,11 @@ async fn held_count_covers_captured_and_unsent_rows_but_not_failed_ones() {
     .unwrap();
     assert_eq!(f.held_count(), 2);
     let publication = "env:test:pending:publication";
-    db::set(
-        &f.db,
-        publication,
-        &json!({"header":{"manifest":{"projectId":f.id}}}),
-    )
-    .unwrap();
+    let encrypted = json!({
+        "header": {"manifest": {"projectId": f.id}},
+        "ciphertext": "retained encrypted fixture"
+    });
+    db::set(&f.db, publication, &encrypted).unwrap();
     let snapshot = crate::commands::snapshot().unwrap();
     assert_eq!(snapshot["inactive"][0]["heldChanges"], 2);
     assert_eq!(snapshot["inactive"][0]["pendingChanges"], 4);
@@ -905,7 +904,7 @@ async fn held_count_covers_captured_and_unsent_rows_but_not_failed_ones() {
     crate::projects::remove_local(&f.db, &f.id).unwrap();
     assert_eq!(f.held_count(), 0);
     assert!(f.outbox().is_empty());
-    assert_eq!(db::get(&f.db, publication).unwrap(), Value::Null);
+    assert_eq!(db::get(&f.db, publication).unwrap(), encrypted);
 }
 
 #[tokio::test]
