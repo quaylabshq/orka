@@ -135,12 +135,13 @@ test("a consumer can still keep a queued memory as a private draft", async ({
     .click();
   const review = page.getByRole("dialog", { name: "Review queued upload" });
   const actions = review.locator(".ui-modal-footer").getByRole("button");
-  const close = review.getByRole("button", { name: "Close", exact: true });
+  // An action beside it makes the dismiss Cancel, as for everyone else.
+  const cancel = review.getByRole("button", { name: "Cancel", exact: true });
   await expect(review.getByRole("alert")).toContainText(
     "This upload is unavailable for review. Local work was kept.",
   );
-  await expect(actions).toHaveText(["Review latest version", "Close"]);
-  await expect(close).toHaveClass(/ui-button--tertiary/);
+  await expect(actions).toHaveText(["Review latest version", "Cancel"]);
+  await expect(cancel).toHaveClass(/ui-button--tertiary/);
   await page.evaluate(() => {
     window.attentionFixture.failUploadPreview = false;
   });
@@ -151,8 +152,8 @@ test("a consumer can still keep a queued memory as a private draft", async ({
   await expect(review).toContainText(
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
-  await expect(actions).toHaveText(["Close", "Keep as private draft"]);
-  await expect(close).toHaveClass(/ui-button--tertiary/);
+  await expect(actions).toHaveText(["Cancel", "Keep as private draft"]);
+  await expect(cancel).toHaveClass(/ui-button--tertiary/);
   await review
     .getByRole("button", { name: "Keep as private draft", exact: true })
     .click();

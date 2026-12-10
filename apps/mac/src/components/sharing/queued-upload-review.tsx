@@ -117,6 +117,8 @@ export function QueuedUploadReview({
   };
   const retryable = !loading && !preview && !stale;
   const keepable = preview?.kind === "memory";
+  // The dismiss is Cancel beside an action and Close when it stands alone.
+  const offered = retryable || keepable || !consumer;
   return (
     <Modal
       title="Review queued upload"
@@ -154,13 +156,11 @@ export function QueuedUploadReview({
           )}
           <Button
             size="sm"
-            variant={
-              consumer && !retryable && !keepable ? "secondary" : "tertiary"
-            }
+            variant={offered ? "tertiary" : "secondary"}
             disabled={busy}
             onClick={onClose}
           >
-            {consumer ? "Close" : "Cancel"}
+            {offered ? "Cancel" : "Close"}
           </Button>
           {keepable && (
             <Button
