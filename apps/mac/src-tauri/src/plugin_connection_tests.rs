@@ -603,52 +603,91 @@ fn connectors_that_start_together_all_register() {
     );
 }
 
-#[test]
-fn connections_are_reviewed_while_a_project_syncs() {
-    let f = Fixture::new();
-    sign_in_connectors(&f);
+/// Registers a new helper of a verified Codex. Its first request opens the
+/// approval dialog.
+fn register_codex() -> Value {
     let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
     let peer = Peer {
         helper: identity.clone(),
         assistant: identity,
     };
-    let register = || {
-        let id = Uuid::new_v4().to_string();
-        let app = Some(AssistantApp::Codex);
-        plugin_connection::initialize_session(&id, &"e".repeat(64), "Codex", &peer, app).unwrap()
-    };
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let review = |operation: &str, input: Value| {
-        runtime
-            .block_on(plugin_connection::plugin_authorization(
-                operation.into(),
-                input,
-            ))
-            .unwrap()
-    };
+    let id = Uuid::new_v4().to_string();
+    let app = Some(AssistantApp::Codex);
+    plugin_connection::initialize_session(&id, &"e".repeat(64), "Codex", &peer, app).unwrap()
+}
+
+/// Previews, allows, cancels or revokes a connection, as the approval dialog
+/// and Settings do.
+fn authorize(operation: &str, input: Value) -> db::Result<Value> {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(plugin_connection::plugin_authorization(
+            operation.into(),
+            input,
+        ))
+}
+
+#[test]
+fn connections_are_reviewed_while_a_project_syncs() {
+    let f = Fixture::new();
+    sign_in_connectors(&f);
     let sync = crate::projects::try_lock_scope(f.project["id"].as_str())
         .unwrap()
         .unwrap();
     // A verified assistant's first request opens the approval dialog, which
     // previews it and can cancel it.
-    let first = register();
+    let first = register_codex();
     assert_eq!(first["raiseConsent"], true);
-    let shown = review(
+    let shown = authorize(
         "preview",
         json!({"requestId":first["requestId"],"automatic":true}),
-    );
+    )
+    .unwrap();
     assert_eq!(shown["verified"], true);
     assert_eq!(
-        review("cancel", json!({"requestId":first["requestId"]})),
-        json!({"cancelled":true})
+        authorize("cancel", json!({"requestId":first["requestId"]})),
+        Ok(json!({"cancelled":true}))
     );
-    let second = register();
+    let second = register_codex();
     assert_eq!(
-        review(
+        authorize(
             "approve",
             json!({"requestId":second["requestId"],"scopes":["orka.read"]})
         ),
-        json!({"approved":true})
+        Ok(json!({"approved":true}))
+    );
+    drop(sync);
+}
+
+#[test]
+fn connections_are_approved_once_a_workspace_sync_finishes() {
+    let f = Fixture::new();
+    let request = connector_registration(&f)();
+    let sync = crate::projects::try_lock_scope(None).unwrap().unwrap();
+    let input = json!({"requestId":request["requestId"],"scopes":["orka.read"]});
+    let approval = std::thread::spawn(move || authorize("approve", input));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!approval.is_finished(), "{:?}", approval.join());
+    drop(sync);
+    assert_eq!(approval.join().unwrap(), Ok(json!({"approved":true})));
+}
+
+#[test]
+fn approval_dialogs_cancel_without_waiting_for_a_workspace_sync() {
+    let f = Fixture::new();
+    sign_in_connectors(&f);
+    let request = register_codex();
+    let sync = crate::projects::try_lock_scope(None).unwrap().unwrap();
+    // The dialog opens for the request, and Cancel closes it for good.
+    let prompt = json!({"requestId":request["requestId"]});
+    assert_eq!(
+        plugin_connection::plugin_connection_attention(true, None),
+        Ok(prompt.clone())
+    );
+    assert_eq!(authorize("cancel", prompt), Ok(json!({"cancelled":true})));
+    assert_eq!(
+        plugin_connection::plugin_connection_attention(true, None),
+        Ok(Value::Null)
     );
     drop(sync);
 }
