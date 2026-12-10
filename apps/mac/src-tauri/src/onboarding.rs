@@ -360,15 +360,86 @@ fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
     Ok(draft)
 }
 
-async fn agents() -> Result<Value> {
-    let config = db::get(&db::open()?, "config")?;
+async fn agents(scope: Option<(&str, &str)>) -> Result<Value> {
+    let store = db::open()?;
+    let config = db::get(&store, "config")?;
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let hosted = crate::auth::capabilities(service.into())
+    let instance = crate::auth::capabilities(service.into())
         .await
-        .is_ok_and(|instance| instance["hostedMcp"] == 1);
-    Ok(json!({"hosted":{"available":hosted,"connected":[]}}))
+        .unwrap_or(Value::Null);
+    let address = instance["hostedMcpServer"]["url"].as_str();
+    let offered: Vec<&str> = instance["agentActivity"]["hosted"]
+        .as_array()
+        .filter(|_| address.is_some())
+        .map(|kinds| kinds.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let found = if instance["agentActivity"]["version"] == 1 {
+        sync::api("GET", "/v2/agents/activity", None)
+            .await
+            .unwrap_or(Value::Null)
+    } else {
+        Value::Null
+    };
+    let kinds = |expired: bool| -> Vec<&str> {
+        ["claude", "codex"]
+            .into_iter()
+            .filter(|kind| {
+                found["hosted"].as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|row| row["kind"] == *kind && (row["expired"] == true) == expired)
+                })
+            })
+            .collect()
+    };
+    let connected = kinds(false);
+    let expired: Vec<&str> = kinds(true)
+        .into_iter()
+        .filter(|kind| !connected.contains(kind))
+        .collect();
+    let since = match scope {
+        Some(scope) => match scoped_draft(scope)?["draft"]["agentsSince"].as_str() {
+            Some(since) => since.to_string(),
+            None => {
+                let now = db::now();
+                patch_job(scope, &json!({"agentsSince": now}))?;
+                now
+            }
+        },
+        None => db::now(),
+    };
+    let local = db::get(&store, AGENT_CALLS)?;
+    let seen = |key: &str, hosted: &str| {
+        local[key].as_str().is_some_and(|at| at >= since.as_str()) || found[hosted].is_string()
+    };
+    Ok(json!({
+        "hosted":{"offered":offered,"address":address,"connected":connected,"expired":expired},
+        "activity":{
+            "call":seen("call", "firstCallAt"),
+            "read":seen("read", "firstReadAt"),
+            "write":seen("write", "firstWriteAt"),
+        },
+    }))
+}
+
+const AGENT_CALLS: &str = "agentCalls";
+
+pub(crate) fn agent_called(name: &str, write: bool) {
+    let record = || -> Result<()> {
+        let store = db::open()?;
+        let mut calls = db::get(&store, AGENT_CALLS)?;
+        if !calls.is_object() {
+            calls = json!({});
+        }
+        let now = db::now();
+        calls["call"] = json!(now);
+        if !matches!(name, "get_connection_status" | "get_profile") {
+            calls[if write { "write" } else { "read" }] = json!(now);
+        }
+        db::set(&store, AGENT_CALLS, &calls)
+    };
+    let _ = record();
 }
 
 fn project_review(
@@ -1297,7 +1368,7 @@ async fn run_onboarding_command(
                 runtime.block_on(batch_sync(input["retry"] == true, false, scope, completion))
             }
             "progress" => Ok(read_draft()?["draft"].clone()),
-            "agents" => runtime.block_on(agents()),
+            "agents" => runtime.block_on(agents(scope)),
             "adjust" => adjust(
                 scope.ok_or("Account or service changed. Reopen onboarding.")?,
                 &input,

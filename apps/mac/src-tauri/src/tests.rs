@@ -3626,6 +3626,61 @@ fn completed_setup_keeps_a_disconnected_folder_visible_despite_an_old_scan() {
 }
 
 #[test]
+fn an_agent_call_counts_only_after_connect_agents_opened_and_by_what_it_did() {
+    let f = Fixture::new();
+    let service = "http://127.0.0.1:1";
+    let user = db::get(&f.db, "user").unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
+    let context = json!({"user":user,"service":service});
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let call = |action: &str, input: Value| {
+        runtime.block_on(crate::onboarding::onboarding_command(
+            action.into(),
+            input,
+            Some(context.clone()),
+        ))
+    };
+    call(
+        "checkpoint",
+        json!({"step":"syncing","at":"agents","reviewed":true,"selected":[f.root],
+            "projects":[{"path":f.root,"name":"test","status":"syncing"}]}),
+    )
+    .unwrap();
+    crate::onboarding::agent_called("create_memory", true);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    let before = call("agents", json!({})).unwrap();
+    assert_eq!(
+        before["activity"],
+        json!({"call":false,"read":false,"write":false})
+    );
+    assert_eq!(before["hosted"]["offered"], json!([]));
+    assert!(before["hosted"]["address"].is_null());
+
+    crate::onboarding::agent_called("get_profile", false);
+    assert_eq!(
+        call("agents", json!({})).unwrap()["activity"],
+        json!({"call":true,"read":false,"write":false})
+    );
+    crate::onboarding::agent_called("list_projects", false);
+    assert_eq!(
+        call("agents", json!({})).unwrap()["activity"],
+        json!({"call":true,"read":true,"write":false})
+    );
+    crate::onboarding::agent_called("create_memory", true);
+    assert_eq!(
+        call("agents", json!({})).unwrap()["activity"],
+        json!({"call":true,"read":true,"write":true})
+    );
+
+    let none = json!({});
+    assert!(crate::plugin_mcp::writes("create_memory", &none));
+    assert!(crate::plugin_mcp::writes("share_selected", &none));
+    assert!(!crate::plugin_mcp::writes("list_projects", &none));
+    assert!(!crate::plugin_mcp::writes("search_resources", &none));
+}
+
+#[test]
 fn sharing_changed_after_sync_started_reaches_connected_projects_and_keeps_the_job_state() {
     let f = Fixture::new();
     let service = "http://127.0.0.1:1";
