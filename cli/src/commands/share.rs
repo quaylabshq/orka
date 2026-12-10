@@ -96,7 +96,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     };
     let snapshot = snapshot::fetch(&signed.api, &project_id)?;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
-    let sources = context_sources(&root, &here, &snapshot)?;
+    let sources = context_sources(&root, &here, &snapshot, source_id.as_deref())?;
     let resource = resource(
         &project_id,
         source_id.as_deref(),
@@ -296,13 +296,33 @@ pub fn resource(
 /// you write from restricted items stays restricted. The app adds the items
 /// it showed an assistant (`governance::prepare_context`, recorded as
 /// `exposedSources` and added in `indexer::scanned_sources`). thencee counts
-/// the items its pulls wrote into this checkout, or staged and you took, by
-/// the same rule: current memories nothing supersedes whose scope holds
-/// `cwd`, skills, and instruction files in `cwd` or a folder above it. Plans
-/// don't count.
-fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Vec<String>> {
+/// the items its pulls wrote into this checkout, or staged and you took, and
+/// those whose place here has the team's text, whoever wrote it, by the same
+/// rule: current memories nothing supersedes whose scope holds `cwd`,
+/// skills, and instruction files in `cwd` or a folder above it. Plans don't
+/// count. `source_id` is the checkout's source, as `pull` places items for.
+fn context_sources(
+    root: &Path,
+    cwd: &Path,
+    snapshot: &snapshot::Snapshot,
+    source_id: Option<&str>,
+) -> Result<Vec<String>> {
     let pulled = apply::load(root)?.unwrap_or_default();
     let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
+    // An item whose place here has the team's text counts with no record of
+    // a pull writing it, as after the record was lost: a source too many
+    // only keeps a share as restricted as what it may draw on.
+    let shared: Vec<Value> = snapshot
+        .resources
+        .iter()
+        .filter(|resource| matches!(resource["kind"].as_str(), Some("memory" | "skill")))
+        .cloned()
+        .collect();
+    let plan = layout::plan(root, &shared, &json!(source_id), snapshot.governed);
+    candidates.extend(plan.units.iter().filter_map(|unit| {
+        let id = unit.resource_id.as_deref()?;
+        apply::holds(root, &unit.path, unit.folder, &unit.files).then_some(id)
+    }));
     // An instruction file you took since the last pull staged it: the next
     // pull records it with the items.
     for resource in &snapshot.resources {

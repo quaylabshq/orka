@@ -1166,6 +1166,27 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
     );
 }
 
+/// An item whose place here has the team's text counts as a source of a
+/// share with no record of a pull writing it, as after the record was lost,
+/// since a source too many only keeps the share restricted.
+#[test]
+fn an_item_here_with_the_teams_text_counts_as_a_source_without_a_record() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
+    for (path, text) in project.texts(SKILL) {
+        checkout.write(&format!(".claude/skills/review/{path}"), &text);
+    }
+    checkout.write(".claude/plans/next.md", "Next steps.\n");
+    let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    assert_eq!(
+        sent.last().unwrap().json()["resource"]["contextSources"],
+        json!([AGENTS, SKILL])
+    );
+}
+
 /// An instruction file you took from a staged copy counts as a source of a
 /// share, as one a pull wrote does.
 #[test]

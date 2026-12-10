@@ -329,6 +329,14 @@ fn shares_send_the_apps_payload() {
         } else {
             assert_eq!(request.target, "/v2/sharing/selected?memoryDecision=2");
         }
+        // Now shared, a file here with the item's text would be a source of
+        // the next case's share, as the app's cases have none.
+        let placed = checkout.root.join(&path);
+        if placed.is_dir() {
+            fs::remove_dir_all(&placed).unwrap();
+        } else if placed.starts_with(&checkout.root) {
+            fs::remove_file(&placed).unwrap();
+        }
     }
     let devices = service.server.find("POST", "/v2/devices");
     let registration = devices[0].json();

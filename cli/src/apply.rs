@@ -133,7 +133,7 @@ pub fn recover(
         listed.iter().any(|listed| {
             *listed == entry || (listed.ends_with('/') && path.starts_with(listed.as_str()))
         }) && !tracked_at(tracked, path, folder)
-            && matches!(local(root, path, folder), Ok(Local::Files(current)) if current == targets(files))
+            && holds(root, path, folder, files)
     };
     let mut state = State::default();
     for unit in units {
@@ -155,6 +155,12 @@ pub fn recover(
         }
     }
     state
+}
+
+/// Whether `path` in the checkout at `root`, a folder when `folder`, holds
+/// exactly `files`, whoever wrote them.
+pub fn holds(root: &Path, path: &str, folder: bool, files: &[Target]) -> bool {
+    matches!(local(root, path, folder), Ok(Local::Files(current)) if current == targets(files))
 }
 
 /// Keeps the record of the pull just made in the checkout at `root`. Pulls
