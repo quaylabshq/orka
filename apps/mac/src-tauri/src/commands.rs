@@ -432,7 +432,7 @@ pub async fn pending_email_sign_in() -> Result<Value> {
 #[tauri::command]
 pub async fn complete_sign_in(callback: Option<String>, code: Option<String>) -> Result<Value> {
     let value = auth::complete(callback, code).await?;
-    sync_now()?;
+    signed_in().await?;
     Ok(value)
 }
 #[tauri::command]
@@ -445,10 +445,12 @@ pub fn cancel_sign_in() -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub fn retry_sign_in_storage() -> Result<Value> {
-    let value = auth::retry_storage()?;
+pub async fn retry_sign_in_storage() -> Result<Value> {
+    let value = tokio::task::spawn_blocking(auth::retry_storage)
+        .await
+        .map_err(|error| error.to_string())??;
     if value["signedIn"] == true {
-        sync_now()?;
+        signed_in().await?;
     }
     Ok(value)
 }
@@ -456,7 +458,7 @@ pub fn retry_sign_in_storage() -> Result<Value> {
 pub async fn sign_in(email: String, password: String) -> Result<Value> {
     let r = auth::sign_in(email, password).await?;
     if r["signedIn"] == true {
-        sync_now()?;
+        signed_in().await?;
     }
     Ok(r)
 }
@@ -475,6 +477,15 @@ pub fn sign_out() -> Result<()> {
         crate::desktop_usage::lifecycle(&config, "auth_signout_completed");
     }
     Ok(())
+}
+/// Learns the account's analytics choice before the first sync, but never holds sign-in for long.
+async fn signed_in() -> Result<()> {
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        crate::settings::pull_opt_out(),
+    )
+    .await;
+    sync_now()
 }
 #[tauri::command(async)]
 pub fn sync_now() -> Result<()> {
