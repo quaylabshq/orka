@@ -278,7 +278,7 @@ impl Lock {
         };
         let deadline = Instant::now() + wait;
         loop {
-            match lock.try_lock() {
+            match try_lock(&lock) {
                 Ok(()) => return Ok(Some(Lock(lock))),
                 Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     thread::sleep(Duration::from_millis(20));
@@ -298,6 +298,21 @@ impl Lock {
             }
         }
     }
+}
+
+/// Tries to take the lock on `lock` once. Debug builds fail with the OS
+/// error that `THENCEE_TEST_LOCK_ERROR` names, as a file system that can't
+/// lock files would, since tests can't mount one.
+fn try_lock(lock: &fs::File) -> std::result::Result<(), fs::TryLockError> {
+    // Unit tests honour it in release builds too.
+    #[cfg(any(debug_assertions, test))]
+    if let Some(code) = std::env::var("THENCEE_TEST_LOCK_ERROR")
+        .ok()
+        .and_then(|code| code.parse().ok())
+    {
+        return Err(fs::TryLockError::Error(io::Error::from_raw_os_error(code)));
+    }
+    lock.try_lock()
 }
 
 /// Whether `error` says the file system can't lock files at all, as a Mac

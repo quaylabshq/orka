@@ -2363,6 +2363,62 @@ fn a_pull_keeps_the_exclude_files_mode() {
     assert_eq!(mode(&exclude), mode(&usual) & 0o644);
 }
 
+/// Pulls in other worktrees, also other users' in a repository shared with
+/// a group, read the record, so it gets a new file's usual mode, not a
+/// private one.
+#[cfg(unix)]
+#[test]
+fn the_record_is_readable_as_files_usually_are() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let usual = checkout.root.join(".git").join("usual");
+    fs::File::create(&usual).unwrap();
+    let record = checkout
+        .root
+        .join(".git")
+        .join("thencee")
+        .join("state.json");
+    assert_eq!(mode(&record), mode(&usual) & 0o644);
+}
+
+/// The error a file system that can't lock files gives, as NFS without its
+/// lock service.
+#[cfg(unix)]
+fn no_locks() -> String {
+    libc::ENOLCK.to_string()
+}
+
+/// ERROR_NOT_SUPPORTED.
+#[cfg(windows)]
+fn no_locks() -> String {
+    "50".to_owned()
+}
+
+/// Where the file system can't lock files, a pull updates the exclude file
+/// without waiting for pulls in other worktrees, and says so.
+#[test]
+fn a_pull_where_files_cant_be_locked_says_so() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_LOCK_ERROR", &no_locks())],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([
+            "This file system can't lock Git's exclude file, so the pull updated it without \
+             waiting for pulls in other worktrees. If one ran at the same time, pull again."
+        ])
+    );
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
 /// A pull that can't update the exclude file says what that leaves: other
 /// pulled files may show, and files you changed may stay hidden, until a
 /// pull can. `.thencee/` stays hidden all the same.

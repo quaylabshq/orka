@@ -123,7 +123,7 @@ The integration tests run the binary against a local fake service. `tests/fixtur
 
 What notices the app changing is `mirror.lock`. It records a hash of every app item thencee copies or follows, and `bun run check:repository`, which runs on every pull request, fails when one of them changes. Then make the same change to thencee where it applies, regenerate the fixtures with `cargo run --example golden -- tests/fixtures` and `bun fmt tests/fixtures`, and record the new hashes with `bun scripts/cli-mirror.ts --update` from the repository root.
 
-Debug builds and unit tests read `THENCEE_TEST_HOME` to use another home folder and no keychain. Release builds ignore it, so the integration tests build only without `--release`.
+Debug builds and unit tests read `THENCEE_TEST_HOME` to use another home folder and no keychain, and `THENCEE_TEST_LOCK_ERROR` to fail every lock of Git's exclude file with that OS error code, as a file system that can't lock files does. Release builds ignore both, so the integration tests build only without `--release`.
 
 ## Releasing
 
