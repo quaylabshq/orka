@@ -703,6 +703,43 @@ async fn a_job_that_answers_a_request_is_a_request_run() {
     assert_eq!(sent["lastRun"]["trigger"], "request");
 }
 
+/// A folder newly connected on this Mac waits a few minutes before its first
+/// sync, so that one chosen by mistake can be disconnected before anything
+/// scans or uploads it. A request for its project stays open until then.
+#[tokio::test]
+async fn a_request_waits_for_a_new_folders_first_sync() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let folder = uuid::Uuid::new_v4().to_string();
+    let id = add_project(&f, json!({"sources": [{"id": folder, "path": f.root}]}));
+    let wait = format!("source-sync-after:{id}:{folder}");
+    let at = SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS;
+    db::set(&f.db, &wait, &json!(at)).unwrap();
+    SyncQueue::request_at(&f.db, &id, Priority::User, "new folder", at).unwrap();
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+
+    // The request syncs the rest of the project now, and the job runs again
+    // for the folder once its wait ends.
+    let job = SyncQueue::next(&f.db, SyncQueue::now()).unwrap().unwrap();
+    finished(&f.db, &job, &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert!(sent.get("completed").is_none(), "{sent}");
+    assert!(sent.get("lastRun").is_none(), "{sent}");
+
+    db::set(&f.db, &wait, &json!(SyncQueue::now() - 1)).unwrap();
+    finished(&f.db, &job, &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+    assert_eq!(sent["lastRun"]["trigger"], "request");
+}
+
 #[tokio::test]
 async fn a_sync_that_left_its_project_with_errors_failed() {
     let (f, service, mut heartbeat) = signed_in().await;

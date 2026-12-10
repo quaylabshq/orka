@@ -190,6 +190,8 @@ impl Verdict {
     /// The verdict of a job's result, or nothing when the job runs again. A
     /// job that left its project with an error, or with an upload the service
     /// refused, failed with the first, as a headless sync's report counts it.
+    /// One that left out a folder still waiting for its first sync runs again
+    /// when the wait ends.
     fn of(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<Option<Self>> {
         Ok(Some(match result {
             Ok(Outcome::Synced | Outcome::Deferred) if job.project != WORKSPACE => {
@@ -198,6 +200,7 @@ impl Verdict {
                     .next()
                 {
                     Some(error) => Self::Failed(error),
+                    None if first_sync_waits(db, &job.project)? => return Ok(None),
                     None => Self::Synced,
                 }
             }
@@ -208,6 +211,19 @@ impl Verdict {
             Ok(Outcome::Yielded) => return Ok(None),
         }))
     }
+}
+
+/// Whether a folder of `project` newly connected on this Mac still waits for
+/// its first sync. The wait lets someone disconnect a folder chosen by
+/// mistake before anything scans or uploads it, so the project hasn't synced
+/// until then.
+fn first_sync_waits(db: &Connection, project: &str) -> Result<bool> {
+    Ok(
+        match db::rows(db, "SELECT value FROM projects WHERE id=?", &[&project])?.first() {
+            Some(project) => crate::sources::without_waiting(db, project)?.1.is_some(),
+            None => false,
+        },
+    )
 }
 
 /// What asked for a run, from the least to the most specific.
