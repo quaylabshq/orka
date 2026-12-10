@@ -234,6 +234,12 @@ impl Project {
         resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
     }
 
+    /// Publishes a new revision of an item with only these files.
+    fn replace(&self, id: &str, files: &[(&str, &str)]) {
+        self.edit(id, |resource| resource["files"] = json!([]));
+        self.update(id, files);
+    }
+
     fn edit(&self, id: &str, change: impl FnOnce(&mut Value)) {
         let mut resources = self.resources.lock().unwrap();
         change(
@@ -1433,7 +1439,7 @@ fn a_taken_instruction_file_counts_as_a_source() {
         .contains(&json!(AGENTS)));
 }
 
-/// A staged copy you took is the item for as long as it's there, also once
+/// A staged copy you took is the item until a pull finds it gone, also once
 /// the project no longer shows you that item, so in a governed project a
 /// share that may draw on it stops: whether or not a pull ran since you took
 /// it, and for a skill you took from `.thencee/incoming/skills/` too. Once
@@ -1530,12 +1536,32 @@ fn sends(request: &Request) -> bool {
     request.method == "PUT" || request.path() == "/v2/sharing/selected"
 }
 
+/// What a share says of the review skill once the team deleted it.
+const DELETED_SKILL: &str = "The team deleted the shared items thencee pulled to .agents/skills/review, .claude/skills/review, so, as in Orka for Mac, the share doesn't name them as sources.";
+
 /// The places of `item`, the instruction file or the review skill.
 fn places(item: &str) -> &'static [&'static str] {
     if item == SKILL {
         &[".agents/skills/review", ".claude/skills/review"]
     } else {
         &["AGENTS.md"]
+    }
+}
+
+/// Takes the staged copy of `item` as you would: renames `AGENTS.md.incoming`
+/// to `AGENTS.md`, or moves the skill's copy to `.claude/skills/review` and
+/// copies it to `.agents/skills/review`, in place of what was there.
+fn take_staged(checkout: &Checkout, item: &str) {
+    let root = &checkout.root;
+    if item == SKILL {
+        let incoming = root.join(".thencee/incoming/skills/review");
+        for place in places(SKILL) {
+            let _ = fs::remove_dir_all(root.join(place));
+        }
+        copy_folder(&incoming, &root.join(".agents/skills/review"));
+        fs::rename(&incoming, root.join(".claude/skills/review")).unwrap();
+    } else {
+        fs::rename(root.join("AGENTS.md.incoming"), root.join("AGENTS.md")).unwrap();
     }
 }
 
@@ -1552,6 +1578,247 @@ fn share_plan(home: &Home, checkout: &Checkout, project: Option<&str>) -> Run {
 fn last_sources(project: &Project) -> Value {
     let sent = project.server.find("POST", "/v2/sharing/selected");
     sent.last().unwrap().json()["resource"]["contextSources"].clone()
+}
+
+/// A staged copy you took is the item also once the team has a newer
+/// version, which the next pull stages beside it, also a pull that stops
+/// before it saves its record again: a share names it, and in a governed
+/// project, one stops once the project no longer shows it.
+#[test]
+fn a_taken_copy_stays_the_item_when_the_team_updates_it() {
+    for (item, stopped) in [
+        (AGENTS, false),
+        (AGENTS, true),
+        (SKILL, false),
+        (SKILL, true),
+    ] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        if item == SKILL {
+            // Skill folders of yours, so the pull stages the team's.
+            for place in places(SKILL) {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+        }
+        pull(&home, &checkout);
+        take_staged(&checkout, item);
+        let file = if item == SKILL {
+            "SKILL.md"
+        } else {
+            "content.md"
+        };
+        project.update(item, &[(file, "Newer team version.\n")]);
+        match stopped {
+            true => stopped_pull(&home, &checkout),
+            false => drop(pull(&home, &checkout)),
+        }
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let sources = last_sources(&project);
+        assert!(
+            sources.as_array().unwrap().contains(&json!(item)),
+            "{sources}"
+        );
+
+        project.hide(item);
+        pull(&home, &checkout);
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        let (what, named) = match places(item) {
+            [place] => ("item", place.to_string()),
+            all => ("items", all.join(", ")),
+        };
+        run.fails_with(
+            "failed",
+            &format!("Can't share “next”: you can no longer read the shared {what} thencee pulled to {named},"),
+        );
+    }
+}
+
+/// A staged copy you took of an item the team then deleted stays the item
+/// while it is there, also once a pull finds the item deleted: a share
+/// leaves it out and says so, as it does for a file a pull wrote.
+#[test]
+fn a_taken_copy_of_a_deleted_item_is_noted() {
+    for item in [AGENTS, SKILL] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        if item == SKILL {
+            for place in places(SKILL) {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+        }
+        pull(&home, &checkout);
+        project.delete(item);
+        take_staged(&checkout, item);
+        pull(&home, &checkout);
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let (what, it, source) = match places(item) {
+            [place] => (
+                format!("the shared item thencee pulled to {place}"),
+                "it",
+                "a source",
+            ),
+            all => (
+                format!("the shared items thencee pulled to {}", all.join(", ")),
+                "them",
+                "sources",
+            ),
+        };
+        assert_eq!(
+            run.json()["warnings"],
+            json!([format!(
+                "The team deleted {what}, so, as in Orka for Mac, the share doesn't name {it} as {source}."
+            )])
+        );
+    }
+}
+
+/// A skill that a pull wrote and that you change all of before the next
+/// pull is still the item once that pull stopped before it saved its record
+/// again: in a governed project a share stops once the project no longer
+/// shows it, as it does for a skill a whole pull wrote.
+#[test]
+fn a_skill_a_stopped_pull_wrote_stays_the_item_once_you_change_it() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    for place in places(SKILL) {
+        checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        checkout.write(&format!("{place}/scripts/check.sh"), "exit 1\n");
+    }
+    project.hide(SKILL);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    run.fails_with(
+        "failed",
+        "Can't share “next”: you can no longer read the shared items thencee pulled to \
+         .agents/skills/review, .claude/skills/review,",
+    );
+    assert!(!project.server.requests().iter().any(sends));
+}
+
+/// A skill that a pull which stopped on the way wrote, and whose SKILL.md
+/// you then changed, is still the item once the team deletes it: the pull
+/// that finds it deleted keeps the folders, as they have a file the record
+/// doesn't name, and a share says the team deleted the skill.
+#[test]
+fn a_skill_a_stopped_pull_wrote_and_you_changed_is_noted_once_deleted() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        let (home, checkout) = linked(&project);
+        stopped_pull(&home, &checkout);
+        for place in places(SKILL) {
+            checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        }
+        project.delete(SKILL);
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            assert_eq!(
+                checkout.read(&format!("{place}/SKILL.md")),
+                "My review skill.\n"
+            );
+        }
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.json()["warnings"], json!([DELETED_SKILL]));
+    }
+}
+
+/// In a governed project, a staged copy you took and then changed may hold
+/// the item's text, so until the item's next pull it counts: a share stops
+/// once the project no longer shows the item, rather than send what you made
+/// of it without a word. The next pull that has the item records the place
+/// as yours, as it does a staged copy you change before then, and a share
+/// after it doesn't count the place.
+#[test]
+fn a_taken_copy_you_change_counts_until_the_items_next_pull() {
+    for (item, pulled) in [
+        (AGENTS, false),
+        (AGENTS, true),
+        (SKILL, false),
+        (SKILL, true),
+    ] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        if item == SKILL {
+            for place in places(SKILL) {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+        }
+        pull(&home, &checkout);
+        take_staged(&checkout, item);
+        for place in places(item) {
+            let file = match item == SKILL {
+                true => format!("{place}/SKILL.md"),
+                false => place.to_string(),
+            };
+            checkout.write(&file, "My version of the team's text.\n");
+        }
+        if pulled {
+            pull(&home, &checkout);
+        }
+        project.hide(item);
+        let run = share_plan(&home, &checkout, None);
+        if pulled {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["warnings"], json!([]));
+        } else {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            assert!(!project.server.requests().iter().any(sends));
+        }
+    }
+}
+
+/// In a governed project, no pull replaces a staged copy you changed, so
+/// the place beside it keeps counting as the item past the item's next
+/// pull: a share stops once the project no longer shows the item. Once you
+/// delete that copy, the next pull stages it again, and the place is yours.
+#[test]
+fn a_staged_copy_you_change_keeps_the_place_beside_it_counted() {
+    for deleted in [false, true] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        checkout.write("AGENTS.md", "My instructions.\n");
+        pull(&home, &checkout);
+        checkout.write("AGENTS.md.incoming", "The team's text, as I merged it.\n");
+        if deleted {
+            fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+        }
+        pull(&home, &checkout);
+        project.hide(AGENTS);
+        let run = share_plan(&home, &checkout, None);
+        if deleted {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["warnings"], json!([]));
+        } else {
+            assert_eq!(
+                checkout.read("AGENTS.md.incoming"),
+                "The team's text, as I merged it.\n"
+            );
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            assert!(!project.server.requests().iter().any(sends));
+        }
+    }
+}
+
+/// A pull stopped after it staged a copy still counts that copy as staged
+/// once you take it, so in a governed project a share stops once the
+/// project no longer shows the item.
+#[test]
+fn a_copy_a_stopped_pull_staged_counts_once_you_take_it() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    take_staged(&checkout, AGENTS);
+    project.hide(AGENTS);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    run.fails_with(
+        "failed",
+        "Can't share “next”: you can no longer read the shared item thencee pulled to AGENTS.md,",
+    );
 }
 
 /// What a pull put here stays its project's. Once you link the checkout to
@@ -2003,7 +2270,8 @@ fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
 }
 
 /// A deleted skill stays whole when you added a file to its folder, as the
-/// app compares the whole folder, and the folder is yours from then on.
+/// app compares the whole folder, and the folder is yours from then on,
+/// though a share still says the team deleted the skill while it's there.
 #[test]
 fn a_file_you_added_keeps_a_deleted_skill_whole() {
     let project = Project::start(false);
@@ -2056,7 +2324,6 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
             .as_object()
             .unwrap()
             .keys()
-            .chain(state["items"].as_object().unwrap().keys())
             .any(|path| path.contains("skills/review"))
     };
     assert!(!recorded(&state), "{state}");
@@ -2064,6 +2331,9 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
     assert_eq!(output["kept"], json!([]));
     assert_eq!(output["removed"], json!([]));
     assert_eq!(files(&checkout.root), now);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["warnings"], json!([DELETED_SKILL]));
 }
 
 /// A new skill can take a deleted skill's folder. The folder is the new
@@ -2202,8 +2472,9 @@ fn a_new_skill_is_staged_beside_a_renamed_skills_folder_you_added_to() {
 const ADDED: &str = ".claude/skills/review/local-config.json";
 
 /// The review folders you added `ADDED` to stay as they were, and yours:
-/// thencee records nothing in them and Git shows them. The new skill waits
-/// in `.thencee/incoming/skills/review/`.
+/// thencee records none of their files and Git shows them, though they're
+/// still the old skill, which a share counts while they're there. The new
+/// skill waits in `.thencee/incoming/skills/review/`.
 fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &Value) {
     assert_eq!(
         output["kept"],
@@ -2240,17 +2511,17 @@ fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &
         assert_eq!(now.get(path), Some(hash), "{path}");
     }
     let state = pull_state(checkout);
-    for map in ["files", "items"] {
-        let recorded: Vec<&String> = state[map]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|path| {
-                path.starts_with(".agents/skills/review")
-                    || path.starts_with(".claude/skills/review")
-            })
-            .collect();
-        assert!(recorded.is_empty(), "{map}: {recorded:?}");
+    let recorded: Vec<&String> = state["files"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|path| {
+            path.starts_with(".agents/skills/review") || path.starts_with(".claude/skills/review")
+        })
+        .collect();
+    assert!(recorded.is_empty(), "{recorded:?}");
+    for place in places(SKILL) {
+        assert_eq!(state["items"][place], SKILL, "{state}");
     }
     assert!(untracked(checkout).contains(&ADDED.to_owned()));
 }
@@ -2876,6 +3147,62 @@ fn an_incoming_file_of_yours_stays_after_a_stopped_pull() {
     assert!(checkout.root.join("AGENTS.md.incoming").exists());
     assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
     assert_eq!(shown(&checkout.root), "?? AGENTS.md.incoming\n");
+}
+
+/// A pull that stops after it writes a file it replaces never names that
+/// file's `<file>.incoming` as staged, as it stages one there only if you
+/// change the file while it runs, nor does the next pull, which settles its
+/// record, also when that one stops too. So one you add there later stays
+/// yours: the next whole pull leaves it alone and says so, and Git shows it.
+#[test]
+fn an_incoming_file_you_add_after_stopped_pulls_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    stopped_pull(&home, &checkout);
+    stopped_pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    checkout.write("AGENTS.md.incoming", "My notes.\n");
+    checkout.write("AGENTS.md", "My rules.\n");
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed = &run.json()["failed"][0];
+    assert_eq!(failed["path"], "AGENTS.md", "{}", run.stdout);
+    assert!(
+        failed["reason"].as_str().unwrap().starts_with(
+            "AGENTS.md.incoming is already there, and thencee has no record of staging it"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "My notes.\n");
+    assert!(untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+}
+
+/// A skill's staged copy goes whole: a pull that stops after it stages a
+/// version with fewer files than the copy before keeps none of the old
+/// copy's files in its record, so the next pull stages a newer version in
+/// its place, rather than take the copy for one you changed.
+#[test]
+fn a_skill_staged_with_fewer_files_by_a_stopped_pull_is_staged_again() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    for place in places(SKILL) {
+        checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+    }
+    pull(&home, &checkout);
+    let copy = ".thencee/incoming/skills/review";
+    project.update(SKILL, &[("notes.md", "Notes.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(&format!("{copy}/notes.md")), "Notes.\n");
+    project.replace(SKILL, &[("SKILL.md", "Review v3.\n")]);
+    stopped_pull(&home, &checkout);
+    assert!(!checkout.root.join(copy).join("notes.md").exists());
+    project.replace(SKILL, &[("SKILL.md", "Review v4.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(checkout.read(&format!("{copy}/SKILL.md")), "Review v4.\n");
 }
 
 /// How a pull is stopped on the way.

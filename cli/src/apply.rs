@@ -98,6 +98,14 @@ pub struct Pending {
     /// The shared item behind each file in `staged`.
     #[serde(default)]
     pub staged_items: BTreeMap<String, String>,
+    /// The files in `staged` that it writes only if you change the file it
+    /// writes in their place while it runs.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub instead: BTreeSet<String>,
+    /// The places that hold the copy the last pull staged there, which you
+    /// took, where it stages a newer version: their items, which they stay.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub taken: BTreeMap<String, String>,
 }
 
 impl State {
@@ -123,44 +131,66 @@ impl State {
 
     /// The record once the pull that saved it made its pending writes, as
     /// far as `found` says what a file holds: one that holds the hash the
-    /// pull was writing is thencee's. A staged copy that is missing counts
-    /// for nothing, also where the record had it, as the pull removes one
-    /// before it writes it again. Any other file stays as the record had it:
-    /// one you deleted, or one that holds anything else, whoever wrote it,
-    /// is never taken as thencee's.
+    /// pull was writing is thencee's. Any other file stays as the record had
+    /// it: one you deleted, or one that holds anything else, whoever wrote
+    /// it, is never taken as thencee's. Where one is there, though, its place
+    /// is the item, as `share` counts it, also when you changed it, as a file
+    /// a pull wrote stays the item once you change it. A staged copy counts
+    /// whole, a skill's being a folder: one that holds what the pull was
+    /// staging takes the place of the one the record had, and so does one
+    /// that is gone, as one you took or deleted, which `share` goes by, but
+    /// for one the pull would write only if you changed a file meanwhile.
     pub fn settled(mut self, found: impl Fn(&str, &str) -> Found) -> State {
         let Some(pending) = self.pending.take() else {
             return self;
         };
-        let mut written = BTreeSet::new();
+        let (mut written, mut there) = (BTreeSet::new(), BTreeSet::new());
         for (path, hash) in pending.files {
-            if found(&path, &hash) == Found::Same {
-                written.insert(path.clone());
-                self.files.insert(path, hash);
+            match found(&path, &hash) {
+                Found::Same => {
+                    written.insert(path.clone());
+                    self.files.insert(path, hash);
+                }
+                Found::Different => {
+                    there.insert(path);
+                }
+                Found::Missing => {}
             }
         }
         for (path, id) in pending.items {
             let prefix = format!("{path}/");
-            if written
-                .iter()
-                .any(|file| *file == path || file.starts_with(&prefix))
-            {
+            let under = |file: &String| *file == path || file.starts_with(&prefix);
+            if written.iter().any(under) {
                 self.items.insert(path, id);
+            } else if there.iter().any(under) {
+                self.items.entry(path).or_insert(id);
             }
         }
+        self.items.extend(pending.taken);
+        let mut copies: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (path, hash) in pending.staged {
-            match found(&path, &hash) {
-                Found::Same => {
-                    if let Some(id) = pending.staged_items.get(&path) {
-                        self.staged_items.insert(path.clone(), id.clone());
-                    }
-                    self.staged.insert(path, hash);
+            copies
+                .entry(shown_staged(&path))
+                .or_default()
+                .push((path, hash));
+        }
+        for (copy, files) in copies {
+            let found: Vec<Found> = files.iter().map(|(path, hash)| found(path, hash)).collect();
+            let made = found.iter().all(|found| *found == Found::Same);
+            let gone = found.iter().all(|found| *found == Found::Missing)
+                && !files.iter().any(|(path, _)| pending.instead.contains(path));
+            if !made && !gone {
+                continue;
+            }
+            let within =
+                |path: &String| *path == copy || copy.ends_with('/') && path.starts_with(&copy);
+            self.staged.retain(|path, _| !within(path));
+            self.staged_items.retain(|path, _| !within(path));
+            for (path, hash) in files {
+                if let Some(id) = pending.staged_items.get(&path) {
+                    self.staged_items.insert(path.clone(), id.clone());
                 }
-                Found::Missing => {
-                    self.staged.remove(&path);
-                    self.staged_items.remove(&path);
-                }
-                Found::Different => {}
+                self.staged.insert(path, hash);
             }
         }
         self
@@ -472,6 +502,16 @@ pub fn decide(
             &pending.staged,
         )
         .unwrap_or_else(|error| Step::Leave(Outcome::Failed(error.message)));
+        // A staged copy you took stays the item where a newer version goes
+        // beside it, as `apply` records it, also in a skill's other folder,
+        // whose copy the first one stages.
+        if let (Step::Stage(staging) | Step::Leave(Outcome::Staged(staging)), Some(id)) =
+            (&step, &unit.resource_id)
+        {
+            if staging.beside && holds_staged(root, unit, &previous.staged) {
+                pending.taken.insert(unit.path.clone(), id.clone());
+            }
+        }
         let staged = match &step {
             Step::Write(_, current) => {
                 pending.files.extend(
@@ -508,6 +548,9 @@ pub fn decide(
     // Only now: `stage` takes what `pending` stages for what this pull
     // stages already.
     for (path, hash) in instead.staged {
+        if !pending.staged.contains_key(&path) {
+            pending.instead.insert(path.clone());
+        }
         pending.staged.entry(path).or_insert(hash);
     }
     for (path, id) in instead.staged_items {
@@ -622,16 +665,19 @@ pub fn apply(
             }
         };
         // A staged copy you took is still the item, as `share` counts it,
-        // for as long as it is here: a governed project's instruction files
-        // only ever arrive that way.
+        // until a pull finds it gone: a governed project's instruction files
+        // only ever arrive that way. It is one a pull recorded as the item,
+        // or one that holds what the last pull staged, also when a newer
+        // version waits beside it now.
         let id = unit.resource_id.as_ref();
         let before = previous.items.get(&unit.path);
+        let took = || holds_staged(root, unit, &previous.staged);
         let taken = match &outcome {
             Outcome::Unchanged => staged_before(unit, &previous.staged) || before == id,
-            Outcome::Staged(staging) => staging.beside && before == id,
+            Outcome::Staged(staging) => staging.beside && (before == id || took()),
             // A pull that fails the item leaves such a copy as it was.
             Outcome::Failed(_) => {
-                before == id && fs::symlink_metadata(root.join(&unit.path)).is_ok()
+                fs::symlink_metadata(root.join(&unit.path)).is_ok() && (before == id || took())
             }
             _ => false,
         };
@@ -716,8 +762,8 @@ pub fn apply(
         let left = left(path);
         if left.is_empty() {
             // A staged copy you took, which records no file of thencee's, is
-            // still the item, as `share` counts it, for as long as it is here,
-            // also once this pull leaves the item out.
+            // still the item, as `share` counts it, until a pull finds it
+            // gone, also once this pull leaves the item out.
             if recorded(&previous.files, path).is_empty()
                 && fs::symlink_metadata(root.join(path)).is_ok()
             {
@@ -782,17 +828,18 @@ pub fn apply(
                     file,
                     reason,
                 });
-                // A folder you added files to is yours from now on, so it is
-                // no longer recorded: Git shows it and no pull removes it.
-                if reason == Reason::Unrecorded {
-                    continue;
-                }
+                // It stays the item, as `share` counts it, while it is here.
                 for path in paths {
                     items
                         .entry(path.to_owned())
                         .or_insert_with(|| id.to_owned());
                 }
-                carried.extend(left);
+                // A folder you added files to is yours from now on, so its
+                // files are no longer recorded: Git shows it and no pull
+                // removes it.
+                if reason != Reason::Unrecorded {
+                    carried.extend(left);
+                }
             }
             None => {
                 for path in present {
@@ -828,6 +875,11 @@ pub fn apply(
         {
             remove(root, path)?;
         }
+    }
+    // A copy you took of a deleted item's staged version stays the item, as
+    // `share` counts it, while it is there, as one a pull recorded does.
+    for (place, id) in taken(root, previous, |id| deleted.contains(id)) {
+        items.entry(place).or_insert(id);
     }
     // The items that another project's pull put here keep their project.
     let projects = previous
@@ -880,6 +932,44 @@ fn staged_before(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
         .iter()
         .zip(unit.incoming_files())
         .all(|(file, incoming)| staged.get(&incoming.path) == Some(&file.hash))
+}
+
+/// The places that hold every file of a staged copy that `state` records,
+/// of the items that `of` picks, with their item: where you took the copy,
+/// `X` for `X.incoming`, or a skill folder of its name for a skill's copy.
+pub fn taken(root: &Path, state: &State, of: impl Fn(&str) -> bool) -> BTreeMap<String, String> {
+    let mut copies: BTreeMap<(String, &str), Vec<(String, &str)>> = BTreeMap::new();
+    for (path, id) in &state.staged_items {
+        let Some(hash) = state.staged.get(path).filter(|_| of(id)) else {
+            continue;
+        };
+        for (place, file) in crate::layout::taken_places(path) {
+            copies.entry((place, id)).or_default().push((file, hash));
+        }
+    }
+    copies
+        .into_iter()
+        .filter(|(_, files)| {
+            files.iter().all(|(file, hash)| {
+                files::safe_relative(file).is_ok()
+                    && matches!(compare(root, file, hash), Ok(Found::Same))
+            })
+        })
+        .map(|((place, id), _)| (place, id.to_owned()))
+        .collect()
+}
+
+/// Whether the unit's place holds every file that the last pull staged for
+/// it, as `staged` says: a staged copy you took, whatever version the unit
+/// has now.
+fn holds_staged(root: &Path, unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
+    let incoming = unit.incoming();
+    let copy = recorded(staged, &incoming);
+    !copy.is_empty()
+        && copy.iter().all(|(path, hash)| {
+            let place = format!("{}{}", unit.path, &path[incoming.len()..]);
+            matches!(compare(root, &place, hash), Ok(Found::Same))
+        })
 }
 
 /// Whether a local copy that matches this version is the staged copy,
@@ -1932,9 +2022,14 @@ mod tests {
     }
 
     /// A pending write counts only where the file holds what it was
-    /// writing. One that holds anything else leaves the record as it was,
-    /// and one that is missing counts for nothing, also where the record had
-    /// it, as a staged skill the pull removed before it staged it again.
+    /// writing, and one that holds anything else leaves the record's files
+    /// as they were, though its place is the item where none was. A missing
+    /// file counts for nothing, but a missing staged copy counts as staged,
+    /// as one you took or deleted, which `share` goes by, unless the pull
+    /// would stage it only if you changed a file meanwhile. A skill's staged
+    /// copy counts whole: one that is all there takes the place of the one
+    /// the record had, and one that is partly there leaves the record as it
+    /// was. A copy you took stays the item.
     #[test]
     fn pending_writes_count_only_where_they_were_made() {
         let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
@@ -1943,29 +2038,72 @@ mod tests {
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
                 .collect()
         };
+        let skill = |name: &str, file: &str| format!("{INCOMING_SKILLS}/{name}/{file}");
+        let (s_skill, s_old, s_new) = (
+            skill("s", "SKILL.md"),
+            skill("s", "a.sh"),
+            skill("s", "b.sh"),
+        );
+        let (t_skill, t_old) = (skill("t", "SKILL.md"), skill("t", "old.md"));
         let state = State {
             files: map(&[("b", "old"), ("c", "old")]),
             items: map(&[("b", "B")]),
-            staged: map(&[("e.incoming", "old"), ("f.incoming", "old")]),
-            staged_items: map(&[("e.incoming", "E"), ("f.incoming", "F")]),
+            staged: map(&[
+                ("e.incoming", "old"),
+                ("f.incoming", "old"),
+                (&s_skill, "old"),
+                (&s_old, "old"),
+                (&t_skill, "old"),
+                (&t_old, "old"),
+            ]),
+            staged_items: map(&[
+                ("e.incoming", "E"),
+                ("f.incoming", "F"),
+                (&s_skill, "S1"),
+                (&s_old, "S1"),
+                (&t_skill, "T"),
+                (&t_old, "T"),
+            ]),
             pending: Some(Pending {
-                files: map(&[("a", "1"), ("b", "2"), ("c", "3"), ("skill/x", "4")]),
+                files: map(&[
+                    ("a", "1"),
+                    ("b", "2"),
+                    ("c", "3"),
+                    ("skill/x", "4"),
+                    ("y", "12"),
+                ]),
                 staged: map(&[
                     ("d.incoming", "5"),
                     ("e.incoming", "6"),
                     ("f.incoming", "7"),
+                    ("g.incoming", "8"),
+                    (&s_skill, "9"),
+                    (&s_new, "10"),
+                    (&t_skill, "11"),
                 ]),
-                items: map(&[("a", "A"), ("b", "B2"), ("c", "C"), ("skill", "S")]),
+                items: map(&[
+                    ("a", "A"),
+                    ("b", "B2"),
+                    ("c", "C"),
+                    ("skill", "S"),
+                    ("y", "Y"),
+                ]),
                 staged_items: map(&[
                     ("d.incoming", "D"),
                     ("e.incoming", "E"),
                     ("f.incoming", "F"),
+                    ("g.incoming", "G"),
+                    (&s_skill, "S1"),
+                    (&s_new, "S1"),
+                    (&t_skill, "T"),
                 ]),
+                instead: BTreeSet::from(["g.incoming".to_owned()]),
+                taken: map(&[("h", "H")]),
             }),
             ..State::default()
         };
-        let made = ["a", "skill/x", "d.incoming"];
-        let gone = ["c", "f.incoming"];
+        let made = ["a", "skill/x", "d.incoming", &s_skill, &t_skill];
+        let gone = ["c", "f.incoming", "g.incoming", &s_new];
         let settled = state.settled(|path, _| {
             if made.contains(&path) {
                 Found::Same
@@ -1981,15 +2119,35 @@ mod tests {
         );
         assert_eq!(
             settled.items,
-            map(&[("a", "A"), ("b", "B"), ("skill", "S")])
+            map(&[
+                ("a", "A"),
+                ("b", "B"),
+                ("h", "H"),
+                ("skill", "S"),
+                ("y", "Y")
+            ])
         );
         assert_eq!(
             settled.staged,
-            map(&[("d.incoming", "5"), ("e.incoming", "old")])
+            map(&[
+                ("d.incoming", "5"),
+                ("e.incoming", "old"),
+                ("f.incoming", "7"),
+                (&s_skill, "old"),
+                (&s_old, "old"),
+                (&t_skill, "11"),
+            ])
         );
         assert_eq!(
             settled.staged_items,
-            map(&[("d.incoming", "D"), ("e.incoming", "E")])
+            map(&[
+                ("d.incoming", "D"),
+                ("e.incoming", "E"),
+                ("f.incoming", "F"),
+                (&s_skill, "S1"),
+                (&s_old, "S1"),
+                (&t_skill, "T"),
+            ])
         );
         assert!(settled.pending.is_none());
     }

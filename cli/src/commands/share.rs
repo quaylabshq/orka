@@ -7,7 +7,7 @@ use crate::config;
 use crate::error::{may_hold_secret, Error, Result};
 use crate::files::{self, Captured};
 use crate::git;
-use crate::layout::{self, INCOMING_SKILLS, INSTRUCTION_NAMES, SKILL_FOLDERS};
+use crate::layout::{self, INSTRUCTION_NAMES, SKILL_FOLDERS};
 use crate::memory;
 use crate::paths::{self, display};
 use crate::resources;
@@ -105,11 +105,12 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
     let snapshot = snapshot::fetch(&signed.api, &project_id)?;
+    let governed = snapshot.governed || row["governed"] == true;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
     let sources = context_sources(
         &root,
         &here,
-        &project_id,
+        (&project_id, governed),
         link.as_ref().map(|link| link.project_id.as_str()),
         &snapshot,
     )?;
@@ -173,7 +174,6 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             category_words(&resource)
         )));
     }
-    let governed = snapshot.governed || row["governed"] == true;
     let warnings = sources.missing(&title, governed)?;
     for warning in &warnings {
         let _ = writeln!(io::stderr(), "Note: {}", one_line(warning));
@@ -419,11 +419,13 @@ fn instruction_counts(root: &Path, cwd: &Path, path: &str) -> bool {
 /// and those the project no longer shows you or that the team deleted. Like
 /// the app, which keeps them for each project, it counts none that a pull
 /// for another project put here, and, without a record, none for a share to
-/// another project than the one the checkout is `linked` to.
+/// another project than the one the checkout is `linked` to. In a `governed`
+/// project it never counts fewer: there it also counts whatever is at a
+/// place whose staged copy is gone or changed.
 fn context_sources(
     root: &Path,
     cwd: &Path,
-    project: &str,
+    (project, governed): (&str, bool),
     linked: Option<&str>,
     snapshot: &snapshot::Snapshot,
 ) -> Result<Sources> {
@@ -441,9 +443,10 @@ fn context_sources(
         .filter(|(_, id)| pulled.project_of(id) == project)
         .map(|(path, id)| (path.clone(), id.clone()))
         .collect();
-    // A staged copy you took since the last pull staged it is the item too:
-    // the next pull records it with the items.
-    places.extend(taken(root, &pulled, project));
+    // A staged copy you took since the last pull staged it is the item too,
+    // as the next pull records it, and in a governed project, so is what is
+    // where a staged copy is gone or changed.
+    places.extend(taken(root, &pulled, project, governed));
     let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
     for (path, id) in &places {
         if !could_count(root, cwd, path) {
@@ -581,45 +584,39 @@ fn keep_sources(resource: &mut Value, snapshot: &snapshot::Snapshot, governed: b
 /// what thencee `pulled` here names, with its item: the place it was staged
 /// for, `X` for `X.incoming`, or a skill folder of its name for a skill's
 /// copy in `.thencee/incoming/skills/`, now holding every file of the copy as
-/// it was staged.
-fn taken(root: &Path, pulled: &apply::State, project: &str) -> BTreeMap<String, String> {
-    // Each copy's files where they'd be taken, by place and item.
-    let mut copies: BTreeMap<(String, &str), Vec<(String, &str)>> = BTreeMap::new();
-    for (path, id) in &pulled.staged_items {
-        let Some(hash) = pulled.staged.get(path) else {
-            continue;
-        };
-        if pulled.project_of(id) != project {
-            continue;
-        }
-        let skill = path
-            .strip_prefix(&format!("{INCOMING_SKILLS}/"))
-            .and_then(|rest| rest.split_once('/'));
-        let places: Vec<(String, String)> = match skill {
-            Some((name, file)) => SKILL_FOLDERS
-                .iter()
-                .map(|folder| {
-                    (
-                        format!("{folder}/{name}"),
-                        format!("{folder}/{name}/{file}"),
-                    )
-                })
-                .collect(),
-            None => path
-                .strip_suffix(".incoming")
-                .map(|place| (place.to_owned(), place.to_owned()))
-                .into_iter()
-                .collect(),
-        };
-        for (place, file) in places {
-            copies.entry((place, id)).or_default().push((file, hash));
+/// it was staged. In a `governed` project, also each such place that holds
+/// anything while its staged copy is gone or changed, as you may have taken
+/// it and changed it.
+fn taken(
+    root: &Path,
+    pulled: &apply::State,
+    project: &str,
+    governed: bool,
+) -> BTreeMap<String, String> {
+    let ours = |id: &str| pulled.project_of(id) == project;
+    let mut places = apply::taken(root, pulled, ours);
+    if governed {
+        for (path, id) in &pulled.staged_items {
+            let Some(hash) = pulled.staged.get(path) else {
+                continue;
+            };
+            if !ours(id) || holds(root, path, hash) {
+                continue;
+            }
+            for (place, _) in layout::taken_places(path) {
+                if here(root, &place) {
+                    places.entry(place).or_insert_with(|| id.clone());
+                }
+            }
         }
     }
-    copies
-        .into_iter()
-        .filter(|(_, files)| files.iter().all(|(file, hash)| holds(root, file, hash)))
-        .map(|((place, id), _)| (place, id.to_owned()))
-        .collect()
+    places
+}
+
+/// Whether something is at `relative` in the checkout.
+fn here(root: &Path, relative: &str) -> bool {
+    files::safe_relative(relative)
+        .is_ok_and(|relative| fs::symlink_metadata(root.join(relative)).is_ok())
 }
 
 /// Whether the checkout's file at `relative` is a regular file with `hash`.
