@@ -71,7 +71,8 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          changed=$(git diff --name-only "$BASE"..."$HEAD_SHA" -- apps/mac/src)
+          # Rename detection would fetch file contents the partial clone left out.
+          changed=$(git diff --no-renames --name-only "$BASE"..."$HEAD_SHA" -- apps/mac/src)
           if [[ -z "$changed" ]]; then
             exit 0
           fi
