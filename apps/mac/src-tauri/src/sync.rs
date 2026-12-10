@@ -2248,6 +2248,13 @@ async fn workspace_cycle(
             return Err(SCOPE_CHANGED.into());
         }
     }
+    // A job keeps its claim and any cancel of it only while it holds this
+    // lock, so a claim or a cancel left now is one a crash left. Either would
+    // stop a headless pass at each stage, so it clears them as the app's sync
+    // worker does before each round.
+    if headless.is_some() {
+        SyncQueue::recover(&db, SyncQueue::now())?;
+    }
     // A headless pass over one project checks the project once it has
     // refreshed the project list, so it finds one joined since the last pass.
     let headless_project = project_filter.filter(|_| headless.is_some());

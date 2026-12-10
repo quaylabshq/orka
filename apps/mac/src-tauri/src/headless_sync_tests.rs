@@ -912,6 +912,53 @@ fn a_pass_yields_to_a_waiting_project_operation_until_wait() {
 }
 
 #[test]
+fn a_cancel_left_by_a_crash_doesn_t_keep_a_sync_waiting() {
+    use crate::sync_queue::{Priority, SyncQueue};
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let catalog = format!("GET {}", projects::CATALOG_PATH);
+    for scope in [None, Some(project.as_str())] {
+        // The app claimed a sync of the project, its user cancelled it, and
+        // the app quit before the job settled. `i64::MAX` marks a claimed row.
+        SyncQueue::request(&f.db, &project, Priority::User, "sync now").unwrap();
+        f.db.execute(
+            "UPDATE sync_queue SET not_before=?1 WHERE project=?2",
+            rusqlite::params![i64::MAX, project],
+        )
+        .unwrap();
+        SyncQueue::mark_cancelled(&f.db, &project).unwrap();
+        let before = service.routes().len();
+        let mut flags = vec!["--json", "--expect-account", &owner, "--wait", "2"];
+        flags.extend(scope.into_iter().flat_map(|id| ["--project", id]));
+        let (code, output) = exit(&parse(&flags).unwrap().execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        let routes = service.routes()[before..].to_vec();
+        for route in ["POST /v2/devices", catalog.as_str()] {
+            assert_eq!(
+                routes.iter().filter(|sent| *sent == route).count(),
+                1,
+                "{routes:?}"
+            );
+        }
+        // The cancelled job stays cancelled: its claimed row is gone.
+        assert_eq!(
+            db::get(&f.db, &format!("syncClaim:{project}")).unwrap(),
+            Value::Null
+        );
+        let claimed: i64 =
+            f.db.query_row(
+                "SELECT count(*) FROM sync_queue WHERE not_before=?",
+                [i64::MAX],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(claimed, 0);
+    }
+}
+
+#[test]
 fn a_sync_waits_for_another_to_finish_then_runs() {
     let mut f = Fixture::new();
     let service = Service::start(vec![f.project.clone()]);
