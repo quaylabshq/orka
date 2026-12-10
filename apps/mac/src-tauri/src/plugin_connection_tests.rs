@@ -532,12 +532,17 @@ fn sign_in_connector_fixture(f: &Fixture) {
     .unwrap();
 }
 
-/// Signs in and returns a function that registers a new helper of this test's
-/// assistant, as the broker does when a bridge starts.
-fn connector_registration(f: &Fixture) -> fn() -> Value {
+/// Signs in to a service, as registering a connector needs.
+fn sign_in_connectors(f: &Fixture) {
     crate::env::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
     sign_in_connector_fixture(f);
+}
+
+/// Signs in and returns a function that registers a new helper of this test's
+/// assistant, as the broker does when a bridge starts.
+fn connector_registration(f: &Fixture) -> fn() -> Value {
+    sign_in_connectors(f);
     || {
         let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
         let peer = Peer {
@@ -596,6 +601,56 @@ fn connectors_that_start_together_all_register() {
             && request["requestId"] == requests[0]["requestId"]),
         "{requests:?}"
     );
+}
+
+#[test]
+fn connections_are_reviewed_while_a_project_syncs() {
+    let f = Fixture::new();
+    sign_in_connectors(&f);
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let register = || {
+        let id = Uuid::new_v4().to_string();
+        let app = Some(AssistantApp::Codex);
+        plugin_connection::initialize_session(&id, &"e".repeat(64), "Codex", &peer, app).unwrap()
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let review = |operation: &str, input: Value| {
+        runtime
+            .block_on(plugin_connection::plugin_authorization(
+                operation.into(),
+                input,
+            ))
+            .unwrap()
+    };
+    let sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    // A verified assistant's first request opens the approval dialog, which
+    // previews it and can cancel it.
+    let first = register();
+    assert_eq!(first["raiseConsent"], true);
+    let shown = review(
+        "preview",
+        json!({"requestId":first["requestId"],"automatic":true}),
+    );
+    assert_eq!(shown["verified"], true);
+    assert_eq!(
+        review("cancel", json!({"requestId":first["requestId"]})),
+        json!({"cancelled":true})
+    );
+    let second = register();
+    assert_eq!(
+        review(
+            "approve",
+            json!({"requestId":second["requestId"],"scopes":["orka.read"]})
+        ),
+        json!({"approved":true})
+    );
+    drop(sync);
 }
 
 #[tokio::test]
