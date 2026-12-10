@@ -55,10 +55,17 @@ export function tokenizeMarkdown(source: string): Token[][] {
         ];
       return [{ kind: "string", text: line }];
     }
-    const fenceMatch = /^\s*(```|~~~)/.exec(line);
+    const fenceMatch = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
     if (fenceMatch) {
-      if (fence === null) fence = fenceMatch[1];
-      else if (fence === fenceMatch[1]) fence = null;
+      const [, marker, rest] = fenceMatch;
+      if (fence === null) fence = marker;
+      else if (
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        !rest.trim()
+      )
+        fence = null;
+      else return [{ kind: "text", text: line }];
       return [{ kind: "punct", text: line }];
     }
     if (fence !== null) return [{ kind: "text", text: line }];
