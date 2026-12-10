@@ -36,6 +36,18 @@ pub(crate) async fn drain_outbox_once(owner: &str, project: &Value) -> Result<bo
     Ok(flow.is_break() || !pass.deferred.is_empty())
 }
 
+/// How many uploads one pass over a project's queued uploads counts as pushed,
+/// as a headless sync counts them.
+#[cfg(all(test, unix))]
+pub(crate) async fn pushed_once(owner: &str, project: &Value) -> Result<usize> {
+    let mut db = db::open()?;
+    let mut moved = HashMap::new();
+    let mut pass = SyncPass::new(&mut db, owner, None);
+    pass.moved = Some(&mut moved);
+    let _ = pass.drain_outbox(project).await?;
+    Ok(moved.values().map(|moved| moved.pushed).sum())
+}
+
 pub(crate) const SESSION_CONFLICT_CHANGED: &str = "409: Conflict changed; refresh before resolving";
 pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
@@ -2054,9 +2066,101 @@ pub async fn once() -> Result<()> {
     cycle().await.map(|_| ())
 }
 pub(crate) async fn onboarding_once(scope: Option<(&str, &str)>) -> Result<()> {
-    match workspace_cycle(Ok(()), scope, None, None).await? {
+    match workspace_cycle(Ok(()), scope, None, None, None).await? {
         WorkspaceSync::Complete(_) => Ok(()),
         WorkspaceSync::Yielded => Err("A sync or project operation is in progress".into()),
+    }
+}
+
+/// The error of a pass whose account or service is no longer the selected one.
+pub(crate) const SCOPE_CHANGED: &str = "Account or service changed. Reopen onboarding.";
+
+/// What one project moved in a headless pass: updates the pull brought and
+/// this machine applied, and uploads the service accepted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Moved {
+    pub(crate) pulled: usize,
+    pub(crate) pushed: usize,
+}
+
+/// The error of a headless pass that other syncs or project operations kept
+/// waiting longer than it may wait.
+pub(crate) const SYNC_BUSY: &str =
+    "Orka is still busy with another sync or project operation. Try again after it finishes.";
+
+/// The error of a headless pass that stopped waiting because an app update
+/// started to install. The installer waits for this process to exit.
+pub(crate) const UPDATE_PENDING: &str = "Orka is installing an update. Try again in a minute.";
+
+/// Waits a moment for another sync or project operation, out of the time
+/// `left` that a headless pass may still wait: not while an app update
+/// installs, and not once that time is spent.
+async fn keep_waiting(left: &mut Duration) -> Result<()> {
+    if crate::host::get().update_pending() {
+        return Err(UPDATE_PENDING.into());
+    }
+    if left.is_zero() {
+        return Err(SYNC_BUSY.into());
+    }
+    let started = Instant::now();
+    tokio::time::sleep(Duration::from_millis(250).min(*left)).await;
+    *left = left.saturating_sub(started.elapsed());
+    Ok(())
+}
+
+/// What a headless pass (`--orka-sync` with flags) tracks beyond a normal one.
+pub(crate) struct Headless {
+    /// How much longer the pass may wait for other syncs and project
+    /// operations. Only waiting spends it, not the pass's own work.
+    wait: Duration,
+    /// Whether an attempt registered the device and refreshed the project
+    /// list. An attempt after yielding doesn't do either again.
+    connected: bool,
+    /// What the pass moved, by project.
+    pub(crate) moved: HashMap<String, Moved>,
+}
+
+impl Headless {
+    pub(crate) fn waiting(wait: Duration) -> Self {
+        Self {
+            wait,
+            connected: false,
+            moved: HashMap::new(),
+        }
+    }
+}
+
+/// One pass for `--orka-sync` with flags, for the account and service in
+/// `scope` only. With `project`, it covers that project the way the daemon's
+/// project job does, after refreshing the project list. If the account or
+/// service changes before the pass starts, it fails with [`SCOPE_CHANGED`].
+/// It waits for other syncs and project operations for as long as it may
+/// wait in all, then fails with [`SYNC_BUSY`].
+pub(crate) async fn headless_once(
+    scope: (&str, &str),
+    project: Option<&str>,
+    headless: &mut Headless,
+) -> Result<()> {
+    // Like the daemon's project job, a one-project pass leaves onboarding's
+    // pending folders to the next full one.
+    let preparation = match project {
+        Some(_) => Ok(()),
+        None => prepare_connections().await,
+    };
+    loop {
+        let outcome = workspace_cycle(
+            preparation.clone(),
+            Some(scope),
+            project,
+            None,
+            Some(&mut *headless),
+        )
+        .await?;
+        match outcome {
+            WorkspaceSync::Complete(_) => return Ok(()),
+            // A project operation asked for the workspace: let it finish first.
+            WorkspaceSync::Yielded => keep_waiting(&mut headless.wait).await?,
+        }
     }
 }
 
@@ -2065,25 +2169,27 @@ enum WorkspaceSync {
     Yielded,
 }
 
-async fn cycle() -> Result<bool> {
-    let preparation = crate::onboarding::resume_pending_connections().await;
-    workspace_cycle(
-        preparation.or_else(|error| {
+/// Connects the folders that onboarding left pending. Only a service error
+/// stops the pass that follows; onboarding keeps any other failure.
+async fn prepare_connections() -> Result<()> {
+    crate::onboarding::resume_pending_connections()
+        .await
+        .or_else(|error| {
             if service_error(&error) {
                 Err(error)
             } else {
                 Ok(())
             }
-        }),
-        None,
-        None,
-        None,
-    )
-    .await
-    .map(|outcome| match outcome {
-        WorkspaceSync::Complete(deferred) => deferred,
-        WorkspaceSync::Yielded => true,
-    })
+        })
+}
+
+async fn cycle() -> Result<bool> {
+    workspace_cycle(prepare_connections().await, None, None, None, None)
+        .await
+        .map(|outcome| match outcome {
+            WorkspaceSync::Complete(deferred) => deferred,
+            WorkspaceSync::Yielded => true,
+        })
 }
 struct SyncSlot {
     _file: fs::File,
@@ -2091,6 +2197,12 @@ struct SyncSlot {
 
 impl SyncSlot {
     async fn acquire(base: &Path) -> Result<Self> {
+        Self::acquire_within(base, None).await
+    }
+
+    /// Waits for the slot. With the time `left` that a headless pass may still
+    /// wait, it waits as [`keep_waiting`] allows.
+    async fn acquire_within(base: &Path, mut left: Option<&mut Duration>) -> Result<Self> {
         fs::create_dir_all(base).map_err(|e| e.to_string())?;
         let file = fs::OpenOptions::new()
             .write(true)
@@ -2101,12 +2213,27 @@ impl SyncSlot {
         loop {
             match FileExt::try_lock_exclusive(&file) {
                 Ok(()) => return Ok(Self { _file: file }),
-                Err(e) if crate::compat::lock_is_contended(&e) => {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                }
+                Err(e) if crate::compat::lock_is_contended(&e) => match left.as_deref_mut() {
+                    Some(left) => keep_waiting(left).await?,
+                    None => tokio::time::sleep(Duration::from_millis(250)).await,
+                },
                 Err(e) => return Err(e.to_string()),
             }
         }
+    }
+}
+
+/// Takes the sync slot and the workspace lock for a headless pass, waiting
+/// for another sync or project operation as [`keep_waiting`] allows. It
+/// waits for the workspace without the slot, which other profiles share.
+async fn claim_within(base: &Path, left: &mut Duration) -> Result<(SyncSlot, fs::File)> {
+    loop {
+        let slot = SyncSlot::acquire_within(base, Some(&mut *left)).await?;
+        if let Some(lock) = crate::projects::try_lock()? {
+            return Ok((slot, lock));
+        }
+        drop(slot);
+        keep_waiting(left).await?;
     }
 }
 
@@ -2115,9 +2242,13 @@ async fn workspace_cycle(
     scope: Option<(&str, &str)>,
     project_filter: Option<&str>,
     connection: Option<&crate::plugin_connection::Binding>,
+    mut headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
-    let _slot = SyncSlot::acquire(&db::base_root()?).await?;
-    let _lock = crate::projects::lock()?;
+    let base = db::base_root()?;
+    let (_slot, _lock) = match headless.as_deref_mut() {
+        Some(headless) => claim_within(&base, &mut headless.wait).await?,
+        None => (SyncSlot::acquire(&base).await?, crate::projects::lock()?),
+    };
     if let Some(connection) = connection {
         connection.check_current()?;
     }
@@ -2127,10 +2258,19 @@ async fn workspace_cycle(
     let owner = user.as_str().ok_or("Sign in required")?.to_string();
     if let Some((expected, service)) = scope {
         if owner != expected || db::get(&db, "config")?["apiUrl"] != service {
-            return Err("Account or service changed. Reopen onboarding.".into());
+            return Err(SCOPE_CHANGED.into());
         }
     }
-    if let Some(project) = project_filter {
+    // A job keeps its claim and any cancel of it only while it holds this
+    // lock, so a claim or a cancel left now is one a crash left. Either would
+    // stop a headless pass at each stage, so it clears them as the app's sync
+    // worker does before each round.
+    if headless.is_some() {
+        SyncQueue::recover(&db, SyncQueue::now())?;
+    }
+    // A headless pass over one project checks the project once it has
+    // refreshed the project list, so it finds one joined since the last pass.
+    if let (Some(project), None) = (project_filter, &headless) {
         crate::projects::active(&db, project)?;
     }
     if project_filter.is_none() {
@@ -2138,9 +2278,12 @@ async fn workspace_cycle(
         let _ = crate::account_profile::flush_pending().await;
     }
     progress(&db, "Preparing sync", None, 0, None)?;
-    let result = match preparation {
-        Ok(()) => sync_workspace(&mut db, &owner, project_filter).await,
-        Err(error) => Err(error),
+    let result = match (preparation, headless, project_filter) {
+        (Ok(()), Some(headless), Some(project)) => {
+            sync_one_project(&mut db, &owner, project, headless).await
+        }
+        (Ok(()), headless, _) => sync_workspace(&mut db, &owner, project_filter, headless).await,
+        (Err(error), ..) => Err(error),
     };
     let status_key = project_filter
         .map(|id| format!("plugin-sync:{id}"))
@@ -2176,7 +2319,7 @@ pub(crate) async fn plugin_once_bound(
     project: &str,
     binding: Option<&crate::plugin_connection::Binding>,
 ) -> Result<()> {
-    match workspace_cycle(Ok(()), Some((owner, origin)), Some(project), binding).await? {
+    match workspace_cycle(Ok(()), Some((owner, origin)), Some(project), binding, None).await? {
         WorkspaceSync::Complete(_) => Ok(()),
         WorkspaceSync::Yielded => {
             Err("A foreground project operation is in progress; retry retained".into())
@@ -2578,6 +2721,31 @@ struct SyncPass<'a> {
     preflight_at: HashMap<String, Instant>,
     reconciled_preflight: HashSet<String>,
     reconciliation_progress: HashMap<String, (Value, u64)>,
+    /// What a headless pass moved, by project. Only headless passes count.
+    moved: Option<&'a mut HashMap<String, Moved>>,
+}
+
+/// Counts one change in `project` for a headless pass.
+fn count(
+    moved: &mut Option<&mut HashMap<String, Moved>>,
+    project: &str,
+    change: impl FnOnce(&mut Moved),
+) {
+    if let Some(moved) = moved {
+        change(moved.entry(project.to_owned()).or_default());
+    }
+}
+
+/// The revision of each resource in `project`, by resource ID.
+fn revisions(db: &rusqlite::Connection, project: &str) -> Result<HashMap<String, Option<i64>>> {
+    let mut query = db
+        .prepare("SELECT id, json_extract(value,'$.revision') FROM resources WHERE project=?")
+        .map_err(|e| e.to_string())?;
+    let rows = query
+        .query_map([project], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())
 }
 
 impl<'a> SyncPass<'a> {
@@ -2602,6 +2770,7 @@ impl<'a> SyncPass<'a> {
             preflight_at: HashMap::new(),
             reconciled_preflight: HashSet::new(),
             reconciliation_progress: HashMap::new(),
+            moved: None,
         }
     }
 
@@ -2623,12 +2792,7 @@ impl<'a> SyncPass<'a> {
         let (p, waiting) = sync_ready_view(self.db, project)?;
         let p = &p;
         let project = p["id"].as_str().ok_or("Missing project")?;
-        if boundary(self.db, project)?.is_break()
-            || self.prepare_project(p)?.is_break()
-            || boundary(self.db, project)?.is_break()
-            || self.preflight(p, waiting).await?.is_break()
-            || boundary(self.db, project)?.is_break()
-        {
+        if self.check_files(p, waiting).await?.is_break() {
             return Ok(Break(()));
         }
         self.prepare_copies(Some(project))?;
@@ -2644,6 +2808,20 @@ impl<'a> SyncPass<'a> {
         crate::codex_skills::retry_project(self.db, project)?;
         self.finish_reconciliation()?;
         Ok(Continue(()))
+    }
+
+    /// Checks the files of `p`, a project's sync-ready view, and queues their
+    /// edits for upload.
+    async fn check_files(&mut self, p: &Value, waiting: Option<i64>) -> Stage {
+        let project = p["id"].as_str().ok_or("Missing project")?;
+        if boundary(self.db, project)?.is_break()
+            || self.prepare_project(p)?.is_break()
+            || boundary(self.db, project)?.is_break()
+            || self.preflight(p, waiting).await?.is_break()
+        {
+            return Ok(Break(()));
+        }
+        boundary(self.db, project)
     }
 
     fn prepare_project(&mut self, project: &Value) -> Stage {
@@ -2808,6 +2986,19 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
+    /// Connects, unless `connected` says an earlier attempt of the same
+    /// headless pass did, and records it when this one does.
+    async fn connect_once(&mut self, connected: Option<&mut bool>) -> Stage {
+        if connected.as_deref() == Some(&true) {
+            return Ok(Continue(()));
+        }
+        let flow = self.connect().await?;
+        if let (Continue(()), Some(connected)) = (flow, connected) {
+            *connected = true;
+        }
+        Ok(flow)
+    }
+
     async fn authorize(&mut self, p: &Value) -> Stage {
         let db = &mut *self.db;
         let owner = self.owner;
@@ -2924,6 +3115,9 @@ impl<'a> SyncPass<'a> {
                 index,
                 Some(uploads.len()),
             )?;
+            // Whether the project's cached catalog answered for the upload, a
+            // skill proposal the service already lists, so it wasn't sent.
+            let mut cached = false;
             let result = async {
                 let id = q["id"].as_str().ok_or("Missing request ID")?;
                 indexer::release_held_capture(db, id)?;
@@ -3049,6 +3243,7 @@ impl<'a> SyncPass<'a> {
                     if let Some(receipt) =
                         crate::context_sharing::frozen_skill_proposal(db, &q, owner)?
                     {
+                        cached = true;
                         return Ok(Some(receipt));
                     }
                     crate::context_sharing::upload(db, owner, &q).await?;
@@ -3098,6 +3293,12 @@ impl<'a> SyncPass<'a> {
             if let (Ok(Some(receipt)), Some(status)) = (&result, q["memoryDecisionStatus"].as_str())
             {
                 crate::memory_upload_review::check_terminal(&q, receipt, status)?;
+            }
+            // An upload the service answered counts as pushed, also when it
+            // waits for an approval or a review. One dropped unsent has no
+            // receipt.
+            if matches!(result, Ok(Some(_))) && !cached {
+                count(&mut self.moved, project, |moved| moved.pushed += 1);
             }
             match result {
                 Ok(Some(receipt))
@@ -3257,6 +3458,11 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        let revisions_before = self
+            .moved
+            .is_some()
+            .then(|| revisions(db, project))
+            .transpose()?;
         let result = pull(
             owner,
             db,
@@ -3264,6 +3470,15 @@ impl<'a> SyncPass<'a> {
             crate::projects::display_name(p).unwrap_or("Project"),
         )
         .await;
+        // A headless pass counts what the pull brought, not this machine's own uploads.
+        let incoming = match revisions_before {
+            Some(before) => revisions(db, project)?
+                .into_iter()
+                .filter(|(id, revision)| before.get(id) != Some(revision))
+                .map(|(id, _)| id)
+                .collect(),
+            None => HashSet::new(),
+        };
         if result.as_ref().is_err_and(|error| SyncError(error).holds()) {
             self.held.insert(project.to_string());
             return Ok(Continue(()));
@@ -3348,6 +3563,9 @@ impl<'a> SyncPass<'a> {
             }.await;
             if result.as_ref().is_err_and(|e| service_error(e)) {
                 return result.map(Continue);
+            }
+            if result.is_ok() && incoming.contains(id) {
+                count(&mut self.moved, project, |moved| moved.pulled += 1);
             }
             record_result(db, id, result)?;
             if index + 1 == pending.len()
@@ -3446,13 +3664,21 @@ async fn sync_workspace(
     db: &mut rusqlite::Connection,
     owner: &str,
     project_filter: Option<&str>,
+    headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
+    let (moved, connected) = match headless {
+        Some(Headless {
+            moved, connected, ..
+        }) => (Some(moved), Some(connected)),
+        None => (None, None),
+    };
     let mut pass = SyncPass::new(db, owner, project_filter);
+    pass.moved = moved;
     if pass.prepare().await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
     let selected = |project: &Value| project_filter.is_none_or(|id| project["id"] == id);
-    let connected = pass.connect().await;
+    let connected = pass.connect_once(connected).await;
     let local = db::rows(
         pass.db,
         &format!(
@@ -3513,6 +3739,58 @@ async fn sync_workspace(
     ))
 }
 
+/// A headless pass over one project, like the daemon's project job: it checks
+/// the project's files, sends its queued uploads and pulls its updates. It
+/// registers the device and refreshes the project list first, so it finds a
+/// project joined since the last full pass.
+async fn sync_one_project(
+    db: &mut rusqlite::Connection,
+    owner: &str,
+    project: &str,
+    headless: &mut Headless,
+) -> Result<WorkspaceSync> {
+    let Headless {
+        moved, connected, ..
+    } = headless;
+    let mut pass = SyncPass::new(db, owner, None);
+    pass.moved = Some(moved);
+    let connection = pass.connect_once(Some(connected)).await;
+    if matches!(connection, Ok(Break(()))) {
+        return Ok(WorkspaceSync::Yielded);
+    }
+    if let Err(error) = crate::projects::active(pass.db, project) {
+        return Err(connection.err().unwrap_or(error));
+    }
+    let p = db::rows(
+        pass.db,
+        &format!(
+            "SELECT value FROM projects WHERE id=? AND {}",
+            crate::projects::ACTIVE
+        ),
+        &[&project],
+    )?
+    .into_iter()
+    .next()
+    .ok_or("Missing project")?;
+    if let Err(error) = connection {
+        // Unconnected, it still queues the project's local edits, as the
+        // daemon's job does before it reaches the service.
+        let (p, waiting) = sync_ready_view(pass.db, &p)?;
+        return match pass.check_files(&p, waiting).await? {
+            Break(()) => Ok(WorkspaceSync::Yielded),
+            Continue(()) => Err(error),
+        };
+    }
+    if pass.sync_project(&p).await?.is_break() {
+        return Ok(WorkspaceSync::Yielded);
+    }
+    Ok(WorkspaceSync::Complete(
+        !pass.deferred.is_empty()
+            || !pass.held.is_empty()
+            || project_has_retryable_errors(pass.db, project)?,
+    ))
+}
+
 async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     let Ok(base) = db::base_root() else { return };
     loop {
@@ -3530,10 +3808,9 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     }
 }
 
-fn failed_status(previous: &Value, error: &str) -> Value {
-    let reason = if offline_error(error) {
-        "offline"
-    } else if SyncError(error).status() == Some(401)
+/// Whether a sync error means the account has to sign in again.
+pub(crate) fn signed_out(error: &str) -> bool {
+    SyncError(error).status() == Some(401)
         || matches!(
             error,
             "Sign in required"
@@ -3542,7 +3819,12 @@ fn failed_status(previous: &Value, error: &str) -> Value {
                 | "Sync authentication: Sign in required"
                 | "Sync authentication: Session is invalid"
         )
-    {
+}
+
+fn failed_status(previous: &Value, error: &str) -> Value {
+    let reason = if offline_error(error) {
+        "offline"
+    } else if signed_out(error) {
         "signedOut"
     } else {
         "service"
@@ -3655,21 +3937,55 @@ fn sync_ready_view(db: &rusqlite::Connection, project: &Value) -> Result<(Value,
     Ok((view, waiting))
 }
 
-fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Result<bool> {
-    db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM errors
+/// One error for each item of `project` that failed: the project, a source
+/// of it or a resource, then each upload the service refused. A refused
+/// upload keeps its error on its queued row and later passes don't send it
+/// again, so it counts in every pass until it's retried or discarded. An
+/// item waiting for someone's review isn't a failure: neither the markers of
+/// local edits to review, nor an upload the app lists to review rather than
+/// as refused. A headless sync reports a pass that left a project with any
+/// failure as failed.
+pub(crate) fn project_failures(db: &rusqlite::Connection, project: &str) -> Result<Vec<String>> {
+    let refused = db::rows(
+        db,
+        "SELECT json_object('path',path,'error',error,'resource',json_extract(value,'$.resource'))
+         FROM outbox WHERE project=? AND error IS NOT NULL ORDER BY rowid",
+        &[&project],
+    )?;
+    let mut failures = project_errors(db, project)?;
+    failures.extend(refused.iter().filter_map(|upload| {
+        let error = upload["error"].as_str()?;
+        let path = upload["path"].as_str().unwrap_or("");
+        (terminal_error(error)
+            && !crate::upload_review::reviewable(path, Some(error), &upload["resource"]))
+        .then(|| error.to_owned())
+    }));
+    Ok(failures)
+}
+
+/// The errors of `project`, its sources and its resources, except the markers
+/// of local edits waiting for someone's review, which a retry can't settle.
+fn project_errors(db: &rusqlite::Connection, project: &str) -> Result<Vec<String>> {
+    Ok(db::rows(
+        db,
+        "SELECT json_quote(error) FROM errors
          WHERE (source=?1 OR substr(source,1,length(?1)+1)=?1||':'
            OR source IN (SELECT id FROM resources WHERE project=?1))
-         AND error NOT IN (?2,?3,?4))",
-        params![
-            project,
-            crate::skill_reconciliation::LOCAL_EDITS,
-            indexer::SKILL_MIRROR_REVIEW,
-            PLAN_REVIEW_PENDING
+         AND error NOT IN (?2,?3,?4) ORDER BY source",
+        &[
+            &project,
+            &crate::skill_reconciliation::LOCAL_EDITS,
+            &indexer::SKILL_MIRROR_REVIEW,
+            &PLAN_REVIEW_PENDING,
         ],
-        |row| row.get(0),
-    )
-    .map_err(|error| error.to_string())
+    )?
+    .into_iter()
+    .filter_map(|error| error.as_str().map(str::to_owned))
+    .collect())
+}
+
+fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Result<bool> {
+    Ok(!project_errors(db, project)?.is_empty())
 }
 
 fn plan_upload_needs_review(
@@ -4892,6 +5208,37 @@ mod queue_tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_headless_pass_waits_for_the_sync_slot_only_as_long_as_it_may() {
+        let base = tempfile::tempdir().unwrap();
+        let held = SyncSlot::acquire(base.path()).await.unwrap();
+        let started = Instant::now();
+        let mut left = Duration::from_millis(600);
+        let busy = SyncSlot::acquire_within(base.path(), Some(&mut left))
+            .await
+            .err();
+        assert_eq!(busy.as_deref(), Some(SYNC_BUSY));
+        assert_eq!(left, Duration::ZERO);
+        assert!(started.elapsed() >= Duration::from_millis(600));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let started = Instant::now();
+        let mut left = Duration::from_secs(5);
+        SyncSlot::acquire_within(base.path(), Some(&mut left))
+            .await
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(250));
+        assert!(
+            left <= Duration::from_secs(5) - Duration::from_millis(250),
+            "{left:?}"
+        );
+        release.join().unwrap();
     }
 
     #[tokio::test]

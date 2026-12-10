@@ -57,6 +57,12 @@ fn run(command: Command) -> error::Result<Output> {
         Command::Link { project } => commands::link(project),
         Command::Pull => commands::pull(),
         Command::Share { path, project } => commands::share(path, project),
+        Command::Join { link } => commands::join(link),
+        Command::Open {
+            target,
+            project,
+            out,
+        } => commands::open(target, project, out),
     }
 }
 

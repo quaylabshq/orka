@@ -204,6 +204,16 @@ impl CacheScope {
         })
     }
 
+    /// The selected account, or `None` for a guest.
+    pub(crate) fn account(&self) -> Option<&str> {
+        (self.account != "guest").then_some(self.account.as_str())
+    }
+
+    /// The configured service URL, or an empty string before one is set.
+    pub(crate) fn origin(&self) -> &str {
+        &self.origin
+    }
+
     pub(crate) fn matches_account(&self, account: &str, origin: &str) -> bool {
         self.account != "guest" && self.account == account && self.origin == origin
     }

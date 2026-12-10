@@ -5,7 +5,10 @@
 use crate::credentials::Secret;
 use crate::error::{Error, Result};
 use crate::files::digest;
-use reqwest::{blocking::Client, Method};
+use reqwest::{
+    blocking::{Client, Response},
+    Method,
+};
 use serde_json::Value;
 use std::{io::Read, time::Duration};
 
@@ -28,6 +31,14 @@ pub struct Api {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+}
+
+/// A file as a download route sends it, before any error mapping.
+pub struct Download {
+    pub status: u16,
+    pub content_type: String,
+    pub disposition: String,
+    pub bytes: Vec<u8>,
 }
 
 /// Whether a failed request could have reached the service.
@@ -85,24 +96,29 @@ impl Api {
             (delivery, self.unreachable())
         })?;
         let status = response.status().as_u16();
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_JSON + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| (Delivery::Unconfirmed, self.unreachable()))?;
-        if bytes.len() as u64 > MAX_JSON {
-            return Err((
-                Delivery::Unconfirmed,
-                Error::failed(format!(
-                    "{} answered with more than 64 MiB, so thencee stopped reading.",
-                    self.server
-                )),
-            ));
-        }
+        let bytes = self
+            .body(response)
+            .map_err(|error| (Delivery::Unconfirmed, error))?;
         Ok(Reply {
             status,
             body: serde_json::from_slice(&bytes).unwrap_or_default(),
         })
+    }
+
+    /// An answer's body, reading no more than a JSON answer may hold.
+    fn body(&self, response: Response) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_JSON + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| self.unreachable())?;
+        if bytes.len() as u64 > MAX_JSON {
+            return Err(Error::failed(format!(
+                "{} answered with more than 64 MiB, so thencee stopped reading.",
+                self.server
+            )));
+        }
+        Ok(bytes)
     }
 
     fn unreachable(&self) -> Error {
@@ -128,6 +144,32 @@ impl Api {
 
     pub fn post(&self, path: &str, body: &Value) -> Result<Value> {
         self.call(Method::POST, path, Some(body))
+    }
+
+    /// GETs a file as it is, such as a browser handoff's prompt from the
+    /// Dashboard, reading no more than a JSON answer may hold.
+    pub fn download(&self, path: &str) -> Result<Download> {
+        let response = self
+            .request(Method::GET, path)
+            .send()
+            .map_err(|_| self.unreachable())?;
+        let header = |name: reqwest::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let content_type = header(reqwest::header::CONTENT_TYPE);
+        let disposition = header(reqwest::header::CONTENT_DISPOSITION);
+        let status = response.status().as_u16();
+        Ok(Download {
+            status,
+            content_type,
+            disposition,
+            bytes: self.body(response)?,
+        })
     }
 
     /// Mirrors `sync::fetched_blob`: the bytes must match the size and hash.
@@ -195,10 +237,11 @@ pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes,
 /// service's own words. Revoking a Hosted MCP connection signs out its
 /// sign-ins, and a new ticket needs the connection back.
 pub fn sign_in_again(said: &str) -> String {
-    let said = if said.is_empty() {
-        "Your thencee sign-in expired or was revoked."
-    } else {
-        said
+    let said = match said {
+        "" => "Your thencee sign-in expired or was revoked.".to_owned(),
+        // Older services leave out the period.
+        said if !said.ends_with(['.', '!', '?']) => format!("{said}."),
+        said => said.to_owned(),
     };
     format!("{said} If its Hosted MCP connection was revoked, reconnect Hosted MCP first. Then ask your assistant for a new ticket and run `thencee login --ticket <ticket>`.")
 }
@@ -255,6 +298,10 @@ mod tests {
         assert!(failure(401, &Value::Null)
             .message
             .starts_with("Your thencee sign-in expired or was revoked. If its Hosted MCP"));
+        // Older services say it without a period.
+        assert!(failure(401, &json!({"error":"Sign in required"}))
+            .message
+            .starts_with("Sign in required. If its Hosted MCP"));
         assert_eq!(
             refusal("cliLoginUnavailable"),
             "This server has turned off thencee sign-in."

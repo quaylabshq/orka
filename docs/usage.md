@@ -272,6 +272,37 @@ The repair engine runs before connecting to the service. It reconnects verified 
 
 Sessions never line-merge. Incoming updates/deletions stay staged while a session is open. Stop is a turn boundary, not a close signal. Conflicts are visible to members; the session owner can choose Keep or Override, and a candidate owner can preserve their candidate as a copy. Resolution checks the current revision; simultaneous choices receive a refresh error instead of silently overwriting each other.
 
+### Headless sync
+
+On a computer with the Orka app installed, thencee syncs through the app rather than writing files itself. It runs the app executable with flags:
+
+```
+--orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--project <uuid>] [--wait <seconds>]
+```
+
+- `--expect-account` and `--expect-service` name the account and service the sync is for. Orka compares them with its selected account and service before it takes a lock or writes anything. It compares service URLs with the scheme and host in lowercase, without a default port or trailing slash, as thencee writes them.
+- `--project` syncs one project the way Orka's own project sync does. It refreshes the project list first, so it finds a project joined since the last full sync. Then it checks the project's files for changes, sends its uploads and pulls its updates. Like the plugin's project sync, it records the project's own sync status, not the account's.
+- `--wait` sets how long to wait for other syncs and project operations, in all: 0 to 3600 seconds, 300 by default. The time the sync itself takes doesn't count.
+- `--json` prints one line on stdout: `{"ok":true,"account","service","projects":[{"id","name","pulled","pushed","conflicts","errors"}],"durationMs"}`, or `{"ok":false,"error":{"code","message"}}`. A mismatch also gives `appAccount` or `appService`, and `expected`. Service URLs print in the form Orka compares. For each project, `pulled` counts the updates the pull brought and applied, and `pushed` the uploads the service answered, including any that wait for an approval or a review. An upload dropped before it was sent isn't pushed. A project's `errors` include each upload the service refused, in every sync until the upload is retried or discarded. An edit waiting for someone's review isn't an error.
+
+| Exit | Meaning                                                                                         | `error.code`                           |
+| ---- | ----------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 0    | The sync ran. A project that didn't fully sync names why in its `errors`                        |                                        |
+| 1    | The sync failed, or Orka refused to start this version                                          | `sync_failed`, `launch_refused`        |
+| 2    | Unknown or invalid flags                                                                        | `usage`                                |
+| 3    | No account is signed in, or the service signed it out                                           | `not_signed_in`                        |
+| 4    | Another account or service is selected                                                          | `account_mismatch`, `service_mismatch` |
+| 5    | An update is installing                                                                         | `update_in_progress`                   |
+| 6    | Another sync or project operation outlasted `--wait`, or session storage maintenance is running | `busy`                                 |
+
+Orka refuses to start a version that was withdrawn or that crashed twice in ten minutes. With flags, that exits 1 with `launch_refused`: open Orka to update or recover it. Exit 5 is only for an update that is installing. Orka checks for one after it refuses to start, so an update that starts or finishes in between can swap exits 1 and 5; the next run gives the right one. A sync that is waiting for another one also stops with exit 5 when an update starts, so the update can replace the app.
+
+After a pass that ran, Orka sends one `POST /v2/sync/report` to a service that advertises `syncHeartbeat: 1`, so the account's sync status shows the run. The run counts as failed when the pass failed or left a project with errors, and the report gives the first error. For each project, it counts the pulled updates as `written` and the items with an error as `failed`. A failed report doesn't change the exit code. A bare `--orka-sync` runs as before, without these checks or the report.
+
+`--orka-version` prints `{"syncContract":1,"version":"<app version>"}`. thencee checks the contract before it delegates, because an older app ignores the flags and syncs without the account check. Older apps don't know `--orka-version` either, and start with their window; on macOS, `CFBundleShortVersionString` in the app's `Info.plist` gives the version without starting the app. Neither command opens a window.
+
+A packaged app records its executable's path in `plugin-bridge`, in the profile's data folder: `~/Library/Application Support/com.orka.v1` on macOS, `~/.local/share/com.orka.v1` (or under `$XDG_DATA_HOME`) on Linux, and `%LOCALAPPDATA%\com.orka.v1` on Windows. A named profile's record is in `profiles/<name>` there. The record is on every platform so thencee can find the app to run. The plugin reads it only on macOS.
+
 ## Services and verification
 
 Use Orka Cloud or your own [Docker Compose server](../server/README.md). The public repository includes the server source and deployment tools; see [hosting and authentication](hosting-and-auth.md).
