@@ -278,7 +278,7 @@ async fn a_service_rolled_back_to_one_without_heartbeats_is_asked_again() {
 }
 
 #[tokio::test]
-async fn a_mac_without_a_registered_device_sends_no_heartbeat() {
+async fn a_mac_without_a_stored_device_id_sends_no_heartbeat() {
     let (f, service, mut heartbeat) = signed_in().await;
     f.db.execute("DELETE FROM meta WHERE key='device'", [])
         .unwrap();
