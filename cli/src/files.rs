@@ -184,6 +184,19 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
     )
 }
 
+/// Like `create`, for a small file of thencee's own in `.thencee/`. Where
+/// the file system can't add a file without the risk of replacing one, as
+/// exFAT and FAT drives on macOS can't, it writes the file in place, still
+/// never replacing anything. A write cut short there leaves part of it.
+pub fn create_own(path: &Path, bytes: &[u8]) -> Result<bool> {
+    write(
+        path,
+        bytes,
+        Mode::CreateOwn,
+        path.parent().ok_or("Missing parent folder")?,
+    )
+}
+
 /// What `write` does with what is at its path.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -191,6 +204,9 @@ enum Mode {
     Replace,
     /// Never replaces anything.
     Create,
+    /// Never replaces anything, and writes in place where the file system
+    /// can't add a file without the risk of replacing one.
+    CreateOwn,
 }
 
 /// Writes `bytes` to a temporary file in `temp` and moves it to `path`. Its
@@ -238,16 +254,59 @@ fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
             )),
             _ => failed(error),
         })?;
-    } else if let Err(error) = staged.persist_noclobber(path) {
-        return match error.error.kind() {
+    } else if let Err(error) = persist_new(staged, path) {
+        return match error.kind() {
             io::ErrorKind::AlreadyExists => Ok(false),
-            _ => Err(failed(error.error)),
+            io::ErrorKind::Unsupported if mode == Mode::CreateOwn => create_in_place(path, bytes),
+            // Writing in place instead could leave part of a file there.
+            io::ErrorKind::Unsupported => Err(Error::failed(format!(
+                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT and FAT drives on macOS ({error}).",
+                display(path)
+            ))),
+            _ => Err(failed(error)),
         };
     }
     #[cfg(unix)]
     fs::File::open(path.parent().ok_or("Missing parent folder")?)
         .and_then(|folder| folder.sync_all())
         .map_err(failed)?;
+    Ok(true)
+}
+
+/// Renames `staged` to `path` only if nothing is there. Debug builds fail
+/// with the OS error that `THENCEE_TEST_CREATE_ERROR` names, as a file
+/// system without that rename would, since tests can't mount one.
+fn persist_new(staged: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    // Unit tests honour it in release builds too.
+    #[cfg(any(debug_assertions, test))]
+    if let Some(code) = std::env::var("THENCEE_TEST_CREATE_ERROR")
+        .ok()
+        .and_then(|code| code.parse().ok())
+    {
+        return Err(io::Error::from_raw_os_error(code));
+    }
+    staged
+        .persist_noclobber(path)
+        .map(drop)
+        .map_err(|error| error.error)
+}
+
+/// Writes `bytes` to a new file at `path`, unless something is there, with
+/// no temporary file.
+fn create_in_place(path: &Path, bytes: &[u8]) -> Result<bool> {
+    let failed =
+        |error: io::Error| Error::failed(format!("Can't write {}: {error}", display(path)));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o644);
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err(failed(error)),
+    };
+    io::Write::write_all(&mut file, bytes).map_err(failed)?;
+    file.sync_all().map_err(failed)?;
     Ok(true)
 }
 

@@ -26,15 +26,16 @@ pub const OWN: &str = ".thencee/";
 pub const OWN_IGNORE: &str = ".thencee/.gitignore";
 
 /// Writes `OWN_IGNORE` in the checkout at `root` when it's missing, never
-/// through a link and never in place of anything. One you changed, or that
-/// Git tracks, stays as it is.
+/// through a link and never in place of anything, in place where the file
+/// system needs that (`files::create_own`). One you changed, or that Git
+/// tracks, stays as it is.
 pub fn hide_own(root: &Path, tracked: &BTreeSet<String>) -> Result<()> {
     if tracked.contains(OWN_IGNORE) {
         return Ok(());
     }
     let path = root.join(OWN_IGNORE);
     files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
-    files::create(&path, b"*\n").map(|_| ())
+    files::create_own(&path, b"*\n").map(|_| ())
 }
 
 /// The exclude file of the checkout at `root`, or the `info` folder that

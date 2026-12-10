@@ -264,6 +264,7 @@ impl Home {
             .env_remove("THENCEE_TEST_LOCK_ERROR")
             .env_remove("THENCEE_TEST_STOP")
             .env_remove("THENCEE_TEST_MOVE")
+            .env_remove("THENCEE_TEST_CREATE_ERROR")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
         // The run gets none of your settings, and no browser of yours.

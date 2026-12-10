@@ -180,7 +180,29 @@ pub fn pull() -> Result<Output> {
             error.message.trim_end_matches('.')
         ));
     }
-    let checkout = (found.is_some() || apply::mark(&root, &id)).then_some(id);
+    let mut unmarked = None;
+    let checkout = match found {
+        Some(_) => Some(id),
+        None => match apply::mark(&root, &id) {
+            Ok(true) => Some(id),
+            Ok(false) => {
+                unmarked = Some(format!(
+                    "{} doesn't hold an ID, and thencee never replaces it, so the record of this pull names only this folder: if you move the checkout, its next pull has no record. Delete that file, and the next pull gives the checkout an ID.",
+                    apply::CHECKOUT_ID
+                ));
+                None
+            }
+            Err(error) => {
+                unmarked = Some(format!(
+                    "Couldn't give this checkout an ID: {}. So the record of this pull names only this folder: if you move the checkout, its next pull has no record.",
+                    error.message.trim_end_matches('.')
+                ));
+                None
+            }
+        },
+    };
+    // Each pull that can't says so, but once while it stays that way.
+    warnings.extend(unmarked.filter(|_| !previous.unmarked));
     let mut report = apply::apply(
         &root,
         &plan.units,
@@ -201,6 +223,7 @@ pub fn pull() -> Result<Output> {
         }
     }
     report.state.root = root.to_string_lossy().into_owned();
+    report.state.unmarked = checkout.is_none();
     report.state.checkout = checkout;
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();

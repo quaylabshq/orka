@@ -3367,6 +3367,108 @@ fn thencees_folder_hides_itself() {
     assert!(!checkout.root.join(".thencee/.gitignore").exists());
 }
 
+/// Where the file system can't add a file without the risk of replacing
+/// one, as exFAT and FAT drives on macOS can't, a pull writes thencee's own
+/// `.gitignore` and the checkout's ID in place, still never in place of
+/// anything.
+#[cfg(unix)]
+#[test]
+fn a_pull_writes_thencees_own_files_in_place_where_it_must() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let unsupported = libc::ENOTSUP.to_string();
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_CREATE_ERROR", &unsupported)],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["warnings"], json!([]));
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+    let id = checkout.read(CHECKOUT_ID);
+    assert!(uuid::Uuid::parse_str(id.trim()).is_ok(), "{id}");
+    assert_eq!(pull_state(&checkout)["checkout"], json!(id.trim()));
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A pull that can't give the checkout an ID says so, once while that
+/// lasts, as its record then names only the checkout's folder: where the
+/// ID's file holds none, and where the ID can't be written. It never
+/// replaces a file there.
+#[test]
+fn a_pull_that_cant_give_the_checkout_an_id_says_so_once() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write(CHECKOUT_ID, "Mine.\n");
+    assert_eq!(
+        pull(&home, &checkout)["warnings"],
+        json!([format!(
+            "{CHECKOUT_ID} doesn't hold an ID, and thencee never replaces it, so the record of \
+             this pull names only this folder: if you move the checkout, its next pull has no \
+             record. Delete that file, and the next pull gives the checkout an ID."
+        )])
+    );
+    assert_eq!(pull_state(&checkout)["checkout"], Value::Null);
+    assert_eq!(pull(&home, &checkout)["warnings"], json!([]));
+    assert_eq!(checkout.read(CHECKOUT_ID), "Mine.\n");
+    fs::remove_file(checkout.root.join(CHECKOUT_ID)).unwrap();
+    assert_eq!(pull(&home, &checkout)["warnings"], json!([]));
+    let id = checkout.read(CHECKOUT_ID);
+    assert_eq!(pull_state(&checkout)["checkout"], json!(id.trim()));
+
+    // EIO, or on Windows ERROR_ACCESS_DENIED.
+    fs::remove_file(checkout.root.join(CHECKOUT_ID)).unwrap();
+    let failing = [("THENCEE_TEST_CREATE_ERROR", "5")];
+    let path = checkout.root.join(".thencee").join("checkout-id");
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let warnings = run.json()["warnings"].clone();
+    assert!(
+        warnings.as_array().unwrap().iter().any(|warning| {
+            let warning = warning.as_str().unwrap();
+            warning.starts_with(&format!(
+                "Couldn't give this checkout an ID: Can't write {}: ",
+                path.display()
+            )) && warning.ends_with(
+                ". So the record of this pull names only this folder: if you move the \
+                 checkout, its next pull has no record.",
+            )
+        }),
+        "{warnings}"
+    );
+    assert!(!path.exists());
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert!(
+        !run.stdout.contains("Couldn't give this checkout an ID"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A pull that can't write `.thencee/.gitignore` says so, and what hides
+/// the folder until it can.
+#[test]
+fn a_pull_that_cant_hide_thencees_folder_says_so() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_CREATE_ERROR", "5")],
+    );
+    let warning = run.json()["warnings"][0].as_str().unwrap().to_owned();
+    assert!(
+        warning.starts_with(&format!(
+            "Couldn't write .thencee/.gitignore: Can't write {}: ",
+            checkout.root.join(".thencee").join(".gitignore").display()
+        )) && warning
+            .ends_with(". Until a pull can, only Git's exclude file keeps .thencee/ hidden."),
+        "{warning}"
+    );
+    assert!(!checkout.root.join(".thencee/.gitignore").exists());
+    assert_eq!(shown(&checkout.root), "");
+}
+
 /// Pulls in several worktrees at once keep each other's blocks: one pull at
 /// a time reads and writes the shared exclude file.
 #[test]

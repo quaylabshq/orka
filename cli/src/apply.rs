@@ -66,6 +66,14 @@ pub struct State {
     /// wrote anything. A pull that saved its record again since has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<Pending>,
+    /// Whether the pull couldn't give the checkout an ID, as when its
+    /// `CHECKOUT_ID` file holds none. The summary says so once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unmarked: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 /// What a pull is about to write, by path relative to the checkout.
@@ -160,12 +168,11 @@ pub fn checkout_id(root: &Path) -> Option<String> {
 
 /// Gives the checkout at `root`, which has no ID, the ID `id`, as `open`
 /// saves a handoff: never through a link, and never in place of anything,
-/// such as a file that holds no ID. Whether it could.
-pub fn mark(root: &Path, id: &str) -> bool {
+/// such as a file that holds no ID. `false` says something was there.
+pub fn mark(root: &Path, id: &str) -> Result<bool> {
     let path = root.join(CHECKOUT_ID);
-    path.parent()
-        .is_some_and(|folder| files::safe_directory(root, folder).is_ok())
-        && files::create(&path, format!("{id}\n").as_bytes()).unwrap_or(false)
+    files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
+    files::create_own(&path, format!("{id}\n").as_bytes())
 }
 
 /// Holds the checkout at `root` for one pull, so a second one there waits
@@ -706,6 +713,7 @@ pub fn apply(
             items,
             yours: identical.clone(),
             pending: None,
+            unmarked: previous.unmarked,
         },
         outcomes,
         removed,
@@ -1672,15 +1680,15 @@ mod tests {
         let folder = root.join(".thencee");
         std::os::unix::fs::symlink(&other, &folder).unwrap();
         assert_eq!(checkout_id(&root), None);
-        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
+        assert!(mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d").is_err());
         fs::remove_file(&folder).unwrap();
         fs::create_dir(&folder).unwrap();
         std::os::unix::fs::symlink(&theirs, root.join(CHECKOUT_ID)).unwrap();
         assert_eq!(checkout_id(&root), None);
-        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
+        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d").unwrap());
         assert_eq!(fs::read_to_string(&theirs).unwrap(), format!("{id}\n"));
         fs::remove_file(root.join(CHECKOUT_ID)).unwrap();
-        assert!(mark(&root, id));
+        assert!(mark(&root, id).unwrap());
         assert_eq!(checkout_id(&root).as_deref(), Some(id));
     }
 
@@ -1695,15 +1703,16 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "Mine.\n").unwrap();
         assert_eq!(checkout_id(&root), None);
-        assert!(!mark(&root, id));
+        assert!(!mark(&root, id).unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), "Mine.\n");
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
-        assert!(!mark(&root, id));
+        // Windows may refuse the move outright, rather than find a folder.
+        assert!(!matches!(mark(&root, id), Ok(true)));
         assert!(path.is_dir());
         fs::remove_dir(&path).unwrap();
-        assert!(mark(&root, id));
-        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
+        assert!(mark(&root, id).unwrap());
+        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d").unwrap());
         assert_eq!(checkout_id(&root).as_deref(), Some(id));
     }
 
