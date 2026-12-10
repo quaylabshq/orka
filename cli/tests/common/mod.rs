@@ -230,6 +230,15 @@ pub fn canonical(path: &Path) -> PathBuf {
     }
 }
 
+/// Keeps your proxy from a run of thencee, where it would stand between
+/// thencee and the test's servers on this machine.
+pub fn without_proxy(command: &mut Command) -> &mut Command {
+    for proxy in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"] {
+        command.env_remove(proxy).env_remove(proxy.to_lowercase());
+    }
+    command
+}
+
 /// A throwaway home folder, used for `~`, `~/.thencee` and Git's own settings.
 pub struct Home {
     pub path: PathBuf,
@@ -266,6 +275,7 @@ impl Home {
             .env_remove("BROWSER")
             .env_remove("THENCEE_TEST_BROWSER")
             .env_remove("THENCEE_TEST_CREATE_ERROR");
+        without_proxy(&mut command);
         for (name, value) in variables {
             command.env(name, value);
         }

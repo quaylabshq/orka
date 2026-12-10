@@ -319,7 +319,7 @@ fn a_replace_with_stderr_closed_still_finishes() {
     let new = service(ACCOUNT, OTHER_CREDENTIAL);
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_thencee"))
+    let mut child = without_proxy(&mut Command::new(env!("CARGO_BIN_EXE_thencee")))
         .args([
             "login",
             "--ticket",
@@ -403,7 +403,7 @@ fn an_interrupted_replace_keeps_the_new_server() {
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     let new = service(ACCOUNT, OTHER_CREDENTIAL);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_thencee"))
+    let mut child = without_proxy(&mut Command::new(env!("CARGO_BIN_EXE_thencee")))
         .args([
             "login",
             "--ticket",
@@ -1126,7 +1126,7 @@ fn a_failure_into_a_closed_pipe_keeps_its_exit_code() {
         } else {
             (Stdio::null(), Stdio::from(writer))
         };
-        let mut child = Command::new(env!("CARGO_BIN_EXE_thencee"))
+        let mut child = without_proxy(&mut Command::new(env!("CARGO_BIN_EXE_thencee")))
             .args(if json {
                 &["status", "--json"][..]
             } else {
