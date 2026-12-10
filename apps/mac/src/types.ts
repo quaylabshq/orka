@@ -38,9 +38,8 @@ export type ProjectResource = WorkspaceResource & {
   localForkId?: string;
   nativeForkParentId?: string;
 };
-export type ProjectPage =
-  "home" | "env" | "members" | "reviews" | Resource["kind"];
-export type ProjectSharing = Record<Resource["kind"] | "env", boolean>;
+export type ProjectPage = "home" | "members" | "reviews" | Resource["kind"];
+export type ProjectSharing = Record<Resource["kind"], boolean>;
 // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this type.
 export type KnowledgeRole = "contributor" | "consumer";
 export interface ProjectMember {

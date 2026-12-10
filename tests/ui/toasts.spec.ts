@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
-import { ENV_ENABLED } from "../../apps/mac/src/lib/features.js";
 
 async function fixture(page: Page) {
   await page.clock.install();
@@ -21,24 +20,6 @@ const fill = (page: Page) =>
   page
     .locator(".toast-timer")
     .evaluate((node) => node.getBoundingClientRect().width);
-
-test("disabled ENV notifications and draft actions never enter the toast queue", async ({
-  page,
-}) => {
-  test.skip(ENV_ENABLED, "Checks the disabled product state");
-  await fixture(page);
-  await page
-    .getByRole("button", { name: "Show ENV toast", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Show ENV draft notice", exact: true })
-    .click();
-  await expect(toast(page)).toHaveCount(0);
-  await page.getByRole("button", { name: "Show info", exact: true }).click();
-  await expect(toast(page)).toHaveText("Changes will save as a copyDismiss");
-  await page.clock.runFor(5500);
-  await expect(toast(page)).toHaveCount(0);
-});
 
 test("matches Figma, floats bottom-center, fills for five seconds, then dismisses", async ({
   page,

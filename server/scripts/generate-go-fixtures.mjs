@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import {
   diffText,
   mergeText,
-  envCanonical,
+  canonicalJSON,
   resourceInput,
   sessionCopy,
   relativePath,
@@ -46,8 +46,8 @@ const values = [
 ];
 const canonicals = values.map((value) => ({
   value,
-  canonical: envCanonical(value),
-  hash: createHash("sha256").update(envCanonical(value)).digest("hex"),
+  canonical: canonicalJSON(value),
+  hash: createHash("sha256").update(canonicalJSON(value)).digest("hex"),
 }));
 const cases = [];
 const check = (name, schema, value) =>

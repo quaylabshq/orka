@@ -13,7 +13,6 @@ const savedProjectRules: ProjectRules = {
   skill: { mode: "suggest", create: "suggest", canShare: false },
   plan: { mode: "suggest", create: "suggest", canShare: false },
   session: { mode: "suggest", create: "suggest", canShare: false },
-  env: defaultProjectRules.env,
 };
 
 async function fixture(
@@ -21,7 +20,6 @@ async function fixture(
   governed = true,
   removed = false,
   mode = "owner",
-  envData = false,
   review: {
     before?: Record<string, string>;
     files?: Record<string, string>;
@@ -33,7 +31,8 @@ async function fixture(
   } = {},
 ) {
   await page.addInitScript(
-    ({ rules, governed, removed, mode, envData, review, defaultRoles }) => {
+    ({ rules, governed, removed, mode, review, defaultRoles }) => {
+      const legacyHistory = mode === "legacy-history";
       const roleBased = mode === "role-policy-skills";
       const isMember = mode === "member" || mode === "restricted" || roleBased;
       const instructions = mode === "instructions";
@@ -89,7 +88,6 @@ async function fixture(
           skill: true,
           session: true,
           plan: true,
-          env: envData,
         },
       };
       const request = {
@@ -107,14 +105,16 @@ async function fixture(
         canReview: mode !== "request-viewer",
         unread: true,
       };
-      const envRequests = envData
-        ? Array.from({ length: 7 }, (_, index) => ({
-            ...request,
-            id: `env-request-${index}`,
-            type: "access",
-            requestedClass: "env",
-            title: "ENV sets access request",
-          }))
+      const historicalRequests = legacyHistory
+        ? [
+            {
+              ...request,
+              id: "historical-request",
+              type: "access",
+              requestedClass: "env",
+              title: "Historical access request",
+            },
+          ]
         : [];
       const catalog = {
         owner: !isMember,
@@ -170,11 +170,8 @@ async function fixture(
           },
         ],
         resourceCount: 1,
-        envSets: envData
-          ? [{ resourceId: "env-set", title: "Private ENV set" }]
-          : [],
         requests: [
-          ...envRequests,
+          ...historicalRequests,
           ...(mode === "many"
             ? Array.from({ length: 12 }, (_, index) => ({
                 ...request,
@@ -190,7 +187,6 @@ async function fixture(
       Object.assign(window, {
         governanceCalls: calls,
         governanceStale: false,
-        pendingEnvLink: null,
         governanceBump: () => {
           catalog.policyRevision++;
         },
@@ -254,21 +250,14 @@ async function fixture(
                 deviceId: "fixture",
                 background: true,
                 drafts: mode.startsWith("draft-") ? [localDraft] : [],
-                reviewRequests: [...envRequests, request],
+                reviewRequests: [...historicalRequests, request],
               };
             if (command === "sync_progress")
               return { user: "owner", progress: null };
             if (command === "project_skill_usage")
               return { counts: {}, partial: false };
             calls.push({ command, args });
-            if (command === "profile_events") {
-              const w = window as any;
-              const link = w.pendingEnvLink;
-              w.pendingEnvLink = null;
-              return link;
-            }
-            if (command === "plugin:deep-link|get_current" && envData)
-              return ["orka://env/project/env-set"];
+            if (command === "profile_events") return null;
             if (command.startsWith("plugin:")) return null;
             if (command === "governance_command")
               switch (args.action) {
@@ -311,7 +300,7 @@ async function fixture(
                     };
                   return {
                     items:
-                      envData && !args.input?.before
+                      legacyHistory && !args.input?.before
                         ? [
                             {
                               id: "env-log",
@@ -336,7 +325,8 @@ async function fixture(
                               subjectName: "Mira Shah",
                             },
                           ],
-                    next: envData && !args.input?.before ? "next-page" : null,
+                    next:
+                      legacyHistory && !args.input?.before ? "next-page" : null,
                   };
                 case "catalog":
                   if (roleBased)
@@ -513,7 +503,6 @@ async function fixture(
       governed,
       removed,
       mode,
-      envData,
       review,
       defaultRoles: defaultRolePolicies,
     },
@@ -560,7 +549,7 @@ for (const status of ["local", "stale"] as const)
   test(`a consumer reviews a ${status} edit that stays on this Mac`, async ({
     page,
   }) => {
-    await fixture(page, true, false, "draft-consumer", false, { status });
+    await fixture(page, true, false, "draft-consumer", { status });
     await draftRow(page).click();
     const dialog = page.getByRole("dialog", {
       name: "Review changes",
@@ -634,6 +623,29 @@ test("Settings Members opens activity logs, paginates, and returns to Members", 
   await expect(
     settings.getByRole("heading", { name: "Members", exact: true }),
   ).toBeVisible();
+});
+
+test("historical encrypted sharing entries stay hidden in reviews and activity", async ({
+  page,
+}) => {
+  await fixture(page, true, false, "legacy-history");
+  const pending = section(page, "To decide");
+  await expect(pending).toHaveAccessibleName("To decide 1");
+  await expect(rowButton(pending, "Sample skill")).toBeVisible();
+  await expect(rowButton(pending, "Historical access request")).toHaveCount(0);
+
+  await toMembers(page);
+  await page.getByRole("button", { name: "View logs", exact: true }).click();
+  const logs = page.getByRole("region", { name: "Activity logs", exact: true });
+  const more = logs.getByRole("button", {
+    name: "View more logs",
+    exact: true,
+  });
+  await expect(more).toBeVisible();
+  await expect(logs.getByRole("article")).toHaveCount(0);
+  await more.click();
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+  await expect(logs.getByRole("article")).toHaveCount(1);
 });
 
 test("Reviews stays reachable from Settings and lists every request without paging", async ({
@@ -774,7 +786,7 @@ test("local review compares the accepted version with additions and removals in 
   page,
 }) => {
   await page.setViewportSize({ width: 820, height: 600 });
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     baseRevision: 3,
     before: {
       "content.md": "Original learning\n",
@@ -831,7 +843,7 @@ test("local review keeps a readable diff when modern renderer features are unava
         ? false
         : Reflect.apply(supports, CSS, args)) as typeof CSS.supports;
   });
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     before: { "content.md": "Original learning\n" },
     baseRevision: 3,
   });
@@ -852,7 +864,7 @@ test("local review keeps a readable diff when modern renderer features are unava
 test("local review includes executable-only changes and distinguishes binary assets from literal text", async ({
   page,
 }) => {
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     before: { "run.sh": "echo hello\n", "image.bin": "Binary asset" },
     files: {
       "run.sh": "echo hello\n",
@@ -895,7 +907,7 @@ test("local review includes executable-only changes and distinguishes binary ass
 test("a removed source keeps its saved preview readable and private", async ({
   page,
 }) => {
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     sourceUnavailable: true,
     baseRevision: 2,
     before: { "content.md": "Earlier learning\n" },
@@ -946,7 +958,7 @@ test("closing local review restores focus without dismissing or publishing priva
 test("local publication failures remain visible beside the exact reviewed version", async ({
   page,
 }) => {
-  await fixture(page, true, false, "draft-publisher", false, {
+  await fixture(page, true, false, "draft-publisher", {
     baseRevision: 3,
     before: { "content.md": "Original learning\n" },
   });
@@ -1029,14 +1041,10 @@ for (const local of [false, true]) {
   test(`${local ? "local changes" : "pending requests"} show deletion diffs when tombstones retain file metadata`, async ({
     page,
   }) => {
-    await fixture(
-      page,
-      true,
-      true,
-      local ? "draft-publisher" : "owner",
-      false,
-      { before: { "content.md": "Saved learning\n" }, baseRevision: 3 },
-    );
+    await fixture(page, true, true, local ? "draft-publisher" : "owner", {
+      before: { "content.md": "Saved learning\n" },
+      baseRevision: 3,
+    });
     await (
       local
         ? draftRow(page)
@@ -1534,7 +1542,10 @@ test("legacy activation keeps the consequence visible and migration details avai
     {
       projectId: "project",
       expectedPolicyRevision: 0,
-      rules: defaultProjectRules,
+      rules: {
+        ...defaultProjectRules,
+        env: { mode: "read", create: "suggest", canShare: false },
+      },
     },
   ]);
   await expect(activation).toHaveCount(0);

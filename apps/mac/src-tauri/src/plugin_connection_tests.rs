@@ -285,7 +285,7 @@ fn legacy_approvals_are_not_reported_live_until_their_secret_identifies_a_real_h
 #[test]
 fn verified_first_connector_request_is_offered_once_and_retries_notify_once() {
     let f = Fixture::new();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
@@ -391,7 +391,7 @@ fn verified_first_connector_request_is_offered_once_and_retries_notify_once() {
     assert!(attention(true).is_null());
     plugin_connection::close_session(&replacement, secret).unwrap();
 
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let (_, state) = init(Some(AssistantApp::Codex));
     assert_eq!(state["state"], "signed_out");
     let reconnect = attention(false);
@@ -426,7 +426,7 @@ fn verified_first_connector_request_is_offered_once_and_retries_notify_once() {
 #[test]
 fn existing_verified_grants_keep_reconnects_quiet_after_upgrade() {
     let f = Fixture::new();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
     sign_in_connector_fixture(&f);
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -539,7 +539,7 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
     let f = Fixture::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
     sign_in_connector_fixture(&f);
     let args = json!({"category":"blocker","text":"Synthetic feedback","context":"Test session"});
@@ -631,7 +631,7 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
 async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_interface() {
     let mut f = Fixture::new();
     let origin = "http://127.0.0.1:1";
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
     sign_in_connector_fixture(&f);
     f.db = db::open().unwrap();
@@ -758,7 +758,7 @@ fn verified_connector_access_survives_new_processes_but_not_revocation_or_worksp
     use std::process::Command;
 
     let f = Fixture::new();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let config = json!({"apiUrl":"https://plugin.example"});
     db::set(&f.db, "config", &config).unwrap();
     let sign_in = || sign_in_connector_fixture(&f);

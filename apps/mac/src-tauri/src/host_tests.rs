@@ -58,10 +58,6 @@ impl Host for FakeHost {
     fn account_changed(&self) {
         self.record("changed");
     }
-    fn env_enabled(&self) -> bool {
-        false
-    }
-    fn clear_env(&self) {}
     fn record_usage(&self, _: &str, _: &str, _: &'static str) {}
     fn update_pending(&self) -> bool {
         false

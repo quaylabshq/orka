@@ -122,7 +122,7 @@ impl Service {
 /// Bind the fixture to a service before any blob is written: blobs are scoped by service.
 pub(super) fn signed_in(f: &mut Fixture, url: &str) -> Value {
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap();
     crate::auth::test_session(&json!({
         "user":{"id":owner},"access_token":"handoff-test","refresh_token":"unused",
@@ -140,8 +140,7 @@ pub(super) fn signed_in(f: &mut Fixture, url: &str) -> Value {
 fn save_project(f: &mut Fixture, governed: bool) {
     f.project["governed"] = json!(governed);
     f.project["role"] = json!("owner");
-    f.project["sharing"] =
-        json!({"memory":true,"skill":false,"plan":false,"session":true,"env":false});
+    f.project["sharing"] = json!({"memory":true,"skill":false,"plan":false,"session":true});
     db::upsert(
         &f.db,
         "projects",

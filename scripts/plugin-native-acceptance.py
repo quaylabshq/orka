@@ -400,7 +400,7 @@ with tempfile.TemporaryDirectory(prefix="orka-plugin-native-") as temp:
         CLAUDE_CONFIG_DIR=str(home / ".claude"),
     )
     proc = subprocess.Popen(
-        [str(BINARY), "--orka-env-test"],
+        [str(BINARY), "--orka-native-test"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

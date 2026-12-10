@@ -1280,7 +1280,6 @@ pub(crate) async fn connect_sources_locked(
     let previous_sharing = project["sharing"].clone();
     if let Some(sharing) = sharing {
         project["sharing"] = json!(sharing);
-        crate::host::get().clear_env();
     }
     project
         .as_object_mut()

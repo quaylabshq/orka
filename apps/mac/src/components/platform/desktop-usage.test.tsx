@@ -214,7 +214,7 @@ test("reserves room for successful actions after an account reaches its screen l
   const app = render(visit("screen:logs"));
   await advance(3_000);
   for (let i = 1; i < 50; i += 1) {
-    app.rerender(visit(i % 2 ? "screen:envs" : "screen:logs"));
+    app.rerender(visit(i % 2 ? "screen:reviews" : "screen:logs"));
     await advance(3_000);
   }
   fireEvent.click(app.getByRole("button", { name: "Save" }));

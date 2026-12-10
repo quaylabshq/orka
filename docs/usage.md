@@ -252,8 +252,6 @@ and the skill’s `SKILL.md`, plan text, or readable session conversation withou
 signing in. Copy the link when you create it. Replace or revoke it from the
 same action. Publishing a newer revision ends access through the older link.
 
-ENVs remain a separate encrypted, manual workflow. Checking ENVs allows the project’s ENV tools; it does not scan dotenv files, publish a set, choose recipients, or approve a device. Review keys and recipients in the ENVs tab before publishing. Turning ENVs off also blocks native publication retries. Rebuild the native app and restart its background agent to apply these checks; no cloud migration is required.
-
 A single launchd agent runs at login and after the window closes. The UI communicates through SQLite commands/status; it never starts its own sync loop. A file lock prevents a second daemon.
 
 Default interval: 5 minutes, adjustable from 1 to 1440 minutes. A profile on 15 minutes, the former default, moves to 5 minutes once, and Settings says so until you pick and save an interval, 5 minutes included. Startup, Sync now, and retries after reconnect also trigger checks. The daemon scans and persists local changes before contacting the service, uploads immutable retry IDs, pulls a project cursor feed, and atomically materializes accepted revisions. Failures use bounded retry backoff; terminal rejections remain visible. Missing or replaced roots, unreadable directories, and incomplete scans cannot cause deletions.
@@ -310,10 +308,6 @@ A packaged app records its executable's path in `plugin-bridge`, in the profile'
 Use Orka Cloud or your own [Docker Compose server](../server/README.md). The public repository includes the server source and deployment tools; see [hosting and authentication](hosting-and-auth.md).
 
 Desktop checks are `bun lint`, `bun check`, `bun test` and `bun run test:ui`. The browser suite uses fixtures. Native service integration and two-Mac acceptance remain separate release checks.
-
-### Project ENVs
-
-ENV sharing is currently disabled in the desktop UI. Native encryption and compatibility code remains in place, but the current app does not expose the ENV workflow. Native tests use synthetic data and isolated storage.
 
 ### Email invitations
 
