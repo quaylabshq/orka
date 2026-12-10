@@ -931,7 +931,6 @@
         "apps/mac/src/components/ui/toast-copy.ts",
         "apps/mac/src/components/access/governance-dialog.tsx",
         "apps/mac/src/components/onboarding/recovery-step.tsx",
-        "apps/mac/src/components/onboarding/use-onboarding.ts",
         "apps/mac/src/components/settings/settings-danger.tsx",
         "apps/mac/src/components/settings/settings-members.tsx",
         "apps/mac/src/components/settings/settings-modal.tsx",
