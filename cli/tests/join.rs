@@ -516,13 +516,16 @@ fn a_browser_still_running_after_five_seconds_counts_as_opened() {
         &["join", &link, "--json"],
         &[browser.variable()],
     );
+    // Had thencee waited for the browser to exit, it would have seen it fail.
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert_eq!(run.json()["opened"], true);
     let waited = started.elapsed();
-    assert!(
-        waited >= std::time::Duration::from_secs(5) && waited < std::time::Duration::from_secs(8),
-        "{waited:?}"
-    );
+    assert!(waited >= std::time::Duration::from_secs(5), "{waited:?}");
+    // On Windows the browser inherits thencee's output handles, so this
+    // run's pipes stay open until the browser exits, after thencee does.
+    if cfg!(not(windows)) {
+        assert!(waited < std::time::Duration::from_secs(8), "{waited:?}");
+    }
     // It says what it waits for.
     assert!(
         run.stderr.contains(&format!(
