@@ -163,3 +163,26 @@ void test("TypeScript functions end at their own closing line", () => {
   ]);
   assert.deepEqual(extractFunction(text, "par"), []);
 });
+
+void test("a line that is only } in a template or comment doesn't end a function", () => {
+  const render = [
+    "export function render(name: string) {",
+    "  // A ` in a comment, and a quote: don't.",
+    '  const tick = "`";',
+    "  const quoted = /[`'\"]/.test(name) ? 1 / 2 : 0;",
+    "  const page = `",
+    "}",
+    "${name.replace(/}/g, () => `${tick}`)}",
+    "}`;",
+    "  /*",
+    "}",
+    "  */",
+    "  return page + quoted;",
+    "}",
+  ].join("\n");
+  const text = `${render}\n\nfunction after() {\n  return 1;\n}`;
+  assert.deepEqual(extractFunction(text, "render"), [render]);
+  assert.deepEqual(extractFunction(text, "after"), [
+    "function after() {\n  return 1;\n}",
+  ]);
+});

@@ -134,8 +134,9 @@ export function extract(text: string, item: string): string[] {
 /**
  * A top-level TypeScript function, as the repository's formatter lays it
  * out: its `function` line when that ends with `}`, and otherwise up to the
- * first line that is only `}`. Its return type can hold braces, so the Rust
- * rules can't find its end.
+ * first line that is only `}` in its code, not in a template literal or a
+ * comment. Its return type can hold braces, so the Rust rules can't find
+ * its end.
  */
 export function extractFunction(text: string, name: string): string[] {
   const start = new RegExp(
@@ -144,10 +145,111 @@ export function extractFunction(text: string, name: string): string[] {
   ).exec(text);
   if (!start) return [];
   if (start[0].endsWith("}")) return [start[0]];
-  const end = /^\}$/gm;
-  end.lastIndex = start.index;
-  const close = end.exec(text);
-  return [text.slice(start.index, close ? close.index + 1 : text.length)];
+  return [text.slice(start.index, functionEnd(text, start.index))];
+}
+
+// Words after which a `/` starts a regular expression, not a division.
+const beforeRegex = new Set([
+  "await",
+  "case",
+  "delete",
+  "do",
+  "else",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+/**
+ * Where the code from `start` reaches a line that is only `}`. It skips
+ * strings, regular expressions and comments, which could hold a backtick,
+ * and template literals, which can hold such a line, with the code in
+ * their `${…}` as code.
+ */
+function functionEnd(text: string, start: number) {
+  // The brace depth at which each open `${` closes.
+  const open: number[] = [];
+  let depth = 0;
+  let template = false;
+  let index = start;
+  while (index < text.length) {
+    const at = text[index];
+    if (template) {
+      if (at === "\\") index += 2;
+      else if (at === "`") {
+        template = false;
+        index++;
+      } else if (text.startsWith("${", index)) {
+        open.push(depth++);
+        template = false;
+        index += 2;
+      } else index++;
+      continue;
+    }
+    if (
+      at === "\n" &&
+      open.length === 0 &&
+      /^\}(?:\n|$)/.test(text.slice(index + 1, index + 3))
+    )
+      return index + 2;
+    if (text.startsWith("//", index)) {
+      const end = text.indexOf("\n", index);
+      index = end < 0 ? text.length : end;
+    } else if (text.startsWith("/*", index)) {
+      const end = text.indexOf("*/", index + 2);
+      index = end < 0 ? text.length : end + 2;
+    } else if (at === "'" || at === '"') {
+      index = literalEnd(text, index, at);
+    } else if (at === "/" && regexCanStart(text, index)) {
+      index = literalEnd(text, index, "/");
+    } else if (at === "`") {
+      template = true;
+      index++;
+    } else {
+      if (at === "{") depth++;
+      else if (at === "}" && --depth === open.at(-1)) {
+        open.pop();
+        template = true;
+      }
+      index++;
+    }
+  }
+  return text.length;
+}
+
+/**
+ * Where the string or regular expression that opens with `quote` at
+ * `start` ends. Neither spans lines, so a line break ends one that never
+ * closes; a regular expression's `[…]` can hold its quote.
+ */
+function literalEnd(text: string, start: number, quote: string) {
+  let index = start + 1;
+  let set = false;
+  while (index < text.length && text[index] !== "\n") {
+    const at = text[index];
+    if (at === "\\") index++;
+    else if (quote === "/" && (at === "[" || at === "]")) set = at === "[";
+    else if (at === quote && !set) return index + 1;
+    index++;
+  }
+  return index;
+}
+
+/** Whether the `/` at `index` can start a regular expression. */
+function regexCanStart(text: string, index: number) {
+  const before = /([\w$]+|\S)\s*$/.exec(
+    text.slice(Math.max(0, index - 32), index),
+  );
+  if (!before) return true;
+  const token = before[1];
+  if (/^[\w$]+$/.test(token)) return beforeRegex.has(token);
+  return !")]".includes(token);
 }
 
 // The SHA-256 of the item's definitions with whitespace collapsed, so
