@@ -310,8 +310,8 @@ fn context_sources(
     let pulled = apply::load(root)?.unwrap_or_default();
     let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
     // An item whose place here has the team's text counts with no record of
-    // a pull writing it, as after the record was lost: a source too many
-    // only keeps a share as restricted as what it may draw on.
+    // a pull writing it, as after the record was lost. Naming a source too
+    // many can only keep a share more restricted, never less.
     let shared: Vec<Value> = snapshot
         .resources
         .iter()

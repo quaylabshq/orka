@@ -530,8 +530,8 @@ fn summary(
             ));
         }
     }
-    // So are files of yours with the team's text, by the pull that finds
-    // them.
+    // Files of yours with the team's text are named once too, by the pull
+    // that finds them.
     let mut yours = report
         .yours
         .iter()

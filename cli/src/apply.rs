@@ -116,8 +116,8 @@ pub fn load(root: &Path) -> Result<Option<State>> {
 /// it shows, for when the record is lost. A file, skill folder or staged
 /// copy counts only when this checkout's own block in Git's exclude file
 /// lists it, `listed`, it still has the team's text, and Git doesn't track
-/// it: thencee lists there only what it wrote, and nothing else has that
-/// text. Anything else stays yours.
+/// it: thencee lists there only what it wrote, so such a file is the one it
+/// wrote. Anything else stays yours.
 pub fn recover(
     root: &Path,
     units: &[Unit],
