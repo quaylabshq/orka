@@ -72,6 +72,10 @@ fn source_identity(project: &Value, resource: &Value) -> Result<Value> {
     )
 }
 
+/// Checks that the shared plan is the one the queued snapshot updates and that
+/// this user may review it. A consumer's review only reads the shared plan and
+/// never offers a send; everyone else needs publish access to queue the
+/// reviewed snapshot.
 fn validate_current(project: &Value, input: &Value, row: &Value, current: &Value) -> Result<()> {
     let selected = &row["value"]["resource"];
     if current["projectId"] != input["projectId"]
@@ -90,6 +94,18 @@ fn validate_current(project: &Value, input: &Value, row: &Value, current: &Value
                 .into(),
         );
     }
+    if project["knowledgeRole"] == "consumer" {
+        return if current["access"]["mode"] == "hidden" {
+            Err("You can no longer read this shared plan. The queued snapshot was kept.".into())
+        } else {
+            Ok(())
+        };
+    }
+    require_publish(project, current)
+}
+
+/// Anything sent needs publish access, whatever the review allowed.
+fn require_publish(project: &Value, current: &Value) -> Result<()> {
     let can_publish = current["access"]["mode"]
         .as_str()
         .map(|mode| mode == "publish")
@@ -168,9 +184,12 @@ pub(crate) fn preview_with_current(
         &json!({"accountId":input["accountId"],"serviceOrigin":input["serviceOrigin"],"projectId":input["projectId"],"resourceId":input["resourceId"],"uploadId":input["uploadId"],"queue":row,"current":current,"source":source,"expires":expires}),
     )?;
     let note = if project["knowledgeRole"] == "consumer" {
-        "This queued snapshot isn’t sent while you’re a consumer. Files on this Mac are kept; later local edits are not included."
+        format!(
+            "This snapshot won’t be sent. Ask {} to make you a contributor, then open this review again and queue it. Files on this Mac are kept; later local edits are not included.",
+            sync::contributor_approver(&project)
+        )
     } else {
-        "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included."
+        "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.".into()
     };
     Ok(
         json!({"previewToken":token,"title":selected["title"],"kind":"plan","revision":current["revision"],"before":before,"files":files,"beforeManifest":before_manifest,"afterManifest":after_manifest,"note":note}),
@@ -235,6 +254,7 @@ pub(crate) fn retry_with_current(db: &Connection, input: &Value, current: &Value
         let project = active_context(db, input)?;
         let row = queued(db, input)?;
         validate_current(&project, input, &row, current)?;
+        require_publish(&project, current)?;
         if row != preview["queue"]
             || current != &preview["current"]
             || source_identity(&project, &row["value"]["resource"])? != preview["source"]
@@ -317,7 +337,9 @@ pub(crate) async fn preview(db: &Connection, input: &Value) -> Result<Value> {
 
 pub(crate) async fn retry(db: &Connection, input: &Value) -> Result<Value> {
     // The service refuses a consumer's upload, so it isn't queued again unless
-    // the service says this user contributes now.
+    // the service says this user contributes now. The app never offers a
+    // consumer this action; the check covers a role that changed while the
+    // review was open, before anything reaches the service.
     crate::projects::refuse_consumer(
         db,
         input["accountId"].as_str().ok_or("Sign in required")?,

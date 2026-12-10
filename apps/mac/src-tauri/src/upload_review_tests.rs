@@ -201,6 +201,46 @@ async fn a_consumer_made_a_contributor_since_the_last_sync_can_queue_a_reviewed_
 }
 
 #[tokio::test]
+async fn a_consumers_review_of_a_queued_plan_loads_when_tried_again_after_a_service_failure() {
+    let (f, input, mut current, original, listener) = consumer_review().await;
+    current["access"] = json!({"mode":"read"});
+    let route = format!(
+        "GET /v2/sync/pull?projectId={}&cursor=0&governance=1&policyRevision=-1",
+        f.project["id"].as_str().unwrap()
+    );
+    let exchanges = [
+        (503, json!({"error":"Service unavailable"})),
+        (
+            200,
+            json!({"events":[{"resource":current}],"hasMore":false}),
+        ),
+    ];
+    let server = tokio::spawn(async move {
+        for (status, response) in exchanges {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            assert_eq!(
+                read_request(&mut socket).await,
+                (route.clone(), Value::Null)
+            );
+            respond(socket, status, &response).await;
+        }
+    });
+    assert_eq!(
+        upload_review::preview(&f.db, &input).await.unwrap_err(),
+        "503: Service unavailable"
+    );
+    let preview = upload_review::preview(&f.db, &input).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert_eq!(preview["note"], CONSUMER_PLAN_NOTE);
+    assert_eq!(preview["files"]["content.md"], "# Frozen queued plan\n");
+    assert_eq!(f.outbox(), vec![original]);
+}
+
+#[tokio::test]
 async fn offline_a_consumer_cannot_queue_a_reviewed_upload_again_and_is_told_to_sync() {
     let (f, input, _, original, listener) = consumer_review().await;
     drop(listener);
@@ -552,9 +592,11 @@ fn oversized_memory_review_preserves_frozen_bytes_and_rechecks_sharing_before_re
     );
 }
 
+const CONSUMER_PLAN_NOTE: &str = "This snapshot won’t be sent. Ask the project’s Owner or an Admin to make you a contributor, then open this review again and queue it. Files on this Mac are kept; later local edits are not included.";
+
 #[tokio::test]
 async fn a_consumer_reviews_queued_uploads_without_an_offer_to_send_them() {
-    let (mut f, input, current, mut frozen, _) = prepare();
+    let (mut f, input, mut current, mut frozen, _) = prepare();
     f.project["role"] = json!("member");
     f.project["knowledgeRoles"] = json!(true);
     f.project["knowledgeRole"] = json!("consumer");
@@ -566,10 +608,19 @@ async fn a_consumer_reviews_queued_uploads_without_an_offer_to_send_them() {
         &f.project,
     )
     .unwrap();
+    // The service caps a consumer at read access.
+    current["access"] = json!({"mode":"read"});
+    let preview = upload_review::preview_with_current(&f.db, &input, &current).unwrap();
+    assert_eq!(preview["note"], CONSUMER_PLAN_NOTE);
+    assert_eq!(preview["before"]["content.md"], "# Current shared plan\n");
+    // Sending still needs publish access.
+    let mut reviewed = input.clone();
+    reviewed["previewToken"] = preview["previewToken"].clone();
     assert_eq!(
-        upload_review::preview_with_current(&f.db, &input, &current).unwrap()["note"],
-        "This queued snapshot isn’t sent while you’re a consumer. Files on this Mac are kept; later local edits are not included."
+        upload_review::retry_with_current(&f.db, &reviewed, &current).unwrap_err(),
+        "You no longer have permission to publish this plan. The queued snapshot was kept."
     );
+    assert_eq!(f.outbox(), vec![frozen.clone()]);
     frozen["resource"]["kind"] = json!("memory");
     frozen["resource"]["logicalPath"] = json!("knowledge/release.md");
     f.db.execute(

@@ -73,6 +73,9 @@ test("a consumer reviews a queued upload but can’t queue it again", async ({
   await expect(review).toContainText(
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
+  await expect(review).toContainText(
+    "This snapshot won’t be sent. Ask the project’s Owner or an Admin to make you a contributor, then open this review again and queue it.",
+  );
   const actions = review.locator(".ui-modal-footer").getByRole("button");
   await expect(actions).toHaveText(["Close"]);
   await expect(actions).toHaveClass(/ui-button--secondary/);
@@ -85,6 +88,31 @@ test("a consumer reviews a queued upload but can’t queue it again", async ({
       ),
     ),
   ).toEqual([]);
+});
+
+test("a consumer’s plan review loads when tried again after the service failed", async ({
+  page,
+}) => {
+  await syncAttentionFixture(page, { planUploadReview: true, consumer: true });
+  await page.goto("/");
+  await page.evaluate(() => {
+    window.attentionFixture.failUploadPreview = true;
+  });
+  const review = await openReview(page);
+  await expect(review.getByRole("alert")).toContainText(
+    "Cloud unavailable; local work stays queued",
+  );
+  await page.evaluate(() => {
+    window.attentionFixture.failUploadPreview = false;
+  });
+  await review
+    .getByRole("button", { name: "Review latest version", exact: true })
+    .click();
+  await expect(review).toContainText("Queued milestone");
+  await expect(review).toContainText("This snapshot won’t be sent.");
+  await expect(
+    review.locator(".ui-modal-footer").getByRole("button"),
+  ).toHaveText(["Close"]);
 });
 
 test("a consumer can still keep a queued memory as a private draft", async ({

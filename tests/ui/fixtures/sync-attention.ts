@@ -437,7 +437,7 @@ export async function syncAttentionFixture(
                   { path: "content.md", hash: "queued-plan", binary: false },
                 ],
                 note: options.consumer
-                  ? "This queued snapshot isn’t sent while you’re a consumer. Files on this Mac are kept; later local edits are not included."
+                  ? "This snapshot won’t be sent. Ask the project’s Owner or an Admin to make you a contributor, then open this review again and queue it. Files on this Mac are kept; later local edits are not included."
                   : "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.",
               };
             }
