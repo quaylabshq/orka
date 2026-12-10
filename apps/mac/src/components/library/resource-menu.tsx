@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -29,7 +30,7 @@ import React, {
   useState,
 } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
 import { fileManagerAction } from "../platform/file-manager.js";
 import type {
@@ -49,6 +50,7 @@ import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { MarkdownMarkIcon } from "../ui/icons.js";
 import { SessionLauncher } from "../sessions/session-launcher.js";
+import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
 import type {
   ResourceComparison,
   ResourceView,
@@ -194,6 +196,19 @@ export function ResourceMenuProvider({
   onOpenHandoffs?: () => void;
   children: React.ReactNode;
 }) {
+  const queryClient = useContext(QueryClientContext);
+  const workspaceScope = useWorkspaceScope();
+  const markConversationStale = useCallback(
+    (resourceId: string) => {
+      if (!queryClient) return;
+      void SessionMessagesQuery.markConversationStale(
+        queryClient,
+        workspaceScope,
+        resourceId,
+      );
+    },
+    [queryClient, workspaceScope],
+  );
   const currentResources = useRef(resources);
   currentResources.current = resources;
   const scope = useRef(props.scope);
@@ -447,6 +462,7 @@ export function ResourceMenuProvider({
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
             project={handoffProject}
             stale={!hasHandoffSession(request.resource)}
+            onConversationStale={markConversationStale}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>

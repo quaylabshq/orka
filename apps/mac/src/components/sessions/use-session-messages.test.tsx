@@ -10,12 +10,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type { ProjectResource, SessionPage } from "../../types.js";
 import { ResourceIndex } from "../library/resource-index.js";
 import { defaultIndexFilters } from "../library/index-pages.js";
 import { ToastProvider } from "../ui/toasts.js";
-import { WorkspaceCacheProvider } from "../platform/workspace-cache.js";
-import { useSessionMessages } from "./use-session-messages.js";
+import {
+  WorkspaceCache,
+  WorkspaceCacheProvider,
+} from "../platform/workspace-cache.js";
+import {
+  SessionMessagesQuery,
+  useSessionMessages,
+} from "./use-session-messages.js";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -322,6 +329,63 @@ test("a fixed conflict preview does not revalidate a local session on reopen", a
   rerender(tree(true));
   expect(screen.getByText("Conflict turn")).toBeTruthy();
   expect(reads()).toHaveLength(1);
+});
+
+test("a stale paginated conversation refreshes fully on prefetched reopen", async () => {
+  const client = WorkspaceCache.createClient();
+  let finishNextPage: (value: SessionPage) => void = () => {};
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({
+      ...page("Earlier turn"),
+      total: 3,
+      sessionSnapshot: { snapshotHash: "earlier" },
+    })
+    .mockResolvedValueOnce({
+      messages: [{ index: 1, role: "assistant", text: "Earlier reply" }],
+      offset: 1,
+      total: 3,
+    })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishNextPage = resolve;
+      }),
+    )
+    .mockResolvedValueOnce({
+      ...page("Current turn"),
+      total: 2,
+      sessionSnapshot: { snapshotHash: "current" },
+    })
+    .mockResolvedValueOnce({
+      messages: [{ index: 1, role: "assistant", text: "Current reply" }],
+      offset: 1,
+      total: 2,
+    });
+  const tree = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      {open && <Sessions contentKey="hash-a" />}
+    </QueryClientProvider>
+  );
+  const { rerender } = render(tree(true));
+  await screen.findByText("Earlier turn");
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  await screen.findByText("Earlier reply");
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(reads()).toHaveLength(3);
+  await act(async () => {
+    await SessionMessagesQuery.markConversationStale(client, "", "session");
+    finishNextPage(page("Late page"));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(reads()).toHaveLength(3);
+  expect(screen.queryByText("Late page")).toBeNull();
+
+  rerender(tree(false));
+  await SessionMessagesQuery.prefetch(client, "", resource);
+  rerender(tree(true));
+  const current = await screen.findByText("Current turn");
+  expect(current.closest("section")?.dataset.snapshot).toBe("current");
+  expect(screen.getByText("Current reply")).toBeTruthy();
+  expect(reads()).toHaveLength(5);
 });
 
 test("reopening during an earlier local read obtains a current native answer", async () => {
