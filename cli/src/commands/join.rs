@@ -24,7 +24,8 @@ use std::{
 /// Orka Cloud's Dashboard, whose join links are for Orka Cloud's service.
 const DASHBOARD: &str = "https://dashboard.tryorka.ai";
 
-/// As the app's `parseProjectInvite` says it.
+/// The app's `parseProjectInvite` message, with "Pass" where the app's
+/// text field says "Paste".
 const INVALID: &str = "Pass a valid Orka invite link or token.";
 
 const LINK_STEP: &str = "In the project's Git checkout, run `thencee link --project <id>` with the project ID shown after you join.";
@@ -117,7 +118,8 @@ pub fn join(link: String) -> Result<Output> {
 /// An invite's token, and the server its link names. Accepts what the app's
 /// `parseProjectInvite` accepts: a bare token, `orka://join/<token>` with at
 /// most one `server`, and `https://<host>/join/<token>` on the service, and
-/// also on Orka Cloud's Dashboard.
+/// also on Orka Cloud's Dashboard. Like the app's `URL`, it takes an empty
+/// query or fragment for none.
 fn invite(input: &str) -> Result<(String, Option<String>)> {
     let input = input.trim();
     if is_token(input) {
@@ -126,7 +128,7 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     let invalid = || Error::usage(INVALID);
     let url = Url::parse(input).map_err(|_| invalid())?;
     if input.len() > 2048
-        || url.fragment().is_some()
+        || url.fragment().is_some_and(|fragment| !fragment.is_empty())
         || !url.username().is_empty()
         || url.password().is_some()
     {
@@ -136,7 +138,9 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
         "orka" if url.host_str() == Some("join") && url.port().is_none() => {
             url.path().strip_prefix('/')
         }
-        "https" | "http" if url.query().is_none() => url.path().strip_prefix("/join/"),
+        "https" | "http" if url.query().is_none_or(str::is_empty) => {
+            url.path().strip_prefix("/join/")
+        }
         _ => None,
     }
     .filter(|token| is_token(token))
@@ -478,6 +482,24 @@ mod tests {
             parsed(&format!("orka://join/{TOKEN}")),
             Some((token(), None))
         );
+        // Like the app, an empty query or fragment counts as none.
+        for input in [
+            format!("https://orka.example.com/join/{TOKEN}?"),
+            format!("https://orka.example.com/join/{TOKEN}#"),
+            format!("https://orka.example.com/join/{TOKEN}?#"),
+        ] {
+            assert_eq!(
+                parsed(&input),
+                Some((token(), Some("https://orka.example.com".into()))),
+                "{input}"
+            );
+        }
+        for input in [
+            format!("orka://join/{TOKEN}?"),
+            format!("orka://join/{TOKEN}#"),
+        ] {
+            assert_eq!(parsed(&input), Some((token(), None)), "{input}");
+        }
         // A fully qualified host names the same server.
         assert_eq!(
             parsed(&format!("https://dashboard.tryorka.ai./join/{TOKEN}")),
@@ -503,8 +525,9 @@ mod tests {
             TOKEN.to_uppercase(),
             format!("{TOKEN}0"),
             format!("https://orka.example.com/join/{TOKEN}?x=1"),
-            format!("https://orka.example.com/join/{TOKEN}?"),
+            format!("https://orka.example.com/join/{TOKEN}?&"),
             format!("https://orka.example.com/join/{TOKEN}#top"),
+            format!("orka://join/{TOKEN}#top"),
             format!("https://orka.example.com/join/{TOKEN}/"),
             format!("https://orka.example.com/base/join/{TOKEN}"),
             format!("https://user:secret@orka.example.com/join/{TOKEN}"),
