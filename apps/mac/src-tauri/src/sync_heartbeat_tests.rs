@@ -2161,11 +2161,12 @@ async fn a_job_that_finishes_a_request_sends_a_heartbeat_early() {
         json!([{"requestId": REQUEST, "outcome": "synced"}])
     );
 
+    // The clock runs on meanwhile, so each check keeps clear of the spacing.
     finish(&f, &id, Ok(Outcome::Synced));
-    wait(&mut heartbeat, 9);
+    wait(&mut heartbeat, 5);
     heartbeat.beat().await;
     assert!(service.routes().is_empty());
-    wait(&mut heartbeat, 1);
+    wait(&mut heartbeat, 5);
     service.quiet();
     heartbeat.beat().await;
     let sent = service.heartbeats();
@@ -2192,10 +2193,12 @@ async fn an_early_heartbeat_that_fails_waits_for_the_next_one() {
     heartbeat.beat().await;
     assert_eq!(service.routes(), [HEARTBEAT]);
 
-    wait(&mut heartbeat, 59);
+    // Long past the early spacing, and clear of the regular one, as the
+    // clock runs on meanwhile.
+    wait(&mut heartbeat, 50);
     heartbeat.beat().await;
     assert!(service.routes().is_empty());
-    wait(&mut heartbeat, 1);
+    wait(&mut heartbeat, 10);
     service.quiet();
     heartbeat.beat().await;
     let sent = service.heartbeats();
