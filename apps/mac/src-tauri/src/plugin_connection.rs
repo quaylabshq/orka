@@ -668,7 +668,14 @@ pub(crate) fn session_status(id: &str, secret: &str) -> Result<Value> {
 pub async fn plugin_authorization(operation: String, input: Value) -> Result<Value> {
     // As in registration, a shared hold keeps the account and service from
     // changing and runs beside project syncs. The state lock orders the writes.
-    let _operation = projects::wait_for_shared_lock_async(WORKSPACE_WAIT).await?;
+    // Cancel doesn't wait: denying a request can't widen access, and one that
+    // an account change makes stale is no longer pending. Waiting would fail it
+    // during a long hold, and the approval dialog would open again.
+    let _operation = if operation == "cancel" {
+        None
+    } else {
+        Some(projects::wait_for_shared_lock_async(WORKSPACE_WAIT).await?)
+    };
     let current = Binding::current().ok();
     let actual = account(&db::open()?).unwrap_or(Value::Null);
     let Some(current) = current.filter(|binding| actual["id"] == binding.account_id) else {
