@@ -2466,6 +2466,66 @@ fn a_lock_file_only_another_member_can_write_doesnt_stop_a_pull() {
     assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
 }
 
+/// NFS on Linux can't lock a file opened only to read for one pull alone.
+/// A pull that can only read the lock file there updates the exclude file
+/// without the lock, and says so.
+#[cfg(unix)]
+#[test]
+fn a_lock_file_that_can_only_be_read_and_not_locked_doesnt_stop_a_pull() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let lock = checkout
+        .root
+        .join(".git")
+        .join("info")
+        .join("thencee-exclude.lock");
+    fs::write(&lock, "").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o444)).unwrap();
+    // Root, as in a container, can write it all the same.
+    if fs::OpenOptions::new().write(true).open(&lock).is_ok() {
+        return;
+    }
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_LOCK_ERROR", &libc::EBADF.to_string())],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([
+            "This file system can't lock Git's exclude file, so the pull updated it without \
+             waiting for pulls in other worktrees. If one ran at the same time, pull again."
+        ])
+    );
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
+/// In a repository shared with a group, the group may write the lock file
+/// too, as Git lets it write its own, so every member's pull can lock it.
+#[cfg(unix)]
+#[test]
+fn the_group_can_write_the_lock_file_of_a_shared_repository() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    git(
+        &checkout.root,
+        &["config", "core.sharedRepository", "group"],
+    );
+    pull(&home, &checkout);
+    let usual = checkout.root.join(".git").join("usual");
+    fs::File::create(&usual).unwrap();
+    let lock = checkout
+        .root
+        .join(".git")
+        .join("info")
+        .join("thencee-exclude.lock");
+    assert_eq!(mode(&lock), mode(&usual) | 0o060);
+}
+
 /// What a pull says when Git's exclude file, or its `info` folder, is the
 /// link at `link`.
 #[cfg(unix)]

@@ -385,6 +385,29 @@ pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
     }
 }
 
+/// Whether `core.sharedRepository` lets the group write the repository's
+/// files, as Git reads it: `group`, `all` and their other names, or a mode
+/// that lets the group write.
+pub fn shared_with_group(root: &Path) -> bool {
+    let Ok(output) = git(root, &["config", "--get", "core.sharedRepository"]) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let value = String::from_utf8_lossy(output.stdout.trim_ascii()).to_ascii_lowercase();
+    match value.as_str() {
+        "umask" => false,
+        "group" | "all" | "world" | "everybody" => true,
+        value => match u32::from_str_radix(value, 8) {
+            // 1 and 2 are old names for `group` and `all`.
+            Ok(mode) => matches!(mode, 1 | 2) || mode & 0o020 != 0,
+            // A name with no value means `group`.
+            Err(_) => matches!(value, "" | "true" | "yes" | "on"),
+        },
+    }
+}
+
 /// The tracked files under the given top-level folders or files, relative to
 /// the checkout. With `core.ignorecase`, as on most Mac and Windows volumes,
 /// a name that differs only in case is the same file, so it counts too,
@@ -645,5 +668,32 @@ mod tests {
         );
         git(root, &["config", "core.ignorecase", "false"]).unwrap();
         assert!(tracked(root, &tops).unwrap().is_empty());
+    }
+
+    /// `core.sharedRepository` read as Git reads it.
+    #[test]
+    fn repositories_shared_with_a_group_are_told_apart() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        git(root, &["init", "--quiet"]).unwrap();
+        assert!(!shared_with_group(root));
+        for (value, shared) in [
+            ("group", true),
+            ("true", true),
+            ("all", true),
+            ("everybody", true),
+            ("1", true),
+            ("2", true),
+            ("0660", true),
+            ("0664", true),
+            ("umask", false),
+            ("false", false),
+            ("0", false),
+            ("0640", false),
+            ("0600", false),
+        ] {
+            git(root, &["config", "core.sharedRepository", value]).unwrap();
+            assert_eq!(shared_with_group(root), shared, "{value}");
+        }
     }
 }
