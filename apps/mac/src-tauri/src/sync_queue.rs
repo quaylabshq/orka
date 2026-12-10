@@ -573,6 +573,15 @@ impl SyncQueue {
         // The job is over, so its claim and any cancel for it must not reach a
         // later request.
         Self::clear(&tx, project)?;
+        // A request made while the job ran lines up as of the job's end, so a
+        // project asked for again and again can't keep the place of its first
+        // request. A job that yielded keeps its place.
+        if !matches!(result, Ok(Outcome::Yielded)) {
+            sql(tx.execute(
+                "UPDATE sync_queue SET requested_at=?2 WHERE project=?1 AND not_before<?3",
+                params![project, now, RUNNING],
+            ))?;
+        }
         match result {
             Ok(Outcome::Skipped) => sql(tx.execute(
                 "DELETE FROM sync_queue WHERE project=?1 AND not_before=?2",
@@ -995,6 +1004,44 @@ mod tests {
             .map(|job| job.project)
             .collect();
         assert_eq!(order, ["user", WORKSPACE, "local", "timer"]);
+    }
+
+    #[test]
+    fn a_project_asked_for_again_as_it_syncs_doesnt_keep_a_timed_sync_waiting() {
+        for result in [Ok(Outcome::Synced), Err("boom".to_owned())] {
+            let (_root, db) = queue_db(&["edited", "timed"]);
+            let mut queue = SyncQueue::new(0);
+            SyncQueue::enqueue(&db, "edited", Priority::Local, "indexer", 0).unwrap();
+            SyncQueue::enqueue(&db, "timed", Priority::Timer, "timer", 1).unwrap();
+            let mut ran = Vec::new();
+            for now in [2, 2 + MINUTE, 2 + 2 * MINUTE] {
+                let job = SyncQueue::claim(&db, now).unwrap().unwrap();
+                ran.push(job.project.clone());
+                // A change made while a project syncs asks for it again.
+                SyncQueue::enqueue(&db, "edited", Priority::Local, "indexer", now + 1).unwrap();
+                queue
+                    .settle_job(&db, job, &result, now + 2, &interval())
+                    .unwrap();
+            }
+            assert_eq!(ran, ["edited", "timed", "edited"], "{result:?}");
+        }
+    }
+
+    #[test]
+    fn a_job_that_yielded_keeps_its_place_when_asked_for_again() {
+        let (_root, db) = queue_db(&["yielded", "later"]);
+        let mut queue = SyncQueue::new(0);
+        SyncQueue::enqueue(&db, "yielded", Priority::Local, "local", 0).unwrap();
+        SyncQueue::enqueue(&db, "later", Priority::Local, "local", 1).unwrap();
+        let job = SyncQueue::claim(&db, 2).unwrap().unwrap();
+        SyncQueue::enqueue(&db, "yielded", Priority::Local, "local", 3).unwrap();
+        queue
+            .settle_job(&db, job, &Ok(Outcome::Yielded), 4, &interval())
+            .unwrap();
+        assert_eq!(
+            SyncQueue::claim(&db, 5).unwrap().unwrap().project,
+            "yielded"
+        );
     }
 
     #[test]
