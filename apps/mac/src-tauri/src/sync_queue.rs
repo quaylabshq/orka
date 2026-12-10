@@ -403,6 +403,7 @@ impl SyncQueue {
         tx.commit().map_err(|e| e.to_string())
     }
 
+    /// The state of each project's job, ranked as `next` ranks jobs.
     pub(crate) fn states(db: &Connection, now: i64) -> Result<Value> {
         let mut query = db
             .prepare(&format!(
@@ -412,12 +413,13 @@ impl SyncQueue {
                  WHERE claim.key='syncClaim:'||project AND cancel.key='syncCancel:'||project
                  AND json_type(claim.value)='text') FROM sync_queue
                  WHERE project<>?1 AND project NOT IN (SELECT id FROM projects WHERE {})
-                 ORDER BY priority DESC,requested_at,project",
+                 ORDER BY CASE WHEN priority=0 AND not_before<=?2 THEN 1 ELSE priority END DESC,
+                 requested_at,project",
                 crate::projects::CAPTURE_ONLY
             ))
             .map_err(|e| e.to_string())?;
         let jobs = query
-            .query_map([WORKSPACE], |row| {
+            .query_map(params![WORKSPACE, now - millis(TIMER_WAIT)], |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -1661,6 +1663,26 @@ mod tests {
                 {"projectId":"waiting","state":"waiting","reason":"timer","attempts":2,"notBefore":"1970-01-01T00:00:05.000Z"},
                 {"projectId":"due","state":"queued","reason":"timer","attempts":2,"notBefore":null},
             ])
+        );
+    }
+
+    #[test]
+    fn queue_state_lists_a_timed_sync_that_waited_where_it_runs() {
+        let (_root, db) = queue_db(&["timed", "local"]);
+        SyncQueue::enqueue(&db, "timed", Priority::Timer, "timer", 0).unwrap();
+        SyncQueue::enqueue(&db, "local", Priority::Local, "local", 1).unwrap();
+        let listed = |now| {
+            let states = SyncQueue::states(&db, now).unwrap();
+            let projects = states.as_array().unwrap().iter();
+            projects
+                .map(|entry| entry["projectId"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(2), ["local", "timed"]);
+        assert_eq!(listed(MINUTE), ["timed", "local"]);
+        assert_eq!(
+            SyncQueue::claim(&db, MINUTE).unwrap().unwrap().project,
+            "timed"
         );
     }
 
