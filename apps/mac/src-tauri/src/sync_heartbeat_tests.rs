@@ -21,8 +21,9 @@ const REGISTER: &str = "POST /v2/devices";
 const REQUEST: &str = "1679091c-5a88-4faf-afb5-e6087eb1b2dc";
 const LATER: &str = "8f14e45f-ceea-467a-9575-2b1f2b5e6c9e";
 
-/// Something that happens on this Mac while the service handles a request.
-type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+/// What happens on this Mac while the service handles each of the next
+/// requests, in order.
+type Meanwhile = Arc<Mutex<VecDeque<Box<dyn FnOnce() + Send>>>>;
 
 /// A loopback service that answers each request with the next reply it was
 /// given, or 500 once there is none, and records the requests.
@@ -40,7 +41,7 @@ impl Service {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let replies = Arc::new(Mutex::new(VecDeque::new()));
-        let meanwhile: Meanwhile = Arc::new(Mutex::new(None));
+        let meanwhile: Meanwhile = Arc::new(Mutex::new(VecDeque::new()));
         let (log, queue, event) = (
             Arc::clone(&seen),
             Arc::clone(&replies),
@@ -51,7 +52,8 @@ impl Service {
                 let mut socket = BufReader::new(socket);
                 let request = read_request(&mut socket).await;
                 log.lock().unwrap().push(request);
-                if let Some(event) = event.lock().unwrap().take() {
+                let event = event.lock().unwrap().pop_front();
+                if let Some(event) = event {
                     event();
                 }
                 let next = queue.lock().unwrap().pop_front();
@@ -72,9 +74,10 @@ impl Service {
         self.replies.lock().unwrap().push_back((status, body));
     }
 
-    /// Makes `event` happen while the service handles the next request.
+    /// Makes `event` happen while the service handles a request. Each
+    /// request from the next one on takes the earliest event left.
     fn meanwhile(&self, event: impl FnOnce() + Send + 'static) {
-        *self.meanwhile.lock().unwrap() = Some(Box::new(event));
+        self.meanwhile.lock().unwrap().push_back(Box::new(event));
     }
 
     /// The service that takes heartbeats, as `GET /v2/instance` answers.
@@ -2299,6 +2302,73 @@ async fn a_stop_during_a_session_refresh_still_saves_the_rotated_token() {
         service.routes(),
         ["POST /auth/token?grant_type=refresh_token", INSTANCE]
     );
+}
+
+/// The app's installer gives Orka 30 seconds to quit before it gives up on
+/// an update (apps/mac/recovery/Installation.swift:198), so a stopping
+/// worker leaves a heartbeat that is still out well before then.
+#[test]
+fn a_stopping_worker_waits_for_a_heartbeat_well_within_the_installers_wait() {
+    let installer = Duration::from_secs(30);
+    assert!(
+        STOP_WAIT + Duration::from_secs(10) <= installer,
+        "{STOP_WAIT:?}"
+    );
+}
+
+/// Once the heartbeats stop, a beat makes no new request: none at all when
+/// they stopped before it, and no heartbeat when they stopped while it asked
+/// the service whether it takes heartbeats.
+#[tokio::test]
+async fn a_stopped_heartbeat_makes_no_new_request() {
+    let (_f, service, _) = signed_in().await;
+    let (stop, stopped) = tokio::sync::watch::channel(true);
+    let mut heartbeat = Heartbeat {
+        stopped,
+        ..Heartbeat::new()
+    };
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+
+    stop.send_replace(false);
+    service.meanwhile(move || {
+        stop.send_replace(true);
+    });
+    service.takes_heartbeats();
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE]);
+}
+
+/// A heartbeat refused for a device the account didn't register registers
+/// nothing once the heartbeats stopped while it was out, and goes no further
+/// once they stopped while it registered.
+#[tokio::test]
+async fn a_heartbeat_that_stops_as_it_registers_goes_no_further() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    collect(&mut heartbeat, &service, vec![]).await;
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    heartbeat.stopped = stopped;
+    service.meanwhile(move || {
+        stop.send_replace(true);
+    });
+    service.refuse();
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    heartbeat.stopped = stopped;
+    // The heartbeat is refused, then the stop comes as the device registers.
+    service.meanwhile(|| {});
+    service.meanwhile(move || {
+        stop.send_replace(true);
+    });
+    service.refuse();
+    service.register();
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT, CAPABILITIES, REGISTER]);
 }
 
 #[test]

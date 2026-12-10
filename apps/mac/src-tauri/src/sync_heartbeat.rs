@@ -32,6 +32,10 @@ const SPACING: Duration = Duration::from_secs(60);
 const EARLY: Duration = Duration::from_secs(10);
 /// How long to believe a service that takes no heartbeats before asking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
+/// How long a stopping worker waits for a heartbeat that is out: past the 15
+/// seconds a session refresh may take, and well within the 30 seconds the
+/// app's installer gives Orka to quit before it gives up on an update.
+const STOP_WAIT: Duration = Duration::from_secs(20);
 /// How long a heartbeat waits for another process's writes. Each connection
 /// it opens waits only for what is left, not counting the time the
 /// heartbeat is out, so one that finds the database held waits about this
@@ -62,8 +66,8 @@ const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run 
 /// long sync, or another profile holding the sync slot, doesn't hold them
 /// up. Dropping it stops them between beats: one that is out makes no new
 /// request and finishes the one it has out, so a session refresh that
-/// request started saves the rotated token. The worker waits for that as
-/// long as one request may take, then leaves the beat to finish on its own.
+/// request started saves the rotated token. The worker waits for that up to
+/// `STOP_WAIT`, then leaves the beat to finish on its own.
 pub(crate) struct Heartbeats {
     stop: tokio::sync::watch::Sender<bool>,
     /// Disconnects as the thread ends.
@@ -110,7 +114,7 @@ impl Drop for Heartbeats {
     fn drop(&mut self) {
         self.stop.send_replace(true);
         if let Some(thread) = self.thread.take() {
-            let waited = self.ended.recv_timeout(crate::sync::API_TIMEOUT);
+            let waited = self.ended.recv_timeout(STOP_WAIT);
             if waited == Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
                 let _ = thread.join();
             }
@@ -280,16 +284,18 @@ impl Heartbeat {
     /// the service asked for, or nothing when it took no heartbeat. One the
     /// service refuses because the account hasn't registered this Mac's
     /// device, as before a new profile's first sync, registers it and goes
-    /// again.
+    /// again. Once the heartbeats stop, it makes no new request.
     async fn send(&mut self) -> Result<Option<Duration>> {
+        if self.stopping() {
+            return Ok(None);
+        }
         let scope = db::CacheScope::current()?;
         let (Some(owner), origin) = (scope.account(), scope.origin()) else {
             return Ok(None);
         };
         let until = Instant::now() + PATIENCE;
         self.save(&scope, owner, origin, until);
-        // Once stopped, a heartbeat sends nothing more.
-        if origin.is_empty() || !self.accepts(owner, origin).await? || self.stopping() {
+        if origin.is_empty() || !self.accepts(owner, origin).await? {
             return Ok(None);
         }
         let (device, body) = {
@@ -313,10 +319,14 @@ impl Heartbeat {
             }
             (device, body)
         };
+        if self.stopping() {
+            return Ok(None);
+        }
         let left = until.saturating_duration_since(Instant::now());
         let mut answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
         if answer.as_ref().is_err_and(|error| error == UNREGISTERED)
             && self.register(owner, origin, &device).await
+            && !self.stopping()
         {
             answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
         }
