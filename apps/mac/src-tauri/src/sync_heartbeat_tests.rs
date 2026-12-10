@@ -569,6 +569,64 @@ async fn a_change_on_the_service_queues_its_project_unless_a_job_waits() {
     assert_eq!(not_before, later);
 }
 
+/// Cancel holds a project back from syncs nobody asked for, as long as the
+/// timer waits after it, and a change on the service is one of those.
+#[tokio::test]
+async fn a_change_on_the_service_doesnt_restart_a_cancelled_sync() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let queued = project(&f);
+    SyncQueue::request(&f.db, &queued, Priority::User, "sync now").unwrap();
+    SyncQueue::cancel(&f.db, &queued).unwrap();
+    let running = add_project(&f, json!({}));
+    SyncQueue::request(&f.db, &running, Priority::User, "sync now").unwrap();
+    let app = db::open().unwrap();
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut worker = SyncQueue::new(SyncQueue::now());
+    assert!(worker
+        .run_next(&interval, async |_, job| {
+            SyncQueue::cancel(&app, &job.project)?;
+            Ok(Outcome::Synced)
+        })
+        .await
+        .unwrap());
+    assert_eq!(queue(&f), []);
+
+    collect(&mut heartbeat, &service, vec![]).await;
+    let changed = json!({"changed": [queued, running]});
+    next(&mut heartbeat, &service, changed.clone()).await;
+    assert_eq!(queue(&f), []);
+
+    // Once the timer would sync them again, so does a change.
+    let over = SyncQueue::now() - interval.duration().as_millis() as i64 - 1000;
+    for project in [&queued, &running] {
+        db::set(&f.db, &format!("syncCancelledAt:{project}"), &json!(over)).unwrap();
+    }
+    next(&mut heartbeat, &service, changed).await;
+    let mut expected = vec![
+        (queued, 1, "remote-change".to_owned()),
+        (running, 1, "remote-change".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(queue(&f), expected);
+}
+
+/// A sync request is a new ask, so it syncs a project whose sync someone
+/// cancelled.
+#[tokio::test]
+async fn a_sync_request_syncs_a_cancelled_project() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    SyncQueue::request(&f.db, &id, Priority::User, "sync now").unwrap();
+    SyncQueue::cancel(&f.db, &id).unwrap();
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
 #[tokio::test]
 async fn a_project_the_account_joined_refreshes_the_project_list_once() {
     let (f, service, mut heartbeat) = signed_in().await;

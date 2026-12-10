@@ -284,17 +284,13 @@ impl SyncQueue {
         }
         let capture_only = Self::capture_only(db)?;
         for project in Self::targets(db)? {
-            let every = if capture_only.contains(&project) {
-                interval.duration() * CAPTURE_INTERVAL_FACTOR
-            } else {
-                interval.duration()
-            };
+            let every = Self::every(interval, capture_only.contains(&project));
             let mut base = self
                 .synced
                 .get(&project)
                 .map_or(self.started, |at| at + millis(every));
-            if let Some(at) = db::get(db, &cancelled_at_key(&project))?.as_i64() {
-                base = base.max(at + millis(every));
+            if let Some(end) = Self::hold_end(db, &project, every)? {
+                base = base.max(end);
             }
             if now >= base + millis(jitter(&self.device, &project, every))
                 && !Self::queued(db, &project)?
@@ -303,6 +299,32 @@ impl SyncQueue {
             }
         }
         Ok(())
+    }
+
+    /// How often the timer syncs a project. A capture-only one syncs less often.
+    fn every(interval: &Interval, capture_only: bool) -> Duration {
+        if capture_only {
+            interval.duration() * CAPTURE_INTERVAL_FACTOR
+        } else {
+            interval.duration()
+        }
+    }
+
+    /// When a cancelled sync stops holding `project` back from syncs nobody
+    /// asked for: one timer interval, `every`, after the cancel.
+    fn hold_end(db: &Connection, project: &str, every: Duration) -> Result<Option<i64>> {
+        Ok(db::get(db, &cancelled_at_key(project))?
+            .as_i64()
+            .map(|at| at + millis(every)))
+    }
+
+    /// Whether a cancelled sync still holds `project` back from syncs nobody
+    /// asked for, such as one for a change on the service, as it holds back
+    /// the timer.
+    pub(crate) fn held(db: &Connection, project: &str, now: i64) -> Result<bool> {
+        let interval = Interval::from_config(&db::get(db, "config")?);
+        let every = Self::every(&interval, Self::is_capture_only(db, project)?);
+        Ok(Self::hold_end(db, project, every)?.is_some_and(|end| now < end))
     }
 
     pub(crate) fn cancelled(db: &Connection, project: &str) -> Result<bool> {

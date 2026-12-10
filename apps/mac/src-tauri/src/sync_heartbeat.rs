@@ -474,10 +474,11 @@ fn forget(db: &Connection, key: &str) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 
-/// Queues `project` unless a job for it waits already. A waiting job brings
-/// the same changes, and joining it would cut a retry's wait short.
+/// Queues `project` unless a job for it waits already, or someone cancelled
+/// its sync and the timer still holds it back. A waiting job brings the same
+/// changes, and joining it would cut a retry's wait short.
 fn hint(db: &Connection, project: &str, reason: &str) -> Result<()> {
-    if SyncQueue::queued(db, project)? {
+    if SyncQueue::queued(db, project)? || SyncQueue::held(db, project, SyncQueue::now())? {
         return Ok(());
     }
     SyncQueue::request(db, project, Priority::Local, reason)
