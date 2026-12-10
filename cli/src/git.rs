@@ -469,7 +469,7 @@ pub struct Worktree {
 /// The worktrees of this repository: its main worktree and the linked ones.
 /// `None` when Git can't list them. Git before 2.36 has no `-z`, and lists
 /// one field a line, the same but for a path with a line break in it. Git
-/// before 2.31 doesn't say which ones are prunable.
+/// before 2.31 doesn't say which ones are locked or prunable.
 pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
     let list = |args: &[&str]| {
         git(root, args)
