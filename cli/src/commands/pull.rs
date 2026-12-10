@@ -497,9 +497,16 @@ fn summary(
             ));
         }
     }
-    if !report.yours.is_empty() {
+    // So are files of yours with the team's text, by the pull that finds
+    // them.
+    let mut yours = report
+        .yours
+        .iter()
+        .filter(|path| !report.yours_before.contains(*path))
+        .peekable();
+    if yours.peek().is_some() {
         text.push_str("Already the team version, but thencee has no record of writing these. If an earlier pull wrote them, delete them and pull again:\n");
-        for path in &report.yours {
+        for path in yours {
             text.push_str(&format!("  {path}\n"));
         }
     }

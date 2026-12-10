@@ -613,6 +613,44 @@ fn the_summary_names_files_thencee_has_no_record_of_writing() {
     );
 }
 
+/// Such files are named once, by the pull that finds them, and never in
+/// thencee's own folder, which Git never sees. `--json` lists them at every
+/// pull.
+#[test]
+fn files_thencee_has_no_record_of_writing_are_named_once() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    // No record and no block: nothing shows what the pull wrote.
+    let git = checkout.root.join(".git");
+    fs::remove_file(git.join("thencee").join("state.json")).unwrap();
+    fs::write(git.join("info").join("exclude"), "").unwrap();
+    let first = home.run(&checkout.root, &["pull"]);
+    assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
+    let named: Vec<&str> = first
+        .stdout
+        .split_once("delete them and pull again:\n")
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| line.starts_with("  "))
+        .map(str::trim)
+        .collect();
+    assert!(named.contains(&"AGENTS.md"), "{}", first.stdout);
+    assert!(
+        named.iter().all(|path| !path.starts_with(".thencee/")),
+        "{}",
+        first.stdout
+    );
+    let second = home.run(&checkout.root, &["pull"]);
+    assert!(
+        !second.stdout.contains("no record of writing"),
+        "{}",
+        second.stdout
+    );
+    assert_eq!(pull(&home, &checkout)["yours"], json!(named));
+}
+
 /// A file of yours in another worktree that already has an item's text
 /// stays yours at that worktree's first pull, and in every worktree.
 #[test]

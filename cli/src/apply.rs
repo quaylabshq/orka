@@ -49,6 +49,11 @@ pub struct State {
     /// item's resource ID.
     #[serde(default)]
     pub items: BTreeMap<String, String>,
+    /// The files and skill folders that already had the team version, but
+    /// that thencee has no record of writing. The summary names each once,
+    /// at the pull that finds it.
+    #[serde(default)]
+    pub yours: BTreeSet<String>,
 }
 
 /// Where the record of the last pull in the checkout at `root` is kept: in
@@ -143,10 +148,13 @@ pub struct Report {
     /// Files and skill folders of items this pull left out. They stay, and
     /// stay recorded, as the app keeps files when access is hidden.
     pub absent: Vec<String>,
-    /// Files and skill folders that already had the team version, but that
-    /// thencee didn't write and Git doesn't track, folders ending in `/`.
-    /// They stay yours.
+    /// Files and skill folders that already have the team version, but that
+    /// thencee has no record of writing and Git doesn't track, folders
+    /// ending in `/`. They stay yours. Those in thencee's own folder, which
+    /// stays hidden whatever it holds, aren't among them.
     pub yours: Vec<String>,
+    /// Those of `yours` that the last pull named already.
+    pub yours_before: BTreeSet<String>,
 }
 
 /// The old files of a deleted or moved item, kept together because one of
@@ -271,14 +279,16 @@ pub fn apply(
             items.insert(unit.path.clone(), id.clone());
         }
         // A shared item's file or skill folder that already has the team
-        // version, but that nothing here records, because thencee didn't
-        // write it and you didn't take it from a staged copy, such as one you
-        // shared, stays yours, and the summary says so. One Git tracks is
-        // yours as plainly, so it isn't named.
+        // version, but that nothing here records, because thencee has no
+        // record of writing it and you didn't take it from a staged copy,
+        // such as one you shared, stays yours, and the summary says so. One
+        // Git tracks is yours as plainly, so it isn't named, nor is one in
+        // thencee's own folder, which Git never sees.
         if id.is_some()
             && outcome == Outcome::Unchanged
             && !items.contains_key(&unit.path)
             && !tracks(tracked, unit)
+            && !unit.path.starts_with(crate::exclude::OWN)
         {
             identical.insert(if unit.folder {
                 format!("{}/", unit.path)
@@ -440,12 +450,14 @@ pub fn apply(
             staged,
             staged_items,
             items,
+            yours: identical.clone(),
         },
         outcomes,
         removed,
         kept,
         absent,
         yours: identical.into_iter().collect(),
+        yours_before: previous.yours.clone(),
     })
 }
 
