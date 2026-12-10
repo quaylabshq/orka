@@ -2282,7 +2282,8 @@ fn a_pull_keeps_the_exclude_files_mode() {
 fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    let info = checkout.root.join(".git/info");
+    // One part at a time, so the path shows with Windows' separators there.
+    let info = checkout.root.join(".git").join("info");
     fs::remove_dir_all(&info).unwrap();
     fs::write(&info, "").unwrap();
     let output = pull(&home, &checkout);
