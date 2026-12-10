@@ -839,10 +839,9 @@ fn listed(db: &Connection) -> Result<Vec<Value>> {
         .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
         .map_err(|e| e.to_string())?;
     let mut projects = Vec::new();
-    // The service takes only hyphenated project IDs.
     for (id, cursor, policy) in rows
         .into_iter()
-        .filter(|(id, _, _)| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
+        .filter(|(id, _, _)| takes(id))
         .take(MAX_PROJECTS)
     {
         let mut project = json!({"projectId": id, "cursor": cursor.unwrap_or(0).max(0)});
@@ -856,6 +855,19 @@ fn listed(db: &Connection) -> Result<Vec<Value>> {
         projects.push(project);
     }
     Ok(projects)
+}
+
+/// Whether the service's schema takes `id` as a project ID: a hyphenated
+/// UUID of version 1 to 8 and the RFC 9562 variant, or the nil or max UUID.
+/// One it doesn't take would fail the whole heartbeat.
+fn takes(id: &str) -> bool {
+    id.len() == 36
+        && uuid::Uuid::parse_str(id).is_ok_and(|uuid| {
+            (1..=8).contains(&uuid.get_version_num())
+                && uuid.get_variant() == uuid::Variant::RFC4122
+                || uuid.is_nil()
+                || id == "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        })
 }
 
 /// The spacing the service asks for, held between 10 seconds and an hour.

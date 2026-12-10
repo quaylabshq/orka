@@ -236,7 +236,26 @@ async fn a_heartbeat_lists_each_synced_project_with_its_cursor_and_policy_revisi
     ] {
         add_project(&f, hidden);
     }
-    db::upsert(&f.db, "projects", "local", "local", &json!({"id": "local"})).unwrap();
+    // Only IDs the service's schema takes: UUIDs of version 1 to 8 and the
+    // RFC 9562 variant, and the nil and max UUIDs.
+    let taken = [
+        "00000000-0000-0000-0000-000000000000",
+        "1679091c-5a88-8faf-bfb5-e6087eb1b2dc",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+    ];
+    for id in [
+        "local",
+        "1679091c5a884fafafb5e6087eb1b2dc",
+        "1679091c-5a88-0faf-afb5-e6087eb1b2dc",
+        "1679091c-5a88-9faf-afb5-e6087eb1b2dc",
+        "1679091c-5a88-4faf-cfb5-e6087eb1b2dc",
+        "1679091c-5a88-4faf-7fb5-e6087eb1b2dc",
+    ]
+    .into_iter()
+    .chain(taken)
+    {
+        db::upsert(&f.db, "projects", id, id, &json!({"id": id})).unwrap();
+    }
     f.db.execute("INSERT INTO cursors VALUES(?,12)", [&first])
         .unwrap();
     db::set(&f.db, &format!("policyRevision:{first}"), &json!(3)).unwrap();
@@ -252,6 +271,7 @@ async fn a_heartbeat_lists_each_synced_project_with_its_cursor_and_policy_revisi
         json!({"projectId": fresh, "cursor": 0}),
         json!({"projectId": unknown, "cursor": 0}),
     ];
+    listed.extend(taken.map(|id| json!({"projectId": id, "cursor": 0})));
     listed.sort_by_key(|project| project["projectId"].as_str().unwrap().to_owned());
     assert_eq!(
         service.heartbeats(),
