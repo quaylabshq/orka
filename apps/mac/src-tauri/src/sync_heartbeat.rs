@@ -201,6 +201,7 @@ impl Heartbeat {
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
             let db = scope.open()?;
+            // First, as the service hands out each request once.
             answered(&db, &body, &answer)?;
             self.holding = !load(&db)?.is_empty();
             self.refresh(&db, owner, &answer["joined"])?;
@@ -534,7 +535,8 @@ fn completions(db: &Connection, now: i64) -> Result<Vec<Value>> {
 
 /// Forgets the outcomes and the run the service took with `sent`, queues the
 /// projects of each request the answer hands out, and syncs the projects that
-/// changed.
+/// changed. A requested project the account joined and this Mac doesn't know
+/// yet syncs after the workspace sync that adds it.
 fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
     let tx = immediate(db)?;
     let mut requests = load(&tx)?;
@@ -549,6 +551,7 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
             hint(&tx, project, "remote-change")?;
         }
     }
+    let joined = ids(&answer["joined"]).collect::<BTreeSet<_>>();
     for notice in answer["requests"].as_array().into_iter().flatten() {
         let Some(id) = notice["id"]
             .as_str()
@@ -564,7 +567,12 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
             ..Request::default()
         };
         for project in projects {
-            if crate::projects::is_active(&tx, project)? {
+            let joining = joined.contains(project) && !known(&tx, project)?;
+            if joining {
+                // At the same priority, the workspace sync goes first.
+                SyncQueue::request(&tx, WORKSPACE, Priority::User, REQUESTED)?;
+            }
+            if joining || crate::projects::is_active(&tx, project)? {
                 SyncQueue::request(&tx, project, Priority::User, REQUESTED)?;
                 request.waiting.push(project.to_owned());
             } else {

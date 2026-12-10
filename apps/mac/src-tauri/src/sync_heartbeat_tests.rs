@@ -859,6 +859,44 @@ async fn a_request_reports_a_sync_cancelled_after_the_jobs_last_check() {
     );
 }
 
+/// A request for a project the account just joined waits while the
+/// workspace sync adds the project to this Mac, then for the project's sync.
+#[tokio::test]
+async fn a_request_for_a_just_joined_project_waits_for_its_first_sync() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let joined = uuid::Uuid::new_v4().to_string();
+    service.takes_heartbeats();
+    service.reply(
+        200,
+        answer(json!({
+            "requests": [notice(REQUEST, &[&joined], false)],
+            "joined": [joined],
+        })),
+    );
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+    let mut expected = vec![
+        (WORKSPACE.to_owned(), 2, REQUESTED.to_owned()),
+        (joined.clone(), 2, REQUESTED.to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(queue(&f), expected);
+    let workspace = job(WORKSPACE, Priority::User, REQUESTED);
+    finished(&f.db, &workspace, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({"joined": [joined]})).await;
+    assert!(sent.get("completed").is_none(), "{sent}");
+
+    let value = json!({"id": joined, "name": "Joined"});
+    db::upsert(&f.db, "projects", &joined, &joined, &value).unwrap();
+    let job = job(&joined, Priority::User, REQUESTED);
+    finished(&f.db, &job, SyncQueue::now(), &Ok(Outcome::Synced)).unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+}
+
 /// A joined project counts as handled only once the workspace sync that
 /// adds it is queued.
 #[tokio::test]
