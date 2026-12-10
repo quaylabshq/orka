@@ -32,6 +32,8 @@ const DESIGN: &str = "5e000000-0000-4000-8000-000000000002";
 const NEW_SKILL: &str = "4d000000-0000-4000-8000-000000000002";
 /// Another project, with no items, that the sign-in may share to as well.
 const OTHER: &str = "8e000000-0000-4000-8000-000000000001";
+/// A skill of `OTHER`'s, once a test gives it one.
+const OTHER_SKILL: &str = "4d000000-0000-4000-8000-000000000003";
 
 /// A fake service for one project, serving the scenario's items in two pages.
 struct Project {
@@ -40,6 +42,8 @@ struct Project {
     blobs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     /// Whether `OTHER` is governed, once the sign-in can share to it.
     other: Arc<Mutex<Option<bool>>>,
+    /// `OTHER`'s items.
+    other_items: Arc<Mutex<Vec<Value>>>,
 }
 
 fn unexpected(request: &Request) -> Response {
@@ -64,7 +68,9 @@ impl Project {
                 .collect::<BTreeMap<_, _>>(),
         ));
         let other = Arc::new(Mutex::new(None));
+        let other_items = Arc::new(Mutex::new(Vec::new()));
         let (feed, stored, other_feed) = (resources.clone(), blobs.clone(), other.clone());
+        let other_resources = other_items.clone();
         let server = Server::start(move |request| {
             let path = request.path();
             let other: Option<bool> = *other_feed.lock().unwrap();
@@ -82,9 +88,15 @@ impl Project {
             }
             if let (Some(governed), "/v2/sync/pull") = (other, path) {
                 if request.query("projectId").as_deref() == Some(OTHER) {
+                    let events: Vec<Value> = other_resources
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|resource| json!({"resource":resource}))
+                        .collect();
                     return reply(
                         200,
-                        json!({"reset":true,"events":[],"hasMore":false,"cursor":1,"policyRevision":1,"governed":governed}),
+                        json!({"reset":true,"events":events,"hasMore":false,"cursor":1,"policyRevision":1,"governed":governed}),
                     );
                 }
             }
@@ -137,7 +149,10 @@ impl Project {
                 }
                 _ => {}
             }
-            if let Some(hash) = path.strip_prefix(&format!("/v2/blobs/{PROJECT}/")) {
+            let blob = [PROJECT, OTHER]
+                .iter()
+                .find_map(|project| path.strip_prefix(&format!("/v2/blobs/{project}/")));
+            if let Some(hash) = blob {
                 return match stored.lock().unwrap().get(hash) {
                     Some(content) => bytes(content),
                     None => reply(404, json!({"error":"Not found"})),
@@ -150,6 +165,7 @@ impl Project {
             resources,
             blobs,
             other,
+            other_items,
         }
     }
 
@@ -230,8 +246,27 @@ impl Project {
 
     /// Adds a new item like `like`, with its own ID, place and files.
     fn add(&self, like: &str, id: &str, logical_path: &str, files: &[(&str, &str)]) {
-        let mut resources = self.resources.lock().unwrap();
-        let mut resource = resources
+        let mut resource = self.like(like, id, files);
+        resource["logicalPath"] = json!(logical_path);
+        resource["title"] = json!(logical_path);
+        self.resources.lock().unwrap().push(resource);
+    }
+
+    /// Gives `OTHER` an item like this project's `like`, at the same place,
+    /// with its own ID and files, and no source, as `OTHER` has none.
+    fn add_other(&self, like: &str, id: &str, files: &[(&str, &str)]) {
+        let mut resource = self.like(like, id, files);
+        resource["projectId"] = json!(OTHER);
+        resource["sourceId"] = Value::Null;
+        self.other_items.lock().unwrap().push(resource);
+    }
+
+    /// A first revision of an item like `like`, with its own ID and files.
+    fn like(&self, like: &str, id: &str, files: &[(&str, &str)]) -> Value {
+        let mut resource = self
+            .resources
+            .lock()
+            .unwrap()
             .iter()
             .find(|resource| resource["resourceId"] == like)
             .unwrap()
@@ -246,12 +281,10 @@ impl Project {
             entries.push(json!({"path":path,"hash":hash,"size":text.len(),"executable":false}));
         }
         resource["resourceId"] = json!(id);
-        resource["logicalPath"] = json!(logical_path);
-        resource["title"] = json!(logical_path);
         resource["files"] = json!(entries);
         resource["revision"] = json!(1);
         resource["deleted"] = json!(false);
-        resources.push(resource);
+        resource
     }
 
     fn delete(&self, id: &str) {
@@ -1503,6 +1536,126 @@ fn places(item: &str) -> &'static [&'static str] {
         &[".agents/skills/review", ".claude/skills/review"]
     } else {
         &["AGENTS.md"]
+    }
+}
+
+/// Shares a plan from the checkout's root to `project`, or to the linked
+/// one, and returns the run.
+fn share_plan(home: &Home, checkout: &Checkout, project: Option<&str>) -> Run {
+    checkout.write(".claude/plans/next.md", "Next steps.\n");
+    let mut args = vec!["share", ".claude/plans/next.md", "--json"];
+    args.extend(project.map(|id| ["--project", id]).into_iter().flatten());
+    home.run(&checkout.root, &args)
+}
+
+/// The sources the last share sent named.
+fn last_sources(project: &Project) -> Value {
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    sent.last().unwrap().json()["resource"]["contextSources"].clone()
+}
+
+/// What a pull put here stays its project's. Once you link the checkout to
+/// another project and pull that one, a share to it names none of the first
+/// project's items and says nothing of them, as the app keeps the items it
+/// showed an assistant for each project, and a share back to the first names
+/// that project's items still here, as before. In a governed project it
+/// stops for one the project no longer shows you.
+#[test]
+fn items_stay_their_projects_when_you_link_another() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        project.with_other(governed);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let share = |to: &str| share_plan(&home, &checkout, Some(to));
+        let run = share(PROJECT);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let before = last_sources(&project);
+        assert!(
+            before.as_array().unwrap().contains(&json!(SKILL)),
+            "{before}"
+        );
+
+        let relink = |to: &str| {
+            let run = home.run(&checkout.root, &["link", "--project", to]);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            pull(&home, &checkout);
+        };
+        relink(OTHER);
+        let run = share(OTHER);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.stderr, "");
+        assert_eq!(run.json()["warnings"], json!([]));
+        assert_eq!(last_sources(&project), json!([]));
+        let run = share(PROJECT);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), before);
+
+        // And when you link it back, and pull.
+        relink(PROJECT);
+        let run = share(PROJECT);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), before);
+
+        relink(OTHER);
+        project.hide(SKILL);
+        let run = share(PROJECT);
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                "Can't share “next”: you can no longer read the shared items thencee pulled to \
+                 .agents/skills/review, .claude/skills/review,",
+            );
+        } else {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert!(run
+                .stderr
+                .contains(".agents/skills/review, .claude/skills/review"));
+        }
+    }
+}
+
+/// A pull for another project never takes a place that a pull for the first
+/// one recorded for its item: where you changed the first project's skill,
+/// the other project's skill of the same name goes beside it, and the
+/// folder stays the first project's item. So a share to the other project
+/// names nothing there, and one to the first counts the skill still.
+#[test]
+fn a_place_stays_its_projects_item_when_another_has_one_there() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        project.with_other(governed);
+        project.add_other(SKILL, OTHER_SKILL, &[("SKILL.md", "Their review.\n")]);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        }
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        pull(&home, &checkout);
+        assert_eq!(
+            checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+            "Their review.\n"
+        );
+        let run = share_plan(&home, &checkout, Some(OTHER));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), json!([]));
+
+        project.hide(SKILL);
+        let run = share_plan(&home, &checkout, Some(PROJECT));
+        let named = ".agents/skills/review, .claude/skills/review";
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                &format!("Can't share “next”: you can no longer read the shared items thencee pulled to {named},"),
+            );
+        } else {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert!(run.stderr.contains(named), "{}", run.stderr);
+        }
     }
 }
 

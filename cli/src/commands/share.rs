@@ -411,15 +411,15 @@ fn instruction_counts(root: &Path, cwd: &Path, path: &str) -> bool {
 /// so that what you write from restricted items stays restricted. The app
 /// adds the items it showed an assistant (`governance::prepare_context`,
 /// recorded as `exposedSources` and added in `indexer::scanned_sources`).
-/// thencee counts the items its pulls wrote into this checkout, or staged
-/// and you took, by the same rule: current memories nothing supersedes whose
-/// scope holds `cwd`, skills, and instruction files in `cwd` or a folder
-/// above it. Plans don't count. It also finds the ones it can't name: all of
-/// them, when it has no record of what it pulled here, and those the project
-/// no longer shows you or that the team deleted. Like the app, which keeps
-/// them for each project, it counts none for a share to another project
-/// than the one it pulled here, or, without a record, than the one the
-/// checkout is `linked` to.
+/// thencee counts the items here that pulls for `project` wrote or
+/// recorded, or staged and you took, by the same rule: current memories
+/// nothing supersedes whose scope holds `cwd`, skills, and instruction files
+/// in `cwd` or a folder above it. Plans don't count. It also finds the ones
+/// it can't name: all of them, when it has no record of what it pulled here,
+/// and those the project no longer shows you or that the team deleted. Like
+/// the app, which keeps them for each project, it counts none that a pull
+/// for another project put here, and, without a record, none for a share to
+/// another project than the one the checkout is `linked` to.
 fn context_sources(
     root: &Path,
     cwd: &Path,
@@ -434,13 +434,16 @@ fn context_sources(
         && [memory::INDEX_PATH, apply::CHECKOUT_ID]
             .iter()
             .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
-    let pulled = record
-        .filter(|record| record.project_id == project)
-        .unwrap_or_default();
+    let pulled = record.unwrap_or_default();
+    let mut places: BTreeMap<String, String> = pulled
+        .items
+        .iter()
+        .filter(|(_, id)| pulled.project_of(id) == project)
+        .map(|(path, id)| (path.clone(), id.clone()))
+        .collect();
     // A staged copy you took since the last pull staged it is the item too:
     // the next pull records it with the items.
-    let mut places = pulled.items.clone();
-    places.extend(taken(root, &pulled));
+    places.extend(taken(root, &pulled, project));
     let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
     for (path, id) in &places {
         if !could_count(root, cwd, path) {
@@ -574,18 +577,21 @@ fn keep_sources(resource: &mut Value, snapshot: &snapshot::Snapshot, governed: b
     Ok(())
 }
 
-/// Where you took a staged copy that the record of what thencee `pulled`
-/// here names, with its item: the place it was staged for, `X` for
-/// `X.incoming`, or a skill folder of its name for a skill's copy in
-/// `.thencee/incoming/skills/`, now holding every file of the copy as it
-/// was staged.
-fn taken(root: &Path, pulled: &apply::State) -> BTreeMap<String, String> {
+/// Where you took a staged copy of an item of `project` that the record of
+/// what thencee `pulled` here names, with its item: the place it was staged
+/// for, `X` for `X.incoming`, or a skill folder of its name for a skill's
+/// copy in `.thencee/incoming/skills/`, now holding every file of the copy as
+/// it was staged.
+fn taken(root: &Path, pulled: &apply::State, project: &str) -> BTreeMap<String, String> {
     // Each copy's files where they'd be taken, by place and item.
     let mut copies: BTreeMap<(String, &str), Vec<(String, &str)>> = BTreeMap::new();
     for (path, id) in &pulled.staged_items {
         let Some(hash) = pulled.staged.get(path) else {
             continue;
         };
+        if pulled.project_of(id) != project {
+            continue;
+        }
         let skill = path
             .strip_prefix(&format!("{INCOMING_SKILLS}/"))
             .and_then(|rest| rest.split_once('/'));

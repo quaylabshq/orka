@@ -70,6 +70,12 @@ pub struct State {
     /// `CHECKOUT_ID` file holds none. The summary says so once.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unmarked: bool,
+    /// The project of each item in `items` and `staged_items`, by resource
+    /// ID, that another project's pull put there than `project_id`'s. A pull
+    /// leaves another project's items as they are, as the app keeps the items
+    /// it showed an assistant for each project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projects: BTreeMap<String, String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -95,6 +101,26 @@ pub struct Pending {
 }
 
 impl State {
+    /// The project whose pull put the item `id` here.
+    pub fn project_of(&self, id: &str) -> &str {
+        self.projects.get(id).unwrap_or(&self.project_id)
+    }
+
+    /// The record as a pull for `project` starts from: each item in it keeps
+    /// the project it came from.
+    pub fn for_project(mut self, project: &str) -> State {
+        if self.project_id != project {
+            let before = std::mem::replace(&mut self.project_id, project.to_owned());
+            for id in self.items.values().chain(self.staged_items.values()) {
+                self.projects
+                    .entry(id.clone())
+                    .or_insert_with(|| before.clone());
+            }
+            self.projects.retain(|_, from| from != project);
+        }
+        self
+    }
+
     /// The record once the pull that saved it made its pending writes, as
     /// far as `found` says what a file holds: one that holds the hash the
     /// pull was writing is thencee's. A staged copy that is missing counts
@@ -599,20 +625,27 @@ pub fn apply(
         // for as long as it is here: a governed project's instruction files
         // only ever arrive that way.
         let id = unit.resource_id.as_ref();
+        let before = previous.items.get(&unit.path);
         let taken = match &outcome {
-            Outcome::Unchanged => {
-                staged_before(unit, &previous.staged) || previous.items.get(&unit.path) == id
-            }
-            Outcome::Staged(staging) => staging.beside && previous.items.get(&unit.path) == id,
+            Outcome::Unchanged => staged_before(unit, &previous.staged) || before == id,
+            Outcome::Staged(staging) => staging.beside && before == id,
             // A pull that fails the item leaves such a copy as it was.
             Outcome::Failed(_) => {
-                previous.items.get(&unit.path) == id
-                    && fs::symlink_metadata(root.join(&unit.path)).is_ok()
+                before == id && fs::symlink_metadata(root.join(&unit.path)).is_ok()
             }
             _ => false,
         };
-        if let Some(id) = id.filter(|_| !written.is_empty() || taken) {
-            items.insert(unit.path.clone(), id.clone());
+        // Where only staging wrote, the place still holds the item that a
+        // pull recorded there, also another than this one, such as another
+        // project's.
+        let holder = match &outcome {
+            _ if taken => id,
+            _ if written.is_empty() => None,
+            Outcome::Staged(_) | Outcome::Failed(_) => before.or(id),
+            _ => id,
+        };
+        if let Some(holder) = holder {
+            items.insert(unit.path.clone(), holder.clone());
         }
         // A shared item's file or skill folder that already has the team
         // version, but that nothing here records, because thencee has no
@@ -796,6 +829,19 @@ pub fn apply(
             remove(root, path)?;
         }
     }
+    // The items that another project's pull put here keep their project.
+    let projects = previous
+        .projects
+        .iter()
+        .filter(|(id, _)| {
+            items
+                .values()
+                .chain(staged_items.values())
+                .any(|kept| kept == *id)
+                && !planned.contains_key(id.as_str())
+        })
+        .map(|(id, project)| (id.clone(), project.clone()))
+        .collect();
     Ok(Report {
         state: State {
             root: previous.root.clone(),
@@ -810,6 +856,7 @@ pub fn apply(
             yours: identical.clone(),
             pending: None,
             unmarked: previous.unmarked,
+            projects,
         },
         outcomes,
         removed,

@@ -120,8 +120,11 @@ pub fn pull() -> Result<Output> {
         places.extend(previous.staged.keys().cloned());
     }
     let tracked = git::tracked(&root, &pathspecs(&places))?;
-    // Without its record, every file here is yours.
-    let previous = record.unwrap_or_default();
+    // Without its record, every file here is yours. With it, the items that
+    // a pull for another project put here stay that project's.
+    let previous = record
+        .map(|record| record.for_project(&link.project_id))
+        .unwrap_or_default();
     // The feed keeps a deleted item as a tombstone for everyone who can still
     // read it. An item that is simply missing, because access was hidden or
     // the grant narrowed, keeps its files, as in the app.
