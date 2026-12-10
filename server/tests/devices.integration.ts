@@ -192,10 +192,10 @@ await test("device registration persists all six families and never downgrades k
 
 await test(
   "native registration, Settings query, and snapshot retain This Mac hardware with older-service responses",
-  { skip: !process.env.ORKA_ENV_NATIVE_BIN },
+  { skip: !process.env.ORKA_TEST_NATIVE_BINARY },
   async () => {
     const f = await fixture();
-    const { startEnvMac } = await import("./fixtures/env-native.js");
+    const { startTestMac } = await import("./fixtures/native-mac.js");
     let older = false;
     const proxy = createServer((request, response) => {
       void (async () => {
@@ -231,19 +231,18 @@ await test(
     const address = proxy.address();
     assert.ok(address && typeof address !== "string");
     const url = `http://127.0.0.1:${address.port}`;
-    let mac: Awaited<ReturnType<typeof startEnvMac>> | undefined;
+    let mac: Awaited<ReturnType<typeof startTestMac>> | undefined;
     try {
       const project = await f.store.createProject(
         f.owner,
         "Device hardware native acceptance",
       );
-      mac = await startEnvMac({
+      mac = await startTestMac({
         home: f.home,
         name: "native",
         user: f.owner,
         project,
         url,
-        enable: false,
       });
       await mac.request({ action: "sync" });
       const snapshot = await mac.request<{

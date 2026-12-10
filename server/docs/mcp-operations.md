@@ -2,7 +2,7 @@
 
 The plugin exposes accepted shared resources to desktop-connected agents using the
 same project permissions and review services as Orka. Private local files,
-credentials and encrypted ENV sets are excluded from shared tools.
+credentials are excluded from shared tools.
 
 ## Desktop approval and compatibility
 
@@ -78,7 +78,7 @@ Orka's current policy, resource-access and member-role workflows, with a current
 to role policies; review that migration in Orka Settings first. Non-owner callers
 cannot change sharing permissions.
 
-`list_requests` returns authorized access/change requests, excluding ENV requests.
+`list_requests` returns authorized access/change requests, excluding historical reviews for retired categories.
 Inspect with `review_request` before deciding. Proposed text/skill file bytes are
 included for exact review. Session proposals use paginated readable conversations,
 without raw native files. Continue a session proposal with its `nextOffset` and

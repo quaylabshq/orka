@@ -189,7 +189,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		}
 		return parsed, nil
 	}
-	scoped := []string{"/v2/sync/push", "/v2/sharing/selected", "/v2/sessions/resolve", "/v2/sessions/copy", "/v2/presence", "/v2/env/action", "/v2/governance/action", "/v2/projects/action", "/v2/projects/sources", "/v2/projects/sources/remove", "/v2/invites", "/v2/invites/revoke", "/v2/github/action"}
+	scoped := []string{"/v2/sync/push", "/v2/sharing/selected", "/v2/sessions/resolve", "/v2/sessions/copy", "/v2/presence", "/v2/governance/action", "/v2/projects/action", "/v2/projects/sources", "/v2/projects/sources/remove", "/v2/invites", "/v2/invites/revoke", "/v2/github/action"}
 	project := r.URL.Query().Get("projectId")
 	if strings.HasPrefix(path, "/v2/blobs/") {
 		parts := strings.Split(path, "/")
@@ -205,12 +205,6 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		project = text(field(v, "projectId"))
 		if project == "" {
 			project = text(field(field(v, "input"), "projectId"))
-		}
-		if project == "" {
-			project = text(field(field(field(v, "call"), "input"), "projectId"))
-		}
-		if project == "" {
-			project = text(field(field(field(field(field(v, "call"), "input"), "version"), "manifest"), "projectId"))
 		}
 	}
 	if project != "" && r.Header.Get("X-Orka-Governance") != "1" {
@@ -273,14 +267,6 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		}
 		result, err := a.Repositories.Action(r.Context(), user, raw)
 		return result, false, err
-	case path == "/v2/env/capabilities" && method == http.MethodGet:
-		return Object{"format": 1, "maxPlaintextBytes": 1000000}, false, nil
-	case path == "/v2/env/action" && method == http.MethodPost:
-		input, err := contract("envSignedCall")
-		if err != nil {
-			return nil, false, err
-		}
-		return tx(func(q *Queries) any { return s.envAction(q, user, input) })
 	case path == "/v2/profile" && method == http.MethodGet:
 		return read(func(q *Queries) any { return s.getProfile(q, user) })
 	case path == "/v2/profile" && method == http.MethodPut:

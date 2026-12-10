@@ -5,7 +5,6 @@ import type {
   ReviewRequest,
 } from "@portable/protocol";
 import type { KnowledgeRole } from "../../types.js";
-import { accessNames } from "../access/project-permissions.js";
 
 // Adapted from the knowledge roles API contract; the next protocol vendor update replaces the types down to KnowledgeRoleChange.
 export type KnowledgeRoleCategory = Exclude<PolicyClass, "env">;
@@ -15,7 +14,7 @@ type Access = { mode: AccessMode; create: AccessMode };
 export interface KnowledgeRoleSeatPreview {
   userId: string;
   role: "admin" | "member";
-  access: Record<PolicyClass, Access>;
+  access: Record<KnowledgeRoleCategory, Access>;
   reasons: Record<KnowledgeRoleCategory, KnowledgeRoleReason>;
   classified: KnowledgeRole;
   proposed: KnowledgeRole;
@@ -25,10 +24,6 @@ export interface KnowledgeRoleSeatPreview {
   deletesToday: boolean;
   losesDelete: boolean;
   narrowedItems: string[];
-  previousEnv: Access;
-  env: Access;
-  envChanged: boolean;
-  losesEnvRecipients: boolean;
 }
 export interface KnowledgeRolesPreview {
   seats: KnowledgeRoleSeatPreview[];
@@ -94,30 +89,10 @@ export function seatReason(seat: KnowledgeRoleSeatPreview) {
   return by("read").length ? "Reads only." : "No access to shared items.";
 }
 
-export function roleEnv(
-  seat: KnowledgeRoleSeatPreview,
-  role: KnowledgeRole,
-): Access {
-  if (role === seat.proposed) return seat.env;
-  if (role === "contributor") return seat.previousEnv;
-  const { mode } = seat.previousEnv;
-  return {
-    mode: mode === "suggest" || mode === "publish" ? "read" : mode,
-    create: "hidden",
-  };
-}
-
-const envName = ({ mode, create }: Access) =>
-  `${accessNames[mode]}${create === "hidden" ? "" : ", can add"}`;
-
 const losesDeletion = (seat: KnowledgeRoleSeatPreview, role: KnowledgeRole) =>
   seat.deletesToday && !(seat.role === "admin" && role === "contributor");
 
-export function seatNotes(
-  seat: KnowledgeRoleSeatPreview,
-  role: KnowledgeRole,
-  envEnabled: boolean,
-) {
+export function seatNotes(seat: KnowledgeRoleSeatPreview, role: KnowledgeRole) {
   const notes: string[] = [];
   if (seat.gainsRead.length)
     notes.push(
@@ -133,16 +108,6 @@ export function seatNotes(
     );
   if (losesDeletion(seat, role))
     notes.push("Can no longer delete shared items");
-  if (envEnabled) {
-    const env = roleEnv(seat, role);
-    if (
-      env.mode !== seat.previousEnv.mode ||
-      env.create !== seat.previousEnv.create
-    )
-      notes.push(`ENV sets: ${envName(seat.previousEnv)} → ${envName(env)}`);
-    if (seat.losesEnvRecipients)
-      notes.push("Can no longer choose who receives ENV sets");
-  }
   return notes;
 }
 

@@ -62,7 +62,8 @@ pub struct Sharing {
     skill: bool,
     session: bool,
     plan: bool,
-    env: bool,
+    #[serde(default, rename = "env", skip_serializing)]
+    _retired_env: bool,
 }
 
 impl Sharing {
@@ -70,18 +71,13 @@ impl Sharing {
         Self {
             memory: true,
             skill: true,
-            plan: false,
-            session: false,
-            env: false,
+            ..Self::default()
         }
     }
 }
 
 pub fn sharing_allowed(project: &Value, kind: &str) -> bool {
-    if kind == "env" && !crate::host::get().env_enabled() {
-        return false;
-    }
-    if !matches!(kind, "memory" | "skill" | "session" | "plan" | "env") {
+    if !matches!(kind, "memory" | "skill" | "session" | "plan") {
         return false;
     }
     project["sharing"].is_null() || project["sharing"][kind] == true
@@ -119,15 +115,15 @@ pub fn require_capture(db: &Connection, id: &str, kind: &str) -> Result<()> {
 }
 
 pub(crate) trait ProjectLifecycle {
-    fn queued_changes(&self, project: &str, purging: bool) -> Result<bool>;
+    fn require_no_pending_work(&self, project: &str, purging: bool, action: &str) -> Result<()>;
     fn mark_deleted(&self, project: &str, receipt: &Value) -> Result<()>;
     fn purge_local(&self, project: &str) -> Result<()>;
     fn leave(&self, project: &str) -> Result<()>;
 }
 
 impl ProjectLifecycle for Connection {
-    fn queued_changes(&self, project: &str, purging: bool) -> Result<bool> {
-        self.query_row(
+    fn require_no_pending_work(&self, project: &str, purging: bool, action: &str) -> Result<()> {
+        let (queued, retained): (bool, bool) = self.query_row(
             "SELECT EXISTS(
                 SELECT 1 FROM outbox WHERE project=?1 AND NOT (
                     ?2 AND path='/v2/sync/push' AND error IS NULL AND EXISTS (
@@ -139,14 +135,22 @@ impl ProjectLifecycle for Connection {
                         AND NOT EXISTS (SELECT 1 FROM meta WHERE key='sessionOutboxRedaction:'||outbox.id)
                     )
                 )
-                UNION ALL SELECT 1 FROM meta WHERE key LIKE 'env:%:pending:%'
+            ), EXISTS(
+                SELECT 1 FROM meta WHERE key LIKE 'env:%:pending:%'
                 AND json_extract(value,'$.header.manifest.projectId')=?1
                 AND json_extract(value,'$.sourceRemoval') IS NULL
             )",
             rusqlite::params![project, purging],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        if retained {
+            return Err("To preserve encrypted publications from an older version, Orka has blocked this action. The encrypted data remains on this device.".into());
+        }
+        if queued {
+            return Err(format!("Sync queued changes before {action}."));
+        }
+        Ok(())
     }
 
     fn mark_deleted(&self, project: &str, receipt: &Value) -> Result<()> {
@@ -453,7 +457,6 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let mut detached = Vec::new();
-    let mut revoked = false;
     for item in remote {
         let id = item["id"].as_str().ok_or("Missing project")?;
         let old = db::rows(&tx, "SELECT value FROM projects WHERE id=?", &[&id])?
@@ -561,16 +564,12 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
             if project["detachedAt"].is_null() {
                 detached.push(id.clone());
             }
-            revoked |= project["revoked"] != true;
             project["revoked"] = json!(true);
             db::upsert(&tx, "projects", &id, "", &project)?;
         }
     }
     retry_legacy_denials(&tx)?;
     tx.commit().map_err(|e| e.to_string())?;
-    if revoked {
-        crate::host::get().clear_env();
-    }
     for id in detached {
         db.detach_project(&id)?;
     }
@@ -698,7 +697,6 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     }
     tx.execute("DELETE FROM errors WHERE source=?", [id])
         .map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM meta WHERE key LIKE 'env:%' AND (json_extract(value,'$.header.manifest.projectId')=? OR json_extract(value,'$.projectId')=?)",[id,id]).map_err(|e| e.to_string())?;
     tx.execute(
         "DELETE FROM meta WHERE key GLOB 'heldCapture:*' AND json_extract(value,'$.projectId')=?",
         [id],
@@ -708,14 +706,13 @@ pub fn remove_local(db: &Connection, id: &str) -> Result<()> {
     crate::scan_cache::clear_project(&tx, id)?;
     crate::sync::clear_reconciliation(&tx, id)?;
     tx.commit().map_err(|e| e.to_string())?;
-    crate::host::get().clear_env();
     Ok(())
 }
 
 async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     let kind = input["kind"]
         .as_str()
-        .filter(|kind| matches!(*kind, "memory" | "skill" | "session" | "plan" | "env"))
+        .filter(|kind| matches!(*kind, "memory" | "skill" | "session" | "plan"))
         .ok_or("Choose a sharing category")?;
     let enabled = input["enabled"].as_bool().ok_or("Choose a sharing mode")?;
     let scope = db::CacheScope::current()?;
@@ -728,7 +725,7 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     let tx = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     active(&tx, id)?;
-    let legacy = json!({"memory":true,"skill":true,"session":true,"plan":true,"env":true});
+    let legacy = json!({"memory":true,"skill":true,"session":true,"plan":true});
     let sharing: String = tx
         .query_row(
             "UPDATE projects SET value=json_set(value,'$.sharing',
@@ -746,9 +743,6 @@ async fn set_sharing_kind(id: &str, input: &Value) -> Result<Value> {
     let sharing: Value = serde_json::from_str(&sharing).map_err(|e| e.to_string())?;
     SyncQueue::request(&tx, id, Priority::User, "project")?;
     tx.commit().map_err(|e| e.to_string())?;
-    if kind == "env" {
-        crate::host::get().clear_env();
-    }
     Ok(sharing)
 }
 
@@ -872,9 +866,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             }
             let source_id = input["sourceId"].as_str().ok_or("Choose a source folder")?;
             uuid::Uuid::parse_str(source_id).map_err(|_| "Invalid source folder")?;
-            if db.queued_changes(id, false)? {
-                return Err("Sync queued changes and finish pending ENV publications before removing a source folder".into());
-            }
+            db.require_no_pending_work(id, false, "removing a source folder")?;
             if sync::api_as(&owner, "GET", "/v2/projects/capabilities", None).await?
                 ["sourcesRemoval"]
                 != 1
@@ -914,7 +906,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             if let Ok(remote) = sync::api_as(&owner, "GET", CATALOG_PATH, None).await {
                 merge_catalog(&db, &remote)?;
             }
-            crate::host::get().clear_env();
         }
         "sharing" => {
             active(&db, id)?;
@@ -926,7 +917,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                 .ok_or("Project not found")?;
             project["sharing"] = json!(sharing);
             db::upsert(&db, "projects", id, id, &project)?;
-            crate::host::get().clear_env();
         }
         "remove" => remove_local(&db, id)?,
         "show" => {
@@ -942,9 +932,7 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
         }
         "leave" => {
             active(&db, id)?;
-            if db.queued_changes(id, false)? {
-                return Err("Sync queued changes and finish pending ENV publications before leaving this project".into());
-            }
+            db.require_no_pending_work(id, false, "leaving this project")?;
             let expected = input["expectedPolicyRevision"]
                 .as_u64()
                 .ok_or("Refresh the project's membership and try again")?;
@@ -956,7 +944,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             )
             .await?;
             db.leave(id)?;
-            crate::host::get().clear_env();
         }
         "archive" | "restore" | "delete" | "purge" | "rename" => {
             if action == "rename" {
@@ -967,12 +954,8 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
                     return Err("This service does not support shared project renaming. Update the server and try again.".into());
                 }
             }
-            if matches!(action.as_str(), "delete" | "purge")
-                && db.queued_changes(id, action == "purge")?
-            {
-                return Err("Sync queued changes and finish pending ENV publications before deleting this project".into());
-            }
             if matches!(action.as_str(), "delete" | "purge") {
+                db.require_no_pending_work(id, action == "purge", "deleting this project")?;
                 require_soft_delete(
                     &sync::api_as(&owner, "GET", "/v2/projects/capabilities", None).await?,
                 )?;
@@ -981,9 +964,6 @@ pub async fn project_command(action: String, input: Value) -> Result<Value> {
             request["action"] = json!(action);
             let receipt =
                 sync::api_as(&owner, "POST", "/v2/projects/action", Some(&request)).await?;
-            if action != "rename" {
-                crate::host::get().clear_env();
-            }
             if action == "restore" {
                 apply_restore_receipt(&db, id, &receipt)?;
                 return Ok(json!({"ok":true}));

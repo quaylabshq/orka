@@ -4,14 +4,13 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 /** Persistent isolated native process; its debug harness uses an in-memory Keychain. */
-export async function startEnvMac(options: {
+export async function startTestMac(options: {
   home: string;
   name: string;
   user: string;
   url: string;
   project: string;
   binary?: string;
-  enable?: boolean;
   session?: Record<string, unknown>;
   sources?: { id: string; name: string }[];
 }) {
@@ -55,8 +54,8 @@ export async function startEnvMac(options: {
     ),
   );
   const child = spawn(
-    resolve(options.binary ?? process.env.ORKA_ENV_NATIVE_BIN!),
-    ["--orka-env-test"],
+    resolve(options.binary ?? process.env.ORKA_TEST_NATIVE_BINARY!),
+    ["--orka-native-test"],
     {
       env: {
         ...process.env,
@@ -119,13 +118,8 @@ export async function startEnvMac(options: {
       session: options.session,
       sources,
     });
-  const env = <T = Record<string, unknown>>(
-    operation: string,
-    input: Record<string, unknown> = {},
-  ) => request<T>({ action: "env", operation, input });
   try {
     await setup();
-    if (options.enable !== false) await env("enable", { name: options.name });
   } catch (error) {
     await close();
     throw error;
@@ -135,10 +129,9 @@ export async function startEnvMac(options: {
     path,
     sources,
     request,
-    env,
     setup,
     close,
     stderr: () => stderr,
   };
 }
-export type EnvMac = Awaited<ReturnType<typeof startEnvMac>>;
+export type TestMac = Awaited<ReturnType<typeof startTestMac>>;

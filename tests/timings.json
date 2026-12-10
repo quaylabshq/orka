@@ -31,7 +31,6 @@
     "tests/diff-model.test.ts": 59,
     "apps/mac/src/components/library/list-status.test.ts": 56,
     "tests/protocol.test.ts": 56,
-    "tests/env-disabled.test.ts": 55,
     "apps/mac/src/components/library/index-pages.test.ts": 53,
     "tests/sync-attention.test.ts": 45,
     "tests/native-command-catalogue.test.ts": 36,

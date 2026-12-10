@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { diffArrays } from "diff";
-import { isEnvPath } from "./env.js";
+import { isEnvPath } from "./secret-path.js";
 import {
   memoryMetadata,
   type MemoryEvidence,
   type ReviewRequest,
 } from "./governance.js";
-export * from "./env.js";
+export * from "./canonical.js";
+export * from "./secret-path.js";
 export * from "./governance.js";
 export * from "./sources.js";
 export * from "./repositories.js";
@@ -104,7 +105,7 @@ export const resourceInput = z
     if (r.kind === "skill" && r.files.some((f) => isEnvPath(f.path)))
       ctx.addIssue({
         code: "custom",
-        message: "ENV files must use encrypted ENV sets",
+        message: "Environment files cannot be shared in skills",
       });
     if (new Set(r.files.map((f) => f.path)).size !== r.files.length)
       ctx.addIssue({ code: "custom", message: "Duplicate file path" });

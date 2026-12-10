@@ -55,7 +55,7 @@ func (r Reader) operation(ctx context.Context, name string, input Object) (any, 
 			items := []any{}
 			for _, raw := range requests {
 				request := object(raw)
-				if !r.envRequest(q, request) && (input["status"] == nil || request["status"] == input["status"]) {
+				if input["status"] == nil || request["status"] == input["status"] {
 					items = append(items, request)
 				}
 			}
@@ -68,7 +68,7 @@ func (r Reader) operation(ctx context.Context, name string, input Object) (any, 
 			return Object{"items": items[offset:end], "nextOffset": next}
 		case "review_request":
 			request := object(q.One("select payload from orka.review_requests where project_id=$1 and id=$2", project, input["requestId"])["payload"])
-			if !q.Require(request != nil && !r.envRequest(q, request), 404, "Request unavailable") {
+			if !q.Require(request != nil, 404, "Request unavailable") {
 				return nil
 			}
 			args := Object{"projectId": project, "id": input["requestId"]}
@@ -476,9 +476,6 @@ func (r Reader) permissions(q *Queries, input Object) any {
 	}
 	access := Object{}
 	for _, category := range policyClasses {
-		if category == "env" {
-			continue
-		}
 		kind, path := category, ""
 		if category == "instructions" {
 			kind = "memory"
@@ -540,20 +537,6 @@ func (r Reader) updatePermissions(q *Queries, input Object) any {
 	}
 	result := r.Store.governance(q, r.User, action, args)
 	return r.saveOperation(q, input, "update_permissions", result)
-}
-func (r Reader) envRequest(q *Queries, request Object) bool {
-	content := object(q.One("select content from orka.review_requests where project_id=$1 and id=$2", request["projectId"], request["id"])["content"])
-	if strings.HasPrefix(text(field(content["resource"], "logicalPath")), "env/") {
-		return true
-	}
-	if request["requestedClass"] == "env" {
-		return true
-	}
-	target := r.Store.resource(q, text(request["projectId"]), text(request["resourceId"]))
-	if target == nil && request["requestedClass"] == nil {
-		return q.One("select 1 from orka.env_sets where project_id=$1 and id=$2", request["projectId"], request["resourceId"]) != nil
-	}
-	return strings.HasPrefix(text(target["logicalPath"]), "env/")
 }
 func (r Reader) requestPreview(q *Queries, result Object, offset int64) Object {
 	// Include bounded file contents so an agent can actually inspect the immutable

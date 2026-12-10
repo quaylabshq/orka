@@ -5,7 +5,7 @@
     "": {
       "name": "orka",
       "dependencies": {
-        "@portable/protocol": "file:vendor/portable-protocol-0.7.19.tgz",
+        "@portable/protocol": "file:vendor/portable-protocol-0.7.19-env-retired.1.tgz",
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.14.0",
@@ -158,7 +158,7 @@
 
     "@portable/mac": ["@portable/mac@workspace:apps/mac"],
 
-    "@portable/protocol": ["@portable/protocol@vendor/portable-protocol-0.7.19.tgz", { "dependencies": { "diff": "^9.0.0", "zod": "^4.3.6" } }, "sha512-GZUBCHsjRt0OuTDpiskTWxFdnn5CuHdpKhtycIWJikhilHBh5xa6KeFwZ7ZB4bkuN4l8VCHt7nnZWN7Xwoey0g=="],
+    "@portable/protocol": ["@portable/protocol@vendor/portable-protocol-0.7.19-env-retired.1.tgz", { "dependencies": { "diff": "^9.0.0", "zod": "^4.3.6" } }, "sha512-fE1b9Lqt+XkO3rqU+FFD7w6wgvZCSDu6IsL96Iw+R6geQZjG785T37FtStG8y1Vi+n4CvixtwTmoStAyn05MKQ=="],
 
     "@primer/octicons-react": ["@primer/octicons-react@19.42.0", "", { "peerDependencies": { "react": ">=16.3" } }, "sha512-KLGHFBK28ubfEhRf1+B4OzfLDO3ItXwqYsPAdrfOPPzN3uD2Jp7rYdE5rLkdCHCzkyjh14eH5vL0pHq8dyJmsA=="],
 

@@ -8,7 +8,6 @@ export interface WorkspaceHeaderProps {
   collapsed: boolean;
   onToggle: (instant: boolean) => void;
   status?: React.ReactNode;
-  repositoryFilter?: React.ReactNode;
   navigation?: React.ReactNode;
   leading?: React.ReactNode;
 }
@@ -18,7 +17,6 @@ export function WorkspaceHeader({
   collapsed,
   onToggle,
   status,
-  repositoryFilter,
   navigation,
   leading,
 }: WorkspaceHeaderProps) {
@@ -46,7 +44,6 @@ export function WorkspaceHeader({
         </h1>
       </div>
       <div className="workspace-header-actions" data-tauri-drag-region>
-        {repositoryFilter}
         {navigation}
         {status}
         <WindowControlsAnchor />

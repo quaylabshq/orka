@@ -19,7 +19,6 @@ export type DesktopScreen =
   | "screen:plans"
   | "screen:reviews"
   | "screen:members"
-  | "screen:envs"
   | "screen:logs"
   | "screen:settings";
 

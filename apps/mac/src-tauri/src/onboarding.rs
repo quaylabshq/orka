@@ -345,9 +345,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     if name.is_empty() || name.chars().count() > 100 {
         return Err("Enter a project name of up to 100 characters".into());
     }
-    let mut sharing = input["sharing"].clone();
-    sharing["env"] = json!(false);
-    let consent = serde_json::from_value::<crate::projects::Sharing>(sharing.clone())
+    let consent = serde_json::from_value::<crate::projects::Sharing>(input["sharing"].clone())
         .map_err(|_| "Review what to share first")?;
     let key = db::digest(path.to_string_lossy().as_bytes());
     let id = if let Some(id) = reviewed_destination(
@@ -358,7 +356,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     )? {
         id.to_string()
     } else {
-        let mut request = json!({"name":name,"sharing":sharing});
+        let mut request = json!({"name":name,"sharing":consent});
         if let Some(key) = input["remoteKey"].as_str() {
             request["remoteKey"] = json!(key);
         }
@@ -703,7 +701,7 @@ async fn batch_sync(
         } else if d["sharing"].is_object() {
             d["sharing"].clone()
         } else {
-            json!({"skill":true,"memory":true,"plan":true,"session":false,"env":false})
+            json!({"skill":true,"memory":true,"plan":true,"session":false})
         };
         let mut input = json!({"path":path,"name":d["names"][path].as_str().or(project["name"].as_str()).unwrap_or(""),"sharing":sharing});
         if let Some(key) = d["matches"][path]["remoteKey"].as_str() {
@@ -1230,7 +1228,7 @@ mod tests {
         let f = crate::tests::Fixture::new();
         let service = "http://127.0.0.1:1";
         db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
-        crate::env::test_support::install_memory_keychain();
+        crate::test_support::install_memory_keychain();
         let owner = db::get(&f.db, "user").unwrap();
         let scope = (owner.as_str().unwrap(), service);
         let second = f.root.with_file_name("second");
@@ -1255,7 +1253,7 @@ mod tests {
             let draft = json!({
                 "step":"syncing","reviewed":reviewed,"selected":folders,"sourceChoices":sources,
                 "projects":folders.iter().map(|path| json!({"path":path,"name":"Folder"})).collect::<Vec<_>>(),
-                "sharing":{"skill":true,"memory":true,"plan":true,"session":false,"env":false}
+                "sharing":{"skill":true,"memory":true,"plan":true,"session":false}
             });
             write_draft(&json!({"active":true,"owner":owner,"service":service,"connected":connected,"draft":draft}))
                 .unwrap();

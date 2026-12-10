@@ -860,9 +860,9 @@ await test("restriction catalogs keep other people's records private for Members
 
 await test(
   "isolated native Macs persist profiles, separate local sharing/names, block queued disconnect and revoked writes, and keep private files",
-  { skip: !process.env.ORKA_ENV_NATIVE_BIN },
+  { skip: !process.env.ORKA_TEST_NATIVE_BINARY },
   async () => {
-    const { startEnvMac } = await import("./fixtures/env-native.js");
+    const { startTestMac } = await import("./fixtures/native-mac.js");
     const { DatabaseSync } = await import("node:sqlite");
     const { mkdir, writeFile, readFile } = await import("node:fs/promises");
     const { createHash } = await import("node:crypto");
@@ -894,9 +894,9 @@ await test(
       project,
       member,
     ]);
-    const macs: Awaited<ReturnType<typeof startEnvMac>>[] = [];
+    const macs: Awaited<ReturnType<typeof startTestMac>>[] = [];
     try {
-      const a = await startEnvMac({
+      const a = await startTestMac({
         home,
         name: "owner",
         user: owner,
@@ -912,25 +912,22 @@ await test(
         },
         url,
         project,
-        enable: false,
       });
       macs.push(a);
-      const b = await startEnvMac({
+      const b = await startTestMac({
         home,
         name: "member-a",
         user: member,
         url,
         project,
-        enable: false,
       });
       macs.push(b);
-      const c = await startEnvMac({
+      const c = await startTestMac({
         home,
         name: "member-b",
         user: member,
         url,
         project,
-        enable: false,
       });
       macs.push(c);
       for (const mac of macs) await mac.request({ action: "sync" });
@@ -1040,7 +1037,6 @@ await test(
         session: false,
         plan: true,
         skill: false,
-        env: false,
       };
       await b.request({
         action: "project",
