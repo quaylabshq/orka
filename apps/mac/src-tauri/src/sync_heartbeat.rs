@@ -652,8 +652,8 @@ impl Run {
 
 /// A job's failure. It lasts until a later job for its project syncs, and,
 /// when the service was unavailable or this Mac offline, until any later job
-/// syncs. A timeout or too many requests may be the project's alone, so it
-/// lasts until the project syncs.
+/// syncs. A 408 or 429 answer may be the project's alone, so it lasts until
+/// the project syncs.
 #[derive(Deserialize, Serialize)]
 struct Failure {
     project: String,

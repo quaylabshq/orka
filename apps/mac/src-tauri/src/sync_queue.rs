@@ -99,11 +99,14 @@ fn busy(error: &str) -> bool {
     error.contains("database is locked") || error.contains("database table is locked")
 }
 
+/// Whether `error` says this Mac is offline or the service unavailable,
+/// which every project's job meets alike, so every project waits. A 408 or
+/// 429 answer may be the project's alone, so only the project waits.
 fn outage(error: &str) -> bool {
     let code = error
         .split_once(':')
         .and_then(|(code, _)| code.parse::<u16>().ok());
-    crate::sync::cloud_transport_error(error) || matches!(code, Some(408 | 500..=599))
+    crate::sync::cloud_transport_error(error) || matches!(code, Some(500..=599))
 }
 
 fn iso(at: i64) -> Option<String> {
@@ -1349,8 +1352,12 @@ mod tests {
     }
 
     #[test]
-    fn authentication_and_rate_limit_failures_keep_per_project_backoff() {
-        for error in ["401: Sign in required", "429: Rate limited"] {
+    fn authentication_timeout_and_rate_limit_failures_keep_per_project_backoff() {
+        for error in [
+            "401: Sign in required",
+            "408: Request timed out",
+            "429: Rate limited",
+        ] {
             let (_root, db) = queue_db(&[]);
             let mut queue = SyncQueue::new(0);
             let interval = interval();
