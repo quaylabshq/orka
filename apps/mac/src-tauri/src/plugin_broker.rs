@@ -362,3 +362,17 @@ fn a_closed_connection_still_gives_the_broker_answer() {
     drop(broker);
     assert_eq!(send(helper, &request).unwrap_err(), FULL);
 }
+
+#[cfg(test)]
+#[test]
+fn a_request_the_desktop_does_not_take_fails_without_waiting_for_an_answer() {
+    // A desktop that stops reading makes sending time out. On a non-blocking
+    // connection sending fails the same way at once, and an answer already
+    // waiting shows whether the helper still waited for one.
+    let (helper, mut broker) = UnixStream::pair().unwrap();
+    write_frame(&mut broker, &json!({"value":"answered"}), RESPONSE_LIMIT).unwrap();
+    helper.set_nonblocking(true).unwrap();
+    let request = json!({"version":1,"operation":"initialize","clientName":"a".repeat(1_900_000)});
+    assert_eq!(send(helper, &request), Err(CLOSED.into()));
+    drop(broker);
+}
