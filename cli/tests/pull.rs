@@ -1986,6 +1986,61 @@ fn an_unchanged_skill_keeps_its_project_after_relinking() {
     }
 }
 
+fn pull_with_reused_resource_id(deleted: bool) {
+    let project = Project::start(false);
+    project.with_other(false);
+    project.add_other(SKILL, SKILL, &[("SKILL.md", "Other review skill.\n")]);
+    {
+        let mut items = project.other_items.lock().unwrap();
+        items[0]["logicalPath"] = json!("other-review");
+        if deleted {
+            items[0]["deleted"] = json!(true);
+            items[0]["files"] = json!([]);
+        }
+    }
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let original_record = fs::read(record(&checkout)).unwrap();
+    let original_files = files(&checkout.root);
+    let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    run.fails_with(
+        "failed",
+        &format!("Resource {SKILL} is already recorded for another project"),
+    );
+    assert!(run.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("separate checkout"));
+    assert_eq!(fs::read(record(&checkout)).unwrap(), original_record);
+    assert_eq!(files(&checkout.root), original_files);
+
+    if !deleted {
+        let id = uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            format!("orka:{OTHER}:skill:other-review").as_bytes(),
+        )
+        .to_string();
+        project.other_items.lock().unwrap()[0]["resourceId"] = json!(id);
+        pull(&home, &checkout);
+        let state = pull_state(&checkout);
+        assert_eq!(state["items"][".agents/skills/other-review"], id);
+        assert_eq!(state["items"][".agents/skills/review"], SKILL);
+        assert_eq!(state["projects"][SKILL], PROJECT);
+    }
+}
+
+#[test]
+fn a_pull_refuses_a_live_resource_id_reused_in_another_project() {
+    pull_with_reused_resource_id(false);
+}
+
+#[test]
+fn a_pull_refuses_a_deleted_resource_id_reused_in_another_project() {
+    pull_with_reused_resource_id(true);
+}
+
 #[test]
 fn a_staged_skill_keeps_its_project_after_relinking() {
     for identical in [false, true] {

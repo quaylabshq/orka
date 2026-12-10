@@ -106,23 +106,9 @@ pub fn pull() -> Result<Output> {
 
     // One pull at a time in a checkout, from here on.
     let _pulling = apply::hold(&root)?;
-    apply::ready_own_folder(&root)?;
-    let record = apply::load(&root)?;
-    // Git is asked about every place this pull may write, stage or remove.
-    let mut places: Vec<String> = plan
-        .units
-        .iter()
-        .flat_map(|unit| [unit.path.clone(), unit.incoming()])
-        .collect();
-    if let Some(previous) = &record {
-        places.extend(previous.items.keys().cloned());
-        places.extend(previous.files.keys().cloned());
-        places.extend(previous.staged.keys().cloned());
-    }
-    let tracked = git::tracked(&root, &pathspecs(&places))?;
     // Without its record, every file here is yours. With it, the items that
     // a pull for another project put here stay that project's.
-    let previous = record
+    let previous = apply::load(&root)?
         .map(|record| record.for_project(&link.project_id))
         .unwrap_or_default();
     // The feed keeps a deleted item as a tombstone for everyone who can still
@@ -133,6 +119,31 @@ pub fn pull() -> Result<Output> {
         .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
         .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
         .collect();
+    // The service scopes resource IDs to projects, but the checkout record
+    // can associate each ID with only one project.
+    if let Some(id) = plan
+        .units
+        .iter()
+        .filter_map(|unit| unit.resource_id.as_deref())
+        .chain(deleted.iter().map(String::as_str))
+        .find(|id| previous.project_of(id) != previous.project_id)
+    {
+        return Err(Error::failed(format!(
+            "Resource {id} is already recorded for another project. Link this project in a separate checkout and pull there. The files and pull record in this checkout were left unchanged."
+        )));
+    }
+
+    apply::ready_own_folder(&root)?;
+    // Git is asked about every place this pull may write, stage or remove.
+    let mut places: Vec<String> = plan
+        .units
+        .iter()
+        .flat_map(|unit| [unit.path.clone(), unit.incoming()])
+        .collect();
+    places.extend(previous.items.keys().cloned());
+    places.extend(previous.files.keys().cloned());
+    places.extend(previous.staged.keys().cloned());
+    let tracked = git::tracked(&root, &pathspecs(&places))?;
     let decisions = apply::decide(&root, &plan.units, &content, &previous, &tracked);
     // The record names the checkout's ID, so it stays the checkout's when the
     // checkout moves.
