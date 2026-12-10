@@ -92,6 +92,7 @@ function Terms() {
       <LegalLink
         document="terms"
         onOpen={() => onboardingEvents.control("sign_in", "terms")}
+        onFail={() => onboardingEvents.toast("sign_in", "link_open")}
       >
         Terms
       </LegalLink>{" "}
@@ -99,6 +100,7 @@ function Terms() {
       <LegalLink
         document="privacy"
         onOpen={() => onboardingEvents.control("sign_in", "privacy")}
+        onFail={() => onboardingEvents.toast("sign_in", "link_open")}
       >
         Privacy Policy
       </LegalLink>

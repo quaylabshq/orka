@@ -1272,7 +1272,20 @@ const toastsOutsideFailures: {
   name: string;
   event: string;
   run: (page: Page) => Promise<unknown>;
+  signIn?: Act;
 }[] = [
+  {
+    name: "Sign in · a Terms link the browser won’t open",
+    event: "sign_in:link_open",
+    run: async (page) => {
+      await signedOut(page, { legal: "fail" });
+      await page.getByRole("link", { name: "Terms" }).click();
+      await expect(
+        page.getByText("Couldn’t open the link in your browser."),
+      ).toBeVisible();
+    },
+    signIn: finishSignIn,
+  },
   {
     name: "Profile · a photo that can’t be read",
     event: "profile:other",
@@ -1348,10 +1361,11 @@ for (const toast of toastsOutsideFailures)
   }) => {
     await page.clock.setFixedTime(drawnAt);
     await toast.run(page);
+    await toast.signIn?.(page);
     await arrives(page, [`onboarding_toast_shown:${toast.event}`]);
   });
 
-test("the toast tests cover every kind the catalogue lists that the app can show", () => {
+test("the toast tests cover every kind the catalogue lists", () => {
   const kinds = new Set(
     [...failures, ...toastsOutsideFailures].map(
       ({ event }) => event.split(":")[1],
@@ -1359,7 +1373,7 @@ test("the toast tests cover every kind the catalogue lists that the app can show
   );
   expect(
     catalogue.onboarding_toast_shown.kind.filter((kind) => !kinds.has(kind)),
-  ).toEqual(["link_open"]);
+  ).toEqual([]);
   expect(
     [...failures, ...toastsOutsideFailures]
       .map(({ event }) => `onboarding_toast_shown:${event}`)

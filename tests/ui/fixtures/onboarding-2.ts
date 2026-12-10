@@ -2,6 +2,8 @@ import type { Page } from "@playwright/test";
 
 export interface SignedOutOptions {
   startup?: "pending" | "failed";
+  /** The browser refuses to open the Terms and Privacy Policy links. */
+  legal?: "fail";
   /** null keeps sign-in options loading. */
   methods?: { github?: boolean; emailCode?: boolean } | null;
   selfHosted?: boolean;
@@ -510,6 +512,8 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
                 throw new Error("Its local data wouldn’t open.");
               return { ...state };
             }
+            if (command === "open_legal_link" && options.legal === "fail")
+              throw new Error("problem:other");
             if (command === "invite_preview") {
               if (options.preview === "pending") await never();
               return options.preview ?? { status: "unsupported" };
