@@ -4,14 +4,10 @@ import { basename, dirname, join } from "node:path";
 // The sync engine will move into crates that other hosts share. Until then it
 // lives beside the desktop app, and this check keeps the dependency one-way:
 // engine modules use each other and reach the app only through `crate::host`.
-// An engine module may expose a #[tauri::command] wrapper, which may use Tauri
-// types; nothing else in it may use Tauri, `commands` or a desktop module.
-// Test code is not checked.
+// No engine code may use Tauri or a desktop module; the app's Tauri commands
+// for engine functions live in `engine_commands`. Test code is not checked.
 
-/** Engine references into the desktop, by `module -> desktop path`: how many places use each and why. */
-export type Known = Record<string, { count: number; reason: string }>;
-
-export type Boundary = { engine: string[]; desktop: string[]; known: Known };
+export type Boundary = { engine: string[]; desktop: string[] };
 
 /** Indexing, local state, sync and the assistant integrations it serves. */
 const engine = [
@@ -100,9 +96,6 @@ const desktop = [
   "settings_lifecycle",
   "updates",
 ];
-
-/** The references that remain. A new place fails the check, and so does a count that is too high. */
-const known: Known = {};
 
 type File = { module: string; path: string; depth: number; code: string };
 
@@ -331,13 +324,6 @@ export function check(source: string, boundary: Boundary) {
       return undefined;
     };
 
-    const commands = [...code.matchAll(/#\[tauri::command\b[^\]]*\]/g)].map(
-      (match) => [match.index, itemEnd(code, match.index + match[0].length)],
-    );
-    const recordTauri = (offset: number) => {
-      if (!commands.some(([start, end]) => offset >= start && offset < end))
-        record(offset, "tauri");
-    };
     const uses = [...code.matchAll(/\buse\s+([^;]+);/g)].flatMap((match) =>
       expand(match[1]).map((path) => {
         const [last, alias] = path[path.length - 1].split(/\s+as\s+/);
@@ -356,7 +342,7 @@ export function check(source: string, boundary: Boundary) {
         tauriCrate.test(path[0]) &&
         (path.length === 1 || (path.length === 2 && path[1] === "self"))
       ) {
-        if (path.length === 1) recordTauri(offset);
+        if (path.length === 1) record(offset, "tauri");
         if (alias) tauriNames.push(alias);
       }
     for (const match of code.matchAll(
@@ -364,7 +350,7 @@ export function check(source: string, boundary: Boundary) {
     )) {
       const [, name, alias] = match;
       if (tauriCrate.test(name)) {
-        recordTauri(match.index);
+        record(match.index, "tauri");
         if (alias) tauriNames.push(alias);
       } else if (name === "self" && alias) crateNames.add(alias);
     }
@@ -372,7 +358,7 @@ export function check(source: string, boundary: Boundary) {
       `${pathStart}(?:::\\s*)?(?:${tauriNames.join("|")})\\s*::`,
       "g",
     );
-    for (const match of code.matchAll(tauriPaths)) recordTauri(match.index);
+    for (const match of code.matchAll(tauriPaths)) record(match.index, "tauri");
 
     const aliases = new Map<string, string>(
       file.depth > 1 && /\buse\s+super\s*::\s*\*/.test(code)
@@ -399,10 +385,11 @@ export function check(source: string, boundary: Boundary) {
         else if (imported(name, symbol)) aliases.set(alias ?? name, name);
       }
     }
+    // Importing a desktop module counts as well, so a re-export cannot hide it.
     for (const { offset, path } of uses) {
       const [name, symbol] = locate(path, offset) ?? [];
-      if (name !== undefined && name !== "*" && !imported(name, symbol))
-        reach(offset, name, symbol);
+      if (name !== undefined && name !== "*")
+        reach(offset, name, imported(name, symbol) ? undefined : symbol);
     }
     if (file.depth === 1) imports.set(file.module, aliases);
     // The path scan below would count use declarations again.
@@ -417,46 +404,24 @@ export function check(source: string, boundary: Boundary) {
     }
   }
 
-  for (const [key, places] of found) {
-    const allowed = boundary.known[key]?.count ?? 0;
-    const list = places.join(", ");
-    if (!allowed) problems.push(`${key} (${list})`);
-    else if (places.length > allowed)
-      problems.push(
-        `${key}: ${places.length} places, ${allowed} allowed (${list})`,
-      );
-  }
-  for (const [key, { count }] of Object.entries(boundary.known)) {
-    const places = found.get(key)?.length ?? 0;
-    if (!places)
-      problems.push(
-        `${key} no longer occurs. Remove it from the known references.`,
-      );
-    else if (places < count)
-      problems.push(
-        `${key}: ${places} of ${count} allowed places remain. Lower its count in the known references.`,
-      );
-  }
+  for (const [key, places] of found)
+    problems.push(`${key} (${places.join(", ")})`);
   return problems;
 }
 
 if (import.meta.main) {
-  const problems = check("apps/mac/src-tauri/src", { engine, desktop, known });
+  const problems = check("apps/mac/src-tauri/src", { engine, desktop });
   if (problems.length) {
     console.error(
       [
         "The sync engine reaches the desktop app:",
         ...problems.map((problem) => `  ${problem}`),
-        "Engine code may not use Tauri, commands or a desktop module. Pass what it needs through crate::host.",
+        "Engine code may not use Tauri or a desktop module. Register Tauri commands in engine_commands.rs, and pass what the engine needs from the app through crate::host.",
       ].join("\n"),
     );
     process.exit(1);
   }
-  const places = Object.values(known).reduce(
-    (total, { count }) => total + count,
-    0,
-  );
   console.log(
-    `Engine boundary passed: ${engine.length} engine modules, ${desktop.length} desktop modules, ${Object.keys(known).length} known desktop references in ${places} places.`,
+    `Engine boundary passed: ${engine.length} engine modules use neither Tauri nor the ${desktop.length} desktop modules.`,
   );
 }
