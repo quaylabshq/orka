@@ -3,7 +3,7 @@
 //! service joins an account through its own sign-in, never a thencee
 //! credential, so it never calls `/v2/join`.
 
-use super::{connections_page, describe_date, one_line, parse_time, Output};
+use super::{connections_page, describe_date, one_line, parse_time, Output, Signed};
 use crate::api::{self, Api};
 use crate::config::{self, DEFAULT_SERVER};
 use crate::credentials::{self, TOKEN_VARIABLE};
@@ -52,11 +52,14 @@ pub fn join(link: String) -> Result<Output> {
         }
     );
     let opened = browse(&url);
-    let signed_in = credentials::token_variable_set()
-        || config
+    let signed_in = if credentials::token_variable_set() {
+        token_accepted(&server)
+    } else {
+        config
             .session
             .as_ref()
-            .is_some_and(|session| session.server == server);
+            .is_some_and(|session| session.server == server)
+    };
     let app = desktop::installed().is_some_and(|found| found.app);
     let next = next_steps(&page, opened, &server, signed_in, app);
 
@@ -173,6 +176,13 @@ fn is_token(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Whether `THENCEE_TOKEN` holds a credential for `server` that `server`
+/// accepts. A credential for another server isn't sent there.
+fn token_accepted(server: &str) -> bool {
+    Signed::load(Some(server))
+        .is_ok_and(|mut signed| signed.credential.server == server && signed.refresh().is_ok())
 }
 
 /// The invite's project, as the service's signed-out preview shows it.

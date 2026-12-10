@@ -55,22 +55,31 @@ fn self_hosted() -> Value {
     json!({"version":1,"mode":"self-hosted","browserJoin":1,"auth":{"password":true}})
 }
 
-/// A service with the instance description and preview answer given.
+/// A service with the instance description and preview answer given, which
+/// accepts only CREDENTIAL as a thencee sign-in.
 fn service(instance: Value, preview: (u16, Value)) -> Server {
+    let contract = fixture("cli-login.json");
     Server::start(
         move |request| match (request.method.as_str(), request.path()) {
             ("POST", "/v2/invites/preview") => reply(preview.0, preview.1.clone()),
             ("GET", "/v2/instance") => reply(200, instance.clone()),
+            ("GET", "/v2/cli/credential") if request.bearer() == Some(CREDENTIAL) => {
+                reply(200, contract["credentialStatus"].clone())
+            }
+            ("GET", "/v2/cli/credential") => {
+                reply(401, contract["errors"]["credentialInvalid"]["body"].clone())
+            }
             _ => reply(404, json!({"error":"Not found"})),
         },
     )
 }
 
 /// A stand-in for the browser: a program that records the address it was
-/// given and succeeds or fails.
+/// given, and any THENCEE_TOKEN it got, and succeeds or fails.
 struct Browser {
     program: PathBuf,
     log: PathBuf,
+    token: PathBuf,
     _folder: tempfile::TempDir,
 }
 
@@ -78,6 +87,7 @@ impl Browser {
     fn new(succeeds: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let log = folder.path().join("opened.txt");
+        let token = folder.path().join("token.txt");
         #[cfg(unix)]
         let program = {
             use std::os::unix::fs::PermissionsExt;
@@ -86,8 +96,9 @@ impl Browser {
             fs::write(
                 &program,
                 format!(
-                    "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nexit {exit}\n",
-                    log.display()
+                    "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\nprintf '%s' \"$THENCEE_TOKEN\" > '{}'\nexit {exit}\n",
+                    log.display(),
+                    token.display()
                 ),
             )
             .unwrap();
@@ -101,8 +112,9 @@ impl Browser {
             fs::write(
                 &program,
                 format!(
-                    "@echo off\r\n>\"{}\" echo %~1\r\nexit /b {exit}\r\n",
-                    log.display()
+                    "@echo off\r\n>\"{}\" echo %~1\r\n>\"{}\" echo.%THENCEE_TOKEN%\r\nexit /b {exit}\r\n",
+                    log.display(),
+                    token.display()
                 ),
             )
             .unwrap();
@@ -111,12 +123,20 @@ impl Browser {
         Self {
             program,
             log,
+            token,
             _folder: folder,
         }
     }
 
     fn opened(&self) -> Option<String> {
         fs::read_to_string(&self.log)
+            .ok()
+            .map(|text| text.trim().to_owned())
+    }
+
+    /// The THENCEE_TOKEN the browser got, empty for none.
+    fn token(&self) -> Option<String> {
+        fs::read_to_string(&self.token)
             .ok()
             .map(|text| text.trim().to_owned())
     }
@@ -328,6 +348,63 @@ fn a_bare_token_goes_to_the_signed_in_server() {
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(run.json()["server"], server.origin);
     assert_eq!(server.find("POST", "/v2/invites/preview").len(), 1);
+}
+
+#[test]
+fn a_token_in_the_environment_counts_once_its_server_accepts_it() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let join = |token: &str| {
+        let run = home.run_with(
+            &home.path,
+            &["join", &link, "--json"],
+            &[
+                ("THENCEE_TOKEN", token),
+                ("THENCEE_SERVER", server.origin.as_str()),
+                browser.variable(),
+            ],
+        );
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        run.shows_no_secret();
+        run.json()
+    };
+    let output = join(CREDENTIAL);
+    assert!(
+        steps(&output)[1].starts_with("Add the project to the assistant connection"),
+        "{output}"
+    );
+    // The browser never gets the credential, and the preview goes without it.
+    assert_eq!(browser.token().as_deref(), Some(""));
+    assert_eq!(
+        server.find("GET", "/v2/cli/credential")[0].bearer(),
+        Some(CREDENTIAL)
+    );
+    assert_eq!(server.find("POST", "/v2/invites/preview")[0].bearer(), None);
+
+    // A credential the server refuses doesn't count.
+    let output = join(OTHER_CREDENTIAL);
+    assert!(
+        steps(&output)[1].starts_with("Connect an assistant to Hosted MCP"),
+        "{output}"
+    );
+
+    // Nor does one for another server, which isn't sent here.
+    let checks = server.find("GET", "/v2/cli/credential").len();
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[("THENCEE_TOKEN", CREDENTIAL), browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
+    assert_eq!(server.find("GET", "/v2/cli/credential").len(), checks);
+    assert!(server
+        .requests()
+        .iter()
+        .all(|request| request.bearer().is_none() || request.path() == "/v2/cli/credential"));
+    no_join_request(&server);
 }
 
 #[test]
