@@ -141,7 +141,7 @@ cargo test
 node --test "npm/test/*.mjs"
 ```
 
-The integration tests run the binary against a local fake service. `tests/fixtures/` holds golden files that `examples/golden.rs` writes from a second copy of the app's functions, so the fixtures show that thencee agrees with those copies, not that the app still works the same way.
+The integration tests run the binary against a local fake service. `tests/sequences.rs` checks what a share names, stops for or notes after every sequence of up to 2 things that can happen to a pulled instruction file or skill, such as a pull, a team update, taking a staged copy or a relink, and after 40 sampled sequences of 3 to 6, against a model of the table above. `THENCEE_SEQUENCES=all` runs every sequence of up to 3 and 500 sampled ones of 4 to 6, and `THENCEE_SEQUENCES_SEED` and `THENCEE_SEQUENCES_SAMPLE` pick the sample and its size. `tests/fixtures/` holds golden files that `examples/golden.rs` writes from a second copy of the app's functions, so the fixtures show that thencee agrees with those copies, not that the app still works the same way.
 
 What notices the app changing is `mirror.lock`. It records a hash of every app item thencee copies or follows, and `bun run check:repository`, which runs on every pull request, fails when one of them changes. Then make the same change to thencee where it applies, regenerate the fixtures with `cargo run --example golden -- tests/fixtures` and `bun fmt tests/fixtures`, and record the new hashes with `bun scripts/cli-mirror.ts --update` from the repository root.
 
