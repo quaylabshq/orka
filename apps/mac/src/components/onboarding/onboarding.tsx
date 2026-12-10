@@ -72,6 +72,7 @@ export function Onboarding({
   onComplete: (projectId: string) => void;
 }) {
   const flow = useOnboarding(state, refresh, onComplete);
+  const beforeInvite = useRef<"agents" | "prompt">("prompt");
   const step = flow.draft.step;
   const entry = useRef(
     state.onboarding?.draft?.deferred ||
@@ -170,7 +171,13 @@ export function Onboarding({
           onboardingEvents.toast("agents", kind as OnboardingToastKind)
         }
       >
-        <AgentsScreen state={state} flow={flow} />
+        <AgentsScreen
+          state={state}
+          flow={flow}
+          onLeave={(prompt) => {
+            beforeInvite.current = prompt ? "prompt" : "agents";
+          }}
+        />
       </OnboardingToastProvider>
     );
   if (at === "prompt") return <PromptScreen state={state} flow={flow} />;
@@ -182,7 +189,11 @@ export function Onboarding({
           onboardingEvents.toast("invite", kind as OnboardingToastKind)
         }
       >
-        <InviteScreen state={state} flow={flow} />
+        <InviteScreen
+          state={state}
+          flow={flow}
+          onBack={() => flow.place(beforeInvite.current)}
+        />
       </OnboardingToastProvider>
     );
   if (at === "sharing" || step === "sharing" || step === "review")
@@ -219,9 +230,11 @@ function afterAgents(flow: ReturnType<typeof useOnboarding>) {
 function AgentsScreen({
   state,
   flow,
+  onLeave,
 }: {
   state: Snapshot;
   flow: ReturnType<typeof useOnboarding>;
+  onLeave: (prompt: boolean) => void;
 }) {
   const agents = useAgents({
     user: state.user,
@@ -243,10 +256,12 @@ function AgentsScreen({
         for (const [id] of connected)
           onboardingEvents.choice("agent", id as AgentId);
         onboardingEvents.choice("prompt_set", promptSet(flow.draft));
+        onLeave(true);
         flow.place("prompt");
       }}
       onSkip={() => {
         onboardingEvents.choice("prompt_set", "none");
+        onLeave(false);
         afterAgents(flow);
       }}
       onBack={() => flow.place("sharing")}
@@ -281,9 +296,11 @@ function PromptScreen({
 function InviteScreen({
   state,
   flow,
+  onBack,
 }: {
   state: Snapshot;
   flow: ReturnType<typeof useOnboarding>;
+  onBack: () => void;
 }) {
   const projects = readableSelection(flow.draft).flatMap((project) =>
     project.projectId ? [{ id: project.projectId, name: project.name }] : [],
@@ -306,7 +323,7 @@ function InviteScreen({
       onSend={invites.send}
       onLink={invites.makeLink}
       onFinish={flow.complete}
-      onBack={() => flow.place("prompt")}
+      onBack={onBack}
     />
   );
 }

@@ -128,7 +128,8 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 - **A project that has not reached the server yet is left out.** While the first sync is still running, “All projects” covers the projects already created there. With none, sending fails with the toast.
 - **On a server without batch invites** the selector has no “All projects”, each email is sent once per project by the old route, the “Invited” list starts empty each time the step opens, and an emailed link still works only for the address it was sent to.
 - **More than the server’s limit of emails in one press** (20) are sent in groups. If a later group is refused, the earlier groups have already been sent and are shown in “Invited”.
-- **Back goes to Try a prompt**, also for someone who skipped it.
+- **Back goes to Try a prompt**, or to Connect agents for someone who skipped the prompt step. After a restart on Invite it goes to Try a prompt.
 - **Hugging buttons are 1px narrower than drawn** (“Copy link”, “Send invite”, the project selector), the same font-width difference as earlier steps.
 - **Fixed from milestone 6:** a “Just for me” account was sent on to Invite after Try a prompt. It now finishes there.
 - **Fixed from milestone 3:** the accessibility check in “creating a project makes the folder” ran while the dialog was still fading in and failed now and then in CI. It now waits for the dialog to be fully shown.
+- **Usage events are sent in groups of at most 16 every 1.25 seconds; a 17th in the same moment is dropped.** The new steps send more events than the old ones, so a test that clicks from Projects to Home in under a second filled a group and lost “source connected”. The test now waits for the group to be sent. A person cannot click that fast, but the limit is worth knowing when adding events.

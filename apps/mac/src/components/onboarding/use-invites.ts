@@ -45,7 +45,7 @@ export function useInvites(scope: Scope, projects: InviteProject[]) {
       { user, service },
     ).then(
       (status) => {
-        if (!active.current) return;
+        if (!active.current || !Array.isArray(status?.invited)) return;
         const single = status.batch === false && first !== null;
         if (single && choice.current === null) {
           choice.current = first;
