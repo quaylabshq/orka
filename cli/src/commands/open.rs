@@ -276,7 +276,7 @@ fn refusal(status: u16, body: &Value, project: &str, session: &str, server: &str
         (404, _) => Error::failed(NOT_OFFERED),
         (403, "not_granted") if said.contains("sessions") => Error::failed(NO_SESSIONS),
         (403, "not_granted") => Error::failed(format!(
-            "This thencee sign-in doesn't include project {project}. Add the project to its assistant connection with Choose projects in {}.",
+            "This thencee sign-in doesn't include project {project}. Add the project to its assistant connection with Choose projects in {}. If the project isn't listed, ask its Owner to turn on assistant access.",
             connections_page(server)
         )),
         (403, "not_member") => Error::failed(format!(
@@ -558,7 +558,7 @@ mod tests {
         );
         assert_eq!(
             said(403, json!({"code":"not_granted","error":"Project access denied"})),
-            format!("This thencee sign-in doesn't include project {project}. Add the project to its assistant connection with Choose projects in your server's connections page.")
+            format!("This thencee sign-in doesn't include project {project}. Add the project to its assistant connection with Choose projects in your server's connections page. If the project isn't listed, ask its Owner to turn on assistant access.")
         );
         assert_eq!(
             said(
