@@ -546,22 +546,43 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     Ok(())
 }
 
+/// How long a role check waits for the service. It holds the workspace lock.
+const ROLE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Refuses a consumer's share or upload, and returns the project otherwise.
 /// The local role changes only when sync connects, so a consumer's role is
-/// read again from the project list sync reads before refusing. Offline, the
-/// local role decides.
+/// read again from the project list sync reads before refusing. When the
+/// service doesn't confirm a role, the local role decides.
 pub(crate) async fn refuse_consumer(db: &Connection, owner: &str, project: Value) -> Result<Value> {
     if project["knowledgeRole"] != "consumer" {
         return Ok(project);
     }
-    let Ok(catalog) = sync::api_as(owner, "GET", CATALOG_PATH, None).await else {
-        return Err(format!(
-            "{} If your role just changed, sync and try again.",
-            sync::consumer_refusal(&project)
-        ));
-    };
+    let id = project["id"].as_str().ok_or("Missing project")?;
+    let answer = tokio::time::timeout(
+        ROLE_CHECK_TIMEOUT,
+        sync::api_as(owner, "GET", CATALOG_PATH, None),
+    )
+    .await
+    .unwrap_or_else(|_| Err("Cloud unavailable; local work stays queued".into()));
+    let catalog = answer.map_err(|error| {
+        let refusal = sync::consumer_refusal(&project);
+        if sync::temporary_service_failure(&error) {
+            format!("{refusal} If your role just changed, sync and try again.")
+        } else if sync::signed_out(&error) {
+            format!("{refusal} If your role just changed, sign in again, then try again.")
+        } else {
+            format!("{refusal} Orka couldn’t check for a role change: {error}")
+        }
+    })?;
+    // The service's answer decides; sync saves the rest of the list later.
+    let listed = catalog
+        .as_array()
+        .and_then(|projects| projects.iter().find(|listed| listed["id"] == id));
+    if let Some(listed) = listed.filter(|listed| listed["knowledgeRole"] == "consumer") {
+        return Err(sync::consumer_refusal(listed));
+    }
     merge_catalog(db, &catalog)?;
-    let project = crate::governance::project(db, project["id"].as_str().ok_or("Missing project")?)?;
+    let project = crate::governance::project(db, id)?;
     if project["knowledgeRole"] == "consumer" {
         return Err(sync::consumer_refusal(&project));
     }
@@ -578,17 +599,20 @@ async fn refresh_permissions(db: &Connection, owner: &str, project: &Value) -> R
     }
     let id = project["id"].as_str().ok_or("Missing project")?;
     let key = format!("governance:{id}");
-    match sync::api_as(
-        owner,
-        "POST",
-        "/v2/governance/action",
-        Some(&json!({"action":"catalog","input":{"projectId":id}})),
+    let answer = tokio::time::timeout(
+        ROLE_CHECK_TIMEOUT,
+        sync::api_as(
+            owner,
+            "POST",
+            "/v2/governance/action",
+            Some(&json!({"action":"catalog","input":{"projectId":id}})),
+        ),
     )
-    .await
-    {
-        Ok(catalog) => db::set(db, &key, &catalog)?,
+    .await;
+    match answer {
+        Ok(Ok(catalog)) => db::set(db, &key, &catalog)?,
         // Without a catalog, what this user may publish is unknown until sync.
-        Err(_) => {
+        _ => {
             db.execute("DELETE FROM meta WHERE key=?", [&key])
                 .map_err(|e| e.to_string())?;
         }

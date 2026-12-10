@@ -3548,10 +3548,9 @@ async fn drain_queue(queue: &mut SyncQueue, interval: &Interval) {
     }
 }
 
-fn failed_status(previous: &Value, error: &str) -> Value {
-    let reason = if offline_error(error) {
-        "offline"
-    } else if SyncError(error).status() == Some(401)
+/// Whether this account must sign in again before the service answers.
+pub(crate) fn signed_out(error: &str) -> bool {
+    SyncError(error).status() == Some(401)
         || matches!(
             error,
             "Sign in required"
@@ -3560,7 +3559,12 @@ fn failed_status(previous: &Value, error: &str) -> Value {
                 | "Sync authentication: Sign in required"
                 | "Sync authentication: Session is invalid"
         )
-    {
+}
+
+fn failed_status(previous: &Value, error: &str) -> Value {
+    let reason = if offline_error(error) {
+        "offline"
+    } else if signed_out(error) {
         "signedOut"
     } else {
         "service"
@@ -3804,7 +3808,7 @@ fn offline_error(error: &str) -> bool {
     cloud_transport_error(error) || error == "Sync authentication: Cannot reach the sign-in service"
 }
 
-fn temporary_service_failure(error: &str) -> bool {
+pub(crate) fn temporary_service_failure(error: &str) -> bool {
     offline_error(error) || matches!(SyncError(error).status(), Some(408 | 429 | 500..=599))
 }
 

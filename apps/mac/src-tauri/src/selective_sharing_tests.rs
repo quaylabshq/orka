@@ -676,10 +676,105 @@ async fn offline_a_consumer_is_refused_and_told_to_sync_after_a_role_change() {
             selective_sharing::command(action, &request)
                 .await
                 .unwrap_err(),
-            "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor. If your role just changed, sync and try again."
+            format!("{CONSUMER_REFUSAL} If your role just changed, sync and try again.")
         );
     }
     assert!(f.outbox().is_empty());
+}
+
+const CONSUMER_REFUSAL: &str = "You’re a consumer in this project. You can read and post in the Inbox, but not publish. Ask the project’s Owner or an Admin to make you a contributor.";
+
+#[tokio::test]
+async fn a_consumer_is_told_what_stopped_the_role_check() {
+    let mut f = Fixture::new();
+    let (request, listener) = consumer_share(&mut f).await;
+    let server = tokio::spawn(serve(
+        listener,
+        vec![
+            (
+                CATALOG_ROUTE,
+                Value::Null,
+                401,
+                json!({"error":"Session expired"}),
+            ),
+            (
+                CATALOG_ROUTE,
+                Value::Null,
+                403,
+                json!({"error":"Project access denied"}),
+            ),
+            (
+                CATALOG_ROUTE,
+                Value::Null,
+                503,
+                json!({"error":"Service unavailable"}),
+            ),
+        ],
+    ));
+    for hint in [
+        "If your role just changed, sign in again, then try again.",
+        "Orka couldn’t check for a role change: 403: Project access denied",
+        "If your role just changed, sync and try again.",
+    ] {
+        assert_eq!(
+            selective_sharing::command("share_selected", &request)
+                .await
+                .unwrap_err(),
+            format!("{CONSUMER_REFUSAL} {hint}")
+        );
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
+    assert!(f.outbox().is_empty());
+}
+
+#[tokio::test]
+async fn a_consumers_role_check_waits_at_most_ten_seconds_for_the_service() {
+    let mut f = Fixture::new();
+    // The service takes the request and never answers. It holds the workspace
+    // lock, so the check gives up well before the 30 second request timeout.
+    let (request, _listener) = consumer_share(&mut f).await;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        selective_sharing::command("share_selected", &request)
+            .await
+            .unwrap_err(),
+        format!("{CONSUMER_REFUSAL} If your role just changed, sync and try again.")
+    );
+    let waited = started.elapsed().as_secs();
+    assert!((10..15).contains(&waited), "waited {waited} seconds");
+}
+
+#[tokio::test]
+async fn a_consumer_the_service_still_refuses_is_told_so_while_this_mac_is_busy() {
+    let mut f = Fixture::new();
+    let (_, listener) = consumer_share(&mut f).await;
+    let server = tokio::spawn(serve(
+        listener,
+        vec![(
+            CATALOG_ROUTE,
+            Value::Null,
+            200,
+            role_catalog(&f, "member", "consumer"),
+        )],
+    ));
+    // Another connection is writing, so this Mac can't save the project list.
+    let busy = db::open().unwrap();
+    busy.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let owner = db::get(&f.db, "user").unwrap();
+    assert_eq!(
+        crate::projects::refuse_consumer(&f.db, owner.as_str().unwrap(), f.project.clone())
+            .await
+            .unwrap_err(),
+        CONSUMER_REFUSAL
+    );
+    busy.execute_batch("ROLLBACK").unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("The service is still waiting for a request")
+        .unwrap();
 }
 
 #[test]
