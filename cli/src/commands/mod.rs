@@ -9,7 +9,7 @@ mod pull;
 mod share;
 mod status;
 
-pub use join::join;
+pub use join::{is_invite, join};
 pub use link::link;
 pub use login::login;
 pub use logout::logout;
@@ -292,6 +292,16 @@ pub fn projects(api: &Api) -> Result<Vec<Value>> {
         .filter(|project| crate::sources::available(project))
         .cloned()
         .collect())
+}
+
+/// How an error names the project given as `id`: by its ID, unless that may
+/// hold a secret, as a token pasted in its place would.
+pub fn project_named(id: &str) -> String {
+    if crate::error::may_hold_secret(id) {
+        "That project".to_owned()
+    } else {
+        format!("Project {id}")
+    }
 }
 
 pub fn project_summary(project: &Value) -> Value {

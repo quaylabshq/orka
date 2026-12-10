@@ -1,7 +1,7 @@
 //! Non-secret state in `~/.thencee`: the sign-in in `config.json` and the
 //! linked checkouts in `links.json`. The credential itself never goes here.
 
-use crate::error::{Error, Result};
+use crate::error::{self, Error, Result};
 use crate::paths;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -98,8 +98,13 @@ impl Config {
 /// and drops a trailing slash.
 pub fn server(raw: &str) -> Result<String> {
     let invalid = || {
+        let address = if error::may_hold_secret(raw) {
+            "That"
+        } else {
+            raw
+        };
         Error::usage(format!(
-            "{raw} isn't a valid server address. Use an https:// address, such as {DEFAULT_SERVER}."
+            "{address} isn't a valid server address. Use an https:// address, such as {DEFAULT_SERVER}."
         ))
     };
     let url = reqwest::Url::parse(raw.trim()).map_err(|_| invalid())?;
@@ -192,6 +197,28 @@ mod tests {
             assert_eq!(
                 server(bad).unwrap_err().kind,
                 crate::error::Kind::Usage,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn bad_servers_are_repeated_only_without_secrets() {
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert_eq!(
+            server("api.tryorka.ai").unwrap_err().message,
+            "api.tryorka.ai isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai."
+        );
+        for bad in [
+            "https://user:secret@example.com".to_owned(),
+            format!("https://dashboard.tryorka.ai/join/{TOKEN}#"),
+            format!("https://example.com/?key={TOKEN}"),
+            TOKEN.to_owned(),
+        ] {
+            let message = server(&bad).unwrap_err().message;
+            assert_eq!(
+                message,
+                "That isn't a valid server address. Use an https:// address, such as https://api.tryorka.ai.",
                 "{bad}"
             );
         }

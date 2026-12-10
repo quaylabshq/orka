@@ -187,7 +187,7 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
 /// Like `create`, for a small file of thencee's own in `.thencee/` of the
 /// checkout at `base`, written in `TEMP` first, as a pull writes the others.
 /// Where the file system can't add a file without the risk of replacing
-/// one, as exFAT and FAT drives on macOS can't, it writes the file in place,
+/// one, as exFAT drives on macOS can't, it writes the file in place,
 /// still never replacing anything. A write cut short there leaves part of
 /// it.
 pub fn create_own(base: &Path, path: &Path, bytes: &[u8]) -> Result<bool> {
@@ -261,7 +261,7 @@ fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
             io::ErrorKind::Unsupported if mode == Mode::CreateOwn => create_in_place(path, bytes),
             // Writing in place instead could leave part of a file there.
             io::ErrorKind::Unsupported => Err(Error::failed(format!(
-                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT and FAT drives on macOS ({error}).",
+                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT drives on macOS ({error}).",
                 display(path)
             ))),
             _ => Err(failed(error)),

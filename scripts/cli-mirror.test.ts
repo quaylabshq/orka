@@ -163,3 +163,80 @@ void test("TypeScript functions end at their own closing line", () => {
   ]);
   assert.deepEqual(extractFunction(text, "par"), []);
 });
+
+void test("a line that is only } in a template or comment doesn't end a function", () => {
+  const render = [
+    "export function render(name: string) {",
+    "  // A ` in a comment, and a quote: don't.",
+    '  const tick = "`";',
+    "  const quoted = /[`'\"]/.test(name) ? 1 / 2 : 0;",
+    "  const page = `",
+    "}",
+    "${name.replace(/}/g, () => `${tick}`)}",
+    "}`;",
+    "  /*",
+    "}",
+    "  */",
+    "  return page + quoted;",
+    "}",
+  ].join("\n");
+  const text = `${render}\n\nfunction after() {\n  return 1;\n}`;
+  assert.deepEqual(extractFunction(text, "render"), [render]);
+  assert.deepEqual(extractFunction(text, "after"), [
+    "function after() {\n  return 1;\n}",
+  ]);
+});
+
+void test("a / starts a regular expression only where one can", () => {
+  // After a keyword such as return, a / starts a regular expression, whose
+  // backtick opens no template.
+  const quote = [
+    "export function quote(s: string) {",
+    "  if (s) return /`/.test(s);",
+    "  return false;",
+    "}",
+  ].join("\n");
+  // After a name, a ) or a ], a / divides, so the template after it can
+  // hold a line that is only }.
+  const halves = ["total", "(a)", "list[0]"].map((left) =>
+    [
+      "export function half() {",
+      `  const t = ${left} / 2 + \``,
+      "}",
+      "`;",
+      "  return t;",
+      "}",
+    ].join("\n"),
+  );
+  for (const [name, item] of [
+    ["quote", quote],
+    ...halves.map((half) => ["half", half]),
+  ]) {
+    const text = `${item}\n\nfunction after() {\n  return \`x\`;\n}`;
+    assert.deepEqual(extractFunction(text, name), [item]);
+  }
+});
+
+void test("CRLF line endings don't change an item", (t) => {
+  const crlf = (text: string) => text.replaceAll("\n", "\r\n");
+  assert.deepEqual(
+    extractFunction(
+      crlf("function a() {\n  return 1;\n}\n\nfunction b() {}\n"),
+      "a",
+    ),
+    [crlf("function a() {\n  return 1;\n}")],
+  );
+
+  // As in a checkout that Git gave CRLF line endings.
+  const { root, edit } = scratch(t);
+  const lock = join(root, "cli/mirror.lock");
+  const files = new Set(
+    readFileSync(lock, "utf8")
+      .split("\n")
+      .filter((line) => line && !line.startsWith("#"))
+      .map((line) => line.split(" ")[0]),
+  );
+  for (const file of files) edit(file, crlf);
+  writeFileSync(lock, crlf(readFileSync(lock, "utf8")));
+  assert.deepEqual(mirrorProblems(root), []);
+});

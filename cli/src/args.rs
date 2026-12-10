@@ -1,6 +1,7 @@
 //! Command-line parsing. Small on purpose: a few commands, a few options each.
 
-use crate::error::{Error, Result};
+use crate::commands;
+use crate::error::{may_hold_secret, Error, Result};
 use std::ffi::OsString;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -74,7 +75,7 @@ pub fn help(command: Option<&str>) -> String {
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
-        Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. With no browser, it prints the link. A bare token goes to THENCEE_SERVER,\nthe signed-in server or https://api.tryorka.ai.\n",
+        Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
         Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file>]\n\nSaves a browser handoff link's prompt, or a team session as a handoff, for a new\nconversation with your assistant. A link needs no sign-in; a session needs one\nthat includes sessions, and its project: the linked checkout's, or --project.\nIn a linked checkout it saves to .thencee/handoffs/ and never replaces a file.\n--out saves to that file instead; otherwise it prints the Markdown. A session's\nstarter prompt prints last.\n",
         _ => USAGE,
     };
@@ -142,11 +143,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             })
         }
         Some(name) if COMMANDS.contains(&name) => name.to_owned(),
-        Some(other) => {
-            return Err(Error::usage(format!(
-                "Unknown command `{other}`. Run `thencee help` for the list."
-            )))
-        }
+        Some(other) => return Err(unknown_command(other)),
     };
     if help {
         return Ok(Args {
@@ -206,6 +203,9 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             "open" => {
                 "`thencee open` takes one handoff link or session ID. Run `thencee help open`."
                     .to_owned()
+            }
+            _ if may_hold_secret(&rest[expected]) => {
+                format!("Unexpected argument for `thencee {name}`. Run `thencee help {name}`.")
             }
             _ => format!(
                 "Unexpected argument `{}` for `thencee {name}`. Run `thencee help {name}`.",
@@ -267,13 +267,36 @@ impl Options<'_> {
     }
 }
 
+/// A word that isn't a command, repeated only when it can't hold a secret.
+/// An invite or a handoff link gets the command that takes it.
+fn unknown_command(word: &str) -> Error {
+    let message = if commands::is_invite(word) {
+        "That looks like an invite. To join its project, run `thencee join` with it."
+    } else if word.contains("://") && word.contains("/handoff/") {
+        "That looks like a handoff link. To save its handoff, run `thencee open` with it."
+    } else if may_hold_secret(word) {
+        "Unknown command. Run `thencee help` for the list."
+    } else {
+        return Error::usage(format!(
+            "Unknown command `{word}`. Run `thencee help` for the list."
+        ));
+    };
+    Error::usage(message)
+}
+
+/// An option that isn't one, repeated only when it can't hold a secret.
 fn unknown_option(name: &str, command: Option<&str>) -> Error {
+    let name = if may_hold_secret(name) {
+        String::new()
+    } else {
+        format!(" {name}")
+    };
     match command {
         Some(command) => Error::usage(format!(
-            "Unknown option {name} for `thencee {command}`. Run `thencee help {command}`."
+            "Unknown option{name} for `thencee {command}`. Run `thencee help {command}`."
         )),
         None => Error::usage(format!(
-            "Unknown option {name}. Run `thencee help` for usage."
+            "Unknown option{name}. Run `thencee help` for usage."
         )),
     }
 }
@@ -405,6 +428,108 @@ mod tests {
             let error = parse_words(words).unwrap_err();
             assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
         }
+    }
+
+    #[test]
+    fn usage_errors_never_repeat_a_link_or_token() {
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        let message = |words: &[&str]| parse_words(words).unwrap_err().message;
+        // An invite, without a command, gets the command that takes it.
+        for invite in [
+            TOKEN.to_owned(),
+            format!("https://orka.example.com/join/{TOKEN}"),
+            format!("orka://join/{TOKEN}?server=https://orka.example.com"),
+        ] {
+            assert_eq!(
+                message(&[&invite, "--json"]),
+                "That looks like an invite. To join its project, run `thencee join` with it.",
+                "{invite}"
+            );
+        }
+        let handoff = format!("https://dashboard.tryorka.ai/handoff/{}", "a1".repeat(32));
+        assert_eq!(
+            message(&[&handoff]),
+            "That looks like a handoff link. To save its handoff, run `thencee open` with it."
+        );
+        // Nothing else that may hold a secret is repeated either.
+        let secrets = [
+            format!("https://orka.example.com/join/{TOKEN}?x=1"),
+            "https://example.com/reset?key=secret".to_owned(),
+            "thencee_ticket_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            "thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5".to_owned(),
+            // An invite link without its https://, a token with the
+            // sentence's punctuation, and a variable typed as a word.
+            format!("orka.example.com/join/{TOKEN}"),
+            format!("{TOKEN}."),
+            format!("{TOKEN},"),
+            "THENCEE_TOKEN=thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+        ];
+        for secret in &secrets {
+            assert_eq!(
+                message(&[secret]),
+                "Unknown command. Run `thencee help` for the list.",
+                "{secret}"
+            );
+            for words in [&["status", secret][..], &["share", "a.md", secret]] {
+                let said = message(words);
+                assert!(!said.contains(secret.as_str()), "{said}");
+                assert!(
+                    said.starts_with("Unexpected argument for `thencee "),
+                    "{said}"
+                );
+            }
+        }
+        for (words, command) in [
+            (&["status", TOKEN][..], "status"),
+            (&["link", &handoff], "link"),
+        ] {
+            assert_eq!(
+                message(words),
+                format!(
+                    "Unexpected argument for `thencee {command}`. Run `thencee help {command}`."
+                )
+            );
+        }
+        // Nor is an option that may be one.
+        let option = format!("-{TOKEN}");
+        for words in [&[option.as_str()][..], &["status", &option]] {
+            assert_eq!(
+                message(words),
+                "Unknown option. Run `thencee help` for usage.",
+                "{words:?}"
+            );
+        }
+        for option in [format!("--{TOKEN}"), format!("--{TOKEN}=x")] {
+            assert_eq!(
+                message(&["status", &option]),
+                "Unknown option for `thencee status`. Run `thencee help status`.",
+                "{option}"
+            );
+        }
+        // An option's value is never repeated.
+        let said = message(&["status", &format!("--key={TOKEN}")]);
+        assert_eq!(
+            said,
+            "Unknown option --key for `thencee status`. Run `thencee help status`."
+        );
+        // Other words still show, to point at the typo.
+        assert_eq!(
+            message(&["frobnicate"]),
+            "Unknown command `frobnicate`. Run `thencee help` for the list."
+        );
+        assert_eq!(
+            message(&["status", "extra"]),
+            "Unexpected argument `extra` for `thencee status`. Run `thencee help status`."
+        );
+        assert_eq!(
+            message(&["status", "--porject"]),
+            "Unknown option --porject for `thencee status`. Run `thencee help status`."
+        );
+        assert_eq!(
+            message(&["-x"]),
+            "Unknown option -x. Run `thencee help` for usage."
+        );
     }
 
     #[test]

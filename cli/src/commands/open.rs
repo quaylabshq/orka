@@ -257,11 +257,12 @@ fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Resul
         return Err(Error::failed("The server returned an invalid handoff."));
     };
     // The server names the file for the project, so the session and the
-    // revision it holds tell one handoff from another.
+    // revision it holds tell one handoff from another. The whole ID, since
+    // a file there with this name counts as this handoff.
     let revision = body["sources"][0]["revision"].as_u64();
     let mark = match revision {
-        Some(revision) => format!("{}-r{revision}", &session[..8]),
-        None => session[..8].to_owned(),
+        Some(revision) => format!("{session}-r{revision}"),
+        None => session.to_owned(),
     };
     Ok(Handoff {
         filename: file_name(filename, &mark),
@@ -307,11 +308,17 @@ fn refusal(status: u16, body: &Value, project: &str, session: &str, server: &str
     }
 }
 
+/// The most characters a handoff file's name has when its mark leaves room,
+/// so a path under `.thencee\handoffs\` stays short enough for Windows
+/// programs that stop at 260 characters.
+const NAME_LIMIT: usize = 64;
+
 /// A safe name for a handoff file from the server's `name` and the `mark`
 /// that tells it apart: of the name, letters, digits, `.`, `_` and `-` only,
 /// anything else as `-`, with no dot or dash at either end, so never hidden,
-/// and at most 100 characters; then `-<mark>.md`; and never a name Windows
-/// keeps for a device.
+/// and cut to keep the whole name within `NAME_LIMIT`, since the mark is
+/// what makes it unique; then `-<mark>.md`; and never a name Windows keeps
+/// for a device.
 fn file_name(name: &str, mark: &str) -> String {
     let stem = match name.len().checked_sub(3) {
         Some(end) if name.is_char_boundary(end) && name[end..].eq_ignore_ascii_case(".md") => {
@@ -329,7 +336,9 @@ fn file_name(name: &str, mark: &str) -> String {
             }
         })
         .collect();
-    let stem: String = stem.trim_matches(['.', '-']).chars().take(100).collect();
+    // What's left is ASCII, so a character is a byte.
+    let room = NAME_LIMIT.saturating_sub(format!("-{mark}.md").len());
+    let stem: String = stem.trim_matches(['.', '-']).chars().take(room).collect();
     let stem = match stem.trim_end_matches(['.', '-']) {
         "" => "handoff",
         stem => stem,
@@ -365,7 +374,12 @@ fn save_in(root: &Path, handoff: &Handoff) -> Result<(Saved, Option<String>)> {
     files::safe_directory(root, &folder)?;
     let path = folder.join(&handoff.filename);
     let markdown = handoff.markdown.as_bytes();
-    let before = !files::create(&path, markdown)?;
+    let before = !files::create(&path, markdown).map_err(|error| {
+        Error::failed(format!(
+            "{}. Pass --out <file> to save the handoff to a file you name.",
+            error.message.trim_end_matches('.')
+        ))
+    })?;
     // A symlink there isn't followed, whatever it leads to.
     let same = || {
         fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
@@ -496,6 +510,7 @@ mod tests {
             // A link with a user name or password isn't a Dashboard's.
             format!("https://user:secret@dashboard.tryorka.ai/handoff/{TOKEN}"),
             format!("https://user@dashboard.tryorka.ai/handoff/{TOKEN}"),
+            format!("https://:secret@dashboard.tryorka.ai/handoff/{TOKEN}"),
         ] {
             let error = parse(&input).unwrap_err();
             assert_eq!(error.kind, Kind::Usage, "{input}");
@@ -531,11 +546,22 @@ mod tests {
         ] {
             assert_eq!(file_name(given, "m"), safe, "{given:?}");
         }
+        // The server's name is cut so the whole name stays within 64
+        // characters, since the mark is what tells one file from another.
+        let mark = format!("{SESSION}-r3");
+        assert_eq!(
+            file_name(
+                "orka-handoff-6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f.md",
+                &mark
+            ),
+            format!("orka-handoff-6f1c2b8e-{mark}.md")
+        );
         let long = file_name(&format!("{}.md", "a".repeat(300)), "m");
-        assert_eq!(long, format!("{}-m.md", "a".repeat(100)));
+        assert_eq!(long, format!("{}-m.md", "a".repeat(59)));
+        assert_eq!(long.len(), 64);
         // A cut that would end on a dot or dash drops it.
-        let cut = file_name(&format!("{}-b", "a".repeat(99)), "m");
-        assert_eq!(cut, format!("{}-m.md", "a".repeat(99)));
+        let cut = file_name(&format!("{}-b", "a".repeat(58)), "m");
+        assert_eq!(cut, format!("{}-m.md", "a".repeat(58)));
     }
 
     #[test]

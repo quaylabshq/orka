@@ -60,7 +60,14 @@ fn handoff_for(request: &Request) -> Response {
 /// The file a session's handoff gets in `.thencee/handoffs/`: the server's
 /// name, then the session and the revision it holds.
 fn session_file(stem: &str, session: &str) -> String {
-    format!("{stem}-{}-r3.md", &session[..8])
+    format!("{stem}-{session}-r3.md")
+}
+
+/// The part of a session's file name that comes from the contract's name,
+/// which names the project: thencee keeps only the start of the project's
+/// ID, so the whole name stays within 64 characters.
+fn project_stem() -> String {
+    format!("orka-handoff-{}", &project()[..8])
 }
 
 /// The file a link's handoff gets: the server's name, then the start of
@@ -143,10 +150,14 @@ fn saves_a_session_in_the_linked_checkout() {
     let run = home.run(&folder, &["open", session()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     // The server names the file for the project, so thencee adds the
-    // session and its revision.
-    let stem = format!("orka-handoff-{}", project());
-    assert_eq!(text("/handoffResponse/filename"), format!("{stem}.md"));
+    // session and its revision, and keeps the name within 64 characters.
+    assert_eq!(
+        text("/handoffResponse/filename"),
+        format!("orka-handoff-{}.md", project())
+    );
+    let stem = project_stem();
     let path = saved(&checkout, &session_file(&stem, session()));
+    assert_eq!(path.file_name().unwrap().len(), 64);
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
     assert!(run.stdout.starts_with(&format!(
         "Saved the handoff for \"Parser rewrite\" to {}.\n",
@@ -178,6 +189,15 @@ fn saves_a_session_in_the_linked_checkout() {
         markdown()
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
+    // So does one whose ID starts the same way.
+    let alike = format!("{}-0000-4000-8000-000000000000", &session()[..8]);
+    let run = home.run(&checkout.root, &["open", &alike, "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    assert_eq!(output["alreadySaved"], false);
+    let own = saved(&checkout, &session_file(&stem, &alike));
+    assert_eq!(output["path"], own.to_str().unwrap());
+    assert_eq!(fs::read_to_string(&own).unwrap(), markdown());
 
     // The same session revision again is already saved, since the file's
     // name says what it holds, though the API stamps each copy with when it
@@ -221,6 +241,8 @@ fn saves_a_session_in_the_linked_checkout() {
     assert_eq!(output["sources"], contract()["handoffResponse"]["sources"]);
     assert!(output.get("markdown").is_none(), "{output}");
     assert_eq!(fs::read_to_string(&out).unwrap(), markdown());
+    // Git would commit it, but a session's handoff holds no link.
+    assert_eq!(output["warnings"], json!([]));
 
     // But not a folder.
     let run = home.run(
@@ -253,10 +275,12 @@ fn without_a_revision_only_the_same_session_handoff_counts_as_saved() {
     link(&home, &checkout, &server.origin);
     let run = home.run(&checkout.root, &["open", session()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // Without the revision there's more room for the server's name.
     let path = saved(
         &checkout,
-        &format!("orka-handoff-{}-{}.md", project(), &session()[..8]),
+        &format!("orka-handoff-{}-{}.md", &project()[..11], session()),
     );
+    assert_eq!(path.file_name().unwrap().len(), 64);
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
     let run = home.run(&checkout.root, &["open", session(), "--json"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -267,6 +291,8 @@ fn without_a_revision_only_the_same_session_handoff_counts_as_saved() {
     assert_eq!(run.code, 1);
     run.fails_with("failed", &format!("{} already exists.", path.display()));
     assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+    // Nor is the temporary file left there.
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[test]
@@ -649,6 +675,81 @@ fn saved_handoffs_stay_in_their_folder() {
             .unwrap()
             .count(),
         3
+    );
+}
+
+/// On a file system that can't rename a file only where its name is free,
+/// as exFAT drives on macOS can't, the rename fails with ENOTSUP. Writing
+/// in place instead could leave part of a handoff, which would later count
+/// as saved, so `open` says why it stopped and what to do.
+#[cfg(unix)]
+#[test]
+fn says_what_to_do_where_the_file_system_cant_save_safely() {
+    let server = service(handoff_for);
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let checkout = Checkout::new("app", None);
+    link(&home, &checkout, &server.origin);
+    let unsupported = libc::ENOTSUP.to_string();
+    let variables = [("THENCEE_TEST_CREATE_ERROR", unsupported.as_str())];
+    let run = home.run_with(&checkout.root, &["open", session(), "--json"], &variables);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let path = saved(&checkout, &session_file(&project_stem(), session()));
+    run.fails_with(
+        "failed",
+        &format!(
+            "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT drives on macOS (",
+            path.display()
+        ),
+    );
+    let message = run.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.ends_with("). Pass --out <file> to save the handoff to a file you name."),
+        "{message}"
+    );
+    // Nothing is left there, not even the temporary file.
+    assert_eq!(
+        fs::read_dir(checkout.root.join(".thencee/handoffs"))
+            .unwrap()
+            .count(),
+        0
+    );
+
+    // --out replaces a file, which such a file system can do.
+    let run = home.run_with(
+        &checkout.root,
+        &["open", session(), "--out", "handoff.md", "--json"],
+        &variables,
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        fs::read_to_string(checkout.root.join("handoff.md")).unwrap(),
+        markdown()
+    );
+}
+
+/// Any other error that stops the save is a sentence of its own before the
+/// hint.
+#[test]
+fn the_out_hint_follows_any_failed_save() {
+    let server = service(handoff_for);
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let checkout = Checkout::new("app", None);
+    link(&home, &checkout, &server.origin);
+    let run = home.run_with(
+        &checkout.root,
+        &["open", session(), "--json"],
+        &[("THENCEE_TEST_CREATE_ERROR", "13")],
+    );
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let path = saved(&checkout, &session_file(&project_stem(), session()));
+    run.fails_with("failed", &format!("Can't write {}: ", path.display()));
+    let message = run.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message
+            .ends_with(" (os error 13). Pass --out <file> to save the handoff to a file you name."),
+        "{message}"
     );
 }
 

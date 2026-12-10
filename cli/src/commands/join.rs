@@ -3,7 +3,10 @@
 //! service joins an account through its own sign-in, never a thencee
 //! credential, so it never calls `/v2/join`.
 
-use super::{connections_page, describe_date, link_server, one_line, parse_time, Output, Signed};
+use super::{
+    connections_page, days_left, describe_date, link_server, linked_here, one_line, parse_time,
+    Output, Signed,
+};
 use crate::api::{self, Api};
 use crate::config::{self, DEFAULT_SERVER};
 use crate::credentials::{self, TOKEN_VARIABLE};
@@ -24,7 +27,8 @@ use std::{
 /// Orka Cloud's Dashboard, whose join links are for Orka Cloud's service.
 const DASHBOARD: &str = "https://dashboard.tryorka.ai";
 
-/// As the app's `parseProjectInvite` says it.
+/// The app's `parseProjectInvite` message, with "Pass" where the app's
+/// text field says "Paste".
 const INVALID: &str = "Pass a valid Orka invite link or token.";
 
 const LINK_STEP: &str = "In the project's Git checkout, run `thencee link --project <id>` with the project ID shown after you join.";
@@ -54,13 +58,14 @@ pub fn join(link: String) -> Result<Output> {
         }
     );
     let opened = browse(&url);
+    // A stored sign-in that has expired needs a new one, as every command
+    // that uses it says.
     let signed_in = if credentials::token_variable_set() {
         token_accepted(&server)
     } else {
-        config
-            .session
-            .as_ref()
-            .is_some_and(|session| session.server == server)
+        config.session.as_ref().is_some_and(|session| {
+            session.server == server && !days_left(&session.expires_at).is_some_and(|days| days < 0)
+        })
     };
     let app = desktop::installed().is_some_and(|found| found.app);
     let next = next_steps(&page, opened, &server, signed_in, app);
@@ -87,14 +92,13 @@ pub fn join(link: String) -> Result<Output> {
     {
         text.push_str(&format!("{expiry}\n"));
     }
-    // The link holds the invite, so it shows only when it must.
-    if opened {
-        text.push_str("\nOpened the join page in your browser. If it didn't open, open your invite link in a browser.\n");
+    // thencee can't see what a program that took the page did with it, so
+    // the link shows too. It holds the invite you already have.
+    text.push_str(&if opened {
+        format!("\nSent the join page to your browser. If you don't see it there, open this link in a browser:\n  {url}\n")
     } else {
-        text.push_str(&format!(
-            "\nOpen this link in a browser to join:\n  {url}\n"
-        ));
-    }
+        format!("\nOpen this link in a browser to join:\n  {url}\n")
+    });
     text.push_str("\nNext:\n");
     for (number, step) in next.iter().enumerate() {
         text.push_str(&format!("  {}. {step}\n", number + 1));
@@ -118,7 +122,8 @@ pub fn join(link: String) -> Result<Output> {
 /// An invite's token, and the server its link names. Accepts what the app's
 /// `parseProjectInvite` accepts: a bare token, `orka://join/<token>` with at
 /// most one `server`, and `https://<host>/join/<token>` on the service, and
-/// also on Orka Cloud's Dashboard.
+/// also on Orka Cloud's Dashboard. Like the app's `URL`, it takes an empty
+/// query or fragment for none.
 fn invite(input: &str) -> Result<(String, Option<String>)> {
     let input = input.trim();
     if is_token(input) {
@@ -127,7 +132,7 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     let invalid = || Error::usage(INVALID);
     let url = Url::parse(input).map_err(|_| invalid())?;
     if input.len() > 2048
-        || url.fragment().is_some()
+        || url.fragment().is_some_and(|fragment| !fragment.is_empty())
         || !url.username().is_empty()
         || url.password().is_some()
     {
@@ -137,7 +142,9 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
         "orka" if url.host_str() == Some("join") && url.port().is_none() => {
             url.path().strip_prefix('/')
         }
-        "https" | "http" if url.query().is_none() => url.path().strip_prefix("/join/"),
+        "https" | "http" if url.query().is_none_or(str::is_empty) => {
+            url.path().strip_prefix("/join/")
+        }
         _ => None,
     }
     .filter(|token| is_token(token))
@@ -174,6 +181,11 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     Ok((token, server))
 }
 
+/// Whether `text` is an invite that `join` takes.
+pub fn is_invite(text: &str) -> bool {
+    invite(text).is_ok()
+}
+
 fn is_token(text: &str) -> bool {
     text.len() == 48
         && text
@@ -182,10 +194,19 @@ fn is_token(text: &str) -> bool {
 }
 
 /// Whether `THENCEE_TOKEN` holds a credential for `server` that `server`
-/// accepts. A credential for another server isn't sent there.
+/// accepts. A credential for another server isn't sent there. The invite
+/// doesn't name the token's server, so thencee takes it as any command here
+/// would. Without `THENCEE_SERVER` it's Orka Cloud's, which thencee says,
+/// unless this checkout is linked on another server or this machine is
+/// signed in to one. Then thencee uses the token nowhere and says why.
 fn token_accepted(server: &str) -> bool {
-    Signed::load(Some(server))
-        .is_ok_and(|mut signed| signed.credential.server == server && signed.refresh().is_ok())
+    match Signed::load(linked_here().ok().flatten().as_deref()) {
+        Ok(mut signed) => signed.credential.server == server && signed.refresh().is_ok(),
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "{}", error.message);
+            false
+        }
+    }
 }
 
 /// The invite's project, as the service's signed-out preview shows it.
@@ -301,7 +322,8 @@ impl Page {
 }
 
 /// What to do after the page opens. None of it holds the invite. `app` says
-/// the desktop app is installed here, which keeps the project in sync.
+/// the desktop app is installed here, which keeps the project in sync. A
+/// page sent to the browser may not show, so no step says it opened.
 fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool, app: bool) -> Vec<String> {
     let join = match page {
         Page::Dashboard { joins: false, .. } => {
@@ -310,7 +332,7 @@ fn next_steps(page: &Page, opened: bool, server: &str, signed_in: bool, app: boo
         Page::Service { joins: false } => {
             "This server joins projects only in the Orka app: the button on the invite page opens the invite there."
         }
-        _ if opened => "Join the project on the page that opened in your browser.",
+        _ if opened => "Join the project on the join page in your browser.",
         _ => "Open the join link in a browser and join the project.",
     };
     // Choose projects changes the connection thencee signed in with.
@@ -357,6 +379,8 @@ fn browse(url: &str) -> bool {
     let Some(mut command) = command else {
         return false;
     };
+    #[cfg(windows)]
+    keep_output_from_children();
     let Ok(mut child) = command
         .arg(url)
         .env_remove(TOKEN_VARIABLE)
@@ -367,9 +391,11 @@ fn browse(url: &str) -> bool {
     else {
         return false;
     };
-    // Openers hand the page over and exit. A browser run directly can stay
-    // open, which counts as opened after 5 seconds. A second in, thencee
-    // says what it waits for, on stderr so that `--json` stays as it is.
+    // Openers hand the page over and exit. A graphical browser run directly
+    // can stay open with the page, which counts as opened after 5 seconds.
+    // A terminal browser gets no input or output here, so it may not show
+    // the page, whatever it exits with. A second in, thencee says what it
+    // waits for, on stderr so that `--json` stays as it is.
     let started = Instant::now();
     let mut said = false;
     loop {
@@ -392,10 +418,37 @@ fn browse(url: &str) -> bool {
     }
 }
 
+/// Keeps the programs thencee starts from inheriting its stdout and stderr.
+/// Windows hands a new program every handle that can be inherited, and a
+/// browser that stays open with thencee's output would keep a script that
+/// reads it waiting until the browser exits. A child given
+/// `Stdio::inherit` still gets them, since Rust passes it copies.
+#[cfg(windows)]
+fn keep_output_from_children() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    for handle in [io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: SetHandleInformation only reads the handle's value and
+        // changes a flag on the handle that value names in this process.
+        // thencee's standard handles stay open while it runs. A null or
+        // invalid handle, as when there is no console, makes the call fail
+        // without changing anything, which is fine here.
+        unsafe {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
+
 /// The system's own way to open a link, where there is one.
 fn opener() -> Option<Command> {
-    let set = |name: &str| std::env::var_os(name).is_some();
-    system_opener(
+    let (remote, display) = session(|name| std::env::var_os(name).is_some());
+    system_opener(remote, display)
+}
+
+/// Whether this session is remote, over SSH, and whether it has a display,
+/// from which of their variables `set` says are set.
+fn session(set: impl Fn(&str) -> bool) -> (bool, bool) {
+    (
         set("SSH_CONNECTION") || set("SSH_TTY"),
         set("DISPLAY") || set("WAYLAND_DISPLAY"),
     )
@@ -469,6 +522,24 @@ mod tests {
             parsed(&format!("orka://join/{TOKEN}")),
             Some((token(), None))
         );
+        // Like the app, an empty query or fragment counts as none.
+        for input in [
+            format!("https://orka.example.com/join/{TOKEN}?"),
+            format!("https://orka.example.com/join/{TOKEN}#"),
+            format!("https://orka.example.com/join/{TOKEN}?#"),
+        ] {
+            assert_eq!(
+                parsed(&input),
+                Some((token(), Some("https://orka.example.com".into()))),
+                "{input}"
+            );
+        }
+        for input in [
+            format!("orka://join/{TOKEN}?"),
+            format!("orka://join/{TOKEN}#"),
+        ] {
+            assert_eq!(parsed(&input), Some((token(), None)), "{input}");
+        }
         // A fully qualified host names the same server.
         assert_eq!(
             parsed(&format!("https://dashboard.tryorka.ai./join/{TOKEN}")),
@@ -494,11 +565,14 @@ mod tests {
             TOKEN.to_uppercase(),
             format!("{TOKEN}0"),
             format!("https://orka.example.com/join/{TOKEN}?x=1"),
-            format!("https://orka.example.com/join/{TOKEN}?"),
+            format!("https://orka.example.com/join/{TOKEN}?&"),
             format!("https://orka.example.com/join/{TOKEN}#top"),
+            format!("orka://join/{TOKEN}#top"),
             format!("https://orka.example.com/join/{TOKEN}/"),
             format!("https://orka.example.com/base/join/{TOKEN}"),
             format!("https://user:secret@orka.example.com/join/{TOKEN}"),
+            format!("https://user@orka.example.com/join/{TOKEN}"),
+            format!("https://:secret@orka.example.com/join/{TOKEN}"),
             format!("http://orka.example.com/join/{TOKEN}"),
             format!("ftp://orka.example.com/join/{TOKEN}"),
             format!("orka://join/{TOKEN}?server=https://a.test&server=https://b.test"),
@@ -534,6 +608,16 @@ mod tests {
         starts(23 * 3600 + 5, "Expires in 23 hours, on ");
         starts(3 * 86_400 + 5, "Expires in 3 days, on ");
         assert_eq!(expiry("soon"), None);
+    }
+
+    #[test]
+    fn ssh_and_displays_are_told_by_their_variables() {
+        let only = |variable: &'static str| move |name: &str| name == variable;
+        assert_eq!(session(only("SSH_CONNECTION")), (true, false));
+        assert_eq!(session(only("SSH_TTY")), (true, false));
+        assert_eq!(session(only("DISPLAY")), (false, true));
+        assert_eq!(session(only("WAYLAND_DISPLAY")), (false, true));
+        assert_eq!(session(|_| false), (false, false));
     }
 
     #[test]

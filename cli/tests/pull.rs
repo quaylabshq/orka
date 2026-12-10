@@ -3931,7 +3931,7 @@ fn thencees_folder_hides_itself() {
 }
 
 /// Where the file system can't add a file without the risk of replacing
-/// one, as exFAT and FAT drives on macOS can't, a pull writes thencee's own
+/// one, as exFAT drives on macOS can't, a pull writes thencee's own
 /// `.gitignore` and the checkout's ID in place, still never in place of
 /// anything.
 #[cfg(unix)]

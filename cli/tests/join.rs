@@ -184,7 +184,7 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     assert_eq!(next.len(), 3, "{next:?}");
     assert_eq!(
         next[0],
-        "Join the project on the page that opened in your browser."
+        "Join the project on the join page in your browser."
     );
     // Choose projects reaches the connection thencee signed in with.
     assert!(
@@ -207,7 +207,10 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     assert_eq!(previews[0].bearer(), None);
     no_join_request(&server);
 
-    // People read the project, role and expiry, and nothing shows the token.
+    // People read the project, role and expiry. A program that took the
+    // page may not show it, as with a terminal browser given no input or
+    // output, so the link they hold already shows too, once, and never on
+    // stderr.
     let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(run
@@ -221,8 +224,14 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
         "{}",
         run.stdout
     );
-    assert!(run.stdout.contains("Opened the join page in your browser."));
-    assert!(!run.stdout.contains(TOKEN), "{}", run.stdout);
+    assert!(
+        run.stdout.contains(&format!(
+            "\nSent the join page to your browser. If you don't see it there, open this link in a browser:\n  {page}\n"
+        )),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.stdout.matches(TOKEN).count(), 1, "{}", run.stdout);
     assert!(!run.stderr.contains(TOKEN), "{}", run.stderr);
 
     // Without browserJoin, the Dashboard's page joins in the Orka app.
@@ -355,6 +364,31 @@ fn a_bare_token_goes_to_the_signed_in_server() {
     assert_eq!(server.find("POST", "/v2/invites/preview").len(), 1);
 }
 
+/// A bad `THENCEE_SERVER` is named, so it doesn't read as a bad invite, and
+/// its value isn't repeated, since it may hold a secret.
+#[test]
+fn a_bad_server_variable_is_named_without_its_value() {
+    let home = Home::new();
+    let browser = Browser::new(true);
+    for value in [
+        "api.tryorka.ai",
+        "https://user:hunter2@example.com",
+        "http://example.com",
+    ] {
+        let run = home.run_with(
+            &home.path,
+            &["join", TOKEN],
+            &[("THENCEE_SERVER", value), browser.variable()],
+        );
+        assert_eq!(run.code, 2, "{value}: {}{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.stderr,
+            "thencee: THENCEE_SERVER isn't a valid server address. Set it to an https:// address, such as https://api.tryorka.ai.\n"
+        );
+        assert_eq!(browser.opened(), None);
+    }
+}
+
 #[test]
 fn a_token_in_the_environment_counts_once_its_server_accepts_it() {
     let server = service(self_hosted(), (200, preview()));
@@ -395,21 +429,122 @@ fn a_token_in_the_environment_counts_once_its_server_accepts_it() {
         "{output}"
     );
 
-    // Nor does one for another server, which isn't sent here.
+    // Nor does one for another server, which isn't sent to either.
     let checks = server.find("GET", "/v2/cli/credential").len();
+    let other = service(self_hosted(), (200, preview()));
     let run = home.run_with(
         &home.path,
         &["join", &link, "--json"],
-        &[("THENCEE_TOKEN", CREDENTIAL), browser.variable()],
+        &[
+            ("THENCEE_TOKEN", CREDENTIAL),
+            ("THENCEE_SERVER", other.origin.as_str()),
+            browser.variable(),
+        ],
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
     assert_eq!(server.find("GET", "/v2/cli/credential").len(), checks);
+    assert!(other.requests().is_empty());
     assert!(server
         .requests()
         .iter()
         .all(|request| request.bearer().is_none() || request.path() == "/v2/cli/credential"));
     no_join_request(&server);
+}
+
+#[test]
+fn an_expired_sign_in_needs_a_new_one() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let connect = |home: &Home| {
+        let run = home.run_with(
+            &home.path,
+            &["join", &link, "--json"],
+            &[browser.variable()],
+        );
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        steps(&run.json())[1].to_owned()
+    };
+    assert!(connect(&home).starts_with("Add the project to the assistant connection"));
+    let mut config = home.read_state("config.json");
+    config["session"]["expiresAt"] = json!("2026-01-01T00:00:00Z");
+    fs::write(home.state("config.json"), config.to_string()).unwrap();
+    let step = connect(&home);
+    assert!(
+        step.starts_with("Connect an assistant to Hosted MCP"),
+        "{step}"
+    );
+}
+
+/// As for every command, `THENCEE_TOKEN` without `THENCEE_SERVER` is Orka
+/// Cloud's when nothing here names a server, as outside a checkout, and
+/// thencee says so on stderr.
+#[test]
+fn a_token_without_its_server_says_it_is_for_orka_cloud() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let note = "Using Orka Cloud. Set THENCEE_SERVER for a self-hosted server.\n";
+    // Anything sent to Orka Cloud goes to a closed port on this machine.
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[
+            ("THENCEE_TOKEN", CREDENTIAL),
+            ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ("https_proxy", "http://127.0.0.1:9"),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+            browser.variable(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    assert_eq!(run.stderr.matches(note).count(), 1, "{}", run.stderr);
+    // An Orka Cloud credential isn't this server's, so it isn't sent here.
+    assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
+    assert!(server.find("GET", "/v2/cli/credential").is_empty());
+}
+
+/// In a checkout linked on a self-hosted server, `THENCEE_TOKEN` without
+/// `THENCEE_SERVER` may be that server's, so it goes nowhere, Orka Cloud
+/// included, as `pull` and `link` refuse it there. thencee says why.
+#[test]
+fn a_token_without_its_server_isnt_used_in_a_checkout_linked_elsewhere() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let checkout = Checkout::new("app", None);
+    fs::create_dir_all(home.path.join(".thencee")).unwrap();
+    fs::write(
+        home.state("links.json"),
+        json!({"links":[{"root":checkout.root,"server":server.origin,"accountId":ACCOUNT,"projectId":"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f","projectName":"Team","linkedAt":"2026-12-09T00:00:00Z"}]})
+            .to_string(),
+    )
+    .unwrap();
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &checkout.root,
+        &["join", &link, "--json"],
+        &[("THENCEE_TOKEN", CREDENTIAL), browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    assert!(
+        run.stderr.contains(&format!(
+            "THENCEE_TOKEN is set without THENCEE_SERVER, and this checkout is linked on {}. Set THENCEE_SERVER to the server the credential is for.\n",
+            server.origin
+        )),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("Using Orka Cloud"), "{}", run.stderr);
+    assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
+    assert!(server.find("GET", "/v2/cli/credential").is_empty());
 }
 
 #[test]
@@ -476,10 +611,11 @@ fn unusable_invites_open_nothing() {
 #[test]
 fn services_without_a_preview_still_open_the_page() {
     // Services before v0.7.4 ask for a sign-in at the route, which thencee
-    // never sends; others may not know it at all.
+    // never sends; others may not know it at all, or not take a POST there.
     for (status, body) in [
         (401, json!({"error":"Sign in required"})),
         (404, json!({"error":"Not found"})),
+        (405, json!({"error":"Method not allowed"})),
     ] {
         let server = service(self_hosted(), (status, body));
         let home = Home::new();
@@ -506,8 +642,8 @@ fn services_without_a_preview_still_open_the_page() {
 fn a_browser_still_running_after_five_seconds_counts_as_opened() {
     let server = service(self_hosted(), (200, preview()));
     let home = Home::new();
-    // A browser run directly can stay open with the page; this one fails
-    // later, which thencee no longer waits to see.
+    // A graphical browser run directly can stay open with the page; this
+    // one fails later, which thencee no longer waits to see.
     let browser = Browser::lasting(1, 8);
     let link = format!("{}/join/{TOKEN}", server.origin);
     let started = std::time::Instant::now();
@@ -521,11 +657,9 @@ fn a_browser_still_running_after_five_seconds_counts_as_opened() {
     assert_eq!(run.json()["opened"], true);
     let waited = started.elapsed();
     assert!(waited >= std::time::Duration::from_secs(5), "{waited:?}");
-    // On Windows the browser inherits thencee's output handles, so this
-    // run's pipes stay open until the browser exits, after thencee does.
-    if cfg!(not(windows)) {
-        assert!(waited < std::time::Duration::from_secs(8), "{waited:?}");
-    }
+    // The run's output ends with thencee, though the browser runs on: it
+    // holds none of thencee's output handles, on Windows too.
+    assert!(waited < std::time::Duration::from_secs(8), "{waited:?}");
     // It says what it waits for.
     assert!(
         run.stderr.contains(&format!(
@@ -566,7 +700,7 @@ fn services_that_dont_describe_themselves_get_general_steps() {
         let next = steps(&output);
         assert_eq!(
             next[0],
-            "Join the project on the page that opened in your browser."
+            "Join the project on the join page in your browser."
         );
         assert!(
             next[1].starts_with("Add the project to the assistant connection thencee signed in with: use Choose projects in your server's connections page, or connect the assistant again with the project selected, then sign thencee in again."),

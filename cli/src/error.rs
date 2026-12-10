@@ -84,3 +84,76 @@ impl From<&str> for Error {
         Self::failed(message)
     }
 }
+
+/// Whether `text` may hold a secret, which no error repeats: a link, whose
+/// token may be its access; anything that names a thencee credential or
+/// variable, as `THENCEE_TOKEN=<credential>` does; or a token, which is a
+/// run of at least 32 letters, digits, dashes or underscores anywhere in the
+/// text, as in a link without its `https://` or a token before a comma. A
+/// run that is an ID (a UUID) is none, since IDs are no secret.
+pub fn may_hold_secret(text: &str) -> bool {
+    text.contains("://")
+        || text.to_ascii_lowercase().contains("thencee_")
+        || text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_')))
+            .any(|run| run.len() >= 32 && !is_id(run))
+}
+
+/// Whether `run` is a UUID in its usual form, as project and session IDs are.
+fn is_id(run: &str) -> bool {
+    run.len() == 36 && uuid::Uuid::try_parse(run).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::may_hold_secret;
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn secrets_are_told_by_links_long_runs_and_thencee_names() {
+        // A run of 32 letters, digits, dashes or underscores may be a token.
+        assert!(!may_hold_secret(&"a".repeat(31)));
+        assert!(may_hold_secret(&"a".repeat(32)));
+        // Wherever it is in the text.
+        for text in [
+            format!("orka.example.com/join/{TOKEN}"),
+            format!("{TOKEN}."),
+            format!("{TOKEN},"),
+            format!("-{TOKEN}"),
+            format!("--{TOKEN}"),
+            format!("key={}", "a".repeat(32)),
+            format!("{} words", "a".repeat(32)),
+        ] {
+            assert!(may_hold_secret(&text), "{text}");
+        }
+        // A link, however short, and anything that names a thencee credential
+        // or variable.
+        for text in [
+            "https://a.b/c",
+            "thencee_x",
+            "THENCEE_TOKEN=x",
+            "Thencee_cli_",
+        ] {
+            assert!(may_hold_secret(text), "{text}");
+        }
+        // An ID is no secret, but a run as long that isn't one may be.
+        assert!(!may_hold_secret("6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f"));
+        assert!(!may_hold_secret("6F1C2B8E-1D2A-4C3B-9E8F-0A1B2C3D4E5F"));
+        assert!(may_hold_secret("6f1c2b8e1d2a4c3b9e8f0a1b2c3d4e5f"));
+        assert!(may_hold_secret(&"a".repeat(36)));
+        assert!(may_hold_secret("6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f0"));
+        // Words people type are shown.
+        for text in [
+            "status",
+            "--porject",
+            "-x",
+            "docs/notes.md",
+            "api.tryorka.ai",
+            "thencee",
+            "my-project-name",
+        ] {
+            assert!(!may_hold_secret(text), "{text}");
+        }
+    }
+}

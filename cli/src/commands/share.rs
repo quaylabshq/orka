@@ -1,8 +1,10 @@
-use super::{checkout_of, current_checkout, one_line, projects, writable, Output, Signed};
+use super::{
+    checkout_of, current_checkout, one_line, project_named, projects, writable, Output, Signed,
+};
 use crate::api::{Delivery, READ_ONLY};
 use crate::apply;
 use crate::config;
-use crate::error::{Error, Result};
+use crate::error::{may_hold_secret, Error, Result};
 use crate::files::{self, Captured};
 use crate::git;
 use crate::layout::{self, INSTRUCTION_NAMES, SKILL_FOLDERS};
@@ -37,15 +39,21 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     let cwd = std::env::current_dir()
         .map_err(|error| Error::failed(format!("Can't read the current folder: {error}")))?;
     let given = cwd.join(&path);
+    // A path that may hold a secret, such as a link, isn't repeated.
+    let named = if may_hold_secret(&path) {
+        "that file or folder"
+    } else {
+        &path
+    };
     let metadata =
-        fs::symlink_metadata(&given).map_err(|_| Error::failed(format!("Can't find {path}.")))?;
+        fs::symlink_metadata(&given).map_err(|_| Error::failed(format!("Can't find {named}.")))?;
     if metadata.file_type().is_symlink() {
         return Err(Error::failed(
             "thencee doesn't share symlinks. Share the file they point to.",
         ));
     }
     let target = paths::canonical(&given)
-        .map_err(|error| Error::failed(format!("Can't open {path}: {error}")))?;
+        .map_err(|error| Error::failed(format!("Can't open {named}: {error}")))?;
     let start = if metadata.is_dir() {
         target.clone()
     } else {
@@ -87,7 +95,8 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         .find(|row| row["id"] == project_id.as_str())
         .ok_or_else(|| {
             Error::failed(format!(
-                "Project {project_id} isn't available to this sign-in."
+                "{} isn't available to this sign-in.",
+                project_named(&project_id)
             ))
         })?;
     let source_id = match linked {

@@ -122,6 +122,22 @@ fn explains_when_no_project_or_several_match() {
     let run = home.run(&unknown.root, &["link", "--project", "missing", "--json"]);
     assert_eq!(run.code, 1);
     assert_eq!(run.json()["error"]["code"], "failed");
+    assert!(run.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("Project missing isn't available to this sign-in."));
+    // An ID that may be a secret, such as a token pasted in its place,
+    // isn't repeated.
+    let token = format!("{}-{PROJECT}", "a".repeat(32));
+    let run = home.run(&unknown.root, &["link", "--project", &token]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr
+            .contains("That project isn't available to this sign-in."),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains(&token), "{}", run.stderr);
 
     // Only checkouts can be linked.
     let plain = tempfile::tempdir().unwrap();

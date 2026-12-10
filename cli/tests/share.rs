@@ -768,3 +768,45 @@ fn only_known_kinds_of_files_are_shared() {
         .find("POST", "/v2/sharing/selected")
         .is_empty());
 }
+
+#[test]
+fn paths_and_projects_that_may_hold_secrets_arent_repeated() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    let token = "a1".repeat(32);
+    for path in [
+        format!("https://dashboard.tryorka.ai/handoff/{token}"),
+        format!("dashboard.tryorka.ai/handoff/{token}"),
+    ] {
+        let run = home.run(&checkout.root, &["share", &path]);
+        assert_eq!(run.code, 1);
+        assert!(
+            run.stderr.contains("Can't find that file or folder."),
+            "{}",
+            run.stderr
+        );
+        assert!(!run.stderr.contains(&token), "{}", run.stderr);
+    }
+    // A path without one still shows, to point at the typo.
+    let run = home.run(&checkout.root, &["share", "READNE.md"]);
+    assert!(
+        run.stderr.contains("Can't find READNE.md."),
+        "{}",
+        run.stderr
+    );
+
+    checkout.write("CLAUDE.md", "Instructions\n");
+    let run = home.run(&checkout.root, &["share", "CLAUDE.md", "--project", &token]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr
+            .contains("That project isn't available to this sign-in."),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains(&token), "{}", run.stderr);
+    assert!(service
+        .server
+        .find("POST", "/v2/sharing/selected")
+        .is_empty());
+}
