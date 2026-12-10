@@ -1017,25 +1017,6 @@ fn check_discovered_folder(path: &Path) -> Option<bool> {
     }
 }
 
-#[tauri::command(rename = "onboarding_command")]
-pub async fn onboarding_command_view(
-    action: String,
-    input: Value,
-    context: Option<Value>,
-    on_connection_confirmed: Option<tauri::ipc::JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let completion = on_connection_confirmed
-        .filter(|_| webview.label() == "main" && action == "batch-sync" && input["retry"] != true)
-        .map(|id| -> Completion {
-            let channel = id.channel_on::<_, bool>(webview);
-            Box::new(move || {
-                let _ = channel.send(true);
-            })
-        });
-    run_onboarding_command(action, input, context, completion).await
-}
-
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn onboarding_command(
     action: String,
@@ -1045,7 +1026,7 @@ pub(crate) async fn onboarding_command(
     run_onboarding_command(action, input, context, None).await
 }
 
-async fn run_onboarding_command(
+pub(crate) async fn run_onboarding_command(
     action: String,
     input: Value,
     context: Option<Value>,

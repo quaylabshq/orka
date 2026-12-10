@@ -84,6 +84,7 @@ const desktop = [
   "commands",
   "desktop_usage",
   "doctor",
+  "engine_commands",
   "env",
   "headless_sync",
   "inbox",
