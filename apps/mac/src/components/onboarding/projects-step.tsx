@@ -262,7 +262,7 @@ export function ProjectsStep({
   const ready = projects.filter(
     (project) => project.readable !== false && chosen.has(project.path),
   ).length;
-  const listed = ["select", "partial-access", "projects"].includes(step);
+  const listed = step === "select" || step === "partial-access";
   const openCreate = async () => {
     onboardingEvents.control("projects", "create_project");
     toast.clear();
