@@ -30,12 +30,16 @@ const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
 const SHIP: &str = "5e000000-0000-4000-8000-000000000001";
 const DESIGN: &str = "5e000000-0000-4000-8000-000000000002";
 const NEW_SKILL: &str = "4d000000-0000-4000-8000-000000000002";
+/// Another project, with no items, that the sign-in may share to as well.
+const OTHER: &str = "8e000000-0000-4000-8000-000000000001";
 
 /// A fake service for one project, serving the scenario's items in two pages.
 struct Project {
     server: Server,
     resources: Arc<Mutex<Vec<Value>>>,
     blobs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    /// Whether `OTHER` is governed, once the sign-in can share to it.
+    other: Arc<Mutex<Option<bool>>>,
 }
 
 fn unexpected(request: &Request) -> Response {
@@ -59,17 +63,30 @@ impl Project {
                 .map(|(hash, text)| (hash.clone(), text.as_str().unwrap().as_bytes().to_vec()))
                 .collect::<BTreeMap<_, _>>(),
         ));
-        let (feed, stored) = (resources.clone(), blobs.clone());
+        let other = Arc::new(Mutex::new(None));
+        let (feed, stored, other_feed) = (resources.clone(), blobs.clone(), other.clone());
         let server = Server::start(move |request| {
             let path = request.path();
+            let other: Option<bool> = *other_feed.lock().unwrap();
             if path == "/v2/projects" {
-                return reply(
-                    200,
-                    json!([{"id":PROJECT,"name":"Team","governed":governed,"role":"owner","sources":[
+                let mut projects = vec![
+                    json!({"id":PROJECT,"name":"Team","governed":governed,"role":"owner","sources":[
                         {"id":SOURCE,"name":"app","remoteKey":remote_key("github.com/org/app")},
                         {"id":"b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e","name":"api","remoteKey":remote_key("github.com/org/api")}
-                    ]}]),
-                );
+                    ]}),
+                ];
+                projects.extend(other.map(|governed| {
+                    json!({"id":OTHER,"name":"Other team","governed":governed,"role":"owner","sources":[]})
+                }));
+                return reply(200, json!(projects));
+            }
+            if let (Some(governed), "/v2/sync/pull") = (other, path) {
+                if request.query("projectId").as_deref() == Some(OTHER) {
+                    return reply(
+                        200,
+                        json!({"reset":true,"events":[],"hasMore":false,"cursor":1,"policyRevision":1,"governed":governed}),
+                    );
+                }
             }
             if path == "/v2/sync/pull" {
                 if request.query("projectId").as_deref() != Some(PROJECT)
@@ -132,7 +149,13 @@ impl Project {
             server,
             resources,
             blobs,
+            other,
         }
+    }
+
+    /// Lets the sign-in share to `OTHER` as well.
+    fn with_other(&self, governed: bool) {
+        *self.other.lock().unwrap() = Some(governed);
     }
 
     /// Leaves an item out of the feed, as the service does once the sign-in
@@ -1281,6 +1304,37 @@ fn a_share_says_which_sources_it_cant_name() {
                 ],
             );
         }
+    }
+}
+
+/// What thencee pulled here is the linked project's. Like the app, which
+/// keeps the items it showed an assistant for each project, a share to
+/// another project names none of them and says nothing about them, governed
+/// or not, also when the checkout has no record of what thencee pulled.
+#[test]
+fn a_share_to_another_project_draws_on_nothing_pulled_here() {
+    for governed in [false, true] {
+        let project = Project::start(false);
+        project.with_other(governed);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let share = |plan: &str, to: &str| {
+            checkout.write(".claude/plans/next.md", plan);
+            let run = home.run(
+                &checkout.root,
+                &["share", ".claude/plans/next.md", "--project", to, "--json"],
+            );
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.stderr, "");
+            assert_eq!(run.json()["warnings"], json!([]));
+            let sent = project.server.find("POST", "/v2/sharing/selected");
+            sent.last().unwrap().json()["resource"]["contextSources"].clone()
+        };
+        assert_eq!(share("Next steps.\n", OTHER), json!([]));
+        // A share to the linked project still names them.
+        assert_ne!(share("Next steps.\n", PROJECT), json!([]));
+        fs::remove_file(record(&checkout)).unwrap();
+        assert_eq!(share("More steps.\n", OTHER), json!([]));
     }
 }
 

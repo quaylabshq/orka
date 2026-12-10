@@ -106,7 +106,13 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     };
     let snapshot = snapshot::fetch(&signed.api, &project_id)?;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
-    let sources = context_sources(&root, &here, &snapshot)?;
+    let sources = context_sources(
+        &root,
+        &here,
+        &project_id,
+        link.as_ref().map(|link| link.project_id.as_str()),
+        &snapshot,
+    )?;
     let mut resource = resource(
         &project_id,
         source_id.as_deref(),
@@ -401,24 +407,36 @@ fn instruction_counts(root: &Path, cwd: &Path, path: &str) -> bool {
         })
 }
 
-/// The shared items the service counts as sources of a share, so that what
-/// you write from restricted items stays restricted. The app adds the items
-/// it showed an assistant (`governance::prepare_context`, recorded as
-/// `exposedSources` and added in `indexer::scanned_sources`). thencee counts
-/// the items its pulls wrote into this checkout, or staged and you took, by
-/// the same rule: current memories nothing supersedes whose scope holds
-/// `cwd`, skills, and instruction files in `cwd` or a folder above it. Plans
-/// don't count. It also finds the ones it can't name: all of them, when it
-/// has no record of what it pulled here, and those the project no longer
-/// shows you or that the team deleted.
-fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Sources> {
+/// The shared items the service counts as sources of a share to `project`,
+/// so that what you write from restricted items stays restricted. The app
+/// adds the items it showed an assistant (`governance::prepare_context`,
+/// recorded as `exposedSources` and added in `indexer::scanned_sources`).
+/// thencee counts the items its pulls wrote into this checkout, or staged
+/// and you took, by the same rule: current memories nothing supersedes whose
+/// scope holds `cwd`, skills, and instruction files in `cwd` or a folder
+/// above it. Plans don't count. It also finds the ones it can't name: all of
+/// them, when it has no record of what it pulled here, and those the project
+/// no longer shows you or that the team deleted. Like the app, which keeps
+/// them for each project, it counts none for a share to another project
+/// than the one it pulled here, or, without a record, than the one the
+/// checkout is `linked` to.
+fn context_sources(
+    root: &Path,
+    cwd: &Path,
+    project: &str,
+    linked: Option<&str>,
+    snapshot: &snapshot::Snapshot,
+) -> Result<Sources> {
     let record = apply::load(root)?;
     // Every pull writes the memory index and gives the checkout an ID.
     let unrecorded = record.is_none()
+        && linked.is_none_or(|linked| linked == project)
         && [memory::INDEX_PATH, apply::CHECKOUT_ID]
             .iter()
             .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
-    let pulled = record.unwrap_or_default();
+    let pulled = record
+        .filter(|record| record.project_id == project)
+        .unwrap_or_default();
     // A staged copy you took since the last pull staged it is the item too:
     // the next pull records it with the items.
     let mut places = pulled.items.clone();
