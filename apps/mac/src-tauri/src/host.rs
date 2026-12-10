@@ -56,6 +56,8 @@ pub(crate) trait Host: Sync {
     /// The program that hooks and agents run to call back into the app.
     fn executable(&self) -> std::io::Result<PathBuf>;
     /// What the service at `origin` supports, as its `/v2/instance` reports.
+    /// A service that answers 401 or 404 there predates that route, and gets
+    /// version 0 with password sign-in only.
     fn capabilities(&self, origin: String) -> CapabilitiesFuture<'_>;
     /// The signed-in user as the sign-in service describes them, with their
     /// email and `user_metadata`.
