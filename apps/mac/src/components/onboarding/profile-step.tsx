@@ -253,7 +253,11 @@ export function ProfileStep({
   const submit = async () => {
     if (waiting || !described) return;
     if (!name.trim()) {
-      toast.show({ kind: "name_missing", message: "Enter your name." });
+      toast.show({
+        kind: "name_missing",
+        message: "Enter your name.",
+        sticky: true,
+      });
       nameField.current?.focus();
       return;
     }
