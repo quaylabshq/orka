@@ -1502,12 +1502,12 @@ fn staging_never_replaces_a_tracked_incoming_file() {
     assert_eq!(run.code, 1, "{}", run.stdout);
     let failed = run.json()["failed"].clone();
     assert_eq!(failed[0]["path"], "AGENTS.md");
-    assert!(
-        failed[0]["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("Git tracks AGENTS.md.incoming, so thencee left it alone"),
-        "{failed}"
+    // Moving it aside would delete it in Git.
+    assert_eq!(
+        failed[0]["reason"],
+        "Git tracks AGENTS.md.incoming, so thencee left it alone and didn't stage the new \
+         team version. Rename it with `git mv`, or remove it with `git rm` if Git doesn't \
+         need it, then pull again."
     );
     assert_eq!(
         checkout.read("AGENTS.md.incoming"),
@@ -2529,6 +2529,18 @@ enum Stop {
 /// at `path`, which holds `text`, written to a temporary file but not yet
 /// moved into place.
 fn stopped_before_moving(home: &Home, checkout: &Checkout, path: &str, text: &str, stop: Stop) {
+    stopped_after(home, checkout, path, text, stop, || {});
+}
+
+/// The same, but runs `meanwhile` while the pull waits, before it stops.
+fn stopped_after(
+    home: &Home,
+    checkout: &Checkout,
+    path: &str,
+    text: &str,
+    stop: Stop,
+    meanwhile: impl FnOnce(),
+) {
     let wait = format!("wait:{path}");
     let mut child = home
         .command(&checkout.root, &["pull"], &[("THENCEE_TEST_MOVE", &wait)])
@@ -2573,6 +2585,7 @@ fn stopped_before_moving(home: &Home, checkout: &Checkout, path: &str, text: &st
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    meanwhile();
     match stop {
         Stop::Kill => child.kill().unwrap(),
         #[cfg(unix)]
@@ -2916,6 +2929,47 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
     assert_eq!(
         checkout.read(".claude/skills/review/SKILL.md"),
         "My review skill.\n"
+    );
+}
+
+/// A file you delete from a skill while a pull updates it, a pull that is
+/// then killed, stays deleted: the next pull takes the skill for one you
+/// changed, and stages the team version beside it.
+#[test]
+fn a_file_you_delete_from_a_skill_a_killed_pull_was_updating_stays_deleted() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let texts = project.texts(SKILL);
+    let script = &texts[1];
+    assert_eq!(script.0, "scripts/check.sh");
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v2.\n"),
+            ("scripts/check.sh", &script.1),
+        ],
+    );
+    let deleted = checkout.root.join(".agents/skills/review/scripts/check.sh");
+    stopped_after(
+        &home,
+        &checkout,
+        ".agents/skills/review/SKILL.md",
+        "Review v2.\n",
+        Stop::Kill,
+        || fs::remove_file(&deleted).unwrap(),
+    );
+
+    let output = pull(&home, &checkout);
+    assert!(!deleted.exists());
+    let staged = output["staged"].as_array().unwrap();
+    let skill = staged
+        .iter()
+        .find(|item| item["path"] == ".agents/skills/review");
+    assert_eq!(skill.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
     );
 }
 

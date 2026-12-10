@@ -484,7 +484,8 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
 }
 
 /// The most sources the service takes for one item, counting those it
-/// already names (`agent_sessions::MAX_CONTEXT_SOURCES`).
+/// already names (`sourcePermissions`), for every share. The app keeps to
+/// it for the sessions it shares (`agent_sessions::MAX_CONTEXT_SOURCES`).
 const MAX_CONTEXT_SOURCES: usize = 100;
 
 /// Keeps a share's sources to those the service takes. It refuses a source

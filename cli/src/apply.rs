@@ -1198,15 +1198,26 @@ fn write_staged(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) ->
     Ok(())
 }
 
-/// Why a newer incoming version couldn't be staged.
+/// Why a newer incoming version couldn't be staged, and what to do. Moving
+/// a file Git tracks aside would delete it in Git, so for one it says how
+/// to rename or remove it there.
 fn not_staged(unit: &Unit, why: Reason) -> String {
     let incoming = unit.incoming();
-    let found = match why {
-        Reason::Tracked => format!("Git tracks {incoming}"),
-        Reason::Changed => format!("{incoming} changed since thencee staged it"),
-        _ => format!("{incoming} is already there, and thencee has no record of staging it"),
+    let (found, fix) = match why {
+        Reason::Tracked => (
+            format!("Git tracks {incoming}"),
+            "Rename it with `git mv`, or remove it with `git rm` if Git doesn't need it, then pull again.",
+        ),
+        Reason::Changed => (
+            format!("{incoming} changed since thencee staged it"),
+            "Move it aside and pull again.",
+        ),
+        _ => (
+            format!("{incoming} is already there, and thencee has no record of staging it"),
+            "Move it aside and pull again.",
+        ),
     };
-    format!("{found}, so thencee left it alone and didn't stage the new team version. Move it aside and pull again.")
+    format!("{found}, so thencee left it alone and didn't stage the new team version. {fix}")
 }
 
 /// What a checkout holds where the record has a file.
