@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -101,6 +102,9 @@ fn parse(input: &str) -> Result<Target> {
     }
     let unknown = || Error::usage(UNKNOWN);
     let url = Url::parse(input).map_err(|_| unknown())?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(unknown());
+    }
     let segments: Option<Vec<&str>> = url.path_segments().map(Iterator::collect);
     let key = match segments.as_deref() {
         Some(["handoff", key] | ["handoff", key, "download"]) => *key,
@@ -138,6 +142,8 @@ fn id(text: &str) -> Option<String> {
 /// link's token is the access, so it needs no sign-in. The service hands
 /// these out only through Orka Cloud's Dashboard.
 fn download(origin: &str, token: &str) -> Result<Handoff> {
+    // Any address can look like a handoff link, so say which one this is.
+    let _ = writeln!(io::stderr(), "Getting the handoff from {origin}.");
     let reply =
         Api::new(origin, None)?.download(&format!("/handoff/{token}/download?format=md"))?;
     if reply.status != 200 {
@@ -172,7 +178,7 @@ fn download(origin: &str, token: &str) -> Result<Handoff> {
         markdown,
         starter: None,
         title: None,
-        details: json!({"from": "link"}),
+        details: json!({"from": "link", "origin": origin}),
     })
 }
 
@@ -457,6 +463,9 @@ mod tests {
             format!("https://dashboard.tryorka.ai/handoff/{TOKEN}/zip"),
             format!("http://dashboard.example.com/handoff/{TOKEN}"),
             format!("file:///handoff/{TOKEN}"),
+            // A link with a user name or password isn't a Dashboard's.
+            format!("https://user:secret@dashboard.tryorka.ai/handoff/{TOKEN}"),
+            format!("https://user@dashboard.tryorka.ai/handoff/{TOKEN}"),
         ] {
             let error = parse(&input).unwrap_err();
             assert_eq!(error.kind, Kind::Usage, "{input}");

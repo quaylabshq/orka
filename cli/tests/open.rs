@@ -448,6 +448,13 @@ fn opens_a_handoff_link_without_sending_a_sign_in() {
     assert!(run
         .stdout
         .starts_with(&format!("Saved the handoff to {}.\n", path.display())));
+    // It says where it gets the handoff from.
+    assert!(
+        run.stderr
+            .contains(&format!("Getting the handoff from {}.", dashboard.origin)),
+        "{}",
+        run.stderr
+    );
     let sent = dashboard.find("GET", &format!("/handoff/{HANDOFF}/download"));
     assert_eq!(sent[0].query("format").as_deref(), Some("md"));
     assert_eq!(sent[0].bearer(), None);
@@ -482,6 +489,7 @@ fn opens_a_handoff_link_without_sending_a_sign_in() {
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert_eq!(run.json()["markdown"], PROMPT);
+    assert_eq!(run.json()["origin"], dashboard.origin);
     let run = home.run(&home.path, &["open", &address]);
     assert_eq!(run.stdout, PROMPT);
     assert!(dashboard
