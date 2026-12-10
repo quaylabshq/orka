@@ -30,7 +30,7 @@ Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and 
 
 **Settings → Connections** shows pending requests, active sessions and saved access when an assistant is closed. Revoking access, signing out, or switching account or service invalidates the old grant and its sessions, even after switching back. To change approved access, revoke the grant, reconnect from the assistant, and review the new request with the desired scopes.
 
-`get_connection_status` works before approval and reports if Orka is closed, without exposing project content. The connector retries registration when Orka opens.
+`get_connection_status` works before approval and reports if Orka is closed or busy, without exposing project content. Project syncs don't delay registration. It waits a few seconds for an account-wide sync, an account change or another operation on the whole workspace. While Orka is closed or still busy, the status is `unavailable` or `busy` and has no `connection`. The connector keeps retrying and connects on a later call, without restarting the assistant.
 
 ### Update from Orka desktop
 

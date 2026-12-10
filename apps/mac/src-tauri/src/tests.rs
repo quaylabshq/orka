@@ -594,6 +594,30 @@ fn project_setup_wait_signals_sync_and_stops_when_cancelled() {
 }
 
 #[test]
+fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_holders() {
+    let f = Fixture::new();
+    let project_sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let shared = crate::projects::wait_for_shared_lock(std::time::Duration::from_secs(5)).unwrap();
+    assert!(shared.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop((shared, project_sync));
+    let exclusive = crate::projects::lock().unwrap();
+    let waiter = std::thread::spawn(|| {
+        crate::projects::wait_for_shared_lock(std::time::Duration::from_millis(300))
+            .map(|lock| lock.is_some())
+    });
+    // It doesn't ask the holder to yield, as a foreground wait does.
+    while !waiter.is_finished() {
+        assert!(!crate::projects::foreground_waiting().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!waiter.join().unwrap().unwrap());
+    drop(exclusive);
+}
+
+#[test]
 fn remembering_a_project_ignores_older_selection_requests() {
     let fixture = Fixture::new();
     let origin = "https://workspace.example";

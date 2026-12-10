@@ -128,6 +128,8 @@ fn helper_fallback_statuses_conform() {
             value["structuredContent"].to_string()
         );
         check_output("get_connection_status", &value["structuredContent"]).unwrap();
+        // The tool's contract documents that these states have no connection.
+        assert!(value["structuredContent"].get("connection").is_none());
     }
 }
 
