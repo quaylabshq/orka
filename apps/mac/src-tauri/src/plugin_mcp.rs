@@ -602,3 +602,5 @@ fn register(message: &Value) -> Registration {
 
 #[cfg(test)]
 mod output_schema_tests;
+#[cfg(all(test, unix))]
+mod registration_tests;
