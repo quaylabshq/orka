@@ -478,6 +478,17 @@ impl SyncQueue {
         .map_err(|e| e.to_string())
     }
 
+    /// Whether a job for `project` waits to run besides one that runs, as
+    /// when something asks for the project while its job runs.
+    pub(crate) fn queued_again(db: &Connection, project: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE project=?1 AND not_before<?2)",
+            params![project, RUNNING],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+    }
+
     /// The ready job to run next: the highest priority first, the workspace
     /// first among equals, then the one asked for first. A job the timer
     /// queued counts as a local one once it has been ready for `TIMER_WAIT`,

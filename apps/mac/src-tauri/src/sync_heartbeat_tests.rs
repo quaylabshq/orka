@@ -1847,16 +1847,10 @@ fn work(queue: &mut SyncQueue, runtime: &tokio::runtime::Runtime) -> Result<bool
     runtime.block_on(queue.run_next(&interval, crate::sync::run_job))
 }
 
-/// Whether a new folder still waits for its first sync is decided when its
-/// project's job starts. A job that left the folder out doesn't finish a
-/// request, even when the wait ends while it runs, as when someone chooses
-/// Start now. The job Start now queues does.
-#[test]
-fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
-    let mut f = Fixture::new();
-    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
-    sign_in(&mut f, &service.origin);
-    let id = project(&f);
+/// Connects a second folder to the fixture's project, as newly connected on
+/// this Mac, whose first sync waits until `wait`. Returns the folder's ID.
+fn add_new_folder(f: &Fixture, wait: i64) -> String {
+    let id = project(f);
     let (folder, added) = (
         uuid::Uuid::new_v4().to_string(),
         f.root.with_file_name("added"),
@@ -1877,13 +1871,25 @@ fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
         source(&folder, &added),
     ]);
     db::upsert(&f.db, "projects", &id, &id, &value).unwrap();
-    let wait = SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS;
     db::set(
         &f.db,
         &format!("source-sync-after:{id}:{folder}"),
         &json!(wait),
     )
     .unwrap();
+    folder
+}
+
+/// A job that left a new folder out, as its first sync still waited, doesn't
+/// finish a request, even when the wait ends while it runs, as when someone
+/// chooses Start now. The job Start now queues does.
+#[test]
+fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let id = project(&f);
+    let folder = add_new_folder(&f, SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS);
     let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
     answered(&f.db, &json!({}), &handed_out).unwrap();
     let (project_id, source_id) = (id.clone(), folder.clone());
@@ -1904,6 +1910,33 @@ fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
     );
 
     assert!(work(&mut queue, &runtime).unwrap());
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        [json!({"requestId": REQUEST, "outcome": "synced"})]
+    );
+}
+
+/// A new folder's wait that ends after its project's job starts, but before
+/// the job looks at the folder, doesn't leave the folder out, so the job
+/// finishes a request for the project rather than leave it stopped.
+#[test]
+fn a_request_finishes_when_a_new_folders_wait_ends_as_its_job_starts() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let id = project(&f);
+    add_new_folder(&f, SyncQueue::now() + 400);
+    let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
+    answered(&f.db, &json!({}), &handed_out).unwrap();
+
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let ran = runtime.block_on(queue.run_next(&interval, async |db, job| {
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        crate::sync::run_job(db, job).await
+    }));
+    assert!(ran.unwrap());
     assert_eq!(
         completions(&f.db, SyncQueue::now()).unwrap(),
         [json!({"requestId": REQUEST, "outcome": "synced"})]

@@ -438,8 +438,7 @@ impl Heartbeat {
 }
 
 /// How a job started: whether a folder of its project newly connected on
-/// this Mac still waited for its first sync, which leaves the folder out of
-/// the job however the wait ends while the job runs.
+/// this Mac still waited for its first sync, so the job may leave it out.
 #[derive(Default)]
 pub(crate) struct Start {
     folder_waits: bool,
@@ -522,7 +521,10 @@ impl Verdict {
     /// The verdict of a job's result, or nothing when the job runs again. A
     /// job that left its project with a failure, as a headless sync's report
     /// counts one, failed with the first. One that left out a folder still
-    /// waiting for its first sync runs again when the wait ends.
+    /// waiting for its first sync runs again when the wait ends: the job
+    /// leaves a folder out only while it waits, and then queues the project
+    /// again for when the wait ends. A folder that waited as the job started
+    /// and whose wait ended before the job came to it was synced.
     fn of(
         db: &Connection,
         job: &Job,
@@ -536,7 +538,9 @@ impl Verdict {
                     .next()
                 {
                     Some(error) => Self::Failed(error),
-                    None if start.folder_waits => return Ok(None),
+                    None if start.folder_waits && SyncQueue::queued_again(db, &job.project)? => {
+                        return Ok(None)
+                    }
                     None => Self::Synced,
                 }
             }
