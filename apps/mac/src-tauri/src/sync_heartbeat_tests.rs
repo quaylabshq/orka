@@ -1231,6 +1231,35 @@ async fn a_heartbeat_waits_for_another_processs_writes_a_second_in_all() {
     assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
 }
 
+/// A heartbeat's second of patience doesn't count the time it waits for the
+/// service. One that asks a slow service whether it takes heartbeats, then
+/// finds the database held for a moment, still records the answer.
+#[tokio::test]
+async fn a_slow_service_leaves_a_heartbeat_its_patience() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let other = db::open().unwrap();
+    service.meanwhile(move || {
+        // Another process starts a write, and the service answers after the
+        // heartbeat's second. The write ends a moment later.
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        std::thread::sleep(PATIENCE + Duration::from_millis(100));
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            other.execute_batch("COMMIT").unwrap();
+        });
+    });
+    service.takes_heartbeats();
+    let news = json!({"requests": [notice(REQUEST, &[&id], false)]});
+    service.reply(200, answer(news));
+    WAITS.take();
+    heartbeat.beat().await;
+    let waits = WAITS.take();
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+    assert!(waits[1] > PATIENCE.as_millis() as i64 / 2, "{waits:?}");
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
 /// An answer this Mac can't record while another process holds the
 /// database is kept and recorded with the next heartbeat, so a request the
 /// service handed out once isn't lost.

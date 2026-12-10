@@ -38,9 +38,9 @@ const RECHECK: Duration = Duration::from_secs(10 * 60);
 const STOP_WAIT: Duration = Duration::from_secs(20);
 /// How long a heartbeat waits for another process's writes. Each connection
 /// it opens waits only for what is left, not counting the time the
-/// heartbeat is out, so one that finds the database held waits about this
-/// long in all. A heartbeat goes without what it couldn't record, and
-/// records it with a later one.
+/// heartbeat waits for the service, so one that finds the database held
+/// waits about this long in all. A heartbeat goes without what it couldn't
+/// record, and records it with a later one.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The most projects a heartbeat lists, and the most outcomes it reports.
 const MAX_PROJECTS: usize = 1000;
@@ -293,11 +293,15 @@ impl Heartbeat {
         let (Some(owner), origin) = (scope.account(), scope.origin()) else {
             return Ok(None);
         };
+        // The patience runs only while the heartbeat is on this Mac, not
+        // while it waits for the service.
         let until = Instant::now() + PATIENCE;
         self.save(&scope, owner, origin, until);
+        let left = until.saturating_duration_since(Instant::now());
         if origin.is_empty() || !self.accepts(owner, origin).await? {
             return Ok(None);
         }
+        let until = Instant::now() + left;
         let (device, body) = {
             let db = patient(&scope, until)?;
             let device = db::device(&db)?;
