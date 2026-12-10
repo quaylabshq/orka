@@ -532,6 +532,72 @@ fn sign_in_connector_fixture(f: &Fixture) {
     .unwrap();
 }
 
+/// Signs in and returns a function that registers a new helper of this test's
+/// assistant, as the broker does when a bridge starts.
+fn connector_registration(f: &Fixture) -> fn() -> Value {
+    crate::env::test_support::install_memory_keychain();
+    db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
+    sign_in_connector_fixture(f);
+    || {
+        let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+        let peer = Peer {
+            helper: identity.clone(),
+            assistant: identity,
+        };
+        let id = Uuid::new_v4().to_string();
+        plugin_connection::initialize_session(&id, &"d".repeat(64), "Fixture", &peer, None).unwrap()
+    }
+}
+
+#[test]
+fn connectors_register_while_a_project_syncs() {
+    let f = Fixture::new();
+    let register = connector_registration(&f);
+    let sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    assert_eq!(register()["state"], "pending");
+    drop(sync);
+}
+
+#[test]
+fn connectors_register_once_a_workspace_sync_finishes() {
+    let f = Fixture::new();
+    let register = connector_registration(&f);
+    let sync = crate::projects::try_lock_scope(None).unwrap().unwrap();
+    let bridge = std::thread::spawn(register);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!bridge.is_finished(), "{:?}", bridge.join());
+    drop(sync);
+    assert_eq!(bridge.join().unwrap()["state"], "pending");
+}
+
+#[test]
+fn connectors_that_start_together_all_register() {
+    let f = Fixture::new();
+    let register = connector_registration(&f);
+    let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let bridges = (0..8)
+        .map(|_| {
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                register()
+            })
+        })
+        .collect::<Vec<_>>();
+    let requests = bridges
+        .into_iter()
+        .map(|bridge| bridge.join().unwrap())
+        .collect::<Vec<_>>();
+    // Helpers of one assistant join one pending request.
+    assert!(
+        requests.iter().all(|request| request["state"] == "pending"
+            && request["requestId"] == requests[0]["requestId"]),
+        "{requests:?}"
+    );
+}
+
 #[tokio::test]
 async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
