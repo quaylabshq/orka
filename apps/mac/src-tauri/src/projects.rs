@@ -323,14 +323,20 @@ pub fn wait_for_lock_unless(timeout: Duration, cancelled: impl Fn() -> bool) -> 
 /// operation still holds it. Unlike [`wait_for_lock`], it doesn't ask syncs
 /// to yield.
 pub(crate) fn wait_for_shared_lock(timeout: Duration) -> Result<Option<File>> {
+    let file = lock_file("workspace.lock")?;
     let start = Instant::now();
     loop {
-        let lock = try_lock_file("workspace.lock", true)?;
-        let remaining = timeout.saturating_sub(start.elapsed());
-        if lock.is_some() || remaining.is_zero() {
-            return Ok(lock);
+        match FileExt::try_lock_shared(&file) {
+            Ok(()) => return Ok(Some(file)),
+            Err(error) if crate::compat::lock_is_contended(&error) => {
+                let remaining = timeout.saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    return Ok(None);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            }
+            Err(error) => return Err(format!("Cannot access the project lock: {error}")),
         }
-        std::thread::sleep(remaining.min(Duration::from_millis(50)));
     }
 }
 
