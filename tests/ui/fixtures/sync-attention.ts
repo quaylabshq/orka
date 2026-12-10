@@ -388,9 +388,13 @@ export async function syncAttentionFixture(
                 throw new Error(
                   "The shared plan is unavailable. The queued snapshot was kept.",
                 );
+              // A memory review reads only this Mac; a plan review also
+              // reads the shared plan from the service.
               if (fixture.failUploadPreview)
                 throw new Error(
-                  "Cloud unavailable; the queued snapshot was kept",
+                  options.memoryUploadReview
+                    ? "This upload is unavailable for review. Local work was kept."
+                    : "Cloud unavailable; local work stays queued",
                 );
               fixture.uploadPreviewCount++;
               if (options.memoryUploadReview)

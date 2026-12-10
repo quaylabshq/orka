@@ -133,7 +133,7 @@ async function reviewQueuedUpload(
   });
   if (failed)
     await expect(dialog.getByRole("alert")).toContainText(
-      "queued snapshot was kept",
+      "This upload is unavailable for review.",
     );
   else await expect(dialog).toContainText(text);
   return dialog;

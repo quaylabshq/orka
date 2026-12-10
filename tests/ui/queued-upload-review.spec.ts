@@ -109,7 +109,7 @@ test("a consumer can still keep a queued memory as a private draft", async ({
   const actions = review.locator(".ui-modal-footer").getByRole("button");
   const close = review.getByRole("button", { name: "Close", exact: true });
   await expect(review.getByRole("alert")).toContainText(
-    "queued snapshot was kept",
+    "This upload is unavailable for review. Local work was kept.",
   );
   await expect(actions).toHaveText(["Review latest version", "Close"]);
   await expect(close).toHaveClass(/ui-button--tertiary/);
@@ -226,7 +226,7 @@ test("offline preview can be retried without sending or losing the queued snapsh
   });
   const review = await openReview(page);
   await expect(review.getByRole("alert")).toContainText(
-    "queued snapshot was kept",
+    "Cloud unavailable; local work stays queued",
   );
   await expect(
     review.getByRole("button", { name: "Queue reviewed update", exact: true }),
