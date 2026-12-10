@@ -112,57 +112,6 @@ pub fn load(root: &Path) -> Result<Option<State>> {
     Ok(own.then_some(state))
 }
 
-/// What earlier pulls wrote and staged in the checkout at `root`, as far as
-/// it shows, for when the record is lost. A file, skill folder or staged
-/// copy counts only when this checkout's own block in Git's exclude file
-/// lists it, `listed`, it still has the team's text, and Git doesn't track
-/// it: thencee lists there only what it wrote, so such a file is the one it
-/// wrote. Anything else stays yours.
-pub fn recover(
-    root: &Path,
-    units: &[Unit],
-    listed: &BTreeSet<String>,
-    tracked: &BTreeSet<String>,
-) -> State {
-    let shows = |path: &str, folder: bool, files: &[Target]| {
-        let entry = if folder {
-            format!("{path}/")
-        } else {
-            path.to_owned()
-        };
-        listed.iter().any(|listed| {
-            *listed == entry || (listed.ends_with('/') && path.starts_with(listed.as_str()))
-        }) && !tracked_at(tracked, path, folder)
-            && holds(root, path, folder, files)
-    };
-    let mut state = State::default();
-    for unit in units {
-        if shows(&unit.path, unit.folder, &unit.files) {
-            state.files.extend(targets(&unit.files));
-            if let Some(id) = &unit.resource_id {
-                state.items.insert(unit.path.clone(), id.clone());
-            }
-        }
-        let incoming = unit.incoming_files();
-        if shows(&unit.incoming(), unit.folder, &incoming) {
-            let incoming = targets(&incoming);
-            if let Some(id) = &unit.resource_id {
-                state
-                    .staged_items
-                    .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
-            }
-            state.staged.extend(incoming);
-        }
-    }
-    state
-}
-
-/// Whether `path` in the checkout at `root`, a folder when `folder`, holds
-/// exactly `files`, whoever wrote them.
-pub fn holds(root: &Path, path: &str, folder: bool, files: &[Target]) -> bool {
-    matches!(local(root, path, folder), Ok(Local::Files(current)) if current == targets(files))
-}
-
 /// Keeps the record of the pull just made in the checkout at `root`. Pulls
 /// in other worktrees read it, also those of other users in a repository
 /// shared with a group, so it is not private.

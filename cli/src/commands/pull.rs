@@ -117,12 +117,8 @@ pub fn pull() -> Result<Output> {
         places.extend(previous.staged.keys().cloned());
     }
     let tracked = git::tracked(&root, &pathspecs(&places))?;
-    // Without its record, a pull takes back only what this checkout's own
-    // block shows an earlier pull wrote.
-    let previous = match record {
-        Some(previous) => previous,
-        None => apply::recover(&root, &plan.units, &exclude::listed(&root), &tracked),
-    };
+    // Without its record, every file here is yours.
+    let previous = record.unwrap_or_default();
     // The feed keeps a deleted item as a tombstone for everyone who can still
     // read it. An item that is simply missing, because access was hidden or
     // the grant narrowed, keeps its files, as in the app.
