@@ -2610,6 +2610,38 @@ fn a_second_pull_in_a_checkout_waits_for_the_first() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
+/// A file you deleted without `git rm` is still Git's, and so is a skill
+/// folder whose files Git tracks: the team version goes beside it, as for
+/// one you changed, so Git never sees the team's text there.
+#[test]
+fn a_tracked_file_you_deleted_gets_the_team_version_beside_it() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "Committed rules.\n");
+    checkout.write(".claude/skills/review/SKILL.md", "Committed skill.\n");
+    git(&checkout.root, &["add", "AGENTS.md", ".claude"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Rules"]);
+    fs::remove_file(checkout.root.join("AGENTS.md")).unwrap();
+    fs::remove_dir_all(checkout.root.join(".claude").join("skills")).unwrap();
+    let output = pull(&home, &checkout);
+    let staged = output["staged"].as_array().unwrap();
+    for path in ["AGENTS.md", ".claude/skills/review"] {
+        let item = staged.iter().find(|item| item["path"] == path);
+        assert_eq!(item.unwrap()["reason"], "tracked", "{staged:?}");
+    }
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert!(!checkout.root.join(".claude/skills/review").exists());
+    assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        project.texts(SKILL).remove(0).1
+    );
+    assert_eq!(
+        shown(&checkout.root),
+        " D .claude/skills/review/SKILL.md\n D AGENTS.md\n"
+    );
+}
+
 /// Runs a pull while another holds Git's exclude file, and once it has
 /// saved what it will write, which `saved` checks, makes `change` while it
 /// waits there, then lets it go on. What it printed, with its exit code.

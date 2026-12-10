@@ -905,6 +905,10 @@ fn decide_unit(
         if unit.review {
             return staged(Reason::Review, false);
         }
+        // Git still has a file you deleted without `git rm`.
+        if tracks(tracked, unit) {
+            return staged(Reason::Tracked, true);
+        }
         available(unit, content)?;
         return Ok(Step::Write(Outcome::Added, BTreeMap::new()));
     };
