@@ -1515,6 +1515,39 @@ fn a_pass_that_never_ran_sends_no_report() {
 }
 
 #[test]
+fn a_summary_that_fails_after_the_pass_fails_the_report_too() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    // As the pass makes its last request, a project the summary can't read
+    // appears.
+    service.before("GET /v2/devices", || {
+        db::open()
+            .unwrap()
+            .execute(
+                "INSERT INTO projects(id,value) VALUES('unreadable','{}')",
+                [],
+            )
+            .unwrap();
+    });
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 1, "{output}");
+    let error = output["error"]["message"].clone();
+    assert_eq!(error, "Missing project", "{output}");
+    assert_eq!(
+        service.reports(),
+        [json!({
+            "deviceId": db::get(&f.db, "device").unwrap(),
+            "outcome": "failed",
+            "projects": [],
+            "error": error,
+        })]
+    );
+}
+
+#[test]
 fn the_summary_counts_each_project_s_own_conflicts() {
     let mut f = Fixture::new();
     let owner = sign_in(&mut f, "https://api.example.com");

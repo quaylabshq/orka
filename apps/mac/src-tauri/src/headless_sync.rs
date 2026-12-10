@@ -312,16 +312,15 @@ impl Request {
             Err(Failure::Failed(error)) => Some(error),
             Err(failure) => return Err(failure),
         };
-        let projects = summary(&scope, project, &headless);
-        runtime.block_on(report(
-            &scope,
-            projects.as_deref().unwrap_or_default(),
-            error.as_deref(),
-        ));
+        // A summary that fails fails the run, in the report as in the exit.
+        let (projects, error) = match summary(&scope, project, &headless) {
+            Ok(projects) => (projects, error),
+            Err(failed) => (Vec::new(), Some(error.unwrap_or(failed))),
+        };
+        runtime.block_on(report(&scope, &projects, error.as_deref()));
         if let Some(error) = error {
             return Err(Failure::Failed(error));
         }
-        let projects = projects.map_err(Failure::Failed)?;
         Ok(json!({
             "ok": true,
             "account": scope.account,
