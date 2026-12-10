@@ -63,6 +63,13 @@ fn session_file(stem: &str, session: &str) -> String {
     format!("{stem}-{session}-r3.md")
 }
 
+/// The part of a session's file name that comes from the contract's name,
+/// which names the project: thencee keeps only the start of the project's
+/// ID, so the whole name stays within 64 characters.
+fn project_stem() -> String {
+    format!("orka-handoff-{}", &project()[..8])
+}
+
 /// The file a link's handoff gets: the server's name, then the start of
 /// its token's SHA-256, which doesn't show the token.
 fn link_file(token: &str) -> String {
@@ -143,10 +150,14 @@ fn saves_a_session_in_the_linked_checkout() {
     let run = home.run(&folder, &["open", session()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     // The server names the file for the project, so thencee adds the
-    // session and its revision.
-    let stem = format!("orka-handoff-{}", project());
-    assert_eq!(text("/handoffResponse/filename"), format!("{stem}.md"));
+    // session and its revision, and keeps the name within 64 characters.
+    assert_eq!(
+        text("/handoffResponse/filename"),
+        format!("orka-handoff-{}.md", project())
+    );
+    let stem = project_stem();
     let path = saved(&checkout, &session_file(&stem, session()));
+    assert_eq!(path.file_name().unwrap().len(), 64);
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
     assert!(run.stdout.starts_with(&format!(
         "Saved the handoff for \"Parser rewrite\" to {}.\n",
@@ -264,10 +275,12 @@ fn without_a_revision_only_the_same_session_handoff_counts_as_saved() {
     link(&home, &checkout, &server.origin);
     let run = home.run(&checkout.root, &["open", session()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    // Without the revision there's more room for the server's name.
     let path = saved(
         &checkout,
-        &format!("orka-handoff-{}-{}.md", project(), session()),
+        &format!("orka-handoff-{}-{}.md", &project()[..11], session()),
     );
+    assert_eq!(path.file_name().unwrap().len(), 64);
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
     let run = home.run(&checkout.root, &["open", session(), "--json"]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
@@ -681,10 +694,7 @@ fn says_what_to_do_where_the_file_system_cant_save_safely() {
     let variables = [("THENCEE_TEST_CREATE_ERROR", unsupported.as_str())];
     let run = home.run_with(&checkout.root, &["open", session(), "--json"], &variables);
     assert_eq!(run.code, 1, "{}", run.stdout);
-    let path = saved(
-        &checkout,
-        &session_file(&format!("orka-handoff-{}", project()), session()),
-    );
+    let path = saved(&checkout, &session_file(&project_stem(), session()));
     run.fails_with(
         "failed",
         &format!(
