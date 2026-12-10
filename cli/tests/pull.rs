@@ -3431,37 +3431,55 @@ fn a_pull_where_files_cant_be_locked_says_so() {
     assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
 }
 
-/// A pull that can't update the exclude file says what that leaves: other
-/// pulled files may show, and files you changed may stay hidden, until a
-/// pull can. `.thencee/` stays hidden all the same.
+/// A pull hides each file in Git's exclude file before it writes it, so
+/// one that can't update that file stops and changes nothing. One with
+/// nothing new to write says what not updating it leaves: other pulled
+/// files may show, and files you changed may stay hidden, until a pull
+/// can. `.thencee/` stays hidden all the same.
 #[test]
-fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
+fn a_pull_that_cant_update_the_exclude_file_changes_nothing() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
     // EIO, or on Windows ERROR_ACCESS_DENIED: no sign of a file system that
     // can't lock files.
-    let run = home.run_with(
-        &checkout.root,
-        &["pull", "--json"],
-        &[("THENCEE_TEST_LOCK_ERROR", "5")],
-    );
-    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let output = run.json();
+    let failing = [("THENCEE_TEST_LOCK_ERROR", "5")];
     // One part at a time, so the path shows with Windows' separators there.
     let lock = checkout
         .root
         .join(".git")
         .join("info")
         .join("thencee-exclude.lock");
+    let cant_lock = format!(
+        "Couldn't update Git's exclude file: Can't lock {}: ",
+        lock.display()
+    );
+    let run = home.run_with(&checkout.root, &["pull"], &failing);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(
+        run.stderr.starts_with(&format!("thencee: {cant_lock}"))
+            && run.stderr.ends_with(
+                ". A pull hides each file there before it writes it, so this one changed \
+                 nothing.\n"
+            ),
+        "{}",
+        run.stderr
+    );
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert!(!checkout.root.join(".thencee").exists());
+    assert!(pull_state(&checkout).get("pending").is_none());
+    assert_eq!(shown(&checkout.root), "");
+
+    pull(&home, &checkout);
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
     let warning = output["warnings"][0].as_str().unwrap();
     assert!(
-        warning.starts_with(&format!(
-            "Couldn't update Git's exclude file: Can't lock {}: ",
-            lock.display()
-        )) && warning.ends_with(
-            ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
-             show as untracked, and files you changed may stay hidden."
-        ),
+        warning.starts_with(&cant_lock)
+            && warning.ends_with(
+                ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
+                 show as untracked, and files you changed may stay hidden."
+            ),
         "{warning}"
     );
     assert!(

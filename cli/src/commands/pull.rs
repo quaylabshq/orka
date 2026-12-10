@@ -160,16 +160,24 @@ pub fn pull() -> Result<Output> {
         .collect();
     // And Git's exclude file hides each file before it is written. Files
     // that thencee wrote and that a pull replaces are checked against what
-    // they hold now, so they stay hidden. If this fails, the update after
-    // the pull says why. Paths it leaves visible are named with that one's.
+    // they hold now, so they stay hidden. A pull that can't update it stops,
+    // and its record goes back to what it was, so it changed nothing. Paths
+    // it leaves visible are named with the update after the pull's.
     let mut early = Vec::new();
     if exclude::link(&root).is_none() && decisions.pending != apply::Pending::default() {
         let hidden = excluded(&record.clone().settled(|_, _| apply::Found::Same), &tracked);
-        if let Ok(update) = exclude::update(&root, &hidden, &linked, |checkout| {
+        let update = exclude::update(&root, &hidden, &linked, |checkout| {
             recorded(checkout, &root, &previous)
-        }) {
-            early = update.visible;
-        }
+        })
+        .map_err(|error| {
+            // Without a record before, one with no root is none.
+            let _ = apply::save(&root, &previous);
+            Error::failed(format!(
+                "Couldn't update Git's exclude file: {}. A pull hides each file there before it writes it, so this one changed nothing.",
+                error.message.trim_end_matches('.')
+            ))
+        })?;
+        early = update.visible;
     }
     let mut warnings = Vec::new();
     // Before anything lands in `.thencee/`.
