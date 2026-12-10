@@ -2785,6 +2785,49 @@ fn no_locks() -> String {
     "50".to_owned()
 }
 
+/// A stand-in for Git before 2.31, which has no `--path-format`: `rev-parse`
+/// prints it back, as an option it doesn't know, and the paths it gives
+/// relative to the folder it runs in. It runs the Git after it in `PATH`.
+#[cfg(unix)]
+const OLD_GIT: &str = r#"#!/bin/sh
+PATH="${PATH#*:}"
+for arg do
+  shift
+  if [ "$arg" = --path-format=absolute ]; then
+    echo "$arg"
+  else
+    set -- "$@" "$arg"
+  fi
+done
+exec git "$@"
+"#;
+
+/// Pulls work with Git before 2.31, in a main checkout and in a worktree,
+/// and hide what they write.
+#[cfg(unix)]
+#[test]
+fn pulls_work_with_git_before_2_31() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let bin = tempfile::tempdir().unwrap();
+    let git = bin.path().join("git");
+    fs::write(&git, OLD_GIT).unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    for root in [&checkout.root, &other] {
+        let run = home.run_with(root, &["pull"], &[("PATH", &path)]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(shown(root), "", "{}", root.display());
+        assert!(checkout.read(".git/info/exclude").contains(&block(root)));
+    }
+}
+
 /// Where the file system can't lock files, a pull updates the exclude file
 /// without waiting for pulls in other worktrees, and says so.
 #[test]

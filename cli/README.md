@@ -23,6 +23,8 @@ The platform packages are optional dependencies, and nothing runs at install tim
 
 The glibc builds need glibc 2.34 or later, as on Ubuntu 22.04, Debian 12 and RHEL 9. On an older Linux, install the static musl build instead with `npm install --global thencee --libc=musl`; thencee uses it when the glibc package is missing.
 
+thencee needs Git 2.5 or later. Git before 2.36 can't list a repository's worktrees for thencee, so there a pull looks for files of yours only in its own checkout, and keeps every other worktree's block in Git's exclude file.
+
 ## Sign in
 
 Ask an assistant that is connected to Orka's Hosted MCP to sign in thencee. It gives you a command like this:

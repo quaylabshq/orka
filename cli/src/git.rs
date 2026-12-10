@@ -496,9 +496,12 @@ pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
     )
 }
 
-/// The paths `git rev-parse` gives for `args` in `root`, canonical.
+/// The paths `git rev-parse` gives for `args` in `root`, canonical. Git
+/// gives some relative to the folder it runs in, `root`. Its
+/// `--path-format=absolute` needs Git 2.31, and older Git prints it back as
+/// if it were a path.
 fn rev_parse_paths(root: &Path, args: &[&str]) -> Option<Vec<PathBuf>> {
-    let mut all = vec!["rev-parse", "--path-format=absolute"];
+    let mut all = vec!["rev-parse"];
     all.extend(args);
     let output = git(root, &all).ok()?;
     if !output.status.success() {
@@ -506,7 +509,7 @@ fn rev_parse_paths(root: &Path, args: &[&str]) -> Option<Vec<PathBuf>> {
     }
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .map(|line| canonical(Path::new(line)).ok())
+        .map(|line| canonical(&root.join(line)).ok())
         .collect()
 }
 
@@ -527,7 +530,9 @@ pub fn checkout_of(path: &Path, common: &Path) -> bool {
 /// with `git rev-parse --git-path`. Git follows a link there to what it
 /// points to; this path doesn't, so a pull can tell it is one.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
-    let common = common_dir(root).ok_or("Can't find this checkout's Git exclude file")?;
+    // Git before 2.5 has no `--git-common-dir`.
+    let common = common_dir(root)
+        .ok_or("Can't find this checkout's Git exclude file. thencee needs Git 2.5 or later.")?;
     Ok(common.join("info").join("exclude"))
 }
 
