@@ -2316,7 +2316,8 @@ fn a_worktree_git_moved_keeps_its_block() {
 /// Git lists a worktree moved or deleted by hand at its old place, which is
 /// missing, so no pull can read it, and a file you changed there may stay
 /// hidden. Each pull says so until `git worktree repair` tells Git where it
-/// is. From then on pulls read it again, and the file shows.
+/// is, or, with a Git before 2.29, which has no `repair`, it moves back.
+/// From then on pulls read it again, and the file shows.
 #[test]
 fn a_missing_worktree_is_named_until_repaired() {
     let project = Project::start(false);
@@ -2333,17 +2334,27 @@ fn a_missing_worktree_is_named_until_repaired() {
         output["warnings"],
         json!([format!(
             "A worktree of this repository is missing at {}. If you moved it, run \
-             `git worktree repair` in it, then pull. If you deleted it, run \
-             `git worktree prune`.",
+             `git worktree repair` in it (Git 2.29 or later) or move it back, then \
+             pull. If you deleted it, run `git worktree prune`.",
             other.display()
         )])
     );
     assert_eq!(shown(&moved), "");
 
-    git(&moved, &["worktree", "repair"]);
+    let repaired = std::process::Command::new("git")
+        .args(["worktree", "repair"])
+        .current_dir(&moved)
+        .output()
+        .unwrap();
+    let place = if repaired.status.success() {
+        moved
+    } else {
+        fs::rename(&moved, &other).unwrap();
+        other
+    };
     let output = pull(&home, &checkout);
     assert_eq!(output["warnings"], json!([]));
-    assert_eq!(shown(&moved), "?? AGENTS.md\n");
+    assert_eq!(shown(&place), "?? AGENTS.md\n");
 }
 
 /// The record of what thencee wrote lives in the checkout's Git folder, so it
@@ -3628,8 +3639,8 @@ fn pulls_with_git_before_2_31_know_locked_and_missing_worktrees() {
         run.json()["warnings"],
         json!([format!(
             "A worktree of this repository is missing at {}. If you moved it, run \
-             `git worktree repair` in it, then pull. If you deleted it, run \
-             `git worktree prune`.",
+             `git worktree repair` in it (Git 2.29 or later) or move it back, then \
+             pull. If you deleted it, run `git worktree prune`.",
             other.display()
         )])
     );

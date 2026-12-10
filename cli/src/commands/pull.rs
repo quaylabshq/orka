@@ -265,7 +265,7 @@ pub fn pull() -> Result<Output> {
             }
             for path in &update.missing {
                 warnings.push(format!(
-                    "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it, then pull. If you deleted it, run `git worktree prune`.",
+                    "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it (Git 2.29 or later) or move it back, then pull. If you deleted it, run `git worktree prune`.",
                     display(path)
                 ));
             }
