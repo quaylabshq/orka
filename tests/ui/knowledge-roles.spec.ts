@@ -22,6 +22,27 @@ const roles = (settings: Locator) =>
   settings.getByRole("list", { name: "Roles", exact: true });
 const seat = (settings: Locator, name: string) =>
   roles(settings).getByRole("listitem").filter({ hasText: name });
+/** Records, as each page notice appears, whether a screen reader can hear
+ * it. An open dialog hides the rest of the page. */
+const recordNotices = (page: Page) =>
+  page.evaluate(() => {
+    const region = document.querySelector(".settings-page-status")!;
+    const heard: boolean[] = [];
+    (window as any).noticesHeard = heard;
+    for (const name of ["appendChild", "insertBefore"] as const) {
+      const original = Node.prototype[name] as (...args: unknown[]) => Node;
+      (Node.prototype as any)[name] = function (
+        this: Node,
+        ...args: unknown[]
+      ) {
+        if (this === region)
+          heard.push(!region.closest('[aria-hidden="true"]'));
+        return original.apply(this, args);
+      };
+    }
+  });
+const noticesHeard = (page: Page) =>
+  page.evaluate(() => (window as any).noticesHeard as boolean[]);
 
 test("an older service keeps today’s permissions and invite", async ({
   page,
@@ -164,11 +185,18 @@ for (const [size, viewport] of [
       (await new AxeBuilder({ page }).include('[role="dialog"]').analyze())
         .violations,
     ).toEqual([]);
+    // The page's notices sit under its heading, in a status mounted empty so
+    // each notice that appears is announced.
+    const status = page.locator(".settings-page-status");
+    await expect(status).toHaveAttribute("role", "status");
+    await expect(status).toBeEmpty();
+    await recordNotices(page);
     await confirm.click();
     await expect(dialog).toHaveCount(0);
-    await expect(
-      settings.getByText("This project now uses knowledge roles."),
-    ).toBeVisible();
+    await expect(status).toHaveText("This project now uses knowledge roles.");
+    await expect(status).toBeInViewport({ ratio: 1 });
+    // It appears once the dialog no longer hides the page.
+    expect(await noticesHeard(page)).toEqual([true]);
     // Review roles is gone, so focus moves to the converted view.
     await expect(
       settings.getByRole("heading", { name: "Permissions", exact: true }),
@@ -433,7 +461,7 @@ test("a conversion whose earlier confirmation can’t be checked asks the Owner 
   await expect(dialog).toHaveCount(0);
   await expect(
     settings.getByText(
-      "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Review the roles above.",
+      "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role.",
       { exact: true },
     ),
   ).toBeVisible();
@@ -502,30 +530,108 @@ test("a review refused because another Mac converted the project says so", async
   ).toBeFocused();
 });
 
-test("an Owner who loses the role while confirming reads why", async ({
+for (const [size, viewport] of [
+  ["regular", { width: 1160, height: 800 }],
+  ["compact", { width: 900, height: 640 }],
+] as const)
+  test(`an Owner who loses the role while confirming reads why at ${size} size`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const settings = await settingsFixture(page, {
+      knowledgeRoles: "unconverted",
+      long: true,
+      manySeats: true,
+    });
+    await button(settings, "Permissions").click();
+    await button(settings, "Review roles").click();
+    const dialog = reviewDialog(page);
+    await dialog.getByRole("checkbox").check();
+    await page.evaluate(() => {
+      (window as any).settingsCatalog.role = "admin";
+    });
+    await recordNotices(page);
+    await button(dialog, "Confirm roles").click();
+    await expect(dialog).toHaveCount(0);
+    const status = settings.locator(".settings-page-status");
+    await expect(status).toHaveText(
+      "Your editing access changed. Permissions are read-only.",
+    );
+    await expect(status).toBeInViewport({ ratio: 1 });
+    expect(await noticesHeard(page)).toEqual([true]);
+    await expect(button(settings, "Review roles")).toHaveCount(0);
+    await expect(
+      settings.getByRole("heading", { name: "Permissions", exact: true }),
+    ).toBeFocused();
+  });
+
+test("an Owner who loses the role before an earlier confirmation is checked reads why", async ({
   page,
 }) => {
   const settings = await settingsFixture(page, {
     knowledgeRoles: "unconverted",
+    policyFailure: "drop",
+    operationCheck: "not_found",
   });
   await button(settings, "Permissions").click();
   await button(settings, "Review roles").click();
   const dialog = reviewDialog(page);
   await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The service has no record of these roles. Confirm roles again to finish.",
+  );
+  await choose(dialog, "Role for Jamie Rivera", "Contributor");
   await page.evaluate(() => {
-    (window as any).settingsCatalog.role = "admin";
+    (window as any).settingsControls.operationChecksForbidden = true;
   });
-  await button(dialog, "Confirm roles").click();
+  await confirm.click();
   await expect(dialog).toHaveCount(0);
-  await expect(
-    settings.getByText(
-      "Your editing access changed. Permissions are read-only.",
-    ),
-  ).toBeVisible();
+  await expect(settings.locator(".settings-page-status")).toHaveText(
+    "This project now uses knowledge roles. Your editing access changed. Permissions are read-only.",
+  );
+});
+
+test("a conversion whose roles can’t load says so instead of pointing at them", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    knowledgeRoles: "unconverted",
+    policyFailure: "drop",
+    operationCheck: "not_found",
+  });
+  await button(settings, "Permissions").click();
+  await button(settings, "Review roles").click();
+  const dialog = reviewDialog(page);
+  await dialog.getByRole("checkbox").check();
+  const confirm = button(dialog, "Confirm roles");
+  await confirm.click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "The service has no record of these roles. Confirm roles again to finish.",
+  );
+  await choose(dialog, "Role for Jamie Rivera", "Contributor");
+  await page.evaluate(() => {
+    const controls = (window as any).settingsControls;
+    controls.operationChecksOffline = true;
+    controls.failRefresh = true;
+  });
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  const status = settings.locator(".settings-page-status");
+  await expect(status).toHaveText(
+    "This project now uses knowledge roles, but Orka couldn’t load the roles. Retry, then check each person’s role.",
+  );
+  // The roles review it already did isn't offered again.
   await expect(button(settings, "Review roles")).toHaveCount(0);
-  await expect(
-    settings.getByRole("heading", { name: "Permissions", exact: true }),
-  ).toBeFocused();
+  await page.evaluate(() => {
+    (window as any).settingsControls.failRefresh = false;
+  });
+  await button(settings, "Retry").click();
+  await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+  await expect(status).toHaveText(
+    "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role.",
+  );
 });
 
 test("an unconverted legacy project offers only the roles review", async ({

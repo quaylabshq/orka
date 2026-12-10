@@ -146,10 +146,18 @@ export function seatNotes(
   return notes;
 }
 
+/** Up to three names; past that, two names and how many others. */
+const someNames = (names: string[]) =>
+  list(
+    names.length > 3
+      ? [...names.slice(0, 2), `${names.length - 2} others`]
+      : names,
+  );
+
 export const differingRolesNotice = (names: string[]) =>
   names.length === 1
     ? `This project now uses knowledge roles. Your earlier confirmation went through, so the role for ${names[0]} differs from your last choice.`
-    : `This project now uses knowledge roles. Your earlier confirmation went through, so the roles for ${list(names)} differ from your last choices.`;
+    : `This project now uses knowledge roles. Your earlier confirmation went through, so the roles for ${someNames(names)} differ from your last choices.`;
 
 export function mergeChoices(
   previous: KnowledgeRolesPreview,

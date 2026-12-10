@@ -509,6 +509,13 @@
   .settings-notice {
     @apply space-y-3 rounded-lg border border-line p-4;
   }
+  .settings-page-status {
+    @apply space-y-2;
+  }
+  /* Out of the flow while empty, so it adds no gap but is announced. */
+  .settings-page-status:empty {
+    @apply absolute;
+  }
   .settings-codex-trust-detail {
     @apply m-0 text-body-xs text-muted;
   }

@@ -225,5 +225,16 @@ describe("knowledge role review", () => {
     ).toBe(
       "This project now uses knowledge roles. Your earlier confirmation went through, so the roles for Jamie Rivera, Sam Lee and Riley Park differ from your last choices.",
     );
+    // Past three, the notice names two and counts the rest.
+    expect(
+      differingRolesNotice([
+        "Jamie Rivera",
+        "Sam Lee",
+        "Riley Park",
+        ...Array.from({ length: 13 }, (_, index) => `Member ${index}`),
+      ]),
+    ).toBe(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the roles for Jamie Rivera, Sam Lee and 14 others differ from your last choices.",
+    );
   });
 });
