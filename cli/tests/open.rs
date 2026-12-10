@@ -221,6 +221,8 @@ fn saves_a_session_in_the_linked_checkout() {
     assert_eq!(output["sources"], contract()["handoffResponse"]["sources"]);
     assert!(output.get("markdown").is_none(), "{output}");
     assert_eq!(fs::read_to_string(&out).unwrap(), markdown());
+    // Git would commit it, but a session's handoff holds no link.
+    assert_eq!(output["warnings"], json!([]));
 
     // But not a folder.
     let run = home.run(
@@ -267,6 +269,8 @@ fn without_a_revision_only_the_same_session_handoff_counts_as_saved() {
     assert_eq!(run.code, 1);
     run.fails_with("failed", &format!("{} already exists.", path.display()));
     assert_eq!(fs::read_to_string(&path).unwrap(), "mine");
+    // Nor is the temporary file left there.
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[test]

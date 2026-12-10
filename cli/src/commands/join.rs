@@ -397,8 +397,14 @@ fn browse(url: &str) -> bool {
 
 /// The system's own way to open a link, where there is one.
 fn opener() -> Option<Command> {
-    let set = |name: &str| std::env::var_os(name).is_some();
-    system_opener(
+    let (remote, display) = session(|name| std::env::var_os(name).is_some());
+    system_opener(remote, display)
+}
+
+/// Whether this session is remote, over SSH, and whether it has a display,
+/// from which of their variables `set` says are set.
+fn session(set: impl Fn(&str) -> bool) -> (bool, bool) {
+    (
         set("SSH_CONNECTION") || set("SSH_TTY"),
         set("DISPLAY") || set("WAYLAND_DISPLAY"),
     )
@@ -502,6 +508,8 @@ mod tests {
             format!("https://orka.example.com/join/{TOKEN}/"),
             format!("https://orka.example.com/base/join/{TOKEN}"),
             format!("https://user:secret@orka.example.com/join/{TOKEN}"),
+            format!("https://user@orka.example.com/join/{TOKEN}"),
+            format!("https://:secret@orka.example.com/join/{TOKEN}"),
             format!("http://orka.example.com/join/{TOKEN}"),
             format!("ftp://orka.example.com/join/{TOKEN}"),
             format!("orka://join/{TOKEN}?server=https://a.test&server=https://b.test"),
@@ -537,6 +545,16 @@ mod tests {
         starts(23 * 3600 + 5, "Expires in 23 hours, on ");
         starts(3 * 86_400 + 5, "Expires in 3 days, on ");
         assert_eq!(expiry("soon"), None);
+    }
+
+    #[test]
+    fn ssh_and_displays_are_told_by_their_variables() {
+        let only = |variable: &'static str| move |name: &str| name == variable;
+        assert_eq!(session(only("SSH_CONNECTION")), (true, false));
+        assert_eq!(session(only("SSH_TTY")), (true, false));
+        assert_eq!(session(only("DISPLAY")), (false, true));
+        assert_eq!(session(only("WAYLAND_DISPLAY")), (false, true));
+        assert_eq!(session(|_| false), (false, false));
     }
 
     #[test]

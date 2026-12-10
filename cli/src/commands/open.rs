@@ -501,6 +501,7 @@ mod tests {
             // A link with a user name or password isn't a Dashboard's.
             format!("https://user:secret@dashboard.tryorka.ai/handoff/{TOKEN}"),
             format!("https://user@dashboard.tryorka.ai/handoff/{TOKEN}"),
+            format!("https://:secret@dashboard.tryorka.ai/handoff/{TOKEN}"),
         ] {
             let error = parse(&input).unwrap_err();
             assert_eq!(error.kind, Kind::Usage, "{input}");

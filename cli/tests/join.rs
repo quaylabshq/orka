@@ -520,10 +520,11 @@ fn unusable_invites_open_nothing() {
 #[test]
 fn services_without_a_preview_still_open_the_page() {
     // Services before v0.7.4 ask for a sign-in at the route, which thencee
-    // never sends; others may not know it at all.
+    // never sends; others may not know it at all, or not take a POST there.
     for (status, body) in [
         (401, json!({"error":"Sign in required"})),
         (404, json!({"error":"Not found"})),
+        (405, json!({"error":"Method not allowed"})),
     ] {
         let server = service(self_hosted(), (status, body));
         let home = Home::new();
