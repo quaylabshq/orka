@@ -592,6 +592,11 @@ pub fn apply(
                 staged_before(unit, &previous.staged) || previous.items.get(&unit.path) == id
             }
             Outcome::Staged(staging) => staging.beside && previous.items.get(&unit.path) == id,
+            // A pull that fails the item leaves such a copy as it was.
+            Outcome::Failed(_) => {
+                previous.items.get(&unit.path) == id
+                    && fs::symlink_metadata(root.join(&unit.path)).is_ok()
+            }
             _ => false,
         };
         if let Some(id) = id.filter(|_| !written.is_empty() || taken) {
@@ -665,6 +670,14 @@ pub fn apply(
         }
         let left = left(path);
         if left.is_empty() {
+            // A staged copy you took, which records no file of thencee's, is
+            // still the item, as `share` counts it, for as long as it is here,
+            // also once this pull leaves the item out.
+            if recorded(&previous.files, path).is_empty()
+                && fs::symlink_metadata(root.join(path)).is_ok()
+            {
+                items.entry(path.clone()).or_insert_with(|| id.clone());
+            }
             continue;
         }
         // An old copy that stays recorded below never takes a place this

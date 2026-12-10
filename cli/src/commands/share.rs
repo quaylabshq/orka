@@ -7,7 +7,7 @@ use crate::config;
 use crate::error::{may_hold_secret, Error, Result};
 use crate::files::{self, Captured};
 use crate::git;
-use crate::layout::{self, INSTRUCTION_NAMES, SKILL_FOLDERS};
+use crate::layout::{self, INCOMING_SKILLS, INSTRUCTION_NAMES, SKILL_FOLDERS};
 use crate::memory;
 use crate::paths::{self, display};
 use crate::resources;
@@ -16,7 +16,7 @@ use crate::sources;
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -419,8 +419,12 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
             .iter()
             .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
     let pulled = record.unwrap_or_default();
+    // A staged copy you took since the last pull staged it is the item too:
+    // the next pull records it with the items.
+    let mut places = pulled.items.clone();
+    places.extend(taken(root, &pulled));
     let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
-    for (path, id) in &pulled.items {
+    for (path, id) in &places {
         if !could_count(root, cwd, path) {
             continue;
         }
@@ -433,21 +437,7 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
             None => unreadable.push(path.clone()),
         }
     }
-    let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
-    // An instruction file you took since the last pull staged it: the next
-    // pull records it with the items.
-    for resource in &snapshot.resources {
-        let place = resource["logicalPath"]
-            .as_str()
-            .and_then(|path| path.strip_prefix("instructions/"));
-        let (Some(id), Some(place)) = (resource["resourceId"].as_str(), place) else {
-            continue;
-        };
-        let staged = pulled.staged.get(&format!("{place}.incoming"));
-        if resource["kind"] == "memory" && staged.is_some_and(|hash| holds(root, place, hash)) {
-            candidates.insert(id);
-        }
-    }
+    let candidates: BTreeSet<&str> = places.values().map(String::as_str).collect();
     let superseded: BTreeSet<&str> = snapshot
         .resources
         .iter()
@@ -564,6 +554,48 @@ fn keep_sources(resource: &mut Value, snapshot: &snapshot::Snapshot, governed: b
     }
     resource["contextSources"] = json!(sources);
     Ok(())
+}
+
+/// Where you took a staged copy that the record of what thencee `pulled`
+/// here names, with its item: the place it was staged for, `X` for
+/// `X.incoming`, or a skill folder of its name for a skill's copy in
+/// `.thencee/incoming/skills/`, now holding every file of the copy as it
+/// was staged.
+fn taken(root: &Path, pulled: &apply::State) -> BTreeMap<String, String> {
+    // Each copy's files where they'd be taken, by place and item.
+    let mut copies: BTreeMap<(String, &str), Vec<(String, &str)>> = BTreeMap::new();
+    for (path, id) in &pulled.staged_items {
+        let Some(hash) = pulled.staged.get(path) else {
+            continue;
+        };
+        let skill = path
+            .strip_prefix(&format!("{INCOMING_SKILLS}/"))
+            .and_then(|rest| rest.split_once('/'));
+        let places: Vec<(String, String)> = match skill {
+            Some((name, file)) => SKILL_FOLDERS
+                .iter()
+                .map(|folder| {
+                    (
+                        format!("{folder}/{name}"),
+                        format!("{folder}/{name}/{file}"),
+                    )
+                })
+                .collect(),
+            None => path
+                .strip_suffix(".incoming")
+                .map(|place| (place.to_owned(), place.to_owned()))
+                .into_iter()
+                .collect(),
+        };
+        for (place, file) in places {
+            copies.entry((place, id)).or_default().push((file, hash));
+        }
+    }
+    copies
+        .into_iter()
+        .filter(|(_, files)| files.iter().all(|(file, hash)| holds(root, file, hash)))
+        .map(|((place, id), _)| (place, id.to_owned()))
+        .collect()
 }
 
 /// Whether the checkout's file at `relative` is a regular file with `hash`.

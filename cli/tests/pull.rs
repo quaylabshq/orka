@@ -1320,6 +1320,122 @@ fn a_taken_instruction_file_counts_as_a_source() {
         .as_array()
         .unwrap()
         .contains(&json!(AGENTS)));
+
+    // And after a pull that fails the item, here as its newest version
+    // arrives damaged.
+    let newest = "Newest team rules.\n";
+    project.update(AGENTS, &[("content.md", newest)]);
+    project
+        .blobs
+        .lock()
+        .unwrap()
+        .get_mut(&digest(newest.as_bytes()))
+        .unwrap()
+        .push(b'!');
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.json()["failed"][0]["path"],
+        "AGENTS.md",
+        "{}",
+        run.stdout
+    );
+    assert!(sources("Final steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+}
+
+/// A staged copy you took is the item for as long as it's there, also once
+/// the project no longer shows you that item, so in a governed project a
+/// share that may draw on it stops: whether or not a pull ran since you took
+/// it, and for a skill you took from `.thencee/incoming/skills/` too. Once
+/// you delete it and pull, as the share says, it no longer counts.
+#[test]
+fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
+    let skill = [".agents/skills/review", ".claude/skills/review"];
+    for (item, pulled) in [
+        (AGENTS, true),
+        (AGENTS, false),
+        (SKILL, true),
+        (SKILL, false),
+    ] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        let places: &[&str] = if item == SKILL {
+            // Skill folders of yours, so the pull stages the team's.
+            for place in skill {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+            &skill
+        } else {
+            &["AGENTS.md"]
+        };
+        pull(&home, &checkout);
+        for place in places {
+            let place = checkout.root.join(place);
+            if item == SKILL {
+                fs::remove_dir_all(&place).unwrap();
+                copy_folder(
+                    &checkout.root.join(".thencee/incoming/skills/review"),
+                    &place,
+                );
+            } else {
+                fs::rename(checkout.root.join("AGENTS.md.incoming"), &place).unwrap();
+            }
+        }
+        // A pull after you take it, and one after the item is hidden, or none.
+        if pulled {
+            pull(&home, &checkout);
+        }
+        project.hide(item);
+        if pulled {
+            pull(&home, &checkout);
+        }
+        let share = || {
+            checkout.write(".claude/plans/next.md", "Next steps.\n");
+            home.run(
+                &checkout.root,
+                &["share", ".claude/plans/next.md", "--json"],
+            )
+        };
+        let run = share();
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        let (what, it, source) = match places {
+            [place] => (
+                format!("the shared item thencee pulled to {place}"),
+                "it",
+                "a source",
+            ),
+            _ => (
+                format!("the shared items thencee pulled to {}", places.join(", ")),
+                "them",
+                "sources",
+            ),
+        };
+        run.fails_with(
+            "failed",
+            &format!(
+                "Can't share “next”: you can no longer read {what}, so thencee can't name {it} as \
+                 {source}, and leaving {it} out could let more people read “next”. thencee sent \
+                 nothing. If “next” doesn't draw on {it}, delete what thencee pulled there, pull, \
+                 then share again."
+            ),
+        );
+        assert!(!project.server.requests().iter().any(sends));
+
+        for place in places {
+            let place = checkout.root.join(place);
+            if item == SKILL {
+                fs::remove_dir_all(place).unwrap();
+            } else {
+                fs::remove_file(place).unwrap();
+            }
+        }
+        pull(&home, &checkout);
+        let run = share();
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    }
 }
 
 /// Whether a request sent anything to share: a file or a share.
