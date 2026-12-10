@@ -148,6 +148,13 @@ fn due(heartbeat: &mut Heartbeat) {
     heartbeat.due = Instant::now();
 }
 
+/// Moves the heartbeat's clock `seconds` on.
+fn wait(heartbeat: &mut Heartbeat, seconds: u64) {
+    let seconds = Duration::from_secs(seconds);
+    heartbeat.due -= seconds;
+    heartbeat.early -= seconds;
+}
+
 #[tokio::test]
 async fn a_service_without_heartbeats_gets_presence_only_until_it_takes_them() {
     let (_f, service, mut heartbeat) = signed_in().await;
@@ -738,6 +745,84 @@ async fn a_request_waits_for_a_new_folders_first_sync() {
         json!([{"requestId": REQUEST, "outcome": "synced"}])
     );
     assert_eq!(sent["lastRun"]["trigger"], "request");
+}
+
+/// A request's outcome goes as soon as a job finishes it, not with the next
+/// heartbeat a minute later, but at most one heartbeat goes early every 10
+/// seconds.
+#[tokio::test]
+async fn a_job_that_finishes_a_request_sends_a_heartbeat_early() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let other = add_project(&f, json!({}));
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id, &other], false)],
+    )
+    .await;
+
+    // A job that leaves the request waiting on another project sends nothing.
+    finish(&f, &id, Ok(Outcome::Synced));
+    heartbeat.beat().await;
+    assert!(service.routes().is_empty());
+
+    finish(&f, &other, Ok(Outcome::Synced));
+    service.reply(
+        200,
+        answer(json!({"requests": [notice(LATER, &[&id], false)]})),
+    );
+    heartbeat.beat().await;
+    let sent = service.heartbeats();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+
+    finish(&f, &id, Ok(Outcome::Synced));
+    wait(&mut heartbeat, 9);
+    heartbeat.beat().await;
+    assert!(service.routes().is_empty());
+    wait(&mut heartbeat, 1);
+    service.quiet();
+    heartbeat.beat().await;
+    let sent = service.heartbeats();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["completed"],
+        json!([{"requestId": LATER, "outcome": "synced"}])
+    );
+}
+
+/// An early heartbeat that fails leaves the outcome to the next regular one.
+#[tokio::test]
+async fn an_early_heartbeat_that_fails_waits_for_the_next_one() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    finish(&f, &id, Ok(Outcome::Synced));
+    service.reply(503, json!({"error": "Service unavailable"}));
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    wait(&mut heartbeat, 59);
+    heartbeat.beat().await;
+    assert!(service.routes().is_empty());
+    wait(&mut heartbeat, 1);
+    service.quiet();
+    heartbeat.beat().await;
+    let sent = service.heartbeats();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
 }
 
 #[tokio::test]

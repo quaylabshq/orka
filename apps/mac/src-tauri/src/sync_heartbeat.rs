@@ -3,7 +3,8 @@
 //! how far each has pulled. The answer names the projects that changed since
 //! and those the account joined, and hands out the sync requests made for
 //! this Mac. Each queues the jobs that bring this Mac up to date, and the next
-//! heartbeats report how each request ended and the jobs that ran since. The
+//! heartbeats report how each request ended and the jobs that ran since. One
+//! goes early, at most every 10 seconds, when a job finishes a request. The
 //! bodies are `syncHeartbeatRequest` and `syncHeartbeatResponse` in orka-api's
 //! `packages/protocol/src/sync.ts`.
 
@@ -23,6 +24,8 @@ use std::{
 const PATH: &str = "/v2/sync/heartbeat";
 /// The spacing before the service names one, and after a heartbeat fails.
 const SPACING: Duration = Duration::from_secs(60);
+/// The least spacing from one early heartbeat to the next.
+const EARLY: Duration = Duration::from_secs(10);
 /// How long to believe a service that takes no heartbeats before asking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
 /// The most projects a heartbeat lists, and the most outcomes it reports.
@@ -44,6 +47,12 @@ const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run 
 /// The heartbeat of one background worker.
 pub(crate) struct Heartbeat {
     due: Instant,
+    /// The earliest the next early heartbeat may go. One goes when a job
+    /// finished a sync request, so its outcome doesn't wait for `due`.
+    early: Instant,
+    /// Whether this Mac held sync requests after its last heartbeat. Only
+    /// then does it look for one a job finished.
+    holding: bool,
     /// The service last asked, whether it takes heartbeats, and, if it
     /// doesn't, when to ask again.
     service: Option<(String, bool, Instant)>,
@@ -55,18 +64,39 @@ impl Heartbeat {
     pub(crate) fn new() -> Self {
         Self {
             due: Instant::now(),
+            early: Instant::now(),
+            holding: false,
             service: None,
             joined: HashSet::new(),
         }
     }
 
-    /// Sends a heartbeat when one is due. One that fails waits for the next.
+    /// Sends a heartbeat when one is due, or early, at most every 10 seconds,
+    /// when a job finished a sync request. A heartbeat that fails waits for
+    /// the next regular one.
     pub(crate) async fn beat(&mut self) {
-        if Instant::now() < self.due {
+        let early = Instant::now() < self.due;
+        if early && (Instant::now() < self.early || !self.outcome_ready()) {
             return;
         }
-        let spacing = self.send().await.ok().flatten().unwrap_or(SPACING);
-        self.due = Instant::now() + spacing;
+        match self.send().await {
+            Ok(Some(spacing)) => {
+                self.due = Instant::now() + spacing;
+                if early {
+                    self.early = Instant::now() + EARLY;
+                }
+            }
+            _ if early => self.early = self.due,
+            _ => self.due = Instant::now() + SPACING,
+        }
+    }
+
+    /// Whether a job finished a sync request this Mac holds.
+    fn outcome_ready(&self) -> bool {
+        self.holding
+            && db::open()
+                .and_then(|db| load(&db))
+                .is_ok_and(|requests| requests.values().any(|request| request.waiting.is_empty()))
     }
 
     /// Sends one heartbeat for the selected account and returns the spacing
@@ -111,6 +141,7 @@ impl Heartbeat {
         if db::CacheScope::current()?.matches_account(owner, origin) {
             let db = scope.open()?;
             answered(&db, &body, &answer)?;
+            self.holding = !load(&db)?.is_empty();
             self.refresh(&db, owner, &answer["joined"])?;
         }
         Ok(Some(spacing(&answer)))
