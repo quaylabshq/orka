@@ -1799,6 +1799,72 @@ fn a_job_whose_ending_cant_be_recorded_runs_again() {
     );
 }
 
+/// Runs `ticks` ticks of the worker: each recovers the queue, as `run_mode`
+/// does, then runs jobs until none is ready or one fails to run. Each job
+/// syncs, and `ran` lists their projects.
+async fn tick(f: &Fixture, ticks: usize, ran: &std::cell::RefCell<Vec<String>>) {
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    for _ in 0..ticks {
+        SyncQueue::recover(&f.db, SyncQueue::now()).unwrap();
+        while let Ok(true) = queue
+            .run_next(&interval, async |_, job| {
+                ran.borrow_mut().push(job.project.clone());
+                Ok(Outcome::Synced)
+            })
+            .await
+        {}
+    }
+}
+
+/// A job that can't start, for a reason that doesn't pass by itself, waits
+/// as a failed job does, so it doesn't fail again at each tick ahead of the
+/// jobs after it.
+#[tokio::test]
+async fn a_job_that_cant_start_waits_and_lets_later_jobs_run() {
+    let (f, _service, _) = signed_in().await;
+    let (stuck, later) = (project(&f), add_project(&f, json!({})));
+    SyncQueue::request(&f.db, &stuck, Priority::User, "sync now").unwrap();
+    SyncQueue::request(&f.db, &later, Priority::Timer, "timer").unwrap();
+    // The project's saved value can't be read.
+    f.db.execute("INSERT OR REPLACE INTO projects VALUES(?,'{')", [&stuck])
+        .unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    tick(&f, 3, &ran).await;
+    assert_eq!(ran.into_inner(), [later]);
+    let waiting = SyncQueue::next(&f.db, i64::MAX - 1).unwrap().unwrap();
+    assert_eq!(waiting.project, stuck);
+    assert!(SyncQueue::next(&f.db, SyncQueue::now()).unwrap().is_none());
+}
+
+/// A job whose ending can't be recorded, for a reason that doesn't pass by
+/// itself, waits as a failed job does rather than run again at each tick.
+/// Its request keeps waiting.
+#[tokio::test]
+async fn a_job_whose_ending_can_never_be_recorded_waits_to_run_again() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    f.db.execute_batch(&format!(
+        "CREATE TRIGGER broken BEFORE INSERT ON meta WHEN NEW.key='{RUN}'
+         BEGIN SELECT RAISE(ABORT,'malformed'); END"
+    ))
+    .unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    tick(&f, 3, &ran).await;
+    assert_eq!(ran.into_inner(), [id.clone()]);
+    assert!(SyncQueue::next(&f.db, SyncQueue::now()).unwrap().is_none());
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        Vec::<Value>::new()
+    );
+}
+
 /// A request's outcome goes as soon as a job finishes it, not with the next
 /// heartbeat a minute later, but at most one heartbeat goes early every 10
 /// seconds.

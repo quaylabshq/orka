@@ -78,6 +78,12 @@ fn millis(duration: Duration) -> i64 {
     duration.as_millis() as i64
 }
 
+/// Whether `error` is SQLite's while another connection holds the database,
+/// which passes by itself.
+fn busy(error: &str) -> bool {
+    error.contains("database is locked") || error.contains("database table is locked")
+}
+
 fn outage(error: &str) -> bool {
     let code = error
         .split_once(':')
@@ -519,11 +525,14 @@ impl SyncQueue {
         Ok(Some(job))
     }
 
+    /// Settles `job` with `result` in one transaction. Given how the job
+    /// started, the heartbeat records how it ran in the same transaction, so
+    /// nothing changes when it can't, and `run_next` puts the job back.
     fn settle(
         &mut self,
         db: &Connection,
-        job: Job,
-        start: &Start,
+        job: &Job,
+        start: Option<&Start>,
         result: &Result<Outcome>,
         now: i64,
         interval: &Interval,
@@ -531,9 +540,9 @@ impl SyncQueue {
         let project = &job.project;
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        // The heartbeat records how the job ran in this same transaction, so
-        // a job whose ending it can't record stays claimed and runs again.
-        crate::sync_heartbeat::finished(&tx, &job, start, result)?;
+        if let Some(start) = start {
+            crate::sync_heartbeat::finished(&tx, job, start, result)?;
+        }
         // A cancel that lands after the job's last check still stops it, and it
         // stays recorded until the row is settled in this same transaction.
         let result = if Self::cancelled(&tx, project)? {
@@ -620,12 +629,18 @@ impl SyncQueue {
         if job.project != WORKSPACE {
             db.set_transaction_behavior(TransactionBehavior::Immediate);
         }
-        let start = Start::of(&db, &job)?;
+        let start = match Start::of(&db, &job) {
+            Ok(start) => start,
+            Err(error) => return self.put_back(&db, &job, "start", error, interval),
+        };
         let result = run(&mut db, &job).await;
         let manual = job.project != WORKSPACE
             && job.attempts == 0
             && matches!(job.reason.as_str(), "sync now" | "retry" | "folder");
-        let cancelled = self.settle(&db, job, &start, &result, Self::now(), interval)?;
+        let cancelled = match self.settle(&db, &job, Some(&start), &result, Self::now(), interval) {
+            Ok(cancelled) => cancelled,
+            Err(error) => return self.put_back(&db, &job, "finish", error, interval),
+        };
         if manual && !cancelled {
             match result {
                 Ok(Outcome::Synced) => scope.record_usage("sync_manual_completed"),
@@ -633,6 +648,30 @@ impl SyncQueue {
                 _ => {}
             }
         }
+        Ok(true)
+    }
+
+    /// Puts back a job that couldn't start, or whose ending couldn't be
+    /// recorded. While another process holds the database, the job stays
+    /// claimed, and the next tick's recovery queues it again. Any other
+    /// failure is likely to happen again, so the job waits as a failed one
+    /// does, rather than run again at each tick ahead of the jobs after it,
+    /// and the requests waiting on its project keep waiting. The note says
+    /// which step failed, never the error, which may carry what the
+    /// database holds.
+    fn put_back(
+        &mut self,
+        db: &Connection,
+        job: &Job,
+        step: &str,
+        error: String,
+        interval: &Interval,
+    ) -> Result<bool> {
+        if busy(&error) {
+            return Err(error);
+        }
+        eprintln!("Orka sync: a job couldn't {step}, so it waits to run again");
+        self.settle(db, job, None, &Err(error), Self::now(), interval)?;
         Ok(true)
     }
 
@@ -670,7 +709,7 @@ mod tests {
             now: i64,
             interval: &Interval,
         ) -> Result<bool> {
-            self.settle(db, job, &Start::default(), result, now, interval)
+            self.settle(db, &job, Some(&Start::default()), result, now, interval)
         }
     }
 
