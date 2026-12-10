@@ -143,9 +143,16 @@ fn record(root: &Path) -> Result<PathBuf> {
 /// own folder, which Git never sees.
 pub const CHECKOUT_ID: &str = ".thencee/checkout-id";
 
-/// The ID of the checkout at `root`, if it has one.
+/// The ID of the checkout at `root`, if it has one. As `mark` never writes
+/// it through a link, it is never read through one: a `.thencee` folder or
+/// ID file that is a link may be another checkout's.
 pub fn checkout_id(root: &Path) -> Option<String> {
-    let text = fs::read_to_string(root.join(CHECKOUT_ID)).ok()?;
+    let path = root.join(CHECKOUT_ID);
+    files::check_existing_directory(root, path.parent()?).ok()?;
+    if !fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let text = fs::read_to_string(&path).ok()?;
     let id = uuid::Uuid::parse_str(text.trim()).ok()?;
     Some(id.to_string())
 }
@@ -1585,6 +1592,33 @@ mod tests {
         assert_eq!(settled.staged, map(&[("d.incoming", "5")]));
         assert_eq!(settled.staged_items, map(&[("d.incoming", "D")]));
         assert!(settled.pending.is_none());
+    }
+
+    /// A checkout's ID is never read or written through a link: a folder or
+    /// file that is one may be another checkout's.
+    #[cfg(unix)]
+    #[test]
+    fn the_checkout_id_is_never_read_or_written_through_a_link() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = paths::canonical(checkout.path()).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let other = paths::canonical(other.path()).unwrap();
+        let id = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+        let theirs = other.join("checkout-id");
+        fs::write(&theirs, format!("{id}\n")).unwrap();
+        let folder = root.join(".thencee");
+        std::os::unix::fs::symlink(&other, &folder).unwrap();
+        assert_eq!(checkout_id(&root), None);
+        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
+        fs::remove_file(&folder).unwrap();
+        fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(&theirs, root.join(CHECKOUT_ID)).unwrap();
+        assert_eq!(checkout_id(&root), None);
+        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), format!("{id}\n"));
+        fs::remove_file(root.join(CHECKOUT_ID)).unwrap();
+        assert!(mark(&root, id));
+        assert_eq!(checkout_id(&root).as_deref(), Some(id));
     }
 
     #[cfg(unix)]
