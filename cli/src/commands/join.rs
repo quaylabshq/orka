@@ -87,14 +87,13 @@ pub fn join(link: String) -> Result<Output> {
     {
         text.push_str(&format!("{expiry}\n"));
     }
-    // The link holds the invite, so it shows only when it must.
-    if opened {
-        text.push_str("\nOpened the join page in your browser. If it didn't open, open your invite link in a browser.\n");
+    // thencee can't see what a program that took the page did with it, so
+    // the link shows too. It holds the invite you already have.
+    text.push_str(&if opened {
+        format!("\nSent the join page to your browser. If you don't see it there, open this link in a browser:\n  {url}\n")
     } else {
-        text.push_str(&format!(
-            "\nOpen this link in a browser to join:\n  {url}\n"
-        ));
-    }
+        format!("\nOpen this link in a browser to join:\n  {url}\n")
+    });
     text.push_str("\nNext:\n");
     for (number, step) in next.iter().enumerate() {
         text.push_str(&format!("  {}. {step}\n", number + 1));
@@ -369,9 +368,11 @@ fn browse(url: &str) -> bool {
     else {
         return false;
     };
-    // Openers hand the page over and exit. A browser run directly can stay
-    // open, which counts as opened after 5 seconds. A second in, thencee
-    // says what it waits for, on stderr so that `--json` stays as it is.
+    // Openers hand the page over and exit. A graphical browser run directly
+    // can stay open with the page, which counts as opened after 5 seconds.
+    // A terminal browser gets no terminal here, so it can't show the page,
+    // whatever it exits with. A second in, thencee says what it waits for,
+    // on stderr so that `--json` stays as it is.
     let started = Instant::now();
     let mut said = false;
     loop {

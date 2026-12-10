@@ -207,7 +207,9 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
     assert_eq!(previews[0].bearer(), None);
     no_join_request(&server);
 
-    // People read the project, role and expiry, and nothing shows the token.
+    // People read the project, role and expiry. A program that took the
+    // page may not show it, as a terminal browser can't without a terminal,
+    // so the link they hold already shows too, once, and never on stderr.
     let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     assert!(run
@@ -221,8 +223,14 @@ fn previews_the_invite_and_opens_the_dashboard_on_orka_cloud() {
         "{}",
         run.stdout
     );
-    assert!(run.stdout.contains("Opened the join page in your browser."));
-    assert!(!run.stdout.contains(TOKEN), "{}", run.stdout);
+    assert!(
+        run.stdout.contains(&format!(
+            "\nSent the join page to your browser. If you don't see it there, open this link in a browser:\n  {page}\n"
+        )),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(run.stdout.matches(TOKEN).count(), 1, "{}", run.stdout);
     assert!(!run.stderr.contains(TOKEN), "{}", run.stderr);
 
     // Without browserJoin, the Dashboard's page joins in the Orka app.
@@ -542,8 +550,8 @@ fn services_without_a_preview_still_open_the_page() {
 fn a_browser_still_running_after_five_seconds_counts_as_opened() {
     let server = service(self_hosted(), (200, preview()));
     let home = Home::new();
-    // A browser run directly can stay open with the page; this one fails
-    // later, which thencee no longer waits to see.
+    // A graphical browser run directly can stay open with the page; this
+    // one fails later, which thencee no longer waits to see.
     let browser = Browser::lasting(1, 8);
     let link = format!("{}/join/{TOKEN}", server.origin);
     let started = std::time::Instant::now();
