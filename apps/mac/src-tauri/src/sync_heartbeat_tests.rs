@@ -1536,6 +1536,41 @@ async fn a_drain_ends_when_its_time_is_up() {
     assert!((1..=5).contains(&jobs.get()), "{} jobs", jobs.get());
 }
 
+/// Teammates' changes can keep jobs for them ready for good. A job the
+/// timer queued, as for this Mac's own edits it hasn't sent, still runs
+/// once it has waited a minute behind them. One the timer just queued
+/// waits its turn.
+#[tokio::test]
+async fn steady_changes_on_the_service_dont_keep_a_timed_sync_waiting() {
+    let (f, _service, _) = signed_in().await;
+    let (first, second) = (project(&f), add_project(&f, json!({})));
+    let (waited, queued) = (add_project(&f, json!({})), add_project(&f, json!({})));
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    let now = SyncQueue::now();
+    SyncQueue::enqueue(&f.db, &waited, Priority::Timer, "timer", now - 61_000).unwrap();
+    SyncQueue::enqueue(&f.db, &queued, Priority::Timer, "timer", now).unwrap();
+    hint(&f.db, &first, "remote-change").unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    let mut worker = SyncQueue::new(now);
+    let until = std::time::Instant::now() + Duration::from_millis(500);
+    crate::sync::drain_queue(&mut worker, &interval, false, until, async |_, job| {
+        ran.borrow_mut().push(job.project.clone());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let other = if job.project == first {
+            &second
+        } else {
+            &first
+        };
+        hint(&f.db, other, "remote-change")?;
+        Ok(Outcome::Synced)
+    })
+    .await;
+    let ran = ran.into_inner();
+    assert!(ran.contains(&waited), "{ran:?}");
+    assert!(!ran.contains(&queued), "{ran:?}");
+}
+
 /// A workspace sync that runs when the answer names a joined project may
 /// have listed the projects before the join, so another follows it.
 #[tokio::test]

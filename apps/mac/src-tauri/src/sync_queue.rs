@@ -27,6 +27,10 @@ fn cancelled_at_key(project: &str) -> String {
 
 const RUNNING: i64 = i64::MAX;
 
+/// How long a job the timer queued may wait, once ready, behind local jobs
+/// queued after it, such as for changes on the service that keep coming.
+const TIMER_WAIT: Duration = Duration::from_secs(60);
+
 const CAPTURE_INTERVAL_FACTOR: u32 = 4;
 
 #[derive(Clone, Copy)]
@@ -474,12 +478,17 @@ impl SyncQueue {
         .map_err(|e| e.to_string())
     }
 
+    /// The ready job to run next: the highest priority first, the workspace
+    /// first among equals, then the one asked for first. A job the timer
+    /// queued counts as a local one once it has been ready for `TIMER_WAIT`,
+    /// so local jobs that keep coming can't hold it back for good.
     pub(crate) fn next(db: &Connection, now: i64) -> Result<Option<Job>> {
         db.query_row(
             "SELECT project,priority,reason,requested_at,not_before,attempts FROM sync_queue
              WHERE not_before<=?1 AND not_before<?2
-             ORDER BY priority DESC, project<>'*', requested_at, project LIMIT 1",
-            params![now, RUNNING],
+             ORDER BY CASE WHEN priority=0 AND not_before<=?3 THEN 1 ELSE priority END DESC,
+                      project<>'*', requested_at, project LIMIT 1",
+            params![now, RUNNING, now - millis(TIMER_WAIT)],
             |r| {
                 Ok(Job {
                     project: r.get(0)?,
