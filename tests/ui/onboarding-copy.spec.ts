@@ -63,10 +63,12 @@ const shownText = (page: Page) =>
 for (const frame of listFrames()) {
   const open = states[frame.name];
   if (!open) continue;
-  test(`${frame.name} uses none of the words the copy rules ban, in sentence case`, async ({
-    page,
-  }) => {
+  test(`${frame.name} follows the copy rules`, async ({ page }) => {
     await open(page);
+    if (/^0[2-8] /.test(frame.name))
+      await expect(page.locator(".ob-shell__title")).toHaveText(/\?$/);
+    if (frame.name.startsWith("01 Sign in"))
+      await expect(page.locator("h1").first()).not.toHaveText(/\?$/);
     const { text, controls } = await shownText(page);
     const allowed = drawn
       .filter(([state]) => state.test(frame.name))
