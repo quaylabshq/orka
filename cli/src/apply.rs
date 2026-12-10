@@ -96,19 +96,27 @@ pub struct Pending {
 
 impl State {
     /// The record once the pull that saved it made its pending writes, as
-    /// far as `wrote` says: whether a file holds the hash the pull was
-    /// writing. Each such file is thencee's. Any other stays as the record
-    /// had it: one that is missing counts for nothing, and one that holds
-    /// anything else, whoever wrote it, is never taken as thencee's.
-    pub fn settled(mut self, wrote: impl Fn(&str, &str) -> bool) -> State {
+    /// far as `found` says what a file holds: one that holds the hash the
+    /// pull was writing is thencee's. One that is missing counts for
+    /// nothing, also where the record had it, as a staged copy that the pull
+    /// removed before it wrote it again. One that holds anything else stays
+    /// as the record had it: whoever wrote it, it is never taken as
+    /// thencee's.
+    pub fn settled(mut self, found: impl Fn(&str, &str) -> Found) -> State {
         let Some(pending) = self.pending.take() else {
             return self;
         };
         let mut written = BTreeSet::new();
         for (path, hash) in pending.files {
-            if wrote(&path, &hash) {
-                written.insert(path.clone());
-                self.files.insert(path, hash);
+            match found(&path, &hash) {
+                Found::Same => {
+                    written.insert(path.clone());
+                    self.files.insert(path, hash);
+                }
+                Found::Missing => {
+                    self.files.remove(&path);
+                }
+                Found::Different => {}
             }
         }
         for (path, id) in pending.items {
@@ -121,11 +129,18 @@ impl State {
             }
         }
         for (path, hash) in pending.staged {
-            if wrote(&path, &hash) {
-                if let Some(id) = pending.staged_items.get(&path) {
-                    self.staged_items.insert(path.clone(), id.clone());
+            match found(&path, &hash) {
+                Found::Same => {
+                    if let Some(id) = pending.staged_items.get(&path) {
+                        self.staged_items.insert(path.clone(), id.clone());
+                    }
+                    self.staged.insert(path, hash);
                 }
-                self.staged.insert(path, hash);
+                Found::Missing => {
+                    self.staged.remove(&path);
+                    self.staged_items.remove(&path);
+                }
+                Found::Different => {}
             }
         }
         self
@@ -242,10 +257,8 @@ pub fn load(root: &Path) -> Result<Option<State>> {
     };
     let own = state.root == root.to_string_lossy()
         || state.checkout.is_some() && state.checkout == checkout_id(root);
-    Ok(own.then(|| {
-        state
-            .settled(|path, hash| compare(root, path, hash).is_ok_and(|found| found == Found::Same))
-    }))
+    Ok(own
+        .then(|| state.settled(|path, hash| compare(root, path, hash).unwrap_or(Found::Different))))
 }
 
 /// Keeps the record of the pull just made in the checkout at `root`. Pulls
@@ -314,6 +327,19 @@ pub struct Staging {
     /// Whether it is in a copy of yours, which stays as it is: one you made,
     /// or that Git tracks, that already has the team's text.
     pub yours: bool,
+}
+
+impl Staging {
+    /// For `reason`, beside a local copy or not, before staging finds what
+    /// is there.
+    fn new(reason: Reason, beside: bool) -> Self {
+        Staging {
+            reason,
+            beside,
+            again: false,
+            yours: false,
+        }
+    }
 }
 
 pub struct Report {
@@ -407,6 +433,9 @@ pub fn decide(
         .collect();
     let mut steps = Vec::new();
     let mut pending = Pending::default();
+    // Where a unit it writes would be staged instead, if you change it while
+    // the pull runs.
+    let mut instead = Pending::default();
     for unit in units {
         let recorded = match previous.items.get(&unit.path) {
             Some(id) if yours.contains(id.as_str()) => BTreeMap::new(),
@@ -422,7 +451,7 @@ pub fn decide(
             &pending.staged,
         )
         .unwrap_or_else(|error| Step::Leave(Outcome::Failed(error.message)));
-        match &step {
+        let staged = match &step {
             Step::Write(_, current) => {
                 pending.files.extend(
                     unit.files
@@ -433,19 +462,30 @@ pub fn decide(
                 if let Some(id) = &unit.resource_id {
                     pending.items.insert(unit.path.clone(), id.clone());
                 }
+                &mut instead
             }
-            Step::Stage(_) => {
-                let incoming = targets(&unit.incoming_files());
-                if let Some(id) = &unit.resource_id {
-                    pending
-                        .staged_items
-                        .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
-                }
-                pending.staged.extend(incoming);
+            Step::Stage(_) => &mut pending,
+            Step::Leave(_) => {
+                steps.push((step, recorded));
+                continue;
             }
-            Step::Leave(_) => {}
+        };
+        let incoming = targets(&unit.incoming_files());
+        if let Some(id) = &unit.resource_id {
+            staged
+                .staged_items
+                .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
         }
+        staged.staged.extend(incoming);
         steps.push((step, recorded));
+    }
+    // Only now: `stage` takes what `pending` stages for what this pull
+    // stages already.
+    for (path, hash) in instead.staged {
+        pending.staged.entry(path).or_insert(hash);
+    }
+    for (path, id) in instead.staged_items {
+        pending.staged_items.entry(path).or_insert(id);
     }
     Decisions { steps, pending }
 }
@@ -469,14 +509,43 @@ pub fn apply(
     let mut outcomes = Vec::new();
     let mut identical = BTreeSet::new();
     for (unit, (step, recorded)) in units.iter().zip(decisions.steps) {
+        // Whether the pull set out to write the unit's files, or its staged
+        // copy: a write that fails part way leaves some of them written.
+        let (mut wrote_files, mut wrote_staged) = (false, false);
         let outcome = match step {
-            Step::Write(outcome, current) => write(root, unit, content, &current).map(|()| outcome),
+            Step::Write(outcome, current) => {
+                wrote_files = true;
+                match write(root, unit, content, &current) {
+                    Ok(true) => Ok(outcome),
+                    // You changed it while the pull ran, so the incoming
+                    // version goes beside it.
+                    Ok(false) => {
+                        wrote_staged = true;
+                        let reason = match recorded.is_empty() {
+                            true => Reason::Unrecorded,
+                            false => Reason::Changed,
+                        };
+                        let staging = Staging::new(reason, true);
+                        stage_now(root, unit, content, staging, tracked, previous, &staged)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             Step::Stage(staging) => {
-                write_staged(root, unit, content).map(|()| Outcome::Staged(staging))
+                wrote_staged = true;
+                stage_now(root, unit, content, staging, tracked, previous, &staged)
             }
             Step::Leave(outcome) => Ok(outcome),
         }
         .unwrap_or_else(|error| Outcome::Failed(error.message));
+        // Each file that holds what the pull was writing is thencee's, and
+        // one that is gone counts for nothing, as when a pull that stopped on
+        // the way settles its record.
+        let recorded = match &outcome {
+            Outcome::Added | Outcome::Updated => recorded,
+            _ if wrote_files => partly(root, recorded, &targets(&unit.files)),
+            _ => recorded,
+        };
         let written = match &outcome {
             Outcome::Added | Outcome::Updated => targets(&unit.files),
             // A file that already matched is thencee's only if thencee wrote
@@ -502,9 +571,13 @@ pub fn apply(
                 recorded
             }
             // What the last pull wrote and staged stays as it recorded it,
-            // so a staged copy with your edits stays one, whole.
+            // so a staged copy with your edits stays one, whole, but for
+            // what this pull wrote before it failed.
             Outcome::Failed(_) => {
-                let before = self::recorded(&previous.staged, &unit.incoming());
+                let mut before = self::recorded(&previous.staged, &unit.incoming());
+                if wrote_staged {
+                    before = partly(root, before, &targets(&unit.incoming_files()));
+                }
                 if let Some(id) = &unit.resource_id {
                     staged_items.extend(before.keys().map(|path| (path.clone(), id.clone())));
                 }
@@ -817,40 +890,22 @@ fn decide_unit(
     before: &BTreeMap<String, String>,
     now: &BTreeMap<String, String>,
 ) -> Result<Step> {
-    // Every file's bytes first, so a missing one writes nothing.
-    let available = || {
-        unit.files
-            .iter()
-            .try_for_each(|file| bytes(content, file).map(|_| ()))
-    };
-    let staging = |reason, beside| -> Result<Step> {
-        let staging = |again, yours| Staging {
-            reason,
-            beside,
-            again,
-            yours,
-        };
-        Ok(match stage(root, unit, before, now, tracked)? {
-            Staged::Write => {
-                available()?;
-                Step::Stage(staging(false, false))
-            }
-            Staged::Already => {
-                Step::Leave(Outcome::Staged(staging(staged_before(unit, before), false)))
-            }
-            Staged::Yours => Step::Leave(Outcome::Staged(staging(true, true))),
-            // Nothing new since the last pull: your edits to its copy stay.
-            Staged::Kept(_) if staged_before(unit, before) => {
-                Step::Leave(Outcome::Staged(staging(true, false)))
-            }
-            Staged::Kept(why) => Step::Leave(Outcome::Failed(not_staged(unit, why))),
-        })
+    let staged = |reason, beside| {
+        staging(
+            root,
+            unit,
+            content,
+            Staging::new(reason, beside),
+            tracked,
+            before,
+            now,
+        )
     };
     let Local::Files(current) = local(root, &unit.path, unit.folder)? else {
         if unit.review {
-            return staging(Reason::Review, false);
+            return staged(Reason::Review, false);
         }
-        available()?;
+        available(unit, content)?;
         return Ok(Step::Write(Outcome::Added, BTreeMap::new()));
     };
     if current == targets(&unit.files) {
@@ -868,10 +923,94 @@ fn decide_unit(
         None
     };
     if let Some(reason) = reason {
-        return staging(reason, true);
+        return staged(reason, true);
     }
-    available()?;
+    available(unit, content)?;
     Ok(Step::Write(Outcome::Updated, current))
+}
+
+/// Whether every file of the unit has its bytes, so a missing one writes
+/// nothing.
+fn available(unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<()> {
+    unit.files
+        .iter()
+        .try_for_each(|file| bytes(content, file).map(|_| ()))
+}
+
+/// What staging the unit's incoming version comes to, as `staging` says
+/// why and where, after `stage` looks at what is there: `before` is what
+/// the last pull staged, and `now` what this one stages so far.
+fn staging(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    staging: Staging,
+    tracked: &BTreeSet<String>,
+    before: &BTreeMap<String, String>,
+    now: &BTreeMap<String, String>,
+) -> Result<Step> {
+    let with = |again, yours| Staging {
+        again,
+        yours,
+        ..staging
+    };
+    Ok(match stage(root, unit, before, now, tracked)? {
+        Staged::Write => {
+            available(unit, content)?;
+            Step::Stage(with(false, false))
+        }
+        Staged::Already => Step::Leave(Outcome::Staged(with(staged_before(unit, before), false))),
+        Staged::Yours => Step::Leave(Outcome::Staged(with(true, true))),
+        // Nothing new since the last pull: your edits to its copy stay.
+        Staged::Kept(_) if staged_before(unit, before) => {
+            Step::Leave(Outcome::Staged(with(true, false)))
+        }
+        Staged::Kept(why) => Step::Leave(Outcome::Failed(not_staged(unit, why))),
+    })
+}
+
+/// Stages the unit's incoming version as `staging` says, after `stage`
+/// looks again at what is there just before, as you may change it while
+/// the pull runs. `now` is what this pull staged so far.
+fn stage_now(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    staging: Staging,
+    tracked: &BTreeSet<String>,
+    previous: &State,
+    now: &BTreeMap<String, String>,
+) -> Result<Outcome> {
+    let step = self::staging(root, unit, content, staging, tracked, &previous.staged, now)?;
+    match step {
+        Step::Stage(staging) => {
+            write_staged(root, unit, content).map(|()| Outcome::Staged(staging))
+        }
+        // Staging never writes the unit itself.
+        Step::Leave(outcome) | Step::Write(outcome, _) => Ok(outcome),
+    }
+}
+
+/// What a write that failed part way, or found a change on the way, left
+/// of `recorded`: each of the `planned` files that holds what the pull was
+/// writing is thencee's, and one that is gone counts for nothing, as when a
+/// pull that stopped on the way settles its record (`State::settled`).
+fn partly(
+    root: &Path,
+    recorded: BTreeMap<String, String>,
+    planned: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let found = |path: &str, hash: &str| compare(root, path, hash).unwrap_or(Found::Different);
+    let mut files: BTreeMap<String, String> = recorded
+        .into_iter()
+        .filter(|(path, hash)| found(path, hash) != Found::Missing)
+        .collect();
+    for (path, hash) in planned {
+        if found(path, hash) == Found::Same {
+            files.insert(path.clone(), hash.clone());
+        }
+    }
+    files
 }
 
 /// The local copy of a file, or of a folder's files, at `relative`. A folder
@@ -932,26 +1071,41 @@ fn bytes<'a>(content: &'a HashMap<String, Vec<u8>>, file: &Target) -> Result<&'a
 }
 
 /// Writes the unit. For a folder, files the last pull wrote that the new
-/// version no longer has are removed; `current` holds exactly those.
+/// version no longer has are removed; `current` holds exactly those, as the
+/// pull found them. Each file it replaces or removes is read again just
+/// before, as you may change it while the pull runs: `false` says one
+/// changed, and stops there.
 fn write(
     root: &Path,
     unit: &Unit,
     content: &HashMap<String, Vec<u8>>,
     current: &BTreeMap<String, String>,
-) -> Result<()> {
+) -> Result<bool> {
     // Every file's bytes first, so a missing one changes nothing.
     let bytes = unit
         .files
         .iter()
         .map(|file| bytes(content, file))
         .collect::<Result<Vec<_>>>()?;
+    let unchanged = |path: &str| -> Result<bool> {
+        Ok(match local(root, path, false)? {
+            Local::Missing => !current.contains_key(path),
+            Local::Files(found) => found.get(path) == current.get(path),
+        })
+    };
     for (file, bytes) in unit.files.iter().zip(bytes) {
         if current.get(&file.path) != Some(&file.hash) {
+            if !unchanged(&file.path)? {
+                return Ok(false);
+            }
             files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
         }
     }
     for path in current.keys() {
         if !unit.files.iter().any(|file| file.path == *path) {
+            if !unchanged(path)? {
+                return Ok(false);
+            }
             let path = root.join(path);
             files::check_existing_directory(root, path.parent().ok_or("Missing parent folder")?)?;
             fs::remove_file(&path).map_err(|error| {
@@ -960,7 +1114,7 @@ fn write(
             prune(root, &path);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// What staging finds where `Unit::incoming` says.
@@ -1051,8 +1205,9 @@ fn not_staged(unit: &Unit, why: Reason) -> String {
     format!("{found}, so thencee left it alone and didn't stage the new team version. Move it aside and pull again.")
 }
 
+/// What a checkout holds where the record has a file.
 #[derive(Debug, PartialEq, Eq)]
-enum Found {
+pub enum Found {
     Missing,
     Same,
     Different,
@@ -1629,8 +1784,9 @@ mod tests {
     }
 
     /// A pending write counts only where the file holds what it was
-    /// writing. One that is missing, or holds anything else, leaves the
-    /// record as it was.
+    /// writing. One that holds anything else leaves the record as it was,
+    /// and one that is missing counts for nothing, also where the record had
+    /// it, as a staged skill the pull removed before it staged it again.
     #[test]
     fn pending_writes_count_only_where_they_were_made() {
         let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
@@ -1640,18 +1796,37 @@ mod tests {
                 .collect()
         };
         let state = State {
-            files: map(&[("b", "old")]),
+            files: map(&[("b", "old"), ("c", "old")]),
             items: map(&[("b", "B")]),
+            staged: map(&[("e.incoming", "old"), ("f.incoming", "old")]),
+            staged_items: map(&[("e.incoming", "E"), ("f.incoming", "F")]),
             pending: Some(Pending {
                 files: map(&[("a", "1"), ("b", "2"), ("c", "3"), ("skill/x", "4")]),
-                staged: map(&[("d.incoming", "5"), ("e.incoming", "6")]),
+                staged: map(&[
+                    ("d.incoming", "5"),
+                    ("e.incoming", "6"),
+                    ("f.incoming", "7"),
+                ]),
                 items: map(&[("a", "A"), ("b", "B2"), ("c", "C"), ("skill", "S")]),
-                staged_items: map(&[("d.incoming", "D"), ("e.incoming", "E")]),
+                staged_items: map(&[
+                    ("d.incoming", "D"),
+                    ("e.incoming", "E"),
+                    ("f.incoming", "F"),
+                ]),
             }),
             ..State::default()
         };
         let made = ["a", "skill/x", "d.incoming"];
-        let settled = state.settled(|path, _| made.contains(&path));
+        let gone = ["c", "f.incoming"];
+        let settled = state.settled(|path, _| {
+            if made.contains(&path) {
+                Found::Same
+            } else if gone.contains(&path) {
+                Found::Missing
+            } else {
+                Found::Different
+            }
+        });
         assert_eq!(
             settled.files,
             map(&[("a", "1"), ("b", "old"), ("skill/x", "4")])
@@ -1660,8 +1835,14 @@ mod tests {
             settled.items,
             map(&[("a", "A"), ("b", "B"), ("skill", "S")])
         );
-        assert_eq!(settled.staged, map(&[("d.incoming", "5")]));
-        assert_eq!(settled.staged_items, map(&[("d.incoming", "D")]));
+        assert_eq!(
+            settled.staged,
+            map(&[("d.incoming", "5"), ("e.incoming", "old")])
+        );
+        assert_eq!(
+            settled.staged_items,
+            map(&[("d.incoming", "D"), ("e.incoming", "E")])
+        );
         assert!(settled.pending.is_none());
     }
 

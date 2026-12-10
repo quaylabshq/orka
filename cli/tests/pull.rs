@@ -2610,6 +2610,177 @@ fn a_second_pull_in_a_checkout_waits_for_the_first() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
+/// Runs a pull while another holds Git's exclude file, and once it has
+/// saved what it will write, which `saved` checks, makes `change` while it
+/// waits there, then lets it go on. What it printed, with its exit code.
+fn changed_while_pulling(
+    home: &Home,
+    checkout: &Checkout,
+    saved: impl Fn(&Value) -> bool,
+    change: impl FnOnce(),
+) -> (i32, Value) {
+    let lock = fs::File::create(
+        checkout
+            .root
+            .join(".git")
+            .join("info")
+            .join("thencee-exclude.lock"),
+    )
+    .unwrap();
+    lock.lock().unwrap();
+    let mut child = home
+        .command(&checkout.root, &["pull", "--json"], &[])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // It waits for the lock up to 10 seconds.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let state: Option<Value> = fs::read(record(checkout))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        if state.is_some_and(|state| saved(&state["pending"])) {
+            break;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the pull never saved its record");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    change();
+    lock.unlock().unwrap();
+    let output = child.wait_with_output().unwrap();
+    let printed = serde_json::from_slice(&output.stdout).unwrap();
+    (output.status.code().unwrap_or(-1), printed)
+}
+
+/// You may change a file while a pull runs, as while it waits for another
+/// pull to finish with Git's exclude file. The pull reads each file again
+/// just before it replaces it, so one you changed stays as it is, and the
+/// team version goes beside it.
+#[test]
+fn a_file_you_change_while_a_pull_runs_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let (code, output) = changed_while_pulling(
+        &home,
+        &checkout,
+        |pending| pending["files"].get("AGENTS.md").is_some(),
+        || checkout.write("AGENTS.md", "My rules.\n"),
+    );
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    let staged = output["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(agents.unwrap()["localCopy"], true, "{staged:?}");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md\n");
+
+    // And the staged copy a pull would replace, when you edit it then.
+    project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
+    let (code, output) = changed_while_pulling(
+        &home,
+        &checkout,
+        |pending| pending["staged"].get("AGENTS.md.incoming").is_some(),
+        || checkout.write("AGENTS.md.incoming", "My merge of the rules.\n"),
+    );
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "My merge of the rules.\n"
+    );
+    assert_eq!(output["failed"][0]["path"], "AGENTS.md", "{output}");
+}
+
+/// A pull killed while it stages a newer version of a skill, which it
+/// writes whole in place of the one it staged before, leaves part of it.
+/// The next pull stages it whole, rather than taking that part for your
+/// edits and failing the skill.
+#[test]
+fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".claude/skills/review/SKILL.md", "My review skill.\n");
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v2.\n"),
+            ("scripts/check.sh", "exit 2\n"),
+        ],
+    );
+    pull(&home, &checkout);
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v3.\n"),
+            ("scripts/check.sh", "exit 3\n"),
+        ],
+    );
+    let path = ".thencee/incoming/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, path, "exit 3\n", Stop::Kill);
+    assert!(!checkout.root.join(path).exists());
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v3.\n"
+    );
+    assert_eq!(checkout.read(path), "exit 3\n");
+    assert_eq!(
+        checkout.read(".claude/skills/review/SKILL.md"),
+        "My review skill.\n"
+    );
+}
+
+/// A skill whose second file can't be written fails, but the first one the
+/// pull wrote is thencee's, so the next pull writes the rest in place
+/// rather than taking the skill for one you changed.
+#[test]
+fn a_skill_a_pull_could_write_only_part_of_is_written_whole_next_time() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v2.\n"),
+            ("scripts/check.sh", "exit 2\n"),
+        ],
+    );
+    // EIO, or on Windows ERROR_ACCESS_DENIED.
+    let failing = [(
+        "THENCEE_TEST_MOVE",
+        "5:.agents/skills/review/scripts/check.sh",
+    )];
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(
+        checkout.read(".agents/skills/review/scripts/check.sh"),
+        "exit 2\n"
+    );
+    assert_eq!(shown(&checkout.root), "");
+}
+
 /// A pull saves its record before it writes anything, so one that can't
 /// save it, here because the record is a symlink, changes nothing.
 #[cfg(unix)]

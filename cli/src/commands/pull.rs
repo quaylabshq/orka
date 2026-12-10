@@ -164,7 +164,7 @@ pub fn pull() -> Result<Output> {
     // the pull says why. Paths it leaves visible are named with that one's.
     let mut early = Vec::new();
     if exclude::link(&root).is_none() && decisions.pending != apply::Pending::default() {
-        let hidden = excluded(&record.clone().settled(|_, _| true), &tracked);
+        let hidden = excluded(&record.clone().settled(|_, _| apply::Found::Same), &tracked);
         if let Ok(update) = exclude::update(&root, &hidden, &linked, |checkout| {
             recorded(checkout, &root, &previous)
         }) {
