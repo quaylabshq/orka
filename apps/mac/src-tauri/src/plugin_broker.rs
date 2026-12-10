@@ -347,3 +347,18 @@ fn send(mut stream: UnixStream, request: &Value) -> Result<Value> {
         .cloned()
         .ok_or("Invalid desktop connector response".into())
 }
+
+#[cfg(test)]
+#[test]
+fn a_closed_connection_still_gives_the_broker_answer() {
+    let request = json!({"version":1,"operation":"initialize"});
+    // A broker that closed without answering.
+    let (helper, broker) = UnixStream::pair().unwrap();
+    drop(broker);
+    assert_eq!(send(helper, &request).unwrap_err(), CLOSED);
+    // A full broker that answered and closed before the helper sent anything.
+    let (helper, mut broker) = UnixStream::pair().unwrap();
+    write_frame(&mut broker, &json!({"error":FULL}), RESPONSE_LIMIT).unwrap();
+    drop(broker);
+    assert_eq!(send(helper, &request).unwrap_err(), FULL);
+}
