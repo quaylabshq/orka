@@ -337,6 +337,12 @@ export function check(source: string, boundary: Boundary) {
     // Other names for the Tauri crate, as in `use tauri as t;`, and for this crate.
     const tauriNames = ["tauri(?:_plugin_\\w+)?"];
     const crateNames = new Set(["crate"]);
+    // A re-exported name for this crate would let other modules reach the desktop through it.
+    const nameCrate = (offset: number, alias: string) => {
+      crateNames.add(alias);
+      if (/\bpub\s*(?:\([^)]*\)\s*)?$/.test(code.slice(0, offset)))
+        reach(offset, "main");
+    };
     for (const { offset, path, alias } of uses)
       if (
         tauriCrate.test(path[0]) &&
@@ -344,7 +350,8 @@ export function check(source: string, boundary: Boundary) {
       ) {
         if (path.length === 1) record(offset, "tauri");
         if (alias) tauriNames.push(alias);
-      }
+      } else if (alias && path.length === 1 && path[0] === "crate")
+        nameCrate(offset, alias);
     for (const match of code.matchAll(
       /\bextern\s+crate\s+(\w+)(?:\s+as\s+(\w+))?\s*;/g,
     )) {
@@ -352,7 +359,7 @@ export function check(source: string, boundary: Boundary) {
       if (tauriCrate.test(name)) {
         record(match.index, "tauri");
         if (alias) tauriNames.push(alias);
-      } else if (name === "self" && alias) crateNames.add(alias);
+      } else if (name === "self" && alias) nameCrate(match.index, alias);
     }
     const tauriPaths = new RegExp(
       `${pathStart}(?:::\\s*)?(?:${tauriNames.join("|")})\\s*::`,
@@ -371,7 +378,7 @@ export function check(source: string, boundary: Boundary) {
       if (crateNames.has(local[0]))
         return resolve(["crate", ...local.slice(1)], offset);
       const module = aliases.get(local[0]);
-      return module ? [module, ...local.slice(1)] : resolve(path, offset);
+      return module ? [module, ...local.slice(1)] : resolve(local, offset);
     };
     const imported = (name?: string, symbol?: string) =>
       name !== undefined && modules.has(name) && (symbol ?? "self") === "self";
@@ -385,10 +392,12 @@ export function check(source: string, boundary: Boundary) {
         else if (imported(name, symbol)) aliases.set(alias ?? name, name);
       }
     }
-    // Importing a desktop module counts as well, so a re-export cannot hide it.
+    // Importing a desktop module, or everything in the crate root, counts as well,
+    // so a re-export cannot hide it.
     for (const { offset, path } of uses) {
       const [name, symbol] = locate(path, offset) ?? [];
-      if (name !== undefined && name !== "*")
+      if (name === "*") reach(offset, "main", "*");
+      else if (name !== undefined)
         reach(offset, name, imported(name, symbol) ? undefined : symbol);
     }
     if (file.depth === 1) imports.set(file.module, aliases);

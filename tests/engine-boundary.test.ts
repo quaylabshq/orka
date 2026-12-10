@@ -99,6 +99,49 @@ await test("a desktop path is found after self, a single colon or another crate 
     assert.deepEqual(problems(code), expected, code);
 });
 
+await test("a glob of the crate root fails, but a glob of an engine module does not", () => {
+  for (const code of [
+    "use crate::*;\n",
+    "pub(crate) use crate::*;\n",
+    "use super::*;\n",
+    "use self::super::*;\n",
+  ])
+    assert.deepEqual(problems(code), ["engine -> main::* (engine.rs:1)"], code);
+  assert.deepEqual(
+    problems(`use crate::*;\n${run("updates::executable();")}`),
+    [
+      "engine -> main::* (engine.rs:1)",
+      "engine -> updates::executable (engine.rs:3)",
+    ],
+  );
+  assert.deepEqual(problems("mod inner {\n    use super::*;\n}\n"), []);
+  assert.deepEqual(
+    problems("mod inner;\n", { "engine/inner.rs": "use super::*;\n" }),
+    [],
+  );
+  assert.deepEqual(
+    problems("#[cfg(test)]\nmod tests {\n    use super::*;\n}\n"),
+    [],
+  );
+});
+
+await test("a desktop path is found through an alias of the crate, which may not be re-exported", () => {
+  assert.deepEqual(
+    problems(`use crate as c;\n${run("c::updates::executable();")}`),
+    ["engine -> updates::executable (engine.rs:3)"],
+  );
+  assert.deepEqual(
+    problems(`pub(crate) use crate as c;\n${run("c::updates::executable();")}`),
+    [
+      "engine -> main (engine.rs:1)",
+      "engine -> updates::executable (engine.rs:3)",
+    ],
+  );
+  assert.deepEqual(problems("pub(crate) extern crate self as orka;\n"), [
+    "engine -> main (engine.rs:1)",
+  ]);
+});
+
 await test("test code is skipped, and only test code", () => {
   const helper = (cfg: string) =>
     `#[cfg(${cfg})]\nfn helper() {\n    ${executable}\n}\n`;
