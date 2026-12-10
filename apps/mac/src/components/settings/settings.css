@@ -509,6 +509,12 @@
   .settings-notice {
     @apply space-y-3 rounded-lg border border-line p-4;
   }
+  .settings-page-status {
+    @apply space-y-2;
+  }
+  .settings-page-status:empty {
+    @apply absolute;
+  }
   .settings-codex-trust-detail {
     @apply m-0 text-body-xs text-muted;
   }
@@ -964,6 +970,10 @@
   }
   .settings-roles-review .settings-migration-ack {
     @apply min-h-6;
+  }
+  .modal.settings-roles-review .review-footer-note {
+    @apply text-body-xs;
+    margin: 0 auto 0 0;
   }
   .modal.settings-roles-review h3 {
     @apply m-0 text-label-sm;

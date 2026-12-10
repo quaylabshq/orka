@@ -406,14 +406,26 @@ export function SkillReviewOverlay({
   const preservationDescriptionId = useId();
   const refusedAsConsumer = failure === consumerNotice;
   const consumer = isConsumer(project) || refusedAsConsumer;
+  const consumerNoteId = useId();
+  const consumerClose = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (refusedAsConsumer) consumerClose.current?.focus();
+  }, [refusedAsConsumer]);
   const footer = (() => {
     if (!ready) return null;
     const outgoing = mode === "outgoing";
     if (outgoing && consumer)
       return (
         <>
-          <p className="review-footer-note">{consumerNotice}</p>
-          <Button size="sm" onClick={onClose}>
+          <p id={consumerNoteId} className="review-footer-note" role="status">
+            {consumerNotice}
+          </p>
+          <Button
+            ref={consumerClose}
+            size="sm"
+            aria-describedby={consumerNoteId}
+            onClick={onClose}
+          >
             Close
           </Button>
         </>

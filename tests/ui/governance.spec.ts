@@ -593,6 +593,10 @@ test("a suggestion refused because the role changed says why", async ({
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
   await expect(dialogActions(dialog)).toHaveText(["Close"]);
+  // The refused action is gone, so focus moves to Close.
+  await expect(
+    dialog.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
 });
 
 test("Settings Members opens activity logs, paginates, and returns to Members", async ({
