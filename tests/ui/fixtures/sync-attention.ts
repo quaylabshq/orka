@@ -383,19 +383,16 @@ export async function syncAttentionFixture(
             return { messages: [], total: 0, offset: 0 };
           if (name.startsWith("plugin:")) return null;
           if (name === "resource_command") {
+            // Tauri rejects with the native error's text.
             if (args?.action === "preview-upload") {
               if (options.planUnavailable)
-                throw new Error(
-                  "The shared plan is unavailable. The queued snapshot was kept.",
-                );
+                throw "The shared plan is unavailable. The queued snapshot was kept.";
               // A memory review reads only this Mac; a plan review also
               // reads the shared plan from the service.
               if (fixture.failUploadPreview)
-                throw new Error(
-                  options.memoryUploadReview
-                    ? "This upload is unavailable for review. Local work was kept."
-                    : "Cloud unavailable; local work stays queued",
-                );
+                throw options.memoryUploadReview
+                  ? "This upload is unavailable for review. Local work was kept."
+                  : "Cloud unavailable; local work stays queued";
               fixture.uploadPreviewCount++;
               if (options.memoryUploadReview)
                 return {

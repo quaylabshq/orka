@@ -99,7 +99,8 @@ test("a consumer’s plan review loads when tried again after the service failed
     window.attentionFixture.failUploadPreview = true;
   });
   const review = await openReview(page);
-  await expect(review.getByRole("alert")).toContainText(
+  // The native error's text, as Tauri gives it.
+  await expect(review.getByRole("alert")).toHaveText(
     "Cloud unavailable; local work stays queued",
   );
   await page.evaluate(() => {
@@ -137,7 +138,7 @@ test("a consumer can still keep a queued memory as a private draft", async ({
   const actions = review.locator(".ui-modal-footer").getByRole("button");
   // An action beside it makes the dismiss Cancel, as for everyone else.
   const cancel = review.getByRole("button", { name: "Cancel", exact: true });
-  await expect(review.getByRole("alert")).toContainText(
+  await expect(review.getByRole("alert")).toHaveText(
     "This upload is unavailable for review. Local work was kept.",
   );
   await expect(actions).toHaveText(["Review latest version", "Cancel"]);
@@ -256,7 +257,7 @@ test("offline preview can be retried without sending or losing the queued snapsh
     window.attentionFixture.failUploadPreview = true;
   });
   const review = await openReview(page);
-  await expect(review.getByRole("alert")).toContainText(
+  await expect(review.getByRole("alert")).toHaveText(
     "Cloud unavailable; local work stays queued",
   );
   await expect(
