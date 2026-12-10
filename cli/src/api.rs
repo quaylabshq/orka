@@ -5,7 +5,10 @@
 use crate::credentials::Secret;
 use crate::error::{Error, Result};
 use crate::files::digest;
-use reqwest::{blocking::Client, Method};
+use reqwest::{
+    blocking::{Client, Response},
+    Method,
+};
 use serde_json::Value;
 use std::{io::Read, time::Duration};
 
@@ -93,24 +96,29 @@ impl Api {
             (delivery, self.unreachable())
         })?;
         let status = response.status().as_u16();
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_JSON + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| (Delivery::Unconfirmed, self.unreachable()))?;
-        if bytes.len() as u64 > MAX_JSON {
-            return Err((
-                Delivery::Unconfirmed,
-                Error::failed(format!(
-                    "{} answered with more than 64 MiB, so thencee stopped reading.",
-                    self.server
-                )),
-            ));
-        }
+        let bytes = self
+            .body(response)
+            .map_err(|error| (Delivery::Unconfirmed, error))?;
         Ok(Reply {
             status,
             body: serde_json::from_slice(&bytes).unwrap_or_default(),
         })
+    }
+
+    /// An answer's body, reading no more than a JSON answer may hold.
+    fn body(&self, response: Response) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_JSON + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| self.unreachable())?;
+        if bytes.len() as u64 > MAX_JSON {
+            return Err(Error::failed(format!(
+                "{} answered with more than 64 MiB, so thencee stopped reading.",
+                self.server
+            )));
+        }
+        Ok(bytes)
     }
 
     fn unreachable(&self) -> Error {
@@ -156,22 +164,11 @@ impl Api {
         let content_type = header(reqwest::header::CONTENT_TYPE);
         let disposition = header(reqwest::header::CONTENT_DISPOSITION);
         let status = response.status().as_u16();
-        let mut bytes = Vec::new();
-        response
-            .take(MAX_JSON + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| self.unreachable())?;
-        if bytes.len() as u64 > MAX_JSON {
-            return Err(Error::failed(format!(
-                "{} answered with more than 64 MiB, so thencee stopped reading.",
-                self.server
-            )));
-        }
         Ok(Download {
             status,
             content_type,
             disposition,
-            bytes,
+            bytes: self.body(response)?,
         })
     }
 
