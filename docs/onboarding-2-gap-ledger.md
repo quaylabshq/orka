@@ -204,3 +204,4 @@ Still open from building:
 - Confirm whether failed-action toasts should leave after a few seconds or stay until retried (design).
 - Decide whether the server address and Profile’s Name get a red outline with their toast (design).
 - Keep the prompt rows still when “Copy” becomes “Copied”, for example by giving the button a fixed width (design).
+- Setup choice with three or more invites scrolls its invite cards, and the last one is cut at the edge with no fade (design).
