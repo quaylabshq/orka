@@ -370,6 +370,8 @@ fn browse(url: &str) -> bool {
     let Some(mut command) = command else {
         return false;
     };
+    #[cfg(windows)]
+    keep_output_from_children();
     let Ok(mut child) = command
         .arg(url)
         .env_remove(TOKEN_VARIABLE)
@@ -403,6 +405,27 @@ fn browse(url: &str) -> bool {
             }
             Ok(None) => return true,
             Err(_) => return false,
+        }
+    }
+}
+
+/// Keeps the programs thencee starts from inheriting its stdout and stderr.
+/// Windows hands a new program every handle that can be inherited, and a
+/// browser that stays open with thencee's output would keep a script that
+/// reads it waiting until the browser exits. A child given
+/// `Stdio::inherit` still gets them, since Rust passes it copies.
+#[cfg(windows)]
+fn keep_output_from_children() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    for handle in [io::stdout().as_raw_handle(), io::stderr().as_raw_handle()] {
+        // SAFETY: SetHandleInformation only reads the handle's value and
+        // changes a flag on the handle that value names in this process.
+        // thencee's standard handles stay open while it runs. A null or
+        // invalid handle, as when there is no console, makes the call fail
+        // without changing anything, which is fine here.
+        unsafe {
+            SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
         }
     }
 }
