@@ -81,7 +81,6 @@ const desktop = [
   "desktop_usage",
   "doctor",
   "engine_commands",
-  "env",
   "headless_sync",
   "inbox",
   "main_window",
@@ -94,6 +93,7 @@ const desktop = [
   "profiles",
   "session_cleanup",
   "settings_lifecycle",
+  "test_support",
   "updates",
 ];
 

@@ -311,7 +311,6 @@ export async function settingsFixture(
       session: false,
       plan: false,
       skill: false,
-      env: false,
     };
     const profile = {
       displayName: "Morgan Taylor",
@@ -1627,7 +1626,7 @@ export async function settingsFixture(
               ).toISOString();
               if (options.queued)
                 throw new Error(
-                  "Sync queued changes and finish pending ENV publications before deleting this project",
+                  "Sync queued changes before deleting this project.",
                 );
               if (args.input.confirmation !== project.name)
                 throw new Error("Type the project name to confirm deletion");
@@ -1659,7 +1658,7 @@ export async function settingsFixture(
             if (args.action === "leave") {
               if (options.queued)
                 throw new Error(
-                  "Sync queued changes and finish pending ENV publications before leaving this project",
+                  "Sync queued changes before leaving this project.",
                 );
               Object.assign(project, {
                 revoked: true,

@@ -425,81 +425,7 @@ mod updates_tests;
 mod upload_review_tests;
 
 #[test]
-fn disabled_env_commands_stop_before_credentials_network_and_file_access() {
-    if crate::env::enabled() {
-        return;
-    }
-    let f = Fixture::new();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    for action in [
-        "capabilities",
-        "enable",
-        "list",
-        "import",
-        "pull",
-        "publish",
-        "reveal",
-        "preview",
-        "apply",
-        "approve",
-        "approval_info",
-        "request",
-        "access",
-        "retry",
-        "discard",
-        "delete",
-        "compare",
-        "rebase",
-        "exclude",
-    ] {
-        assert_eq!(
-            runtime
-                .block_on(crate::env::env_command(action.into(), json!({})))
-                .unwrap_err(),
-            "ENV support is disabled",
-            "{action} must stop before reading credentials or validating input"
-        );
-    }
-    assert_eq!(
-        runtime
-            .block_on(crate::env::env_command("clear".into(), json!({})))
-            .unwrap(),
-        json!({})
-    );
-    for action in [
-        "request-access",
-        "policy",
-        "inherit",
-        "access",
-        "replace-env",
-    ] {
-        assert_eq!(
-            runtime
-                .block_on(crate::governance::governance_command(
-                    action.into(),
-                    json!({"class":"env"})
-                ))
-                .unwrap_err(),
-            "ENV support is disabled"
-        );
-    }
-    assert_eq!(
-        runtime
-            .block_on(crate::governance::governance_command(
-                "request-access".into(),
-                json!({"class":"skill"})
-            ))
-            .unwrap_err(),
-        "Choose a project"
-    );
-    assert!(f.outbox().is_empty());
-}
-
-#[test]
-fn disabled_env_ignores_saved_opt_in_and_preserves_pending_data() {
-    if crate::env::enabled() {
-        return;
-    }
+fn retired_sharing_preference_preserves_pending_data() {
     let f = Fixture::new();
     let mut project = f.project.clone();
     project["sharing"] = json!({"env":true,"memory":true,"skill":true,"session":true,"plan":true});
@@ -591,6 +517,30 @@ fn project_setup_wait_signals_sync_and_stops_when_cancelled() {
     let _lock =
         crate::projects::wait_for_lock_unless(std::time::Duration::from_millis(20), || false)
             .unwrap();
+}
+
+#[test]
+fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_holders() {
+    let f = Fixture::new();
+    let project_sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let shared = crate::projects::wait_for_shared_lock(std::time::Duration::from_secs(5)).unwrap();
+    assert!(shared.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop((shared, project_sync));
+    let exclusive = crate::projects::lock().unwrap();
+    let waiter = std::thread::spawn(|| {
+        crate::projects::wait_for_shared_lock(std::time::Duration::from_millis(300))
+            .map(|lock| lock.is_some())
+    });
+    // It doesn't ask the holder to yield, as a foreground wait does.
+    while !waiter.is_finished() {
+        assert!(!crate::projects::foreground_waiting().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!waiter.join().unwrap().unwrap());
+    drop(exclusive);
 }
 
 #[test]
@@ -1136,7 +1086,7 @@ async fn deleting_a_project_during_another_projects_sync() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user":{"id":owner},"access_token":"expired","refresh_token":"old","expires_at":0
@@ -1255,7 +1205,7 @@ async fn deleting_a_project_during_another_projects_sync() {
             )
             .unwrap();
             let pending = delete(&b.to_uppercase()).await.unwrap_err();
-            assert!(pending.contains("before deleting this project"));
+            assert!(pending.contains("The encrypted data remains on this device."));
             db.execute("DELETE FROM meta WHERE key='env:fixture:pending:1'", [])
                 .unwrap();
 
@@ -1677,8 +1627,7 @@ fn sync_progress_local_scan_reports_the_file_without_an_estimated_total() {
     let f = Fixture::new();
     fs::write(f.root.join("AGENTS.md"), "Project instructions\n").unwrap();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":true,"skill":false,"plan":false,"session":false,"env":false});
+    project["sharing"] = json!({"memory":true,"skill":false,"plan":false,"session":false});
     indexer::scan(&f.db, &project).unwrap();
     assert_eq!(db::get(&f.db, "syncProgress").unwrap(), Value::Null);
     indexer::scan_with_progress(&f.db, &project).unwrap();
@@ -3100,11 +3049,7 @@ fn env_skill_guards_run_before_caching_and_preserve_local_secrets() {
             .iter()
             .any(|e| e["error"]
                 .as_str()
-                .is_some_and(|e| e.contains(if crate::env::enabled() {
-                    "ENV"
-                } else {
-                    "Secret files"
-                })))
+                .is_some_and(|e| e.contains("Secret files")))
     );
     assert!(f.outbox().is_empty());
     assert!(!db::blob_path(&db::digest(b"KEY=ENV_CANARY_DO_NOT_CACHE"))
@@ -3127,92 +3072,6 @@ fn env_skill_guards_run_before_caching_and_preserve_local_secrets() {
     .unwrap();
     assert!(bundles::export(&f.db, &id, &f.root.join("unsafe.zip")).is_err());
     assert!(!f.root.join("unsafe.zip").exists());
-}
-
-#[test]
-fn env_file_merge_preserves_unrelated_values_and_checks_git_and_concurrent_writes() {
-    use crate::env::{dotenv, files};
-    use std::{os::unix::fs::PermissionsExt, process::Command};
-    let f = Fixture::new();
-    assert!(Command::new("git")
-        .arg("init")
-        .arg(&f.root)
-        .output()
-        .unwrap()
-        .status
-        .success());
-    fs::write(
-        f.root.join(".env.local"),
-        "# local comment\nKEEP=yes\nTOKEN=old # retain\n",
-    )
-    .unwrap();
-    let input = dotenv::parse("TOKEN='new value'\nADDED=${LITERAL}\n".into()).unwrap();
-    let entries: Vec<_> = input.assignments.into_iter().map(|a| a.entry).collect();
-    let before = files::preview(&f.root, ".env.local", &entries).unwrap();
-    assert_eq!(before["ignored"], false);
-    assert!(files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries
-    )
-    .is_err());
-    files::exclude(&f.root, ".env.local").unwrap();
-    files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries,
-    )
-    .unwrap();
-    let result = fs::read_to_string(f.root.join(".env.local")).unwrap();
-    assert_eq!(
-        result,
-        "# local comment\nKEEP=yes\nTOKEN='new value' # retain\nADDED=${LITERAL}\n"
-    );
-    assert_eq!(
-        fs::metadata(f.root.join(".env.local"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600
-    );
-    assert!(files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries
-    )
-    .unwrap_err()
-    .contains("changed"));
-    assert!(files::target(&f.root, "../.env").is_err());
-    assert!(files::target(&f.root, ".agents/.env").is_err());
-    assert!(files::target(&f.root, ".Git/.env").is_err());
-    assert!(files::target(&f.root, "AGENTS.md").is_err());
-    std::os::unix::fs::symlink(f.root.join(".env.local"), f.root.join(".env.link")).unwrap();
-    assert!(files::target(&f.root, ".env.link").is_err());
-    fs::write(f.root.join(".env.tracked"), "TRACKED=yes\n").unwrap();
-    assert!(Command::new("git")
-        .arg("-C")
-        .arg(&f.root)
-        .args(["add", ".env.tracked"])
-        .output()
-        .unwrap()
-        .status
-        .success());
-    assert!(files::preview(&f.root, ".env.tracked", &entries)
-        .unwrap_err()
-        .contains("tracked"));
-    let previous_index = std::env::var_os("GIT_INDEX_FILE");
-    std::env::set_var("GIT_INDEX_FILE", f.root.join("missing-index"));
-    let result = files::preview(&f.root, ".env.tracked", &entries);
-    if let Some(previous) = previous_index {
-        std::env::set_var("GIT_INDEX_FILE", previous);
-    } else {
-        std::env::remove_var("GIT_INDEX_FILE");
-    }
-    assert!(result.unwrap_err().contains("tracked"));
 }
 
 #[test]
@@ -3532,7 +3391,7 @@ fn onboarding_refuses_a_folder_bound_to_a_different_project() {
                 "connect".into(),
                 json!({
                     "path":f.root,"name":"Project","existingId":destination,
-                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false,"env":false}
+                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
                 }),
                 None,
             ))
@@ -3571,8 +3430,7 @@ fn oversized_transcript_only_marks_its_project_even_with_plan_only_sharing() {
         .set_len(size)
         .unwrap();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":true});
     indexer::scan(&f.db, &project).unwrap();
     let owner = project["id"].clone();
     project["id"] = json!(uuid::Uuid::new_v4().to_string());
@@ -3641,7 +3499,7 @@ fn dismissed_missing_folder_does_not_block_an_existing_projects_first_scan() {
     )
     .unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let error = runtime.block_on(sync::once()).unwrap_err();
     assert_eq!(error, "Sync authentication: Sign in required");
     assert_eq!(db::get(&f.db, "sync").unwrap()["reason"], "signedOut");

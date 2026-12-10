@@ -7,7 +7,6 @@ export type NativeCommand =
   | "onboarding_command"
   | "open_legal_link"
   | "open_web_link"
-  | "env_command"
   | "governance_command"
   | "profile_list"
   | "open_profile"

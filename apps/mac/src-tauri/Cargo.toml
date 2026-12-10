@@ -30,12 +30,10 @@ fs2 = "0.4"
 regex = "1"
 tempfile = "3"
 libc = "0.2"
-age = { version = "0.12", default-features = false }
-ed25519-dalek = { version = "2", features = ["rand_core"] }
 rand = "0.10"
 base64 = "0.23"
 flate2 = "1"
-zeroize = { version = "1", features = ["derive"] }
+zeroize = "1"
 zstd = { version = "0.14.3", default-features = false }
 ignore = "0.4"
 notify = "8.2"

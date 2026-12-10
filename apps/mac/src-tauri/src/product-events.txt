@@ -119,29 +119,12 @@ desktop permissions_override_changed
 desktop permissions_migration_completed
 desktop conflict_viewed
 desktop conflict_resolved
-desktop env_list_viewed
-desktop env_set_viewed
-desktop env_draft_imported
-desktop env_set_cloned
-desktop env_publish_reviewed
-desktop env_set_published
-desktop env_publish_failed
-desktop env_set_pulled
-desktop env_apply_previewed
-desktop env_apply_completed
-desktop env_apply_blocked
-desktop env_access_changed
-desktop env_device_requested
-desktop env_device_approved
-desktop env_device_unlocked
-desktop env_conflict_resolved
-desktop env_set_deleted
 desktop settings_viewed
 desktop settings_section_viewed section=account,devices,projects,updates,connections,sync,general,members,permissions,folder,sharing
 desktop settings_profile_saved
 desktop settings_sync_interval_changed from_minutes=1,5,15,other to_minutes=1,5,15
 desktop settings_background_sync_changed enabled=true,false
-desktop settings_sharing_changed resource_kind=memory,session,skill,plan,env enabled=true,false
+desktop settings_sharing_changed resource_kind=memory,session,skill,plan enabled=true,false
 desktop settings_draft_discarded
 desktop settings_save_failed setting=account,general,permissions,sync,background_sync,sync_interval,sharing,project_name
 desktop sync_manual_requested

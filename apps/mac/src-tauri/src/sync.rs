@@ -5738,7 +5738,7 @@ mod queue_tests {
 
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("ORKA_TEST_HOME", home.path());
-        crate::env::test_support::install_memory_keychain();
+        crate::test_support::install_memory_keychain();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let owner = uuid::Uuid::new_v4().to_string();

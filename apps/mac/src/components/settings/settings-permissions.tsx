@@ -681,6 +681,13 @@ export const SettingsPermissions = forwardRef<
       },
     });
   }
+  const retiredResources = new Set(
+    catalog?.envSets?.map((set) => set.resourceId),
+  );
+  const restrictedRules =
+    catalog?.resourceRules?.filter(
+      (rule) => !retiredResources.has(rule.resourceId),
+    ) ?? [];
   function restrictedItem(resourceId: string) {
     const resource = state.resources.find(
       (item) => item.projectId === projectId && item.resourceId === resourceId,
@@ -688,19 +695,15 @@ export const SettingsPermissions = forwardRef<
     const source = project.sources?.find(
       (item) => item.id === (resource?.sourceId ?? resourceId),
     );
-    const envSet = catalog?.envSets?.find(
-      (item) => item.resourceId === resourceId,
-    );
     return {
       resource,
       source,
-      envSet,
       title: resource
         ? resourceDisplayTitle(
             resource.title || resource.logicalPath || "Untitled content",
             source?.path ?? project.path,
           )
-        : source?.name || envSet?.title || "Content unavailable",
+        : source?.name || "Content unavailable",
     };
   }
   const comparison =
@@ -911,19 +914,18 @@ export const SettingsPermissions = forwardRef<
           online={online}
         />
       )}
-      {(query.data?.catalog.resourceRules?.length ?? 0) > 0 && (
+      {restrictedRules.length > 0 && (
         <details className="settings-restrictions">
           <summary>
-            Retained file and source restrictions (
-            {query.data!.catalog.resourceRules!.length})
+            Retained file and source restrictions ({restrictedRules.length})
           </summary>
           <p>
             Category access is an upper limit. These existing restrictions
             continue to apply to the people listed.
           </p>
           <ul>
-            {query.data!.catalog.resourceRules!.map((rule) => {
-              const { resource, source, envSet, title } = restrictedItem(
+            {restrictedRules.map((rule) => {
+              const { resource, source, title } = restrictedItem(
                 rule.resourceId,
               );
               return (
@@ -937,9 +939,7 @@ export const SettingsPermissions = forwardRef<
                             .join(" · ")
                         : source
                           ? "Source folder"
-                          : envSet
-                            ? "ENV set"
-                            : "Name unavailable on this Mac"}
+                          : "Name unavailable on this Mac"}
                     </span>
                     <span className="settings-restriction-id">
                       ID: {rule.resourceId}
@@ -967,7 +967,11 @@ export const SettingsPermissions = forwardRef<
           call={call}
           user={user}
           members={catalog?.members}
-          itemName={(resourceId) => restrictedItem(resourceId).title}
+          itemName={(resourceId) =>
+            retiredResources.has(resourceId)
+              ? undefined
+              : restrictedItem(resourceId).title
+          }
           online={online}
           onClose={() => setRoleReview(null)}
           onCloseAutoFocus={(event) => {
@@ -1127,8 +1131,8 @@ export const SettingsPermissions = forwardRef<
               {migration.previous.resourceRules.length} file/source rules and{" "}
               {migration.previous.pending.length} pending reviews are retained.
               Restricted files and sources can further limit the access shown
-              above. ENV rules, private drafts, local files and queued changes
-              are retained. Queued writes are checked again by the service.
+              above. Private drafts, local files and queued changes are
+              retained. Queued writes are checked again by the service.
             </p>
             <p>
               Suggesting sends changes for approval. Publishing applies changes

@@ -6,12 +6,19 @@ use crate::{
 };
 use fs2::FileExt;
 use serde_json::{json, Value};
-use std::fs;
+use std::{fs, time::Duration};
 use uuid::Uuid;
 
 pub const RECONNECT: &str =
     "Reconnect the Orka connector in your assistant, then approve the new session in Orka.";
 const STATE_FILE: &str = "plugin-connection.json";
+/// How long registration and approval wait for a workspace sync, an account
+/// change or another exclusive operation to finish. These hold the lock for
+/// local work and a few requests to the service. The bridge starts a
+/// registration when the assistant connects, and a tool call that finds it
+/// busy tries once more, so a call waits at most twice this. A longer hold
+/// answers busy until a later attempt.
+const WORKSPACE_WAIT: Duration = Duration::from_secs(5);
 pub(crate) const OPEN_SESSION_SCOPE: &str = "orka.open_session";
 pub(crate) const INBOX_SCOPE: &str = "orka.inbox";
 const FEEDBACK_SCOPE: &str = "orka.feedback";
@@ -311,7 +318,10 @@ pub(crate) fn initialize_session(
     if secret.len() != 64 || !secret.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("Invalid connector credential".into());
     }
-    let Some(_operation) = projects::try_lock()? else {
+    // Holding the workspace shared keeps the account and service from changing
+    // while the session binds to them. Project syncs and other registrations
+    // hold it shared too, and the state lock orders the writes.
+    let Some(_operation) = projects::wait_for_shared_lock(WORKSPACE_WAIT)? else {
         return Ok(json!({"state":"busy"}));
     };
     let binding = Binding::current().ok();
@@ -656,7 +666,16 @@ pub(crate) fn session_status(id: &str, secret: &str) -> Result<Value> {
 
 #[tauri::command]
 pub async fn plugin_authorization(operation: String, input: Value) -> Result<Value> {
-    let _operation = projects::lock()?;
+    // As in registration, a shared hold keeps the account and service from
+    // changing and runs beside project syncs. The state lock orders the writes.
+    // Cancel doesn't wait: denying a request can't widen access, and one that
+    // an account change makes stale is no longer pending. Waiting would fail it
+    // during a long hold, and the approval dialog would open again.
+    let _operation = if operation == "cancel" {
+        None
+    } else {
+        Some(projects::wait_for_shared_lock_async(WORKSPACE_WAIT).await?)
+    };
     let current = Binding::current().ok();
     let actual = account(&db::open()?).unwrap_or(Value::Null);
     let Some(current) = current.filter(|binding| actual["id"] == binding.account_id) else {

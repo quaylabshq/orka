@@ -15,7 +15,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { defaultProjectRules, type ReviewRequest } from "@portable/protocol";
+import type { ReviewRequest } from "@portable/protocol";
 import { isMemoryConflict } from "../../lib/features.js";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -34,6 +34,7 @@ import {
 import {
   governanceCall,
   type GovernanceCatalog,
+  activationRules,
 } from "../access/project-permissions.js";
 import { repositoryLabel } from "../projects/project-sources.js";
 import { displayText } from "../library/resource-presentation.js";
@@ -759,7 +760,7 @@ export function ReviewsPage({
               void run(async () => {
                 await call("activate", {
                   expectedPolicyRevision: catalog.policyRevision,
-                  rules: defaultProjectRules,
+                  rules: activationRules,
                 });
               })
             }

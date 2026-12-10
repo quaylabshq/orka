@@ -321,7 +321,6 @@ async function fixture(
           session: true,
           plan: true,
           skill: true,
-          env: false,
         },
       };
       let profile = JSON.parse(
@@ -850,7 +849,6 @@ test("sharing toggles do not flash buttons and unsaved choices cannot start sync
     session: true,
     plan: true,
     skill: true,
-    env: false,
   });
 });
 
@@ -1276,7 +1274,6 @@ for (const width of [1440, 900])
           .boundingBox()
       )?.height,
     ).toBe(65);
-    await expect(page.getByRole("switch", { name: "ENVs" })).toHaveCount(0);
     await page.screenshot({
       animations: "disabled",
       path: info.outputPath("sharing.png"),
@@ -1370,7 +1367,7 @@ test("profile, projects, sync, background choice, and fresh one-use invites reac
     .filter((c) => c.args.action === "checkpoint")
     .find((c) => c.args.input.step === "syncing")?.args.input;
   expect(consent.reviewed).toBe(true);
-  expect(consent.sharing).toMatchObject({ session: false, env: false });
+  expect(consent.sharing).toMatchObject({ session: false });
   await expect(
     page.getByRole("heading", { name: "Invite teammates", exact: true }),
   ).toBeVisible();

@@ -1,5 +1,4 @@
 @import "./design-system.css";
-@import "./components/env/env.css";
 @import "./components/settings/settings.css";
 @import "./components/connectors/plugin-connections.css";
 
@@ -1227,9 +1226,6 @@
   .project-sharing-choice strong {
     @apply text-label-sm;
   }
-  .project-sharing-description {
-    @apply text-body-xs text-secondary;
-  }
   .create-project-modal .project-sharing-choice {
     padding-block: 4px;
   }
@@ -1814,8 +1810,7 @@
   line-height: var(--body-sm-line-height);
   overflow-wrap: anywhere;
 }
-.workspace-header .sync-status,
-.workspace-header .workspace-repository-filter {
+.workspace-header .sync-status {
   width: auto;
   min-height: var(--button-sm-height);
   height: var(--button-sm-height);
@@ -1827,12 +1822,6 @@
   font-size: var(--button-sm-font-size);
   line-height: var(--button-sm-line-height);
   color: var(--text-primary);
-}
-.workspace-header .workspace-repository-filter {
-  width: 200px;
-}
-.workspace-repository-filter > span {
-  flex: 1;
 }
 .repository-select-trigger > svg {
   flex-shrink: 0;
@@ -1874,9 +1863,7 @@
 .repository-menu-option:focus-visible {
   outline: 1px solid var(--border-focus);
 }
-.workspace-header .sync-status:hover,
-.workspace-header .workspace-repository-filter:hover,
-.workspace-header .workspace-repository-filter[data-state="open"] {
+.workspace-header .sync-status:hover {
   box-shadow: inset 0 0 0 100vmax var(--state-hover);
 }
 .sidebar-collapsed .project-selector {

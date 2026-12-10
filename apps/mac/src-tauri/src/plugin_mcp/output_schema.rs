@@ -183,7 +183,7 @@ pub(crate) fn for_tool(name: &str) -> Option<Value> {
     Some(match name {
         "get_connection_status" => closed(
             json!({
-                "state":{"type":"string","description":"Session state such as approved, idle, pending, denied, reconnect_required, signed_out, busy, or unavailable."},
+                "state":{"type":"string","description":"Session state such as approved, idle, pending, denied, reconnect_required, signed_out, busy, or unavailable. busy and unavailable come without a connection: Orka is busy or closed, and the connector registers on a later call."},
                 "account":{"type":["object","null"],"properties":{"id":{"type":"string"},"email":nullable("string"),"displayName":nullable("string")}},
                 "serviceOrigin":nullable("string"),
                 "pendingCount":{"type":"integer","minimum":0},

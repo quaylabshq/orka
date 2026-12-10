@@ -29,27 +29,6 @@
       "count": 4
     }
   },
-  "apps/mac/src/components/env/apply-dialog.tsx": {
-    "jsx-a11y/label-has-associated-control": {
-      "count": 1
-    },
-    "jsx-a11y/no-autofocus": {
-      "count": 1
-    }
-  },
-  "apps/mac/src/components/env/device-dialog.tsx": {
-    "jsx-a11y/no-autofocus": {
-      "count": 1
-    }
-  },
-  "apps/mac/src/components/env/import-dialog.tsx": {
-    "jsx-a11y/label-has-associated-control": {
-      "count": 1
-    },
-    "jsx-a11y/no-autofocus": {
-      "count": 1
-    }
-  },
   "apps/mac/src/components/inbox/inbox-icons.tsx": {
     "react/no-children-prop": {
       "count": 1
@@ -396,7 +375,7 @@
       "count": 1
     },
     "unicorn/prefer-string-starts-ends-with": {
-      "count": 2
+      "count": 1
     }
   },
   "apps/mac/src/components/workspace/project-home.tsx": {

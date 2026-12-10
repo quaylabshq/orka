@@ -517,9 +517,8 @@ pub fn checkout_of(path: &Path, common: &Path) -> bool {
 }
 
 /// Git's exclude file for the checkout at `root`: `info/exclude` in the Git
-/// folder its worktrees share, which the app's `env::files::exclude` finds
-/// with `git rev-parse --git-path`. Git follows a link there to what it
-/// points to; this path doesn't, so a pull can tell it is one.
+/// folder its worktrees share. Keep a symlink at this path visible so a
+/// pull can detect it and leave the shared file alone.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
     let common = common_dir(root).ok_or("Can't find this checkout's Git exclude file")?;
     Ok(common.join("info").join("exclude"))

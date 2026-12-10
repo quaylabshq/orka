@@ -9,7 +9,7 @@ import { Pool } from "pg";
 import { Store } from "./bridge/store.js";
 import { createApi } from "./bridge/main.js";
 import { Blobs } from "./fixtures/blobs.js";
-import { startEnvMac, type EnvMac } from "./fixtures/env-native.js";
+import { startTestMac, type TestMac } from "./fixtures/native-mac.js";
 
 interface Project {
   id: string;
@@ -28,13 +28,14 @@ interface Snapshot {
   archivedProjects?: Project[];
   inactive?: Project[];
 }
-const enabled = Boolean(process.env.ORKA_ENV_NATIVE_BIN);
+const enabled = Boolean(process.env.ORKA_TEST_NATIVE_BINARY);
 const command = <T = Record<string, unknown>>(
-  mac: EnvMac,
+  mac: TestMac,
   operation: string,
   input: Record<string, unknown> = {},
 ) => mac.request<T>({ action: "project", operation, input });
-const snapshot = (mac: EnvMac) => mac.request<Snapshot>({ action: "snapshot" });
+const snapshot = (mac: TestMac) =>
+  mac.request<Snapshot>({ action: "snapshot" });
 
 async function fixture() {
   const home = await mkdtemp(join(tmpdir(), "orka-project-native-"));
@@ -47,7 +48,7 @@ async function fixture() {
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const url = `http://127.0.0.1:${address.port}`;
-  const macs: EnvMac[] = [];
+  const macs: TestMac[] = [];
   const api = async (
     path: string,
     input?: unknown,
@@ -74,14 +75,13 @@ async function fixture() {
     origin = url,
     sources?: { id: string; name: string }[],
   ) => {
-    const native = await startEnvMac({
+    const native = await startTestMac({
       home,
       name,
       user,
       project,
       url: origin,
       sources,
-      enable: false,
     });
     macs.push(native);
     await command(native, "list");

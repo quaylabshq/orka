@@ -35,8 +35,6 @@ pub(crate) enum UsageEvent {
     Members,
     #[serde(rename = "screen:settings")]
     Settings,
-    #[serde(rename = "screen:envs")]
-    Envs,
     #[serde(rename = "screen:logs")]
     Logs,
     #[serde(rename = "feature:session_resumed")]
@@ -278,7 +276,6 @@ async fn submit_usage(
                     "settings_section_viewed:members" | "member_list_viewed" => UsageEvent::Members,
                     "settings_section_viewed:account" => UsageEvent::Settings,
                     "project_logs_viewed" => UsageEvent::Logs,
-                    "env_list_viewed" => UsageEvent::Envs,
                     "review_approved" | "review_rejected" => UsageEvent::ReviewDecided,
                     value
                         if value.starts_with("settings_")
@@ -553,7 +550,6 @@ mod tests {
             UsageEvent::Settings,
             UsageEvent::SettingsSaved,
             UsageEvent::Members,
-            UsageEvent::Envs,
             UsageEvent::SessionForked,
         ];
         let legacy: Vec<_> = batch
@@ -639,7 +635,6 @@ mod tests {
             "screen:reviews",
             "screen:members",
             "screen:settings",
-            "screen:envs",
             "screen:logs",
             "feature:session_resumed",
             "feature:skill_imported",
