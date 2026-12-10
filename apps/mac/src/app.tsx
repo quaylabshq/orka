@@ -40,6 +40,7 @@ import type { IconGlyph } from "./components/ui/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
 import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
+import { onboardingEvents } from "./components/platform/onboarding-events.js";
 import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
 import { Modal } from "./components/ui/modal.js";
@@ -255,7 +256,10 @@ export function App() {
             <OnboardingButton
               variant="primary"
               wide
-              onClick={() => void workspace.refresh().catch(() => {})}
+              onClick={() => {
+                onboardingEvents.control("startup", "try_again");
+                void workspace.refresh().catch(() => {});
+              }}
             >
               Try again
             </OnboardingButton>

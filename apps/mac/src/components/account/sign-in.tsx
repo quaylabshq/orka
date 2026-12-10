@@ -204,7 +204,13 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
     toast.show({
       kind: "save_connection",
       message: "Couldn’t save your connection.",
-      action: { label: "Try again", onClick: retry },
+      action: {
+        label: "Try again",
+        onClick: () => {
+          used("try_again");
+          retry();
+        },
+      },
     });
   const begin = (method: "github" | "magic-link") => {
     if (method === "magic-link" && !emailShape.test(account.email.trim())) {
@@ -395,6 +401,7 @@ function SignInScreen({ account, run, error, invite }: SignInProps) {
         <OnboardingGhost
           disabled={busy}
           onClick={() => {
+            used("join_cancel");
             setInviteDismissed(true);
             invite?.onCancel();
           }}

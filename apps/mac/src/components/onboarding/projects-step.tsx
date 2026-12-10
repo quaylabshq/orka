@@ -286,7 +286,13 @@ export function ProjectsStep({
       kind: "project_create",
       message: problemText[outcome],
       sticky: true,
-      action: { label: "Try again", onClick: () => setCreating(true) },
+      action: {
+        label: "Try again",
+        onClick: () => {
+          onboardingEvents.control("projects", "try_again");
+          setCreating(true);
+        },
+      },
     });
   };
   const addFolder = () => {
