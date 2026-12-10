@@ -24,8 +24,10 @@ import { ProjectsStep } from "./projects-step.js";
 import { SetupStep } from "./setup-step.js";
 import { SharingStep } from "./sharing-step.js";
 import { AgentsStep, type AgentId } from "./agents-step.js";
+import { InviteStep } from "./invite-step.js";
 import { PromptStep } from "./prompt-step.js";
 import { useAgentActivity, useAgents } from "./use-agents.js";
+import { useInvites } from "./use-invites.js";
 import { OnboardingToastProvider } from "../ui/onboarding/toast.js";
 import {
   countBucket,
@@ -174,11 +176,14 @@ export function Onboarding({
   if (at === "prompt") return <PromptScreen state={state} flow={flow} />;
   if (at && at !== "sharing")
     return (
-      <LegacyOnboarding
-        state={state}
-        flow={{ ...flow, draft: { ...flow.draft, step: "invite" } }}
-        refresh={refresh}
-      />
+      <OnboardingToastProvider
+        key="invite"
+        onShow={(kind) =>
+          onboardingEvents.toast("invite", kind as OnboardingToastKind)
+        }
+      >
+        <InviteScreen state={state} flow={flow} />
+      </OnboardingToastProvider>
     );
   if (at === "sharing" || step === "sharing" || step === "review")
     return (
@@ -207,6 +212,7 @@ export function Onboarding({
 function afterAgents(flow: ReturnType<typeof useOnboarding>) {
   const joined = flow.draft.joinedProjectId;
   if (joined) flow.completeProject(joined);
+  else if (flow.draft.setup === "solo") flow.complete();
   else flow.place("invite");
 }
 
@@ -268,6 +274,37 @@ function PromptScreen({
       onContinue={() => afterAgents(flow)}
       onLater={() => afterAgents(flow)}
       onBack={() => flow.place("agents")}
+    />
+  );
+}
+
+function InviteScreen({
+  state,
+  flow,
+}: {
+  state: Snapshot;
+  flow: ReturnType<typeof useOnboarding>;
+}) {
+  const projects = readableSelection(flow.draft).flatMap((project) =>
+    project.projectId ? [{ id: project.projectId, name: project.name }] : [],
+  );
+  const invites = useInvites(
+    { user: state.user, service: state.config?.apiUrl },
+    projects,
+  );
+  return (
+    <InviteStep
+      projects={projects}
+      emailAvailable={invites.emailAvailable}
+      invited={invites.invited}
+      link={invites.link}
+      sync={syncState(flow.draft)}
+      busy={flow.busy}
+      onChoose={invites.choose}
+      onSend={invites.send}
+      onLink={invites.makeLink}
+      onFinish={flow.complete}
+      onBack={() => flow.place("prompt")}
     />
   );
 }
