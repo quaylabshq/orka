@@ -808,7 +808,9 @@ fn decide_unit(
     Ok(Step::Write(Outcome::Updated, current))
 }
 
-/// The local copy of a file, or of a folder's files, at `relative`.
+/// The local copy of a file, or of a folder's files, at `relative`. A folder
+/// with no files in it, such as one a pull made before it was killed, holds
+/// nothing of yours, so it counts as missing.
 fn local(root: &Path, relative: &str, folder: bool) -> Result<Local> {
     let path = root.join(relative);
     let metadata = match fs::symlink_metadata(&path) {
@@ -835,6 +837,9 @@ fn local(root: &Path, relative: &str, folder: bool) -> Result<Local> {
             return Err(blocked());
         }
         let hashes = files::folder_hashes(&path)?;
+        if hashes.is_empty() {
+            return Ok(Local::Missing);
+        }
         return Ok(Local::Files(
             hashes
                 .into_iter()

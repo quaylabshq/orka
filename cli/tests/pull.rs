@@ -2371,6 +2371,33 @@ fn a_pull_stopped_while_replacing_and_staging_knows_what_it_wrote() {
     assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
 }
 
+/// A pull killed while it writes a file leaves the temporary file it was
+/// writing there. That file is yours, so a skill's folder that has one
+/// counts as changed. Once it is gone, a pull writes the skill in place,
+/// also in the empty folder the killed pull made.
+#[test]
+fn a_skill_folder_a_killed_pull_left_is_written_once_its_temp_file_goes() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    // As if the pull was killed while it wrote the skill's first file.
+    let skill = checkout.root.join(".agents").join("skills").join("review");
+    let written = checkout.read(".agents/skills/review/SKILL.md");
+    fs::remove_dir_all(&skill).unwrap();
+    fs::create_dir_all(skill.join("scripts")).unwrap();
+    fs::write(skill.join(".tmpAbC123"), "Half a skill").unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["path"], ".agents/skills/review");
+    assert_eq!(output["staged"][0]["reason"], "unrecorded");
+
+    fs::remove_file(skill.join(".tmpAbC123")).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(checkout.read(".agents/skills/review/SKILL.md"), written);
+    assert!(!checkout.root.join(".thencee/incoming/skills").exists());
+    assert_eq!(shown(&checkout.root), "");
+}
+
 /// A pull saves its record before it writes anything, so one that can't
 /// save it, here because the record is a symlink, changes nothing.
 #[cfg(unix)]
