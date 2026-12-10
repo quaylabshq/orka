@@ -60,7 +60,7 @@ fn handoff_for(request: &Request) -> Response {
 /// The file a session's handoff gets in `.thencee/handoffs/`: the server's
 /// name, then the session and the revision it holds.
 fn session_file(stem: &str, session: &str) -> String {
-    format!("{stem}-{}-r3.md", &session[..8])
+    format!("{stem}-{session}-r3.md")
 }
 
 /// The file a link's handoff gets: the server's name, then the start of
@@ -178,6 +178,15 @@ fn saves_a_session_in_the_linked_checkout() {
         markdown()
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
+    // So does one whose ID starts the same way.
+    let alike = format!("{}-0000-4000-8000-000000000000", &session()[..8]);
+    let run = home.run(&checkout.root, &["open", &alike, "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
+    assert_eq!(output["alreadySaved"], false);
+    let own = saved(&checkout, &session_file(&stem, &alike));
+    assert_eq!(output["path"], own.to_str().unwrap());
+    assert_eq!(fs::read_to_string(&own).unwrap(), markdown());
 
     // The same session revision again is already saved, since the file's
     // name says what it holds, though the API stamps each copy with when it
@@ -257,7 +266,7 @@ fn without_a_revision_only_the_same_session_handoff_counts_as_saved() {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     let path = saved(
         &checkout,
-        &format!("orka-handoff-{}-{}.md", project(), &session()[..8]),
+        &format!("orka-handoff-{}-{}.md", project(), session()),
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
     let run = home.run(&checkout.root, &["open", session(), "--json"]);

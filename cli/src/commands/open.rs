@@ -257,11 +257,12 @@ fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Resul
         return Err(Error::failed("The server returned an invalid handoff."));
     };
     // The server names the file for the project, so the session and the
-    // revision it holds tell one handoff from another.
+    // revision it holds tell one handoff from another. The whole ID, since
+    // a file there with this name counts as this handoff.
     let revision = body["sources"][0]["revision"].as_u64();
     let mark = match revision {
-        Some(revision) => format!("{}-r{revision}", &session[..8]),
-        None => session[..8].to_owned(),
+        Some(revision) => format!("{session}-r{revision}"),
+        None => session.to_owned(),
     };
     Ok(Handoff {
         filename: file_name(filename, &mark),
