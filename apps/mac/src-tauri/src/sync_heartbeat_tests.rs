@@ -1189,10 +1189,12 @@ async fn a_heartbeat_goes_while_another_process_holds_the_database() {
     assert_eq!(sent["lastRun"]["outcome"], "synced");
 }
 
-/// While another process holds the database, a heartbeat waits for it about
-/// a second in all, not a second for each thing it records, and goes
-/// without what it couldn't record. The answer it couldn't record goes in
-/// with the next heartbeat.
+/// While another process holds the database, a heartbeat waits for it a
+/// second in all, not a second for each thing it records, and goes without
+/// what it couldn't record. The answer it couldn't record goes in with the
+/// next heartbeat. SQLite counts a wait as the time it sleeps, which a busy
+/// machine stretches, so the test reads how long each connection the
+/// heartbeat opens may wait rather than time the heartbeat.
 #[tokio::test]
 async fn a_heartbeat_waits_for_another_processs_writes_a_second_in_all() {
     let (f, service, mut heartbeat) = signed_in().await;
@@ -1206,15 +1208,20 @@ async fn a_heartbeat_waits_for_another_processs_writes_a_second_in_all() {
     finish(&f, &id, Ok(Outcome::Synced));
     let other = db::open().unwrap();
     other.execute_batch("BEGIN IMMEDIATE").unwrap();
-    let started = Instant::now();
+    // The first heartbeat can't record its answer, so the next one has
+    // something to write with each connection it opens, and each write waits
+    // as long as its connection may: that answer, then the outcomes and the
+    // run, then that answer again before its own.
     let news = json!({"requests": [notice(LATER, &[&id], false)]});
-    let sent = next(&mut heartbeat, &service, news).await;
-    let took = started.elapsed();
+    next(&mut heartbeat, &service, news).await;
+    WAITS.take();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    let waits = WAITS.take();
     assert!(sent.get("completed").is_none(), "{sent}");
-    assert!(
-        took > PATIENCE / 2 && took < PATIENCE + Duration::from_millis(800),
-        "{took:?}"
-    );
+    let patience = PATIENCE.as_millis() as i64;
+    assert_eq!(waits.len(), 3, "{waits:?}");
+    assert!(waits[0] > patience / 2, "{waits:?}");
+    assert!(waits.iter().sum::<i64>() <= patience, "{waits:?}");
 
     other.execute_batch("COMMIT").unwrap();
     next(&mut heartbeat, &service, json!({})).await;
@@ -1925,15 +1932,17 @@ fn a_request_finishes_when_a_new_folders_wait_ends_as_its_job_starts() {
     let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
     sign_in(&mut f, &service.origin);
     let id = project(&f);
-    add_new_folder(&f, SyncQueue::now() + 400);
+    let folder = add_new_folder(&f, SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS);
     let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
     answered(&f.db, &json!({}), &handed_out).unwrap();
 
     let interval = crate::sync_schedule::Interval::from_config(&json!({}));
     let mut queue = SyncQueue::new(SyncQueue::now());
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    let wait = format!("source-sync-after:{id}:{folder}");
     let ran = runtime.block_on(queue.run_next(&interval, async |db, job| {
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        // The wait ends once the job has started.
+        db::set(db, &wait, &json!(SyncQueue::now() - 1))?;
         crate::sync::run_job(db, job).await
     }));
     assert!(ran.unwrap());
@@ -2262,9 +2271,8 @@ async fn a_stop_during_a_session_refresh_still_saves_the_rotated_token() {
     let (stopping, stop) = std::sync::mpsc::channel();
     service.meanwhile(move || {
         refreshing.send(()).unwrap();
+        // The service answers once the heartbeats have stopped.
         stop.recv().unwrap();
-        // The stop lands before the service answers.
-        std::thread::sleep(Duration::from_millis(200));
     });
     service.reply(
         200,
@@ -2280,6 +2288,7 @@ async fn a_stop_during_a_session_refresh_still_saves_the_rotated_token() {
     let heartbeats = Heartbeats::start();
     tokio::task::spawn_blocking(move || {
         refresh.recv().unwrap();
+        heartbeats.stop.send_replace(true);
         stopping.send(()).unwrap();
         drop(heartbeats);
     })

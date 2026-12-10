@@ -933,12 +933,27 @@ fn immediate(db: &Connection) -> Result<Transaction<'_>> {
     Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How long, in milliseconds, each connection the heartbeat opened on
+    /// this thread may wait for another process's writes, in the order it
+    /// opened them.
+    static WAITS: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A connection for the heartbeat, whose writes wait for another process's
 /// only until `until`.
 fn patient(scope: &db::CacheScope, until: Instant) -> Result<Connection> {
     let db = scope.open()?;
     db.busy_timeout(until.saturating_duration_since(Instant::now()))
         .map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    WAITS.with_borrow_mut(|waits| {
+        waits.push(
+            db.pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap(),
+        )
+    });
     Ok(db)
 }
 
