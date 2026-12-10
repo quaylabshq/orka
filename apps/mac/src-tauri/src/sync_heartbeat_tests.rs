@@ -1053,6 +1053,62 @@ fn the_worker_counts_an_upload_the_service_refused_as_a_failure() {
     assert_eq!(run.report()["error"], refused);
 }
 
+/// Heartbeats keep their own schedule, so the service hears from this Mac
+/// while a sync runs long or waits for the sync slot. Here another profile
+/// holds the slot the whole time.
+#[test]
+fn heartbeats_go_out_while_another_profile_holds_the_sync_slot() {
+    use fs2::FileExt;
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    db::set(&f.db, "background", &json!(false)).unwrap();
+    SyncQueue::request(&f.db, &project(&f), Priority::User, "sync now").unwrap();
+    let slot = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(db::base_root().unwrap().join("sync-slot.lock"))
+        .unwrap();
+    slot.lock_exclusive().unwrap();
+    // Turning background sync on stops the worker, even when an assertion
+    // fails, after the slot is released.
+    struct Stop<'a>(&'a rusqlite::Connection);
+    impl Drop for Stop<'_> {
+        fn drop(&mut self) {
+            let _ = db::set(self.0, "background", &json!(true));
+        }
+    }
+    let stop = Stop(&f.db);
+    let worker = std::thread::spawn(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::sync::run_mode(true));
+    });
+
+    let waited = Instant::now();
+    while !service.routes().iter().any(|route| route == HEARTBEAT) {
+        assert!(
+            waited.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            service.routes()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The project's sync still waits for the slot.
+    assert!(!service
+        .routes()
+        .iter()
+        .any(|route| route.contains("/v2/sync/p")));
+
+    drop(stop);
+    drop(slot);
+    worker.join().unwrap();
+}
+
 #[test]
 fn a_sync_outside_the_daemon_sends_no_heartbeat() {
     let mut f = Fixture::new();

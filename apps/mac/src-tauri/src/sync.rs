@@ -4479,7 +4479,7 @@ fn network_state() -> String {
     String::new()
 }
 
-async fn run_mode(foreground: bool) {
+pub(crate) async fn run_mode(foreground: bool) {
     let Ok(lock) = db::daemon_lock() else { return };
     if lock.try_lock_exclusive().is_err() {
         return;
@@ -4487,7 +4487,7 @@ async fn run_mode(foreground: bool) {
     let executable_identity = db::executable_identity().unwrap_or_default();
     let mut queue = SyncQueue::new(SyncQueue::now());
     let mut beat = Instant::now();
-    let mut requests = crate::sync_heartbeat::Heartbeat::new();
+    let _heartbeats = crate::sync_heartbeat::Heartbeats::start();
     if let Ok(db) = db::open() {
         let _ = crate::sync_schedule::adopt_default(&db);
     }
@@ -4549,9 +4549,6 @@ async fn run_mode(foreground: bool) {
         if !onboarding_active && !user.is_empty() && Instant::now() >= beat {
             let _ = heartbeat().await;
             beat = Instant::now() + Duration::from_secs(60);
-        }
-        if !onboarding_active && !user.is_empty() {
-            requests.beat().await;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }

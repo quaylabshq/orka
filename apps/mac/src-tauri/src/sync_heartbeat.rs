@@ -1,6 +1,6 @@
 //! The sync heartbeat. While Orka runs, it tells a service that advertises
-//! `syncHeartbeat: 1`, about once a minute, which projects this Mac syncs and
-//! how far each has pulled. The answer names the projects that changed since
+//! `syncHeartbeat: 1`, about once a minute and whatever the syncs are doing,
+//! which projects this Mac syncs and how far each has pulled. The answer names the projects that changed since
 //! and those the account joined, and hands out the sync requests made for
 //! this Mac. Each queues the jobs that bring this Mac up to date, and the next
 //! heartbeats report how each request ended and the jobs that ran since. One
@@ -46,8 +46,66 @@ const ERROR_LIMIT: usize = 500;
 const STOPPED: &str = "Sync was stopped on this Mac.";
 const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run full syncs.";
 
+/// The heartbeats of one background worker, on a thread of their own, so a
+/// long sync, or another profile holding the sync slot, doesn't hold them
+/// up. Dropping it stops them, and cancels one that is out.
+pub(crate) struct Heartbeats {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Heartbeats {
+    pub(crate) fn start() -> Self {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let thread = std::thread::Builder::new()
+            .name("sync heartbeat".into())
+            .spawn(|| {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(async {
+                    let mut heartbeat = Heartbeat::new();
+                    tokio::select! {
+                        _ = stopped => {}
+                        () = async {
+                            loop {
+                                heartbeat.beat().await;
+                                tokio::time::sleep(Duration::from_secs(1)).await;
+                            }
+                        } => {}
+                    }
+                });
+            })
+            .ok();
+        Self {
+            stop: Some(stop),
+            thread,
+        }
+    }
+}
+
+impl Drop for Heartbeats {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Whether an account is signed in and past onboarding, as the worker syncs.
+fn signed_in() -> bool {
+    db::open().is_ok_and(|db| {
+        db::get(&db, "user").is_ok_and(|user| user.as_str().is_some_and(|id| !id.is_empty()))
+            && !crate::onboarding::snapshot(&db).is_ok_and(|state| state["active"] == true)
+    })
+}
+
 /// The heartbeat of one background worker.
-pub(crate) struct Heartbeat {
+struct Heartbeat {
     due: Instant,
     /// The earliest the next early heartbeat may go. One goes when a job
     /// finished a sync request, so its outcome doesn't wait for `due`.
@@ -63,7 +121,7 @@ pub(crate) struct Heartbeat {
 }
 
 impl Heartbeat {
-    pub(crate) fn new() -> Self {
+    fn new() -> Self {
         Self {
             due: Instant::now(),
             early: Instant::now(),
@@ -75,10 +133,11 @@ impl Heartbeat {
 
     /// Sends a heartbeat when one is due, or early, at most every 10 seconds,
     /// when a job finished a sync request. A heartbeat that fails waits for
-    /// the next regular one.
-    pub(crate) async fn beat(&mut self) {
+    /// the next regular one. None goes while no account is signed in, or
+    /// during onboarding.
+    async fn beat(&mut self) {
         let early = Instant::now() < self.due;
-        if early && (Instant::now() < self.early || !self.outcome_ready()) {
+        if (early && (Instant::now() < self.early || !self.outcome_ready())) || !signed_in() {
             return;
         }
         match self.send().await {
