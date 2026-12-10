@@ -364,8 +364,7 @@ fn capturable_adds_only_restorable_deletions_to_active_projects() {
     assert_eq!(count(crate::projects::CAPTURE_ONLY), 1);
     crate::projects::require_capture(&f.db, &f.id, "memory").unwrap();
     assert!(crate::projects::require_sharing(&f.db, &f.id, "memory").is_err());
-    project["sharing"] =
-        json!({"memory":false,"skill":true,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":true,"session":false,"plan":true});
     db::upsert(&f.db, "projects", &f.id, "", &project).unwrap();
     assert!(crate::projects::require_capture(&f.db, &f.id, "memory").is_err());
 }
@@ -1065,8 +1064,14 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
     f.edit_memory("Recoverable held edit");
     assert!(matches!(f.run_job().await, Some(Outcome::Captured)));
     let held = f.outbox()[0]["id"].as_str().unwrap().to_string();
-    assert!(f.db.queued_changes(&f.id, false).unwrap());
-    assert!(!f.db.queued_changes(&f.id, true).unwrap());
+    let check = |purging| {
+        f.db.require_no_pending_work(&f.id, purging, "deleting this project")
+    };
+    assert_eq!(
+        check(false).unwrap_err(),
+        "Sync queued changes before deleting this project."
+    );
+    assert!(check(true).is_ok());
 
     db::set(
         &f.db,
@@ -1074,7 +1079,12 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
         &json!({"header":{"manifest":{"projectId":f.id}}}),
     )
     .unwrap();
-    assert!(f.db.queued_changes(&f.id, true).unwrap());
+    assert!(check(true)
+        .unwrap_err()
+        .contains("The encrypted data remains on this device."));
+    assert!(check(false)
+        .unwrap_err()
+        .contains("The encrypted data remains on this device."));
     f.db.execute(
         "DELETE FROM meta WHERE key='env:test:pending:publication'",
         [],
@@ -1085,7 +1095,10 @@ async fn explicit_purge_preserves_local_captures_and_guards_other_pending_work()
         [&f.id],
     )
     .unwrap();
-    assert!(f.db.queued_changes(&f.id, true).unwrap());
+    assert_eq!(
+        check(true).unwrap_err(),
+        "Sync queued changes before deleting this project."
+    );
     f.db.execute("DELETE FROM outbox WHERE id='older'", [])
         .unwrap();
 

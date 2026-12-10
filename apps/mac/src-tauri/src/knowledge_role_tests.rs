@@ -13,7 +13,7 @@ async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
         &json!({"apiUrl": format!("http://{}", listener.local_addr().unwrap())}),
     )
     .unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap();
     crate::auth::test_session(
         &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
@@ -84,8 +84,7 @@ fn a_consumers_scan_shares_nothing_and_keeps_the_sharing_choices_on_this_mac() {
         f.project["role"] = json!("member");
         f.project["knowledgeRoles"] = json!(true);
         f.project["knowledgeRole"] = json!(role);
-        f.project["sharing"] =
-            json!({"memory":true,"skill":true,"session":true,"plan":true,"env":false});
+        f.project["sharing"] = json!({"memory":true,"skill":true,"session":true,"plan":true});
         db::upsert(&f.db, "projects", &id, &id, &f.project).unwrap();
         // The catalog the last sync saw: a consumer reads, a contributor publishes.
         let access = if role == "consumer" {

@@ -16,7 +16,6 @@ mod db;
 mod desktop_usage;
 mod device_metadata;
 mod doctor;
-mod env;
 mod git_artifacts;
 mod global_skills;
 mod governance;
@@ -75,6 +74,8 @@ mod sync_schedule;
 mod team_compact_session;
 #[cfg(test)]
 mod test_http;
+#[cfg(any(test, debug_assertions))]
+mod test_support;
 #[cfg(all(test, unix))]
 mod tests;
 mod transcript;
@@ -106,12 +107,6 @@ impl host::Host for DesktopHost {
     }
     fn account_changed(&self) {
         transcript::close_all();
-    }
-    fn env_enabled(&self) -> bool {
-        env::enabled()
-    }
-    fn clear_env(&self) {
-        env::clear();
     }
     fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
         desktop_usage::native_event(account, origin, name);
@@ -180,9 +175,13 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "--orka-doctor") {
         std::process::exit(doctor::Doctor::run());
     }
+    // Older API acceptance suites still use the former name for this debug harness.
     #[cfg(debug_assertions)]
-    if args.get(1).is_some_and(|a| a == "--orka-env-test") {
-        env::test_support::run();
+    if args
+        .get(1)
+        .is_some_and(|a| matches!(a.as_str(), "--orka-native-test" | "--orka-env-test"))
+    {
+        test_support::run();
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-agent") {
@@ -477,7 +476,6 @@ fn main() {
                 onboarding::onboarding_command_view,
                 commands::open_legal_link,
                 commands::open_web_link,
-                env::env_command,
                 governance::governance_command,
                 profiles::profile_list,
                 profiles::open_profile,
@@ -609,7 +607,6 @@ fn main() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 updates::clean_exit();
-                env::clear();
             }
         });
 }

@@ -31,10 +31,6 @@ pub(crate) trait Host: Sync {
     fn account_changing(&self, reason: &str) -> Result<()>;
     /// Runs after the signed-in account or the service changed.
     fn account_changed(&self);
-    /// Whether this build offers ENVs.
-    fn env_enabled(&self) -> bool;
-    /// Discards the ENV drafts held in memory.
-    fn clear_env(&self);
     /// Records a usage event for `account` at the service `origin`.
     fn record_usage(&self, account: &str, origin: &str, name: &'static str);
     /// Whether an app update is being installed, so background sync waits.

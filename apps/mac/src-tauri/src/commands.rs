@@ -23,8 +23,8 @@ const PENDING_UPLOADS: &str = "(SELECT count(*) FROM outbox WHERE project=projec
 const LAST_PROJECT_ID: &str = "lastProjectId";
 static PROJECT_SELECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static LAST_PROJECT_SELECTION: Mutex<[u64; 2]> = Mutex::new([0, 0]);
-const PENDING_ENV_PUBLICATIONS: &str =
-    "(SELECT count(*) FROM meta WHERE ? AND key LIKE 'env:%:pending:%'
+// Kept for inactive-project safeguards while historical encrypted rows are retained.
+const LEGACY_PENDING_PUBLICATIONS: &str = "(SELECT count(*) FROM meta WHERE key LIKE 'env:%:pending:%'
       AND json_extract(value,'$.sourceRemoval') IS NULL
       AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 
@@ -69,11 +69,11 @@ pub fn snapshot() -> Result<Value> {
     let mut inactive = db::rows(
         &db,
         &format!(
-            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{PENDING_ENV_PUBLICATIONS})
+            "SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS},'$.pendingEnvPublications',{LEGACY_PENDING_PUBLICATIONS})
              FROM projects WHERE coalesce(json_extract(value,'$.hidden'),0)=0 AND NOT ({}) ORDER BY json_extract(value,'$.name')",
             projects::ACTIVE
         ),
-        &[&true],
+        &[],
     )?;
     for project in &mut inactive {
         project["pendingChanges"] = json!(
@@ -146,7 +146,7 @@ pub fn snapshot() -> Result<Value> {
         "projects":projects, "lastProjectId":db::get(&db,LAST_PROJECT_ID)?, "inactive":inactive, "deletedProjects":deleted_projects, "archivedProjects":archived_projects, "localSkills":local_skills,
         "privateItems":crate::private_cloud::saved(&db)?,
         "projectSelectionEpoch":PROJECT_SELECTION_EPOCH.fetch_add(1, Ordering::Relaxed) + 1,
-        "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}+{PENDING_ENV_PUBLICATIONS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[&crate::env::enabled()])?,
+        "managedProjects":db::rows(&db,&format!("SELECT json_set(value,'$.pendingChanges',{PENDING_UPLOADS}) FROM projects ORDER BY json_extract(value,'$.name')"),&[])?,
         "resources":resources, "bindings":scoped("bindings")?, "conflicts":scoped("conflicts")?,
         "drafts":scoped("drafts")?,
         "governance":db::rows(&db,&format!("SELECT json_object('projectId',substr(key,12),'catalog',json(value)) FROM meta WHERE key LIKE 'governance:%' AND substr(key,12) IN ({visible})"),&[])?,

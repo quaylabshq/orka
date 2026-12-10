@@ -498,7 +498,6 @@ impl DetachProject for Connection {
             params![db::now(), project_id],
         )
         .map_err(|e| e.to_string())?;
-        crate::host::get().clear_env();
         Ok(())
     }
 }
@@ -1005,8 +1004,10 @@ async fn submit_memory_suggestion(
 }
 #[tauri::command]
 pub async fn governance_command(action: String, input: Value) -> Result<Value> {
-    if !crate::host::get().env_enabled() && (input["class"] == "env" || action == "replace-env") {
-        return Err("ENV support is disabled".into());
+    // This shared command forwards operations to older servers. Retired
+    // operations must stay unavailable even if such a server still accepts them.
+    if input["class"] == "env" || action == "replace-env" {
+        return Err("Unsupported resource category".into());
     }
     let _lock = if action == "reconcile-history" {
         Some(projects::wait_for_lock(std::time::Duration::from_secs(

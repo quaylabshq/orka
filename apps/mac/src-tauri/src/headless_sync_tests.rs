@@ -338,7 +338,7 @@ fn read(stream: &mut std::net::TcpStream) -> (String, String, Vec<u8>) {
 fn sign_in(f: &mut Fixture, origin: &str) -> String {
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     crate::auth::test_session(&json!({
         "user": {"id": owner},
         "access_token": "test-token",
@@ -376,12 +376,6 @@ impl crate::host::Host for Updates {
     }
     fn account_changed(&self) {
         crate::test_host().account_changed();
-    }
-    fn env_enabled(&self) -> bool {
-        crate::test_host().env_enabled()
-    }
-    fn clear_env(&self) {
-        crate::test_host().clear_env();
     }
     fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
         crate::test_host().record_usage(account, origin, name);

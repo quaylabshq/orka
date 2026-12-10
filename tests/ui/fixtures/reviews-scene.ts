@@ -185,7 +185,6 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
         ],
         resourceRules: [],
         resourceCount: 1,
-        envSets: [],
         requests,
       };
       const state = scene.bindings ?? "none";

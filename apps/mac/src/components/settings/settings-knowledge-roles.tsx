@@ -1,7 +1,7 @@
 import { LockIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { visibleRequest } from "../../lib/features.js";
 import { createRequestId } from "../../lib/request-id.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import type { KnowledgeRole, ProjectMember } from "../../types.js";
 import { knowledgeRoleNames } from "../access/knowledge-roles.js";
 import { PermissionSelect } from "../access/permission-select.js";
@@ -47,7 +47,7 @@ export function ReviewRoles({
   call: ProjectCall;
   user: string | null;
   members?: ProjectMember[];
-  itemName: (resourceId: string) => string;
+  itemName: (resourceId: string) => string | undefined;
   online: boolean;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
@@ -59,6 +59,11 @@ export function ReviewRoles({
   onLost: () => void;
 }) {
   const [preview, setPreview] = useState(initial);
+  const accessRequests = preview.accessRequests.filter(visibleRequest);
+  const resourceRules = preview.resourceRules.flatMap((rule) => {
+    const title = itemName(rule.resourceId);
+    return title === undefined ? [] : [{ ...rule, title }];
+  });
   const [choices, setChoices] = useState(
     () =>
       Object.fromEntries(
@@ -241,7 +246,7 @@ export function ReviewRoles({
                     <span className="settings-migration-line">
                       {seatReason(seat)}
                     </span>
-                    {seatNotes(seat, role, ENV_ENABLED).map((note) => (
+                    {seatNotes(seat, role).map((note) => (
                       <span
                         key={note}
                         className="settings-migration-line"
@@ -295,11 +300,11 @@ export function ReviewRoles({
           )}
         </section>
       )}
-      {preview.accessRequests.length > 0 && (
+      {accessRequests.length > 0 && (
         <section aria-label="Pending access requests">
           <h3>Pending access requests</h3>
           <ul>
-            {preview.accessRequests.map((request) => (
+            {accessRequests.map((request) => (
               <li key={request.id}>
                 {name(request.author)} · {request.title}
               </li>
@@ -308,13 +313,13 @@ export function ReviewRoles({
           <p>These requests close. Roles decide who can publish.</p>
         </section>
       )}
-      {preview.resourceRules.length > 0 && (
+      {resourceRules.length > 0 && (
         <section aria-label="Rules on items">
           <h3>Rules on items</h3>
           <ul>
-            {preview.resourceRules.map((rule) => (
+            {resourceRules.map((rule) => (
               <li key={`${rule.resourceId}:${rule.userId}`}>
-                {name(rule.userId)} · {itemName(rule.resourceId)} ·{" "}
+                {name(rule.userId)} · {rule.title} ·{" "}
                 {existingAccessNames[rule.rule.mode]}
               </li>
             ))}

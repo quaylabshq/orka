@@ -1714,8 +1714,7 @@ fn refresh_catalog(
             continue;
         }
         source["catalogOnly"] = json!(true);
-        source["sharing"] =
-            json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+        source["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
         source["sharing"][kind] = json!(true);
         source["catalogGeneration"] = json!(generation);
         let source_id = source["sourceId"].as_str().unwrap_or("");

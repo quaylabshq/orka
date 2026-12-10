@@ -15,7 +15,7 @@ impl Service {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
-        crate::env::test_support::install_memory_keychain();
+        crate::test_support::install_memory_keychain();
         let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
         crate::auth::test_session(
             &json!({"user":{"id":owner},"access_token":"fixture","refresh_token":"fixture"}),
@@ -82,8 +82,7 @@ fn plan_body(plan: &Value) -> Value {
 /// this Mac until someone shares them or saves them as Only me.
 fn local_only() -> Fixture {
     let mut f = Fixture::new();
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     f
 }
 

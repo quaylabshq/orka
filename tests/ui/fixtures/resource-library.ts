@@ -374,7 +374,6 @@ export async function resourceLibraryFixture(
                     session: options.automaticSessions ?? false,
                     plan: false,
                     skill: false,
-                    env: false,
                   },
                   path: options.withoutRepositories
                     ? "/synthetic/library/desktop"

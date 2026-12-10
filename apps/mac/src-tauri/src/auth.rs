@@ -517,7 +517,6 @@ impl crate::host::TokenSource for SessionTokens {
 }
 
 pub fn sign_out() -> Result<()> {
-    crate::env::clear();
     cancel()?;
     remove("supabase-session")?;
     db::guest()

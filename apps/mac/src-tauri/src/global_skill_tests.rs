@@ -238,11 +238,7 @@ fn global_skills_scan_nested_roots_deduplicate_links_and_report_unsafe_packages_
         skills.iter().find(|s| s["name"] == "unsafe").unwrap()["error"]
             .as_str()
             .unwrap()
-            .contains(if crate::env::enabled() {
-                "ENV"
-            } else {
-                "Secret files"
-            })
+            .contains("Secret files")
     );
     assert!(
         skills.iter().find(|s| s["name"] == "linked-asset").unwrap()["error"]
@@ -499,13 +495,8 @@ fn global_skills_add_imports_other_assistants_skills_into_the_two_project_mirror
         assert_eq!(packages::directory(&f.root.join(folder)).unwrap(), before);
     }
 
-    let secret_files = if crate::env::enabled() {
-        "ENV"
-    } else {
-        "Secret files"
-    };
     for (name, expected) in [
-        ("secret", secret_files),
+        ("secret", "Secret files"),
         ("linked", "symlink"),
         ("large", "size limits"),
     ] {

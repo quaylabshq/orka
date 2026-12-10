@@ -1,13 +1,12 @@
 use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi, CredentialPersistence};
+#[cfg(debug_assertions)]
 use serde_json::{json, Value};
+#[cfg(debug_assertions)]
+use std::io::{BufRead, Write};
 use std::{
     any::Any,
     collections::BTreeMap,
-    io::{BufRead, Write},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::{Arc, Mutex},
 };
 use zeroize::Zeroizing;
 
@@ -16,15 +15,6 @@ struct Builder(Secrets);
 struct MemoryCredential {
     name: String,
     secrets: Secrets,
-}
-static LOCKED: AtomicBool = AtomicBool::new(false);
-fn unlocked() -> keyring::Result<()> {
-    if LOCKED.load(Ordering::SeqCst) {
-        return Err(keyring::Error::NoStorageAccess(Box::new(
-            std::io::Error::other("Test Keychain locked"),
-        )));
-    }
-    Ok(())
 }
 impl CredentialBuilderApi for Builder {
     fn build(
@@ -47,7 +37,6 @@ impl CredentialBuilderApi for Builder {
 }
 impl CredentialApi for MemoryCredential {
     fn set_secret(&self, value: &[u8]) -> keyring::Result<()> {
-        unlocked()?;
         self.secrets
             .lock()
             .unwrap()
@@ -55,7 +44,6 @@ impl CredentialApi for MemoryCredential {
         Ok(())
     }
     fn get_secret(&self) -> keyring::Result<Vec<u8>> {
-        unlocked()?;
         self.secrets
             .lock()
             .unwrap()
@@ -64,7 +52,6 @@ impl CredentialApi for MemoryCredential {
             .ok_or(keyring::Error::NoEntry)
     }
     fn delete_credential(&self) -> keyring::Result<()> {
-        unlocked()?;
         self.secrets
             .lock()
             .unwrap()
@@ -82,6 +69,14 @@ pub(crate) fn install_memory_keychain() {
     )))));
 }
 
+#[cfg(debug_assertions)]
+fn field<'a>(value: &'a Value, name: &str) -> crate::db::Result<&'a str> {
+    value[name]
+        .as_str()
+        .ok_or_else(|| format!("Missing {name}"))
+}
+
+#[cfg(debug_assertions)]
 pub fn run() {
     if std::env::var_os("ORKA_TEST_HOME").is_none() {
         eprintln!("Isolated test home required");
@@ -97,7 +92,7 @@ pub fn run() {
                 .map_err(|_| "Invalid test input")?;
             match input["action"].as_str().unwrap_or("") {
                 "cloud" => runtime.block_on(crate::commands::run_cloud_action(
-                    super::field(&input, "operation")?.into(),
+                    field(&input, "operation")?.into(),
                     input["input"].clone(),
                     None,
                 )),
@@ -109,24 +104,24 @@ pub fn run() {
                     input["input"].clone(),
                 )),
                 "settings" => runtime.block_on(crate::settings::settings_command(
-                    super::field(&input, "operation")?.into(),
+                    field(&input, "operation")?.into(),
                     input["context"].clone(),
                     input.get("input").cloned(),
                 )),
                 "onboarding" => runtime.block_on(crate::onboarding::onboarding_command(
-                    super::field(&input, "operation")?.into(),
+                    field(&input, "operation")?.into(),
                     input["input"].clone(),
                     input.get("context").cloned(),
                 )),
                 "disconnect-source" => runtime
                     .block_on(crate::sources::disconnect_project_source(
-                        super::field(&input, "projectId")?.into(),
-                        super::field(&input, "sourceId")?.into(),
+                        field(&input, "projectId")?.into(),
+                        field(&input, "sourceId")?.into(),
                     ))
                     .map(|_| json!({})),
                 "start-source-sync" => crate::sources::start_source_sync(
-                    super::field(&input, "projectId")?.into(),
-                    super::field(&input, "sourceId")?.into(),
+                    field(&input, "projectId")?.into(),
+                    field(&input, "sourceId")?.into(),
                 )
                 .map(|_| json!({})),
                 "switch-service" => {
@@ -145,8 +140,8 @@ pub fn run() {
                     }
                     crate::auth::test_session(&session)?;
                     let db = crate::db::open()?;
-                    let id = super::field(&input, "projectId")?;
-                    let mut project = json!({"id":id,"name":"ENV native test","path":input["path"],"role":"member"});
+                    let id = field(&input, "projectId")?;
+                    let mut project = json!({"id":id,"name":"Orka native test","path":input["path"],"role":"member"});
                     if let Some(sources) = input["sources"].as_array() {
                         let mut sources = sources.clone();
                         for source in &mut sources {
@@ -166,18 +161,18 @@ pub fn run() {
                     Ok(json!({}))
                 }
                 "repository" => runtime.block_on(crate::repositories::repository_command(
-                    super::field(&input, "operation")?.into(),
+                    field(&input, "operation")?.into(),
                     input["input"].clone(),
                     serde_json::from_value(input["context"].clone())
                         .map_err(|error| error.to_string())?,
                 )),
                 "plugin" => runtime.block_on(crate::plugin_mcp::call(
-                    super::field(&input, "tool")?,
+                    field(&input, "tool")?,
                     &input["input"],
                 )),
                 "plugin-authorization" => {
                     runtime.block_on(crate::plugin_connection::plugin_authorization(
-                        super::field(&input, "operation")?.into(),
+                        field(&input, "operation")?.into(),
                         input["input"].clone(),
                     ))
                 }
@@ -195,7 +190,7 @@ pub fn run() {
                 }
                 #[cfg(unix)]
                 "antigravity-plugin" => {
-                    crate::plugin_update::test_antigravity(super::field(&input, "operation")?)
+                    crate::plugin_update::test_antigravity(field(&input, "operation")?)
                 }
                 "plugin-refresh" => crate::auth::test_session(&input["session"]).map(|_| json!({})),
                 "plugin-sign-out" => crate::commands::sign_out().map(|_| json!({})),
@@ -206,12 +201,8 @@ pub fn run() {
                         .into(),
                     input["input"].clone(),
                 )),
-                "env" => runtime.block_on(super::env_command(
-                    super::field(&input, "operation")?.into(),
-                    input["input"].clone(),
-                )),
                 "handoff-candidates" => crate::handoffs::candidates_command(
-                    super::field(&input, "sessionId")?,
+                    field(&input, "sessionId")?,
                     serde_json::from_value::<Option<crate::transcript::SessionSnapshotSelection>>(
                         input["sessionSnapshot"].clone(),
                     )
@@ -229,14 +220,14 @@ pub fn run() {
                     input["serviceOrigin"].as_str().map(str::to_owned),
                 )),
                 "revoke-handoff" => runtime.block_on(crate::handoffs::revoke_with(
-                    super::field(&input, "id")?.into(),
+                    field(&input, "id")?.into(),
                     input["accountId"].as_str().map(str::to_owned),
                     input["serviceOrigin"].as_str().map(str::to_owned),
                 )),
                 "snapshot" => crate::commands::snapshot(),
                 "connect-sources" => runtime
                     .block_on(crate::sources::connect_project_sources(
-                        super::field(&input, "projectId")?.into(),
+                        field(&input, "projectId")?.into(),
                         input["paths"]
                             .as_array()
                             .ok_or("Choose folders")?
@@ -252,8 +243,7 @@ pub fn run() {
                     .map(|_| json!({})),
                 "global-scan" => {
                     let db = crate::db::open()?;
-                    let project =
-                        crate::governance::project(&db, super::field(&input, "projectId")?)?;
+                    let project = crate::governance::project(&db, field(&input, "projectId")?)?;
                     let project = crate::sources::select(&project, input["sourceId"].as_str())?;
                     serde_json::to_value(crate::global_skills::scan(&db, &project)?)
                         .map_err(|error| error.to_string())
@@ -261,10 +251,9 @@ pub fn run() {
                 "global-add" => {
                     let _lock = crate::projects::lock()?;
                     let db = crate::db::open()?;
-                    let project =
-                        crate::governance::project(&db, super::field(&input, "projectId")?)?;
+                    let project = crate::governance::project(&db, field(&input, "projectId")?)?;
                     let project = crate::sources::select(&project, input["sourceId"].as_str())?;
-                    crate::global_skills::add(&db, &project, super::field(&input, "skillId")?)
+                    crate::global_skills::add(&db, &project, field(&input, "skillId")?)
                 }
                 "global-add-many" => {
                     let ids = input["skillIds"]
@@ -278,7 +267,7 @@ pub fn run() {
                         })
                         .collect::<crate::db::Result<Vec<_>>>()?;
                     crate::global_skills::add_many_when_ready(
-                        super::field(&input, "projectId")?,
+                        field(&input, "projectId")?,
                         &ids,
                         input["sourceId"].as_str(),
                         std::time::Duration::from_secs(5),
@@ -286,21 +275,20 @@ pub fn run() {
                 }
                 "codex-skills" => crate::native::Rpc::connect()?.call(
                     "skills/list",
-                    json!({"cwds":[super::field(&input, "path")?],"forceReload":false}),
+                    json!({"cwds":[field(&input, "path")?],"forceReload":false}),
                 ),
                 "session-action" => crate::commands::session_action(
-                    super::field(&input, "id")?.into(),
-                    super::field(&input, "operation")?.into(),
+                    field(&input, "id")?.into(),
+                    field(&input, "operation")?.into(),
                     None,
                     None,
                 )
                 .map(|_| json!({})),
                 "sync" => runtime.block_on(crate::sync::once()).map(|_| json!({})),
                 "logout" => crate::auth::sign_out().map(|_| json!({})),
-                "locked" => {
-                    LOCKED.store(input["value"] == true, Ordering::SeqCst);
-                    Ok(json!({}))
-                }
+                // The older encrypted publication suite uses this response to
+                // skip desktop cases when run against a current debug binary.
+                "env" => Err("ENV support is disabled".into()),
                 _ => Err("Unknown test operation".into()),
             }
         })();

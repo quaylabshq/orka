@@ -516,7 +516,7 @@ export function useOnboarding(
           step: "syncing",
           selected,
           reviewed: true,
-          sharing: { ...current.current.sharing, env: false },
+          sharing: current.current.sharing,
         });
       } else await checkpoint({ step: "retrying" });
       const connected = recordConnected
@@ -587,12 +587,9 @@ export function useOnboarding(
       updateChoices((value) => ({
         sourceChoices: { ...value.sourceChoices, [path]: id },
       })),
-    setSharing: (
-      kind: keyof Omit<OnboardingDraft["sharing"], "env">,
-      enabled: boolean,
-    ) =>
+    setSharing: (kind: keyof OnboardingDraft["sharing"], enabled: boolean) =>
       updateChoices((value) => ({
-        sharing: { ...value.sharing, [kind]: enabled, env: false },
+        sharing: { ...value.sharing, [kind]: enabled },
       })),
     find: () => void run(() => find()),
     chooseFolder,

@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn project_removal_clears_only_its_frozen_pending_session_snapshots() {
+fn project_removal_clears_its_frozen_session_snapshots_and_preserves_retired_publications() {
     let f = Fixture::new();
     let id = f.project["id"].as_str().unwrap();
     db::set(
@@ -16,12 +16,20 @@ fn project_removal_clears_only_its_frozen_pending_session_snapshots() {
         &json!({"source":{"projectId":"other"}}),
     )
     .unwrap();
-    db::set(&f.db, "env:trust", &json!({"projectId":id})).unwrap();
+    let pending = json!({
+        "header": {"manifest": {"projectId": id}},
+        "ciphertext": "retained encrypted fixture"
+    });
+    db::set(&f.db, "env:fixture:pending:value", &pending).unwrap();
     crate::projects::remove_local(&f.db, id).unwrap();
     assert!(db::get(&f.db, "sessionCopy:removed").unwrap().is_null());
     assert_eq!(
         db::get(&f.db, "sessionCopy:other").unwrap()["source"]["projectId"],
         "other"
+    );
+    assert_eq!(
+        db::get(&f.db, "env:fixture:pending:value").unwrap(),
+        pending
     );
 }
 

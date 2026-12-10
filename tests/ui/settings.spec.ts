@@ -1780,9 +1780,20 @@ test("retained restrictions resolve content and source names with readable acces
       { resourceId: "known-memory", userId: "member", rule: { mode: "read" } },
       { resourceId: "source-one", userId: "admin", rule: { mode: "hidden" } },
       {
+        resourceId: "historical-env-set",
+        userId: "member",
+        rule: { mode: "hidden" },
+      },
+      {
         resourceId: "unavailable-resource",
         userId: "missing-member",
         rule: { mode: "suggest" },
+      },
+    ];
+    current.settingsCatalog.envSets = [
+      {
+        resourceId: "historical-env-set",
+        title: "Historical test publication",
       },
     ];
     const resource = {
@@ -1807,9 +1818,12 @@ test("retained restrictions resolve content and source names with readable acces
     ];
   });
   await button(settings, "Permissions").click();
-  await settings
-    .getByText("Retained file and source restrictions (3)", { exact: true })
-    .click();
+  const summary = settings.getByText(
+    "Retained file and source restrictions (3)",
+    { exact: true },
+  );
+  await expect(summary).toBeVisible();
+  await summary.click();
   const list = settings.locator(".settings-restrictions");
   const memory = list
     .getByRole("listitem")
@@ -1831,6 +1845,8 @@ test("retained restrictions resolve content and source names with readable acces
   await expect(unavailable).toContainText("ID: unavailable-resource");
   await expect(unavailable).toContainText("Suggest changes for approval");
   await expect(list).not.toContainText("Other project content");
+  await expect(list).not.toContainText("Historical test publication");
+  await expect(list).not.toContainText("historical-env-set");
 });
 
 for (const navigateAway of [false, true])
