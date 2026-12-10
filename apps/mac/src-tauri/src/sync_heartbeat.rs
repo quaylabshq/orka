@@ -148,7 +148,8 @@ struct Heartbeat {
     registered: Option<(String, String)>,
     /// Each account's joined projects that refreshed the project list.
     joined: HashSet<(String, String)>,
-    /// The answers this Mac couldn't record yet, in the order they came.
+    /// The answers this Mac couldn't record yet, for any account, in the
+    /// order they came.
     unsaved: Vec<Unsaved>,
     /// How heartbeats fail, while they do.
     failing: Option<String>,
@@ -326,40 +327,44 @@ impl Heartbeat {
             }
         })?;
         self.registered = None;
+        let sent = ["completed", "lastRun"]
+            .into_iter()
+            .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
+            .collect();
+        self.unsaved.push(Unsaved {
+            owner: owner.to_owned(),
+            origin: origin.to_owned(),
+            at: Instant::now(),
+            sent: Value::Object(sent),
+            answer: answer.clone(),
+            recorded: false,
+        });
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
-            let sent = ["completed", "lastRun"]
-                .into_iter()
-                .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
-                .collect();
-            self.unsaved.push(Unsaved {
-                owner: owner.to_owned(),
-                origin: origin.to_owned(),
-                at: Instant::now(),
-                sent: Value::Object(sent),
-                answer: answer.clone(),
-                recorded: false,
-            });
             self.save(&scope, owner, origin, Instant::now() + left);
         }
         Ok(Some(spacing(&answer)))
     }
 
-    /// Records the answers this Mac hasn't recorded yet, in the order they
-    /// came, and keeps those it can't record, as while another process holds
-    /// the database, for the next heartbeat. An answer is about the account
-    /// that sent its heartbeat, so one for another account is dropped, as is
-    /// one older than the service waits for a request's outcome. Its writes
-    /// wait for another process's only until `until`.
+    /// Records the answers for `owner` at `origin` this Mac hasn't recorded
+    /// yet, in the order they came, and keeps those it can't record, as while
+    /// another process holds the database, for the next heartbeat. An answer
+    /// is about the account that sent its heartbeat, so one for another
+    /// account waits until that account is selected again. One older than
+    /// the service waits for a request's outcome is dropped. Its writes wait
+    /// for another process's only until `until`.
     fn save(&mut self, scope: &db::CacheScope, owner: &str, origin: &str, until: Instant) {
         let lifetime = Duration::from_millis(LIFETIME as u64);
-        self.unsaved.retain(|kept| {
-            kept.owner == owner && kept.origin == origin && kept.at.elapsed() < lifetime
-        });
+        self.unsaved.retain(|kept| kept.at.elapsed() < lifetime);
         let Ok(db) = patient(scope, until) else {
             return;
         };
-        while let Some(kept) = self.unsaved.first_mut() {
+        let mut at = 0;
+        while let Some(kept) = self.unsaved.get_mut(at) {
+            if kept.owner != owner || kept.origin != origin {
+                at += 1;
+                continue;
+            }
             // First, as the service hands out each request once.
             if !kept.recorded && answered(&db, &kept.sent, &kept.answer).is_err() {
                 break;
@@ -369,7 +374,7 @@ impl Heartbeat {
             if self.refresh(&db, owner, &joined).is_err() {
                 break;
             }
-            self.unsaved.remove(0);
+            self.unsaved.remove(at);
         }
         if let Ok(requests) = load(&db) {
             self.holding = !requests.is_empty();

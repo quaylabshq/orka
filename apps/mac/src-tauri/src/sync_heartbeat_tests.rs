@@ -1306,11 +1306,13 @@ async fn an_answer_forgets_only_the_run_its_heartbeat_sent() {
 }
 
 /// The answer to a heartbeat is about the account that sent it. One that
-/// arrives after a switch to another account changes neither account.
+/// arrives after a switch to another account changes neither account, and
+/// is recorded once its account is selected again.
 #[tokio::test]
-async fn an_answer_that_arrives_after_an_account_switch_changes_nothing() {
+async fn an_answer_that_arrives_after_an_account_switch_waits_for_its_account() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     collect(&mut heartbeat, &service, vec![]).await;
     service.meanwhile(|| start_session(&uuid::Uuid::new_v4().to_string()));
     let news = json!({"requests": [notice(REQUEST, &[&id], false)], "changed": [id]});
@@ -1321,6 +1323,45 @@ async fn an_answer_that_arrives_after_an_account_switch_changes_nothing() {
         assert!(load(db).unwrap().is_empty());
         assert!(!SyncQueue::queued(db, &id).unwrap());
     }
+
+    start_session(&owner);
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
+/// An answer this Mac couldn't record before a switch to another account
+/// waits for its account through the other account's heartbeats.
+#[tokio::test]
+async fn an_answer_kept_through_an_account_switch_is_recorded_for_its_account() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    collect(&mut heartbeat, &service, vec![]).await;
+    let other = Arc::new(Mutex::new(db::open().unwrap()));
+    let holding = Arc::clone(&other);
+    service.meanwhile(move || {
+        holding
+            .lock()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+    });
+    let news = json!({"requests": [notice(REQUEST, &[&id], false)]});
+    next(&mut heartbeat, &service, news).await;
+    other.lock().unwrap().execute_batch("COMMIT").unwrap();
+
+    start_session(&uuid::Uuid::new_v4().to_string());
+    let switched = db::open().unwrap();
+    db::set(&switched, "onboardingComplete", &json!(true)).unwrap();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+    assert!(load(&switched).unwrap().is_empty());
+    assert!(!SyncQueue::queued(&switched, &id).unwrap());
+
+    start_session(&owner);
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
 }
 
 /// A request waiting on a job someone cancelled reports the stop, also when
