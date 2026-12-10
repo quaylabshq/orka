@@ -9,7 +9,6 @@ use std::{
 };
 
 static CURRENT: OnceLock<String> = OnceLock::new();
-static ARGUMENTS: OnceLock<Vec<String>> = OnceLock::new();
 
 pub fn validate(name: &str) -> Result<()> {
     if name.is_empty()
@@ -46,19 +45,11 @@ pub fn initialize(args: &mut Vec<String>) -> Result<()> {
     validate(&name)?;
     CURRENT
         .set(name)
-        .map_err(|_| "Profile is already selected")?;
-    let _ = ARGUMENTS.set(args.clone());
-    Ok(())
+        .map_err(|_| "Profile is already selected".into())
 }
 
 pub fn current() -> &'static str {
     CURRENT.get().map(String::as_str).unwrap_or("default")
-}
-
-/// The process's arguments without its `--profile` selection. Empty until
-/// `initialize` succeeds.
-pub fn arguments() -> &'static [String] {
-    ARGUMENTS.get().map_or(&[], Vec::as_slice)
 }
 
 /// Tells the engine where Orka keeps its data and where the selected

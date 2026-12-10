@@ -2,7 +2,10 @@ use crate::{db, sync};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    sync::LazyLock,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        LazyLock,
+    },
     time::{Duration, Instant},
 };
 use tokio::sync::Mutex;
@@ -355,24 +358,28 @@ pub(crate) fn lifecycle(config: &Value, event: &'static str) {
         }
     });
 }
+static CONTEXT_CALL: AtomicBool = AtomicBool::new(false);
 static CLI_OUTCOME: std::sync::OnceLock<(String, String, &'static str)> =
     std::sync::OnceLock::new();
 
-/// Sends the outcome of a governance action. An agent's `--orka-context`
-/// call exits as soon as it prints its result, so it holds the outcome for
-/// `finish_context` instead. Agents start that call with `--profile <name>`,
-/// so its command is read without the profile selection, as `main` reads it.
+/// Marks this process as an agent's `--orka-context` call, which exits as
+/// soon as it prints its result. From then on, `governance_event` holds the
+/// outcome for `finish_context` instead of sending it in the background.
+pub(crate) fn start_context() {
+    CONTEXT_CALL.store(true, Ordering::Relaxed);
+}
+
+/// Sends the outcome of a governance action, or holds it for
+/// `finish_context` after `start_context`.
 pub(crate) fn governance_event(account: &str, origin: &str, name: &'static str) {
-    if crate::profiles::arguments()
-        .get(1)
-        .is_some_and(|arg| arg == "--orka-context")
-    {
+    if CONTEXT_CALL.load(Ordering::Relaxed) {
         let _ = CLI_OUTCOME.set((account.to_owned(), origin.to_owned(), name));
     } else {
         native_event(account, origin, name);
     }
 }
 
+/// Sends the outcome held since `start_context`, waiting up to 750 ms.
 pub(crate) async fn finish_context() {
     if let Some((account, origin, name)) = CLI_OUTCOME.get() {
         let event = UsageEvent::Catalogue(CatalogueSignal((*name).to_owned()));
@@ -660,25 +667,22 @@ mod tests {
         }
     }
 
-    /// Checks whether a process started with `arguments` holds a governance
-    /// outcome for `finish_context`. Runs `outcome_case` in a new test
-    /// process, since each process selects its profile once.
-    fn check_outcome(arguments: &[&str], held: bool) {
+    /// Records a governance outcome in a new test process, after
+    /// `start_context` if `context`, and checks that it's held for
+    /// `finish_context` exactly then. Runs `outcome_case` in a new process,
+    /// because the hold lasts for the rest of a process.
+    fn check_outcome(context: bool) {
         let module = module_path!().split_once("::").map_or("", |(_, path)| path);
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &format!("{module}::outcome_case")])
             .args(["--ignored", "--test-threads=1"])
-            .env(
-                "ORKA_OUTCOME_CASE",
-                json!({"arguments": arguments, "held": held}).to_string(),
-            )
-            .env_remove("ORKA_PROFILE")
+            .env("ORKA_OUTCOME_CONTEXT", context.to_string())
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             output.status.success() && stdout.contains("1 passed"),
-            "{arguments:?}: {stdout}{}",
+            "context {context}: {stdout}{}",
             String::from_utf8_lossy(&output.stderr)
         );
     }
@@ -686,30 +690,28 @@ mod tests {
     #[test]
     #[ignore = "Runs in a fresh process started by the outcome tests"]
     fn outcome_case() {
-        let Ok(case) = std::env::var("ORKA_OUTCOME_CASE") else {
+        let Ok(context) = std::env::var("ORKA_OUTCOME_CONTEXT") else {
             return;
         };
-        let case: Value = serde_json::from_str(&case).unwrap();
-        let mut args: Vec<String> = serde_json::from_value(case["arguments"].clone()).unwrap();
-        crate::profiles::initialize(&mut args).unwrap();
+        let context = context == "true";
+        if context {
+            start_context();
+        }
         governance_event("agent", "http://127.0.0.1:9", "context_retrieved");
-        assert_eq!(CLI_OUTCOME.get().is_some(), case["held"] == true);
+        assert_eq!(CLI_OUTCOME.get().is_some(), context);
     }
 
+    /// `main`'s `--orka-context` branch calls `start_context` before it runs
+    /// the agent's action.
     #[test]
-    fn desktop_usage_holds_an_agent_context_outcome_with_any_profile_selection() {
-        check_outcome(&["orka", "--profile", "work", "--orka-context"], true);
-        check_outcome(&["orka", "--orka-context"], true);
-        check_outcome(&["orka", "--orka-context", "--profile", "work"], true);
+    fn desktop_usage_holds_the_outcome_of_an_agent_context_call() {
+        check_outcome(true);
     }
 
+    /// Nothing else calls `start_context`, so the app, hooks and the plugin
+    /// send outcomes as they happen.
     #[test]
     fn desktop_usage_sends_outcomes_at_once_outside_an_agent_context_call() {
-        check_outcome(&["orka"], false);
-        check_outcome(&["orka", "--profile", "work"], false);
-        // Not a profile selection, so `main` opens the app.
-        check_outcome(&["orka", "--profile=work", "--orka-context"], false);
-        // An argument's value isn't the command.
-        check_outcome(&["orka", "--orka-hook", "--orka-context"], false);
+        check_outcome(false);
     }
 }

@@ -269,6 +269,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-context") {
+        desktop_usage::start_context();
         let mut raw = String::new();
         let _ = std::io::stdin().take(2_000_000).read_to_string(&mut raw);
         let result = serde_json::from_str::<serde_json::Value>(&raw)
