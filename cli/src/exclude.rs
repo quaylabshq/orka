@@ -252,22 +252,36 @@ pub fn update(
     })
 }
 
-/// How long a pull waits for another to finish with the exclude file.
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a pull waits for another to finish with the exclude file, or
+/// with its checkout.
+pub const WAIT: Duration = Duration::from_secs(10);
 
-/// Git's exclude file, held by one pull at a time: an OS lock on a file
-/// beside it. The file stays; the lock goes when this is dropped, or when the
-/// process ends, also when it is stopped with Ctrl-C.
-struct Lock(fs::File);
+/// The file beside Git's exclude file that a pull locks.
+const EXCLUDE_LOCK: &str = "thencee-exclude.lock";
+
+/// What one pull at a time holds, such as Git's exclude file: an OS lock on
+/// a file, for the exclude file one beside it. The file stays; the lock
+/// goes when this is dropped, or when the process ends, also when it is
+/// stopped with Ctrl-C.
+pub struct Lock(fs::File);
 
 impl Lock {
-    /// Takes the lock, waiting up to `wait` for another pull to let it go.
-    /// `None` when the file system can't lock the file: the pull goes on
-    /// without it. In a repository shared with a `group`, the group may
-    /// write the lock's file too, as Git lets it write its own, so every
-    /// member's pull can lock it.
+    /// Takes the lock on Git's exclude `file`, as `on` does.
     fn take(file: &Path, wait: Duration, group: bool) -> Result<Option<Lock>> {
-        let path = file.with_file_name("thencee-exclude.lock");
+        Lock::on(
+            &file.with_file_name(EXCLUDE_LOCK),
+            wait,
+            group,
+            "another thencee pull is updating it",
+        )
+    }
+
+    /// Takes the lock on the file at `path`, waiting up to `wait` for another
+    /// pull to let it go; `busy` says why it couldn't. `None` when the file
+    /// system can't lock the file: the pull goes on without it. In a
+    /// repository shared with a `group`, the group may write the lock's file
+    /// too, as Git lets it write its own, so every member's pull can lock it.
+    pub fn on(path: &Path, wait: Duration, group: bool, busy: &str) -> Result<Option<Lock>> {
         // Most file systems lock a file opened only to read, so a lock file
         // only someone else can write, such as an earlier thencee's in a
         // repository shared with a group, is opened to read.
@@ -275,7 +289,7 @@ impl Lock {
             .write(true)
             .create(true)
             .truncate(false)
-            .open(&path)
+            .open(path)
         {
             Ok(lock) => {
                 if group {
@@ -284,31 +298,26 @@ impl Lock {
                 (lock, false)
             }
             Err(error) => (
-                fs::File::open(&path).map_err(|_| {
-                    Error::failed(format!("Can't open {}: {error}", display(&path)))
-                })?,
+                fs::File::open(path)
+                    .map_err(|_| Error::failed(format!("Can't open {}: {error}", display(path))))?,
                 true,
             ),
         };
         let deadline = Instant::now() + wait;
         loop {
-            match try_lock(&lock) {
+            match try_lock(&lock, path) {
                 Ok(()) => return Ok(Some(Lock(lock))),
                 Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     thread::sleep(Duration::from_millis(20));
                 }
-                Err(fs::TryLockError::WouldBlock) => {
-                    return Err(Error::failed(
-                        "another thencee pull is updating it".to_owned(),
-                    ))
-                }
+                Err(fs::TryLockError::WouldBlock) => return Err(Error::failed(busy.to_owned())),
                 Err(fs::TryLockError::Error(error)) if cant_lock(&error, read_only) => {
                     return Ok(None)
                 }
                 Err(fs::TryLockError::Error(error)) => {
                     return Err(Error::failed(format!(
                         "Can't lock {}: {error}",
-                        display(&path)
+                        display(path)
                     )))
                 }
             }
@@ -316,18 +325,21 @@ impl Lock {
     }
 }
 
-/// Tries to take the lock on `lock` once. Debug builds fail with the OS
-/// error that `THENCEE_TEST_LOCK_ERROR` names, as a file system that can't
-/// lock files would, since tests can't mount one.
-fn try_lock(lock: &fs::File) -> std::result::Result<(), fs::TryLockError> {
+/// Tries to take the lock on `lock`, the file at `path`, once. For the one
+/// beside Git's exclude file, debug builds fail with the OS error that
+/// `THENCEE_TEST_LOCK_ERROR` names, as a file system that can't lock files
+/// would, since tests can't mount one.
+fn try_lock(lock: &fs::File, path: &Path) -> std::result::Result<(), fs::TryLockError> {
     // Unit tests honour it in release builds too.
     #[cfg(any(debug_assertions, test))]
     if let Some(code) = std::env::var("THENCEE_TEST_LOCK_ERROR")
         .ok()
         .and_then(|code| code.parse().ok())
+        .filter(|_| path.ends_with(EXCLUDE_LOCK))
     {
         return Err(fs::TryLockError::Error(io::Error::from_raw_os_error(code)));
     }
+    let _ = path;
     lock.try_lock()
 }
 

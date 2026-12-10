@@ -14,7 +14,9 @@ use std::{
     collections::BTreeMap,
     fs,
     path::Path,
+    process::Stdio,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
@@ -2371,31 +2373,241 @@ fn a_pull_stopped_while_replacing_and_staging_knows_what_it_wrote() {
     assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
 }
 
-/// A pull killed while it writes a file leaves the temporary file it was
-/// writing there. That file is yours, so a skill's folder that has one
-/// counts as changed. Once it is gone, a pull writes the skill in place,
-/// also in the empty folder the killed pull made.
+/// How a pull is stopped on the way.
+#[derive(Clone, Copy)]
+enum Stop {
+    /// Killed, as `kill -9` or a crash does.
+    Kill,
+    /// With SIGINT, as Ctrl-C does.
+    #[cfg(unix)]
+    Interrupt,
+}
+
+/// Runs a pull that stops for good, as `stop` says, with the file it writes
+/// at `path`, which holds `text`, written to a temporary file but not yet
+/// moved into place.
+fn stopped_before_moving(home: &Home, checkout: &Checkout, path: &str, text: &str, stop: Stop) {
+    let wait = format!("wait:{path}");
+    let mut child = home
+        .command(&checkout.root, &["pull"], &[("THENCEE_TEST_MOVE", &wait)])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Wherever the pull writes it.
+    fn find(folder: &Path, text: &str) -> Option<std::path::PathBuf> {
+        fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                return (name != ".git").then(|| find(&path, text)).flatten();
+            }
+            let held = fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes());
+            (name.starts_with(".tmp") && held).then_some(path)
+        })
+    }
+    let waiting = || find(&checkout.root, text);
+    // The file that stays there is the one the pull waits to move: others
+    // with the same text, as a skill's other copy, move on at once.
+    let deadline = Instant::now() + Duration::from_secs(50);
+    let mut seen: Option<(std::path::PathBuf, Instant)> = None;
+    loop {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the pull ended before it moved {path}"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the pull never waited to move {path}"
+        );
+        match (waiting(), &seen) {
+            (Some(name), Some((before, since))) if name == *before => {
+                if since.elapsed() > Duration::from_millis(300) {
+                    break;
+                }
+            }
+            (found, _) => seen = found.map(|name| (name, Instant::now())),
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    match stop {
+        Stop::Kill => child.kill().unwrap(),
+        #[cfg(unix)]
+        Stop::Interrupt => {
+            let pid = libc::pid_t::try_from(child.id()).unwrap();
+            // SAFETY: kill only sends a signal to the child, which is ours.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+        }
+    }
+    assert!(!child.wait().unwrap().success());
+}
+
+/// The files in `.thencee/tmp/`, where a pull writes each file first.
+fn temporary(checkout: &Checkout) -> usize {
+    fs::read_dir(checkout.root.join(".thencee").join("tmp"))
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+/// A pull writes each file in `.thencee/tmp/`, which Git never sees, and
+/// then moves it into place. So a pull killed on the way leaves no file Git
+/// can commit, and the next pull empties that folder.
 #[test]
-fn a_skill_folder_a_killed_pull_left_is_written_once_its_temp_file_goes() {
+fn a_pull_killed_while_it_writes_leaves_nothing_git_can_commit() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    stopped_pull(&home, &checkout);
-    // As if the pull was killed while it wrote the skill's first file.
-    let skill = checkout.root.join(".agents").join("skills").join("review");
-    let written = checkout.read(".agents/skills/review/SKILL.md");
-    fs::remove_dir_all(&skill).unwrap();
-    fs::create_dir_all(skill.join("scripts")).unwrap();
-    fs::write(skill.join(".tmpAbC123"), "Half a skill").unwrap();
-    let output = pull(&home, &checkout);
-    assert_eq!(output["staged"][0]["path"], ".agents/skills/review");
-    assert_eq!(output["staged"][0]["reason"], "unrecorded");
+    let text = project.text(AGENTS);
+    // Not `.thencee/memory/instructions/AGENTS.md`.
+    stopped_before_moving(&home, &checkout, "app/AGENTS.md", &text, Stop::Kill);
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert_eq!(temporary(&checkout), 1);
+    assert_eq!(shown(&checkout.root), "");
 
-    fs::remove_file(skill.join(".tmpAbC123")).unwrap();
     let output = pull(&home, &checkout);
     assert_eq!(output["staged"], json!([]));
-    assert_eq!(checkout.read(".agents/skills/review/SKILL.md"), written);
-    assert!(!checkout.root.join(".thencee/incoming/skills").exists());
+    assert_eq!(output["yours"], json!([]));
+    assert_eq!(checkout.read("AGENTS.md"), text);
+    assert_eq!(temporary(&checkout), 0);
     assert_eq!(shown(&checkout.root), "");
+}
+
+/// The same for a pull stopped with Ctrl-C while it writes a skill: the
+/// skill's folder holds nothing of yours, so the next pull writes the rest
+/// of it in place rather than staging it as changed.
+#[cfg(unix)]
+#[test]
+fn a_skill_a_pull_stopped_with_ctrl_c_was_writing_holds_nothing_of_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let (_, check) = project.texts(SKILL).remove(1);
+    let path = ".agents/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, path, &check, Stop::Interrupt);
+    let skill = checkout.root.join(".agents").join("skills").join("review");
+    assert_eq!(files(&skill).into_keys().collect::<Vec<_>>(), ["SKILL.md"]);
+    assert_eq!(shown(&checkout.root), "");
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(checkout.read(path), check);
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// And a team deletion removes the part of a skill that a killed pull
+/// wrote: the file it was writing isn't in the skill's folder to keep it.
+#[test]
+fn a_skill_a_killed_pull_was_writing_goes_when_the_team_deletes_it() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let (_, check) = project.texts(SKILL).remove(1);
+    let path = ".agents/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, path, &check, Stop::Kill);
+    project.delete(SKILL);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kept"], json!([]));
+    assert_eq!(output["removed"], json!([".agents/skills/review/SKILL.md"]));
+    let skill = checkout.root.join(".agents").join("skills").join("review");
+    assert!(!skill.exists() || files(&skill).is_empty());
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A file that can't move from `.thencee/tmp/` into place, as when its
+/// folder is on another file system, fails alone and says why, naming the
+/// file, never the temporary one, which goes.
+#[test]
+fn a_file_that_cant_move_into_place_fails_alone() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // EXDEV, or on Windows ERROR_NOT_SAME_DEVICE.
+    let code = if cfg!(windows) { "17" } else { "18" };
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_MOVE", &format!("{code}:app/AGENTS.md"))],
+    );
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let failed = &run.json()["failed"];
+    assert_eq!(failed.as_array().unwrap().len(), 1, "{failed}");
+    assert_eq!(failed[0]["path"], "AGENTS.md");
+    assert_eq!(
+        failed[0]["reason"],
+        format!(
+            "Can't write {}: it is on another file system than the checkout's .thencee folder, \
+             where thencee writes each file before it moves it into place",
+            checkout.root.join("AGENTS.md").display()
+        )
+    );
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert_eq!(checkout.read("docs/CLAUDE.md"), project.text(DOCS));
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A pull writes every file through `.thencee/`, so where that is a file,
+/// or a link that may lead into another checkout, it stops before it
+/// changes anything, and says what to do.
+#[test]
+fn a_thencee_file_or_link_stops_a_pull_before_it_changes_anything() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let own = checkout.root.join(".thencee");
+    let stopped = |home: &Home| {
+        let run = home.run(&checkout.root, &["pull"]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert_eq!(
+            run.stderr,
+            format!(
+                "thencee: {} is a symlink or a file, so thencee left it alone. A pull writes \
+                 every file through that folder, so this one changed nothing: move it aside, \
+                 then pull again.\n",
+                own.display()
+            )
+        );
+        assert!(!checkout.root.join("AGENTS.md").exists());
+        assert!(!record(&checkout).exists());
+    };
+    checkout.write(".thencee", "Mine.\n");
+    stopped(&home);
+    assert_eq!(checkout.read(".thencee"), "Mine.\n");
+    #[cfg(unix)]
+    {
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::remove_file(&own).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), &own).unwrap();
+        stopped(&home);
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+}
+
+/// One pull at a time changes a checkout: a second one waits for the first
+/// to finish.
+#[test]
+fn a_second_pull_in_a_checkout_waits_for_the_first() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let folder = record(&checkout).parent().unwrap().to_path_buf();
+    fs::create_dir_all(&folder).unwrap();
+    let lock = fs::File::create(folder.join("pull.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut child = home
+        .command(&checkout.root, &["pull"], &[])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    lock.unlock().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the pull didn't finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
 /// A pull saves its record before it writes anything, so one that can't
@@ -3153,25 +3365,6 @@ fn thencees_folder_hides_itself() {
     fs::remove_file(checkout.root.join(".thencee/.gitignore")).unwrap();
     pull(&home, &checkout);
     assert!(!checkout.root.join(".thencee/.gitignore").exists());
-}
-
-/// A pull that can't write `.thencee/.gitignore`, here because `.thencee` is
-/// a file, says so and what hides the folder until then.
-#[test]
-fn a_pull_that_cant_hide_thencees_folder_says_so() {
-    let project = Project::start(false);
-    let (home, checkout) = linked(&project);
-    checkout.write(".thencee", "Mine.\n");
-    let run = home.run(&checkout.root, &["pull", "--json"]);
-    assert_eq!(
-        run.json()["warnings"],
-        json!([format!(
-            "Couldn't write .thencee/.gitignore: {} is a symlink or a file, so thencee left \
-             it alone. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
-            checkout.root.join(".thencee").display()
-        )])
-    );
-    assert_eq!(checkout.read(".thencee"), "Mine.\n");
 }
 
 /// Pulls in several worktrees at once keep each other's blocks: one pull at

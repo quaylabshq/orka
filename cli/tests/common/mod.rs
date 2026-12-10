@@ -249,7 +249,9 @@ impl Home {
         self.run_with(cwd, args, &[])
     }
 
-    pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
+    /// thencee with `args` in `cwd`, with this home and none of your
+    /// settings, and the `variables` set.
+    pub fn command(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_thencee"));
         command
             .args(args)
@@ -261,6 +263,7 @@ impl Home {
             .env_remove("THENCEE_SERVER")
             .env_remove("THENCEE_TEST_LOCK_ERROR")
             .env_remove("THENCEE_TEST_STOP")
+            .env_remove("THENCEE_TEST_MOVE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
         // The run gets none of your settings, and no browser of yours.
@@ -268,6 +271,11 @@ impl Home {
         for (name, value) in variables {
             command.env(name, value);
         }
+        command
+    }
+
+    pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {
+        let mut command = self.command(cwd, args, variables);
         // A run that blocks fails its test instead of hanging the suite.
         let mut child = command
             .stdin(Stdio::null())

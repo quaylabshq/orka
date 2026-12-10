@@ -164,20 +164,43 @@ fn walk_directories(base: &Path, target: &Path, create: bool) -> Result<()> {
 /// one 0644 less what the umask takes away, as Git's template gives its
 /// exclude file.
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    write(path, bytes, true).map(|_| ())
+    write(
+        path,
+        bytes,
+        Mode::Replace,
+        path.parent().ok_or("Missing parent folder")?,
+    )
+    .map(|_| ())
 }
 
 /// Like `atomic`, but never replaces anything at `path`, even something that
 /// appears while it writes: `false` says something was there.
 pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
-    write(path, bytes, false)
+    write(
+        path,
+        bytes,
+        Mode::Create,
+        path.parent().ok_or("Missing parent folder")?,
+    )
 }
 
-fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
-    let parent = path.parent().ok_or("Missing parent folder")?;
-    let failed =
-        |error: io::Error| Error::failed(format!("Can't write {}: {error}", display(path)));
-    if replace && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+/// What `write` does with what is at its path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Replaces a file there, but never a symlink.
+    Replace,
+    /// Never replaces anything.
+    Create,
+}
+
+/// Writes `bytes` to a temporary file in `temp` and moves it to `path`. Its
+/// errors name `path`, never the temporary file.
+fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
+    let failed = |error: io::Error| {
+        Error::failed(format!("Can't write {}: {}", display(path), plain(error)))
+    };
+    if mode == Mode::Replace
+        && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
     {
         return Err(Error::failed(format!(
             "{} is a symlink, so thencee left it alone",
@@ -188,9 +211,9 @@ fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
     #[cfg(unix)]
     let created = tempfile::Builder::new()
         .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o644))
-        .tempfile_in(parent);
+        .tempfile_in(temp);
     #[cfg(not(unix))]
-    let created = tempfile::NamedTempFile::new_in(parent);
+    let created = tempfile::NamedTempFile::new_in(temp);
     let mut staged = created.map_err(failed)?;
     // A file that is there, such as Git's exclude file in a folder shared
     // with a group, keeps its mode, which the umask may not allow.
@@ -203,8 +226,18 @@ fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
     }
     io::Write::write_all(&mut staged, bytes).map_err(failed)?;
     staged.as_file().sync_all().map_err(failed)?;
-    if replace {
-        staged.persist(path).map_err(|error| failed(error.error))?;
+    if mode == Mode::Replace {
+        let moved = match move_error_for_tests(path) {
+            Some(error) => Err(error),
+            None => staged.persist(path).map(drop).map_err(|error| error.error),
+        };
+        moved.map_err(|error| match error.kind() {
+            io::ErrorKind::CrossesDevices => Error::failed(format!(
+                "Can't write {}: it is on another file system than the checkout's .thencee folder, where thencee writes each file before it moves it into place",
+                display(path)
+            )),
+            _ => failed(error),
+        })?;
     } else if let Err(error) = staged.persist_noclobber(path) {
         return match error.error.kind() {
             io::ErrorKind::AlreadyExists => Ok(false),
@@ -212,10 +245,47 @@ fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
         };
     }
     #[cfg(unix)]
-    fs::File::open(parent)
+    fs::File::open(path.parent().ok_or("Missing parent folder")?)
         .and_then(|folder| folder.sync_all())
         .map_err(failed)?;
     Ok(true)
+}
+
+/// The OS error alone: tempfile's errors also name the temporary file.
+fn plain(error: io::Error) -> io::Error {
+    let inner = error
+        .get_ref()
+        .and_then(|inner| inner.source())
+        .and_then(|source| source.downcast_ref::<io::Error>())
+        .and_then(io::Error::raw_os_error);
+    match inner.or(error.raw_os_error()) {
+        Some(code) => io::Error::from_raw_os_error(code),
+        None => io::Error::from(error.kind()),
+    }
+}
+
+/// Debug builds hold up the move into place of a file whose path ends with
+/// what `THENCEE_TEST_MOVE` names after its colon, since tests can't time a
+/// kill or mount a file system: `wait` waits a minute, so a test can kill
+/// the pull with the file written but not yet in place, then exits with 9,
+/// and a number fails the move with that OS error, as moving a file
+/// between file systems does.
+fn move_error_for_tests(path: &Path) -> Option<io::Error> {
+    #[cfg(any(debug_assertions, test))]
+    if let Some((what, _)) = std::env::var("THENCEE_TEST_MOVE")
+        .ok()
+        .as_deref()
+        .and_then(|value| value.split_once(':'))
+        .filter(|(_, name)| path.ends_with(name))
+    {
+        if what == "wait" {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            std::process::exit(9);
+        }
+        return what.parse().ok().map(io::Error::from_raw_os_error);
+    }
+    let _ = path;
+    None
 }
 
 /// Whether thencee can add and replace files in `folder`: it adds one
@@ -235,11 +305,20 @@ pub fn writable(folder: &Path) -> io::Result<()> {
     fs::remove_file(&probe)
 }
 
+/// Where a pull writes each file of the checkout before it moves it into
+/// place: in thencee's own folder, which its `.gitignore` hides. So a pull
+/// that stops on the way, also one killed or stopped with Ctrl-C, leaves no
+/// file Git can commit and none in a skill's folder. Each pull empties it.
+pub const TEMP: &str = ".thencee/tmp";
+
 /// Mirrors `packages::write_file`: safe parent folders, atomic bytes, and the
-/// package's executable bit on Unix.
+/// package's executable bit on Unix. Unlike the app, it writes the bytes in
+/// `TEMP` of the checkout at `base` first.
 pub fn write_file(base: &Path, path: &Path, bytes: &[u8], executable: bool) -> Result<()> {
     safe_directory(base, path.parent().ok_or("Missing parent folder")?)?;
-    atomic(path, bytes)?;
+    let temp = base.join(TEMP);
+    safe_directory(base, &temp)?;
+    write(path, bytes, Mode::Replace, &temp)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -441,6 +520,48 @@ mod tests {
         std::os::unix::fs::symlink(&secret, &link).unwrap();
         assert!(write_file(root.path(), &link, b"overwrite", false).is_err());
         assert_eq!(fs::read(&secret).unwrap(), b"keep");
+    }
+
+    /// A file goes through `TEMP`, so nothing but the file itself lands
+    /// where it goes, also for a pull that stops on the way.
+    #[test]
+    fn files_are_written_through_thencees_own_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("dir").join("a.md");
+        write_file(root.path(), &target, b"a", false).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"a");
+        let names = |folder: &Path| -> Vec<_> {
+            fs::read_dir(folder)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect()
+        };
+        assert_eq!(names(&root.path().join("dir")), ["a.md"]);
+        assert!(names(&root.path().join(TEMP)).is_empty());
+    }
+
+    /// Errors name the file being written, never the temporary file, whose
+    /// name means nothing to you.
+    #[test]
+    fn errors_name_the_file_never_the_temporary_one() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("AGENTS.md");
+        let missing = root.path().join("missing");
+        let theirs = tempfile::NamedTempFile::new_in(&missing).unwrap_err();
+        assert!(theirs.to_string().contains(&display(&missing)), "{theirs}");
+        let error = write(&path, b"a", Mode::Replace, &missing).unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with(&format!("Can't write {}: ", display(&path))),
+            "{}",
+            error.message
+        );
+        assert!(
+            !error.message.contains(&display(&missing)),
+            "{}",
+            error.message
+        );
     }
 
     #[test]

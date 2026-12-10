@@ -104,6 +104,9 @@ pub fn pull() -> Result<Output> {
         review: false,
     });
 
+    // One pull at a time in a checkout, from here on.
+    let _pulling = apply::hold(&root)?;
+    apply::ready_own_folder(&root)?;
     let record = apply::load(&root)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan

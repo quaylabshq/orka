@@ -18,6 +18,7 @@
 //! its record again still knows which files it wrote (`load`).
 
 use crate::error::{Error, Result};
+use crate::exclude::Lock;
 use crate::files::{self, digest};
 use crate::git;
 use crate::layout::{Target, Unit, INCOMING_SKILLS};
@@ -165,6 +166,60 @@ pub fn mark(root: &Path, id: &str) -> bool {
     path.parent()
         .is_some_and(|folder| files::safe_directory(root, folder).is_ok())
         && files::create(&path, format!("{id}\n").as_bytes()).unwrap_or(false)
+}
+
+/// Holds the checkout at `root` for one pull, so a second one there waits
+/// for it: an OS lock on a file beside the record. `None` where the file
+/// system can't lock files.
+pub fn hold(root: &Path) -> Result<Option<Lock>> {
+    let folder = record_folder(root)?;
+    fs::create_dir_all(&folder)
+        .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(&folder))))?;
+    let busy = "Another thencee pull is running in this checkout, so this one changed nothing. Pull again once it is done.";
+    Lock::on(
+        &folder.join("pull.lock"),
+        crate::exclude::WAIT,
+        git::shared_with_group(root),
+        busy,
+    )
+    .map_err(|error| {
+        if error.message == busy {
+            return error;
+        }
+        Error::failed(format!(
+            "{}. A pull holds that lock while it changes the checkout, so this one changed nothing.",
+            error.message.trim_end_matches('.')
+        ))
+    })
+}
+
+/// Readies thencee's own folder in the checkout at `root` for a pull, which
+/// writes every file through it (`files::TEMP`). One that is a link or a
+/// file stops the pull before it changes anything, and what a pull that
+/// stopped on the way left in `files::TEMP` goes.
+pub fn ready_own_folder(root: &Path) -> Result<()> {
+    let own = root.join(".thencee");
+    if fs::symlink_metadata(&own).is_err() {
+        return Ok(());
+    }
+    files::check_existing_directory(root, &own).map_err(|error| {
+        Error::failed(format!(
+            "{}. A pull writes every file through that folder, so this one changed nothing: move it aside, then pull again.",
+            error.message.trim_end_matches('.')
+        ))
+    })?;
+    let temp = root.join(files::TEMP);
+    let removed = match fs::symlink_metadata(&temp) {
+        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&temp),
+        Ok(_) => fs::remove_file(&temp),
+        Err(_) => Ok(()),
+    };
+    removed.map_err(|error| {
+        Error::failed(format!(
+            "Can't empty {}: {error}. A pull writes every file through it, so this one changed nothing.",
+            display(&temp)
+        ))
+    })
 }
 
 /// The record of the last pull in the checkout at `root`, if there is one
