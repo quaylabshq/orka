@@ -334,6 +334,14 @@ pub(crate) fn wait_for_shared_lock(timeout: Duration) -> Result<Option<File>> {
     }
 }
 
+/// [`wait_for_shared_lock`] off the async runtime, and busy when it gives up.
+pub(crate) async fn wait_for_shared_lock_async(timeout: Duration) -> Result<File> {
+    tokio::task::spawn_blocking(move || wait_for_shared_lock(timeout))
+        .await
+        .map_err(|error| error.to_string())??
+        .ok_or_else(|| LOCK_BUSY.into())
+}
+
 pub fn foreground_waiting() -> Result<bool> {
     let waiting = lock_file("workspace-waiters.lock")?;
     match waiting.try_lock_exclusive() {
