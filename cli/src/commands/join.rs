@@ -180,6 +180,11 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     Ok((token, server))
 }
 
+/// Whether `text` is an invite that `join` takes.
+pub fn is_invite(text: &str) -> bool {
+    invite(text).is_ok()
+}
+
 fn is_token(text: &str) -> bool {
     text.len() == 48
         && text

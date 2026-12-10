@@ -1,6 +1,7 @@
 //! Command-line parsing. Small on purpose: a few commands, a few options each.
 
-use crate::error::{Error, Result};
+use crate::commands;
+use crate::error::{may_hold_secret, Error, Result};
 use std::ffi::OsString;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -142,11 +143,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             })
         }
         Some(name) if COMMANDS.contains(&name) => name.to_owned(),
-        Some(other) => {
-            return Err(Error::usage(format!(
-                "Unknown command `{other}`. Run `thencee help` for the list."
-            )))
-        }
+        Some(other) => return Err(unknown_command(other)),
     };
     if help {
         return Ok(Args {
@@ -207,6 +204,9 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
                 "`thencee open` takes one handoff link or session ID. Run `thencee help open`."
                     .to_owned()
             }
+            _ if may_hold_secret(&rest[expected]) => {
+                format!("Unexpected argument for `thencee {name}`. Run `thencee help {name}`.")
+            }
             _ => format!(
                 "Unexpected argument `{}` for `thencee {name}`. Run `thencee help {name}`.",
                 rest[expected]
@@ -265,6 +265,23 @@ impl Options<'_> {
             None => Ok(()),
         }
     }
+}
+
+/// A word that isn't a command, repeated only when it can't hold a secret.
+/// An invite or a handoff link gets the command that takes it.
+fn unknown_command(word: &str) -> Error {
+    let message = if commands::is_invite(word) {
+        "That looks like an invite. To join its project, run `thencee join` with it."
+    } else if word.contains("://") && word.contains("/handoff/") {
+        "That looks like a handoff link. To save its handoff, run `thencee open` with it."
+    } else if may_hold_secret(word) {
+        "Unknown command. Run `thencee help` for the list."
+    } else {
+        return Error::usage(format!(
+            "Unknown command `{word}`. Run `thencee help` for the list."
+        ));
+    };
+    Error::usage(message)
 }
 
 fn unknown_option(name: &str, command: Option<&str>) -> Error {
@@ -405,6 +422,64 @@ mod tests {
             let error = parse_words(words).unwrap_err();
             assert_eq!(error.kind, crate::error::Kind::Usage, "{words:?}");
         }
+    }
+
+    #[test]
+    fn usage_errors_never_repeat_a_link_or_token() {
+        const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+        let message = |words: &[&str]| parse_words(words).unwrap_err().message;
+        // An invite, without a command, gets the command that takes it.
+        for invite in [
+            TOKEN.to_owned(),
+            format!("https://orka.example.com/join/{TOKEN}"),
+            format!("orka://join/{TOKEN}?server=https://orka.example.com"),
+        ] {
+            assert_eq!(
+                message(&[&invite, "--json"]),
+                "That looks like an invite. To join its project, run `thencee join` with it.",
+                "{invite}"
+            );
+        }
+        let handoff = format!("https://dashboard.tryorka.ai/handoff/{}", "a1".repeat(32));
+        assert_eq!(
+            message(&[&handoff]),
+            "That looks like a handoff link. To save its handoff, run `thencee open` with it."
+        );
+        // Nothing else that may hold a secret is repeated either.
+        let secrets = [
+            format!("https://orka.example.com/join/{TOKEN}?x=1"),
+            "https://example.com/reset?key=secret".to_owned(),
+            "thencee_ticket_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            "thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+            "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5".to_owned(),
+        ];
+        for secret in &secrets {
+            assert_eq!(
+                message(&[secret]),
+                "Unknown command. Run `thencee help` for the list.",
+                "{secret}"
+            );
+            for words in [&["status", secret][..], &["share", "a.md", secret]] {
+                let said = message(words);
+                assert!(!said.contains(secret.as_str()), "{said}");
+                assert!(
+                    said.starts_with("Unexpected argument for `thencee "),
+                    "{said}"
+                );
+            }
+        }
+        for words in [&["status", TOKEN][..], &["link", &handoff]] {
+            assert!(!message(words).contains(TOKEN), "{words:?}");
+        }
+        // Other words still show, to point at the typo.
+        assert_eq!(
+            message(&["frobnicate"]),
+            "Unknown command `frobnicate`. Run `thencee help` for the list."
+        );
+        assert_eq!(
+            message(&["status", "extra"]),
+            "Unexpected argument `extra` for `thencee status`. Run `thencee help status`."
+        );
     }
 
     #[test]

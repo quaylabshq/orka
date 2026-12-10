@@ -84,3 +84,15 @@ impl From<&str> for Error {
         Self::failed(message)
     }
 }
+
+/// Whether `text` may hold a secret, which no error repeats: a link, whose
+/// token may be its access, a token, or a thencee ticket or credential.
+pub fn may_hold_secret(text: &str) -> bool {
+    let text = text.trim();
+    text.contains("://")
+        || text.starts_with("thencee_")
+        || (text.len() >= 32
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+}

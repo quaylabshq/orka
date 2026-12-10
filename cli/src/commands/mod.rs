@@ -9,7 +9,7 @@ mod pull;
 mod share;
 mod status;
 
-pub use join::join;
+pub use join::{is_invite, join};
 pub use link::link;
 pub use login::login;
 pub use logout::logout;
