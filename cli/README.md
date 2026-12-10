@@ -60,7 +60,7 @@ Every command takes `--json` and then prints one JSON object with `"ok"`. Every 
 
 `link` refuses the home folder, disk roots and system folders. `share` reports the service's answer: published, waiting for an owner's review, a conflict, held aside, rejected, or a review that is already closed. When the files already match the shared version, it says so and sends nothing. So when the answer is lost on the way, running the same command again is safe: a share that arrived is already shared, and one that didn't is sent again with the same request ID.
 
-Like the app, a share names the shared items it may draw on, so that what you write from restricted items stays restricted: the memories, skills and instruction files that pulls wrote into this checkout, or staged and you took, or whose place here has the team's text, whoever wrote it, and that an assistant in the current folder could read. Instruction files count in their own folder and below, memories within their scope, and plans don't count.
+Like the app, a share names the shared items it may draw on, so that what you write from restricted items stays restricted: the memories, skills and instruction files that pulls wrote into this checkout, or staged and you took, and that an assistant in the current folder could read. Instruction files count in their own folder and below, memories within their scope, and plans don't count.
 
 | Exit code | Meaning                                                               |
 | --------- | --------------------------------------------------------------------- |
