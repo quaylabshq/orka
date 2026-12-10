@@ -169,6 +169,7 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         bytes,
         Mode::Replace,
         path.parent().ok_or("Missing parent folder")?,
+        &|| Ok(true),
     )
     .map(|_| ())
 }
@@ -181,6 +182,7 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
         bytes,
         Mode::Create,
         path.parent().ok_or("Missing parent folder")?,
+        &|| Ok(true),
     )
 }
 
@@ -193,7 +195,7 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
 pub fn create_own(base: &Path, path: &Path, bytes: &[u8]) -> Result<bool> {
     let temp = base.join(TEMP);
     safe_directory(base, &temp)?;
-    write(path, bytes, Mode::CreateOwn, &temp)
+    write(path, bytes, Mode::CreateOwn, &temp, &|| Ok(true))
 }
 
 /// What `write` does with what is at its path.
@@ -209,8 +211,16 @@ enum Mode {
 }
 
 /// Writes `bytes` to a temporary file in `temp` and moves it to `path`. Its
-/// errors name `path`, never the temporary file.
-fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
+/// errors name `path`, never the temporary file. In `Mode::Replace`, `still`
+/// says last, just before the move, whether it may replace what is there:
+/// `false` leaves that as it is.
+fn write(
+    path: &Path,
+    bytes: &[u8],
+    mode: Mode,
+    temp: &Path,
+    still: &dyn Fn() -> Result<bool>,
+) -> Result<bool> {
     let failed = |error: io::Error| {
         Error::failed(format!("Can't write {}: {}", display(path), said(&error)))
     };
@@ -242,7 +252,11 @@ fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
     io::Write::write_all(&mut staged, bytes).map_err(failed)?;
     staged.as_file().sync_all().map_err(failed)?;
     if mode == Mode::Replace {
-        let moved = match move_error_for_tests(path) {
+        let error = move_error_for_tests(path, temp);
+        if error.is_none() && !still()? {
+            return Ok(false);
+        }
+        let moved = match error {
             Some(error) => Err(error),
             None => staged.persist(path).map(drop).map_err(|error| error.error),
         };
@@ -254,7 +268,7 @@ fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
             _ => failed(error),
         })?;
     } else if let Err(error) =
-        move_error_for_tests(path).map_or_else(|| persist_new(staged, path), Err)
+        move_error_for_tests(path, temp).map_or_else(|| persist_new(staged, path), Err)
     {
         return match error.kind() {
             io::ErrorKind::AlreadyExists => Ok(false),
@@ -315,10 +329,11 @@ fn create_in_place(path: &Path, bytes: &[u8]) -> Result<bool> {
 /// Debug builds hold up the move into place of a file whose path ends with
 /// what `THENCEE_TEST_MOVE` names after its colon, since tests can't time a
 /// kill or mount a file system: `wait` waits a minute, so a test can kill
-/// the pull with the file written but not yet in place, then exits with 9,
-/// and a number fails the move with that OS error, as moving a file
-/// between file systems does.
-fn move_error_for_tests(path: &Path) -> Option<io::Error> {
+/// the pull with the file written but not yet in place, then exits with 9;
+/// `pause` adds a `paused` file to `temp` and goes on once the test removes
+/// it, so a test can change what is at `path` meanwhile; and a number fails
+/// the move with that OS error, as moving a file between file systems does.
+fn move_error_for_tests(path: &Path, temp: &Path) -> Option<io::Error> {
     #[cfg(any(debug_assertions, test))]
     if let Some((what, _)) = std::env::var("THENCEE_TEST_MOVE")
         .ok()
@@ -326,13 +341,25 @@ fn move_error_for_tests(path: &Path) -> Option<io::Error> {
         .and_then(|value| value.split_once(':'))
         .filter(|(_, name)| path.ends_with(name))
     {
+        let minute = std::time::Duration::from_secs(60);
         if what == "wait" {
-            std::thread::sleep(std::time::Duration::from_secs(60));
+            std::thread::sleep(minute);
             std::process::exit(9);
+        }
+        if what == "pause" {
+            let (paused, start) = (temp.join("paused"), std::time::Instant::now());
+            let _ = fs::write(&paused, "");
+            while paused.exists() {
+                if start.elapsed() > minute {
+                    std::process::exit(9);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            return None;
         }
         return what.parse().ok().map(io::Error::from_raw_os_error);
     }
-    let _ = path;
+    let _ = (path, temp);
     None
 }
 
@@ -361,12 +388,22 @@ pub const TEMP: &str = ".thencee/tmp";
 
 /// Mirrors `packages::write_file`: safe parent folders, atomic bytes, and the
 /// package's executable bit on Unix. Unlike the app, it writes the bytes in
-/// `TEMP` of the checkout at `base` first.
-pub fn write_file(base: &Path, path: &Path, bytes: &[u8], executable: bool) -> Result<()> {
+/// `TEMP` of the checkout at `base` first, and asks `still` last, just
+/// before they replace what is at `path`, whether they may: `false` leaves
+/// that as it is.
+pub fn write_file(
+    base: &Path,
+    path: &Path,
+    bytes: &[u8],
+    executable: bool,
+    still: &dyn Fn() -> Result<bool>,
+) -> Result<bool> {
     safe_directory(base, path.parent().ok_or("Missing parent folder")?)?;
     let temp = base.join(TEMP);
     safe_directory(base, &temp)?;
-    write(path, bytes, Mode::Replace, &temp)?;
+    if !write(path, bytes, Mode::Replace, &temp, still)? {
+        return Ok(false);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -376,7 +413,7 @@ pub fn write_file(base: &Path, path: &Path, bytes: &[u8], executable: bool) -> R
     }
     #[cfg(not(unix))]
     let _ = executable;
-    Ok(())
+    Ok(true)
 }
 
 /// A file read from disk with its manifest entry `{path, hash, size, executable}`.
@@ -556,7 +593,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("dir/run.sh");
-        write_file(root.path(), &target, b"echo hi", true).unwrap();
+        write_file(root.path(), &target, b"echo hi", true, &|| Ok(true)).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"echo hi");
         assert_eq!(
             fs::metadata(&target).unwrap().permissions().mode() & 0o777,
@@ -566,7 +603,7 @@ mod tests {
         fs::write(&secret, "keep").unwrap();
         let link = root.path().join("dir/link.md");
         std::os::unix::fs::symlink(&secret, &link).unwrap();
-        assert!(write_file(root.path(), &link, b"overwrite", false).is_err());
+        assert!(write_file(root.path(), &link, b"overwrite", false, &|| Ok(true)).is_err());
         assert_eq!(fs::read(&secret).unwrap(), b"keep");
     }
 
@@ -576,7 +613,7 @@ mod tests {
     fn files_are_written_through_thencees_own_folder() {
         let root = tempfile::tempdir().unwrap();
         let target = root.path().join("dir").join("a.md");
-        write_file(root.path(), &target, b"a", false).unwrap();
+        write_file(root.path(), &target, b"a", false, &|| Ok(true)).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"a");
         let names = |folder: &Path| -> Vec<_> {
             fs::read_dir(folder)
@@ -598,7 +635,7 @@ mod tests {
         // tempfile's own error names its temporary file, on every platform.
         let theirs = tempfile::NamedTempFile::new_in(&missing).unwrap_err();
         assert!(theirs.to_string().contains(" at path "), "{theirs}");
-        let error = write(&path, b"a", Mode::Replace, &missing).unwrap_err();
+        let error = write(&path, b"a", Mode::Replace, &missing, &|| Ok(true)).unwrap_err();
         let said = error
             .message
             .strip_prefix(&format!("Can't write {}: ", display(&path)))

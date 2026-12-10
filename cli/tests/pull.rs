@@ -3119,6 +3119,50 @@ fn a_file_you_change_while_a_pull_runs_stays_yours() {
     assert_eq!(output["failed"][0]["path"], "AGENTS.md", "{output}");
 }
 
+/// The pull reads a file again last, once the new version is on disk and
+/// just before that moves into place, so a file you change while thencee
+/// writes the new version stays as it is too, and the team version goes
+/// beside it.
+#[test]
+fn a_file_you_change_while_its_new_version_is_written_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let paused = checkout.root.join(".thencee").join("tmp").join("paused");
+    let mut child = home
+        .command(
+            &checkout.root,
+            &["pull", "--json"],
+            // Not its copy in `.thencee/memory/instructions/`.
+            &[("THENCEE_TEST_MOVE", "pause:app/AGENTS.md")],
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(50);
+    while !paused.exists() {
+        if Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!("the pull never paused before it moved AGENTS.md");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    checkout.write("AGENTS.md", "My rules.\n");
+    fs::remove_file(&paused).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    assert_eq!(output.status.code(), Some(0), "{printed}");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    let staged = printed["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(temporary(&checkout), 0);
+}
+
 /// A pull killed while it stages a newer version of a skill, which it
 /// writes whole in place of the one it staged before, leaves part of it.
 /// The next pull stages it whole, rather than taking that part for your

@@ -1095,8 +1095,9 @@ fn bytes<'a>(content: &'a HashMap<String, Vec<u8>>, file: &Target) -> Result<&'a
 /// Writes the unit. For a folder, files the last pull wrote that the new
 /// version no longer has are removed; `current` holds exactly those, as the
 /// pull found them. Each file it replaces or removes is read again just
-/// before, as you may change it while the pull runs: `false` says one
-/// changed, and stops there.
+/// before, as you may change it while the pull runs; for one it replaces,
+/// once the new version is on disk. `false` says one changed, and stops
+/// there.
 fn write(
     root: &Path,
     unit: &Unit,
@@ -1116,11 +1117,16 @@ fn write(
         })
     };
     for (file, bytes) in unit.files.iter().zip(bytes) {
-        if current.get(&file.path) != Some(&file.hash) {
-            if !unchanged(&file.path)? {
-                return Ok(false);
-            }
-            files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
+        if current.get(&file.path) != Some(&file.hash)
+            && !files::write_file(
+                root,
+                &root.join(&file.path),
+                bytes,
+                file.executable,
+                &|| unchanged(&file.path),
+            )?
+        {
+            return Ok(false);
         }
     }
     for path in current.keys() {
@@ -1211,7 +1217,13 @@ fn write_staged(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) ->
         })?;
     }
     for (file, bytes) in wanted.iter().zip(bytes) {
-        files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
+        files::write_file(
+            root,
+            &root.join(&file.path),
+            bytes,
+            file.executable,
+            &|| Ok(true),
+        )?;
     }
     Ok(())
 }
