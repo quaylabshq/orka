@@ -261,7 +261,7 @@ impl Home {
             .env_remove("THENCEE_SERVER")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
-        // Nor does it get your browser.
+        // The run gets none of your settings, and no browser of yours.
         command.env_remove("BROWSER");
         for (name, value) in variables {
             command.env(name, value);
