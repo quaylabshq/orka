@@ -2563,7 +2563,8 @@ fn stopped_after(
     }
     let waiting = || find(&checkout.root, text);
     // The file that stays there is the one the pull waits to move: others
-    // with the same text, as a skill's other copy, move on at once.
+    // with the same text, as a skill's other copy, move on within moments,
+    // also on a busy machine.
     let deadline = Instant::now() + Duration::from_secs(50);
     let mut seen: Option<(std::path::PathBuf, Instant)> = None;
     loop {
@@ -2577,7 +2578,7 @@ fn stopped_after(
         );
         match (waiting(), &seen) {
             (Some(name), Some((before, since))) if name == *before => {
-                if since.elapsed() > Duration::from_millis(300) {
+                if since.elapsed() > Duration::from_secs(1) {
                     break;
                 }
             }
@@ -2852,8 +2853,9 @@ fn changed_while_pulling(
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    // It waits for the lock up to 10 seconds.
-    let deadline = Instant::now() + Duration::from_secs(8);
+    // It waits for the lock up to 10 seconds, but only from when it saved
+    // its record, so a busy machine may take longer to get there.
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let state: Option<Value> = fs::read(record(checkout))
             .ok()
