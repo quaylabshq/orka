@@ -4,7 +4,8 @@
 //! credential, so it never calls `/v2/join`.
 
 use super::{
-    connections_page, days_left, describe_date, link_server, one_line, parse_time, Output, Signed,
+    connections_page, days_left, describe_date, link_server, linked_here, one_line, parse_time,
+    Output, Signed,
 };
 use crate::api::{self, Api};
 use crate::config::{self, DEFAULT_SERVER};
@@ -194,11 +195,18 @@ fn is_token(text: &str) -> bool {
 
 /// Whether `THENCEE_TOKEN` holds a credential for `server` that `server`
 /// accepts. A credential for another server isn't sent there. The invite
-/// doesn't name the token's server: without `THENCEE_SERVER`, the token is
-/// Orka Cloud's, as for any command, and thencee says so.
+/// doesn't name the token's server, so thencee takes it as any command here
+/// would. Without `THENCEE_SERVER` it's Orka Cloud's, which thencee says,
+/// unless this checkout is linked on another server or this machine is
+/// signed in to one. Then thencee uses the token nowhere and says why.
 fn token_accepted(server: &str) -> bool {
-    Signed::load(None)
-        .is_ok_and(|mut signed| signed.credential.server == server && signed.refresh().is_ok())
+    match Signed::load(linked_here().ok().flatten().as_deref()) {
+        Ok(mut signed) => signed.credential.server == server && signed.refresh().is_ok(),
+        Err(error) => {
+            let _ = writeln!(io::stderr(), "{}", error.message);
+            false
+        }
+    }
 }
 
 /// The invite's project, as the service's signed-out preview shows it.

@@ -455,7 +455,8 @@ fn an_expired_sign_in_needs_a_new_one() {
 }
 
 /// As for every command, `THENCEE_TOKEN` without `THENCEE_SERVER` is Orka
-/// Cloud's when nothing here names a server, and thencee says so on stderr.
+/// Cloud's when nothing here names a server, as outside a checkout, and
+/// thencee says so on stderr.
 #[test]
 fn a_token_without_its_server_says_it_is_for_orka_cloud() {
     let server = service(self_hosted(), (200, preview()));
@@ -480,6 +481,43 @@ fn a_token_without_its_server_says_it_is_for_orka_cloud() {
     run.shows_no_secret();
     assert_eq!(run.stderr.matches(note).count(), 1, "{}", run.stderr);
     // An Orka Cloud credential isn't this server's, so it isn't sent here.
+    assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
+    assert!(server.find("GET", "/v2/cli/credential").is_empty());
+}
+
+/// In a checkout linked on a self-hosted server, `THENCEE_TOKEN` without
+/// `THENCEE_SERVER` may be that server's, so it goes nowhere, Orka Cloud
+/// included, as `pull` and `link` refuse it there. thencee says why.
+#[test]
+fn a_token_without_its_server_isnt_used_in_a_checkout_linked_elsewhere() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let checkout = Checkout::new("app", None);
+    fs::create_dir_all(home.path.join(".thencee")).unwrap();
+    fs::write(
+        home.state("links.json"),
+        json!({"links":[{"root":checkout.root,"server":server.origin,"accountId":ACCOUNT,"projectId":"6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f","projectName":"Team","linkedAt":"2026-12-09T00:00:00Z"}]})
+            .to_string(),
+    )
+    .unwrap();
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let run = home.run_with(
+        &checkout.root,
+        &["join", &link, "--json"],
+        &[("THENCEE_TOKEN", CREDENTIAL), browser.variable()],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    assert!(
+        run.stderr.contains(&format!(
+            "THENCEE_TOKEN is set without THENCEE_SERVER, and this checkout is linked on {}. Set THENCEE_SERVER to the server the credential is for.\n",
+            server.origin
+        )),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("Using Orka Cloud"), "{}", run.stderr);
     assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
     assert!(server.find("GET", "/v2/cli/credential").is_empty());
 }
