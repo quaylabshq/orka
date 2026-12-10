@@ -57,12 +57,22 @@ impl Request {
 pub struct Response {
     pub status: u16,
     pub body: Vec<u8>,
+    /// Headers in place of the JSON content type.
+    pub headers: Vec<(String, String)>,
+}
+
+impl Response {
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
 }
 
 pub fn reply(status: u16, body: Value) -> Response {
     Response {
         status,
         body: body.to_string().into_bytes(),
+        headers: Vec::new(),
     }
 }
 
@@ -70,6 +80,7 @@ pub fn bytes(body: &[u8]) -> Response {
     Response {
         status: 200,
         body: body.to_vec(),
+        headers: Vec::new(),
     }
 }
 
@@ -145,8 +156,17 @@ fn serve(stream: TcpStream, handler: &Handler, log: &Mutex<Vec<Request>>) {
     let response = handler(&request);
     log.lock().unwrap().push(request);
     let mut stream = stream;
+    let headers: String = if response.headers.is_empty() {
+        "Content-Type: application/json\r\n".into()
+    } else {
+        response
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect()
+    };
     let head = format!(
-        "HTTP/1.1 {} Fake\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {} Fake\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         response.status,
         response.body.len()
     );

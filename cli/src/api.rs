@@ -30,6 +30,14 @@ pub struct Reply {
     pub body: Value,
 }
 
+/// A file as a download route sends it, before any error mapping.
+pub struct Download {
+    pub status: u16,
+    pub content_type: String,
+    pub disposition: String,
+    pub bytes: Vec<u8>,
+}
+
 /// Whether a failed request could have reached the service.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Delivery {
@@ -128,6 +136,43 @@ impl Api {
 
     pub fn post(&self, path: &str, body: &Value) -> Result<Value> {
         self.call(Method::POST, path, Some(body))
+    }
+
+    /// GETs a file as it is, such as a browser handoff's prompt from the
+    /// Dashboard, reading no more than a JSON answer may hold.
+    pub fn download(&self, path: &str) -> Result<Download> {
+        let response = self
+            .request(Method::GET, path)
+            .send()
+            .map_err(|_| self.unreachable())?;
+        let header = |name: reqwest::header::HeaderName| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let content_type = header(reqwest::header::CONTENT_TYPE);
+        let disposition = header(reqwest::header::CONTENT_DISPOSITION);
+        let status = response.status().as_u16();
+        let mut bytes = Vec::new();
+        response
+            .take(MAX_JSON + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| self.unreachable())?;
+        if bytes.len() as u64 > MAX_JSON {
+            return Err(Error::failed(format!(
+                "{} answered with more than 64 MiB, so thencee stopped reading.",
+                self.server
+            )));
+        }
+        Ok(Download {
+            status,
+            content_type,
+            disposition,
+            bytes,
+        })
     }
 
     /// Mirrors `sync::fetched_blob`: the bytes must match the size and hash.

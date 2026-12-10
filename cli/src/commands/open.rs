@@ -1,0 +1,544 @@
+//! `thencee open`: a browser handoff link's prompt, or a team session as a
+//! handoff, saved as Markdown for a new Claude Code or Codex conversation.
+//! It writes only the file you asked for, so it runs where the Orka app is
+//! installed too.
+
+use super::{connections_page, current_checkout, one_line, Output, Signed};
+use crate::api::{self, Api};
+use crate::config::{self, Link};
+use crate::error::{Error, Result};
+use crate::exclude::{self, OWN_IGNORE};
+use crate::files;
+use crate::git;
+use crate::paths::display;
+use reqwest::{Method, Url};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+const UNKNOWN: &str = "Pass a handoff link, such as https://dashboard.tryorka.ai/handoff/…, or a session ID from list_sessions.";
+
+const NOT_OFFERED: &str = "This server doesn't offer opening sessions from thencee yet.";
+
+const NO_SESSIONS: &str = "This thencee sign-in doesn't include sessions. Reconnect your assistant to Hosted MCP with sessions included, then ask it to sign in thencee again and run the command it gives you.";
+
+/// What to open.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    /// A browser handoff's link: the Dashboard's origin and the link's token.
+    Link { origin: String, token: String },
+    /// A team session, by its ID.
+    Session(String),
+}
+
+/// A handoff ready to save.
+struct Handoff {
+    /// The name the server suggests, not yet safe to use.
+    filename: String,
+    markdown: String,
+    /// What to send with a session's handoff. A link's Markdown is the
+    /// prompt itself.
+    starter: Option<String>,
+    /// The session's title, when the server gives it.
+    title: Option<String>,
+    /// What `--json` adds.
+    details: Value,
+}
+
+pub fn open(target: String, project: Option<String>, out: Option<String>) -> Result<Output> {
+    let target = parse(&target)?;
+    let project = match project {
+        Some(_) if matches!(target, Target::Link { .. }) => {
+            return Err(Error::usage(
+                "--project is for a session ID. A handoff link names its handoff itself.",
+            ))
+        }
+        Some(project) => Some(
+            id(&project).ok_or_else(|| Error::usage("--project needs a project ID (a UUID)."))?,
+        ),
+        None => None,
+    };
+    let linked = match current_checkout() {
+        Ok(root) => config::link_for(&root)?.map(|link| (root, link)),
+        Err(_) => None,
+    };
+    let handoff = match target {
+        Target::Link { origin, token } => download(&origin, &token)?,
+        Target::Session(session) => {
+            prepare(&session, project, linked.as_ref().map(|(_, link)| link))?
+        }
+    };
+    let (path, warnings) = match (out, &linked) {
+        (Some(out), _) => (Some(save_to(&out, &handoff.markdown)?), Vec::new()),
+        (None, Some((root, _))) => {
+            let (path, warning) = save_in(root, &handoff.filename, &handoff.markdown)?;
+            (Some(path), warning.into_iter().collect())
+        }
+        (None, None) => (None, Vec::new()),
+    };
+    Ok(output(handoff, path, warnings))
+}
+
+/// A handoff link or a session ID. Links to a handoff's page and to its
+/// downloads both work.
+fn parse(input: &str) -> Result<Target> {
+    let input = input.trim();
+    if let Some(session) = id(input) {
+        return Ok(Target::Session(session));
+    }
+    let unknown = || Error::usage(UNKNOWN);
+    let url = Url::parse(input).map_err(|_| unknown())?;
+    let segments: Option<Vec<&str>> = url.path_segments().map(Iterator::collect);
+    let key = match segments.as_deref() {
+        Some(["handoff", key] | ["handoff", key, "download"]) => *key,
+        _ => return Err(unknown()),
+    };
+    // A project's handoff, by its ID, opens only with a Dashboard sign-in.
+    if id(key).is_some() {
+        return Err(Error::failed(
+            "This handoff link needs a sign-in to the Orka Dashboard, so thencee can't open it. Open it in your browser.",
+        ));
+    }
+    if key.len() != 64
+        || !key
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err(unknown());
+    }
+    let origin = config::server(&url.origin().ascii_serialization()).map_err(|_| unknown())?;
+    Ok(Target::Link {
+        origin,
+        token: key.to_owned(),
+    })
+}
+
+/// A session or project ID, lowercased: a UUID in its usual form.
+fn id(text: &str) -> Option<String> {
+    if text.len() != 36 {
+        return None;
+    }
+    uuid::Uuid::try_parse(text).ok().map(|id| id.to_string())
+}
+
+/// A browser handoff's prompt, from the Dashboard that made the link. The
+/// link's token is the access, so it needs no sign-in. The service hands
+/// these out only through Orka Cloud's Dashboard.
+fn download(origin: &str, token: &str) -> Result<Handoff> {
+    let reply =
+        Api::new(origin, None)?.download(&format!("/handoff/{token}/download?format=md"))?;
+    if reply.status != 200 {
+        let said = api::server_text(&serde_json::from_slice(&reply.bytes).unwrap_or_default());
+        return Err(Error::failed(if said.is_empty() {
+            format!(
+                "{origin} couldn't send the handoff (HTTP {}).",
+                reply.status
+            )
+        } else {
+            said
+        }));
+    }
+    let markdown = reply
+        .content_type
+        .split(';')
+        .next()
+        .filter(|kind| kind.trim().eq_ignore_ascii_case("text/markdown"))
+        .and_then(|_| String::from_utf8(reply.bytes).ok())
+        .ok_or_else(|| {
+            Error::failed(format!(
+                "{origin} didn't answer with a handoff. Check the link."
+            ))
+        })?;
+    Ok(Handoff {
+        filename: attachment(&reply.disposition)
+            .unwrap_or("handoff")
+            .to_owned(),
+        markdown,
+        starter: None,
+        title: None,
+        details: json!({"from": "link"}),
+    })
+}
+
+/// The file name in a `Content-Disposition: attachment; filename=…` header.
+fn attachment(disposition: &str) -> Option<&str> {
+    let (kind, rest) = disposition.split_once(';')?;
+    let name = rest.trim().strip_prefix("filename=")?;
+    kind.trim()
+        .eq_ignore_ascii_case("attachment")
+        .then(|| name.trim_matches('"'))
+}
+
+/// A team session's handoff, as Hosted MCP's `prepare_claude_handoff`
+/// prepares it. `project` is `--project`, or else the linked checkout's.
+fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Result<Handoff> {
+    let signed = Signed::load(link.map(|link| link.server.as_str()))?;
+    let project = match (project, link) {
+        (Some(project), _) => project,
+        (None, Some(link)) if link.server == signed.credential.server => link.project_id.clone(),
+        (None, Some(_)) => {
+            return Err(Error::failed(
+                "This checkout was linked on another server. Run `thencee link` again, or pass --project <id>.",
+            ))
+        }
+        (None, None) => {
+            return Err(Error::failed(
+                "Pass --project <id> with the session's project, or run this in a checkout linked with `thencee link`.",
+            ))
+        }
+    };
+    let reply = signed
+        .api
+        .send(
+            Method::POST,
+            "/v2/cli/handoff",
+            Some(&json!({"projectId": project, "sessionId": session})),
+        )
+        .map_err(|(_, error)| error)?;
+    if !(200..300).contains(&reply.status) {
+        return Err(refusal(
+            reply.status,
+            &reply.body,
+            &project,
+            session,
+            &signed.credential.server,
+        ));
+    }
+    let body = reply.body;
+    let (Some(filename), Some(markdown), Some(starter)) = (
+        body["filename"].as_str(),
+        body["markdown"].as_str(),
+        body["starterPrompt"].as_str(),
+    ) else {
+        return Err(Error::failed("The server returned an invalid handoff."));
+    };
+    Ok(Handoff {
+        filename: filename.to_owned(),
+        markdown: markdown.to_owned(),
+        starter: Some(starter.to_owned()),
+        title: body["sources"][0]["title"].as_str().map(str::to_owned),
+        details: json!({
+            "from": "session",
+            "projectId": project,
+            "sessionId": session,
+            "sources": body["sources"],
+        }),
+    })
+}
+
+/// The session route's refusals in words. Services from before the route
+/// refuse it as one thencee can't use, or don't know it.
+fn refusal(status: u16, body: &Value, project: &str, session: &str, server: &str) -> Error {
+    let said = api::server_text(body);
+    match (status, body["code"].as_str().unwrap_or_default()) {
+        (403, "cli_route_unavailable") => Error::failed(NOT_OFFERED),
+        (404, _) if said == "Source unavailable" => Error::failed(format!(
+            "Session {session} isn't in project {project}, or this sign-in can't read it."
+        )),
+        (404, _) => Error::failed(NOT_OFFERED),
+        (403, "not_granted") if said.contains("sessions") => Error::failed(NO_SESSIONS),
+        (403, "not_granted") => Error::failed(format!(
+            "This thencee sign-in doesn't include project {project}. Add the project to its assistant connection with Choose projects in {}.",
+            connections_page(server)
+        )),
+        (403, "not_member") => Error::failed(format!(
+            "This account isn't a member of project {project}."
+        )),
+        (403, "project_archived") => Error::failed(format!("Project {project} is archived.")),
+        (403, "project_deleted") => Error::failed(format!("Project {project} was deleted.")),
+        (400, _) if said == "Choose a session for sessionId" => Error::failed(format!(
+            "{session} isn't a session. Pass a session ID from list_sessions."
+        )),
+        _ => api::failure(status, body),
+    }
+}
+
+/// A safe name for a handoff file from the server's `name`: letters,
+/// digits, `.`, `_` and `-` only, anything else as `-`; no dot or dash at
+/// either end, so never hidden, `.` or `..`; at most 100 characters before
+/// `.md`; and never a name Windows keeps for a device.
+fn file_name(name: &str) -> String {
+    let stem = match name.len().checked_sub(3) {
+        Some(end) if name.is_char_boundary(end) && name[end..].eq_ignore_ascii_case(".md") => {
+            &name[..end]
+        }
+        _ => name,
+    };
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let stem: String = stem.trim_matches(['.', '-']).chars().take(100).collect();
+    let stem = stem.trim_end_matches(['.', '-']);
+    if stem.is_empty() {
+        "handoff.md".to_owned()
+    } else if files::validate_windows_name(&format!("{stem}.md")).is_err() {
+        format!("handoff-{stem}.md")
+    } else {
+        format!("{stem}.md")
+    }
+}
+
+/// Saves a handoff in the linked checkout at `root`, in `.thencee/handoffs/`,
+/// which `.thencee/.gitignore` hides from Git. It never replaces a file, and
+/// says when it couldn't write that `.gitignore`.
+fn save_in(root: &Path, name: &str, markdown: &str) -> Result<(PathBuf, Option<String>)> {
+    // When Git can't say what it tracks, nothing counts as tracked.
+    let tracked = git::tracked(root, &BTreeSet::from([".thencee".to_owned()])).unwrap_or_default();
+    let warning = exclude::hide_own(root, &tracked).err().map(|error| {
+        format!(
+            "Couldn't write {OWN_IGNORE}: {}. Git may show the handoff as a new file.",
+            error.message
+        )
+    });
+    let folder = root.join(".thencee").join("handoffs");
+    files::safe_directory(root, &folder)?;
+    let path = folder.join(file_name(name));
+    if fs::symlink_metadata(&path).is_ok() {
+        return Err(Error::failed(format!(
+            "{} already exists. Remove it, or pass --out <file> to save this handoff elsewhere.",
+            display(&path)
+        )));
+    }
+    files::atomic(&path, markdown.as_bytes())?;
+    Ok((path, warning))
+}
+
+/// Saves a handoff where `--out` says, replacing a file that is there.
+fn save_to(out: &str, markdown: &str) -> Result<PathBuf> {
+    let path = std::env::current_dir()
+        .map_err(|error| Error::failed(format!("Can't read the current folder: {error}")))?
+        .join(out);
+    if path.is_dir() {
+        return Err(Error::failed(format!(
+            "{} is a folder. Name a file with --out.",
+            display(&path)
+        )));
+    }
+    files::atomic(&path, markdown.as_bytes())?;
+    Ok(path)
+}
+
+/// Where the handoff went, or the handoff itself, then what to send with
+/// it, which prints last.
+fn output(handoff: Handoff, path: Option<PathBuf>, warnings: Vec<String>) -> Output {
+    let mut json = handoff.details;
+    json["path"] = json!(path.as_deref().map(display));
+    json["starterPrompt"] = json!(handoff.starter);
+    json["warnings"] = json!(warnings);
+    let mut text = String::new();
+    match &path {
+        Some(path) => {
+            text.push_str(&match &handoff.title {
+                Some(title) => format!(
+                    "Saved the handoff for \"{}\" to {}.\n",
+                    one_line(title),
+                    display(path)
+                ),
+                None => format!("Saved the handoff to {}.\n", display(path)),
+            });
+            for warning in &warnings {
+                text.push_str(&format!("{warning}\n"));
+            }
+        }
+        None => {
+            text.push_str(&handoff.markdown);
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            json["markdown"] = json!(handoff.markdown);
+        }
+    }
+    match (&handoff.starter, &path) {
+        (Some(starter), Some(_)) => text.push_str(&format!(
+            "Start a new Claude Code or Codex conversation in the project's checkout, attach that file and send:\n\n{starter}\n"
+        )),
+        (Some(starter), None) => text.push_str(&format!(
+            "\n---\n\nStart a new Claude Code or Codex conversation with this handoff attached, and send:\n\n{starter}\n"
+        )),
+        (None, Some(_)) => text.push_str(
+            "Paste its text into a new Claude Code or Codex conversation, or attach the file, to continue.\n",
+        ),
+        (None, None) => {}
+    }
+    Output::new(text, json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Kind;
+
+    const SESSION: &str = "0d6f3a2b-7c1e-4f5a-9b8c-1d2e3f4a5b6c";
+    const TOKEN: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+    #[test]
+    fn targets_are_links_or_session_ids() {
+        assert_eq!(parse(SESSION).unwrap(), Target::Session(SESSION.into()));
+        assert_eq!(
+            parse(&format!(" {} ", SESSION.to_uppercase())).unwrap(),
+            Target::Session(SESSION.into())
+        );
+        let link = |origin: &str| Target::Link {
+            origin: origin.into(),
+            token: TOKEN.into(),
+        };
+        for address in [
+            format!("https://dashboard.tryorka.ai/handoff/{TOKEN}"),
+            format!("https://dashboard.tryorka.ai/handoff/{TOKEN}/download?format=zip"),
+            format!("https://dashboard.tryorka.ai/handoff/{TOKEN}#prompt"),
+        ] {
+            assert_eq!(
+                parse(&address).unwrap(),
+                link("https://dashboard.tryorka.ai"),
+                "{address}"
+            );
+        }
+        assert_eq!(
+            parse(&format!("http://127.0.0.1:3000/handoff/{TOKEN}")).unwrap(),
+            link("http://127.0.0.1:3000")
+        );
+        for input in [
+            String::new(),
+            "list_sessions".into(),
+            SESSION.replace('-', ""),
+            format!("{{{SESSION}}}"),
+            format!("https://dashboard.tryorka.ai/h/{TOKEN}"),
+            format!(
+                "https://dashboard.tryorka.ai/handoff/{}",
+                TOKEN.to_uppercase()
+            ),
+            format!("https://dashboard.tryorka.ai/handoff/{}", &TOKEN[1..]),
+            format!("https://dashboard.tryorka.ai/handoff/{TOKEN}/zip"),
+            format!("http://dashboard.example.com/handoff/{TOKEN}"),
+            format!("file:///handoff/{TOKEN}"),
+        ] {
+            let error = parse(&input).unwrap_err();
+            assert_eq!(error.kind, Kind::Usage, "{input}");
+        }
+        let error = parse(&format!("https://dashboard.tryorka.ai/handoff/{SESSION}")).unwrap_err();
+        assert_eq!(error.kind, Kind::Failed);
+        assert!(error
+            .message
+            .contains("needs a sign-in to the Orka Dashboard"));
+    }
+
+    #[test]
+    fn file_names_are_safe() {
+        for (given, safe) in [
+            ("orka-handoff-6f1c2b8e.md", "orka-handoff-6f1c2b8e.md"),
+            ("fix-the-sync-bug.MD", "fix-the-sync-bug.md"),
+            ("../../etc/passwd", "etc-passwd.md"),
+            ("..\\..\\x.md", "x.md"),
+            ("/abs/path.md", "abs-path.md"),
+            ("C:\\Windows\\x.md", "C--Windows-x.md"),
+            (".hidden.md", "hidden.md"),
+            ("evil name\u{0}.md", "evil-name.md"),
+            ("notes.txt", "notes.txt.md"),
+            ("café", "caf.md"),
+            ("", "handoff.md"),
+            ("...", "handoff.md"),
+            (".md", "handoff.md"),
+            ("-.-", "handoff.md"),
+            ("CON.md", "handoff-CON.md"),
+            ("com1.tar.md", "handoff-com1.tar.md"),
+            ("nul", "handoff-nul.md"),
+        ] {
+            assert_eq!(file_name(given), safe, "{given:?}");
+        }
+        let long = file_name(&format!("{}.md", "a".repeat(300)));
+        assert_eq!(long, format!("{}.md", "a".repeat(100)));
+        // A cut that would end on a dot or dash drops it.
+        let cut = file_name(&format!("{}-b", "a".repeat(99)));
+        assert_eq!(cut, format!("{}.md", "a".repeat(99)));
+    }
+
+    #[test]
+    fn attachment_names_are_read() {
+        assert_eq!(
+            attachment("attachment; filename=\"fix-the-sync-bug.md\""),
+            Some("fix-the-sync-bug.md")
+        );
+        assert_eq!(attachment("Attachment;filename=a.md"), Some("a.md"));
+        assert_eq!(attachment("inline; filename=a.md"), None);
+        assert_eq!(attachment("attachment"), None);
+        assert_eq!(attachment(""), None);
+    }
+
+    #[test]
+    fn session_refusals_are_mapped() {
+        let project = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+        let said = |status: u16, body: Value| {
+            refusal(status, &body, project, SESSION, "https://orka.example.com").message
+        };
+        assert_eq!(
+            said(
+                403,
+                json!({"code":"cli_route_unavailable","error":"thencee can't use this request."})
+            ),
+            NOT_OFFERED
+        );
+        assert_eq!(said(404, json!({"error":"Not found"})), NOT_OFFERED);
+        assert_eq!(said(404, Value::Null), NOT_OFFERED);
+        assert_eq!(
+            said(404, json!({"error":"Source unavailable"})),
+            format!("Session {SESSION} isn't in project {project}, or this sign-in can't read it.")
+        );
+        assert_eq!(
+            said(
+                403,
+                json!({"code":"not_granted","error":"This thencee sign-in doesn't include sessions."})
+            ),
+            NO_SESSIONS
+        );
+        assert_eq!(
+            said(403, json!({"code":"not_granted","error":"Project access denied"})),
+            format!("This thencee sign-in doesn't include project {project}. Add the project to its assistant connection with Choose projects in your server's connections page.")
+        );
+        assert_eq!(
+            said(
+                403,
+                json!({"code":"not_member","error":"Project access denied"})
+            ),
+            format!("This account isn't a member of project {project}.")
+        );
+        assert_eq!(
+            said(
+                403,
+                json!({"code":"project_deleted","error":"Project access denied"})
+            ),
+            format!("Project {project} was deleted.")
+        );
+        assert_eq!(
+            said(
+                400,
+                json!({"code":"","error":"Choose a session for sessionId"})
+            ),
+            format!("{SESSION} isn't a session. Pass a session ID from list_sessions.")
+        );
+        assert_eq!(
+            said(
+                409,
+                json!({"error":"Session changed since expectedRevision."})
+            ),
+            "Session changed since expectedRevision. (HTTP 409)"
+        );
+        let expired = refusal(
+            401,
+            &Value::Null,
+            project,
+            SESSION,
+            "https://orka.example.com",
+        );
+        assert_eq!(expired.kind, Kind::SignIn);
+    }
+}
