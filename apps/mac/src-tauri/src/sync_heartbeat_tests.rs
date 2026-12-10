@@ -943,6 +943,79 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     );
 }
 
+/// Another process holding the database doesn't stop a heartbeat: it goes
+/// without the outcomes and the run it would record, which go with the next.
+#[tokio::test]
+async fn a_heartbeat_goes_while_another_process_holds_the_database() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    finish(&f, &id, Ok(Outcome::Synced));
+    let other = db::open().unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(sent["projects"][0]["projectId"], id);
+    assert!(sent.get("completed").is_none(), "{sent}");
+    assert!(sent.get("lastRun").is_none(), "{sent}");
+
+    other.execute_batch("COMMIT").unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+    assert_eq!(sent["lastRun"]["outcome"], "synced");
+}
+
+/// An answer this Mac can't record while another process holds the
+/// database is kept and recorded with the next heartbeat, so a request the
+/// service handed out once isn't lost.
+#[tokio::test]
+async fn an_answer_recorded_while_the_database_is_held_is_recorded_later() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(&mut heartbeat, &service, vec![]).await;
+    let other = Arc::new(Mutex::new(db::open().unwrap()));
+    let holding = Arc::clone(&other);
+    service.meanwhile(move || {
+        holding
+            .lock()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+    });
+    let news = json!({"requests": [notice(REQUEST, &[&id], false)]});
+    next(&mut heartbeat, &service, news).await;
+    assert_eq!(queue(&f), []);
+
+    other.lock().unwrap().execute_batch("COMMIT").unwrap();
+    next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
+}
+
+/// An answer recorded late forgets the run its heartbeat sent, but not one
+/// that later jobs joined since, which the service hasn't taken.
+#[tokio::test]
+async fn an_answer_forgets_only_the_run_its_heartbeat_sent() {
+    let (f, _service, _) = signed_in().await;
+    let run = |finished: &str| json!({"finishedAt": finished, "trigger": "timer", "projects": []});
+    db::set(&f.db, SENT, &run("2026-12-10T10:01:00.000Z")).unwrap();
+    let sent = json!({"lastRun": run("2026-12-10T10:00:00.000Z")});
+    answered(&f.db, &sent, &answer(json!({}))).unwrap();
+    assert_eq!(
+        db::get(&f.db, SENT).unwrap()["finishedAt"],
+        "2026-12-10T10:01:00.000Z"
+    );
+    let sent = json!({"lastRun": run("2026-12-10T10:01:00.000Z")});
+    answered(&f.db, &sent, &answer(json!({}))).unwrap();
+    assert_eq!(db::get(&f.db, SENT).unwrap(), Value::Null);
+}
+
 /// The answer to a heartbeat is about the account that sent it. One that
 /// arrives after a switch to another account changes neither account.
 #[tokio::test]

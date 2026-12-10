@@ -32,6 +32,9 @@ const SPACING: Duration = Duration::from_secs(60);
 const EARLY: Duration = Duration::from_secs(10);
 /// How long to believe a service that takes no heartbeats before asking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
+/// How long a heartbeat's write waits for another process's. A heartbeat
+/// goes without what it couldn't record, and records it with a later one.
+const PATIENCE: Duration = Duration::from_secs(1);
 /// The most projects a heartbeat lists, and the most outcomes it reports.
 const MAX_PROJECTS: usize = 1000;
 const MAX_COMPLETED: usize = 100;
@@ -127,6 +130,18 @@ struct Heartbeat {
     registered: Option<(String, String)>,
     /// Each account's joined projects that refreshed the project list.
     joined: HashSet<(String, String)>,
+    /// The answers this Mac couldn't record yet, in the order they came.
+    unsaved: Vec<Unsaved>,
+}
+
+/// An answer to a heartbeat, kept until this Mac records it.
+struct Unsaved {
+    owner: String,
+    origin: String,
+    at: Instant,
+    /// What the heartbeat reported, which the answer says the service took.
+    sent: Value,
+    answer: Value,
 }
 
 impl Heartbeat {
@@ -138,6 +153,7 @@ impl Heartbeat {
             service: None,
             registered: None,
             joined: HashSet::new(),
+            unsaved: Vec::new(),
         }
     }
 
@@ -180,23 +196,28 @@ impl Heartbeat {
         let (Some(owner), origin) = (scope.account(), scope.origin()) else {
             return Ok(None);
         };
+        self.save(&scope, owner, origin);
         if origin.is_empty() || !self.accepts(owner, origin).await? {
             return Ok(None);
         }
         let (device, body) = {
-            let db = scope.open()?;
+            let db = patient(&scope)?;
             let device = db::device(&db)?;
-            let completed = completions(&db, SyncQueue::now())?;
             let mut body = json!({
                 "deviceId": device,
                 "appVersion": env!("CARGO_PKG_VERSION"),
                 "projects": listed(&db)?,
             });
-            if !completed.is_empty() {
-                body["completed"] = json!(completed);
-            }
-            if let Some(run) = sending(&db)? {
-                body["lastRun"] = run;
+            // The outcomes and the run need a write. While another process
+            // holds the database, this heartbeat goes without them, and a
+            // later one takes them.
+            if let Ok((completed, run)) = bookkeeping(&db, SyncQueue::now()) {
+                if !completed.is_empty() {
+                    body["completed"] = json!(completed);
+                }
+                if let Some(run) = run {
+                    body["lastRun"] = run;
+                }
             }
             (device, body)
         };
@@ -215,13 +236,46 @@ impl Heartbeat {
         self.registered = None;
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
-            let db = scope.open()?;
-            // First, as the service hands out each request once.
-            answered(&db, &body, &answer)?;
-            self.holding = !load(&db)?.is_empty();
-            self.refresh(&db, owner, &answer["joined"])?;
+            let sent = ["completed", "lastRun"]
+                .into_iter()
+                .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
+                .collect();
+            self.unsaved.push(Unsaved {
+                owner: owner.to_owned(),
+                origin: origin.to_owned(),
+                at: Instant::now(),
+                sent: Value::Object(sent),
+                answer: answer.clone(),
+            });
+            self.save(&scope, owner, origin);
         }
         Ok(Some(spacing(&answer)))
+    }
+
+    /// Records the answers this Mac hasn't recorded yet, in the order they
+    /// came, and keeps those it can't record, as while another process holds
+    /// the database, for the next heartbeat. An answer is about the account
+    /// that sent its heartbeat, so one for another account is dropped, as is
+    /// one older than the service waits for a request's outcome.
+    fn save(&mut self, scope: &db::CacheScope, owner: &str, origin: &str) {
+        let lifetime = Duration::from_millis(LIFETIME as u64);
+        self.unsaved.retain(|kept| {
+            kept.owner == owner && kept.origin == origin && kept.at.elapsed() < lifetime
+        });
+        let Ok(db) = patient(scope) else { return };
+        while !self.unsaved.is_empty() {
+            let kept = self.unsaved.remove(0);
+            // First, as the service hands out each request once.
+            let saved = answered(&db, &kept.sent, &kept.answer)
+                .and_then(|()| self.refresh(&db, owner, &kept.answer["joined"]));
+            if saved.is_err() {
+                self.unsaved.insert(0, kept);
+                break;
+            }
+        }
+        if let Ok(requests) = load(&db) {
+            self.holding = !requests.is_empty();
+        }
     }
 
     /// Registers this Mac's device as the worker does before each sync, and
@@ -588,23 +642,30 @@ impl Request {
     }
 }
 
+/// The outcomes and the run a heartbeat reports, in one write.
+fn bookkeeping(db: &Connection, now: i64) -> Result<(Vec<Value>, Option<Value>)> {
+    let tx = immediate(db)?;
+    let completed = completions(&tx, now)?;
+    let run = sending(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok((completed, run))
+}
+
 /// Drops the requests the service has timed out, finishes those whose sync
 /// was stopped before their jobs ran, and returns the outcomes to report.
 fn completions(db: &Connection, now: i64) -> Result<Vec<Value>> {
-    let tx = immediate(db)?;
-    let mut requests = load(&tx)?;
+    let mut requests = load(db)?;
     requests.retain(|_, request| request.received_at > now - LIFETIME);
     for request in requests.values_mut() {
         for project in std::mem::take(&mut request.waiting) {
-            if SyncQueue::queued(&tx, &project)? {
+            if SyncQueue::queued(db, &project)? {
                 request.waiting.push(project);
             } else {
                 request.count(&Verdict::Stopped);
             }
         }
     }
-    store(&tx, &requests)?;
-    tx.commit().map_err(|e| e.to_string())?;
+    store(db, &requests)?;
     let mut done = requests
         .iter()
         .filter(|(_, request)| request.waiting.is_empty())
@@ -627,8 +688,11 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
     for outcome in sent["completed"].as_array().into_iter().flatten() {
         requests.remove(outcome["requestId"].as_str().unwrap_or_default());
     }
-    if sent.get("lastRun").is_some() {
-        forget(&tx, SENT)?;
+    // The run the service took, unless later jobs joined it since.
+    if let Some(run) = sent.get("lastRun") {
+        if stored::<Run>(&tx, SENT)?.is_some_and(|kept| run["finishedAt"] == kept.finished_at) {
+            forget(&tx, SENT)?;
+        }
     }
     for project in ids(&answer["changed"]) {
         if crate::projects::is_active(&tx, project)? {
@@ -674,22 +738,19 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
 /// jobs finished since the last heartbeat the service took. Jobs that finish
 /// while it's out start the next run.
 fn sending(db: &Connection) -> Result<Option<Value>> {
-    let tx = immediate(db)?;
-    let mut run = stored::<Run>(&tx, SENT)?;
-    if let Some(later) = stored::<Run>(&tx, RUN)? {
+    let mut run = stored::<Run>(db, SENT)?;
+    if let Some(later) = stored::<Run>(db, RUN)? {
         match &mut run {
             Some(run) => run.merge(later),
             None => run = Some(later),
         }
-        forget(&tx, RUN)?;
-        db::set(&tx, SENT, &json!(run))?;
+        forget(db, RUN)?;
+        db::set(db, SENT, &json!(run))?;
     }
-    let report = match run {
-        Some(run) => Some(run.report(&Failure::lasting(&tx)?)),
-        None => None,
-    };
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(report)
+    match run {
+        Some(run) => Ok(Some(run.report(&Failure::lasting(db)?))),
+        None => Ok(None),
+    }
 }
 
 /// The value stored at `key`, or nothing.
@@ -746,6 +807,14 @@ fn known(db: &Connection, project: &str) -> Result<bool> {
 /// A write transaction that waits for the sync worker's own.
 fn immediate(db: &Connection) -> Result<Transaction<'_>> {
     Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(|e| e.to_string())
+}
+
+/// A connection for the heartbeat, whose writes wait for another process's
+/// only as long as `PATIENCE`.
+fn patient(scope: &db::CacheScope) -> Result<Connection> {
+    let db = scope.open()?;
+    db.busy_timeout(PATIENCE).map_err(|e| e.to_string())?;
+    Ok(db)
 }
 
 /// Each project this Mac syncs, with its pull cursor and, once known, its
