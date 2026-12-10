@@ -522,11 +522,11 @@ pub fn run() -> Result<()> {
                     Registration::Ready => plugin_broker::exchange(&message),
                     Registration::Failed(error) => Err(error.clone()),
                     Registration::Unavailable => Err(plugin_broker::UNAVAILABLE.into()),
-                    Registration::Busy => {
+                    Registration::Busy(reason) => {
                         if message["name"] == "get_connection_status" {
-                            Ok(local_status("busy", BUSY.into()))
+                            Ok(local_status("busy", reason.to_string()))
                         } else {
-                            Err(BUSY.into())
+                            Err(reason.to_string())
                         }
                     }
                 };
@@ -571,13 +571,14 @@ const BUSY: &str = "Orka is busy with a sync or project operation. Try again sho
 enum Registration {
     Ready,
     Unavailable,
-    Busy,
+    /// Orka can't take the connector yet, for the reason given.
+    Busy(&'static str),
     Failed(String),
 }
 
 impl Registration {
     fn retryable(&self) -> bool {
-        matches!(self, Self::Unavailable | Self::Busy)
+        matches!(self, Self::Unavailable | Self::Busy(_))
     }
 }
 
@@ -593,12 +594,18 @@ fn finish_registration(job: std::thread::JoinHandle<Registration>) -> Registrati
 
 fn register(message: &Value) -> Registration {
     match plugin_broker::exchange(message) {
-        Ok(response) if response["state"] == "busy" => Registration::Busy,
+        Ok(response) if response["state"] == "busy" => Registration::Busy(BUSY),
         Ok(_) => Registration::Ready,
         Err(error) if error == plugin_broker::UNAVAILABLE => Registration::Unavailable,
+        // A full broker says so, as when registrations wait out a workspace
+        // sync, so try again later. A connection closed without an answer,
+        // as for a helper the broker can't verify, stays a failure.
+        Err(error) if error == plugin_broker::FULL => Registration::Busy(plugin_broker::FULL),
         Err(error) => Registration::Failed(error),
     }
 }
 
 #[cfg(test)]
 mod output_schema_tests;
+#[cfg(all(test, unix))]
+mod registration_tests;
