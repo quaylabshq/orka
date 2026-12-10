@@ -228,7 +228,7 @@ fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
             io::ErrorKind::AlreadyExists => Ok(false),
             // Writing in place instead could leave part of a file there.
             io::ErrorKind::Unsupported => Err(Error::failed(format!(
-                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT and FAT drives on macOS ({error}).",
+                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT drives on macOS ({error}).",
                 display(path)
             ))),
             _ => Err(failed(error)),

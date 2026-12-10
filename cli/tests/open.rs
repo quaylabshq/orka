@@ -679,9 +679,9 @@ fn saved_handoffs_stay_in_their_folder() {
 }
 
 /// On a file system that can't rename a file only where its name is free,
-/// as exFAT and FAT drives on macOS can't, the rename fails with ENOTSUP.
-/// Writing in place instead could leave part of a handoff, which would
-/// later count as saved, so `open` says why it stopped and what to do.
+/// as exFAT drives on macOS can't, the rename fails with ENOTSUP. Writing
+/// in place instead could leave part of a handoff, which would later count
+/// as saved, so `open` says why it stopped and what to do.
 #[cfg(unix)]
 #[test]
 fn says_what_to_do_where_the_file_system_cant_save_safely() {
@@ -698,7 +698,7 @@ fn says_what_to_do_where_the_file_system_cant_save_safely() {
     run.fails_with(
         "failed",
         &format!(
-            "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT and FAT drives on macOS (",
+            "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT drives on macOS (",
             path.display()
         ),
     );
