@@ -392,20 +392,30 @@ fn browse(url: &str) -> bool {
     }
 }
 
-/// The system's own way to open a link, where there is one: none on a
-/// Linux or BSD machine without a graphical session.
+/// The system's own way to open a link, where there is one.
 fn opener() -> Option<Command> {
+    let set = |name: &str| std::env::var_os(name).is_some();
+    system_opener(
+        set("SSH_CONNECTION") || set("SSH_TTY"),
+        set("DISPLAY") || set("WAYLAND_DISPLAY"),
+    )
+}
+
+/// The opener for a session that is `remote`, over SSH, with or without a
+/// `display`: none on a Mac or Windows machine reached over SSH, which would
+/// open the page on its own screen, nor on a Linux or BSD machine without a
+/// graphical session.
+fn system_opener(remote: bool, display: bool) -> Option<Command> {
     if cfg!(target_os = "macos") {
-        Some(Command::new("/usr/bin/open"))
+        (!remote).then(|| Command::new("/usr/bin/open"))
     } else if cfg!(windows) {
-        let mut command = Command::new("rundll32.exe");
-        command.arg("url.dll,FileProtocolHandler");
-        Some(command)
-    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
-    {
-        Some(Command::new("xdg-open"))
+        (!remote).then(|| {
+            let mut command = Command::new("rundll32.exe");
+            command.arg("url.dll,FileProtocolHandler");
+            command
+        })
     } else {
-        None
+        display.then(|| Command::new("xdg-open"))
     }
 }
 
@@ -524,6 +534,22 @@ mod tests {
         starts(23 * 3600 + 5, "Expires in 23 hours, on ");
         starts(3 * 86_400 + 5, "Expires in 3 days, on ");
         assert_eq!(expiry("soon"), None);
+    }
+
+    #[test]
+    fn no_system_opener_over_ssh() {
+        // A Mac or Windows machine reached over SSH would open the page on
+        // its own screen. Over SSH, Linux opens it only with X forwarding.
+        assert!(system_opener(true, false).is_none());
+        assert_eq!(
+            system_opener(true, true).is_some(),
+            !cfg!(any(target_os = "macos", windows))
+        );
+        assert_eq!(
+            system_opener(false, false).is_some(),
+            cfg!(any(target_os = "macos", windows))
+        );
+        assert!(system_opener(false, true).is_some());
     }
 
     #[test]
