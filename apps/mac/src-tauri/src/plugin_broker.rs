@@ -25,9 +25,11 @@ use std::{
 
 const RESPONSE_LIMIT: usize = 16_000_000;
 pub(crate) const UNAVAILABLE: &str = "Orka desktop is unavailable. Open Orka and try again.";
-/// A connection that ended without an answer, as when the broker is already
-/// serving as many requests as it takes at once.
-pub(crate) const CLOSED: &str = "Connector transport closed";
+/// The broker's answer when it already serves as many requests as it takes at
+/// once. The helper tries again later.
+pub(crate) const FULL: &str = "Orka is busy with other assistant requests. Try again shortly.";
+/// A connection that ended without an answer.
+const CLOSED: &str = "Connector transport closed";
 
 pub(crate) fn directory() -> Result<PathBuf> {
     let profile = db::root()?;
@@ -205,6 +207,9 @@ pub(crate) fn start() -> Result<Broker> {
             match listener.accept() {
                 Ok((mut stream, _)) => {
                     if active.load(Ordering::SeqCst) >= 16 {
+                        // Say so without reading the request, so the helper
+                        // knows to try again.
+                        let _ = write_frame(&mut stream, &json!({"error":FULL}), RESPONSE_LIMIT);
                         continue;
                     }
                     let Ok(peer) = Peer::read(&stream) else {
@@ -310,16 +315,29 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
     {
         return Err("Unsafe Orka connector socket".into());
     }
-    let mut stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE)?;
+    let stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE)?;
     verify_peer(&stream)?;
-    // macOS refuses these once the broker has closed the connection.
-    stream
+    send(stream, request)
+}
+
+/// Sends a request on a connection to the broker and returns its answer.
+fn send(mut stream: UnixStream, request: &Value) -> Result<Value> {
+    // A full broker answers without reading the request and closes the
+    // connection. macOS then refuses these timeouts, and sending fails, but
+    // the answer can still be read.
+    let open = stream
         .set_read_timeout(Some(Duration::from_secs(90)))
-        .map_err(|_| CLOSED)?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|_| CLOSED)?;
-    write_frame(&mut stream, request, request_limit(request))?;
+        .is_ok()
+        && stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .is_ok();
+    if open {
+        if let Err(error) = write_frame(&mut stream, request, request_limit(request)) {
+            if error != CLOSED {
+                return Err(error);
+            }
+        }
+    }
     let (response, _) = read_frame(&mut stream, RESPONSE_LIMIT)?;
     if let Some(error) = response["error"].as_str() {
         return Err(error.into());
