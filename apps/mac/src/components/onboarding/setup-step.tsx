@@ -257,7 +257,7 @@ export function SetupStep({
         >
           {invited ? (
             <>
-              <div className="ob-setup__section">
+              <div className="ob-setup__section ob-setup__section--invites">
                 <p>You’re invited</p>
                 <div className="ob-setup__cards">
                   {found.map((row) => (
