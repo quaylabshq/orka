@@ -2,7 +2,7 @@
 //! `db.rs` so the CLI accepts and writes exactly what the app does.
 
 use crate::error::{Error, Result};
-use crate::paths::display;
+use crate::paths::{display, said};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -212,7 +212,7 @@ enum Mode {
 /// errors name `path`, never the temporary file.
 fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
     let failed = |error: io::Error| {
-        Error::failed(format!("Can't write {}: {}", display(path), plain(error)))
+        Error::failed(format!("Can't write {}: {}", display(path), said(&error)))
     };
     if mode == Mode::Replace
         && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
@@ -261,8 +261,9 @@ fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
             io::ErrorKind::Unsupported if mode == Mode::CreateOwn => create_in_place(path, bytes),
             // Writing in place instead could leave part of a file there.
             io::ErrorKind::Unsupported => Err(Error::failed(format!(
-                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT drives on macOS ({error}).",
-                display(path)
+                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT drives on macOS ({}).",
+                display(path),
+                said(&error)
             ))),
             _ => Err(failed(error)),
         };
@@ -309,19 +310,6 @@ fn create_in_place(path: &Path, bytes: &[u8]) -> Result<bool> {
     io::Write::write_all(&mut file, bytes).map_err(failed)?;
     file.sync_all().map_err(failed)?;
     Ok(true)
-}
-
-/// The OS error alone: tempfile's errors also name the temporary file.
-fn plain(error: io::Error) -> io::Error {
-    let inner = error
-        .get_ref()
-        .and_then(|inner| inner.source())
-        .and_then(|source| source.downcast_ref::<io::Error>())
-        .and_then(io::Error::raw_os_error);
-    match inner.or(error.raw_os_error()) {
-        Some(code) => io::Error::from_raw_os_error(code),
-        None => io::Error::from(error.kind()),
-    }
 }
 
 /// Debug builds hold up the move into place of a file whose path ends with
@@ -601,26 +589,23 @@ mod tests {
     }
 
     /// Errors name the file being written, never the temporary file, whose
-    /// name means nothing to you.
+    /// name means nothing to you, and say what the OS said.
     #[test]
     fn errors_name_the_file_never_the_temporary_one() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("AGENTS.md");
         let missing = root.path().join("missing");
+        // tempfile's own error names its temporary file, on every platform.
         let theirs = tempfile::NamedTempFile::new_in(&missing).unwrap_err();
-        assert!(theirs.to_string().contains(&display(&missing)), "{theirs}");
+        assert!(theirs.to_string().contains(" at path "), "{theirs}");
         let error = write(&path, b"a", Mode::Replace, &missing).unwrap_err();
+        let said = error
+            .message
+            .strip_prefix(&format!("Can't write {}: ", display(&path)))
+            .unwrap_or_else(|| panic!("{}", error.message));
         assert!(
-            error
-                .message
-                .starts_with(&format!("Can't write {}: ", display(&path))),
-            "{}",
-            error.message
-        );
-        assert!(
-            !error.message.contains(&display(&missing)),
-            "{}",
-            error.message
+            said.contains("(os error ") && !said.contains("at path") && !said.contains("missing"),
+            "{said}"
         );
     }
 
