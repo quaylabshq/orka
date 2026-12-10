@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -102,7 +103,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         source_id.as_deref(),
         &local,
         &snapshot,
-        &sources,
+        &sources.ids,
     );
     let resource_id = resource["resourceId"]
         .as_str()
@@ -157,11 +158,12 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             category_words(&resource)
         )));
     }
-    keep_sources(
-        &mut resource,
-        &snapshot,
-        snapshot.governed || row["governed"] == true,
-    )?;
+    let governed = snapshot.governed || row["governed"] == true;
+    let warnings = sources.missing(&title, governed)?;
+    for warning in &warnings {
+        let _ = writeln!(io::stderr(), "Note: {}", one_line(warning));
+    }
+    keep_sources(&mut resource, &snapshot, governed)?;
     let require_approval = mode.as_deref() == Some("suggest");
     let account = signed.account()?.unwrap_or_default();
     let device = signed.device()?;
@@ -258,6 +260,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             "baseRevision": base,
             "publicationMode": mode,
             "request": result["request"],
+            "warnings": warnings,
         }),
     ))
 }
@@ -297,6 +300,93 @@ pub fn resource(
     resources::publication_resource(project, &resource)
 }
 
+/// The shared items a share names as its sources, and the ones an assistant
+/// here may draw on that it can't name.
+struct Sources {
+    ids: Vec<String>,
+    /// Whether this checkout has no record of what thencee pulled here,
+    /// though a pull wrote here.
+    unrecorded: bool,
+    /// Where thencee pulled items that could count and that the project no
+    /// longer shows you, as when you can no longer read them.
+    unreadable: Vec<String>,
+    /// Where thencee pulled items that could count and that the team
+    /// deleted.
+    deleted: Vec<String>,
+}
+
+impl Sources {
+    /// What to say about the sources a share of `title` can't name. In a
+    /// `governed` project leaving out a source could let more people read
+    /// the share, so it stops instead, but for items the team deleted,
+    /// which the app leaves out too. Elsewhere every member can read every
+    /// item, so it only says so.
+    fn missing(&self, title: &str, governed: bool) -> Result<Vec<String>> {
+        let title = one_line(title);
+        // What they are, and the words that refer to them.
+        let named = |paths: &[String]| match paths {
+            [path] => (
+                format!("the shared item thencee pulled to {path}"),
+                "it",
+                "a source",
+            ),
+            _ => (
+                format!("the shared items thencee pulled to {}", paths.join(", ")),
+                "them",
+                "sources",
+            ),
+        };
+        if governed && self.unrecorded {
+            return Err(Error::failed(format!(
+                "Can't share “{title}”: this checkout has no record of what thencee pulled here, so it can't name the shared items an assistant here may draw on, and leaving them out could let more people read “{title}”. thencee sent nothing. To fix it, pull: it names the files it has no record of writing. Move those and .thencee/ aside, pull again, then share."
+            )));
+        }
+        if governed && !self.unreadable.is_empty() {
+            let (what, it, source) = named(&self.unreadable);
+            return Err(Error::failed(format!(
+                "Can't share “{title}”: you can no longer read {what}, so thencee can't name {it} as {source}, and leaving {it} out could let more people read “{title}”. thencee sent nothing. If “{title}” doesn't draw on {it}, delete what thencee pulled there, pull, then share again."
+            )));
+        }
+        let mut warnings = Vec::new();
+        if self.unrecorded {
+            warnings.push("This checkout has no record of what thencee pulled here, so the share names none of the shared items an assistant here may draw on. Outside a governed project every member can read every item, so that changes no one's access.".to_owned());
+        }
+        if !self.unreadable.is_empty() {
+            let (what, it, source) = named(&self.unreadable);
+            warnings.push(format!(
+                "The project no longer shows you {what}, so the share doesn't name {it} as {source}. Outside a governed project every member can read every item, so that changes no one's access."
+            ));
+        }
+        if !self.deleted.is_empty() {
+            let (what, it, source) = named(&self.deleted);
+            warnings.push(format!(
+                "The team deleted {what}, so, as in Orka for Mac, the share doesn't name {it} as {source}."
+            ));
+        }
+        Ok(warnings)
+    }
+}
+
+/// Whether an item thencee pulled to `path` could count as a source of a
+/// share from `cwd`, as far as its place says: a skill, a memory, or an
+/// instruction file in `cwd` or a folder above it. Plans don't count.
+fn could_count(root: &Path, cwd: &Path, path: &str) -> bool {
+    let within = |folder: &str| path.starts_with(&format!("{folder}/"));
+    if SKILL_FOLDERS.iter().any(|folder| within(folder)) || within(memory::MEMORY_DIR) {
+        return true;
+    }
+    let Ok(relative) = files::safe_relative(path) else {
+        return false;
+    };
+    relative
+        .file_name()
+        .is_some_and(|name| INSTRUCTION_NAMES.iter().any(|known| name == *known))
+        && root
+            .join(relative)
+            .parent()
+            .is_some_and(|folder| cwd.starts_with(folder))
+}
+
 /// The shared items the service counts as sources of a share, so that what
 /// you write from restricted items stays restricted. The app adds the items
 /// it showed an assistant (`governance::prepare_context`, recorded as
@@ -304,9 +394,31 @@ pub fn resource(
 /// the items its pulls wrote into this checkout, or staged and you took, by
 /// the same rule: current memories nothing supersedes whose scope holds
 /// `cwd`, skills, and instruction files in `cwd` or a folder above it. Plans
-/// don't count.
-fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Vec<String>> {
-    let pulled = apply::load(root)?.unwrap_or_default();
+/// don't count. It also finds the ones it can't name: all of them, when it
+/// has no record of what it pulled here, and those the project no longer
+/// shows you or that the team deleted.
+fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Sources> {
+    let record = apply::load(root)?;
+    // Every pull writes the memory index and gives the checkout an ID.
+    let unrecorded = record.is_none()
+        && [memory::INDEX_PATH, apply::CHECKOUT_ID]
+            .iter()
+            .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
+    let pulled = record.unwrap_or_default();
+    let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
+    for (path, id) in &pulled.items {
+        if !could_count(root, cwd, path) {
+            continue;
+        }
+        match snapshot.get(id) {
+            Some(resource) if resource["access"]["mode"] == "hidden" => {
+                unreadable.push(path.clone())
+            }
+            Some(resource) if resource["deleted"] != false => deleted.push(path.clone()),
+            Some(_) => {}
+            None => unreadable.push(path.clone()),
+        }
+    }
     let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
     // An instruction file you took since the last pull staged it: the next
     // pull records it with the items.
@@ -363,7 +475,12 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
             sources.insert(id.to_owned());
         }
     }
-    Ok(sources.into_iter().collect())
+    Ok(Sources {
+        ids: sources.into_iter().collect(),
+        unrecorded,
+        unreadable,
+        deleted,
+    })
 }
 
 /// The most sources the service takes for one item, counting those it

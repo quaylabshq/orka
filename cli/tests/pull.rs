@@ -1181,6 +1181,109 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
     );
 }
 
+/// A share names the pulled items it may draw on from the record of what
+/// thencee pulled here. Where it can't name one, because the project no
+/// longer shows you that item or the checkout has no record, it says so. In
+/// a governed project leaving a source out could let more people read the
+/// share, so it stops and sends nothing; elsewhere every member can read
+/// every item, so it shares. An item the team deleted is left out, as the
+/// app leaves it out, and the share says so.
+#[test]
+fn a_share_says_which_sources_it_cant_name() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let topic = pull_state(&checkout)["items"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, id)| **id == TOPIC)
+            .map(|(path, _)| path.clone())
+            .unwrap();
+        let shares = || project.server.find("POST", "/v2/sharing/selected").len();
+        let share = |plan: &str| {
+            checkout.write(".claude/plans/next.md", plan);
+            home.run(
+                &checkout.root,
+                &["share", ".claude/plans/next.md", "--json"],
+            )
+        };
+        let shared = |run: &Run, warnings: &[&str]| {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["warnings"], json!(warnings));
+            let noted: String = warnings
+                .iter()
+                .map(|text| format!("Note: {text}\n"))
+                .collect();
+            assert_eq!(run.stderr, noted);
+        };
+
+        project.delete(SKILL);
+        let deleted = "The team deleted the shared items thencee pulled to .agents/skills/review, \
+                       .claude/skills/review, so, as in Orka for Mac, the share doesn't name them as \
+                       sources.";
+        shared(&share("Next steps.\n"), &[deleted]);
+        let sources = &project.server.find("POST", "/v2/sharing/selected")[0].json()["resource"]
+            ["contextSources"];
+        assert!(
+            !sources.as_array().unwrap().contains(&json!(SKILL)),
+            "{sources}"
+        );
+
+        project.hide(TOPIC);
+        let sent = shares();
+        let run = share("More steps.\n");
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                &format!(
+                    "Can't share “next”: you can no longer read the shared item \
+                     thencee pulled to {topic}, so thencee can't name it as a source, and leaving \
+                     it out could let more people read “next”. thencee sent \
+                     nothing. If “next” doesn't draw on it, delete what thencee \
+                     pulled there, pull, then share again."
+                ),
+            );
+            assert_eq!(shares(), sent);
+        } else {
+            let unreadable = format!(
+                "The project no longer shows you the shared item thencee pulled to {topic}, so \
+                 the share doesn't name it as a source. Outside a governed project every member \
+                 can read every item, so that changes no one's access."
+            );
+            shared(&run, &[&unreadable, deleted]);
+        }
+
+        fs::remove_file(record(&checkout)).unwrap();
+        let sent = shares();
+        let run = share("Last steps.\n");
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                "Can't share “next”: this checkout has no record of what \
+                 thencee pulled here, so it can't name the shared items an assistant here may \
+                 draw on, and leaving them out could let more people read \
+                 “next”. thencee sent nothing. To fix it, pull: it names the \
+                 files it has no record of writing. Move those and .thencee/ aside, pull again, \
+                 then share.",
+            );
+            assert_eq!(shares(), sent);
+        } else {
+            shared(
+                &run,
+                &[
+                    "This checkout has no record of what thencee pulled here, so the share names \
+                   none of the shared items an assistant here may draw on. Outside a governed \
+                   project every member can read every item, so that changes no one's access.",
+                ],
+            );
+        }
+    }
+}
+
 /// An instruction file you took from a staged copy counts as a source of a
 /// share, as one a pull wrote does.
 #[test]
