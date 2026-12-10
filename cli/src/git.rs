@@ -551,30 +551,43 @@ fn linked_worktrees(common: &Path) -> BTreeMap<PathBuf, bool> {
 /// The paths `git rev-parse` gives for `args` in `root`, canonical. Git
 /// gives some relative to the folder it runs in, `root`. Its
 /// `--path-format=absolute` needs Git 2.31, and older Git prints it back as
-/// if it were a path.
-fn rev_parse_paths(root: &Path, args: &[&str]) -> Option<Vec<PathBuf>> {
+/// if it were a path. When Git can't give them, what it says.
+fn rev_parse_paths(root: &Path, args: &[&str]) -> Result<Vec<PathBuf>> {
     let mut all = vec!["rev-parse"];
     all.extend(args);
-    let output = git(root, &all).ok()?;
+    let output = git(root, &all)?;
     if !output.status.success() {
-        return None;
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(Error::failed(match said.trim() {
+            "" => format!("Git stopped with {}", output.status),
+            said => format!("Git says: {said}"),
+        }));
     }
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .map(|line| canonical(&root.join(line)).ok())
+        .map(|line| {
+            // So does Git before 2.5 with `--git-common-dir`, as with any
+            // option it doesn't know.
+            if args.contains(&line) {
+                return Err(Error::failed("thencee needs Git 2.7 or later."));
+            }
+            let path = root.join(line);
+            canonical(&path)
+                .map_err(|error| Error::failed(format!("Git names {}: {error}", display(&path))))
+        })
         .collect()
 }
 
 /// The Git folder that all worktrees of this repository share, canonical.
 pub fn common_dir(root: &Path) -> Option<PathBuf> {
-    rev_parse_paths(root, &["--git-common-dir"])?.pop()
+    rev_parse_paths(root, &["--git-common-dir"]).ok()?.pop()
 }
 
 /// Whether `path`, canonical, is the top of a checkout of the repository
 /// whose shared Git folder is `common`.
 pub fn checkout_of(path: &Path, common: &Path) -> bool {
     rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
-        .is_some_and(|found| found == [common, path])
+        .is_ok_and(|found| found == [common, path])
 }
 
 /// Git's exclude file for the checkout at `root`: `info/exclude` in the Git
@@ -582,9 +595,18 @@ pub fn checkout_of(path: &Path, common: &Path) -> bool {
 /// with `git rev-parse --git-path`. Git follows a link there to what it
 /// points to; this path doesn't, so a pull can tell it is one.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
-    // Git before 2.5 has no `--git-common-dir`.
-    let common = common_dir(root)
-        .ok_or("Can't find this checkout's Git exclude file. thencee needs Git 2.7 or later.")?;
+    let common = rev_parse_paths(root, &["--git-common-dir"])
+        .and_then(|mut found| {
+            found
+                .pop()
+                .ok_or_else(|| Error::failed("Git names no folder"))
+        })
+        .map_err(|error| {
+            Error::failed(format!(
+                "Can't find this checkout's Git exclude file. {}",
+                error.message
+            ))
+        })?;
     Ok(common.join("info").join("exclude"))
 }
 

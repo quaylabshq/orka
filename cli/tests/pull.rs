@@ -3417,13 +3417,13 @@ done
 exec git "$@"
 "#;
 
-/// A folder with `OLD_GIT` as `git`, and the `PATH` that puts it first.
+/// A folder with `script` as `git`, and the `PATH` that puts it first.
 #[cfg(unix)]
-fn old_git() -> (tempfile::TempDir, String) {
+fn fake_git(script: &str) -> (tempfile::TempDir, String) {
     use std::os::unix::fs::PermissionsExt;
     let bin = tempfile::tempdir().unwrap();
     let git = bin.path().join("git");
-    fs::write(&git, OLD_GIT).unwrap();
+    fs::write(&git, script).unwrap();
     fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!(
         "{}:{}",
@@ -3431,6 +3431,44 @@ fn old_git() -> (tempfile::TempDir, String) {
         std::env::var("PATH").unwrap()
     );
     (bin, path)
+}
+
+/// A folder with `OLD_GIT` as `git`, and the `PATH` that puts it first.
+#[cfg(unix)]
+fn old_git() -> (tempfile::TempDir, String) {
+    fake_git(OLD_GIT)
+}
+
+/// A pull that Git can't tell where the exclude file is says what Git says,
+/// and asks for a newer Git only when Git is too old to know.
+#[cfg(unix)]
+#[test]
+fn a_pull_says_why_git_cant_find_the_exclude_file() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    for (answer, says) in [
+        (
+            "echo 'fatal: detected dubious ownership in repository' >&2; exit 128",
+            "Git says: fatal: detected dubious ownership in repository",
+        ),
+        ("exit 128", "Git stopped with exit status: 128"),
+        // Git before 2.5 prints back an option it doesn't know.
+        (
+            "echo --git-common-dir; exit 0",
+            "thencee needs Git 2.7 or later.",
+        ),
+    ] {
+        let (_bin, path) = fake_git(&format!(
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nif [ \"$3\" = rev-parse ] && [ \"$4\" = --git-common-dir ]; then\n  {answer}\nfi\nexec git \"$@\"\n"
+        ));
+        let run = home.run_with(&checkout.root, &["pull"], &[("PATH", &path)]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert_eq!(
+            run.stderr,
+            format!("thencee: Can't find this checkout's Git exclude file. {says}\n")
+        );
+        assert!(!checkout.root.join("AGENTS.md").exists());
+    }
 }
 
 /// Pulls work with Git before 2.31, in a main checkout and in a worktree,
