@@ -475,6 +475,10 @@ fn summary(
     let mut items: BTreeMap<(layout::Kind, String), &Outcome> = BTreeMap::new();
     let mut staged = Vec::new();
     let mut failed = Vec::new();
+    // Staged copies from earlier pulls that still wait. A copy of yours that
+    // has the incoming version is named once, with the files of yours that
+    // have the team's text.
+    let mut waiting = 0;
     for (unit, outcome) in plan.units.iter().zip(&report.outcomes) {
         if let Some(id) = &unit.resource_id {
             let entry = items.entry((unit.kind, id.clone())).or_insert(outcome);
@@ -483,15 +487,18 @@ fn summary(
             }
         }
         match outcome {
-            Outcome::Staged(staging) => staged.push(json!({
-                "title": unit.title,
-                "path": unit.path,
-                "incoming": unit.incoming(),
-                "reason": staging.reason.key(),
-                "detail": staging.reason.describe(),
-                "localCopy": staging.beside,
-                "stagedBefore": staging.again,
-            })),
+            Outcome::Staged(staging) => {
+                waiting += usize::from(staging.again && !staging.yours);
+                staged.push(json!({
+                    "title": unit.title,
+                    "path": unit.path,
+                    "incoming": unit.incoming(),
+                    "reason": staging.reason.key(),
+                    "detail": staging.reason.describe(),
+                    "localCopy": staging.beside,
+                    "stagedBefore": staging.again,
+                }))
+            }
             Outcome::Failed(reason) => {
                 failed.push(json!({"title":unit.title,"path":unit.path,"reason":reason}))
             }
@@ -596,10 +603,6 @@ fn summary(
             text.push_str(&format!("  {path}\n"));
         }
     }
-    let waiting = staged
-        .iter()
-        .filter(|item| item["stagedBefore"] == true)
-        .count();
     if waiting > 0 {
         text.push_str(&format!(
             "{waiting} incoming version{} from earlier pulls still wait{} next to your files.\n",

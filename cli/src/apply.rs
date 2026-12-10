@@ -236,8 +236,12 @@ pub struct Staging {
     pub reason: Reason,
     /// Whether it waits beside a local copy, rather than where the file goes.
     pub beside: bool,
-    /// Whether an earlier pull staged this same version, which is still there.
+    /// Whether this same version was there before this pull: as an earlier
+    /// pull staged it, or in a copy of yours.
     pub again: bool,
+    /// Whether it is in a copy of yours, which stays as it is: one you made,
+    /// or that Git tracks, that already has the team's text.
+    pub yours: bool,
 }
 
 pub struct Report {
@@ -416,6 +420,7 @@ pub fn apply(
                 .filter(|file| recorded.get(&file.path) == Some(&file.hash))
                 .map(|file| (file.path.clone(), file.hash.clone()))
                 .collect(),
+            Outcome::Staged(staging) if staging.yours => recorded,
             Outcome::Staged(_) => {
                 let incoming = targets(&unit.incoming_files());
                 if let Some(id) = &unit.resource_id {
@@ -465,6 +470,18 @@ pub fn apply(
                 format!("{}/", unit.path)
             } else {
                 unit.path.clone()
+            });
+        }
+        // So is a copy of yours where the incoming version goes that already
+        // has it, also one Git tracks.
+        let incoming = unit.incoming();
+        if matches!(outcome, Outcome::Staged(Staging { yours: true, .. }))
+            && !incoming.starts_with(crate::exclude::OWN)
+        {
+            identical.insert(if unit.folder {
+                format!("{incoming}/")
+            } else {
+                incoming
             });
         }
         files.extend(written);
@@ -734,20 +751,24 @@ fn decide_unit(
             .try_for_each(|file| bytes(content, file).map(|_| ()))
     };
     let staging = |reason, beside| -> Result<Step> {
-        let staging = |again| Staging {
+        let staging = |again, yours| Staging {
             reason,
             beside,
             again,
+            yours,
         };
         Ok(match stage(root, unit, before, now, tracked)? {
             Staged::Write => {
                 available()?;
-                Step::Stage(staging(false))
+                Step::Stage(staging(false, false))
             }
-            Staged::Already => Step::Leave(Outcome::Staged(staging(staged_before(unit, before)))),
+            Staged::Already => {
+                Step::Leave(Outcome::Staged(staging(staged_before(unit, before), false)))
+            }
+            Staged::Yours => Step::Leave(Outcome::Staged(staging(true, true))),
             // Nothing new since the last pull: your edits to its copy stay.
             Staged::Kept(_) if staged_before(unit, before) => {
-                Step::Leave(Outcome::Staged(staging(true)))
+                Step::Leave(Outcome::Staged(staging(true, false)))
             }
             Staged::Kept(why) => Step::Leave(Outcome::Failed(not_staged(unit, why))),
         })
@@ -872,6 +893,9 @@ enum Staged {
     /// The incoming version, as an earlier pull staged it, or as this one
     /// stages it for a skill's other copy.
     Already,
+    /// The incoming version, in a copy of yours: one you made, or that Git
+    /// tracks, so it stays as it is.
+    Yours,
     /// A copy that is tracked by Git, isn't one thencee staged, or changed
     /// since it did, so it stays as it is.
     Kept(Reason),
@@ -900,6 +924,9 @@ fn stage(
         // has the team's text: one you made yourself stays yours.
         if current == wanted && current == staged {
             return Ok(Staged::Already);
+        }
+        if current == wanted {
+            return Ok(Staged::Yours);
         }
         if tracked_at(tracked, &incoming_path, true) {
             return Ok(Staged::Kept(Reason::Tracked));
@@ -1028,6 +1055,7 @@ mod tests {
             reason,
             beside: true,
             again: false,
+            yours: false,
         })
     }
 
@@ -1170,6 +1198,7 @@ mod tests {
                 reason: Reason::Tracked,
                 beside: true,
                 again: true,
+                yours: false,
             })]
         );
         assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
@@ -1185,6 +1214,7 @@ mod tests {
                 reason: Reason::Review,
                 beside: false,
                 again,
+                yours: false,
             })]
         };
         let report = run(

@@ -1333,34 +1333,52 @@ fn taking_the_staged_version_of_your_file_keeps_it_yours() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
-/// A file at the staged copy's place that thencee has no record of staging
-/// stays yours, even one with the team's text: a pull doesn't record, hide
-/// or remove it, and says why it couldn't stage the team version.
+/// A file of yours at the staged copy's place that already has the team
+/// version, one you made or one Git tracks, stays yours: a pull doesn't
+/// record, hide or remove it, doesn't fail, and names it once, with the
+/// files of yours that already have the team's text.
 #[test]
-fn an_incoming_file_you_made_stays_yours() {
-    let project = Project::start(false);
-    let (home, checkout) = linked(&project);
-    checkout.write("AGENTS.md", "My own rules.\n");
-    checkout.write("AGENTS.md.incoming", &project.text(AGENTS));
-    let run = home.run(&checkout.root, &["pull", "--json"]);
-    assert_eq!(run.code, 1, "{}", run.stdout);
-    let failed = run.json()["failed"].clone();
-    assert_eq!(failed[0]["path"], "AGENTS.md", "{failed}");
-    assert!(
-        failed[0]["reason"].as_str().unwrap().starts_with(
-            "AGENTS.md.incoming is already there, and thencee has no record of staging it, \
-             so thencee left it alone"
-        ),
-        "{failed}"
-    );
-    assert!(pull_state(&checkout)["staged"]
-        .get("AGENTS.md.incoming")
-        .is_none());
-    assert!(untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+fn an_incoming_file_of_yours_with_the_team_version_stays_yours() {
+    for tracked in [false, true] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        checkout.write("AGENTS.md", "My own rules.\n");
+        checkout.write("AGENTS.md.incoming", &project.text(AGENTS));
+        if tracked {
+            git(&checkout.root, &["add", "AGENTS.md", "AGENTS.md.incoming"]);
+            git(&checkout.root, &["commit", "--quiet", "-m", "Mine"]);
+        }
+        let run = home.run(&checkout.root, &["pull"]);
+        assert_eq!(run.code, 0, "{tracked}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout.contains(
+                "Already the team version, but thencee has no record of writing these. If an \
+                 earlier pull wrote them, delete them and pull again:\n  AGENTS.md.incoming\n"
+            ),
+            "{tracked}: {}",
+            run.stdout
+        );
+        let run = home.run(&checkout.root, &["pull"]);
+        assert_eq!(run.code, 0, "{tracked}: {}{}", run.stdout, run.stderr);
+        assert!(
+            !run.stdout.contains("AGENTS.md"),
+            "{tracked}: {}",
+            run.stdout
+        );
+        let output = pull(&home, &checkout);
+        assert_eq!(output["staged"][0]["path"], "AGENTS.md");
+        assert_eq!(output["yours"], json!(["AGENTS.md.incoming"]));
+        assert!(pull_state(&checkout)["staged"]
+            .get("AGENTS.md.incoming")
+            .is_none());
+        if !tracked {
+            assert!(untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+        }
 
-    project.delete(AGENTS);
-    pull(&home, &checkout);
-    assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
+        project.delete(AGENTS);
+        pull(&home, &checkout);
+        assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
+    }
 }
 
 /// A committed file at the staged copy's place is never replaced.
