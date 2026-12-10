@@ -286,8 +286,10 @@ export const SettingsPermissions = forwardRef<
     focusHeading = useRef(false),
     outcomeOnceReviewCloses = useRef<
       { notice: string } | { lost: true } | null
-    >(null);
+    >(null),
+    wasOwner = useRef(false);
   current.current = record;
+  if (project.role === "owner") wasOwner.current = true;
   useEffect(() => {
     active.current = true;
     return () => {
@@ -318,7 +320,6 @@ export const SettingsPermissions = forwardRef<
         draft: catalog.rolePolicies,
         revision: catalog.policyRevision,
       });
-    if (catalog && !catalog.owner) setLost(true);
   }, [query.data, scope]);
   const catalog = query.data?.catalog;
   const converted = Boolean(
@@ -359,8 +360,11 @@ export const SettingsPermissions = forwardRef<
   authority.current = owner;
   const [verifiedMissing, setVerifiedMissing] = useState(false);
   useEffect(() => {
-    if (query.error.includes("403:")) setLost(true);
-  }, [query.error]);
+    if (!wasOwner.current) return;
+    const catalog = query.data?.catalog;
+    if ((catalog && !catalog.owner) || query.error.includes("403:"))
+      setLost(true);
+  }, [query.data, query.error]);
   const applyResult = (result: SaveResult) => {
     if (query.data)
       query.confirm({

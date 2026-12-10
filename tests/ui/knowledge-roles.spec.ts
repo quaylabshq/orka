@@ -687,7 +687,29 @@ test("an unconverted project tells everyone else that current permissions apply"
     ),
   ).toBeVisible();
   await expect(button(settings, "Review roles")).toHaveCount(0);
+  await expect(settings.locator(".settings-page-status")).toBeEmpty();
 });
+
+for (const knowledgeRoles of ["unconverted", "converted"] as const)
+  for (const role of ["admin", "member"] as const)
+    test(`only an Owner who lost the role reads that editing access changed, not ${role === "admin" ? "an Admin" : "a member"} in ${knowledgeRoles === "converted" ? "a converted" : "an unconverted"} project`, async ({
+      page,
+    }) => {
+      const settings = await settingsFixture(page, { knowledgeRoles, role });
+      await button(settings, "Permissions").click();
+      if (knowledgeRoles === "converted")
+        await expect(seat(settings, "Jamie Rivera")).toContainText("Consumer");
+      else
+        await expect(
+          settings.getByText(
+            "Current permissions still apply until the Owner reviews roles.",
+          ),
+        ).toBeVisible();
+      await expect(settings.locator(".settings-page-status")).toBeEmpty();
+      await expect(settings.getByText(/Permissions are read-only/)).toHaveCount(
+        0,
+      );
+    });
 
 test("unsaved permission edits wait before the review, and offline stops it", async ({
   page,

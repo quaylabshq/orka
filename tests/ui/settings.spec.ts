@@ -1289,6 +1289,10 @@ test("loss of Owner access removes policy editing and Save without deleting loca
     timeout: 10000,
   });
   await expect(settings.getByRole("combobox")).toHaveCount(0);
+  // The project list already says member, but this page opened for the Owner.
+  await expect(settings.locator(".settings-page-status")).toHaveText(
+    "Your editing access changed. Permissions are read-only.",
+  );
   expect(
     await page.evaluate(() => (window as any).settingsState.projects[0].path),
   ).toBe("/Projects/orka");
