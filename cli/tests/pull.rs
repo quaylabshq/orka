@@ -2696,6 +2696,26 @@ fn a_pull_stopped_while_replacing_and_staging_knows_what_it_wrote() {
     assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
 }
 
+/// A file of yours where the incoming version goes that already has the
+/// team's text stays yours after a pull that stops between saving its
+/// record and saving it again, as when it's killed: Git still shows it, and
+/// the next pull leaves it alone.
+#[test]
+fn an_incoming_file_of_yours_stays_after_a_stopped_pull() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    checkout.write("AGENTS.md.incoming", "Newer team rules.\n");
+    stopped_pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md.incoming\n");
+    pull(&home, &checkout);
+    assert!(checkout.root.join("AGENTS.md.incoming").exists());
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md.incoming\n");
+}
+
 /// How a pull is stopped on the way.
 #[derive(Clone, Copy)]
 enum Stop {

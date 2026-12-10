@@ -456,21 +456,26 @@ pub fn decide(
                 if let Some(id) = &unit.resource_id {
                     pending.items.insert(unit.path.clone(), id.clone());
                 }
-                &mut instead
+                // Only where staging would write it: a copy of yours there
+                // stays as it is, so it never becomes thencee's.
+                let writes = matches!(
+                    stage(root, unit, &previous.staged, &pending.staged, tracked),
+                    Ok(Staged::Write | Staged::Already)
+                );
+                writes.then_some(&mut instead)
             }
-            Step::Stage(_) => &mut pending,
-            Step::Leave(_) => {
-                steps.push((step, recorded));
-                continue;
-            }
+            Step::Stage(_) => Some(&mut pending),
+            Step::Leave(_) => None,
         };
-        let incoming = targets(&unit.incoming_files());
-        if let Some(id) = &unit.resource_id {
-            staged
-                .staged_items
-                .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
+        if let Some(staged) = staged {
+            let incoming = targets(&unit.incoming_files());
+            if let Some(id) = &unit.resource_id {
+                staged
+                    .staged_items
+                    .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
+            }
+            staged.staged.extend(incoming);
         }
-        staged.staged.extend(incoming);
         steps.push((step, recorded));
     }
     // Only now: `stage` takes what `pending` stages for what this pull
