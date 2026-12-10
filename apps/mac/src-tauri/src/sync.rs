@@ -222,7 +222,7 @@ async fn send_api_request(
     Ok(value)
 }
 
-async fn register_device(owner: &str, origin: &str, device: &str) -> Result<Value> {
+pub(crate) async fn register_device(owner: &str, origin: &str, device: &str) -> Result<Value> {
     let capabilities = api_at(owner, origin, "GET", "/v2/projects/capabilities", None)
         .await
         .unwrap_or(Value::Null);

@@ -16,6 +16,8 @@ use tokio::io::BufReader;
 const DEVICE: &str = "0c8d7f4e-2b1a-4c3d-9e8f-7a6b5c4d3e2f";
 const HEARTBEAT: &str = "POST /v2/sync/heartbeat";
 const INSTANCE: &str = "GET /v2/instance";
+const CAPABILITIES: &str = "GET /v2/projects/capabilities";
+const REGISTER: &str = "POST /v2/devices";
 const REQUEST: &str = "1679091c-5a88-4faf-afb5-e6087eb1b2dc";
 const LATER: &str = "8f14e45f-ceea-467a-9575-2b1f2b5e6c9e";
 
@@ -85,6 +87,18 @@ impl Service {
         self.reply(200, answer(json!({})));
     }
 
+    /// The answer to a heartbeat from a device the account didn't register.
+    fn refuse(&self) {
+        self.reply(403, json!({"error": "Register this device first"}));
+    }
+
+    /// The answers to a device registration: the capabilities, then the
+    /// registration.
+    fn register(&self) {
+        self.reply(200, json!({}));
+        self.reply(200, json!({"ok": true}));
+    }
+
     /// The requests since the last call: method and path, and JSON body.
     fn take(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *self.seen.lock().unwrap())
@@ -126,6 +140,15 @@ fn sign_in(f: &mut Fixture, origin: &str) {
     let owner = db::get(&f.db, "user").unwrap();
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
     crate::env::test_support::install_memory_keychain();
+    start_session(owner.as_str().unwrap());
+    f.db = db::open().unwrap();
+    let id = f.project["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", id, id, &f.project).unwrap();
+    db::set(&f.db, "device", &json!(DEVICE)).unwrap();
+}
+
+/// Signs `owner` in to the configured service, which selects its account.
+fn start_session(owner: &str) {
     crate::auth::test_session(&json!({
         "user": {"id": owner},
         "access_token": "fixture",
@@ -133,10 +156,6 @@ fn sign_in(f: &mut Fixture, origin: &str) {
         "expires_at": i64::MAX
     }))
     .unwrap();
-    f.db = db::open().unwrap();
-    let id = f.project["id"].as_str().unwrap();
-    db::upsert(&f.db, "projects", id, id, &f.project).unwrap();
-    db::set(&f.db, "device", &json!(DEVICE)).unwrap();
 }
 
 fn project(f: &Fixture) -> String {
@@ -277,13 +296,137 @@ async fn a_service_rolled_back_to_one_without_heartbeats_is_asked_again() {
     assert_eq!(service.routes(), [INSTANCE, HEARTBEAT, INSTANCE]);
 }
 
+/// A new profile has no device ID, and the account has no device for it
+/// until the first sync registers one. The first heartbeat stores the ID the
+/// worker uses, and when the service refuses it, registers the device as a
+/// sync does and goes again, so the service hears from this Mac right away.
 #[tokio::test]
-async fn a_mac_without_a_stored_device_id_sends_no_heartbeat() {
-    let (f, service, mut heartbeat) = signed_in().await;
+async fn a_new_profile_heartbeats_within_seconds() {
+    let (f, service, _) = signed_in().await;
     f.db.execute("DELETE FROM meta WHERE key='device'", [])
         .unwrap();
+    service.takes_heartbeats();
+    service.refuse();
+    service.register();
+    service.quiet();
+    let heartbeats = Heartbeats::start();
+    let started = Instant::now();
+    while service.seen.lock().unwrap().len() < 5 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            service.seen.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(heartbeats);
+
+    let device = db::get(&f.db, "device").unwrap();
+    assert!(device.is_string() && device != DEVICE);
+    let (routes, bodies): (Vec<_>, Vec<_>) = service.take().into_iter().unzip();
+    assert_eq!(
+        routes,
+        [INSTANCE, HEARTBEAT, CAPABILITIES, REGISTER, HEARTBEAT]
+    );
+    for (at, field) in [(1, "deviceId"), (3, "id"), (4, "deviceId")] {
+        assert_eq!(bodies[at][field], device);
+    }
+}
+
+/// The worker and the heartbeat each store a new profile's device ID when
+/// they find none. When the worker stores one after the heartbeat found
+/// none, the worker's stays and the heartbeat uses it too, so the account
+/// registers one device.
+#[tokio::test]
+async fn a_device_id_the_worker_stores_meanwhile_is_the_one_the_heartbeat_uses() {
+    let (f, _service, _) = signed_in().await;
+    f.db.execute("DELETE FROM meta WHERE key='device'", [])
+        .unwrap();
+    let (worker, mut heartbeat) = (db::open().unwrap(), db::open().unwrap());
+    worker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let stored = db::device(&worker).unwrap();
+    // The heartbeat finds no ID, then waits to store its own until the
+    // worker's write ends.
+    heartbeat
+        .busy_handler(Some(move |attempt| {
+            attempt == 0 && worker.execute_batch("COMMIT").is_ok()
+        }))
+        .unwrap();
+    assert_eq!(db::device(&heartbeat).unwrap(), stored);
+    assert_eq!(db::get(&f.db, "device").unwrap(), stored);
+}
+
+/// A heartbeat registers the device at most once until the service takes a
+/// heartbeat. One the service still refuses, or one whose registration
+/// fails, waits a minute for the next, as after any failure.
+#[tokio::test]
+async fn a_heartbeat_refused_again_after_registering_waits_for_the_next() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    service.takes_heartbeats();
+    service.refuse();
+    service.register();
+    service.refuse();
+    let sent = Instant::now();
     heartbeat.beat().await;
-    assert_eq!(service.routes(), Vec::<String>::new());
+    assert_eq!(
+        service.routes(),
+        [INSTANCE, HEARTBEAT, CAPABILITIES, REGISTER, HEARTBEAT]
+    );
+    assert!(heartbeat.due >= sent + SPACING);
+    due(&mut heartbeat);
+    service.refuse();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    // Once the service takes one, the next refusal registers again. This
+    // registration fails, so the heartbeat doesn't go again, and the next
+    // refusal registers nothing either.
+    due(&mut heartbeat);
+    service.quiet();
+    heartbeat.beat().await;
+    due(&mut heartbeat);
+    service.refuse();
+    service.reply(200, json!({}));
+    service.reply(503, json!({"error": "Service unavailable"}));
+    let sent = Instant::now();
+    heartbeat.beat().await;
+    assert_eq!(
+        service.routes(),
+        [HEARTBEAT, HEARTBEAT, CAPABILITIES, REGISTER]
+    );
+    assert!(heartbeat.due >= sent + SPACING);
+    due(&mut heartbeat);
+    service.refuse();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+/// A refusal that arrives after a switch to another account registers
+/// nothing for the account that sent the heartbeat. The account switched to
+/// registers its own device when the service refuses its first heartbeat.
+#[tokio::test]
+async fn a_heartbeat_refused_after_an_account_switch_registers_nothing() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    collect(&mut heartbeat, &service, vec![]).await;
+    due(&mut heartbeat);
+    service.meanwhile(|| start_session(&uuid::Uuid::new_v4().to_string()));
+    service.refuse();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    // The new account is past onboarding, so it heartbeats.
+    let switched = db::open().unwrap();
+    db::set(&switched, "onboardingComplete", &json!(true)).unwrap();
+    due(&mut heartbeat);
+    service.refuse();
+    service.register();
+    service.quiet();
+    heartbeat.beat().await;
+    let device = db::get(&switched, "device").unwrap();
+    assert!(device.is_string() && device != DEVICE);
+    let (routes, bodies): (Vec<_>, Vec<_>) = service.take().into_iter().unzip();
+    assert_eq!(routes, [HEARTBEAT, CAPABILITIES, REGISTER, HEARTBEAT]);
+    assert_eq!(bodies[2]["id"], device);
 }
 
 /// A sync request as a heartbeat's answer hands it out.
@@ -804,15 +947,7 @@ async fn an_answer_that_arrives_after_an_account_switch_changes_nothing() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
     collect(&mut heartbeat, &service, vec![]).await;
-    service.meanwhile(|| {
-        crate::auth::test_session(&json!({
-            "user": {"id": uuid::Uuid::new_v4().to_string()},
-            "access_token": "fixture",
-            "refresh_token": "fixture",
-            "expires_at": i64::MAX
-        }))
-        .unwrap();
-    });
+    service.meanwhile(|| start_session(&uuid::Uuid::new_v4().to_string()));
     let news = json!({"requests": [notice(REQUEST, &[&id], false)], "changed": [id]});
     next(&mut heartbeat, &service, news).await;
 

@@ -517,8 +517,14 @@ pub fn device(db: &Connection) -> Result<String> {
     let id = account
         .and_then(|account| crate::device_metadata::stable_id(&account))
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    set(db, "device", &json!(id))?;
-    Ok(id)
+    // The worker and the sync heartbeat may both get here on a new profile.
+    // The ID stored first stays, so both use it.
+    db.execute(
+        "INSERT INTO meta VALUES('device',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE json_type(meta.value)<>'text'",
+        [json!(id).to_string()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(get(db, "device")?.as_str().map_or(id, str::to_owned))
 }
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().ok_or("Missing parent")?;

@@ -22,6 +22,10 @@ use std::{
 };
 
 const PATH: &str = "/v2/sync/heartbeat";
+/// How the service refuses a heartbeat from a device the account didn't
+/// register: `errors.unregisteredDevice` in orka-api's
+/// `packages/protocol/fixtures/sync.json`.
+const UNREGISTERED: &str = "403: Register this device first";
 /// The spacing before the service names one, and after a heartbeat fails.
 const SPACING: Duration = Duration::from_secs(60);
 /// The least spacing from one early heartbeat to the next.
@@ -116,6 +120,9 @@ struct Heartbeat {
     /// The service last asked, whether it takes heartbeats, and, if it
     /// doesn't, when to ask again.
     service: Option<(String, bool, Instant)>,
+    /// The account and service whose device a refused heartbeat registered
+    /// since the service last took one.
+    registered: Option<(String, String)>,
     /// Each account's joined projects that refreshed the project list.
     joined: HashSet<(String, String)>,
 }
@@ -127,6 +134,7 @@ impl Heartbeat {
             early: Instant::now(),
             holding: false,
             service: None,
+            registered: None,
             joined: HashSet::new(),
         }
     }
@@ -161,21 +169,21 @@ impl Heartbeat {
     }
 
     /// Sends one heartbeat for the selected account and returns the spacing
-    /// the service asked for, or nothing when it took no heartbeat.
+    /// the service asked for, or nothing when it took no heartbeat. One the
+    /// service refuses because the account hasn't registered this Mac's
+    /// device, as before a new profile's first sync, registers it and goes
+    /// again.
     async fn send(&mut self) -> Result<Option<Duration>> {
         let scope = db::CacheScope::current()?;
         let (Some(owner), origin) = (scope.account(), scope.origin()) else {
             return Ok(None);
         };
-        let device = db::get(&scope.open()?, "device")?;
-        let Some(device) = device.as_str().filter(|_| !origin.is_empty()) else {
-            return Ok(None);
-        };
-        if !self.accepts(owner, origin).await? {
+        if origin.is_empty() || !self.accepts(owner, origin).await? {
             return Ok(None);
         }
-        let body = {
+        let (device, body) = {
             let db = scope.open()?;
+            let device = db::device(&db)?;
             let completed = completions(&db, SyncQueue::now())?;
             let mut body = json!({
                 "deviceId": device,
@@ -188,16 +196,21 @@ impl Heartbeat {
             if let Some(run) = sending(&db)? {
                 body["lastRun"] = run.report();
             }
-            body
+            (device, body)
         };
-        let answer = api_at(owner, origin, "POST", PATH, Some(&body))
-            .await
-            .inspect_err(|error| {
-                // A service rolled back to one without heartbeats answers 404.
-                if SyncError(error).status() == Some(404) {
-                    self.service = None;
-                }
-            })?;
+        let mut answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
+        if answer.as_ref().is_err_and(|error| error == UNREGISTERED)
+            && self.register(owner, origin, &device).await
+        {
+            answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
+        }
+        let answer = answer.inspect_err(|error| {
+            // A service rolled back to one without heartbeats answers 404.
+            if SyncError(error).status() == Some(404) {
+                self.service = None;
+            }
+        })?;
+        self.registered = None;
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
             let db = scope.open()?;
@@ -207,6 +220,24 @@ impl Heartbeat {
             self.refresh(&db, owner, &answer["joined"])?;
         }
         Ok(Some(spacing(&answer)))
+    }
+
+    /// Registers this Mac's device as the worker does before each sync, and
+    /// returns whether it did. It registers only for the account that is
+    /// still selected, and once until the service takes a heartbeat: a
+    /// service that keeps refusing gets a heartbeat a minute, as after any
+    /// failure.
+    async fn register(&mut self, owner: &str, origin: &str, device: &str) -> bool {
+        let account = Some((owner.to_owned(), origin.to_owned()));
+        if self.registered == account
+            || !db::CacheScope::current().is_ok_and(|scope| scope.matches_account(owner, origin))
+        {
+            return false;
+        }
+        self.registered = account;
+        crate::sync::register_device(owner, origin, device)
+            .await
+            .is_ok()
     }
 
     /// Refreshes the project list for projects the account joined that this
