@@ -24,7 +24,8 @@ const LAST_PROJECT_ID: &str = "lastProjectId";
 static PROJECT_SELECTION_EPOCH: AtomicU64 = AtomicU64::new(0);
 static LAST_PROJECT_SELECTION: Mutex<[u64; 2]> = Mutex::new([0, 0]);
 // Kept for inactive-project safeguards while historical encrypted rows are retained.
-const LEGACY_PENDING_PUBLICATIONS: &str = "(SELECT count(*) FROM meta WHERE key LIKE 'env:%:pending:%'
+const LEGACY_PENDING_PUBLICATIONS: &str =
+    "(SELECT count(*) FROM meta WHERE key LIKE 'env:%:pending:%'
       AND json_extract(value,'$.sourceRemoval') IS NULL
       AND json_extract(value,'$.header.manifest.projectId')=projects.id)";
 

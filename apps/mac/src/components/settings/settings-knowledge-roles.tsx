@@ -232,6 +232,10 @@ export function ReviewRoles({
           <tbody>
             {preview.seats.map((seat) => {
               const role = choices[seat.userId] ?? seat.proposed;
+              const narrowedItems = seat.narrowedItems.filter(
+                (resourceId) => itemName(resourceId) !== undefined,
+              );
+              const notes = seatNotes({ ...seat, narrowedItems }, role);
               return (
                 <tr key={seat.userId}>
                   <td>
@@ -246,7 +250,7 @@ export function ReviewRoles({
                     <span className="settings-migration-line">
                       {seatReason(seat)}
                     </span>
-                    {seatNotes(seat, role).map((note) => (
+                    {notes.map((note) => (
                       <span
                         key={note}
                         className="settings-migration-line"
