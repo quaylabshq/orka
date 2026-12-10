@@ -1191,6 +1191,44 @@ fn project_sends_an_edit_made_after_a_full_pass() {
 }
 
 #[test]
+fn project_queues_its_local_edits_while_the_service_is_unreachable() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let owner = sign_in(&mut f, &origin);
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &project]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(
+        output["error"]["message"],
+        "Cloud unavailable; local work stays queued"
+    );
+    assert_eq!(
+        db::rows(
+            &f.db,
+            "SELECT json_quote(json_extract(value,'$.resource.logicalPath')) FROM outbox WHERE project=?",
+            &[&project]
+        )
+        .unwrap(),
+        [json!("instructions/AGENTS.md")]
+    );
+
+    // A project this Mac doesn't have may be one joined since the last pass,
+    // so the pass names what stopped it from refreshing the project list.
+    let joined = Uuid::new_v4().to_string();
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &joined]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(
+        output["error"]["message"],
+        "Cloud unavailable; local work stays queued"
+    );
+}
+
+#[test]
 fn project_finds_a_project_joined_since_the_last_full_pass() {
     let mut f = Fixture::new();
     let joined = Uuid::new_v4().to_string();

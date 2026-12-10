@@ -2781,12 +2781,7 @@ impl<'a> SyncPass<'a> {
         let (p, waiting) = sync_ready_view(self.db, project)?;
         let p = &p;
         let project = p["id"].as_str().ok_or("Missing project")?;
-        if boundary(self.db, project)?.is_break()
-            || self.prepare_project(p)?.is_break()
-            || boundary(self.db, project)?.is_break()
-            || self.preflight(p, waiting).await?.is_break()
-            || boundary(self.db, project)?.is_break()
-        {
+        if self.check_files(p, waiting).await?.is_break() {
             return Ok(Break(()));
         }
         self.prepare_copies(Some(project))?;
@@ -2802,6 +2797,20 @@ impl<'a> SyncPass<'a> {
         crate::codex_skills::retry_project(self.db, project)?;
         self.finish_reconciliation()?;
         Ok(Continue(()))
+    }
+
+    /// Checks the files of `p`, a project's sync-ready view, and queues their
+    /// edits for upload.
+    async fn check_files(&mut self, p: &Value, waiting: Option<i64>) -> Stage {
+        let project = p["id"].as_str().ok_or("Missing project")?;
+        if boundary(self.db, project)?.is_break()
+            || self.prepare_project(p)?.is_break()
+            || boundary(self.db, project)?.is_break()
+            || self.preflight(p, waiting).await?.is_break()
+        {
+            return Ok(Break(()));
+        }
+        boundary(self.db, project)
     }
 
     fn prepare_project(&mut self, project: &Value) -> Stage {
@@ -3730,10 +3739,13 @@ async fn sync_one_project(
     } = headless;
     let mut pass = SyncPass::new(db, owner, None);
     pass.moved = Some(moved);
-    if pass.connect_once(Some(connected)).await?.is_break() {
+    let connection = pass.connect_once(Some(connected)).await;
+    if matches!(connection, Ok(Break(()))) {
         return Ok(WorkspaceSync::Yielded);
     }
-    crate::projects::active(pass.db, project)?;
+    if let Err(error) = crate::projects::active(pass.db, project) {
+        return Err(connection.err().unwrap_or(error));
+    }
     let p = db::rows(
         pass.db,
         &format!(
@@ -3745,6 +3757,15 @@ async fn sync_one_project(
     .into_iter()
     .next()
     .ok_or("Missing project")?;
+    if let Err(error) = connection {
+        // Unconnected, it still queues the project's local edits, as the
+        // daemon's job does before it reaches the service.
+        let (p, waiting) = sync_ready_view(pass.db, &p)?;
+        return match pass.check_files(&p, waiting).await? {
+            Break(()) => Ok(WorkspaceSync::Yielded),
+            Continue(()) => Err(error),
+        };
+    }
     if pass.sync_project(&p).await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
