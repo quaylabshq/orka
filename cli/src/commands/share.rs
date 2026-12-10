@@ -375,16 +375,21 @@ fn could_count(root: &Path, cwd: &Path, path: &str) -> bool {
     if SKILL_FOLDERS.iter().any(|folder| within(folder)) || within(memory::MEMORY_DIR) {
         return true;
     }
-    let Ok(relative) = files::safe_relative(path) else {
-        return false;
-    };
-    relative
+    Path::new(path)
         .file_name()
         .is_some_and(|name| INSTRUCTION_NAMES.iter().any(|known| name == *known))
-        && root
-            .join(relative)
-            .parent()
-            .is_some_and(|folder| cwd.starts_with(folder))
+        && instruction_counts(root, cwd, path)
+}
+
+/// Whether the instruction file at `path` counts for an assistant in `cwd`:
+/// one in `cwd` or a folder above it, where the app looks for them.
+fn instruction_counts(root: &Path, cwd: &Path, path: &str) -> bool {
+    memory::discoverable(Path::new(path))
+        && files::safe_relative(path).is_ok_and(|path| {
+            root.join(path)
+                .parent()
+                .is_some_and(|folder| cwd.starts_with(folder))
+        })
 }
 
 /// The shared items the service counts as sources of a share, so that what
@@ -453,14 +458,7 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
         let counts = match resource["kind"].as_str() {
             Some("skill") => true,
             Some("memory") => match logical.strip_prefix("instructions/") {
-                Some(path) => {
-                    memory::discoverable(Path::new(path))
-                        && files::safe_relative(path).is_ok_and(|path| {
-                            root.join(path)
-                                .parent()
-                                .is_some_and(|folder| cwd.starts_with(folder))
-                        })
-                }
+                Some(path) => instruction_counts(root, cwd, path),
                 None => {
                     let scope = resource["memory"]["scope"].as_str().unwrap_or("");
                     !superseded.contains(id)
@@ -1202,6 +1200,30 @@ mod tests {
         let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
         let error = keep_sources(&mut resource, &snapshot, true).unwrap_err();
         assert!(error.message.contains("“c”"), "{}", error.message);
+    }
+
+    /// A pulled item that a share can't name stops a governed share only
+    /// where it could count as a source: a skill, a memory, or an instruction
+    /// file the app reads in the current folder or one above it.
+    #[test]
+    fn only_items_that_could_count_are_missed() {
+        let root = Path::new("/work/app");
+        for (cwd, path, counts) in [
+            ("src", ".agents/skills/review", true),
+            ("src", ".claude/skills/review", true),
+            ("src", ".thencee/memory/resources/a/content.md", true),
+            ("src", "AGENTS.md", true),
+            ("src", "src/CLAUDE.md", true),
+            ("src", "docs/CLAUDE.md", false),
+            ("src", "src/vendor/AGENTS.md", false),
+            ("src", ".claude/plans/next.md", false),
+            ("src", ".thencee/plans/next.md", false),
+            // The app doesn't read instruction files in vendored code.
+            ("vendor/lib", "AGENTS.md", true),
+            ("vendor/lib", "vendor/AGENTS.md", false),
+        ] {
+            assert_eq!(could_count(root, &root.join(cwd), path), counts, "{path}");
+        }
     }
 
     #[test]
