@@ -532,6 +532,166 @@ fn sign_in_connector_fixture(f: &Fixture) {
     .unwrap();
 }
 
+/// Signs in to a service, as registering a connector needs.
+fn sign_in_connectors(f: &Fixture) {
+    crate::test_support::install_memory_keychain();
+    db::set(&f.db, "config", &json!({"apiUrl":"https://plugin.example"})).unwrap();
+    sign_in_connector_fixture(f);
+}
+
+/// Signs in and returns a function that registers a new helper of this test's
+/// assistant, as the broker does when a bridge starts.
+fn connector_registration(f: &Fixture) -> fn() -> Value {
+    sign_in_connectors(f);
+    || {
+        let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+        let peer = Peer {
+            helper: identity.clone(),
+            assistant: identity,
+        };
+        let id = Uuid::new_v4().to_string();
+        plugin_connection::initialize_session(&id, &"d".repeat(64), "Fixture", &peer, None).unwrap()
+    }
+}
+
+#[test]
+fn connectors_register_while_a_project_syncs() {
+    let f = Fixture::new();
+    let register = connector_registration(&f);
+    let sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    assert_eq!(register()["state"], "pending");
+    drop(sync);
+}
+
+#[test]
+fn connectors_register_once_a_workspace_sync_finishes() {
+    let f = Fixture::new();
+    let register = connector_registration(&f);
+    let sync = crate::projects::try_lock_scope(None).unwrap().unwrap();
+    let bridge = std::thread::spawn(register);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!bridge.is_finished(), "{:?}", bridge.join());
+    drop(sync);
+    assert_eq!(bridge.join().unwrap()["state"], "pending");
+}
+
+#[test]
+fn connectors_that_start_together_all_register() {
+    let f = Fixture::new();
+    let register = connector_registration(&f);
+    let start = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let bridges = (0..8)
+        .map(|_| {
+            let start = start.clone();
+            std::thread::spawn(move || {
+                start.wait();
+                register()
+            })
+        })
+        .collect::<Vec<_>>();
+    let requests = bridges
+        .into_iter()
+        .map(|bridge| bridge.join().unwrap())
+        .collect::<Vec<_>>();
+    // Helpers of one assistant join one pending request.
+    assert!(
+        requests.iter().all(|request| request["state"] == "pending"
+            && request["requestId"] == requests[0]["requestId"]),
+        "{requests:?}"
+    );
+}
+
+/// Registers a new helper of a verified Codex. Its first request opens the
+/// approval dialog.
+fn register_codex() -> Value {
+    let identity = ProcessIdentity::read(std::process::id()).unwrap().0;
+    let peer = Peer {
+        helper: identity.clone(),
+        assistant: identity,
+    };
+    let id = Uuid::new_v4().to_string();
+    let app = Some(AssistantApp::Codex);
+    plugin_connection::initialize_session(&id, &"e".repeat(64), "Codex", &peer, app).unwrap()
+}
+
+/// Previews, allows, cancels or revokes a connection, as the approval dialog
+/// and Settings do.
+fn authorize(operation: &str, input: Value) -> db::Result<Value> {
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(plugin_connection::plugin_authorization(
+            operation.into(),
+            input,
+        ))
+}
+
+#[test]
+fn connections_are_reviewed_while_a_project_syncs() {
+    let f = Fixture::new();
+    sign_in_connectors(&f);
+    let sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    // A verified assistant's first request opens the approval dialog, which
+    // previews it and can cancel it.
+    let first = register_codex();
+    assert_eq!(first["raiseConsent"], true);
+    let shown = authorize(
+        "preview",
+        json!({"requestId":first["requestId"],"automatic":true}),
+    )
+    .unwrap();
+    assert_eq!(shown["verified"], true);
+    assert_eq!(
+        authorize("cancel", json!({"requestId":first["requestId"]})),
+        Ok(json!({"cancelled":true}))
+    );
+    let second = register_codex();
+    assert_eq!(
+        authorize(
+            "approve",
+            json!({"requestId":second["requestId"],"scopes":["orka.read"]})
+        ),
+        Ok(json!({"approved":true}))
+    );
+    drop(sync);
+}
+
+#[test]
+fn connections_are_approved_once_a_workspace_sync_finishes() {
+    let f = Fixture::new();
+    let request = connector_registration(&f)();
+    let sync = crate::projects::try_lock_scope(None).unwrap().unwrap();
+    let input = json!({"requestId":request["requestId"],"scopes":["orka.read"]});
+    let approval = std::thread::spawn(move || authorize("approve", input));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!approval.is_finished(), "{:?}", approval.join());
+    drop(sync);
+    assert_eq!(approval.join().unwrap(), Ok(json!({"approved":true})));
+}
+
+#[test]
+fn approval_dialogs_cancel_without_waiting_for_a_workspace_sync() {
+    let f = Fixture::new();
+    sign_in_connectors(&f);
+    let request = register_codex();
+    let sync = crate::projects::try_lock_scope(None).unwrap().unwrap();
+    // The dialog opens for the request, and Cancel closes it for good.
+    let prompt = json!({"requestId":request["requestId"]});
+    assert_eq!(
+        plugin_connection::plugin_connection_attention(true, None),
+        Ok(prompt.clone())
+    );
+    assert_eq!(authorize("cancel", prompt), Ok(json!({"cancelled":true})));
+    assert_eq!(
+        plugin_connection::plugin_connection_attention(true, None),
+        Ok(Value::Null)
+    );
+    drop(sync);
+}
+
 #[tokio::test]
 async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

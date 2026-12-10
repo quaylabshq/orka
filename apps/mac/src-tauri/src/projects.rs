@@ -321,6 +321,37 @@ pub fn wait_for_lock_unless(timeout: Duration, cancelled: impl Fn() -> bool) -> 
     }
 }
 
+/// Waits up to `timeout` to hold the workspace lock shared. That keeps the
+/// account and service from changing, and runs alongside project syncs and
+/// other shared holders. `None` when a workspace sync or another exclusive
+/// operation still holds it. Unlike [`wait_for_lock`], it doesn't ask syncs
+/// to yield.
+pub(crate) fn wait_for_shared_lock(timeout: Duration) -> Result<Option<File>> {
+    let file = lock_file("workspace.lock")?;
+    let start = Instant::now();
+    loop {
+        match FileExt::try_lock_shared(&file) {
+            Ok(()) => return Ok(Some(file)),
+            Err(error) if crate::compat::lock_is_contended(&error) => {
+                let remaining = timeout.saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    return Ok(None);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(50)));
+            }
+            Err(error) => return Err(format!("Cannot access the project lock: {error}")),
+        }
+    }
+}
+
+/// [`wait_for_shared_lock`] off the async runtime, and busy when it gives up.
+pub(crate) async fn wait_for_shared_lock_async(timeout: Duration) -> Result<File> {
+    tokio::task::spawn_blocking(move || wait_for_shared_lock(timeout))
+        .await
+        .map_err(|error| error.to_string())??
+        .ok_or_else(|| LOCK_BUSY.into())
+}
+
 pub fn foreground_waiting() -> Result<bool> {
     let waiting = lock_file("workspace-waiters.lock")?;
     match waiting.try_lock_exclusive() {
