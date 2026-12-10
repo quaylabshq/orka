@@ -1,7 +1,7 @@
 //! `thencee open`: a browser handoff link's prompt, or a team session as a
 //! handoff, saved as Markdown for a new Claude Code or Codex conversation.
-//! It writes only the file you asked for, so it runs where the Orka app is
-//! installed too.
+//! It writes only the handoff, and in a linked checkout the `.gitignore`
+//! that hides it, so it runs where the Orka app is installed too.
 
 use super::{connections_page, current_checkout, one_line, Output, Signed};
 use crate::api::{self, Api};

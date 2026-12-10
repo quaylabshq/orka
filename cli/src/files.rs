@@ -63,7 +63,6 @@ pub fn portable_relative(path: &Path) -> Result<String> {
 }
 
 /// Mirrors `windows_platform::validate_relative_path`.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn validate_windows_name(relative: &str) -> Result<()> {
     for part in relative.split('/') {
         let stem = part
