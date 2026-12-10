@@ -1035,6 +1035,32 @@ async fn a_request_for_a_just_joined_project_waits_for_its_first_sync() {
     );
 }
 
+/// A request for a project the account just joined fails with the error of
+/// the workspace sync that would have added the project, when that failed.
+#[tokio::test]
+async fn a_request_for_a_just_joined_project_says_why_the_workspace_sync_failed() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let joined = uuid::Uuid::new_v4().to_string();
+    service.takes_heartbeats();
+    service.reply(
+        200,
+        answer(json!({
+            "requests": [notice(REQUEST, &[&joined], false)],
+            "joined": [joined],
+        })),
+    );
+    heartbeat.beat().await;
+    let offline = "Cloud unavailable; local work stays queued";
+    let workspace = job(WORKSPACE, Priority::User, REQUESTED);
+    record(&f.db, &workspace, &Err(offline.into()));
+    finish(&f, &joined, Ok(Outcome::Skipped));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "failed", "error": offline}])
+    );
+}
+
 /// A joined project counts as handled only once the workspace sync that
 /// adds it is queued.
 #[tokio::test]

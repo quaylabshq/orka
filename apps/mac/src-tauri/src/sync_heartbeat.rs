@@ -309,12 +309,24 @@ pub(crate) fn finished(
     let Some(verdict) = Verdict::of(db, job, start, result)? else {
         return Ok(());
     };
+    // A project the account just joined is missing when the workspace sync
+    // that would add it failed, and that failure says why.
+    let unlisted = match verdict {
+        Verdict::Missing => Failure::lasting(db)?
+            .into_iter()
+            .find(|failure| failure.project == WORKSPACE)
+            .map(|failure| Verdict::Failed(failure.error)),
+        _ => None,
+    };
     let mut requests = load(db)?;
     let mut waited = false;
     for request in requests.values_mut().filter(|r| r.received_at <= start.at) {
         if let Some(at) = request.waiting.iter().position(|id| *id == job.project) {
             request.waiting.remove(at);
-            request.count(&verdict);
+            match &unlisted {
+                Some(failed) if request.joining.contains(&job.project) => request.count(failed),
+                _ => request.count(&verdict),
+            }
             waited = true;
         }
     }
@@ -516,6 +528,9 @@ struct Request {
     total: usize,
     /// The projects whose jobs haven't finished.
     waiting: Vec<String>,
+    /// The projects the account joined that this Mac didn't know yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    joining: Vec<String>,
     synced: usize,
     /// The projects this Mac doesn't sync.
     missing: usize,
@@ -636,6 +651,7 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
             if joining {
                 // At the same priority, the workspace sync goes first.
                 SyncQueue::request(&tx, WORKSPACE, Priority::User, REQUESTED)?;
+                request.joining.push(project.to_owned());
             }
             if joining || crate::projects::is_active(&tx, project)? {
                 SyncQueue::request(&tx, project, Priority::User, REQUESTED)?;
