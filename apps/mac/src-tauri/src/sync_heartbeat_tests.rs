@@ -421,6 +421,35 @@ async fn a_heartbeat_refused_again_after_registering_waits_for_the_next() {
     assert_eq!(service.routes(), [HEARTBEAT]);
 }
 
+/// No heartbeat goes while no account is signed in, or during onboarding,
+/// as the worker doesn't sync then either. Until one may go, the heartbeat
+/// looks again a minute later, rather than every second.
+#[tokio::test]
+async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    db::guest().unwrap();
+    // The fixture named its account before it signed in.
+    db::set(&db::open().unwrap(), "user", &Value::Null).unwrap();
+    service.takes_heartbeats();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+
+    start_session(&owner);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+    wait(&mut heartbeat, 60);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+
+    // An account that has just signed in onboards.
+    start_session(&uuid::Uuid::new_v4().to_string());
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+}
+
 /// A refusal that arrives after a switch to another account registers
 /// nothing for the account that sent the heartbeat. The account switched to
 /// registers its own device when the service refuses its first heartbeat.

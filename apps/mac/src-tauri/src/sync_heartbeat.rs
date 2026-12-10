@@ -183,10 +183,15 @@ impl Heartbeat {
     /// Sends a heartbeat when one is due, or early, at most every 10 seconds,
     /// when a job finished a sync request. A heartbeat that fails waits for
     /// the next regular one. None goes while no account is signed in, or
-    /// during onboarding.
+    /// during onboarding, and it looks again a minute later.
     async fn beat(&mut self) {
         let early = Instant::now() < self.due;
-        if (early && (Instant::now() < self.early || !self.outcome_ready())) || !signed_in() {
+        if early && (Instant::now() < self.early || !self.outcome_ready()) {
+            return;
+        }
+        if !signed_in() {
+            self.due = Instant::now() + SPACING;
+            self.early = self.due;
             return;
         }
         let sent = self.send().await;
