@@ -368,6 +368,28 @@ impl Drop for Lock {
     }
 }
 
+/// The paths that the block of the checkout at `root` lists, folders ending
+/// in `/`: what pulls there wrote and Git didn't track, as the exclude file
+/// shows it. None when that file, or its folder, is a link, which other
+/// repositories may share.
+pub fn listed(root: &Path) -> BTreeSet<String> {
+    let text = match git::exclude_file(root) {
+        Ok(file) if link(root).is_none() => fs::read_to_string(file).unwrap_or_default(),
+        _ => return BTreeSet::new(),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let start = block_start(root);
+    blocks(&lines)
+        .into_iter()
+        .filter(|(first, _)| lines[*first] == start)
+        .flat_map(|(first, last)| {
+            lines[first + 1..last]
+                .iter()
+                .filter_map(|line| unpattern(line))
+        })
+        .collect()
+}
+
 /// Whether `checkout` has a file of yours at `path`, which a block would
 /// hide there: one Git doesn't track, unless thencee wrote it there and it
 /// is unchanged since. For a folder (ending in `/`), any such file in it.

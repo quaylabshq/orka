@@ -76,6 +76,51 @@ pub fn load(root: &Path) -> Result<Option<State>> {
     paths::read_json(&record(root)?)
 }
 
+/// What earlier pulls wrote and staged in the checkout at `root`, as far as
+/// it shows, for when the record is lost. A file, skill folder or staged
+/// copy counts only when this checkout's own block in Git's exclude file
+/// lists it, `listed`, it still has the team's text, and Git doesn't track
+/// it: thencee lists there only what it wrote, and nothing else has that
+/// text. Anything else stays yours.
+pub fn recover(
+    root: &Path,
+    units: &[Unit],
+    listed: &BTreeSet<String>,
+    tracked: &BTreeSet<String>,
+) -> State {
+    let shows = |path: &str, folder: bool, files: &[Target]| {
+        let entry = if folder {
+            format!("{path}/")
+        } else {
+            path.to_owned()
+        };
+        listed.iter().any(|listed| {
+            *listed == entry || (listed.ends_with('/') && path.starts_with(listed.as_str()))
+        }) && !tracked_at(tracked, path, folder)
+            && matches!(local(root, path, folder), Ok(Local::Files(current)) if current == targets(files))
+    };
+    let mut state = State::default();
+    for unit in units {
+        if shows(&unit.path, unit.folder, &unit.files) {
+            state.files.extend(targets(&unit.files));
+            if let Some(id) = &unit.resource_id {
+                state.items.insert(unit.path.clone(), id.clone());
+            }
+        }
+        let incoming = unit.incoming_files();
+        if shows(&unit.incoming(), unit.folder, &incoming) {
+            let incoming = targets(&incoming);
+            if let Some(id) = &unit.resource_id {
+                state
+                    .staged_items
+                    .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
+            }
+            state.staged.extend(incoming);
+        }
+    }
+    state
+}
+
 /// Keeps the record of the pull just made in the checkout at `root`. Pulls
 /// in other worktrees read it, also those of other users in a repository
 /// shared with a group, so it is not private.
@@ -488,10 +533,15 @@ fn took_staged(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
 
 /// Whether Git tracks the unit's file, or a file in its folder.
 fn tracks(tracked: &BTreeSet<String>, unit: &Unit) -> bool {
-    let prefix = format!("{}/", unit.path);
+    tracked_at(tracked, &unit.path, unit.folder)
+}
+
+/// Whether Git tracks `path`, or, for a folder, a file in it.
+fn tracked_at(tracked: &BTreeSet<String>, path: &str, folder: bool) -> bool {
+    let prefix = format!("{path}/");
     tracked
         .iter()
-        .any(|path| *path == unit.path || (unit.folder && path.starts_with(&prefix)))
+        .any(|file| file == path || (folder && file.starts_with(&prefix)))
 }
 
 /// The recorded files at `path`: the file itself, or the files in the folder.
@@ -721,11 +771,7 @@ fn stage(
         {
             return Ok(Staged::Already);
         }
-        let prefix = format!("{incoming_path}/");
-        if tracked
-            .iter()
-            .any(|path| *path == incoming_path || path.starts_with(&prefix))
-        {
+        if tracked_at(tracked, &incoming_path, true) {
             return Ok(Staged::Kept(Reason::Tracked));
         }
         if staged.is_empty() {

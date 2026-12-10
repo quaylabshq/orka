@@ -257,9 +257,17 @@ fn pull_at(home: &Home, root: &Path) -> Value {
 }
 
 /// What the last pull recorded for the checkout, from its Git folder.
+/// Where a main checkout keeps the record of its last pull.
+fn record(checkout: &Checkout) -> std::path::PathBuf {
+    checkout
+        .root
+        .join(".git")
+        .join("thencee")
+        .join("state.json")
+}
+
 fn pull_state(checkout: &Checkout) -> Value {
-    let record = checkout.root.join(".git/thencee/state.json");
-    serde_json::from_slice(&fs::read(record).unwrap()).unwrap()
+    serde_json::from_slice(&fs::read(record(checkout)).unwrap()).unwrap()
 }
 
 /// Every file in the checkout outside `.git`, with its hash.
@@ -622,9 +630,8 @@ fn files_thencee_has_no_record_of_writing_are_named_once() {
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
     // No record and no block: nothing shows what the pull wrote.
-    let git = checkout.root.join(".git");
-    fs::remove_file(git.join("thencee").join("state.json")).unwrap();
-    fs::write(git.join("info").join("exclude"), "").unwrap();
+    fs::remove_file(record(&checkout)).unwrap();
+    fs::write(checkout.root.join(".git").join("info").join("exclude"), "").unwrap();
     let first = home.run(&checkout.root, &["pull"]);
     assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
     let named: Vec<&str> = first
@@ -649,6 +656,100 @@ fn files_thencee_has_no_record_of_writing_are_named_once() {
         second.stdout
     );
     assert_eq!(pull(&home, &checkout)["yours"], json!(named));
+}
+
+/// A pull that finds no record, as after you moved a damaged one aside as a
+/// pull asks, or deleted it, takes back what this checkout's own block in
+/// Git's exclude file lists and still has the team's text. From then on,
+/// team edits update those files in place, thencee's own index too.
+#[test]
+fn a_pull_takes_back_what_the_checkouts_own_block_shows_it_wrote() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let wrote = pull_state(&checkout);
+    let block = exclude_block(&checkout);
+    let record = record(&checkout);
+    fs::write(&record, "{").unwrap();
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("is damaged. Move it aside and try again."),
+        "{}",
+        run.stderr
+    );
+    fs::rename(&record, record.with_extension("old")).unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["yours"], json!([]));
+    let taken = pull_state(&checkout);
+    assert_eq!(taken["files"], wrote["files"]);
+    assert_eq!(taken["items"], wrote["items"]);
+    assert_eq!(exclude_block(&checkout), block);
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.update(
+        "1a000000-0000-4000-8000-000000000001",
+        &[("content.md", "Use bun.\n")],
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    assert_ne!(pull_state(&checkout)["files"], wrote["files"]);
+    assert!(!checkout
+        .root
+        .join(".thencee")
+        .join("memory")
+        .join("index.md.incoming")
+        .exists());
+}
+
+/// Without its record, a pull takes back nothing that the checkout's block
+/// doesn't show it wrote: a file of yours the block doesn't list, though it
+/// has the team's text, one you changed since, and one Git tracks stay
+/// yours.
+#[test]
+fn a_pull_without_its_record_takes_back_only_what_it_can_tell_it_wrote() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
+    pull(&home, &checkout);
+    fs::remove_file(record(&checkout)).unwrap();
+    checkout.write(".codex/plans/ship.md", "My plan.\n");
+    git(&checkout.root, &["add", "--force", "docs/CLAUDE.md"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
+    let files = pull_state(&checkout)["files"].clone();
+    for yours in ["AGENTS.md", ".codex/plans/ship.md", "docs/CLAUDE.md"] {
+        assert!(files.get(yours).is_none(), "{yours}: {files}");
+    }
+    assert!(
+        files.get(".claude/plans/design/web.md").is_some(),
+        "{files}"
+    );
+    assert_eq!(checkout.read(".codex/plans/ship.md"), "My plan.\n");
+}
+
+/// Without its record, a pull also takes back a staged copy that the block
+/// lists and that still has the team's text, so it doesn't stop there.
+#[test]
+fn a_pull_without_its_record_takes_back_a_staged_copy_it_can_tell_it_staged() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write("AGENTS.md", "My rules.\n");
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md.incoming".to_owned()));
+    fs::remove_file(record(&checkout)).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(
+        pull_state(&checkout)["staged"]["AGENTS.md.incoming"],
+        json!(digest(b"Newer team rules.\n"))
+    );
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
 }
 
 /// A file of yours in another worktree that already has an item's text
@@ -2376,12 +2477,7 @@ fn the_record_is_readable_as_files_usually_are() {
     pull(&home, &checkout);
     let usual = checkout.root.join(".git").join("usual");
     fs::File::create(&usual).unwrap();
-    let record = checkout
-        .root
-        .join(".git")
-        .join("thencee")
-        .join("state.json");
-    assert_eq!(mode(&record), mode(&usual) & 0o644);
+    assert_eq!(mode(&record(&checkout)), mode(&usual) & 0o644);
 }
 
 /// The error a file system that can't lock files gives, as NFS without its

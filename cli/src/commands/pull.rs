@@ -104,17 +104,25 @@ pub fn pull() -> Result<Output> {
         review: false,
     });
 
-    let previous = apply::load(&root)?.unwrap_or_default();
+    let record = apply::load(&root)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan
         .units
         .iter()
         .flat_map(|unit| [unit.path.clone(), unit.incoming()])
         .collect();
-    places.extend(previous.items.keys().cloned());
-    places.extend(previous.files.keys().cloned());
-    places.extend(previous.staged.keys().cloned());
+    if let Some(previous) = &record {
+        places.extend(previous.items.keys().cloned());
+        places.extend(previous.files.keys().cloned());
+        places.extend(previous.staged.keys().cloned());
+    }
     let tracked = git::tracked(&root, &pathspecs(&places))?;
+    // Without its record, a pull takes back only what this checkout's own
+    // block shows an earlier pull wrote.
+    let previous = match record {
+        Some(previous) => previous,
+        None => apply::recover(&root, &plan.units, &exclude::listed(&root), &tracked),
+    };
     // The feed keeps a deleted item as a tombstone for everyone who can still
     // read it. An item that is simply missing, because access was hidden or
     // the grant narrowed, keeps its files, as in the app.
