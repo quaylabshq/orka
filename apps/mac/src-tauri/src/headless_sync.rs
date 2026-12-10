@@ -288,6 +288,7 @@ impl Request {
         let scope = self.guard()?;
         let _launch = match launch().map_err(|error| self.failure(error))? {
             Some(launch) => launch,
+            // An update that starts or finishes after the refusal swaps 5 and 1.
             None if crate::host::get().update_pending() => {
                 return Err(Failure::UpdateInProgress);
             }
