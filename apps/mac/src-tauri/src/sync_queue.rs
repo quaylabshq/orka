@@ -704,7 +704,8 @@ impl SyncQueue {
     /// claimed, and the next tick's recovery queues it again. Any other
     /// failure is likely to happen again, so the job waits as a failed one
     /// does, rather than run again at each tick ahead of the jobs after it,
-    /// and the requests waiting on its project keep waiting. The note says
+    /// and the requests waiting on its project keep waiting. A job someone
+    /// cancelled ends cancelled, as it would have. The note says
     /// which step failed, never the error, which may carry what the
     /// database holds.
     fn put_back(

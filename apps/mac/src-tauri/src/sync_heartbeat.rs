@@ -470,10 +470,12 @@ impl Start {
 /// adds a job that ran to the run the next heartbeat reports, and records
 /// the failures that last. The queue calls it in the transaction that
 /// settles the job, while the job still holds its claim, so a job whose
-/// ending isn't recorded stays claimed and runs again. A request collected
-/// while the job ran, as its claim tells, waits for the project's next job,
-/// which collecting it queued, since this one may be past what the request
-/// asks it to sync.
+/// ending isn't recorded leaves the requests on its project waiting, and
+/// runs again: while another process holds the database, it stays claimed
+/// and the next tick's recovery queues it again, and otherwise it waits as
+/// a failed job does. A request collected while the job ran, as its claim
+/// tells, waits for the project's next job, which collecting it queued,
+/// since this one may be past what the request asks it to sync.
 pub(crate) fn finished(
     db: &Connection,
     job: &Job,

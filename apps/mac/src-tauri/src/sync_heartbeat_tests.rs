@@ -2097,6 +2097,37 @@ async fn a_job_whose_ending_can_never_be_recorded_waits_to_run_again() {
     );
 }
 
+/// A job someone cancelled while it ran stays cancelled when its ending
+/// can't be recorded, for a reason that doesn't pass by itself: it doesn't
+/// wait to run again as a failed job does.
+#[tokio::test]
+async fn a_cancelled_job_whose_ending_can_never_be_recorded_stays_cancelled() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    f.db.execute_batch(&format!(
+        "CREATE TRIGGER broken BEFORE INSERT ON meta WHEN NEW.key='{RUN}'
+         BEGIN SELECT RAISE(ABORT,'malformed'); END"
+    ))
+    .unwrap();
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let ran = queue
+        .run_next(&interval, async |db, job| {
+            SyncQueue::cancel(db, &job.project)?;
+            Ok(Outcome::Synced)
+        })
+        .await;
+    assert!(ran.unwrap());
+    assert!(!SyncQueue::queued(&f.db, &id).unwrap());
+    assert!(!SyncQueue::running(&f.db, &id).unwrap());
+}
+
 /// A request's outcome goes as soon as a job finishes it, not with the next
 /// heartbeat a minute later, but at most one heartbeat goes early every 10
 /// seconds.
