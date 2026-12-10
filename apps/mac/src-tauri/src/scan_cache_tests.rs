@@ -116,15 +116,13 @@ fn cached_session_still_detects_referenced_plan_edits_and_enabling_plan_sharing(
     );
 
     let mut sessions_only = f.project.clone();
-    sessions_only["sharing"] =
-        json!({"memory":false,"skill":false,"session":true,"plan":false,"env":false});
+    sessions_only["sharing"] = json!({"memory":false,"skill":false,"session":true,"plan":false});
     indexer::scan(&f.db, &sessions_only).unwrap();
     assert_eq!(history::read_counts(&claude_path), (1, 0));
     assert!(!f.resources().iter().any(|r| r["kind"] == "plan"));
 
     let mut with_plans = f.project.clone();
-    with_plans["sharing"] =
-        json!({"memory":false,"skill":false,"session":true,"plan":true,"env":false});
+    with_plans["sharing"] = json!({"memory":false,"skill":false,"session":true,"plan":true});
     indexer::scan(&f.db, &with_plans).unwrap();
     assert_eq!(history::read_counts(&claude_path), (2, 0));
     f.db.execute("DELETE FROM outbox", []).unwrap();
@@ -1235,7 +1233,7 @@ fn incremental_sync_skips_current_resources_repairs_stale_caches_and_honors_canc
 
     let origin = format!("http://{addr}");
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user": {"id": owner},
@@ -1703,7 +1701,7 @@ fn preflight_fresh_preserves_multi_source_scan_errors_and_runs_post_authorize_sc
 
     let origin = format!("http://{addr}");
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user": {"id": owner},

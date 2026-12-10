@@ -1,3 +1,6 @@
+#[cfg(windows)]
+mod credentials;
+
 use crate::db::{self, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::TryRng;
@@ -19,7 +22,7 @@ fn credential(name: &str) -> Result<keyring::Entry> {
     #[cfg(windows)]
     {
         let service = crate::profiles::credential_service()?;
-        Ok(crate::windows_platform::credential(&service, name))
+        Ok(credentials::credential(&service, name))
     }
     #[cfg(not(windows))]
     {
@@ -517,7 +520,6 @@ impl crate::host::TokenSource for SessionTokens {
 }
 
 pub fn sign_out() -> Result<()> {
-    crate::env::clear();
     cancel()?;
     remove("supabase-session")?;
     db::guest()

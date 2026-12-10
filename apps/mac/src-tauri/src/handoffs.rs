@@ -1663,7 +1663,6 @@ where
         .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
 pub async fn handoff_candidates(
     session_id: String,
     session_snapshot: Option<SessionSnapshotSelection>,
@@ -1683,7 +1682,6 @@ pub async fn handoff_candidates(
     .await
 }
 
-#[tauri::command]
 pub async fn create_handoff(input: Value) -> std::result::Result<Value, CreateHandoffError> {
     tokio::task::spawn_blocking(move || {
         tokio::runtime::Handle::current().block_on(create_outcome(input))
@@ -1692,7 +1690,6 @@ pub async fn create_handoff(input: Value) -> std::result::Result<Value, CreateHa
     .map_err(|error| CreateHandoffError::from_raw(error.to_string(), true))?
 }
 
-#[tauri::command]
 pub async fn list_handoffs(
     account_id: Option<String>,
     service_origin: Option<String>,
@@ -1703,7 +1700,6 @@ pub async fn list_handoffs(
     .await
 }
 
-#[tauri::command]
 pub async fn revoke_handoff(
     id: String,
     account_id: Option<String>,

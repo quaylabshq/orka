@@ -231,7 +231,7 @@ async fn review(input: Value) -> Result<Value> {
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let supported = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+    let supported = crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
     let catalog = sync::api_at(owner, service, "GET", crate::projects::CATALOG_PATH, None).await?;
     let _lock = crate::projects::wait_for_lock(std::time::Duration::from_secs(5))?;
     ensure_scope(&db, (owner, service))?;
@@ -345,9 +345,7 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     if name.is_empty() || name.chars().count() > 100 {
         return Err("Enter a project name of up to 100 characters".into());
     }
-    let mut sharing = input["sharing"].clone();
-    sharing["env"] = json!(false);
-    let consent = serde_json::from_value::<crate::projects::Sharing>(sharing.clone())
+    let consent = serde_json::from_value::<crate::projects::Sharing>(input["sharing"].clone())
         .map_err(|_| "Review what to share first")?;
     let key = db::digest(path.to_string_lossy().as_bytes());
     let id = if let Some(id) = reviewed_destination(
@@ -358,11 +356,12 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
     )? {
         id.to_string()
     } else {
-        let mut request = json!({"name":name,"sharing":sharing});
+        let mut request = json!({"name":name,"sharing":consent});
         if let Some(key) = input["remoteKey"].as_str() {
             request["remoteKey"] = json!(key);
         }
-        let supports_receipts = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+        let supports_receipts =
+            crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
         if supports_receipts {
             let _state_lock = state_lock()?;
             saved = scoped_draft(scope)?;
@@ -702,7 +701,7 @@ async fn batch_sync(
         } else if d["sharing"].is_object() {
             d["sharing"].clone()
         } else {
-            json!({"skill":true,"memory":true,"plan":true,"session":false,"env":false})
+            json!({"skill":true,"memory":true,"plan":true,"session":false})
         };
         let mut input = json!({"path":path,"name":d["names"][path].as_str().or(project["name"].as_str()).unwrap_or(""),"sharing":sharing});
         if let Some(key) = d["matches"][path]["remoteKey"].as_str() {
@@ -1017,25 +1016,6 @@ fn check_discovered_folder(path: &Path) -> Option<bool> {
     }
 }
 
-#[tauri::command(rename = "onboarding_command")]
-pub async fn onboarding_command_view(
-    action: String,
-    input: Value,
-    context: Option<Value>,
-    on_connection_confirmed: Option<tauri::ipc::JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let completion = on_connection_confirmed
-        .filter(|_| webview.label() == "main" && action == "batch-sync" && input["retry"] != true)
-        .map(|id| -> Completion {
-            let channel = id.channel_on::<_, bool>(webview);
-            Box::new(move || {
-                let _ = channel.send(true);
-            })
-        });
-    run_onboarding_command(action, input, context, completion).await
-}
-
 #[cfg(any(debug_assertions, test))]
 pub(crate) async fn onboarding_command(
     action: String,
@@ -1045,7 +1025,7 @@ pub(crate) async fn onboarding_command(
     run_onboarding_command(action, input, context, None).await
 }
 
-async fn run_onboarding_command(
+pub(crate) async fn run_onboarding_command(
     action: String,
     input: Value,
     context: Option<Value>,
@@ -1248,7 +1228,7 @@ mod tests {
         let f = crate::tests::Fixture::new();
         let service = "http://127.0.0.1:1";
         db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
-        crate::env::test_support::install_memory_keychain();
+        crate::test_support::install_memory_keychain();
         let owner = db::get(&f.db, "user").unwrap();
         let scope = (owner.as_str().unwrap(), service);
         let second = f.root.with_file_name("second");
@@ -1273,7 +1253,7 @@ mod tests {
             let draft = json!({
                 "step":"syncing","reviewed":reviewed,"selected":folders,"sourceChoices":sources,
                 "projects":folders.iter().map(|path| json!({"path":path,"name":"Folder"})).collect::<Vec<_>>(),
-                "sharing":{"skill":true,"memory":true,"plan":true,"session":false,"env":false}
+                "sharing":{"skill":true,"memory":true,"plan":true,"session":false}
             });
             write_draft(&json!({"active":true,"owner":owner,"service":service,"connected":connected,"draft":draft}))
                 .unwrap();

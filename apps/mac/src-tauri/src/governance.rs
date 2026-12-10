@@ -498,7 +498,6 @@ impl DetachProject for Connection {
             params![db::now(), project_id],
         )
         .map_err(|e| e.to_string())?;
-        crate::host::get().clear_env();
         Ok(())
     }
 }
@@ -1003,10 +1002,11 @@ async fn submit_memory_suggestion(
     tx.commit().map_err(|e| e.to_string())?;
     Ok(accepted)
 }
-#[tauri::command]
 pub async fn governance_command(action: String, input: Value) -> Result<Value> {
-    if !crate::host::get().env_enabled() && (input["class"] == "env" || action == "replace-env") {
-        return Err("ENV support is disabled".into());
+    // This shared command forwards operations to older servers. Retired
+    // operations must stay unavailable even if such a server still accepts them.
+    if input["class"] == "env" || action == "replace-env" {
+        return Err("Unsupported resource category".into());
     }
     let _lock = if action == "reconcile-history" {
         Some(projects::wait_for_lock(std::time::Duration::from_secs(
@@ -1032,7 +1032,7 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     let service = db::get(&db, "config")?["apiUrl"].clone();
     let record_usage = |name| {
         if let (Some(user), Some(origin)) = (account.as_str(), service.as_str()) {
-            crate::desktop_usage::governance_event(user, origin, name);
+            crate::host::get().record_outcome(user, origin, name);
         }
     };
     let project_id = input["projectId"].as_str().ok_or("Choose a project")?;

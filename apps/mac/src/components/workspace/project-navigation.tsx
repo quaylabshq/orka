@@ -5,7 +5,6 @@ import {
   FileIcon,
   FolderIcon,
   HouseIcon,
-  KeyRoundIcon,
   LayersIcon,
   MessagesSquareIcon,
   ScrollTextIcon,
@@ -17,7 +16,6 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { WorkspaceResource as Resource } from "../../types.js";
 import type { Project, ProjectPage } from "../../types.js";
 import { displayText } from "../library/resource-presentation.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import { spring } from "../../lib/springs.js";
 import {
   useFluidHover,
@@ -35,7 +33,6 @@ const sections = [
   { kind: "session", label: "Sessions", icon: MessagesSquareIcon },
   { kind: "plan", label: "Plans", icon: ScrollTextIcon },
   { kind: "reviews", label: "Reviews", icon: ChecklistIcon },
-  { kind: "env", label: "ENVs", icon: KeyRoundIcon },
 ] as const;
 type NavigationSection = (typeof sections)[number];
 type SidebarPage = ProjectPage | "inbox";
@@ -438,7 +435,6 @@ export function ProjectNavigation({
     selected = projects.find((project) => project.id === projectId);
   const visibleSections = sections.filter(
     (item) =>
-      (ENV_ENABLED || item.kind !== "env") &&
       (inbox || item.kind !== "inbox") &&
       (reviewCount !== undefined || item.kind !== "reviews"),
   );
@@ -503,7 +499,6 @@ export function ProjectNavigation({
             item.kind === "inbox" ||
             item.kind === "reviews" ||
             item.kind === "home" ||
-            item.kind === "env" ||
             pendingCounts.some((kind) => kind === item.kind)
               ? undefined
               : (counts[item.kind] ?? 0)

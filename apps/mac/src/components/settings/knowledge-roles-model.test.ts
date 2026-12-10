@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  differingRolesNotice,
   mergeChoices,
-  roleEnv,
   seatNotes,
   seatReason,
   type KnowledgeRoleSeatPreview,
@@ -20,7 +20,6 @@ const seat = (
     skill: reads,
     plan: reads,
     session: reads,
-    env: reads,
   },
   reasons: {
     instructions: "read",
@@ -37,10 +36,6 @@ const seat = (
   deletesToday: false,
   losesDelete: false,
   narrowedItems: [],
-  previousEnv: { mode: "publish", create: "publish" },
-  env: { mode: "read", create: "hidden" },
-  envChanged: true,
-  losesEnvRecipients: false,
   ...overrides,
 });
 const preview = (seats: KnowledgeRoleSeatPreview[]): KnowledgeRolesPreview => ({
@@ -106,7 +101,7 @@ describe("knowledge role review", () => {
       narrowedItems: ["a", "b"],
     });
     // Either role reads every category, so the read note leads both lists.
-    expect(seatNotes(changes, "consumer", false)).toEqual([
+    expect(seatNotes(changes, "consumer")).toEqual([
       "Will now read: Sessions, Plans",
       "Can no longer suggest changes",
       "Can no longer edit 2 items shared with them by a rule",
@@ -114,14 +109,14 @@ describe("knowledge role review", () => {
     ]);
     // Only the Owner and Admins who contribute delete after the conversion,
     // so a Member loses deletion with either role.
-    expect(seatNotes(changes, "contributor", false)).toEqual([
+    expect(seatNotes(changes, "contributor")).toEqual([
       "Will now read: Sessions, Plans",
       "Gains publishing for memories and sessions",
       "Can no longer delete shared items",
     ]);
-    expect(
-      seatNotes(seat({ narrowedItems: ["a"] }), "consumer", false),
-    ).toEqual(["Can no longer edit 1 item shared with them by a rule"]);
+    expect(seatNotes(seat({ narrowedItems: ["a"] }), "consumer")).toEqual([
+      "Can no longer edit 1 item shared with them by a rule",
+    ]);
   });
 
   it("decides deletion with deletesToday for the chosen role", () => {
@@ -137,10 +132,10 @@ describe("knowledge role review", () => {
       proposed: "contributor",
       deletesToday: true,
     });
-    expect(seatNotes(adds, "consumer", false)).toEqual([
+    expect(seatNotes(adds, "consumer")).toEqual([
       "Can no longer delete shared items",
     ]);
-    expect(seatNotes(adds, "contributor", false)).toEqual([]);
+    expect(seatNotes(adds, "contributor")).toEqual([]);
     // Only the Owner and Admins who contribute delete after the conversion.
     const member = seat({
       proposed: "contributor",
@@ -148,51 +143,12 @@ describe("knowledge role review", () => {
       deletesToday: true,
     });
     for (const role of ["contributor", "consumer"] as const)
-      expect(seatNotes(member, role, false)).toEqual([
+      expect(seatNotes(member, role)).toEqual([
         "Can no longer delete shared items",
       ]);
     expect(
-      seatNotes(
-        seat({ role: "admin", deletesToday: false }),
-        "consumer",
-        false,
-      ),
+      seatNotes(seat({ role: "admin", deletesToday: false }), "consumer"),
     ).toEqual([]);
-  });
-
-  it("shows ENV for the chosen role and who receives ENV sets when ENV is on", () => {
-    const consumer = seat({ losesEnvRecipients: true });
-    expect(seatNotes(consumer, "consumer", true)).toEqual([
-      "ENV sets: Can edit, can add → View only",
-      "Can no longer choose who receives ENV sets",
-    ]);
-    // A contributor keeps its ENV access, so only the recipients change.
-    expect(seatNotes(consumer, "contributor", true)).toEqual([
-      "Can no longer choose who receives ENV sets",
-    ]);
-    expect(seatNotes(consumer, "consumer", false)).toEqual([]);
-  });
-
-  it("uses the service's ENV for the proposal and the same rule for another choice", () => {
-    const contributor = seat({
-      proposed: "contributor",
-      previousEnv: { mode: "suggest", create: "suggest" },
-      env: { mode: "suggest", create: "suggest" },
-    });
-    expect(roleEnv(contributor, "contributor")).toEqual(contributor.env);
-    expect(roleEnv(contributor, "consumer")).toEqual({
-      mode: "read",
-      create: "hidden",
-    });
-    const hidden = seat({
-      proposed: "contributor",
-      previousEnv: { mode: "hidden", create: "hidden" },
-    });
-    expect(roleEnv(hidden, "consumer")).toEqual({
-      mode: "hidden",
-      create: "hidden",
-    });
-    expect(roleEnv(seat(), "contributor")).toEqual(seat().previousEnv);
   });
 
   it("keeps the Owner's changes and follows the latest proposal elsewhere", () => {
@@ -213,5 +169,27 @@ describe("knowledge role review", () => {
         latest,
       ),
     ).toEqual({ a: "contributor", b: "contributor", d: "consumer" });
+  });
+
+  it("names whose roles differ from the Owner's last choices", () => {
+    expect(differingRolesNotice(["Jamie Rivera"])).toBe(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the role for Jamie Rivera differs from your last choice.",
+    );
+    expect(
+      differingRolesNotice(["Jamie Rivera", "Sam Lee", "Riley Park"]),
+    ).toBe(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the roles for Jamie Rivera, Sam Lee and Riley Park differ from your last choices.",
+    );
+    // Past three, the notice names two and counts the rest.
+    expect(
+      differingRolesNotice([
+        "Jamie Rivera",
+        "Sam Lee",
+        "Riley Park",
+        ...Array.from({ length: 13 }, (_, index) => `Member ${index}`),
+      ]),
+    ).toBe(
+      "This project now uses knowledge roles. Your earlier confirmation went through, so the roles for Jamie Rivera, Sam Lee and 14 others differ from your last choices.",
+    );
   });
 });

@@ -1,6 +1,6 @@
+import { defaultProjectRules } from "@portable/protocol";
 import { displayText } from "../library/resource-presentation.js";
 import { invoke } from "../platform/product-command.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import type { FileManifestEntry } from "../reader/diff-model.js";
 import type { KnowledgeRole, ProjectMember } from "../../types.js";
 import type {
@@ -35,7 +35,7 @@ export interface GovernanceCatalog {
   resourceRules?: { resourceId: string; userId: string; rule: AccessRule }[];
   resourceCount: number;
   requests: ReviewRequest[];
-  envSets?: { resourceId: string; title: string }[];
+  envSets?: { resourceId: string }[];
 }
 export interface InstallPreview {
   token: string;
@@ -59,6 +59,11 @@ export const governanceCall = <T>(
   action: string,
   input: Record<string, unknown>,
 ) => invoke<T>("governance_command", { action, input });
+export const activationRules = {
+  ...defaultProjectRules,
+  env: { mode: "read", create: "suggest", canShare: false },
+} satisfies ProjectRules & { env: ClassRule };
+
 export const accessModes: AccessMode[] = [
   "hidden",
   "read",
@@ -71,7 +76,7 @@ export const accessNames: Record<AccessMode, string> = {
   suggest: "Suggest changes",
   publish: "Can edit",
 };
-const allPermissionSections: {
+export const permissionSections: {
   id: string;
   label: string;
   classes: (keyof ProjectRules)[];
@@ -96,15 +101,7 @@ const allPermissionSections: {
     label: "Sessions",
     classes: ["session"],
   },
-  {
-    id: "env",
-    label: "ENV sets",
-    classes: ["env"],
-  },
 ];
-export const permissionSections = allPermissionSections.filter(
-  (section) => ENV_ENABLED || section.id !== "env",
-);
 export const memberLabel = (
   id: string,
   user: string | null,

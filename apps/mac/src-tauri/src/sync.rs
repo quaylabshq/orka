@@ -53,10 +53,28 @@ pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
 /// The same refusal for a consumer, who only reads in this project.
 pub(crate) const CONSUMER_PUBLISH_DENIED: &str = "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
-/// Why this Mac refuses a consumer's share before asking the service. The app
-/// shows the same notice.
+/// Why a consumer can't publish. The app shows the same notice.
 pub(crate) const CONSUMER_NOTICE: &str =
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+
+/// Whom a consumer asks for the contributor role, as Hosted MCP says. Only the
+/// Owner changes an Admin's knowledge role.
+pub(crate) fn contributor_approver(project: &Value) -> &'static str {
+    if project["role"] == "admin" {
+        "the project’s Owner"
+    } else {
+        "the project’s Owner or an Admin"
+    }
+}
+
+/// Why this Mac refuses a consumer's share before asking the service, and whom
+/// to ask for the contributor role.
+pub(crate) fn consumer_refusal(project: &Value) -> String {
+    format!(
+        "{CONSUMER_NOTICE} Ask {} to make you a contributor.",
+        contributor_approver(project)
+    )
+}
 pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
@@ -2241,7 +2259,7 @@ async fn workspace_cycle(
     preparation: Result<()>,
     scope: Option<(&str, &str)>,
     project_filter: Option<&str>,
-    connection: Option<&crate::plugin_connection::Binding>,
+    connection: Option<&dyn crate::host::AssistantConnection>,
     mut headless: Option<&mut Headless>,
 ) -> Result<WorkspaceSync> {
     let base = db::base_root()?;
@@ -2317,7 +2335,7 @@ pub(crate) async fn plugin_once_bound(
     owner: &str,
     origin: &str,
     project: &str,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<()> {
     match workspace_cycle(Ok(()), Some((owner, origin)), Some(project), binding, None).await? {
         WorkspaceSync::Complete(_) => Ok(()),
@@ -5720,7 +5738,7 @@ mod queue_tests {
 
         let home = tempfile::tempdir().unwrap();
         std::env::set_var("ORKA_TEST_HOME", home.path());
-        crate::env::test_support::install_memory_keychain();
+        crate::test_support::install_memory_keychain();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let owner = uuid::Uuid::new_v4().to_string();

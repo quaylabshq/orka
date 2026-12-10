@@ -13,3 +13,6 @@ export const consumerHandoffNotice =
 
 export const isConsumer = (project?: Pick<Project, "knowledgeRole"> | null) =>
   project?.knowledgeRole === "consumer";
+
+export const contributorApprover = (role?: Project["role"]) =>
+  role === "admin" ? "the project’s Owner" : "the project’s Owner or an Admin";

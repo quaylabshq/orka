@@ -16,7 +16,7 @@ mod db;
 mod desktop_usage;
 mod device_metadata;
 mod doctor;
-mod env;
+mod engine_commands;
 mod git_artifacts;
 mod global_skills;
 mod governance;
@@ -75,6 +75,8 @@ mod sync_schedule;
 mod team_compact_session;
 #[cfg(test)]
 mod test_http;
+#[cfg(any(test, debug_assertions))]
+mod test_support;
 #[cfg(all(test, unix))]
 mod tests;
 mod transcript;
@@ -107,12 +109,6 @@ impl host::Host for DesktopHost {
     fn account_changed(&self) {
         transcript::close_all();
     }
-    fn env_enabled(&self) -> bool {
-        env::enabled()
-    }
-    fn clear_env(&self) {
-        env::clear();
-    }
     fn record_usage(&self, account: &str, origin: &str, name: &'static str) {
         desktop_usage::native_event(account, origin, name);
     }
@@ -124,6 +120,15 @@ impl host::Host for DesktopHost {
     }
     fn executable(&self) -> std::io::Result<std::path::PathBuf> {
         updates::executable()
+    }
+    fn capabilities(&self, origin: String) -> host::CapabilitiesFuture<'_> {
+        Box::pin(auth::capabilities(origin))
+    }
+    fn signed_in_user(&self) -> db::Result<serde_json::Value> {
+        auth::session().map(|session| session["user"].clone())
+    }
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str) {
+        desktop_usage::governance_event(account, origin, name);
     }
 }
 
@@ -181,8 +186,8 @@ fn main() {
         std::process::exit(doctor::Doctor::run());
     }
     #[cfg(debug_assertions)]
-    if args.get(1).is_some_and(|a| a == "--orka-env-test") {
-        env::test_support::run();
+    if args.get(1).is_some_and(|a| a == "--orka-native-test") {
+        test_support::run();
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-agent") {
@@ -474,11 +479,10 @@ fn main() {
                 menu_bar::menu_bar_resize,
                 settings_lifecycle::guard_settings_close,
                 settings_lifecycle::finish_settings_close,
-                onboarding::onboarding_command_view,
+                engine_commands::onboarding_command_view,
                 commands::open_legal_link,
                 commands::open_web_link,
-                env::env_command,
-                governance::governance_command,
+                engine_commands::governance_command,
                 profiles::profile_list,
                 profiles::open_profile,
                 profiles::route_auth_callback,
@@ -496,10 +500,10 @@ fn main() {
                 commands::remember_project,
                 inbox::inbox_command,
                 desktop_usage::record_desktop_usage,
-                local_resources::local_resource_catalog,
-                resource_commands::resource_command,
-                projects::project_command,
-                settings::settings_command,
+                engine_commands::local_resource_catalog,
+                engine_commands::resource_command,
+                engine_commands::project_command,
+                engine_commands::settings_command,
                 commands::configure,
                 commands::sign_in,
                 commands::switch_service,
@@ -519,16 +523,16 @@ fn main() {
                 commands::cancel_project_setup,
                 commands::invite_preview,
                 commands::connect_project,
-                sources::connect_project_sources,
-                repositories::repository_command_view,
-                sources::disconnect_project_source,
-                sources::start_source_sync,
-                sources::scan_project_folders,
+                engine_commands::connect_project_sources,
+                engine_commands::repository_command_view,
+                engine_commands::disconnect_project_source,
+                engine_commands::start_source_sync,
+                engine_commands::scan_project_folders,
                 commands::disconnect_project,
                 commands::inspect_resource,
-                transcript::open_transcript,
-                transcript::read_transcript,
-                transcript::close_transcript,
+                engine_commands::open_transcript,
+                engine_commands::read_transcript,
+                engine_commands::close_transcript,
                 commands::session_messages,
                 commands::session_display_title,
                 commands::open_editor,
@@ -538,18 +542,18 @@ fn main() {
                 commands::session_launch_options,
                 commands::set_session_terminal,
                 commands::session_handoff_prompt,
-                handoffs::handoff_candidates,
-                handoffs::create_handoff,
-                handoffs::list_handoffs,
-                handoffs::revoke_handoff,
+                engine_commands::handoff_candidates,
+                engine_commands::create_handoff,
+                engine_commands::list_handoffs,
+                engine_commands::revoke_handoff,
                 commands::export_bundle,
                 commands::export_project,
                 commands::import_bundle,
-                global_skills::scan_global_skills,
-                global_skills::add_global_skill,
-                global_skills::add_global_skills,
-                skill_usage::global_skill_usage,
-                skill_usage::project_skill_usage,
+                engine_commands::scan_global_skills,
+                engine_commands::add_global_skill,
+                engine_commands::add_global_skills,
+                engine_commands::global_skill_usage,
+                engine_commands::project_skill_usage,
                 commands::retry_uploads,
                 commands::background_agent,
                 updates::update_ready,
@@ -609,7 +613,6 @@ fn main() {
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 updates::clean_exit();
-                env::clear();
             }
         });
 }

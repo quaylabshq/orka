@@ -94,7 +94,7 @@ Submodules and Git LFS may need separate setup. Terminal/editor pushes use their
 own Git credentials. Disconnecting preserves local checkouts; revocation cannot
 remove downloaded code. Interrupted transfers restart rather than resume.
 
-GitHub connection does not change Orka sharing, ENV trust or project membership.
+GitHub connection does not change Orka sharing or project membership.
 Older/unconfigured services retain local folder setup. Operators should follow
 the [shared server configuration and migration guide](../server/docs/github-repositories.md).
 Both hosting modes share authorization, bindings and requests. Repository metadata

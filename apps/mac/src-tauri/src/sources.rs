@@ -170,7 +170,6 @@ pub(crate) fn waiting_to_sync(db: &rusqlite::Connection, source: &Value) -> Resu
     }
 }
 
-#[tauri::command]
 pub fn start_source_sync(id: String, source_id: String) -> Result<()> {
     let db = db::open()?;
     clear_sync_after(&db, &id, &source_id)?;
@@ -795,7 +794,6 @@ pub(crate) fn preserve_removed_queue(
     Ok(())
 }
 
-#[tauri::command]
 pub fn scan_project_folders(path: String) -> Result<Vec<Value>> {
     let parent = canonical(&path)?;
     let mut folders = Vec::new();
@@ -952,7 +950,6 @@ async fn refresh_pin_catalog(db: &mut rusqlite::Connection) -> Result<SourceCata
     Ok(catalog)
 }
 
-#[tauri::command]
 pub async fn connect_project_sources(
     id: String,
     paths: Vec<String>,
@@ -1283,7 +1280,6 @@ pub(crate) async fn connect_sources_locked(
     let previous_sharing = project["sharing"].clone();
     if let Some(sharing) = sharing {
         project["sharing"] = json!(sharing);
-        crate::host::get().clear_env();
     }
     project
         .as_object_mut()
@@ -1478,7 +1474,6 @@ fn forget_source_bindings(db: &rusqlite::Connection, project: &str, source: &str
     Ok(())
 }
 
-#[tauri::command]
 pub async fn disconnect_project_source(id: String, source_id: String) -> Result<()> {
     let _lock = projects::wait_for_lock_async(projects::FOREGROUND_LOCK_WAIT).await?;
     let db = db::open()?;

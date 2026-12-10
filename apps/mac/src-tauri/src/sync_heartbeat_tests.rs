@@ -139,7 +139,7 @@ fn answer(news: Value) -> Value {
 fn sign_in(f: &mut Fixture, origin: &str) {
     let owner = db::get(&f.db, "user").unwrap();
     db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     start_session(owner.as_str().unwrap());
     f.db = db::open().unwrap();
     let id = f.project["id"].as_str().unwrap();

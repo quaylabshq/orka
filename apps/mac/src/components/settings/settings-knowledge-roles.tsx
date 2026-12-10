@@ -1,7 +1,7 @@
 import { LockIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { visibleRequest } from "../../lib/features.js";
 import { createRequestId } from "../../lib/request-id.js";
-import { ENV_ENABLED } from "../../lib/features.js";
 import type { KnowledgeRole, ProjectMember } from "../../types.js";
 import { knowledgeRoleNames } from "../access/knowledge-roles.js";
 import { PermissionSelect } from "../access/permission-select.js";
@@ -14,13 +14,17 @@ import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import {
+  differingRolesNotice,
   mergeChoices,
   seatNotes,
   seatReason,
   type KnowledgeRolesConversion,
   type KnowledgeRolesPreview,
 } from "./knowledge-roles-model.js";
-import { existingAccessNames } from "./settings-permission-model.js";
+import {
+  existingAccessNames,
+  readOnlyNotice,
+} from "./settings-permission-model.js";
 import { MemberIdentity, roleName } from "./settings-members.js";
 
 const roleOptions = (["contributor", "consumer"] as const).map((value) => ({
@@ -47,18 +51,23 @@ export function ReviewRoles({
   call: ProjectCall;
   user: string | null;
   members?: ProjectMember[];
-  itemName: (resourceId: string) => string;
+  itemName: (resourceId: string) => string | undefined;
   online: boolean;
   onClose: () => void;
   onCloseAutoFocus: (event: Event) => void;
   onChanged: () => void;
   onConverted: (
     conversion?: KnowledgeRolesConversion,
-    differsFromChoices?: boolean,
+    conversionNotice?: string,
   ) => void;
   onLost: () => void;
 }) {
   const [preview, setPreview] = useState(initial);
+  const accessRequests = preview.accessRequests.filter(visibleRequest);
+  const resourceRules = preview.resourceRules.flatMap((rule) => {
+    const title = itemName(rule.resourceId);
+    return title === undefined ? [] : [{ ...rule, title }];
+  });
   const [choices, setChoices] = useState(
     () =>
       Object.fromEntries(
@@ -79,19 +88,40 @@ export function ReviewRoles({
       operationId,
     });
   async function convertedAlready() {
+    let unchecked = false;
     for (const operationId of unansweredOperations.current) {
-      const answer = await check(operationId).catch(() => undefined);
-      if (answer?.status === "committed") {
+      let answer: KnowledgeRolesConversion & { status: string };
+      try {
+        answer = await check(operationId);
+      } catch (failure) {
+        const noLongerOwner = serviceStatus(failure) === 403;
+        if (noLongerOwner) {
+          onConverted(
+            undefined,
+            `This project now uses knowledge roles. ${readOnlyNotice}`,
+          );
+          return;
+        }
+        unchecked = true;
+        continue;
+      }
+      if (answer.status === "committed") {
+        const differing = answer.roles
+          .filter((seat) => choices[seat.userId] !== seat.knowledgeRole)
+          .map((seat) => name(seat.userId));
         onConverted(
           answer,
-          answer.roles.some(
-            (seat) => choices[seat.userId] !== seat.knowledgeRole,
-          ),
+          differing.length ? differingRolesNotice(differing) : undefined,
         );
         return;
       }
     }
-    onConverted();
+    onConverted(
+      undefined,
+      unchecked
+        ? "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role."
+        : undefined,
+    );
   }
   async function reviewAgain() {
     onChanged();
@@ -192,6 +222,11 @@ export function ReviewRoles({
       onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <>
+          {!online && (
+            <p className="review-footer-note" role="status">
+              You’re offline. Reconnect to confirm roles.
+            </p>
+          )}
           <Button size="sm" disabled={busy} onClick={onClose}>
             Stay
           </Button>
@@ -227,6 +262,10 @@ export function ReviewRoles({
           <tbody>
             {preview.seats.map((seat) => {
               const role = choices[seat.userId] ?? seat.proposed;
+              const narrowedItems = seat.narrowedItems.filter(
+                (resourceId) => itemName(resourceId) !== undefined,
+              );
+              const notes = seatNotes({ ...seat, narrowedItems }, role);
               return (
                 <tr key={seat.userId}>
                   <td>
@@ -241,7 +280,7 @@ export function ReviewRoles({
                     <span className="settings-migration-line">
                       {seatReason(seat)}
                     </span>
-                    {seatNotes(seat, role, ENV_ENABLED).map((note) => (
+                    {notes.map((note) => (
                       <span
                         key={note}
                         className="settings-migration-line"
@@ -295,11 +334,11 @@ export function ReviewRoles({
           )}
         </section>
       )}
-      {preview.accessRequests.length > 0 && (
+      {accessRequests.length > 0 && (
         <section aria-label="Pending access requests">
           <h3>Pending access requests</h3>
           <ul>
-            {preview.accessRequests.map((request) => (
+            {accessRequests.map((request) => (
               <li key={request.id}>
                 {name(request.author)} · {request.title}
               </li>
@@ -308,13 +347,13 @@ export function ReviewRoles({
           <p>These requests close. Roles decide who can publish.</p>
         </section>
       )}
-      {preview.resourceRules.length > 0 && (
+      {resourceRules.length > 0 && (
         <section aria-label="Rules on items">
           <h3>Rules on items</h3>
           <ul>
-            {preview.resourceRules.map((rule) => (
+            {resourceRules.map((rule) => (
               <li key={`${rule.resourceId}:${rule.userId}`}>
-                {name(rule.userId)} · {itemName(rule.resourceId)} ·{" "}
+                {name(rule.userId)} · {rule.title} ·{" "}
                 {existingAccessNames[rule.rule.mode]}
               </li>
             ))}
@@ -331,9 +370,6 @@ export function ReviewRoles({
         />
         I reviewed the roles for every current Admin and Member.
       </label>
-      {!online && (
-        <p role="status">You’re offline. Reconnect to confirm roles.</p>
-      )}
     </Modal>
   );
 }

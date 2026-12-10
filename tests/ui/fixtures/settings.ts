@@ -311,7 +311,6 @@ export async function settingsFixture(
       session: false,
       plan: false,
       skill: false,
-      env: false,
     };
     const profile = {
       displayName: "Morgan Taylor",
@@ -511,6 +510,8 @@ export async function settingsFixture(
       failSwitch: false,
       policyFailure: options.policyFailure ?? "",
       convertedElsewhere: false,
+      operationChecksOffline: false,
+      operationChecksForbidden: false,
       delay: options.delay ?? 0,
       update: options.update ?? { installedVersion: "0.3.0" },
       updateError: options.updateError ?? "",
@@ -1187,6 +1188,17 @@ export async function settingsFixture(
                 );
               return { privateSaving: args.input.enabled };
             }
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksOffline
+            )
+              throw new Error("Service unavailable");
+            // The Owner role changed after the review loaded.
+            if (
+              args.action === "policy-operation" &&
+              controls.operationChecksForbidden
+            )
+              throw new Error("403: Only the Owner can check role changes");
             if (args.action === "policy-operation" && !operationChecked) {
               operationChecked = true;
               if (options.operationCheck === "offline")
@@ -1614,7 +1626,7 @@ export async function settingsFixture(
               ).toISOString();
               if (options.queued)
                 throw new Error(
-                  "Sync queued changes and finish pending ENV publications before deleting this project",
+                  "Sync queued changes before deleting this project.",
                 );
               if (args.input.confirmation !== project.name)
                 throw new Error("Type the project name to confirm deletion");
@@ -1646,7 +1658,7 @@ export async function settingsFixture(
             if (args.action === "leave") {
               if (options.queued)
                 throw new Error(
-                  "Sync queued changes and finish pending ENV publications before leaving this project",
+                  "Sync queued changes before leaving this project.",
                 );
               Object.assign(project, {
                 revoked: true,

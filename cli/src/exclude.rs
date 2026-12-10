@@ -1,7 +1,6 @@
 //! thencee's blocks in Git's exclude file (`info/exclude`), which every
-//! worktree of a repository shares, written the way the app's
-//! `env::files::exclude` writes its own, and the `.gitignore` that keeps
-//! thencee's own folder hidden whatever happens to that file.
+//! worktree of a repository shares, and the `.gitignore` that keeps
+//! thencee's own folder hidden if the shared file changes.
 
 use crate::error::{Error, Result};
 use crate::files::{self, digest};
@@ -168,9 +167,8 @@ pub struct Update {
 }
 
 /// Writes `paths` (relative to the checkout) into the checkout's managed block
-/// of `info/exclude`, never `.gitignore`. It is the file the app's
-/// `env::files::exclude` writes, so worktrees share it, and Git applies
-/// every block in every worktree. So a path stays in the blocks only while
+/// of `info/exclude`. Git applies every block in every worktree. A path
+/// stays in the blocks only while
 /// no checkout thencee can read has a file of yours there; otherwise it
 /// leaves every block. `OWN` always stays. `recorded` gives the record of
 /// the last pull in a checkout, or `None` when it has none there. `linked`
@@ -575,8 +573,7 @@ fn with_block(
     result
 }
 
-/// An exclude pattern matching exactly one path from the checkout root,
-/// escaped as the app's `env::files::exclude` escapes it. Folder paths end in `/`.
+/// Escapes an exact Git exclude path rooted at the checkout. Folder paths end in `/`.
 fn pattern(path: &str) -> String {
     let mut escaped = String::from("/");
     for c in path.chars() {
