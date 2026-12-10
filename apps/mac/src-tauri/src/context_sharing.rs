@@ -295,6 +295,10 @@ pub fn publication_mode(db: &Connection, project: &str, resource: &Value) -> Res
     Ok(known_publication_mode(db, project, resource)?.unwrap_or_else(|| "hidden".into()))
 }
 
+/// A stored policy revision that makes the next sync read every item's access
+/// again. Until then, the access stored with each item is unknown.
+pub(crate) const STALE_POLICY_REVISION: i64 = -1;
+
 pub(crate) fn known_publication_mode(
     db: &Connection,
     project: &str,
@@ -311,6 +315,9 @@ pub(crate) fn known_publication_mode(
         &[&resource["resourceId"].as_str(), &project],
     )?;
     if let Some(existing) = existing.first() {
+        if db::get(db, &format!("policyRevision:{project}"))? == json!(STALE_POLICY_REVISION) {
+            return Ok(None);
+        }
         return Ok(existing["access"]["mode"].as_str().map(str::to_owned));
     }
     let category = if governance::protected(&resource) && resource["kind"] == "memory" {

@@ -13,6 +13,14 @@ pub(crate) trait Progress: Send + Sync {
 /// Tells the app, once, that a step it waits for has finished.
 pub(crate) type Completion = Box<dyn FnOnce() + Send>;
 
+/// The connection an assistant's request came through, such as one of the
+/// app's plugin connections. The app can revoke it while the request runs.
+pub(crate) trait AssistantConnection: Sync {
+    /// Fails once the connection is no longer approved for the signed-in
+    /// account and service.
+    fn check_current(&self) -> Result<()>;
+}
+
 /// A bearer token on its way from a `TokenSource`.
 pub(crate) type TokenFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 
@@ -23,6 +31,9 @@ pub(crate) trait TokenSource: Sync {
     /// The saved token while it is current. Never refreshes it.
     fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>>;
 }
+
+/// A service's capabilities on their way from the host.
+pub(crate) type CapabilitiesFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
 
 pub(crate) trait Host: Sync {
     fn tokens(&self) -> &dyn TokenSource;
@@ -40,6 +51,18 @@ pub(crate) trait Host: Sync {
     fn profile(&self) -> &str;
     /// The program that hooks and agents run to call back into the app.
     fn executable(&self) -> std::io::Result<PathBuf>;
+    /// What the service at `origin` supports, as its `/v2/instance` reports.
+    /// A service that answers 401 or 404 there predates that route, and gets
+    /// version 0 with password sign-in only.
+    fn capabilities(&self, origin: String) -> CapabilitiesFuture<'_>;
+    /// The signed-in user as the sign-in service describes them, with their
+    /// email and `user_metadata`.
+    fn signed_in_user(&self) -> Result<Value>;
+    /// Records a usage event for the outcome of a governance action, such as a
+    /// saved memory candidate. Unlike `record_usage`, the host may hold it
+    /// until the action ends, so that a process that runs one action for an
+    /// agent can send it before exiting.
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str);
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();

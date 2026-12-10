@@ -661,18 +661,6 @@ async fn run(action: &str, input: &Value, progress: Option<&dyn Progress>) -> Re
     }
 }
 
-#[tauri::command]
-pub async fn resource_command(
-    action: String,
-    input: Value,
-    on_progress: Option<tauri::ipc::JavaScriptChannelId>,
-    webview: tauri::Webview,
-) -> Result<Value> {
-    let progress =
-        on_progress.map(|id| -> Box<dyn Progress> { Box::new(id.channel_on::<_, Value>(webview)) });
-    run_command(action, input, progress).await
-}
-
 pub(crate) async fn run_command(
     action: String,
     input: Value,

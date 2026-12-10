@@ -660,7 +660,6 @@ pub fn local_skill(db: &Connection, id: &str) -> Result<Option<Value>> {
     Ok(None)
 }
 
-#[tauri::command]
 pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -> Result<Scan> {
     tokio::task::spawn_blocking(move || {
         let scope = db::CacheScope::current()?;
@@ -675,7 +674,6 @@ pub async fn scan_global_skills(project_id: String, source_id: Option<String>) -
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn add_global_skill(
     project_id: String,
     skill_id: String,
@@ -693,7 +691,6 @@ pub async fn add_global_skill(
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
 pub async fn add_global_skills(
     project_id: String,
     skill_ids: Vec<String>,

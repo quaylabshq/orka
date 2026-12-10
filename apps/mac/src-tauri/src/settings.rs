@@ -27,7 +27,6 @@ pub(crate) fn memory_newest_edit_wins(db: &rusqlite::Connection) -> Result<bool>
         .unwrap_or(true))
 }
 
-#[tauri::command]
 pub async fn settings_command(
     action: String,
     context: Value,
