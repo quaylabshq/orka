@@ -956,7 +956,7 @@ function WorkspaceApp({
         <ToastViewport />
       </>
     );
-  if (state.onboarding?.active && setup.dialog !== "join")
+  if (state.onboarding?.active)
     return (
       <>
         <Onboarding
@@ -964,6 +964,11 @@ function WorkspaceApp({
           state={state}
           refresh={refresh}
           onComplete={setProject}
+          invite={
+            setup.dialog === "join"
+              ? { link: setup.input, onClose: setup.close }
+              : undefined
+          }
         />
         {updatesDialog}
         {connectorsDialog}
