@@ -286,9 +286,6 @@ pub fn run() {
                 .map(|_| json!({})),
                 "sync" => runtime.block_on(crate::sync::once()).map(|_| json!({})),
                 "logout" => crate::auth::sign_out().map(|_| json!({})),
-                // The older encrypted publication suite uses this response to
-                // skip desktop cases when run against a current debug binary.
-                "env" => Err("ENV support is disabled".into()),
                 _ => Err("Unknown test operation".into()),
             }
         })();

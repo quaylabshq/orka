@@ -5,7 +5,6 @@ use std::fs::OpenOptions;
 #[test]
 fn native_test_harness_aliases_both_use_headless_preflight() {
     assert!(updates::uses_headless_preflight("--orka-native-test"));
-    assert!(updates::uses_headless_preflight("--orka-env-test"));
     assert!(!updates::uses_headless_preflight("--orka-launch-preflight"));
 }
 

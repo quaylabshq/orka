@@ -185,12 +185,8 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "--orka-doctor") {
         std::process::exit(doctor::Doctor::run());
     }
-    // Older API acceptance suites still use the former name for this debug harness.
     #[cfg(debug_assertions)]
-    if args
-        .get(1)
-        .is_some_and(|a| matches!(a.as_str(), "--orka-native-test" | "--orka-env-test"))
-    {
+    if args.get(1).is_some_and(|a| a == "--orka-native-test") {
         test_support::run();
         return;
     }

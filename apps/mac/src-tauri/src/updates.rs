@@ -132,7 +132,6 @@ pub(crate) fn uses_headless_preflight(argument: &str) -> bool {
             | "--orka-claude-worktree-plugin"
             | "--orka-context"
             | "--orka-native-test"
-            | "--orka-env-test"
             | "--orka-test"
     )
 }

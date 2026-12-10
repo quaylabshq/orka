@@ -125,7 +125,6 @@ export function ToastProvider({
   const notify = useCallback(
     (input: ToastInput) => {
       if (!input.title || scopeRef.current !== scope) return;
-      if (/\bENVs?\b/.test(input.title)) return;
       const target = input.returnFocusTo ?? interactionTarget.current;
       const item: Toast = {
         ...input,
