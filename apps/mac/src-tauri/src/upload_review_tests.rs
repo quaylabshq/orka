@@ -645,6 +645,31 @@ async fn a_consumer_reviews_queued_uploads_without_an_offer_to_send_them() {
 }
 
 #[test]
+fn a_consumer_cannot_review_a_shared_plan_listed_with_hidden_access() {
+    let (mut f, input, mut current, frozen, _) = prepare();
+    f.project["role"] = json!("member");
+    f.project["knowledgeRoles"] = json!(true);
+    f.project["knowledgeRole"] = json!("consumer");
+    db::upsert(
+        &f.db,
+        "projects",
+        f.project["id"].as_str().unwrap(),
+        "",
+        &f.project,
+    )
+    .unwrap();
+    // Today's reset pull leaves out a plan this user can't read, so `preview`
+    // refuses it as unavailable before this check. Given a plan listed with
+    // hidden access, the review still refuses it.
+    current["access"] = json!({"mode":"hidden"});
+    assert_eq!(
+        upload_review::preview_with_current(&f.db, &input, &current).unwrap_err(),
+        "You can no longer read this shared plan. The queued snapshot was kept."
+    );
+    assert_eq!(f.outbox(), vec![frozen]);
+}
+
+#[test]
 fn upgraded_memory_retry_retains_original_id_route_and_snapshot() {
     let (f, mut input, _, mut frozen, _) = prepare();
     frozen["resource"]["kind"] = json!("memory");
