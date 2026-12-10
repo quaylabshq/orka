@@ -284,13 +284,19 @@ fn unknown_command(word: &str) -> Error {
     Error::usage(message)
 }
 
+/// An option that isn't one, repeated only when it can't hold a secret.
 fn unknown_option(name: &str, command: Option<&str>) -> Error {
+    let name = if may_hold_secret(name) {
+        String::new()
+    } else {
+        format!(" {name}")
+    };
     match command {
         Some(command) => Error::usage(format!(
-            "Unknown option {name} for `thencee {command}`. Run `thencee help {command}`."
+            "Unknown option{name} for `thencee {command}`. Run `thencee help {command}`."
         )),
         None => Error::usage(format!(
-            "Unknown option {name}. Run `thencee help` for usage."
+            "Unknown option{name}. Run `thencee help` for usage."
         )),
     }
 }
@@ -452,6 +458,12 @@ mod tests {
             "thencee_ticket_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             "thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             "Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3JhdWx0Z2FycGx5".to_owned(),
+            // An invite link without its https://, a token with the
+            // sentence's punctuation, and a variable typed as a word.
+            format!("orka.example.com/join/{TOKEN}"),
+            format!("{TOKEN}."),
+            format!("{TOKEN},"),
+            "THENCEE_TOKEN=thencee_cli_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
         ];
         for secret in &secrets {
             assert_eq!(
@@ -468,9 +480,39 @@ mod tests {
                 );
             }
         }
-        for words in [&["status", TOKEN][..], &["link", &handoff]] {
-            assert!(!message(words).contains(TOKEN), "{words:?}");
+        for (words, command) in [
+            (&["status", TOKEN][..], "status"),
+            (&["link", &handoff], "link"),
+        ] {
+            assert_eq!(
+                message(words),
+                format!(
+                    "Unexpected argument for `thencee {command}`. Run `thencee help {command}`."
+                )
+            );
         }
+        // Nor is an option that may be one.
+        let option = format!("-{TOKEN}");
+        for words in [&[option.as_str()][..], &["status", &option]] {
+            assert_eq!(
+                message(words),
+                "Unknown option. Run `thencee help` for usage.",
+                "{words:?}"
+            );
+        }
+        for option in [format!("--{TOKEN}"), format!("--{TOKEN}=x")] {
+            assert_eq!(
+                message(&["status", &option]),
+                "Unknown option for `thencee status`. Run `thencee help status`.",
+                "{option}"
+            );
+        }
+        // An option's value is never repeated.
+        let said = message(&["status", &format!("--key={TOKEN}")]);
+        assert_eq!(
+            said,
+            "Unknown option --key for `thencee status`. Run `thencee help status`."
+        );
         // Other words still show, to point at the typo.
         assert_eq!(
             message(&["frobnicate"]),
@@ -479,6 +521,14 @@ mod tests {
         assert_eq!(
             message(&["status", "extra"]),
             "Unexpected argument `extra` for `thencee status`. Run `thencee help status`."
+        );
+        assert_eq!(
+            message(&["status", "--porject"]),
+            "Unknown option --porject for `thencee status`. Run `thencee help status`."
+        );
+        assert_eq!(
+            message(&["-x"]),
+            "Unknown option -x. Run `thencee help` for usage."
         );
     }
 
