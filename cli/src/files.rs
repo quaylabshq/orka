@@ -165,10 +165,21 @@ fn walk_directories(base: &Path, target: &Path, create: bool) -> Result<()> {
 /// one 0644 less what the umask takes away, as Git's template gives its
 /// exclude file.
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write(path, bytes, true).map(|_| ())
+}
+
+/// Like `atomic`, but never replaces anything at `path`, even something that
+/// appears while it writes: `false` says something was there.
+pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
+    write(path, bytes, false)
+}
+
+fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
     let parent = path.parent().ok_or("Missing parent folder")?;
     let failed =
         |error: io::Error| Error::failed(format!("Can't write {}: {error}", display(path)));
-    if fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+    if replace && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
         return Err(Error::failed(format!(
             "{} is a symlink, so thencee left it alone",
             display(path)
@@ -193,12 +204,19 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     io::Write::write_all(&mut staged, bytes).map_err(failed)?;
     staged.as_file().sync_all().map_err(failed)?;
-    staged.persist(path).map_err(|error| failed(error.error))?;
+    if replace {
+        staged.persist(path).map_err(|error| failed(error.error))?;
+    } else if let Err(error) = staged.persist_noclobber(path) {
+        return match error.error.kind() {
+            io::ErrorKind::AlreadyExists => Ok(false),
+            _ => Err(failed(error.error)),
+        };
+    }
     #[cfg(unix)]
     fs::File::open(parent)
         .and_then(|folder| folder.sync_all())
         .map_err(failed)?;
-    Ok(())
+    Ok(true)
 }
 
 /// Mirrors `packages::write_file`: safe parent folders, atomic bytes, and the

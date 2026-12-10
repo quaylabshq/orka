@@ -36,7 +36,8 @@ enum Target {
 
 /// A handoff ready to save.
 struct Handoff {
-    /// The name the server suggests, not yet safe to use.
+    /// Its file's name in `.thencee/handoffs/`: the server's, made safe, and
+    /// marked with what it holds, since the server's name may not tell.
     filename: String,
     markdown: String,
     /// What to send with a session's handoff. A link's Markdown is the
@@ -71,15 +72,24 @@ pub fn open(target: String, project: Option<String>, out: Option<String>) -> Res
             prepare(&session, project, linked.as_ref().map(|(_, link)| link))?
         }
     };
-    let (path, warnings) = match (out, &linked) {
-        (Some(out), _) => (Some(save_to(&out, &handoff.markdown)?), Vec::new()),
+    let (saved, warnings) = match (out, &linked) {
+        (Some(out), _) => {
+            let path = save_to(&out, &handoff.markdown)?;
+            (
+                Some(Saved {
+                    path,
+                    before: false,
+                }),
+                Vec::new(),
+            )
+        }
         (None, Some((root, _))) => {
-            let (path, warning) = save_in(root, &handoff.filename, &handoff.markdown)?;
-            (Some(path), warning.into_iter().collect())
+            let (saved, warning) = save_in(root, &handoff.filename, &handoff.markdown)?;
+            (Some(saved), warning.into_iter().collect())
         }
         (None, None) => (None, Vec::new()),
     };
-    Ok(output(handoff, path, warnings))
+    Ok(output(handoff, saved, warnings))
 }
 
 /// A handoff link or a session ID. Links to a handoff's page and to its
@@ -153,9 +163,12 @@ fn download(origin: &str, token: &str) -> Result<Handoff> {
             ))
         })?;
     Ok(Handoff {
-        filename: attachment(&reply.disposition)
-            .unwrap_or("handoff")
-            .to_owned(),
+        // Two links may get the same name, so the start of the token's hash,
+        // which doesn't show the token, tells their files apart.
+        filename: file_name(
+            attachment(&reply.disposition).unwrap_or("handoff"),
+            &files::digest(token.as_bytes())[..8],
+        ),
         markdown,
         starter: None,
         title: None,
@@ -215,8 +228,14 @@ fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Resul
     ) else {
         return Err(Error::failed("The server returned an invalid handoff."));
     };
+    // The server names the file for the project, so the session and the
+    // revision it holds tell one handoff from another.
+    let mark = match body["sources"][0]["revision"].as_u64() {
+        Some(revision) => format!("{}-r{revision}", &session[..8]),
+        None => session[..8].to_owned(),
+    };
     Ok(Handoff {
-        filename: filename.to_owned(),
+        filename: file_name(filename, &mark),
         markdown: markdown.to_owned(),
         starter: Some(starter.to_owned()),
         title: body["sources"][0]["title"].as_str().map(str::to_owned),
@@ -256,11 +275,12 @@ fn refusal(status: u16, body: &Value, project: &str, session: &str, server: &str
     }
 }
 
-/// A safe name for a handoff file from the server's `name`: letters,
-/// digits, `.`, `_` and `-` only, anything else as `-`; no dot or dash at
-/// either end, so never hidden, `.` or `..`; at most 100 characters before
-/// `.md`; and never a name Windows keeps for a device.
-fn file_name(name: &str) -> String {
+/// A safe name for a handoff file from the server's `name` and the `mark`
+/// that tells it apart: of the name, letters, digits, `.`, `_` and `-` only,
+/// anything else as `-`, with no dot or dash at either end, so never hidden,
+/// and at most 100 characters; then `-<mark>.md`; and never a name Windows
+/// keeps for a device.
+fn file_name(name: &str, mark: &str) -> String {
     let stem = match name.len().checked_sub(3) {
         Some(end) if name.is_char_boundary(end) && name[end..].eq_ignore_ascii_case(".md") => {
             &name[..end]
@@ -278,20 +298,29 @@ fn file_name(name: &str) -> String {
         })
         .collect();
     let stem: String = stem.trim_matches(['.', '-']).chars().take(100).collect();
-    let stem = stem.trim_end_matches(['.', '-']);
-    if stem.is_empty() {
-        "handoff.md".to_owned()
-    } else if files::validate_windows_name(&format!("{stem}.md")).is_err() {
-        format!("handoff-{stem}.md")
+    let stem = match stem.trim_end_matches(['.', '-']) {
+        "" => "handoff",
+        stem => stem,
+    };
+    let name = format!("{stem}-{mark}.md");
+    if files::validate_windows_name(&name).is_err() {
+        format!("handoff-{name}")
     } else {
-        format!("{stem}.md")
+        name
     }
 }
 
+/// Where a handoff went, and whether the same handoff was there before.
+struct Saved {
+    path: PathBuf,
+    before: bool,
+}
+
 /// Saves a handoff in the linked checkout at `root`, in `.thencee/handoffs/`,
-/// which `.thencee/.gitignore` hides from Git. It never replaces a file, and
-/// says when it couldn't write that `.gitignore`.
-fn save_in(root: &Path, name: &str, markdown: &str) -> Result<(PathBuf, Option<String>)> {
+/// which `.thencee/.gitignore` hides from Git. It never replaces anything
+/// there: the same handoff, saved before, counts as saved. It says when it
+/// couldn't write that `.gitignore`.
+fn save_in(root: &Path, name: &str, markdown: &str) -> Result<(Saved, Option<String>)> {
     // When Git can't say what it tracks, nothing counts as tracked.
     let tracked = git::tracked(root, &BTreeSet::from([".thencee".to_owned()])).unwrap_or_default();
     let warning = exclude::hide_own(root, &tracked).err().map(|error| {
@@ -302,15 +331,20 @@ fn save_in(root: &Path, name: &str, markdown: &str) -> Result<(PathBuf, Option<S
     });
     let folder = root.join(".thencee").join("handoffs");
     files::safe_directory(root, &folder)?;
-    let path = folder.join(file_name(name));
-    if fs::symlink_metadata(&path).is_ok() {
+    let path = folder.join(name);
+    let before = !files::create(&path, markdown.as_bytes())?;
+    // A symlink there isn't followed, whatever it leads to.
+    let same = || {
+        fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
+            && fs::read(&path).is_ok_and(|bytes| bytes == markdown.as_bytes())
+    };
+    if before && !same() {
         return Err(Error::failed(format!(
             "{} already exists. Remove it, or pass --out <file> to save this handoff elsewhere.",
             display(&path)
         )));
     }
-    files::atomic(&path, markdown.as_bytes())?;
-    Ok((path, warning))
+    Ok((Saved { path, before }, warning))
 }
 
 /// Saves a handoff where `--out` says, replacing a file that is there.
@@ -330,21 +364,23 @@ fn save_to(out: &str, markdown: &str) -> Result<PathBuf> {
 
 /// Where the handoff went, or the handoff itself, then what to send with
 /// it, which prints last.
-fn output(handoff: Handoff, path: Option<PathBuf>, warnings: Vec<String>) -> Output {
+fn output(handoff: Handoff, saved: Option<Saved>, warnings: Vec<String>) -> Output {
     let mut json = handoff.details;
-    json["path"] = json!(path.as_deref().map(display));
+    json["path"] = json!(saved.as_ref().map(|saved| display(&saved.path)));
     json["starterPrompt"] = json!(handoff.starter);
     json["warnings"] = json!(warnings);
     let mut text = String::new();
-    match &path {
-        Some(path) => {
-            text.push_str(&match &handoff.title {
-                Some(title) => format!(
-                    "Saved the handoff for \"{}\" to {}.\n",
-                    one_line(title),
-                    display(path)
-                ),
-                None => format!("Saved the handoff to {}.\n", display(path)),
+    match &saved {
+        Some(Saved { path, before }) => {
+            let what = match &handoff.title {
+                Some(title) => format!("handoff for \"{}\"", one_line(title)),
+                None => "handoff".to_owned(),
+            };
+            let path = display(path);
+            text.push_str(&if *before {
+                format!("The {what} is already saved at {path}.\n")
+            } else {
+                format!("Saved the {what} to {path}.\n")
             });
             for warning in &warnings {
                 text.push_str(&format!("{warning}\n"));
@@ -358,7 +394,7 @@ fn output(handoff: Handoff, path: Option<PathBuf>, warnings: Vec<String>) -> Out
             json["markdown"] = json!(handoff.markdown);
         }
     }
-    match (&handoff.starter, &path) {
+    match (&handoff.starter, &saved) {
         (Some(starter), Some(_)) => text.push_str(&format!(
             "Start a new Claude Code or Codex conversation in the project's checkout, attach that file and send:\n\n{starter}\n"
         )),
@@ -435,31 +471,32 @@ mod tests {
     #[test]
     fn file_names_are_safe() {
         for (given, safe) in [
-            ("orka-handoff-6f1c2b8e.md", "orka-handoff-6f1c2b8e.md"),
-            ("fix-the-sync-bug.MD", "fix-the-sync-bug.md"),
-            ("../../etc/passwd", "etc-passwd.md"),
-            ("..\\..\\x.md", "x.md"),
-            ("/abs/path.md", "abs-path.md"),
-            ("C:\\Windows\\x.md", "C--Windows-x.md"),
-            (".hidden.md", "hidden.md"),
-            ("evil name\u{0}.md", "evil-name.md"),
-            ("notes.txt", "notes.txt.md"),
-            ("café", "caf.md"),
-            ("", "handoff.md"),
-            ("...", "handoff.md"),
-            (".md", "handoff.md"),
-            ("-.-", "handoff.md"),
-            ("CON.md", "handoff-CON.md"),
-            ("com1.tar.md", "handoff-com1.tar.md"),
-            ("nul", "handoff-nul.md"),
+            ("orka-handoff-6f1c2b8e.md", "orka-handoff-6f1c2b8e-m.md"),
+            ("fix-the-sync-bug.MD", "fix-the-sync-bug-m.md"),
+            ("../../etc/passwd", "etc-passwd-m.md"),
+            ("..\\..\\x.md", "x-m.md"),
+            ("/abs/path.md", "abs-path-m.md"),
+            ("C:\\Windows\\x.md", "C--Windows-x-m.md"),
+            (".hidden.md", "hidden-m.md"),
+            ("evil name\u{0}.md", "evil-name-m.md"),
+            ("notes.txt", "notes.txt-m.md"),
+            ("café", "caf-m.md"),
+            ("", "handoff-m.md"),
+            ("...", "handoff-m.md"),
+            (".md", "handoff-m.md"),
+            ("-.-", "handoff-m.md"),
+            // The mark keeps most device names from being one.
+            ("CON.md", "CON-m.md"),
+            ("com1.tar.md", "handoff-com1.tar-m.md"),
+            ("nul.x", "handoff-nul.x-m.md"),
         ] {
-            assert_eq!(file_name(given), safe, "{given:?}");
+            assert_eq!(file_name(given, "m"), safe, "{given:?}");
         }
-        let long = file_name(&format!("{}.md", "a".repeat(300)));
-        assert_eq!(long, format!("{}.md", "a".repeat(100)));
+        let long = file_name(&format!("{}.md", "a".repeat(300)), "m");
+        assert_eq!(long, format!("{}-m.md", "a".repeat(100)));
         // A cut that would end on a dot or dash drops it.
-        let cut = file_name(&format!("{}-b", "a".repeat(99)));
-        assert_eq!(cut, format!("{}.md", "a".repeat(99)));
+        let cut = file_name(&format!("{}-b", "a".repeat(99)), "m");
+        assert_eq!(cut, format!("{}-m.md", "a".repeat(99)));
     }
 
     #[test]

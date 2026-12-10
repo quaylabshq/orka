@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::{fs, sync::OnceLock};
 
 const HANDOFF: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+const OTHER_HANDOFF: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
 const PROMPT: &str = "# Orka handoff: Fix the sync bug\n\nDownload and extract the ZIP.\n";
 
 /// The API's own examples of the session route, from its contract.
@@ -49,6 +50,25 @@ fn handoff(filename: &str) -> Value {
     answer
 }
 
+/// The contract's handoff for the session `request` asks for.
+fn handoff_for(request: &Request) -> Response {
+    let mut answer = contract()["handoffResponse"].clone();
+    answer["sources"][0]["id"] = request.json()["sessionId"].clone();
+    reply(200, answer)
+}
+
+/// The file a session's handoff gets in `.thencee/handoffs/`: the server's
+/// name, then the session and the revision it holds.
+fn session_file(stem: &str, session: &str) -> String {
+    format!("{stem}-{}-r3.md", &session[..8])
+}
+
+/// The file a link's handoff gets: the server's name, then the start of
+/// its token's SHA-256, which doesn't show the token.
+fn link_file(token: &str) -> String {
+    format!("fix-the-sync-bug-{}.md", &digest(token.as_bytes())[..8])
+}
+
 /// The contract's error answer called `name`.
 fn refusal(name: &str) -> Response {
     let error = &contract()["errors"][name];
@@ -78,11 +98,14 @@ fn prompt(body: &str) -> Response {
         )
 }
 
-/// A Dashboard that hands out one browser handoff.
+/// A Dashboard that hands out two browser handoffs with the same name.
 fn dashboard() -> Server {
     Server::start(|request| {
-        if request.method == "GET" && request.path() == format!("/handoff/{HANDOFF}/download") {
+        let handoff = |token: &str| format!("/handoff/{token}/download");
+        if request.method == "GET" && request.path() == handoff(HANDOFF) {
             prompt(PROMPT)
+        } else if request.method == "GET" && request.path() == handoff(OTHER_HANDOFF) {
+            prompt("# Orka handoff: Another\n")
         } else {
             reply(
                 404,
@@ -109,7 +132,7 @@ fn saved(checkout: &Checkout, name: &str) -> std::path::PathBuf {
 
 #[test]
 fn saves_a_session_in_the_linked_checkout() {
-    let server = service(|_| reply(200, contract()["handoffResponse"].clone()));
+    let server = service(handoff_for);
     let home = Home::new();
     home.sign_in(&server.origin, json!({"write":false}));
     let checkout = Checkout::new("app", None);
@@ -119,7 +142,11 @@ fn saves_a_session_in_the_linked_checkout() {
 
     let run = home.run(&folder, &["open", session()]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let path = saved(&checkout, text("/handoffResponse/filename"));
+    // The server names the file for the project, so thencee adds the
+    // session and its revision.
+    let stem = format!("orka-handoff-{}", project());
+    assert_eq!(text("/handoffResponse/filename"), format!("{stem}.md"));
+    let path = saved(&checkout, &session_file(&stem, session()));
     assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
     assert!(run.stdout.starts_with(&format!(
         "Saved the handoff for \"Parser rewrite\" to {}.\n",
@@ -142,7 +169,29 @@ fn saves_a_session_in_the_linked_checkout() {
     assert_eq!(git(&checkout.root, &["status", "--porcelain"]), "");
     run.shows_no_secret();
 
-    // A second open of the project's sessions doesn't replace the file.
+    // Another session of the project gets its own file.
+    let other = "e4da3b7f-bbce-4345-9777-2b0674a318d5";
+    let run = home.run(&checkout.root, &["open", other]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        fs::read_to_string(saved(&checkout, &session_file(&stem, other))).unwrap(),
+        markdown()
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), markdown());
+
+    // The same handoff again is already saved.
+    let run = home.run(&checkout.root, &["open", session()]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.starts_with(&format!(
+            "The handoff for \"Parser rewrite\" is already saved at {}.\n",
+            path.display()
+        )),
+        "{}",
+        run.stdout
+    );
+
+    // Anything else there stays.
     fs::write(&path, "mine").unwrap();
     let run = home.run(&checkout.root, &["open", session(), "--json"]);
     assert_eq!(run.code, 1);
@@ -208,7 +257,7 @@ fn opens_where_the_desktop_app_is_installed() {
     link(&home, &checkout, &server.origin);
     let run = home.run(&checkout.root, &["open", session()]);
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(saved(&checkout, "orka-handoff.md").exists());
+    assert!(saved(&checkout, &session_file("orka-handoff", session())).exists());
 }
 
 #[test]
@@ -357,7 +406,7 @@ fn opens_a_handoff_link_without_a_sign_in() {
     let address = format!("{}/handoff/{HANDOFF}", dashboard.origin);
     let run = home.run(&checkout.root, &["open", &address]);
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
-    let path = saved(&checkout, "fix-the-sync-bug.md");
+    let path = saved(&checkout, &link_file(HANDOFF));
     assert_eq!(fs::read_to_string(&path).unwrap(), PROMPT);
     assert!(run
         .stdout
@@ -366,6 +415,27 @@ fn opens_a_handoff_link_without_a_sign_in() {
     assert_eq!(sent[0].query("format").as_deref(), Some("md"));
     assert_eq!(sent[0].bearer(), None);
     assert_eq!(git(&checkout.root, &["status", "--porcelain"]), "");
+
+    // Another link with the same name gets its own file, and the same one
+    // again is already saved.
+    let other = format!("{}/handoff/{OTHER_HANDOFF}", dashboard.origin);
+    let run = home.run(&checkout.root, &["open", &other]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        fs::read_to_string(saved(&checkout, &link_file(OTHER_HANDOFF))).unwrap(),
+        "# Orka handoff: Another\n"
+    );
+    let run = home.run(&checkout.root, &["open", &address]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.starts_with(&format!(
+            "The handoff is already saved at {}.\n",
+            path.display()
+        )),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), PROMPT);
 
     // Outside a linked checkout the prompt is printed, and a link to the
     // download works as well as one to the page.
@@ -428,7 +498,7 @@ fn handoff_link_failures_are_explained() {
 
 #[test]
 fn saved_handoffs_stay_in_their_folder() {
-    let names = std::sync::Mutex::new(vec!["../../escaped.md", ".hidden", "CON.md"]);
+    let names = std::sync::Mutex::new(vec!["../../escaped.md", ".hidden", "com1.tar"]);
     let server = service(move |_| {
         let name = names.lock().unwrap().remove(0);
         reply(200, handoff(name))
@@ -437,11 +507,11 @@ fn saved_handoffs_stay_in_their_folder() {
     home.sign_in(&server.origin, json!({"write":false}));
     let checkout = Checkout::new("app", None);
     link(&home, &checkout, &server.origin);
-    for name in ["escaped.md", "hidden.md", "handoff-CON.md"] {
+    for stem in ["escaped", "hidden", "handoff-com1.tar"] {
         let run = home.run(&checkout.root, &["open", session()]);
         assert_eq!(run.code, 0, "{}", run.stderr);
         assert_eq!(
-            fs::read_to_string(saved(&checkout, name)).unwrap(),
+            fs::read_to_string(saved(&checkout, &session_file(stem, session()))).unwrap(),
             markdown()
         );
     }
@@ -474,16 +544,19 @@ fn links_in_the_way_are_left_alone() {
     fs::remove_file(checkout.root.join(".thencee/handoffs")).unwrap();
     fs::create_dir_all(checkout.root.join(".thencee/handoffs")).unwrap();
     let target = elsewhere.path().join("target.md");
-    std::os::unix::fs::symlink(&target, saved(&checkout, "orka-handoff.md")).unwrap();
+    let name = session_file("orka-handoff", session());
+    std::os::unix::fs::symlink(&target, saved(&checkout, &name)).unwrap();
     let run = home.run(&checkout.root, &["open", session(), "--json"]);
     run.fails_with(
         "failed",
-        &format!(
-            "{} already exists.",
-            saved(&checkout, "orka-handoff.md").display()
-        ),
+        &format!("{} already exists.", saved(&checkout, &name).display()),
     );
     assert!(!target.exists());
+    // Even when what it links to holds the same handoff.
+    fs::write(&target, markdown()).unwrap();
+    let run = home.run(&checkout.root, &["open", session(), "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    fs::remove_file(&target).unwrap();
 
     // So does --out.
     let out = checkout.root.join("out.md");
