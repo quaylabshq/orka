@@ -299,6 +299,32 @@
     --onboarding-welcome-letter-spacing: -0.26px;
     --onboarding-welcome-card-border: rgb(255 255 255 / 8%);
     --onboarding-radius-welcome-card: 26px;
+    --onboarding-checklist-wash: linear-gradient(
+      180deg,
+      rgb(18 18 18 / 24%) 25.178%,
+      rgb(15 27 25 / 24%) 51.724%,
+      rgb(24 42 58 / 24%) 79.945%,
+      rgb(26 54 50 / 24%) 100%
+    );
+    --onboarding-hover-overlay: inset 0 0 0 100vmax var(--state-hover);
+    --onboarding-pressed-overlay: inset 0 0 0 100vmax var(--state-pressed);
+    --onboarding-modal-scrim: rgb(10 10 10 / 70%);
+    --onboarding-background-visual: linear-gradient(
+      180deg,
+      rgb(26 54 50) 0%,
+      rgb(24 42 58) 20.055%,
+      rgb(12 40 36) 48.276%,
+      rgb(39 29 22) 74.822%
+    );
+    --onboarding-background-window: linear-gradient(
+      180deg,
+      #121212 0%,
+      #121212 72%,
+      rgb(18 18 18 / 0%) 100%
+    );
+    --onboarding-visual-font-size: 6px;
+    --onboarding-radius-visual-window: 6.741px;
+    --onboarding-radius-visual-popover: 8.711px;
   }
 }
 
