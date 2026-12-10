@@ -306,6 +306,71 @@ fn chosen_sharing(draft: &Value, path: &str) -> Option<(Value, Vec<&'static str>
     Some((sharing, private))
 }
 
+fn apply_share(draft: &Value, path: &str, id: &str) -> Result<()> {
+    let Some((sharing, private)) = chosen_sharing(draft, path) else {
+        return Ok(());
+    };
+    let db = db::open()?;
+    if let Some(mut project) = db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&id])?
+        .into_iter()
+        .next()
+    {
+        let mut next = project["sharing"].clone();
+        for kind in ["session", "skill", "memory"] {
+            next[kind] = sharing[kind].clone();
+        }
+        if next != project["sharing"] {
+            project["sharing"] = next;
+            db::upsert(&db, "projects", id, id, &project)?;
+            crate::env::clear();
+        }
+    }
+    crate::private_cloud::choose(&db, id, &private)
+}
+
+fn adjust(scope: (&str, &str), input: &Value) -> Result<Value> {
+    let mut change = json!({});
+    if let Some(at) = input["at"].as_str() {
+        if !["sharing", "agents", "prompt", "invite", "welcome"].contains(&at) {
+            return Err("Invalid onboarding progress".into());
+        }
+        change["at"] = json!(at);
+    }
+    let mut shared = false;
+    for key in ["share", "shareEach"] {
+        if input[key].is_object() {
+            change[key] = input[key].clone();
+            shared = true;
+        }
+    }
+    if input["perProject"].is_boolean() {
+        change["perProject"] = input["perProject"].clone();
+        shared = true;
+    }
+    let draft = patch_job(scope, &change)?;
+    if shared {
+        for project in draft["projects"].as_array().into_iter().flatten() {
+            if let (Some(path), Some(id)) =
+                (project["path"].as_str(), project["projectId"].as_str())
+            {
+                apply_share(&draft, path, id)?;
+            }
+        }
+    }
+    Ok(draft)
+}
+
+async fn agents() -> Result<Value> {
+    let config = db::get(&db::open()?, "config")?;
+    let service = config["apiUrl"]
+        .as_str()
+        .ok_or("Configure a service first")?;
+    let hosted = crate::auth::capabilities(service.into())
+        .await
+        .is_ok_and(|instance| instance["hostedMcp"] == 1);
+    Ok(json!({"hosted":{"available":hosted,"connected":[]}}))
+}
+
 fn project_review(
     paths: &[Value],
     candidates: &[Value],
@@ -750,7 +815,8 @@ async fn batch_sync(
             path,
             json!({"status":if project["projectId"].is_string(){"connecting"}else{"creating"},"error":null,"issues":[] ,"syncStartedAt":chrono::Utc::now().timestamp_millis()}),
         )?;
-        let d = &saved["draft"];
+        let latest = scoped_draft(scope)?;
+        let d = &latest["draft"];
         let chosen = chosen_sharing(d, path);
         let sharing = if let Some((sharing, _)) = &chosen {
             sharing.clone()
@@ -784,8 +850,8 @@ async fn batch_sync(
                     path,
                     json!({"projectId":result["id"],"status":"scanning"}),
                 )?;
-                if let (Some((_, private)), Some(id)) = (&chosen, result["id"].as_str()) {
-                    let _ = crate::private_cloud::choose(&db::open()?, id, private);
+                if let Some(id) = result["id"].as_str() {
+                    let _ = apply_share(&scoped_draft(scope)?["draft"], path, id);
                 }
                 if result["newlyConnected"] == true {
                     if let Some(completion) = completion.take() {
@@ -1231,6 +1297,11 @@ async fn run_onboarding_command(
                 runtime.block_on(batch_sync(input["retry"] == true, false, scope, completion))
             }
             "progress" => Ok(read_draft()?["draft"].clone()),
+            "agents" => runtime.block_on(agents()),
+            "adjust" => adjust(
+                scope.ok_or("Account or service changed. Reopen onboarding.")?,
+                &input,
+            ),
             "save-profile" => {
                 let _lock = crate::projects::lock()?;
                 runtime.block_on(crate::account_profile::save(input))
@@ -1283,6 +1354,7 @@ async fn run_onboarding_command(
                 }
                 saved["draft"]["completedAt"] = Value::Null;
                 saved["draft"]["deferred"] = json!(false);
+                saved["draft"]["at"] = Value::Null;
                 saved["active"] = json!(true);
                 db::set(&db, "onboardingComplete", &json!(false))?;
                 write_draft_in(&db, &saved)?;
