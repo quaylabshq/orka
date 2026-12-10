@@ -275,17 +275,21 @@ impl Heartbeat {
     }
 }
 
-/// When a job started.
+/// How a job started: when, and whether a folder of its project newly
+/// connected on this Mac still waited for its first sync, which leaves the
+/// folder out of the job however the wait ends while the job runs.
 #[derive(Default)]
 pub(crate) struct Start {
     at: i64,
+    folder_waits: bool,
 }
 
 impl Start {
-    pub(crate) fn now() -> Self {
-        Self {
+    pub(crate) fn of(db: &Connection, job: &Job) -> Result<Self> {
+        Ok(Self {
             at: SyncQueue::now(),
-        }
+            folder_waits: first_sync_waits(db, &job.project)?,
+        })
     }
 }
 
@@ -302,7 +306,7 @@ pub(crate) fn finished(
     start: &Start,
     result: &Result<Outcome>,
 ) -> Result<()> {
-    let Some(verdict) = Verdict::of(db, job, result)? else {
+    let Some(verdict) = Verdict::of(db, job, start, result)? else {
         return Ok(());
     };
     let mut requests = load(db)?;
@@ -341,7 +345,12 @@ impl Verdict {
     /// job that left its project with a failure, as a headless sync's report
     /// counts one, failed with the first. One that left out a folder still
     /// waiting for its first sync runs again when the wait ends.
-    fn of(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<Option<Self>> {
+    fn of(
+        db: &Connection,
+        job: &Job,
+        start: &Start,
+        result: &Result<Outcome>,
+    ) -> Result<Option<Self>> {
         Ok(Some(match result {
             Ok(Outcome::Synced | Outcome::Deferred) if job.project != WORKSPACE => {
                 match crate::sync::project_failures(db, &job.project)?
@@ -349,7 +358,7 @@ impl Verdict {
                     .next()
                 {
                     Some(error) => Self::Failed(error),
-                    None if first_sync_waits(db, &job.project)? => return Ok(None),
+                    None if start.folder_waits => return Ok(None),
                     None => Self::Synced,
                 }
             }

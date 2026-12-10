@@ -613,7 +613,7 @@ impl SyncQueue {
         if job.project != WORKSPACE {
             db.set_transaction_behavior(TransactionBehavior::Immediate);
         }
-        let start = Start::now();
+        let start = Start::of(&db, &job)?;
         let result = run(&mut db, &job).await;
         let manual = job.project != WORKSPACE
             && job.attempts == 0

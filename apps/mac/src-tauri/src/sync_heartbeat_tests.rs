@@ -463,7 +463,7 @@ fn job(project: &str, priority: Priority, reason: &str) -> Job {
 /// Records how `job`, started just now, ended, as the queue does when it
 /// settles the job.
 fn record(db: &rusqlite::Connection, job: &Job, result: &Result<Outcome>) {
-    finished(db, job, &Start::now(), result).unwrap();
+    finished(db, job, &Start::of(db, job).unwrap(), result).unwrap();
 }
 
 /// Finishes `project`'s requested job with `result`, as the worker does, and
@@ -922,6 +922,7 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     let id = project(&f);
     let start = Start {
         at: SyncQueue::now() - 1,
+        folder_waits: false,
     };
     collect(
         &mut heartbeat,
@@ -1261,6 +1262,69 @@ async fn a_request_waits_for_a_new_folders_first_sync() {
 fn work(queue: &mut SyncQueue, runtime: &tokio::runtime::Runtime) -> Result<bool> {
     let interval = crate::sync_schedule::Interval::from_config(&json!({}));
     runtime.block_on(queue.run_next(&interval, crate::sync::run_job))
+}
+
+/// Whether a new folder still waits for its first sync is decided when its
+/// project's job starts. A job that left the folder out doesn't finish a
+/// request, even when the wait ends while it runs, as when someone chooses
+/// Start now. The job Start now queues does.
+#[test]
+fn a_request_waits_for_a_new_folder_whose_wait_ends_during_the_job() {
+    let mut f = Fixture::new();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    let id = project(&f);
+    let (folder, added) = (
+        uuid::Uuid::new_v4().to_string(),
+        f.root.with_file_name("added"),
+    );
+    std::fs::create_dir(&added).unwrap();
+    let source = |id: &str, path: &std::path::Path| {
+        json!({
+            "id": id,
+            "name": path.file_name().unwrap().to_str().unwrap(),
+            "path": path,
+            "folderIdentity": crate::indexer::folder_identity(path).unwrap(),
+        })
+    };
+    let mut value = f.project.clone();
+    value.as_object_mut().unwrap().remove("path");
+    value["sources"] = json!([
+        source(&uuid::Uuid::new_v4().to_string(), &f.root),
+        source(&folder, &added),
+    ]);
+    db::upsert(&f.db, "projects", &id, &id, &value).unwrap();
+    let wait = SyncQueue::now() + crate::sources::NEW_FOLDER_DELAY_MS;
+    db::set(
+        &f.db,
+        &format!("source-sync-after:{id}:{folder}"),
+        &json!(wait),
+    )
+    .unwrap();
+    let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
+    answered(&f.db, &json!({}), &handed_out).unwrap();
+    let (project_id, source_id) = (id.clone(), folder.clone());
+    service.before("GET /v2/sync/pull", move || {
+        crate::sources::start_source_sync(project_id.clone(), source_id.clone()).unwrap();
+    });
+
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    assert!(work(&mut queue, &runtime).unwrap());
+    assert!(service
+        .routes()
+        .iter()
+        .any(|route| route.starts_with("GET /v2/sync/pull")));
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        Vec::<Value>::new()
+    );
+
+    assert!(work(&mut queue, &runtime).unwrap());
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        [json!({"requestId": REQUEST, "outcome": "synced"})]
+    );
 }
 
 /// A job's ending is recorded with its queued row. When it can't be, as
