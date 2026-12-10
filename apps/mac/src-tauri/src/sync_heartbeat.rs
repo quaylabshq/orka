@@ -634,7 +634,8 @@ impl Run {
 
 /// A job's failure. It lasts until a later job for its project syncs, and,
 /// when the service was unavailable or this Mac offline, until any later job
-/// syncs.
+/// syncs. A timeout or too many requests may be the project's alone, so it
+/// lasts until the project syncs.
 #[derive(Deserialize, Serialize)]
 struct Failure {
     project: String,
@@ -670,10 +671,8 @@ impl Failure {
                     }),
                 }
             }
-            _ => failures.retain(|failure| {
-                failure.project != project
-                    && !crate::sync::temporary_service_failure(&failure.error)
-            }),
+            _ => failures
+                .retain(|failure| failure.project != project && !unavailable(&failure.error)),
         }
         failures.truncate(MAX_PROJECTS);
         if failures.is_empty() {
@@ -682,6 +681,12 @@ impl Failure {
             db::set(db, FAILURES, &json!(failures))
         }
     }
+}
+
+/// Whether `error` says this Mac was offline or the service unavailable,
+/// which every project's job meets alike.
+fn unavailable(error: &str) -> bool {
+    crate::sync::offline_error(error) || matches!(SyncError(error).status(), Some(500..=599))
 }
 
 /// A sync request this Mac collected and hasn't reported yet.

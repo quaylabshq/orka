@@ -1674,6 +1674,29 @@ async fn a_run_stops_reporting_a_failure_that_is_over() {
     assert_eq!(synced["lastRun"]["outcome"], "synced");
 }
 
+/// A sync the service timed out or turned away for too many requests may
+/// fail for its project alone, so its failure lasts until that project
+/// syncs, not until any project does.
+#[tokio::test]
+async fn a_timeout_or_rate_limit_lasts_until_its_project_syncs() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(&mut heartbeat, &service, vec![]).await;
+    let run = |project: &str, result| {
+        record(&f.db, &job(project, Priority::Timer, "timer"), &result);
+    };
+    for error in ["429: Too many requests", "408: Request timed out"] {
+        run(&id, Err(error.into()));
+        run(&other, Ok(Outcome::Synced));
+        let failed = next(&mut heartbeat, &service, json!({})).await;
+        assert_eq!(failed["lastRun"]["error"], error);
+
+        run(&id, Ok(Outcome::Synced));
+        let synced = next(&mut heartbeat, &service, json!({})).await;
+        assert_eq!(synced["lastRun"]["outcome"], "synced");
+    }
+}
+
 /// The service keeps the last run it took until a heartbeat brings another,
 /// so each run says whether a failure lasts, also one from an earlier run or
 /// before a restart.
