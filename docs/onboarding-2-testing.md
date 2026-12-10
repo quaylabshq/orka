@@ -18,13 +18,13 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Window and layout
 
-- [ ] The window opens at 1160×800, split 660 (onboarding) and 500 (visual panel).
+- [x] The window opens at 1160×800, split 660 (onboarding) and 500 (visual panel). `tests/ui/onboarding-layout.spec.ts`, on every split screen; `tests/window-size.test.ts` for the window.
 - [x] The window cannot be resized to 900×640. `tests/window-size.test.ts`: the Mac, Linux and Windows windows all have a 1160×800 minimum.
-- [ ] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart.
+- [x] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart. `tests/ui/onboarding-layout.spec.ts`, on 12 screens. Labelled groups follow their frames: 20px on Profile and between per-project groups on Sharing, 12px between the invite groups on Setup, 24px above “Invited”.
 - [x] Startup and location screens are full-window with one centred block and no visual panel.
-- [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps.
-- [ ] Long lists scroll inside their block and fade at the bottom, never cut off mid-row.
-- [ ] Every right-panel visual is different from the others and shows none of the person’s real data.
+- [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps. Not met where the frames draw a change: the sync pill moves content 12px, a chosen Setup card grows 2px, a toast lifts the footer buttons 1px, and on Try a prompt “Copied” is wider than “Copy”, so a long prompt wraps. `tests/ui/onboarding-layout.spec.ts` checks every other change moves nothing, and that the footer buttons stay put. Overlap fixed in milestone 9: with three invites, Setup’s last card covered the footer.
+- [x] Long lists scroll inside their block and fade at the bottom, never cut off mid-row. `tests/ui/onboarding-layout.spec.ts`: projects, agents and the Invited list, at both sizes. The Invited list at 1160×800 cuts one row’s 1px divider just outside the fade.
+- [ ] Every right-panel visual is different from the others and shows none of the person’s real data. Not tested: no check compares the pictures with each other. They are fixed pictures with the sample names the frames draw, and none reads the person’s data.
 
 ## Startup and location
 
@@ -153,24 +153,24 @@ Tests are in `tests/ui/onboarding-invite.spec.ts` unless a line names another.
 
 ## Full screen
 
-- [ ] Going full screen (1440×900 and above) on any step matches the 1440×900 design for that state: nothing stretches, overlaps or leaves the visual panel cut off.
-- [ ] Leaving full screen returns to the 1160×800 layout with no state lost.
+- [x] Going full screen (1440×900 and above) on any step matches the 1440×900 design for that state: nothing stretches, overlaps or leaves the visual panel cut off. `tests/ui/onboarding-layout.spec.ts`, on 14 screens and Welcome, at 1440×900 and 1728×1117.
+- [x] Leaving full screen returns to the 1160×800 layout with no state lost. `tests/ui/onboarding-layout.spec.ts`: Profile, project ticks, sharing choices, invite pills with a toast, and a connected agent.
 
 ## Errors
 
-- [ ] Every error shows as a toast at the bottom left of the onboarding side, with a warning icon; no red text appears under a field or beside a button.
-- [ ] A retryable failure (couldn’t save, couldn’t send, couldn’t save connection) has “Try again” in the toast, and pressing it retries.
-- [ ] A toast for a failed action leaves after a few seconds; a toast for bad input stays until the input is fixed. **(assumed)**
-- [ ] A second error replaces the first toast; they never stack. **(assumed)**
-- [ ] The toast is announced by VoiceOver and its action can be reached with the keyboard.
-- [ ] The toast never covers the main button or the back button, at 1160×800 or full screen.
-- [ ] The bad field or pill keeps its red outline while the toast shows.
+- [x] Every error shows as a toast at the bottom left of the onboarding side, with a warning icon; no red text appears under a field or beside a button. `tests/ui/onboarding-errors.spec.ts`, for all 22 errors.
+- [x] A retryable failure (couldn’t save, couldn’t send, couldn’t save connection) has “Try again” in the toast, and pressing it retries. `tests/ui/onboarding-errors.spec.ts`: Try again by Tab and Enter, and by Space, makes the call again. A failed agent connection keeps Retry on its row instead.
+- [ ] A toast for a failed action leaves after a few seconds; a toast for bad input stays until the input is fixed. **(assumed)** Not met for five failed-action toasts, which stay until Try again or a change: profile not saved, setup choice not saved, invite not joined, projects not checked, folder not made. `tests/ui/onboarding-errors.spec.ts` marks them as known differences. The other failed-action toasts leave after five seconds, and every bad-input toast now stays until fixed (“Enter your name.” left on its own before milestone 9).
+- [x] A second error replaces the first toast; they never stack. **(assumed)** `tests/ui/onboarding-errors.spec.ts`, on Invite, Pick a project and Sign in.
+- [x] The toast is announced by VoiceOver and its action can be reached with the keyboard. `tests/ui/onboarding-errors.spec.ts`: an assertive live region that is in place before the error, and Try again by keyboard. Not heard with VoiceOver on this machine.
+- [x] The toast never covers the main button or the back button, at 1160×800 or full screen. `tests/ui/onboarding-errors.spec.ts`, all 22 errors at 1160×800 and 1440×900.
+- [ ] The bad field or pill keeps its red outline while the toast shows. Met for the sign-in email and the invite pills (`tests/ui/onboarding-errors.spec.ts`). The server address and Profile’s Name have no red outline, as their frames draw them.
 
 ## Toast position
 
-- [ ] On steps with a back button, the toast sits in the footer row between the back button and the main button, and nothing moves when it appears.
+- [ ] On steps with a back button, the toast sits in the footer row between the back button and the main button, and nothing moves when it appears. It sits between them on all 13 such errors (`tests/ui/onboarding-errors.spec.ts`), and content does not move, but the footer buttons move up 1px, as the Profile frames draw.
 - [x] On Profile it sits at the left of the footer row; on Sign in and Location it sits at the bottom left, above the terms line.
-- [ ] A long message is shortened to fit the row; the toast is never taller than one line and never covers a list, a field or a button.
+- [x] A long message is shortened to fit the row; the toast is never taller than one line and never covers a list, a field or a button. `tests/ui/onboarding-errors.spec.ts`, at both sizes.
 
 ## Try a prompt · by scenario
 
@@ -208,8 +208,8 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 ## Telemetry
 
 - [x] Every onboarding step sends “shown”, then “completed” or “skipped”, once each, in order, with time on step. `tests/ui/onboarding-telemetry.spec.ts`, on all three paths. Fixed in milestone 9: most steps never sent “completed” or “skipped”, and Pick a project sent nothing.
-- [ ] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list.
-- [ ] Every toast sends an event with its error kind.
+- [x] Every button, menu choice, toggle and selector on every onboarding screen and modal sends an event when used. Walk each screen and tick each control off against the event list. `tests/ui/onboarding-controls.spec.ts` presses every control on every screen and modal and checks each event against the catalogue. Four sent nothing before milestone 9. The “Goes to” pill and the invite project selector send on a choice, not on opening.
+- [x] Every toast sends an event with its error kind. `tests/ui/onboarding-controls.spec.ts`, every kind in the catalogue. A Terms or Privacy Policy link that would not open sent nothing before milestone 9.
 - [x] Finishing onboarding sends one “completed” event with the path taken (team, solo, invited; created or scanned project; prompt set). `tests/ui/onboarding-telemetry.spec.ts`: one `onboarding_finished` per path (team, solo, invited).
 - [x] No event carries an email, name, company, folder path, project name, prompt text, invite link, token or server address. Inspect the payloads, not the code. `tests/ui/onboarding-telemetry.spec.ts` reads every payload on all three paths.
 - [x] Counts are sent as buckets (zero, one, several), never exact numbers. `tests/ui/onboarding-telemetry.spec.ts`.
@@ -227,8 +227,8 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 
 ## Pixel check
 
-- [ ] Every frame listed in `onboarding-2-frames.md` has a capture of the running app in that state, at 1160×800 and at 1440×900, compared with the Figma frame.
-- [ ] Differences in position, size, spacing, colour, radius, type size and weight, and copy are fixed. Font smoothing differences are the only ones allowed.
+- [x] Every frame listed in `onboarding-2-frames.md` has a capture of the running app in that state, at 1160×800 and at 1440×900, compared with the Figma frame. `tests/pixel/onboarding-2.spec.ts` captures and compares all 95 frames at both sizes.
+- [ ] Differences in position, size, spacing, colour, radius, type size and weight, and copy are fixed. Font smoothing differences are the only ones allowed. Not all: 83 of 95 frames match at 1160×800 and 84 at 1440×900. The rest differ where the frames disagree with the app or with each other, each recorded in the gap ledger: the four Home frames (app shell and layout), the six background sync frames (a third Home drawn under the modal), “02 Profile · 04 Name missing” (tighter spacing), and Welcome at 1160×800 (outlined “Welcome to”).
 
 ## Home checklist and background sync
 

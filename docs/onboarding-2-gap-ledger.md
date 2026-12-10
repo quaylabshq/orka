@@ -169,6 +169,10 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 - The copy check runs on every designed state. Where a frame breaks a copy rule, the frame is kept: “Orka Public” as a sample project (Pick a project, behind the join dialog, and in the background sync modal’s picture), the two prompts in the person’s own words (“our team’s review skill”, “what we just did”), “Plans” in the Home frames’ app shell, “Privacy Policy” on sign-in, and “Welcome to Thencee” as Welcome’s heading. The sidebar’s “Join Project” became “Join project”, which the frames also draw.
 - `docs/design-system/components.html` is a generated snapshot that still holds the old onboarding styles and image links. It is refreshed with `bun run design:preview`, which CI does not run.
 - Several older UI specs still set a 900×640 window for their own layout checks. They pass, but test a size the app no longer allows.
+- Fixed while testing errors, layout and events: with three invites at 1160×800, Setup’s last card covered Back and the main button (the invite cards now scroll); four controls sent no event (Try again on “Thencee couldn’t start”, in the sign-in “Couldn’t save your connection.” toast and in the toast for a project that could not be made, and Dismiss invite on sign-in); a Terms or Privacy Policy link that would not open sent no toast event; and “Enter your name.” left after five seconds unlike every other bad-input toast.
+- Five failed-action toasts stay until Try again or a change: profile not saved, setup choice not saved, invite not joined, projects not checked, folder not made. The scope assumes failed-action toasts leave after a few seconds. The tests mark these as known differences until design confirms which is right.
+- The server address and Profile’s Name show no red outline with their toast, as their frames draw them. The scope asks for one on every bad field.
+- On Try a prompt, “Copied” is wider than “Copy”, as the frames draw it, so a long prompt wraps to another line when copied.
 
 ## Follow-ups
 
@@ -197,3 +201,6 @@ Still open from building:
 - Rename “Only me” and “Shared with team” to “Private cloud” and “Team shared” across the app and the web dashboard (app, design).
 - Give “Needs attention” a way to fix a changed folder connection and to explain what was kept on this Mac (design, app).
 - Name the real cause when Select what to share is reopened with no project chosen (app).
+- Confirm whether failed-action toasts should leave after a few seconds or stay until retried (design).
+- Decide whether the server address and Profile’s Name get a red outline with their toast (design).
+- Keep the prompt rows still when “Copy” becomes “Copied”, for example by giving the button a fixed width (design).
