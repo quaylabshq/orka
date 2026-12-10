@@ -449,7 +449,14 @@ impl SyncQueue {
     }
 
     pub(crate) fn running(db: &Connection, project: &str) -> Result<bool> {
-        Ok(db::get(db, &claim_key(project))?.is_string())
+        Ok(Self::claim_of(db, project)?.is_some())
+    }
+
+    /// The claim of the job that runs for `project`, while one runs.
+    pub(crate) fn claim_of(db: &Connection, project: &str) -> Result<Option<String>> {
+        Ok(db::get(db, &claim_key(project))?
+            .as_str()
+            .map(str::to_owned))
     }
 
     pub(crate) fn queued(db: &Connection, project: &str) -> Result<bool> {

@@ -1044,16 +1044,19 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     );
 }
 
+/// Claims `project`'s job, as the worker does when it starts one.
+fn claim(f: &Fixture, project: &str) {
+    let claim = json!(uuid::Uuid::new_v4().to_string());
+    db::set(&f.db, &format!("syncClaim:{project}"), &claim).unwrap();
+}
+
 /// A request collected while its project's job runs waits for the next job,
 /// since the running one may be past what the request asks it to sync.
 #[tokio::test]
 async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     let (f, service, mut heartbeat) = signed_in().await;
     let id = project(&f);
-    let start = Start {
-        at: SyncQueue::now() - 1,
-        folder_waits: false,
-    };
+    claim(&f, &id);
     collect(
         &mut heartbeat,
         &service,
@@ -1061,11 +1064,36 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     )
     .await;
     let job = job(&id, Priority::User, REQUESTED);
-    finished(&f.db, &job, &start, &Ok(Outcome::Synced)).unwrap();
+    record(&f.db, &job, &Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert!(sent.get("completed").is_none(), "{sent}");
 
+    claim(&f, &id);
     record(&f.db, &job, &Ok(Outcome::Synced));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+}
+
+/// Whether a job ran before a request came is told by the job's claim, not
+/// by the clock. A clock set back since the request came doesn't make it
+/// wait for a job that never comes and report its sync as stopped.
+#[tokio::test]
+async fn a_clock_set_back_doesnt_make_a_request_report_a_stop() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    let mut requests = load(&f.db).unwrap();
+    requests.get_mut(REQUEST).unwrap().received_at += LIFETIME;
+    store(&f.db, &requests).unwrap();
+    finish(&f, &id, Ok(Outcome::Synced));
     let sent = next(&mut heartbeat, &service, json!({})).await;
     assert_eq!(
         sent["completed"],

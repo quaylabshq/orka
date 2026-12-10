@@ -419,19 +419,17 @@ impl Heartbeat {
     }
 }
 
-/// How a job started: when, and whether a folder of its project newly
-/// connected on this Mac still waited for its first sync, which leaves the
-/// folder out of the job however the wait ends while the job runs.
+/// How a job started: whether a folder of its project newly connected on
+/// this Mac still waited for its first sync, which leaves the folder out of
+/// the job however the wait ends while the job runs.
 #[derive(Default)]
 pub(crate) struct Start {
-    at: i64,
     folder_waits: bool,
 }
 
 impl Start {
     pub(crate) fn of(db: &Connection, job: &Job) -> Result<Self> {
         Ok(Self {
-            at: SyncQueue::now(),
             folder_waits: first_sync_waits(db, &job.project)?,
         })
     }
@@ -440,10 +438,11 @@ impl Start {
 /// Records how `job` ended for each sync request waiting on its project,
 /// adds a job that ran to the run the next heartbeat reports, and records
 /// the failures that last. The queue calls it in the transaction that
-/// settles the job, so a job whose ending isn't recorded stays claimed and
-/// runs again. A request collected after the job started waits for the
-/// project's next job, which collecting it queued, since this one may be
-/// past what the request asks it to sync.
+/// settles the job, while the job still holds its claim, so a job whose
+/// ending isn't recorded stays claimed and runs again. A request collected
+/// while the job ran, as its claim tells, waits for the project's next job,
+/// which collecting it queued, since this one may be past what the request
+/// asks it to sync.
 pub(crate) fn finished(
     db: &Connection,
     job: &Job,
@@ -462,11 +461,16 @@ pub(crate) fn finished(
             .map(|failure| Verdict::Failed(failure.error)),
         _ => None,
     };
+    let claim = SyncQueue::claim_of(db, &job.project)?;
     let mut requests = load(db)?;
     let mut waited = false;
-    for request in requests.values_mut().filter(|r| r.received_at <= start.at) {
+    for request in requests.values_mut() {
+        if claim.is_some() && request.running.get(&job.project) == claim.as_ref() {
+            continue;
+        }
         if let Some(at) = request.waiting.iter().position(|id| *id == job.project) {
             request.waiting.remove(at);
+            request.running.remove(&job.project);
             match &unlisted {
                 Some(failed) if request.joining.contains(&job.project) => request.count(failed),
                 _ => request.count(&verdict),
@@ -672,6 +676,10 @@ struct Request {
     total: usize,
     /// The projects whose jobs haven't finished.
     waiting: Vec<String>,
+    /// The claims of the jobs that ran for its projects when this Mac
+    /// collected it, by project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    running: BTreeMap<String, String>,
     /// The projects the account joined that this Mac didn't know yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joining: Vec<String>,
@@ -810,6 +818,9 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
             if joining || crate::projects::is_active(&tx, project)? {
                 SyncQueue::request(&tx, project, Priority::User, REQUESTED)?;
                 request.waiting.push(project.to_owned());
+                if let Some(claim) = SyncQueue::claim_of(&tx, project)? {
+                    request.running.insert(project.to_owned(), claim);
+                }
             } else {
                 request.missing += 1;
             }
