@@ -949,6 +949,22 @@ test("an interval moved to the new default says so until one is picked", async (
   await expect(note).toBeHidden();
 });
 
+test("the note about the new default shows only while the interval is 5", async ({
+  page,
+}) => {
+  // An older Orka can save 15 again and drop the marker of a picked interval.
+  const settings = await settingsFixture(page, {
+    interval: 15,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  await expect(button(settings, "15 min")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(settings.getByText(/the new default/)).toHaveCount(0);
+});
+
 test("changing only background sync preserves a legacy interval", async ({
   page,
 }) => {

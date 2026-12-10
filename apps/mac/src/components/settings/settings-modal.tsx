@@ -1004,7 +1004,8 @@ export const SettingsModal = forwardRef<
                               </p>
                             )}
                           {state.syncMinutesMigrated &&
-                            !state.config?.syncMinutesChosen && (
+                            !state.config?.syncMinutesChosen &&
+                            state.config?.syncMinutes === 5 && (
                               <p>
                                 Changed from 15 to 5 minutes, the new default.
                               </p>
