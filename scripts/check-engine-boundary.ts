@@ -101,19 +101,13 @@ const desktop = [
   "updates",
 ];
 
-const signIn =
-  "Sign-in state and service capabilities come from the desktop's Keychain session.";
-
 /** The references that remain. A new place fails the check, and so does a count that is too high. */
 const known: Known = {
-  "account_profile -> auth::capabilities": { count: 1, reason: signIn },
-  "account_profile -> auth::session": { count: 1, reason: signIn },
   "governance -> desktop_usage::governance_event": {
     count: 1,
     reason:
       "An --orka-context process reports its outcome itself. The usage hook would send a different event.",
   },
-  "onboarding -> auth::capabilities": { count: 2, reason: signIn },
 };
 
 type File = { module: string; path: string; depth: number; code: string };

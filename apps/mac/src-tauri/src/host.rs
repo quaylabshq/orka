@@ -32,6 +32,9 @@ pub(crate) trait TokenSource: Sync {
     fn fresh_token(&self, owner: &str, origin: &str) -> Result<Option<String>>;
 }
 
+/// A service's capabilities on their way from the host.
+pub(crate) type CapabilitiesFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
+
 pub(crate) trait Host: Sync {
     fn tokens(&self) -> &dyn TokenSource;
     /// Runs before the signed-in account or the service changes. An error
@@ -52,6 +55,11 @@ pub(crate) trait Host: Sync {
     fn profile(&self) -> &str;
     /// The program that hooks and agents run to call back into the app.
     fn executable(&self) -> std::io::Result<PathBuf>;
+    /// What the service at `origin` supports, as its `/v2/instance` reports.
+    fn capabilities(&self, origin: String) -> CapabilitiesFuture<'_>;
+    /// The signed-in user as the sign-in service describes them, with their
+    /// email and `user_metadata`.
+    fn signed_in_user(&self) -> Result<Value>;
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();

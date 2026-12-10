@@ -395,6 +395,12 @@ impl crate::host::Host for Updates {
     fn executable(&self) -> std::io::Result<PathBuf> {
         crate::test_host().executable()
     }
+    fn capabilities(&self, origin: String) -> crate::host::CapabilitiesFuture<'_> {
+        crate::test_host().capabilities(origin)
+    }
+    fn signed_in_user(&self) -> db::Result<Value> {
+        crate::test_host().signed_in_user()
+    }
 }
 
 fn exit(result: &Result<Value, Failure>) -> (i32, Value) {

@@ -126,6 +126,12 @@ impl host::Host for DesktopHost {
     fn executable(&self) -> std::io::Result<std::path::PathBuf> {
         updates::executable()
     }
+    fn capabilities(&self, origin: String) -> host::CapabilitiesFuture<'_> {
+        Box::pin(auth::capabilities(origin))
+    }
+    fn signed_in_user(&self) -> db::Result<serde_json::Value> {
+        auth::session().map(|session| session["user"].clone())
+    }
 }
 
 /// The host for tests, which have no entry point to register one.

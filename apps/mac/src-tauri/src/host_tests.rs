@@ -72,6 +72,12 @@ impl Host for FakeHost {
     fn executable(&self) -> std::io::Result<PathBuf> {
         Ok(PathBuf::from("/fake/orka"))
     }
+    fn capabilities(&self, _: String) -> CapabilitiesFuture<'_> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+    fn signed_in_user(&self) -> Result<Value> {
+        Ok(Value::Null)
+    }
 }
 
 fn serial() -> MutexGuard<'static, ()> {

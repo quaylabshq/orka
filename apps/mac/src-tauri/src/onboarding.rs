@@ -231,7 +231,7 @@ async fn review(input: Value) -> Result<Value> {
     let service = config["apiUrl"]
         .as_str()
         .ok_or("Configure a service first")?;
-    let supported = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+    let supported = crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
     let catalog = sync::api_at(owner, service, "GET", crate::projects::CATALOG_PATH, None).await?;
     let _lock = crate::projects::wait_for_lock(std::time::Duration::from_secs(5))?;
     ensure_scope(&db, (owner, service))?;
@@ -362,7 +362,8 @@ async fn connect(input: Value, expected: Option<(&str, &str)>) -> Result<Value> 
         if let Some(key) = input["remoteKey"].as_str() {
             request["remoteKey"] = json!(key);
         }
-        let supports_receipts = crate::auth::capabilities(service.into()).await?["onboarding"] == 1;
+        let supports_receipts =
+            crate::host::get().capabilities(service.into()).await?["onboarding"] == 1;
         if supports_receipts {
             let _state_lock = state_lock()?;
             saved = scoped_draft(scope)?;
