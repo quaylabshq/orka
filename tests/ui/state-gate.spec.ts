@@ -84,6 +84,11 @@ const skillReview = async (page: Page, options: SkillFixtureOptions) => {
   await reviewLocalEdits(page).click();
   const dialog = page.getByRole("dialog", { name: "Review local edits" });
   await expect(dialog.locator(".review-footer")).toBeVisible();
+  // The diff draws after "Loading changes…" goes, once highlighting loads.
+  // Its height brings in the scroll fade, so audits wait for it.
+  await expect(
+    dialog.locator("diffs-container [data-diff]").first(),
+  ).toBeVisible();
   await expect(dialog.getByText("Loading changes…")).toHaveCount(0);
   return dialog;
 };
