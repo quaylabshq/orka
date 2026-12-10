@@ -240,7 +240,7 @@ async fn the_workspace_scan_captures_a_deleted_project_without_sending() {
     f.edit_memory("Workspace capture\n");
     let mut db = db::open().unwrap();
     let owner = f.owner.clone();
-    assert!(sync_workspace(&mut db, &owner, None).await.is_err());
+    assert!(sync_workspace(&mut db, &owner, None, None).await.is_err());
     assert_eq!(f.kinds(), ["memory".to_string()].into_iter().collect());
     assert!(f.outbox().iter().all(|row| row["held"] == 1));
     f.assert_sent_nothing();
@@ -301,7 +301,7 @@ async fn nothing_captures_outside_the_restore_window() {
             "{name}"
         );
         let mut db = db::open().unwrap();
-        let _ = sync_workspace(&mut db, &f.owner, None).await;
+        let _ = sync_workspace(&mut db, &f.owner, None, None).await;
         assert!(f.outbox().is_empty(), "{name}");
         assert!(db::get(&f.db, "sync").unwrap().is_null(), "{name}");
     }

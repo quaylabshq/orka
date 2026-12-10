@@ -549,6 +549,8 @@ Declared licenses are upstream metadata. Preserve the actual license notices and
 | [arc-swap](https://crates.io/crates/arc-swap/1.9.2) | 1.9.2 | MIT OR Apache-2.0 |
 | [async-broadcast](https://crates.io/crates/async-broadcast/0.7.2) | 0.7.2 | MIT OR Apache-2.0 |
 | [async-channel](https://crates.io/crates/async-channel/2.5.0) | 2.5.0 | Apache-2.0 OR MIT |
+| [async-executor](https://crates.io/crates/async-executor/1.14.1) | 1.14.1 | Apache-2.0 OR MIT |
+| [async-fs](https://crates.io/crates/async-fs/2.3.0) | 2.3.0 | Apache-2.0 OR MIT |
 | [async-io](https://crates.io/crates/async-io/2.6.0) | 2.6.0 | Apache-2.0 OR MIT |
 | [async-lock](https://crates.io/crates/async-lock/3.5.0) | 3.5.0 | Apache-2.0 OR MIT |
 | [async-process](https://crates.io/crates/async-process/2.5.0) | 2.5.0 | Apache-2.0 OR MIT |

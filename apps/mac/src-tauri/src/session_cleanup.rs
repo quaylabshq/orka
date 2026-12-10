@@ -40,13 +40,15 @@ const VALUE_TABLES: &[&str] = &[
     "worktree_artifacts",
 ];
 
+/// The error of a launch while session storage maintenance holds its lock.
+pub(crate) const MAINTENANCE_RUNNING: &str =
+    "Orka session storage maintenance is running. Try again shortly.";
+
 pub(crate) fn lock_runtime() -> db::Result<File> {
     let root = db::root()?;
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     let file = open_lock(&root, RUNTIME_LOCK).map_err(str::to_owned)?;
-    FileExt::try_lock_shared(&file).map_err(|_| {
-        "Orka session storage maintenance is running. Try again shortly.".to_owned()
-    })?;
+    FileExt::try_lock_shared(&file).map_err(|_| MAINTENANCE_RUNNING.to_owned())?;
     Ok(file)
 }
 

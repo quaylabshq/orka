@@ -1,0 +1,2597 @@
+//! Pulling a project into a checkout. The layout is compared with
+//! `fixtures/pull-layout.json`, which copies of the desktop app's own layout
+//! functions produced for the items in `fixtures/pull-scenario.json`.
+
+// Release builds ignore THENCEE_TEST_HOME, so these tests would use your
+// real ~/.thencee and keychain. They build only without --release.
+#![cfg(debug_assertions)]
+
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    sync::{Arc, Mutex},
+};
+
+const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+const SOURCE: &str = "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const AGENTS: &str = "3c000000-0000-4000-8000-000000000001";
+const DOCS: &str = "3c000000-0000-4000-8000-000000000002";
+const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
+const SHIP: &str = "5e000000-0000-4000-8000-000000000001";
+const DESIGN: &str = "5e000000-0000-4000-8000-000000000002";
+const NEW_SKILL: &str = "4d000000-0000-4000-8000-000000000002";
+
+/// A fake service for one project, serving the scenario's items in two pages.
+struct Project {
+    server: Server,
+    resources: Arc<Mutex<Vec<Value>>>,
+    blobs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+}
+
+fn unexpected(request: &Request) -> Response {
+    reply(
+        400,
+        json!({"error":format!("Unexpected request {}", request.target)}),
+    )
+}
+
+impl Project {
+    fn start(governed: bool) -> Self {
+        let scenario = fixture("pull-scenario.json");
+        let resources = Arc::new(Mutex::new(
+            scenario["resources"].as_array().unwrap().clone(),
+        ));
+        let blobs = Arc::new(Mutex::new(
+            scenario["blobs"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(hash, text)| (hash.clone(), text.as_str().unwrap().as_bytes().to_vec()))
+                .collect::<BTreeMap<_, _>>(),
+        ));
+        let (feed, stored) = (resources.clone(), blobs.clone());
+        let server = Server::start(move |request| {
+            let path = request.path();
+            if path == "/v2/projects" {
+                return reply(
+                    200,
+                    json!([{"id":PROJECT,"name":"Team","governed":governed,"role":"owner","sources":[
+                        {"id":SOURCE,"name":"app","remoteKey":remote_key("github.com/org/app")},
+                        {"id":"b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e","name":"api","remoteKey":remote_key("github.com/org/api")}
+                    ]}]),
+                );
+            }
+            if path == "/v2/sync/pull" {
+                if request.query("projectId").as_deref() != Some(PROJECT)
+                    || request.query("governance").as_deref() != Some("1")
+                {
+                    return unexpected(request);
+                }
+                let resources = feed.lock().unwrap().clone();
+                let events: Vec<Value> = resources
+                    .iter()
+                    .map(|resource| json!({"resource":resource}))
+                    .collect();
+                let (first, rest) = events.split_at(events.len() / 2);
+                return match (
+                    request.query("cursor").as_deref(),
+                    request.query("policyRevision").as_deref(),
+                ) {
+                    (Some("0"), Some("-1")) => reply(
+                        200,
+                        json!({"reset":true,"events":first,"hasMore":true,"cursor":7,"policyRevision":3}),
+                    ),
+                    (Some("7"), Some("3")) => {
+                        // An older revision that arrives late changes nothing.
+                        let mut stale = resources[0].clone();
+                        stale["revision"] = json!(0);
+                        stale["title"] = json!("Stale");
+                        let mut rest = rest.to_vec();
+                        rest.push(json!({"resource":stale}));
+                        reply(
+                            200,
+                            json!({"events":rest,"hasMore":false,"cursor":9,"policyRevision":3,"governed":governed}),
+                        )
+                    }
+                    _ => unexpected(request),
+                };
+            }
+            // Enough of the service for `share`.
+            match (request.method.as_str(), path) {
+                ("GET", "/v2/cli/credential") => {
+                    return reply(200, json!({"accountId":ACCOUNT,"grant":{"write":true}}))
+                }
+                ("GET", "/v2/projects/capabilities") => {
+                    return reply(200, json!({"selectedSharing":1,"memoryHold":1}))
+                }
+                ("POST", "/v2/devices") | ("PUT", _) => return reply(200, json!({})),
+                ("POST", "/v2/sharing/selected") => {
+                    return reply(200, json!({"status":"published"}))
+                }
+                _ => {}
+            }
+            if let Some(hash) = path.strip_prefix(&format!("/v2/blobs/{PROJECT}/")) {
+                return match stored.lock().unwrap().get(hash) {
+                    Some(content) => bytes(content),
+                    None => reply(404, json!({"error":"Not found"})),
+                };
+            }
+            unexpected(request)
+        });
+        Self {
+            server,
+            resources,
+            blobs,
+        }
+    }
+
+    /// Leaves an item out of the feed, as the service does once the sign-in
+    /// can't read it.
+    fn hide(&self, id: &str) {
+        self.resources
+            .lock()
+            .unwrap()
+            .retain(|resource| resource["resourceId"] != id);
+    }
+
+    /// The path and text of each of an item's files.
+    fn texts(&self, id: &str) -> Vec<(String, String)> {
+        let resources = self.resources.lock().unwrap();
+        let resource = resources
+            .iter()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        let blobs = self.blobs.lock().unwrap();
+        resource["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|file| {
+                let text = &blobs[file["hash"].as_str().unwrap()];
+                (
+                    file["path"].as_str().unwrap().to_owned(),
+                    String::from_utf8(text.clone()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    /// The text of a one-file item.
+    fn text(&self, id: &str) -> String {
+        self.texts(id).remove(0).1
+    }
+
+    /// Publishes a new revision of an item with new or changed files.
+    fn update(&self, id: &str, files: &[(&str, &str)]) {
+        let mut resources = self.resources.lock().unwrap();
+        let resource = resources
+            .iter_mut()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        let mut entries = resource["files"].as_array().unwrap().clone();
+        for (path, text) in files {
+            let hash = digest(text.as_bytes());
+            self.blobs
+                .lock()
+                .unwrap()
+                .insert(hash.clone(), text.as_bytes().to_vec());
+            let entry = json!({"path":path,"hash":hash,"size":text.len(),"executable":false});
+            match entries.iter_mut().find(|entry| entry["path"] == *path) {
+                Some(existing) => *existing = entry,
+                None => entries.push(entry),
+            }
+        }
+        resource["files"] = json!(entries);
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    }
+
+    fn edit(&self, id: &str, change: impl FnOnce(&mut Value)) {
+        let mut resources = self.resources.lock().unwrap();
+        change(
+            resources
+                .iter_mut()
+                .find(|resource| resource["resourceId"] == id)
+                .unwrap(),
+        );
+    }
+
+    /// Adds a new item like `like`, with its own ID, place and files.
+    fn add(&self, like: &str, id: &str, logical_path: &str, files: &[(&str, &str)]) {
+        let mut resources = self.resources.lock().unwrap();
+        let mut resource = resources
+            .iter()
+            .find(|resource| resource["resourceId"] == like)
+            .unwrap()
+            .clone();
+        let mut entries = Vec::new();
+        for (path, text) in files {
+            let hash = digest(text.as_bytes());
+            self.blobs
+                .lock()
+                .unwrap()
+                .insert(hash.clone(), text.as_bytes().to_vec());
+            entries.push(json!({"path":path,"hash":hash,"size":text.len(),"executable":false}));
+        }
+        resource["resourceId"] = json!(id);
+        resource["logicalPath"] = json!(logical_path);
+        resource["title"] = json!(logical_path);
+        resource["files"] = json!(entries);
+        resource["revision"] = json!(1);
+        resource["deleted"] = json!(false);
+        resources.push(resource);
+    }
+
+    fn delete(&self, id: &str) {
+        let mut resources = self.resources.lock().unwrap();
+        let resource = resources
+            .iter_mut()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        resource["deleted"] = json!(true);
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    }
+}
+
+fn linked(project: &Project) -> (Home, Checkout) {
+    let home = Home::new();
+    home.sign_in(&project.server.origin, json!({"write":true}));
+    let checkout = Checkout::new("app", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    (home, checkout)
+}
+
+fn pull(home: &Home, checkout: &Checkout) -> Value {
+    pull_at(home, &checkout.root)
+}
+
+fn pull_at(home: &Home, root: &Path) -> Value {
+    let run = home.run(root, &["pull", "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.json()
+}
+
+/// What the last pull recorded for the checkout, from its Git folder.
+fn pull_state(checkout: &Checkout) -> Value {
+    let record = checkout.root.join(".git/thencee/state.json");
+    serde_json::from_slice(&fs::read(record).unwrap()).unwrap()
+}
+
+/// Every file in the checkout outside `.git`, with its hash.
+fn files(root: &Path) -> BTreeMap<String, String> {
+    fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                if path != root.join(".git") {
+                    walk(root, &path, found);
+                }
+                continue;
+            }
+            let relative = path.strip_prefix(root).unwrap();
+            let relative: Vec<_> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            found.insert(relative.join("/"), digest(&fs::read(&path).unwrap()));
+        }
+    }
+    let mut found = BTreeMap::new();
+    walk(root, root, &mut found);
+    found
+}
+
+/// The app's layout for the same items as thencee writes it: `.orka/` is
+/// `.thencee/`, the index names thencee, its file lines are relative, and a
+/// `.gitignore` keeps the folder out of Git.
+fn expected(governed: bool) -> (BTreeMap<String, String>, String) {
+    let layout = &fixture("pull-layout.json")[if governed { "governed" } else { "ungoverned" }];
+    let mut files: BTreeMap<String, String> = layout["files"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(path, hash)| {
+            (
+                path.replacen(".orka/", ".thencee/", 1),
+                hash.as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let index = layout["index"]
+        .as_str()
+        .unwrap()
+        .replace(
+            "Submit changes through Orka;",
+            "Submit changes through thencee;",
+        )
+        .replace("File: /checkout/.orka/", "File: .thencee/");
+    files.insert(".thencee/memory/index.md".into(), digest(index.as_bytes()));
+    files.insert(".thencee/.gitignore".into(), digest(b"*\n"));
+    (files, index)
+}
+
+fn counts(added: u64, updated: u64, unchanged: u64, staged: u64) -> Value {
+    json!({"added":added,"updated":updated,"unchanged":unchanged,"staged":staged,"failed":0})
+}
+
+/// The files `git status` lists as untracked.
+fn untracked(checkout: &Checkout) -> Vec<String> {
+    git(
+        &checkout.root,
+        &["status", "--porcelain", "--untracked-files=all"],
+    )
+    .lines()
+    .filter_map(|line| line.strip_prefix("?? "))
+    .map(str::to_owned)
+    .collect()
+}
+
+fn exclude_block(checkout: &Checkout) -> Vec<String> {
+    let text = checkout.read(".git/info/exclude");
+    let start = text
+        .find("# thencee: files written by `thencee pull`")
+        .unwrap();
+    let end = text.find("# thencee: end").unwrap();
+    text[start..end]
+        .lines()
+        .skip(1)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn pull_writes_what_the_app_writes() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let output = pull(&home, &checkout);
+
+    let (want, index) = expected(false);
+    let layout = &fixture("pull-layout.json")["ungoverned"];
+    // The app also copies Claude memories into Claude Code's own folder;
+    // thencee writes only into the checkout.
+    assert_eq!(layout["outsideCheckout"].as_object().unwrap().len(), 2);
+    assert!(!home.path.join(".claude").exists());
+    assert_eq!(files(&checkout.root), want);
+    assert_eq!(checkout.read(".thencee/memory/index.md"), index);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |relative: &str| {
+            fs::metadata(checkout.root.join(relative))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode(".agents/skills/review/scripts/check.sh"), 0o755);
+        assert_eq!(mode(".claude/skills/review/SKILL.md"), 0o644);
+    }
+
+    assert_eq!(output["governed"], false);
+    assert_eq!(output["sourceId"], SOURCE);
+    assert_eq!(
+        output["kinds"],
+        json!({"memory":counts(6,0,0,0),"instructions":counts(2,0,0,0),"skills":counts(1,0,0,0),"plans":counts(4,0,0,0)})
+    );
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["skipped"], json!([]));
+    assert_eq!(
+        exclude_block(&checkout),
+        [
+            "/.agents/skills/review/",
+            "/.claude/plans/design/web.md",
+            "/.claude/skills/review/",
+            "/.codex/plans/ship.md",
+            "/.thencee/",
+            "/AGENTS.md",
+            "/docs/CLAUDE.md",
+        ]
+    );
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
+    let requests = project.server.find("GET", "/v2/sync/pull");
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|request| request.bearer() == Some(CREDENTIAL)));
+
+    // A second pull with nothing new leaves everything as it is.
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["kinds"],
+        json!({"memory":counts(0,0,6,0),"instructions":counts(0,0,2,0),"skills":counts(0,0,1,0),"plans":counts(0,0,4,0)})
+    );
+    assert_eq!(files(&checkout.root), want);
+
+    // Local work is kept and new versions are staged beside it.
+    checkout.write("AGENTS.md", "# Agents\n\nMy own rules.\n");
+    checkout.write(".agents/skills/review/SKILL.md", "My skill.\n");
+    checkout.write(".claude/plans/design/web.md", "# API design\n\nMy notes.\n");
+    git(&checkout.root, &["add", "--force", "docs/CLAUDE.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Track docs"]);
+    let agents = "# Agents\n\nRun `cargo test --locked` before you push.\n";
+    let docs = "Docs use sentence case and short lines.\n";
+    let skill = "---\nname: review\ndescription: Review a change\n---\nRead the tests first.\n";
+    project.update(AGENTS, &[("content.md", agents)]);
+    project.update(DOCS, &[("content.md", docs)]);
+    project.update(SKILL, &[("SKILL.md", skill)]);
+    project.delete(SHIP);
+    project.delete(DESIGN);
+    let output = pull(&home, &checkout);
+
+    assert_eq!(
+        output["staged"],
+        json!([
+            {"title":"AGENTS.md","path":"AGENTS.md","incoming":"AGENTS.md.incoming","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false},
+            {"title":"docs/CLAUDE.md","path":"docs/CLAUDE.md","incoming":"docs/CLAUDE.md.incoming","reason":"tracked","detail":"tracked by Git","localCopy":true,"stagedBefore":false},
+            {"title":"review","path":".agents/skills/review","incoming":".thencee/incoming/skills/review","reason":"changed","detail":"changed since the last pull","localCopy":true,"stagedBefore":false}
+        ])
+    );
+    assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
+    assert_eq!(
+        output["kept"],
+        json!([{"paths":[".claude/plans/design/web.md"],"file":".claude/plans/design/web.md","reason":"changed"}])
+    );
+    assert_eq!(output["notInPull"], json!([]));
+    assert_eq!(
+        output["kinds"],
+        json!({"memory":counts(0,2,4,0),"instructions":counts(0,0,0,2),"skills":counts(0,0,0,1),"plans":counts(0,0,2,0)})
+    );
+    assert_eq!(checkout.read("AGENTS.md"), "# Agents\n\nMy own rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), agents);
+    assert_eq!(checkout.read("docs/CLAUDE.md.incoming"), docs);
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "My skill.\n"
+    );
+    assert_eq!(checkout.read(".claude/skills/review/SKILL.md"), skill);
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        skill
+    );
+    assert_eq!(
+        checkout.read(".thencee/memory/instructions/AGENTS.md"),
+        agents
+    );
+    assert!(!checkout.root.join(".codex/plans/ship.md").exists());
+    assert!(!checkout.root.join(".codex/plans").exists());
+    // What you changed, the kept plan included, shows in Git, as does the
+    // tracked file; the rest stays excluded.
+    assert_eq!(
+        exclude_block(&checkout),
+        [
+            "/.claude/skills/review/",
+            "/.thencee/",
+            "/AGENTS.md.incoming",
+            "/docs/CLAUDE.md.incoming",
+        ]
+    );
+    let root = checkout.root.display().to_string();
+    assert_eq!(
+        output["leftVisible"],
+        json!([
+            {"path":".agents/skills/review/","worktree":root},
+            {"path":".claude/plans/design/web.md","worktree":root},
+            {"path":"AGENTS.md","worktree":root},
+        ])
+    );
+    assert_eq!(
+        untracked(&checkout),
+        [
+            ".agents/skills/review/SKILL.md",
+            ".agents/skills/review/scripts/check.sh",
+            ".claude/plans/design/web.md",
+            "AGENTS.md",
+        ]
+    );
+
+    // Taking the incoming version settles it; the staged copy goes away.
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"].as_array().unwrap().len(), 2);
+    assert_eq!(output["kinds"]["instructions"], counts(0, 0, 1, 1));
+    let block = exclude_block(&checkout);
+    assert!(block.contains(&"/AGENTS.md".to_owned()));
+    assert!(!block.contains(&"/AGENTS.md.incoming".to_owned()));
+}
+
+/// Git still sees what thencee didn't write: a committed copy of a shared
+/// skill, and a file of yours that already has the text of an item, at the
+/// first pull and once thencee holds files in the checkout.
+#[test]
+fn git_still_sees_what_thencee_did_not_write() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // A committed copy of the shared skill, and an AGENTS.md of yours that
+    // already has the shared text.
+    for (path, text) in project.texts(SKILL) {
+        checkout.write(&format!(".agents/skills/review/{path}"), &text);
+    }
+    git(&checkout.root, &["add", ".agents"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Skill"]);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
+    let output = pull(&home, &checkout);
+    // One copy is yours and unchanged; thencee adds the other.
+    assert_eq!(output["kinds"]["skills"], counts(1, 0, 0, 0));
+    assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
+
+    let rules = "Rules for the library.\n";
+    checkout.write("lib/AGENTS.md", rules);
+    project.add(
+        AGENTS,
+        "3c000000-0000-4000-8000-000000000003",
+        "instructions/lib/AGENTS.md",
+        &[("content.md", rules)],
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kinds"]["instructions"], counts(0, 0, 3, 0));
+    assert_eq!(output["yours"], json!(["AGENTS.md", "lib/AGENTS.md"]));
+
+    let block = exclude_block(&checkout);
+    assert!(block.contains(&"/.claude/skills/review/".to_owned()));
+    assert!(!block.contains(&"/.agents/skills/review/".to_owned()));
+    assert!(!block.contains(&"/AGENTS.md".to_owned()));
+    assert!(!block.contains(&"/lib/AGENTS.md".to_owned()));
+    // A new file of yours in the committed skill folder still shows.
+    checkout.write(".agents/skills/review/notes.md", "Mine.\n");
+    assert_eq!(
+        untracked(&checkout),
+        [
+            ".agents/skills/review/notes.md",
+            "AGENTS.md",
+            "lib/AGENTS.md"
+        ]
+    );
+}
+
+/// Files you wrote and shared, then pulled for the first time, stay yours
+/// whatever they hold: the summary names them, Git shows them, a team edit
+/// waits beside them, and a deletion upstream leaves them.
+#[test]
+fn files_you_shared_stay_yours_at_the_first_pull() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let deploy = "4d000000-0000-4000-8000-000000000003";
+    let skill = "---\nname: deploy\n---\nShip it.\n";
+    project.add(SKILL, deploy, "deploy", &[("SKILL.md", skill)]);
+    let rules = project.text(AGENTS);
+    checkout.write("AGENTS.md", &rules);
+    checkout.write(".claude/skills/deploy/SKILL.md", skill);
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["yours"],
+        json!([".claude/skills/deploy/", "AGENTS.md"])
+    );
+    let shown = untracked(&checkout);
+    for path in ["AGENTS.md", ".claude/skills/deploy/SKILL.md"] {
+        assert!(shown.contains(&path.to_owned()), "{path}: {shown:?}");
+    }
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["reason"], "unrecorded");
+    assert_eq!(checkout.read("AGENTS.md"), rules);
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+
+    project.delete(AGENTS);
+    project.delete(deploy);
+    let output = pull(&home, &checkout);
+    let removed = output["removed"].as_array().unwrap();
+    for path in ["AGENTS.md", ".claude/skills/deploy/SKILL.md"] {
+        assert!(!removed.contains(&json!(path)), "{path}: {removed:?}");
+        assert!(checkout.root.join(path).exists(), "{path}");
+    }
+}
+
+/// A file of yours in another worktree that already has an item's text
+/// stays yours at that worktree's first pull, and in every worktree.
+#[test]
+fn an_identical_file_in_another_worktree_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let other = add_worktree(&home, &checkout, "app-other");
+    fs::write(other.join("AGENTS.md"), project.text(AGENTS)).unwrap();
+
+    let output = pull_at(&home, &other);
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+
+    project.delete(AGENTS);
+    pull_at(&home, &other);
+    assert_eq!(
+        fs::read_to_string(other.join("AGENTS.md")).unwrap(),
+        project.text(AGENTS)
+    );
+}
+
+#[test]
+fn pull_removes_only_what_it_wrote_and_what_was_deleted() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // A committed AGENTS.md that already has the shared text.
+    let agents = project.text(AGENTS);
+    checkout.write("AGENTS.md", &agents);
+    git(&checkout.root, &["add", "AGENTS.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Agents"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kinds"]["instructions"], counts(1, 0, 1, 0));
+
+    // You commit a plan thencee wrote.
+    git(
+        &checkout.root,
+        &["add", "--force", ".claude/plans/design/web.md"],
+    );
+    git(&checkout.root, &["commit", "--quiet", "-m", "Design"]);
+    // Deleted upstream: thencee never wrote AGENTS.md, and Git tracks the plan.
+    project.delete(AGENTS);
+    project.delete(DESIGN);
+    // Left out, as when the grant narrows or access is hidden.
+    project.hide(SHIP);
+    // Skipped: a later revision adds a file thencee won't write. Its title
+    // tries to recolour the terminal.
+    project.update(SKILL, &[("config/.env", "TOKEN=1\n")]);
+    project.edit(SKILL, |skill| {
+        skill["title"] = json!("\u{1b}[31mreview\u{1b}[0m\u{1b}]8;;https://x.test\u{7}");
+    });
+    let output = pull(&home, &checkout);
+
+    assert_eq!(checkout.read("AGENTS.md"), agents);
+    assert!(checkout.root.join(".claude/plans/design/web.md").exists());
+    assert!(checkout.root.join(".codex/plans/ship.md").exists());
+    assert!(checkout
+        .root
+        .join(".agents/skills/review/SKILL.md")
+        .exists());
+    assert!(checkout
+        .root
+        .join(".claude/skills/review/scripts/check.sh")
+        .exists());
+    // Only the memory copy thencee wrote for the deleted AGENTS.md goes.
+    assert_eq!(
+        output["removed"],
+        json!([".thencee/memory/instructions/AGENTS.md"])
+    );
+    assert_eq!(
+        output["kept"],
+        json!([{"paths":[".claude/plans/design/web.md"],"file":".claude/plans/design/web.md","reason":"tracked"}])
+    );
+    assert_eq!(
+        output["notInPull"],
+        json!([
+            ".agents/skills/review/",
+            ".claude/skills/review/",
+            ".codex/plans/ship.md"
+        ])
+    );
+    assert_eq!(output["skipped"][0]["resourceId"], SKILL);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout.contains("Skipped:\n  review: ") && !run.stdout.contains('\u{1b}'),
+        "{}",
+        run.stdout
+    );
+    assert!(
+        run.stdout
+            .contains("No longer in this pull; kept:\n  .agents/skills/review/\n"),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Removed"), "{}", run.stdout);
+}
+
+#[test]
+fn governed_projects_review_instruction_files() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    let output = pull(&home, &checkout);
+
+    let (mut want, index) = expected(true);
+    let scenario = fixture("pull-scenario.json");
+    let blob = |id: &str| {
+        let resource = scenario["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|resource| resource["resourceId"] == id)
+            .unwrap();
+        resource["files"][0]["hash"].as_str().unwrap().to_owned()
+    };
+    // The app waits for a review before it installs instruction files,
+    // whatever your role; thencee stages them for the same review. Here you
+    // are the project's Owner.
+    want.insert("AGENTS.md.incoming".into(), blob(AGENTS));
+    want.insert("docs/CLAUDE.md.incoming".into(), blob(DOCS));
+    assert_eq!(files(&checkout.root), want);
+    assert_eq!(checkout.read(".thencee/memory/index.md"), index);
+    assert_eq!(output["governed"], true);
+    let reasons: Vec<_> = output["staged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["path"].clone(), item["reason"].clone()))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (json!("AGENTS.md"), json!("review")),
+            (json!("docs/CLAUDE.md"), json!("review"))
+        ]
+    );
+    assert_eq!(output["kinds"]["memory"], counts(4, 0, 0, 0));
+
+    // Nothing is there yet, so the summary says the team version waits for
+    // review rather than that your version was kept.
+    // The staged file's modification time stays when it isn't rewritten.
+    let incoming = checkout.root.join("AGENTS.md.incoming");
+    let written = fs::metadata(&incoming).unwrap().modified().unwrap();
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&incoming).unwrap());
+    fs::remove_file(checkout.root.join("docs/CLAUDE.md.incoming")).unwrap();
+    let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout.contains(
+            "Staged for review:\n  docs/CLAUDE.md: the team version is at docs/CLAUDE.md.incoming\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Kept your version"), "{}", run.stdout);
+    // An unchanged staged copy is neither rewritten nor listed again.
+    assert!(!run.stdout.contains("  AGENTS.md"), "{}", run.stdout);
+    assert!(run
+        .stdout
+        .contains("1 incoming version from earlier pulls still waits next to your files.\n"));
+    assert_eq!(
+        fs::metadata(&incoming).unwrap().modified().unwrap(),
+        written
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::ino(&fs::metadata(&incoming).unwrap()),
+        inode
+    );
+    let output = pull(&home, &checkout);
+    let again: Vec<_> = output["staged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["localCopy"].clone(), item["stagedBefore"].clone()))
+        .collect();
+    assert_eq!(
+        again,
+        [(json!(false), json!(true)), (json!(false), json!(true))]
+    );
+}
+
+#[test]
+fn pull_needs_a_matching_link() {
+    let project = Project::start(false);
+    let home = Home::new();
+    home.sign_in(&project.server.origin, json!({"write":true}));
+    let checkout = Checkout::new("app", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(run.stderr.contains("Run `thencee link` first."));
+
+    assert_eq!(home.run(&checkout.root, &["link"]).code, 0);
+    home.sign_in("http://127.0.0.1:9", json!({"write":true}));
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Run `thencee link` again."),
+        "{}",
+        run.stderr
+    );
+}
+
+#[test]
+fn a_bad_download_fails_only_its_item() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let damaged = digest(project.text(SHIP).as_bytes());
+    project
+        .blobs
+        .lock()
+        .unwrap()
+        .get_mut(&damaged)
+        .unwrap()
+        .push(b'!');
+    project.edit(DOCS, |resource| {
+        resource["files"][0].as_object_mut().unwrap().remove("size");
+    });
+    let mut huge = String::new();
+    project.edit(SKILL, |resource| {
+        let script = &mut resource["files"][1];
+        assert_eq!(script["path"], "scripts/check.sh");
+        script["size"] = json!(128 * 1024 * 1024 + 1);
+        huge = script["hash"].as_str().unwrap().to_owned();
+    });
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed: BTreeMap<String, String> = run.json()["failed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap().to_owned(),
+                item["reason"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let no_size = |path: &str| {
+        (
+            path.to_owned(),
+            format!("Couldn't download {path}: The service gave no size for it"),
+        )
+    };
+    let too_large = |folder: &str| {
+        (
+            folder.to_owned(),
+            format!(
+                "Couldn't download {folder}/scripts/check.sh: It is larger than the service allows"
+            ),
+        )
+    };
+    assert_eq!(
+        failed,
+        BTreeMap::from([
+            too_large(".agents/skills/review"),
+            too_large(".claude/skills/review"),
+            (
+                ".codex/plans/ship.md".to_owned(),
+                "Couldn't download .codex/plans/ship.md: Downloaded blob failed verification"
+                    .to_owned()
+            ),
+            no_size(".thencee/memory/instructions/docs/CLAUDE.md"),
+            no_size("docs/CLAUDE.md"),
+        ])
+    );
+    // Everything else is written, and the oversized file is never asked for.
+    assert!(checkout.root.join("AGENTS.md").exists());
+    assert!(checkout.root.join(".claude/plans/design/web.md").exists());
+    assert!(!checkout.root.join(".codex/plans/ship.md").exists());
+    assert!(!checkout.root.join(".agents/skills/review").exists());
+    assert!(project
+        .server
+        .find("GET", &format!("/v2/blobs/{PROJECT}/{huge}"))
+        .is_empty());
+}
+
+#[cfg(unix)]
+/// A pulled instruction file is yours to edit and share back, though Git
+/// ignores it through thencee's exclude block.
+#[test]
+fn pulled_instruction_files_can_be_shared_back() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    checkout.write("AGENTS.md", "Run the tests first.\n");
+    let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    let change = sent.last().unwrap().json();
+    assert_eq!(change["resource"]["resourceId"], AGENTS);
+    let current = project.resources.lock().unwrap().clone();
+    let shared = current.iter().find(|r| r["resourceId"] == AGENTS).unwrap();
+    assert_eq!(change["baseRevision"], shared["revision"]);
+
+    // Your own rules still decide.
+    checkout.write(".gitignore", "AGENTS.md\n");
+    let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stderr.contains("Git ignores AGENTS.md"),
+        "{}",
+        run.stderr
+    );
+}
+
+/// Git quotes a path with characters outside ASCII when it prints one on a
+/// line, as it prints the exclude file's in a linked worktree. A pulled
+/// instruction file in a worktree of a checkout whose path has one is still
+/// ignored only through thencee's block, so it can be shared back.
+#[cfg(unix)]
+#[test]
+fn a_pulled_file_in_a_worktree_named_outside_ascii_can_be_shared_back() {
+    let project = Project::start(false);
+    let home = Home::new();
+    home.sign_in(&project.server.origin, json!({"write":true}));
+    let checkout = Checkout::new("équipe", Some("https://github.com/org/app.git"));
+    let run = home.run(&checkout.root, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let other = add_worktree(&home, &checkout, "équipe-other");
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    fs::write(other.join("AGENTS.md"), "Run the tests first.\n").unwrap();
+    let run = home.run(&other, &["share", "AGENTS.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+}
+
+/// A share names the shared items pulled here that an assistant in the
+/// current folder could read, as the app names the ones it showed one.
+#[test]
+fn shares_name_the_pulled_items_they_may_draw_on() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let case = fixture("share-payload.json")["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["exposedSources"] != json!([]))
+        .unwrap()
+        .clone();
+    checkout.write(
+        ".claude/plans/next.md",
+        case["contents"]["content.md"].as_str().unwrap(),
+    );
+    let share = |folder: &str, path: &str| {
+        let run = home.run(&checkout.root.join(folder), &["share", path]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let sent = project.server.find("POST", "/v2/sharing/selected");
+        sent.last().unwrap().json()["resource"].clone()
+    };
+    let sources = |ids: &[&str]| {
+        let mut ids = ids.to_vec();
+        ids.sort();
+        json!(ids)
+    };
+    const MEMORY: &str = "1a000000-0000-4000-8000-000000000001";
+    const NOTES: &str = "2b000000-0000-4000-8000-000000000001";
+    const TOPIC: &str = "2b000000-0000-4000-8000-000000000002";
+
+    // At the root: what the app records there. The superseded memory, the
+    // plans and docs/CLAUDE.md don't count.
+    assert_eq!(share("", ".claude/plans/next.md"), case["resource"]);
+    assert_eq!(
+        case["resource"]["contextSources"],
+        sources(&[MEMORY, NOTES, TOPIC, AGENTS, SKILL])
+    );
+    // In docs/, its instruction file counts too.
+    assert_eq!(
+        share("docs", "../.claude/plans/next.md")["contextSources"],
+        sources(&[MEMORY, NOTES, TOPIC, AGENTS, DOCS, SKILL])
+    );
+    // An item deleted since the pull, or no longer readable, doesn't count.
+    project.delete(SKILL);
+    project.hide(TOPIC);
+    assert_eq!(
+        share("", ".claude/plans/next.md")["contextSources"],
+        sources(&[MEMORY, NOTES, AGENTS])
+    );
+    // Nor is an item its own source.
+    checkout.write("AGENTS.md", "Run the tests first.\n");
+    assert_eq!(
+        share("", "AGENTS.md")["contextSources"],
+        sources(&[MEMORY, NOTES])
+    );
+}
+
+/// An instruction file you took from a staged copy counts as a source of a
+/// share, as one a pull wrote does.
+#[test]
+fn a_taken_instruction_file_counts_as_a_source() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    let sources = |plan: &str| {
+        checkout.write(".claude/plans/next.md", plan);
+        let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let sent = project.server.find("POST", "/v2/sharing/selected");
+        sent.last().unwrap().json()["resource"]["contextSources"].clone()
+    };
+    assert!(sources("Next steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+    pull(&home, &checkout);
+    assert!(sources("More steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+
+    // It still counts while a newer version waits for review.
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    pull(&home, &checkout);
+    assert!(sources("Last steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+}
+
+/// Taking the team version of a file you already had leaves the file yours:
+/// Git still shows it and a deletion upstream doesn't remove it.
+#[test]
+fn taking_the_staged_version_of_your_file_keeps_it_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My own rules, not committed yet.\n");
+    let first = pull(&home, &checkout);
+    assert_eq!(first["staged"][0]["reason"], "unrecorded");
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    pull(&home, &checkout);
+    assert!(untracked(&checkout).contains(&"AGENTS.md".to_owned()));
+    assert!(!exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+
+    project.delete(AGENTS);
+    let third = pull(&home, &checkout);
+    assert!(
+        !third["removed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("AGENTS.md")),
+        "{}",
+        third["removed"]
+    );
+    assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
+}
+
+/// A committed file at the staged copy's place is never replaced.
+#[test]
+fn staging_never_replaces_a_tracked_incoming_file() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "Committed rules.\n");
+    checkout.write(
+        "AGENTS.md.incoming",
+        "A committed file that uses this name.\n",
+    );
+    git(&checkout.root, &["add", "AGENTS.md", "AGENTS.md.incoming"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Mine"]);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed = run.json()["failed"].clone();
+    assert_eq!(failed[0]["path"], "AGENTS.md");
+    assert!(
+        failed[0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("Git tracks AGENTS.md.incoming, so thencee left it alone"),
+        "{failed}"
+    );
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "A committed file that uses this name.\n"
+    );
+    assert_eq!(git(&checkout.root, &["status", "--porcelain"]), "");
+}
+
+/// Your edits to a staged copy stay: a pull with nothing new leaves them, and
+/// a newer team version isn't written over them.
+#[test]
+fn edits_to_a_staged_copy_are_kept() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My own rules.\n");
+    pull(&home, &checkout);
+    checkout.write(
+        "AGENTS.md.incoming",
+        "Half-merged: my rules plus the team's.\n",
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["stagedBefore"], true);
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "Half-merged: my rules plus the team's.\n"
+    );
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout.contains(
+            "Couldn't write:\n  AGENTS.md: AGENTS.md.incoming changed since thencee staged it, so thencee left it alone"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "Half-merged: my rules plus the team's.\n"
+    );
+    // Your edits make it yours, so Git shows it, and the next pull says the
+    // same.
+    assert!(
+        untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()),
+        "{:?}",
+        untracked(&checkout)
+    );
+    let again = home.run(&checkout.root, &["pull"]);
+    assert_eq!(again.code, 1);
+    assert!(
+        again
+            .stdout
+            .contains("AGENTS.md: AGENTS.md.incoming changed since thencee staged it"),
+        "{}",
+        again.stdout
+    );
+
+    // A staged copy nobody changed takes the newer version.
+    fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newest team rules.\n");
+}
+
+/// A staged skill you changed stays whole while a newer version waits.
+#[test]
+fn edits_to_a_staged_skill_keep_it_whole() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".agents/skills/review/SKILL.md", "My review.\n");
+    project.update(SKILL, &[("SKILL.md", "Team review.\n")]);
+    let output = pull(&home, &checkout);
+    let incoming = ".thencee/incoming/skills/review";
+    assert_eq!(output["staged"][0]["incoming"], incoming);
+    let staged: BTreeMap<String, String> = files(&checkout.root)
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(incoming))
+        .collect();
+    assert_eq!(staged.len(), 2);
+    checkout.write(&format!("{incoming}/SKILL.md"), "Half-merged review.\n");
+
+    project.update(SKILL, &[("SKILL.md", "Newer team review.\n")]);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1);
+    run.fails_with("failed", "Couldn't write 1 shared item.");
+    assert_eq!(run.json()["failed"][0]["path"], ".agents/skills/review");
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1);
+    assert!(
+        run.stdout
+            .contains(&format!("{incoming} changed since thencee staged it")),
+        "{}",
+        run.stdout
+    );
+    let now = files(&checkout.root);
+    for path in staged.keys() {
+        assert!(now.contains_key(path), "{path}");
+    }
+    assert_eq!(
+        checkout.read(&format!("{incoming}/SKILL.md")),
+        "Half-merged review.\n"
+    );
+}
+
+/// In a checkout linked on another server, `THENCEE_TOKEN` without
+/// `THENCEE_SERVER` never goes to Orka Cloud.
+#[test]
+fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // Signed out; the link stays.
+    fs::remove_file(home.state("config.json")).unwrap();
+    checkout.write("AGENTS.md", "Rules.\n");
+    // Requests for Orka Cloud go through this proxy, which refuses them.
+    let cloud = Server::start(|_| reply(502, json!({})));
+    for args in [
+        &["status"][..],
+        &["link"],
+        &["pull"],
+        &["share", "AGENTS.md"],
+    ] {
+        let run = home.run_with(
+            &checkout.root,
+            args,
+            &[
+                ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+                ("HTTPS_PROXY", &cloud.origin),
+            ],
+        );
+        assert_eq!(run.code, 2, "{args:?}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr.contains(&format!(
+                "this checkout is linked on {}. Set THENCEE_SERVER",
+                project.server.origin
+            )),
+            "{args:?}: {}",
+            run.stderr
+        );
+        run.shows_no_secret();
+    }
+    assert!(cloud.requests().is_empty());
+
+    // With its server named, the token works there.
+    let run = home.run_with(
+        &checkout.root,
+        &["status"],
+        &[
+            ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+            ("THENCEE_SERVER", &project.server.origin),
+        ],
+    );
+    assert!(
+        run.stdout
+            .contains(&format!("Server: {}\n", project.server.origin)),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A deleted skill stays whole when you added a file to its folder, as the
+/// app compares the whole folder, and the folder is yours from then on.
+#[test]
+fn a_file_you_added_keeps_a_deleted_skill_whole() {
+    let project = Project::start(false);
+    // Two checkouts of the project, one pulled with --json, one without.
+    let (home, checkout) = linked(&project);
+    let (other_home, other) = linked(&project);
+    let added = ".claude/skills/review/local-config.json";
+    for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
+        pull(home, checkout);
+        checkout.write(added, "{\"mine\":true}\n");
+    }
+    let skill: BTreeMap<String, String> = files(&checkout.root)
+        .into_iter()
+        .filter(|(path, _)| path.contains("skills/review/"))
+        .collect();
+    assert_eq!(skill.len(), 5);
+    project.delete(SKILL);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(
+        output["kept"],
+        json!([{
+            "paths": [".agents/skills/review/", ".claude/skills/review/"],
+            "file": added,
+            "reason": "unrecorded",
+        }])
+    );
+    let run = other_home.run(&other.root, &["pull"]);
+    assert!(
+        run.stdout.contains(&format!(
+            "  .agents/skills/review/, .claude/skills/review/ (you added {added}, so they're yours now)\n"
+        )),
+        "{}",
+        run.stdout
+    );
+
+    // The folders are yours from then on: thencee no longer records them, so
+    // Git shows them and no later pull removes them.
+    let now = files(&checkout.root);
+    for (path, hash) in &skill {
+        assert_eq!(now.get(path), Some(hash), "{path}");
+    }
+    let shown = untracked(&checkout);
+    for path in skill.keys() {
+        assert!(shown.contains(path), "{path}: {shown:?}");
+    }
+    let state = pull_state(&checkout);
+    let recorded = |state: &Value| {
+        state["files"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .chain(state["items"].as_object().unwrap().keys())
+            .any(|path| path.contains("skills/review"))
+    };
+    assert!(!recorded(&state), "{state}");
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kept"], json!([]));
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(files(&checkout.root), now);
+}
+
+/// A new skill can take a deleted skill's folder. The folder is the new
+/// skill's from then on: nothing of the old one is kept or recorded, so the
+/// next update is written, and `share` counts the new skill.
+#[test]
+fn a_new_skill_takes_a_deleted_skills_folder() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    assert!(checkout
+        .root
+        .join(".claude/skills/review/scripts/check.sh")
+        .exists());
+    project.delete(SKILL);
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert!(!run.stdout.contains("Kept the old files"), "{}", run.stdout);
+    new_skill_owns(&checkout, "review");
+
+    project.update(NEW_SKILL, &[("SKILL.md", "A better review skill.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["kinds"]["skills"], counts(0, 1, 0, 0));
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "A better review skill.\n"
+    );
+
+    checkout.write(".claude/plans/next.md", "Review the release.\n");
+    let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    let sources = sent.last().unwrap().json()["resource"]["contextSources"].clone();
+    let sources = sources.as_array().unwrap();
+    assert!(sources.contains(&json!(NEW_SKILL)), "{sources:?}");
+    assert!(!sources.contains(&json!(SKILL)), "{sources:?}");
+}
+
+/// The same when a skill is renamed and a new one takes its old name.
+#[test]
+fn a_renamed_skill_leaves_its_folder_to_a_new_one() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let check = checkout.read(".claude/skills/review/scripts/check.sh");
+    project.edit(SKILL, |resource| {
+        resource["logicalPath"] = json!("renamed");
+        resource["title"] = json!("renamed");
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    });
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kept"], json!([]));
+    new_skill_owns(&checkout, "review");
+    assert_eq!(
+        checkout.read(".claude/skills/renamed/scripts/check.sh"),
+        check
+    );
+    let state = pull_state(&checkout);
+    for copy in [".agents", ".claude"] {
+        assert_eq!(state["items"][format!("{copy}/skills/renamed")], SKILL);
+    }
+}
+
+/// A new skill doesn't take a deleted skill's folder you added a file to:
+/// the folder is yours, as it would be without the new skill. The new skill
+/// is staged beside it, and the pull says so.
+#[test]
+fn a_new_skill_is_staged_beside_a_deleted_skills_folder_you_added_to() {
+    let project = Project::start(false);
+    // Two checkouts of the project, one pulled with --json, one without.
+    let (home, checkout) = linked(&project);
+    let (other_home, other) = linked(&project);
+    for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
+        pull(home, checkout);
+        checkout.write(ADDED, "{\"mine\":true}\n");
+    }
+    let before = files(&checkout.root);
+    project.delete(SKILL);
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let output = pull(&home, &checkout);
+    stays_yours(&checkout, &before, &output);
+    says_yours(&other_home, &other);
+}
+
+/// The same when the skill was renamed and a new one takes its old name.
+#[test]
+fn a_new_skill_is_staged_beside_a_renamed_skills_folder_you_added_to() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let (other_home, other) = linked(&project);
+    for (home, checkout) in [(&home, &checkout), (&other_home, &other)] {
+        pull(home, checkout);
+        checkout.write(ADDED, "{\"mine\":true}\n");
+    }
+    let before = files(&checkout.root);
+    let check = checkout.read(".claude/skills/review/scripts/check.sh");
+    project.edit(SKILL, |resource| {
+        resource["logicalPath"] = json!("renamed");
+        resource["title"] = json!("renamed");
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    });
+    project.add(
+        SKILL,
+        NEW_SKILL,
+        "review",
+        &[("SKILL.md", "A fresh review skill.\n")],
+    );
+    let output = pull(&home, &checkout);
+    stays_yours(&checkout, &before, &output);
+    assert_eq!(
+        checkout.read(".claude/skills/renamed/scripts/check.sh"),
+        check
+    );
+    says_yours(&other_home, &other);
+}
+
+/// A file you add to the shared skill's folder.
+const ADDED: &str = ".claude/skills/review/local-config.json";
+
+/// The review folders you added `ADDED` to stay as they were, and yours:
+/// thencee records nothing in them and Git shows them. The new skill waits
+/// in `.thencee/incoming/skills/review/`.
+fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &Value) {
+    assert_eq!(
+        output["kept"],
+        json!([{"paths":[".agents/skills/review/",".claude/skills/review/"],"file":ADDED,"reason":"unrecorded"}])
+    );
+    let mut staged: Vec<(&str, &str)> = output["staged"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            (
+                item["path"].as_str().unwrap(),
+                item["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    staged.sort();
+    assert_eq!(
+        staged,
+        [
+            (".agents/skills/review", "unrecorded"),
+            (".claude/skills/review", "unrecorded")
+        ]
+    );
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "A fresh review skill.\n"
+    );
+    let now = files(&checkout.root);
+    for (path, hash) in before
+        .iter()
+        .filter(|(path, _)| path.contains("/skills/review/"))
+    {
+        assert_eq!(now.get(path), Some(hash), "{path}");
+    }
+    let state = pull_state(checkout);
+    for map in ["files", "items"] {
+        let recorded: Vec<&String> = state[map]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|path| {
+                path.starts_with(".agents/skills/review")
+                    || path.starts_with(".claude/skills/review")
+            })
+            .collect();
+        assert!(recorded.is_empty(), "{map}: {recorded:?}");
+    }
+    assert!(untracked(checkout).contains(&ADDED.to_owned()));
+}
+
+/// The pull without --json says the folders are yours, and where the new
+/// skill waits.
+fn says_yours(home: &Home, checkout: &Checkout) {
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    for line in [
+        format!("  .agents/skills/review/, .claude/skills/review/ (you added {ADDED}, so they're yours now)\n"),
+        "  .claude/skills/review → .thencee/incoming/skills/review (already there and not written by thencee)\n".to_owned(),
+    ] {
+        assert!(run.stdout.contains(&line), "{}", run.stdout);
+    }
+}
+
+/// The new skill's files are all that is in `name`'s folders, and the pull
+/// recorded both folders as the new skill's.
+fn new_skill_owns(checkout: &Checkout, name: &str) {
+    let state = pull_state(checkout);
+    for copy in [".agents", ".claude"] {
+        let folder = format!("{copy}/skills/{name}");
+        assert_eq!(
+            checkout.read(&format!("{folder}/SKILL.md")),
+            "A fresh review skill.\n"
+        );
+        assert!(!checkout.root.join(format!("{folder}/scripts")).exists());
+        assert_eq!(state["items"][&folder], NEW_SKILL, "{state}");
+        let recorded: Vec<&String> = state["files"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|path| path.starts_with(&format!("{folder}/")))
+            .collect();
+        assert_eq!(recorded, [&format!("{folder}/SKILL.md")], "{state}");
+    }
+}
+
+/// A moved item's old copy stays until its new place is written.
+#[test]
+fn a_moved_item_keeps_its_old_copy_until_the_new_one_is_written() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let text = checkout.read(".codex/plans/ship.md");
+    project.edit(SHIP, |resource| {
+        resource["logicalPath"] = json!("codex/files/shipped.md");
+        resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
+    });
+    fs::create_dir_all(checkout.root.join(".codex/plans/shipped.md")).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let output = run.json();
+    assert_eq!(output["failed"][0]["path"], ".codex/plans/shipped.md");
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(output["notInPull"], json!([]));
+    assert_eq!(checkout.read(".codex/plans/ship.md"), text);
+
+    // Once the new place is written, the old copy goes.
+    fs::remove_dir(checkout.root.join(".codex/plans/shipped.md")).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
+    assert_eq!(checkout.read(".codex/plans/shipped.md"), text);
+}
+
+/// Linked worktrees share one exclude file. Each keeps its own block, so a
+/// pull in one never brings back another's pulled files as untracked. Git
+/// applies every block in every worktree, so a file another worktree has of
+/// its own takes its path out of every block, and Git shows it everywhere.
+#[test]
+fn worktrees_keep_their_own_exclude_blocks() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    git(
+        &checkout.root,
+        &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+    );
+    let other = checkout.root.with_file_name("app-other");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "other",
+            other.to_str().unwrap(),
+        ],
+    );
+    let run = home.run(&other, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    pull(&home, &checkout);
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
+    // The other worktree has its own AGENTS.md, so it pulls a different set.
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(output["staged"][0]["incoming"], "AGENTS.md.incoming");
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(untracked(&checkout), ["AGENTS.md"]);
+
+    let text = checkout.read(".git/info/exclude");
+    assert_eq!(
+        text.matches("# thencee: files written by `thencee pull` in ")
+            .count(),
+        2,
+        "{text}"
+    );
+    // A pull here leaves the path out of its own block again, and says so.
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains("\n/AGENTS.md.incoming\n"), "{text}");
+    assert!(!text.contains("\n/AGENTS.md\n"), "{text}");
+    let shown = git(&other, &["status", "--porcelain", "--untracked-files=all"]);
+    assert_eq!(shown, "?? AGENTS.md\n");
+    assert_eq!(untracked(&checkout), ["AGENTS.md"]);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert!(
+        run.stdout.contains(&format!(
+            "Left visible to Git, because a worktree has a file of yours there:\n  AGENTS.md (in {})\n",
+            other.display()
+        )),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A pull drops the blocks of worktrees that are gone, and the block of
+/// earlier builds, which named no worktree.
+#[test]
+fn blocks_of_removed_worktrees_go() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    git(
+        &checkout.root,
+        &["commit", "--quiet", "--allow-empty", "-m", "Start"],
+    );
+    let other = checkout.root.with_file_name("app-other");
+    let other_path = other.to_str().unwrap();
+    git(
+        &checkout.root,
+        &["worktree", "add", "--quiet", "-b", "other", other_path],
+    );
+    assert_eq!(home.run(&other, &["link"]).code, 0);
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let exclude = checkout.root.join(".git/info/exclude");
+    let mut text = fs::read_to_string(&exclude).unwrap();
+    text.push_str("\n# thencee: files written by `thencee pull` (managed; edits inside are replaced)\n/OLD.md\n# thencee: end\n");
+    fs::write(&exclude, text).unwrap();
+    git(&checkout.root, &["worktree", "remove", other_path]);
+
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert_eq!(
+        text.matches("# thencee: files written by").count(),
+        1,
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!(
+            "# thencee: files written by `thencee pull` in {} (managed",
+            checkout.root.display()
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("/OLD.md"), "{text}");
+}
+
+/// Adds a linked worktree beside the checkout, on a branch of its own, and
+/// links it.
+fn add_worktree(home: &Home, checkout: &Checkout, name: &str) -> std::path::PathBuf {
+    git(
+        &checkout.root,
+        &["commit", "--quiet", "--allow-empty", "-m", name],
+    );
+    let path = checkout.root.with_file_name(name);
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            name,
+            path.to_str().unwrap(),
+        ],
+    );
+    let run = home.run(&path, &["link"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    path
+}
+
+/// The first line of the block a pull in `root` writes.
+fn block(root: &Path) -> String {
+    format!(
+        "# thencee: files written by `thencee pull` in {} (managed",
+        root.display()
+    )
+}
+
+/// A worktree locked with `git worktree lock`, as one on a drive that isn't
+/// mounted is, keeps its block while its folder is missing. Unlocked, it is
+/// gone, and so is its block.
+#[test]
+fn a_missing_locked_worktree_keeps_its_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(checkout.read(".git/info/exclude").contains(&block(&other)));
+
+    // The drive is unmounted: the folder is missing, but Git keeps the
+    // worktree, because it is locked.
+    git(
+        &checkout.root,
+        &["worktree", "lock", other.to_str().unwrap()],
+    );
+    fs::rename(&other, checkout.root.with_file_name("unmounted")).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([]));
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&other)), "{text}");
+
+    git(&checkout.root, &["worktree", "unlock", "app-other"]);
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains(&block(&other)), "{text}");
+    assert_eq!(
+        text.matches("# thencee: files written by").count(),
+        1,
+        "{text}"
+    );
+}
+
+/// For a checkout whose Git folder is elsewhere, as with `--separate-git-dir`
+/// or a submodule, Git names that folder as the worktree. A pull in another
+/// worktree still keeps the checkout's block.
+#[test]
+fn a_checkout_whose_git_folder_is_elsewhere_keeps_its_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let separate = checkout.root.with_file_name("app.git");
+    git(
+        &checkout.root,
+        &[
+            "init",
+            "--quiet",
+            "--separate-git-dir",
+            separate.to_str().unwrap(),
+        ],
+    );
+    pull(&home, &checkout);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let run = home.run(&other, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let text = fs::read_to_string(separate.join("info/exclude")).unwrap();
+    assert!(text.contains(&block(&checkout.root)), "{text}");
+    assert!(text.contains(&block(&other)), "{text}");
+}
+
+/// Git doesn't record where a main checkout whose Git folder is elsewhere
+/// is; it names the Git folder instead. A pull in another worktree finds the
+/// checkout among those thencee links, so a file of yours there shows,
+/// though it never pulled.
+#[test]
+fn a_linked_main_checkout_whose_git_folder_is_elsewhere_is_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let separate = checkout.root.with_file_name("app.git");
+    git(
+        &checkout.root,
+        &[
+            "init",
+            "--quiet",
+            "--separate-git-dir",
+            separate.to_str().unwrap(),
+        ],
+    );
+    checkout.write("AGENTS.md", "My own rules.\n");
+    let other = add_worktree(&home, &checkout, "app-other");
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":checkout.root.display().to_string()}])
+    );
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md\n");
+}
+
+/// A worktree moved by hand, without `git worktree move`, keeps the block it
+/// pulls at its new place, though Git still names the old one, whose block
+/// goes. One deleted by hand loses its block.
+#[test]
+fn worktrees_moved_or_deleted_by_hand() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    fs::rename(&other, &moved).unwrap();
+    // Its record is named by its Git folder, which it keeps, so a newer team
+    // version replaces what thencee wrote there.
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    let run = home.run(&moved, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        "Newer team rules.\n"
+    );
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&moved)), "{text}");
+    assert!(!text.contains(&block(&other)), "{text}");
+
+    fs::remove_dir_all(&moved).unwrap();
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains(&block(&moved)), "{text}");
+    assert!(text.contains(&block(&checkout.root)), "{text}");
+}
+
+/// What `git status` shows as untracked in `root`, every file listed.
+fn shown(root: &Path) -> String {
+    git(root, &["status", "--porcelain", "--untracked-files=all"])
+}
+
+/// Where a file's name can differ only in case, as on most Mac and Windows
+/// volumes, a worktree's committed `Agents.md` is its `AGENTS.md`, which Git
+/// shows anyway, so the pulled AGENTS.md stays hidden in the other worktrees.
+/// On a volume where case matters, the two are different files.
+#[test]
+fn a_file_git_tracks_in_another_case_is_tracked() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    fs::write(other.join("Agents.md"), "Rules for this branch.\n").unwrap();
+    if !other.join("AGENTS.md").exists() {
+        return;
+    }
+    git(&other, &["add", "Agents.md"]);
+    git(&other, &["commit", "--quiet", "-m", "Rules"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// Git lists a worktree moved or deleted by hand at its old place, which is
+/// missing, so no pull can read it, and a file you changed there may stay
+/// hidden. Each pull says so until `git worktree repair` tells Git where it
+/// is. From then on pulls read it again, and the file shows.
+#[test]
+fn a_missing_worktree_is_named_until_repaired() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    fs::rename(&other, &moved).unwrap();
+    fs::write(moved.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["warnings"],
+        json!([format!(
+            "A worktree of this repository is missing at {}. If you moved it, run \
+             `git worktree repair` in it, then pull. If you deleted it, run \
+             `git worktree prune`.",
+            other.display()
+        )])
+    );
+    assert_eq!(shown(&moved), "");
+
+    git(&moved, &["worktree", "repair"]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([]));
+    assert_eq!(shown(&moved), "?? AGENTS.md\n");
+}
+
+/// The record of what thencee wrote lives in the checkout's Git folder, so it
+/// moves with a renamed checkout: a team edit replaces thencee's file in
+/// place, and a deleted item's file goes.
+#[test]
+fn a_renamed_checkout_keeps_its_record() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let moved = checkout.root.with_file_name("app-renamed");
+    fs::rename(&checkout.root, &moved).unwrap();
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.delete(SHIP);
+
+    let output = pull_at(&home, &moved);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["removed"], json!([".codex/plans/ship.md"]));
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        "Newer team rules.\n"
+    );
+    assert_eq!(shown(&moved), "");
+}
+
+/// A staged copy you took stays yours after you rename the checkout: Git
+/// shows it, and a deletion upstream leaves it.
+#[test]
+fn a_staged_copy_you_took_stays_yours_in_a_renamed_checkout() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "My own rules, not committed yet.\n");
+    pull(&home, &checkout);
+    fs::rename(
+        checkout.root.join("AGENTS.md.incoming"),
+        checkout.root.join("AGENTS.md"),
+    )
+    .unwrap();
+    pull(&home, &checkout);
+    let moved = checkout.root.with_file_name("app-renamed");
+    fs::rename(&checkout.root, &moved).unwrap();
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+
+    pull_at(&home, &moved);
+    assert_eq!(shown(&moved), "?? AGENTS.md\n");
+    project.delete(AGENTS);
+    let output = pull_at(&home, &moved);
+    assert!(
+        !output["removed"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("AGENTS.md")),
+        "{}",
+        output["removed"]
+    );
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        project.text(AGENTS)
+    );
+}
+
+/// The record is in the checkout, not in `~/.thencee`, so a pull from a new
+/// home folder, as in a sandbox, still tells what thencee wrote from what is
+/// yours: thencee updates its own files, and a file you wrote with the
+/// team's text stays yours.
+#[test]
+fn a_new_home_finds_the_checkouts_record() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let rules = "Rules for the library.\n";
+    checkout.write("lib/AGENTS.md", rules);
+    let library = "3c000000-0000-4000-8000-000000000003";
+    project.add(
+        AGENTS,
+        library,
+        "instructions/lib/AGENTS.md",
+        &[("content.md", rules)],
+    );
+    let fresh = Home::new();
+    fresh.sign_in(&project.server.origin, json!({"write":true}));
+    assert_eq!(fresh.run(&checkout.root, &["link"]).code, 0);
+
+    let output = pull(&fresh, &checkout);
+    assert_eq!(output["yours"], json!(["lib/AGENTS.md"]));
+    assert_eq!(shown(&checkout.root), "?? lib/AGENTS.md\n");
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.delete(library);
+    let output = pull(&fresh, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    assert_eq!(checkout.read("lib/AGENTS.md"), rules);
+}
+
+/// A worktree's record follows it through `git worktree move`: pulls in
+/// other worktrees still tell what thencee wrote there from what is yours,
+/// and its own next pull, once linked at the new place, updates what thencee
+/// wrote instead of staging beside it.
+#[test]
+fn a_worktree_keeps_its_record_through_git_worktree_move() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let moved = checkout.root.with_file_name("app-moved");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "move",
+            other.to_str().unwrap(),
+            moved.to_str().unwrap(),
+        ],
+    );
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    assert_eq!(shown(&checkout.root), "");
+    assert_eq!(shown(&moved), "");
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    let output = home.run(&moved, &["pull", "--json"]).json();
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(
+        fs::read_to_string(moved.join("AGENTS.md")).unwrap(),
+        "Newer team rules.\n"
+    );
+}
+
+/// What `git add -A`, which assistants run, would add in `root`.
+fn would_add(root: &Path) -> Vec<String> {
+    git(root, &["add", "-A", "--dry-run"])
+        .lines()
+        .filter_map(|line| line.strip_prefix("add '")?.strip_suffix('\''))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether `git add -A` in `root` would add anything in `.thencee/`.
+fn adds_thencees_folder(root: &Path) -> bool {
+    would_add(root)
+        .iter()
+        .any(|path| path.starts_with(".thencee/"))
+}
+
+/// `.thencee/` is thencee's own folder, so it stays hidden in every worktree
+/// whatever lands in it, such as a Finder `.DS_Store` or a memory you edited:
+/// `git add -A` never commits the team's mirrored knowledge.
+#[test]
+fn thencees_folder_always_stays_hidden() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    checkout.write(".thencee/memory/.DS_Store", "Finder\n");
+    fs::write(other.join(".thencee/memory/index.md"), "My own index.\n").unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    assert!(checkout
+        .read(".git/info/exclude")
+        .contains("\n/.thencee/\n"));
+    for root in [&checkout.root, &other] {
+        assert!(!adds_thencees_folder(root), "{:?}", would_add(root));
+    }
+}
+
+/// A worktree with no record thencee can read, as one an earlier build
+/// pulled, has files in `.thencee/` that thencee can't tell from yours.
+/// `.thencee/` still stays in every block, as it does in a worktree where
+/// you changed a file there: nothing in it is yours to commit.
+#[test]
+fn thencees_folder_stays_in_every_block_without_a_record() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull_at(&home, &other);
+    fs::remove_file(
+        checkout
+            .root
+            .join(".git/worktrees/app-other/thencee/state.json"),
+    )
+    .unwrap();
+
+    pull(&home, &checkout);
+    pull_at(&home, &other);
+    let text = checkout.read(".git/info/exclude");
+    for root in [&checkout.root, &other] {
+        assert!(
+            block_lines(&text, root).contains(&"/.thencee/".to_owned()),
+            "{text}"
+        );
+    }
+}
+
+/// The lines of the block a pull in `root` wrote in `text`, Git's exclude
+/// file.
+fn block_lines(text: &str, root: &Path) -> Vec<String> {
+    let start = block(root);
+    text.lines()
+        .skip_while(|line| !line.starts_with(&start))
+        .skip(1)
+        .take_while(|line| *line != "# thencee: end")
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Git applies every block in every worktree. A file of yours in one
+/// worktree takes its path out of all of them, also the blocks of worktrees
+/// that didn't pull, so Git shows it and won't remove the worktree.
+#[test]
+fn a_file_of_yours_leaves_every_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let third = add_worktree(&home, &checkout, "app-third");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&third, &["pull"]).code, 0);
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains("\n/AGENTS.md\n"), "{text}");
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+    let removed = std::process::Command::new("git")
+        .args(["worktree", "remove", other.to_str().unwrap()])
+        .current_dir(&checkout.root)
+        .output()
+        .unwrap();
+    assert!(!removed.status.success());
+    assert!(other.join("AGENTS.md").exists());
+}
+
+/// A pull sees the files that are there when it runs. A file you add after
+/// a pull stays hidden until the next pull, in any worktree, finds it.
+#[test]
+fn a_file_added_after_a_pull_shows_once_a_pull_finds_it() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    assert_eq!(shown(&other), "");
+
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(output["staged"][0]["incoming"], "AGENTS.md.incoming");
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+}
+
+/// A skill folder thencee can't read whole counts as yours, as one with a
+/// link in it does: thencee never writes one.
+#[cfg(unix)]
+#[test]
+fn a_skill_folder_with_a_link_in_it_is_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    std::os::unix::fs::symlink("SKILL.md", other.join(".claude/skills/review/link.md")).unwrap();
+
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["leftVisible"],
+        json!([{"path":".claude/skills/review/","worktree":other.display().to_string()}])
+    );
+}
+
+/// A skill folder you added a file to is yours from the pull that finds it,
+/// and no block hides it, not even the block of a worktree where the folder
+/// is still thencee's.
+#[test]
+fn a_skill_folder_of_yours_leaves_every_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    pull(&home, &checkout);
+    assert_eq!(home.run(&other, &["pull"]).code, 0);
+    let added = ".claude/skills/review/local-config.json";
+    fs::write(other.join(added), "{\"mine\":true}\n").unwrap();
+    project.delete(SKILL);
+
+    let output = home.run(&other, &["pull", "--json"]).json();
+    assert_eq!(output["kept"][0]["reason"], "unrecorded");
+    let worktree = other.display().to_string();
+    assert_eq!(
+        output["leftVisible"],
+        json!([
+            {"path":".agents/skills/review/","worktree":worktree},
+            {"path":".claude/skills/review/","worktree":worktree},
+        ])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(!text.contains("/skills/review/\n"), "{text}");
+    assert!(shown(&other).contains(&format!("?? {added}\n")));
+}
+
+/// Exclude rules never hide a file Git tracks, so a file another worktree
+/// tracks at a path leaves the path in the blocks.
+#[test]
+fn a_file_tracked_in_another_worktree_keeps_its_path_hidden() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    git(&other, &["add", "AGENTS.md"]);
+    git(&other, &["commit", "--quiet", "-m", "Rules"]);
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["leftVisible"], json!([]));
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains("\n/AGENTS.md\n"), "{text}");
+    assert_eq!(untracked(&checkout), Vec::<String>::new());
+}
+
+/// An exclude file that is a link, or in a linked folder, may be shared by
+/// other repositories, so a pull leaves it as it is, says so, and still
+/// pulls. `.thencee/` stays hidden all the same.
+#[cfg(unix)]
+#[test]
+fn a_linked_exclude_file_is_left_alone() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let shared = checkout.root.with_file_name("shared");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("exclude"), "*.log\n").unwrap();
+    let info = checkout.root.join(".git/info");
+    fs::remove_file(info.join("exclude")).unwrap();
+    std::os::unix::fs::symlink(shared.join("exclude"), info.join("exclude")).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["warnings"],
+        json!([linked_note(&info.join("exclude"))])
+    );
+    assert_eq!(
+        fs::read_to_string(shared.join("exclude")).unwrap(),
+        "*.log\n"
+    );
+    assert!(checkout.root.join("AGENTS.md").exists());
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
+
+    fs::remove_file(info.join("exclude")).unwrap();
+    fs::rename(&info, shared.join("info")).unwrap();
+    std::os::unix::fs::symlink(shared.join("info"), &info).unwrap();
+    fs::write(shared.join("info/exclude"), "*.log\n").unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([linked_note(&info)]));
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
+    assert_eq!(
+        fs::read_to_string(shared.join("info/exclude")).unwrap(),
+        "*.log\n"
+    );
+    let left: Vec<String> = fs::read_dir(shared.join("info"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(left, ["exclude"]);
+}
+
+/// A pull keeps the exclude file's mode, such as 0664 in a repository
+/// shared with a group. One it creates gets 0644, as Git's template gives
+/// it, less what the umask takes away.
+#[cfg(unix)]
+#[test]
+fn a_pull_keeps_the_exclude_files_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let exclude = checkout.root.join(".git/info/exclude");
+    fs::set_permissions(&exclude, fs::Permissions::from_mode(0o664)).unwrap();
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    assert_eq!(mode(&exclude), 0o664);
+
+    fs::remove_file(&exclude).unwrap();
+    // A file created as most are: 0666, less what the umask takes away.
+    let usual = checkout.root.join(".git/usual");
+    fs::File::create(&usual).unwrap();
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    assert_eq!(mode(&exclude), mode(&usual) & 0o644);
+}
+
+/// A pull that can't update the exclude file says what that leaves: other
+/// pulled files may show, and files you changed may stay hidden, until a
+/// pull can. `.thencee/` stays hidden all the same.
+#[test]
+fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // One part at a time, so the path shows with Windows' separators there.
+    let info = checkout.root.join(".git").join("info");
+    fs::remove_dir_all(&info).unwrap();
+    fs::write(&info, "").unwrap();
+    let output = pull(&home, &checkout);
+    let warning = output["warnings"][0].as_str().unwrap();
+    assert!(
+        warning.starts_with(&format!(
+            "Couldn't update Git's exclude file: Can't create {}: ",
+            info.display()
+        )) && warning.ends_with(
+            ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
+             show as untracked, and files you changed may stay hidden."
+        ),
+        "{warning}"
+    );
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
+}
+
+/// In a repository shared with a group, the lock file beside Git's exclude
+/// file can be another member's, which only they can write. A pull still
+/// takes the lock and updates the exclude file.
+#[cfg(unix)]
+#[test]
+fn a_lock_file_only_another_member_can_write_doesnt_stop_a_pull() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let lock = checkout.root.join(".git/info/thencee-exclude.lock");
+    fs::write(&lock, "").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o444)).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["warnings"], json!([]));
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
+/// What a pull says when Git's exclude file, or its `info` folder, is the
+/// link at `link`.
+#[cfg(unix)]
+fn linked_note(link: &Path) -> String {
+    format!(
+        "Left Git's exclude file alone: {} is a link, which other repositories may \
+         share. The files thencee pulls outside .thencee/ show as untracked, and `git \
+         add -A` would add them.",
+        link.display()
+    )
+}
+
+/// Each pull keeps a `.gitignore` in `.thencee/` that hides everything
+/// there, so the folder stays hidden whatever happens to Git's exclude
+/// file. One you changed, or that Git tracks, stays as it is.
+#[test]
+fn thencees_folder_hides_itself() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+    fs::write(checkout.root.join(".git/info/exclude"), "").unwrap();
+    assert!(
+        !adds_thencees_folder(&checkout.root),
+        "{:?}",
+        would_add(&checkout.root)
+    );
+    fs::remove_file(checkout.root.join(".thencee/.gitignore")).unwrap();
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+
+    checkout.write(".thencee/.gitignore", "*\n!memory/\n");
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n!memory/\n");
+
+    git(&checkout.root, &["add", "--force", ".thencee/.gitignore"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Ignore"]);
+    fs::remove_file(checkout.root.join(".thencee/.gitignore")).unwrap();
+    pull(&home, &checkout);
+    assert!(!checkout.root.join(".thencee/.gitignore").exists());
+}
+
+/// A pull that can't write `.thencee/.gitignore`, here because `.thencee` is
+/// a file, says so and what hides the folder until then.
+#[test]
+fn a_pull_that_cant_hide_thencees_folder_says_so() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write(".thencee", "Mine.\n");
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([format!(
+            "Couldn't write .thencee/.gitignore: {} is a symlink or a file, so thencee left \
+             it alone. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
+            checkout.root.join(".thencee").display()
+        )])
+    );
+    assert_eq!(checkout.read(".thencee"), "Mine.\n");
+}
+
+/// Pulls in several worktrees at once keep each other's blocks: one pull at
+/// a time reads and writes the shared exclude file.
+#[test]
+fn pulls_at_once_keep_every_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let exclude = checkout.root.join(".git/info/exclude");
+    let original = fs::read_to_string(&exclude).unwrap();
+    let roots = [
+        checkout.root.clone(),
+        add_worktree(&home, &checkout, "app-other"),
+        add_worktree(&home, &checkout, "app-third"),
+    ];
+    for root in &roots {
+        assert_eq!(home.run(root, &["pull"]).code, 0);
+    }
+    for _ in 0..10 {
+        fs::write(&exclude, &original).unwrap();
+        std::thread::scope(|scope| {
+            for root in &roots {
+                let home = &home;
+                scope.spawn(move || {
+                    let run = home.run(root, &["pull"]);
+                    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+                });
+            }
+        });
+        let text = fs::read_to_string(&exclude).unwrap();
+        for root in &roots {
+            assert!(text.contains(&block(root)), "{text}");
+        }
+    }
+    // The lock's file stays, and no pull holds it.
+    let lock = fs::File::options()
+        .write(true)
+        .open(checkout.root.join(".git/info/thencee-exclude.lock"))
+        .unwrap();
+    assert!(lock.try_lock().is_ok());
+}
+
+/// Names and titles teammates set print on one line, without characters that
+/// reorder or hide text, and `--json` escapes DEL, the C1 controls and those
+/// characters.
+#[test]
+fn teammates_names_print_on_one_line() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let name = "Team\nRemoved 9 files.\u{202e}txt.exe\u{7f}";
+    let mut links = home.read_state("links.json");
+    links["links"][0]["projectName"] = json!(name);
+    fs::write(home.state("links.json"), links.to_string()).unwrap();
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stdout
+            .starts_with("Pulled Team Removed 9 files.txt.exe (repository “app”) into "),
+        "{}",
+        run.stdout
+    );
+    let run = home.run(&checkout.root, &["status"]);
+    assert!(
+        run.stdout.contains(" → Team Removed 9 files.txt.exe ("),
+        "{}",
+        run.stdout
+    );
+    let run = home.run(&checkout.root, &["status", "--json"]);
+    for (raw, escape) in [('\u{7f}', "\\u007f"), ('\u{202e}', "\\u202e")] {
+        assert!(
+            run.stdout.contains(escape) && !run.stdout.contains(raw),
+            "{}",
+            run.stdout
+        );
+    }
+    assert_eq!(run.json()["links"][0]["projectName"], name);
+}
+
+/// A staged copy of an item a pull leaves out, because access narrowed,
+/// stays, as the item's files do.
+#[test]
+fn staged_copies_of_items_left_out_stay() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".claude/skills/review/SKILL.md", "My own take.\n");
+    project.update(SKILL, &[("SKILL.md", "A newer team version.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["staged"][0]["incoming"],
+        ".thencee/incoming/skills/review"
+    );
+    let staged: BTreeMap<String, String> = files(&checkout.root)
+        .into_iter()
+        .filter(|(path, _)| path.starts_with(".thencee/incoming/skills/review/"))
+        .collect();
+    assert_eq!(staged.len(), 2);
+
+    project.hide(SKILL);
+    for _ in 0..2 {
+        let output = pull(&home, &checkout);
+        assert_eq!(output["removed"], json!([]));
+        assert!(
+            output["notInPull"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(".thencee/incoming/skills/review/")),
+            "{}",
+            output["notInPull"]
+        );
+        let now = files(&checkout.root);
+        for (path, hash) in &staged {
+            assert_eq!(now.get(path), Some(hash), "{path}");
+        }
+    }
+}
+
+/// An item left out of a pull whose files you deleted is forgotten: with
+/// nothing left to keep, the pull neither lists it nor records it.
+#[test]
+fn an_item_left_out_whose_files_you_deleted_is_forgotten() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    fs::remove_file(checkout.root.join(".codex/plans/ship.md")).unwrap();
+    project.hide(SHIP);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["notInPull"], json!([]));
+    let state = pull_state(&checkout);
+    for map in ["files", "items"] {
+        assert!(state[map].get(".codex/plans/ship.md").is_none(), "{state}");
+    }
+}
+
+#[cfg(unix)]
+fn make_pipe(path: &Path) {
+    let status = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// A link to a pipe at Claude's settings never blocks a pull: thencee can't
+/// tell where Claude keeps plans, so it skips them and says why.
+#[cfg(unix)]
+#[test]
+fn a_pipe_at_claudes_settings_is_never_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    fs::create_dir_all(checkout.root.join(".claude")).unwrap();
+    make_pipe(&checkout.root.join("pipe"));
+    std::os::unix::fs::symlink(
+        checkout.root.join("pipe"),
+        checkout.root.join(".claude/settings.json"),
+    )
+    .unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(
+        output["skipped"],
+        json!([{
+            "resourceId": DESIGN,
+            "title": "API design",
+            "reason": format!(
+                "Can't read {}: it isn't a regular file of at most 1 MiB",
+                checkout.root.join(".claude/settings.json").display()
+            ),
+        }])
+    );
+    assert!(checkout.root.join(".codex/plans/ship.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn pipes_at_destinations_are_never_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // A pipe where a plan goes, and a link to a pipe where AGENTS.md goes.
+    fs::create_dir_all(checkout.root.join(".codex/plans")).unwrap();
+    make_pipe(&checkout.root.join(".codex/plans/ship.md"));
+    make_pipe(&checkout.root.join("pipe"));
+    std::os::unix::fs::symlink(checkout.root.join("pipe"), checkout.root.join("AGENTS.md"))
+        .unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed: Vec<Value> = run.json()["failed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["path"].clone())
+        .collect();
+    assert_eq!(failed, [json!("AGENTS.md"), json!(".codex/plans/ship.md")]);
+    assert!(checkout.root.join("docs/CLAUDE.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_to_devices_are_never_read() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    fs::create_dir_all(checkout.root.join(".claude/plans/design")).unwrap();
+    std::os::unix::fs::symlink(
+        "/dev/zero",
+        checkout.root.join(".claude/plans/design/web.md"),
+    )
+    .unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.json()["failed"][0]["path"],
+        ".claude/plans/design/web.md"
+    );
+    assert!(checkout.root.join(".codex/plans/ship.md").exists());
+}

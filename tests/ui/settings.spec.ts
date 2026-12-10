@@ -826,8 +826,12 @@ test("sync offers exactly three single-select presets with revert and partial fa
   await button(settings, "Save changes").click();
   await expect(button(settings, "Save changes")).toBeDisabled();
   expect(
-    (await settingsCalls(page)).filter((call) => call.command === "configure"),
-  ).toHaveLength(1);
+    (await settingsCalls(page))
+      .filter((call) => call.command === "configure")
+      .map((call) => call.args.config),
+  ).toEqual([
+    expect.objectContaining({ syncMinutes: 5, syncMinutesChosen: true }),
+  ]);
 });
 
 test("newer memory edits are preferred by default and the saved choice survives reopening Settings", async ({
@@ -921,6 +925,75 @@ test("the saved memory conflict preference and both sync controls can change tog
   ).toHaveLength(1);
 });
 
+test("an interval moved to the new default says so until one is picked", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    interval: 5,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  const note = settings.getByText(
+    "Changed from 15 to 5 minutes, the new default.",
+  );
+  await expect(note).toBeVisible();
+  await expect(button(settings, "5 min")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(settings, "15 min").click();
+  await button(settings, "Save changes").click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await expect(note).toBeHidden();
+});
+
+test("choosing the interval the new default set ends its note", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page, {
+    interval: 5,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  const note = settings.getByText(
+    "Changed from 15 to 5 minutes, the new default.",
+  );
+  await expect(note).toBeVisible();
+  await expect(button(settings, "Save changes")).toBeDisabled();
+  await button(settings, "5 min").click();
+  await expect(note).toBeHidden();
+  await button(settings, "Save changes").click();
+  await expect(settings.getByRole("status")).toContainText(
+    "Sync preferences saved.",
+  );
+  await expect(note).toBeHidden();
+  expect(
+    (await settingsCalls(page))
+      .filter((call) => call.command === "configure")
+      .map((call) => call.args.config),
+  ).toEqual([
+    expect.objectContaining({ syncMinutes: 5, syncMinutesChosen: true }),
+  ]);
+});
+
+test("the note about the new default shows only while the interval is 5", async ({
+  page,
+}) => {
+  // An older Orka can save 15 again and drop the marker of a picked interval.
+  const settings = await settingsFixture(page, {
+    interval: 15,
+    intervalMigrated: true,
+  });
+  await button(settings, "Sync & startup").click();
+  await expect(button(settings, "15 min")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(settings.getByText(/the new default/)).toHaveCount(0);
+});
+
 test("changing only background sync preserves a legacy interval", async ({
   page,
 }) => {
@@ -931,6 +1004,7 @@ test("changing only background sync preserves a legacy interval", async ({
       "Current interval: 7 minutes. Kept until you choose a preset.",
     ),
   ).toBeVisible();
+  await expect(settings.getByText(/the new default/)).toHaveCount(0);
   await settings
     .getByRole("switch", { name: "Background sync", exact: true })
     .uncheck();

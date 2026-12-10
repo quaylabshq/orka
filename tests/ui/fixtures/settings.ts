@@ -116,6 +116,7 @@ export async function settingsFixture(
     queued?: boolean;
     pendingRequests?: boolean;
     interval?: number;
+    intervalMigrated?: boolean;
     devices?: "empty" | "unavailable";
     handoffs?:
       | "empty"
@@ -444,6 +445,7 @@ export async function settingsFixture(
       background: options.missingPreferences ? null : true,
       memoryNewestEditWins: options.memoryNewestEditWins,
       sessionFilesNoticePending: options.pendingSessionFilesNotice ?? false,
+      syncMinutesMigrated: options.intervalMigrated ?? false,
     };
     const catalog = {
       owner: user === "owner",

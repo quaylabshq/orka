@@ -1,6 +1,7 @@
 mod account_profile;
 mod agent_sessions;
 mod antigravity_sessions;
+mod app_record;
 mod attention;
 mod auth;
 mod bundles;
@@ -20,6 +21,7 @@ mod git_artifacts;
 mod global_skills;
 mod governance;
 mod handoffs;
+mod headless_sync;
 mod history;
 mod host;
 mod inbox;
@@ -67,6 +69,7 @@ mod skill_reconciliation;
 mod skill_usage;
 mod sources;
 mod sync;
+mod sync_heartbeat;
 mod sync_queue;
 mod sync_schedule;
 mod team_compact_session;
@@ -130,6 +133,13 @@ pub(crate) fn test_host() -> &'static dyn host::Host {
     &DesktopHost
 }
 
+/// Prepares the profile as the app starts, before anything syncs or a
+/// Settings save: an interval still on the former default moves to the
+/// current one.
+fn prepare_profile(db: &rusqlite::Connection) {
+    let _ = sync_schedule::adopt_default(db);
+}
+
 fn main() {
     host::register(&DesktopHost);
     let mut args = std::env::args().collect::<Vec<_>>();
@@ -143,6 +153,10 @@ fn main() {
         .is_some_and(|a| a == "--orka-clean-session-blobs")
     {
         std::process::exit(session_cleanup::run(&args[2..]));
+    }
+    // Before any lock: a mismatched account or service exits without touching files.
+    if let Some(code) = headless_sync::run(&mut args) {
+        std::process::exit(code);
     }
     let _storage = match session_cleanup::lock_runtime() {
         Ok(lock) => lock,
@@ -178,8 +192,7 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "--orka-plugin") {
-        #[cfg(unix)]
-        plugin_update::record_bridge();
+        app_record::record();
         if let Err(error) = plugin_mcp::run() {
             eprintln!("{error}");
             std::process::exit(1);
@@ -407,8 +420,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    #[cfg(unix)]
-    plugin_update::record_bridge();
+    app_record::record();
     let mut context = tauri::generate_context!();
     if profiles::current() != "default" {
         for window in &mut context.config_mut().app.windows {
@@ -426,7 +438,8 @@ fn main() {
             settings_lifecycle::install_quit_menu(_app.handle())?;
             #[cfg(target_os = "macos")]
             menu_bar::install(_app.handle())?;
-            db::open().map_err(std::io::Error::other)?;
+            let db = db::open().map_err(std::io::Error::other)?;
+            prepare_profile(&db);
             if let Err(e) = commands::ensure_agent() {
                 db::set(
                     &db::open().map_err(std::io::Error::other)?,

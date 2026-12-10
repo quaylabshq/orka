@@ -81,26 +81,29 @@ const javascript = (() => {
     rmSync(installRoot, { recursive: true, force: true });
   }
 })();
-const metadata = JSON.parse(
-  execFileSync(
-    "cargo",
-    [
-      "metadata",
-      "--locked",
-      "--format-version",
-      "1",
-      "--manifest-path",
-      "apps/mac/src-tauri/Cargo.toml",
-    ],
-    { encoding: "utf8", maxBuffer: 32_000_000 },
-  ),
-) as { packages: CargoPackage[] };
-const rust = metadata.packages
-  .filter((pkg) => pkg.source !== null)
-  .sort(
-    (a, b) =>
-      a.name.localeCompare(b.name) || a.version.localeCompare(b.version),
-  );
+// The desktop app and the thencee CLI each lock their own Cargo graph.
+const crates = new Map<string, CargoPackage>();
+for (const manifest of ["apps/mac/src-tauri/Cargo.toml", "cli/Cargo.toml"]) {
+  const metadata = JSON.parse(
+    execFileSync(
+      "cargo",
+      [
+        "metadata",
+        "--locked",
+        "--format-version",
+        "1",
+        "--manifest-path",
+        manifest,
+      ],
+      { encoding: "utf8", maxBuffer: 32_000_000 },
+    ),
+  ) as { packages: CargoPackage[] };
+  for (const pkg of metadata.packages)
+    if (pkg.source !== null) crates.set(`${pkg.name}@${pkg.version}`, pkg);
+}
+const rust = [...crates.values()].sort(
+  (a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version),
+);
 const row = (
   name: string,
   version: string,

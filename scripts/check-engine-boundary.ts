@@ -64,6 +64,7 @@ const engine = [
   "skill_usage",
   "sources",
   "sync",
+  "sync_heartbeat",
   "sync_queue",
   "sync_schedule",
   "team_compact_session",
@@ -77,12 +78,14 @@ const engine = [
 /** The app around the engine. `main` is the crate root. */
 const desktop = [
   "main",
+  "app_record",
   "auth",
   "bundles",
   "commands",
   "desktop_usage",
   "doctor",
   "env",
+  "headless_sync",
   "inbox",
   "main_window",
   "menu_bar",

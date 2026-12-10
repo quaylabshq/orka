@@ -65,8 +65,8 @@ struct Launcher {
     static func isHeadless(arguments: [String]) -> Bool {
         let command = arguments.dropFirst(arguments.first == "--profile" ? 2 : 0).first
         return [
-            "--orka-agent", "--orka-plugin", "--orka-open-session", "--orka-sync", "--orka-doctor",
-            "--orka-hook", "--orka-claude-worktree-hook", "--orka-claude-worktree-plugin",
+            "--orka-agent", "--orka-plugin", "--orka-open-session", "--orka-sync", "--orka-version",
+            "--orka-doctor", "--orka-hook", "--orka-claude-worktree-hook", "--orka-claude-worktree-plugin",
             "--orka-context", "--orka-env-test", "--orka-test", "--orka-clean-session-blobs",
         ].contains(command ?? "")
     }

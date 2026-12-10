@@ -1,0 +1,1294 @@
+//! Writes planned units into a checkout without losing local work, and keeps
+//! the record of what the last pull wrote in the checkout's own Git folder.
+//!
+//! A unit is written when it is missing, or when it still matches what the
+//! last pull wrote. Otherwise the local copy is kept and the incoming version
+//! is staged beside it: when someone changed it since the last pull, when
+//! thencee didn't write it, when Git tracks it, or when it needs review.
+//!
+//! A file is thencee's only once thencee wrote it, whatever it holds: one
+//! that already has the team's version, such as a file you shared, stays
+//! yours. Files of an item that this pull leaves out stay; only an upstream
+//! deletion, or a move to another destination, removes them, and only when
+//! nobody changed them.
+
+use crate::error::{Error, Result};
+use crate::files::{self, digest};
+use crate::git;
+use crate::layout::{Target, Unit, INCOMING_SKILLS};
+use crate::paths::{self, display};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// What the last pull wrote, by path relative to the checkout.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub root: String,
+    pub project_id: String,
+    #[serde(default)]
+    pub source_id: Option<String>,
+    pub pulled_at: String,
+    /// The files thencee wrote, with the hash it wrote.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// The incoming versions it staged, with their hashes.
+    #[serde(default)]
+    pub staged: BTreeMap<String, String>,
+    /// The shared item behind each file in `staged`: its path and the item's
+    /// resource ID.
+    #[serde(default)]
+    pub staged_items: BTreeMap<String, String>,
+    /// The shared item behind each file or skill folder in `files`, and
+    /// behind each staged copy you took, which stays yours: its path and the
+    /// item's resource ID.
+    #[serde(default)]
+    pub items: BTreeMap<String, String>,
+}
+
+/// Where the record of the last pull in the checkout at `root` is kept: in
+/// the checkout's own Git folder, `.git/thencee/` in a main checkout and
+/// `.git/worktrees/<name>/thencee/` in a linked worktree. So the record moves
+/// with the checkout, through `git worktree move`, a move by hand and `git
+/// worktree repair`, or a renamed folder, whatever home folder thencee runs
+/// with, and Git removes it with the worktree.
+fn record(root: &Path) -> Result<PathBuf> {
+    let folder = git::git_dir(root).ok_or("Can't find this checkout's Git folder")?;
+    Ok(folder.join("thencee").join("state.json"))
+}
+
+/// The record of the last pull in the checkout at `root`, if there is one.
+pub fn load(root: &Path) -> Result<Option<State>> {
+    paths::read_json(&record(root)?)
+}
+
+/// Keeps the record of the pull just made in the checkout at `root`. Pulls
+/// in other worktrees read it, also those of other users in a repository
+/// shared with a group, so it is not private.
+pub fn save(root: &Path, state: &State) -> Result<()> {
+    let path = record(root)?;
+    let folder = path.parent().ok_or("Missing parent folder")?;
+    fs::create_dir_all(folder)
+        .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(folder))))?;
+    let mut bytes = serde_json::to_vec_pretty(state).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    files::atomic(&path, &bytes)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// Changed locally since the last pull.
+    Changed,
+    /// Already there, and not written by thencee.
+    Unrecorded,
+    /// Tracked by Git.
+    Tracked,
+    /// The project reviews instruction changes first.
+    Review,
+}
+
+impl Reason {
+    pub fn key(self) -> &'static str {
+        match self {
+            Reason::Changed => "changed",
+            Reason::Unrecorded => "unrecorded",
+            Reason::Tracked => "tracked",
+            Reason::Review => "review",
+        }
+    }
+
+    pub fn describe(self) -> &'static str {
+        match self {
+            Reason::Changed => "changed since the last pull",
+            Reason::Unrecorded => "already there and not written by thencee",
+            Reason::Tracked => "tracked by Git",
+            Reason::Review => "the project reviews instruction changes first",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Added,
+    Updated,
+    Unchanged,
+    Staged(Staging),
+    Failed(String),
+}
+
+/// An incoming version waiting at `Unit::incoming`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Staging {
+    pub reason: Reason,
+    /// Whether it waits beside a local copy, rather than where the file goes.
+    pub beside: bool,
+    /// Whether an earlier pull staged this same version, which is still there.
+    pub again: bool,
+}
+
+pub struct Report {
+    pub state: State,
+    /// One outcome per unit, in unit order.
+    pub outcomes: Vec<Outcome>,
+    /// Files removed because their item was deleted upstream or moved.
+    pub removed: Vec<String>,
+    /// Items deleted upstream or moved whose old files stay. Those kept
+    /// because you added files to them are yours from then on.
+    pub kept: Vec<Kept>,
+    /// Files and skill folders of items this pull left out. They stay, and
+    /// stay recorded, as the app keeps files when access is hidden.
+    pub absent: Vec<String>,
+    /// Files and skill folders that already had the team version, but that
+    /// thencee didn't write and Git doesn't track, folders ending in `/`.
+    /// They stay yours.
+    pub yours: Vec<String>,
+}
+
+/// The old files of a deleted or moved item, kept together because one of
+/// them changed or is tracked by Git.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// The files and skill folders, folders ending in `/`.
+    pub paths: Vec<String>,
+    /// The file that kept them.
+    pub file: String,
+    pub reason: Reason,
+}
+
+enum Local {
+    Missing,
+    Files(BTreeMap<String, String>),
+}
+
+/// Applies `units` to `root`. `content` maps a hash to its verified bytes,
+/// `tracked` lists the paths Git tracks, relative to the checkout, and
+/// `deleted` holds the resource IDs of items deleted upstream.
+pub fn apply(
+    root: &Path,
+    units: &[Unit],
+    content: &HashMap<String, Vec<u8>>,
+    previous: &State,
+    tracked: &BTreeSet<String>,
+    deleted: &BTreeSet<String>,
+) -> Result<Report> {
+    let mut files = BTreeMap::new();
+    let mut staged = BTreeMap::new();
+    let mut staged_items = BTreeMap::new();
+    let mut items = BTreeMap::new();
+    let mut outcomes = Vec::new();
+    let mut identical = BTreeSet::new();
+    // The items whose skill folder another item now takes and you added a
+    // file to. That folder is yours, as a deleted skill's is: the item
+    // planned there is staged beside it, and nothing in it is recorded.
+    let taken: BTreeSet<&str> = units
+        .iter()
+        .filter_map(|unit| {
+            let before = previous.items.get(&unit.path)?;
+            (unit.resource_id.as_ref() != Some(before)).then_some(before.as_str())
+        })
+        .collect();
+    let yours: BTreeSet<&str> = previous
+        .items
+        .iter()
+        .filter(|(path, id)| {
+            taken.contains(id.as_str())
+                && shown(&previous.files, path).ends_with('/')
+                && matches!(
+                    added(root, path, &recorded(&previous.files, path)),
+                    Some((_, Reason::Unrecorded))
+                )
+        })
+        .map(|(_, id)| id.as_str())
+        .collect();
+    for unit in units {
+        let recorded = match previous.items.get(&unit.path) {
+            Some(id) if yours.contains(id.as_str()) => BTreeMap::new(),
+            _ => recorded(&previous.files, &unit.path),
+        };
+        let outcome = match apply_unit(root, unit, content, &recorded, tracked, &previous.staged) {
+            Ok(outcome) => outcome,
+            Err(error) => Outcome::Failed(error.message),
+        };
+        let written = match &outcome {
+            Outcome::Added | Outcome::Updated => targets(&unit.files),
+            // A file that already matched is thencee's only if thencee wrote
+            // it: the last pull did, or it was thencee's, a pull staged this
+            // version beside your changes, and you took it. The staged version
+            // of a file thencee never wrote stays yours once you take it.
+            Outcome::Unchanged if !recorded.is_empty() && took_staged(unit, &previous.staged) => {
+                targets(&unit.files)
+            }
+            Outcome::Unchanged => unit
+                .files
+                .iter()
+                .filter(|file| recorded.get(&file.path) == Some(&file.hash))
+                .map(|file| (file.path.clone(), file.hash.clone()))
+                .collect(),
+            Outcome::Staged(_) => {
+                let incoming = targets(&unit.incoming_files());
+                if let Some(id) = &unit.resource_id {
+                    staged_items.extend(incoming.keys().map(|path| (path.clone(), id.clone())));
+                }
+                staged.extend(incoming);
+                recorded
+            }
+            // What the last pull wrote and staged stays as it recorded it,
+            // so a staged copy with your edits stays one, whole.
+            Outcome::Failed(_) => {
+                let before = self::recorded(&previous.staged, &unit.incoming());
+                if let Some(id) = &unit.resource_id {
+                    staged_items.extend(before.keys().map(|path| (path.clone(), id.clone())));
+                }
+                staged.extend(before);
+                recorded
+            }
+        };
+        // A staged copy you took is still the item, as `share` counts it,
+        // for as long as it is here: a governed project's instruction files
+        // only ever arrive that way.
+        let id = unit.resource_id.as_ref();
+        let taken = match &outcome {
+            Outcome::Unchanged => {
+                staged_before(unit, &previous.staged) || previous.items.get(&unit.path) == id
+            }
+            Outcome::Staged(staging) => staging.beside && previous.items.get(&unit.path) == id,
+            _ => false,
+        };
+        if let Some(id) = id.filter(|_| !written.is_empty() || taken) {
+            items.insert(unit.path.clone(), id.clone());
+        }
+        // A shared item's file or skill folder that already has the team
+        // version, but that nothing here records, because thencee didn't
+        // write it and you didn't take it from a staged copy, such as one you
+        // shared, stays yours, and the summary says so. One Git tracks is
+        // yours as plainly, so it isn't named.
+        if id.is_some()
+            && outcome == Outcome::Unchanged
+            && !items.contains_key(&unit.path)
+            && !tracks(tracked, unit)
+        {
+            identical.insert(if unit.folder {
+                format!("{}/", unit.path)
+            } else {
+                unit.path.clone()
+            });
+        }
+        files.extend(written);
+        outcomes.push(outcome);
+    }
+
+    // What the last pull wrote that this one didn't write or keep again, and
+    // that is still there: a file that is gone has nothing left to keep.
+    let left = |path: &str| -> BTreeMap<String, String> {
+        recorded(&previous.files, path)
+            .into_iter()
+            .filter(|(file, _)| {
+                !files.contains_key(file)
+                    && !staged.contains_key(file)
+                    && fs::symlink_metadata(root.join(file)).is_ok()
+            })
+            .collect()
+    };
+    let mut planned: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    // Items with a place this pull didn't write.
+    let mut unwritten = BTreeSet::new();
+    for (unit, outcome) in units.iter().zip(&outcomes) {
+        if let Some(id) = &unit.resource_id {
+            planned.entry(id).or_default().insert(&unit.path);
+            if matches!(outcome, Outcome::Staged(_) | Outcome::Failed(_)) {
+                unwritten.insert(id.as_str());
+            }
+        }
+    }
+    let mut gone: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut absent = Vec::new();
+    let mut carried = BTreeMap::new();
+    for (path, id) in &previous.items {
+        let destinations = planned.get(id.as_str());
+        // Planned at the same place again: the unit's outcome decided.
+        if destinations.is_some_and(|paths| paths.contains(path.as_str())) {
+            continue;
+        }
+        let left = left(path);
+        if left.is_empty() {
+            continue;
+        }
+        // An old copy that stays recorded below never takes a place this
+        // pull recorded for another item, such as a new skill of the same
+        // name.
+        if deleted.contains(id) || destinations.is_some() && !unwritten.contains(id.as_str()) {
+            gone.entry(id).or_default().push(path);
+        } else if destinations.is_some() {
+            // Moved, but not yet written at its new place: the old copy
+            // stays, and stays recorded, until it is.
+            items.entry(path.clone()).or_insert_with(|| id.clone());
+            carried.extend(left);
+        } else {
+            absent.push(shown(&previous.files, path));
+            items.entry(path.clone()).or_insert_with(|| id.clone());
+            carried.extend(left);
+        }
+    }
+
+    // A deleted or moved item goes as a whole, or stays as a whole when one
+    // of its files changed or is tracked, as the app removes a skill folder.
+    let mut removed = Vec::new();
+    let mut kept = Vec::new();
+    for (id, paths) in gone {
+        let left: BTreeMap<String, String> = paths.iter().flat_map(|path| left(path)).collect();
+        let mut present = Vec::new();
+        let mut blocker = None;
+        for (path, hash) in &left {
+            let found = compare(root, path, hash)?;
+            if tracked.contains(path) && found != Found::Missing {
+                blocker = Some((path.clone(), Reason::Tracked));
+            } else if found == Found::Different {
+                blocker = Some((path.clone(), Reason::Changed));
+            } else if found == Found::Same {
+                present.push(path);
+            }
+            if blocker.is_some() {
+                break;
+            }
+        }
+        // The app compares a skill folder whole (`sync::live_hash`), so a
+        // file you added to it keeps the folder too, also when another item,
+        // such as a new skill of the same name, is planned there now.
+        if blocker.is_none() {
+            blocker = paths
+                .iter()
+                .filter(|path| shown(&previous.files, path).ends_with('/'))
+                .find_map(|folder| added(root, folder, &left));
+        }
+        match blocker {
+            Some((file, reason)) => {
+                kept.push(Kept {
+                    paths: paths
+                        .iter()
+                        .map(|path| shown(&previous.files, path))
+                        .collect(),
+                    file,
+                    reason,
+                });
+                // A folder you added files to is yours from now on, so it is
+                // no longer recorded: Git shows it and no pull removes it.
+                if reason == Reason::Unrecorded {
+                    continue;
+                }
+                for path in paths {
+                    items
+                        .entry(path.to_owned())
+                        .or_insert_with(|| id.to_owned());
+                }
+                carried.extend(left);
+            }
+            None => {
+                for path in present {
+                    remove(root, path)?;
+                    removed.push(path.clone());
+                }
+            }
+        }
+    }
+    files.extend(carried);
+
+    for (path, hash) in &previous.staged {
+        if staged.contains_key(path) {
+            continue;
+        }
+        // A staged copy of an item this pull left out stays, as its files do.
+        let left_out = previous
+            .staged_items
+            .get(path)
+            .filter(|id| !planned.contains_key(id.as_str()) && !deleted.contains(id.as_str()));
+        if let Some(id) = left_out {
+            staged.insert(path.clone(), hash.clone());
+            staged_items.insert(path.clone(), id.clone());
+            let shown = shown_staged(path);
+            if !absent.contains(&shown) {
+                absent.push(shown);
+            }
+            continue;
+        }
+        if !files.contains_key(path)
+            && !tracked.contains(path)
+            && compare(root, path, hash)? == Found::Same
+        {
+            remove(root, path)?;
+        }
+    }
+    Ok(Report {
+        state: State {
+            root: previous.root.clone(),
+            project_id: previous.project_id.clone(),
+            source_id: previous.source_id.clone(),
+            pulled_at: previous.pulled_at.clone(),
+            files,
+            staged,
+            staged_items,
+            items,
+        },
+        outcomes,
+        removed,
+        kept,
+        absent,
+        yours: identical.into_iter().collect(),
+    })
+}
+
+fn targets(files: &[Target]) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|file| (file.path.clone(), file.hash.clone()))
+        .collect()
+}
+
+/// Whether the last pull staged exactly this version.
+fn staged_before(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
+    unit.files
+        .iter()
+        .zip(unit.incoming_files())
+        .all(|(file, incoming)| staged.get(&incoming.path) == Some(&file.hash))
+}
+
+/// Whether a local copy that matches this version is the staged copy,
+/// taken. A reviewed unit is never thencee's.
+fn took_staged(unit: &Unit, staged: &BTreeMap<String, String>) -> bool {
+    !unit.review && staged_before(unit, staged)
+}
+
+/// Whether Git tracks the unit's file, or a file in its folder.
+fn tracks(tracked: &BTreeSet<String>, unit: &Unit) -> bool {
+    let prefix = format!("{}/", unit.path);
+    tracked
+        .iter()
+        .any(|path| *path == unit.path || (unit.folder && path.starts_with(&prefix)))
+}
+
+/// The recorded files at `path`: the file itself, or the files in the folder.
+fn recorded(previous: &BTreeMap<String, String>, path: &str) -> BTreeMap<String, String> {
+    let prefix = format!("{path}/");
+    previous
+        .iter()
+        .filter(|(file, _)| *file == path || file.starts_with(&prefix))
+        .map(|(file, hash)| (file.clone(), hash.clone()))
+        .collect()
+}
+
+/// A file in a folder thencee wrote that isn't one of its `recorded` files,
+/// or the folder itself when it can't be read whole.
+fn added(
+    root: &Path,
+    folder: &str,
+    recorded: &BTreeMap<String, String>,
+) -> Option<(String, Reason)> {
+    match local(root, folder, true) {
+        Ok(Local::Files(current)) => current
+            .into_keys()
+            .find(|file| !recorded.contains_key(file))
+            .map(|file| (file, Reason::Unrecorded)),
+        Ok(Local::Missing) => None,
+        Err(_) => Some((format!("{folder}/"), Reason::Changed)),
+    }
+}
+
+/// A staged path as the summary shows it: a skill's staged copy as its folder.
+fn shown_staged(path: &str) -> String {
+    match path
+        .strip_prefix(&format!("{INCOMING_SKILLS}/"))
+        .and_then(|rest| rest.split_once('/'))
+    {
+        Some((name, _)) => format!("{INCOMING_SKILLS}/{name}/"),
+        None => path.to_owned(),
+    }
+}
+
+/// A recorded path as the summary shows it: folders end in `/`.
+fn shown(files: &BTreeMap<String, String>, path: &str) -> String {
+    let prefix = format!("{path}/");
+    if files.keys().any(|file| file.starts_with(&prefix)) {
+        prefix
+    } else {
+        path.to_owned()
+    }
+}
+
+fn apply_unit(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    recorded: &BTreeMap<String, String>,
+    tracked: &BTreeSet<String>,
+    before: &BTreeMap<String, String>,
+) -> Result<Outcome> {
+    let desired: BTreeMap<String, String> = unit
+        .files
+        .iter()
+        .map(|f| (f.path.clone(), f.hash.clone()))
+        .collect();
+    let staging = |reason, beside| -> Result<Outcome> {
+        let again = match stage(root, unit, content, before, tracked)? {
+            Staged::Written => false,
+            Staged::Already => staged_before(unit, before),
+            // Nothing new since the last pull: your edits to its copy stay.
+            Staged::Kept(_) if staged_before(unit, before) => true,
+            Staged::Kept(why) => return Ok(Outcome::Failed(not_staged(unit, why))),
+        };
+        Ok(Outcome::Staged(Staging {
+            reason,
+            beside,
+            again,
+        }))
+    };
+    let local = local(root, &unit.path, unit.folder)?;
+    let Local::Files(current) = &local else {
+        if unit.review {
+            return staging(Reason::Review, false);
+        }
+        write(root, unit, content, &BTreeMap::new())?;
+        return Ok(Outcome::Added);
+    };
+    if *current == desired {
+        return Ok(Outcome::Unchanged);
+    }
+    let reason = if unit.review {
+        Some(Reason::Review)
+    } else if tracks(tracked, unit) {
+        Some(Reason::Tracked)
+    } else if recorded.is_empty() {
+        Some(Reason::Unrecorded)
+    } else if current != recorded {
+        Some(Reason::Changed)
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return staging(reason, true);
+    }
+    write(root, unit, content, current)?;
+    Ok(Outcome::Updated)
+}
+
+/// The local copy of a file, or of a folder's files, at `relative`.
+fn local(root: &Path, relative: &str, folder: bool) -> Result<Local> {
+    let path = root.join(relative);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Local::Missing),
+        Err(error) => {
+            return Err(Error::failed(format!(
+                "Can't read {}: {error}",
+                display(&path)
+            )))
+        }
+    };
+    let blocked = || {
+        Error::failed(format!(
+            "{relative} is a symlink or not a {}, so thencee left it alone",
+            if folder { "folder" } else { "file" }
+        ))
+    };
+    if metadata.file_type().is_symlink() {
+        return Err(blocked());
+    }
+    if folder {
+        if !metadata.is_dir() {
+            return Err(blocked());
+        }
+        let hashes = files::folder_hashes(&path)?;
+        return Ok(Local::Files(
+            hashes
+                .into_iter()
+                .map(|(file, hash)| (format!("{relative}/{file}"), hash))
+                .collect(),
+        ));
+    }
+    if !metadata.is_file() {
+        return Err(blocked());
+    }
+    let bytes = fs::read(&path)
+        .map_err(|error| Error::failed(format!("Can't read {}: {error}", display(&path))))?;
+    Ok(Local::Files(BTreeMap::from([(
+        relative.to_owned(),
+        digest(&bytes),
+    )])))
+}
+
+fn bytes<'a>(content: &'a HashMap<String, Vec<u8>>, file: &Target) -> Result<&'a [u8]> {
+    content
+        .get(&file.hash)
+        .map(Vec::as_slice)
+        .ok_or_else(|| Error::failed(format!("Missing content for {}", file.path)))
+}
+
+/// Writes the unit. For a folder, files the last pull wrote that the new
+/// version no longer has are removed; `current` holds exactly those.
+fn write(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    current: &BTreeMap<String, String>,
+) -> Result<()> {
+    // Every file's bytes first, so a missing one changes nothing.
+    let bytes = unit
+        .files
+        .iter()
+        .map(|file| bytes(content, file))
+        .collect::<Result<Vec<_>>>()?;
+    for (file, bytes) in unit.files.iter().zip(bytes) {
+        if current.get(&file.path) != Some(&file.hash) {
+            files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
+        }
+    }
+    for path in current.keys() {
+        if !unit.files.iter().any(|file| file.path == *path) {
+            let path = root.join(path);
+            files::check_existing_directory(root, path.parent().ok_or("Missing parent folder")?)?;
+            fs::remove_file(&path).map_err(|error| {
+                Error::failed(format!("Can't remove {}: {error}", display(&path)))
+            })?;
+            prune(root, &path);
+        }
+    }
+    Ok(())
+}
+
+/// What staging found where `Unit::incoming` says.
+enum Staged {
+    /// It wrote the incoming version there.
+    Written,
+    /// The copy there already is the incoming version.
+    Already,
+    /// The copy there is tracked by Git, isn't one thencee staged, or changed
+    /// since it did, so it stays as it is.
+    Kept(Reason),
+}
+
+/// Writes the incoming version where `Unit::incoming` says. It replaces only
+/// a copy that an earlier pull staged and nobody changed since, the same
+/// check that decides whether a staged copy may be removed.
+fn stage(
+    root: &Path,
+    unit: &Unit,
+    content: &HashMap<String, Vec<u8>>,
+    before: &BTreeMap<String, String>,
+    tracked: &BTreeSet<String>,
+) -> Result<Staged> {
+    let wanted = unit.incoming_files();
+    let incoming_path = unit.incoming();
+    if let Local::Files(current) = local(root, &incoming_path, unit.folder)? {
+        if current == targets(&wanted) {
+            return Ok(Staged::Already);
+        }
+        let prefix = format!("{incoming_path}/");
+        let staged = recorded(before, &incoming_path);
+        if tracked
+            .iter()
+            .any(|path| *path == incoming_path || path.starts_with(&prefix))
+        {
+            return Ok(Staged::Kept(Reason::Tracked));
+        }
+        if staged.is_empty() {
+            return Ok(Staged::Kept(Reason::Unrecorded));
+        }
+        if current != staged {
+            return Ok(Staged::Kept(Reason::Changed));
+        }
+    }
+    let bytes = wanted
+        .iter()
+        .map(|file| bytes(content, file))
+        .collect::<Result<Vec<_>>>()?;
+    let incoming = root.join(unit.incoming());
+    if unit.folder && incoming.exists() {
+        files::check_existing_directory(root, &incoming)?;
+        fs::remove_dir_all(&incoming).map_err(|error| {
+            Error::failed(format!("Can't replace {}: {error}", display(&incoming)))
+        })?;
+    }
+    for (file, bytes) in wanted.iter().zip(bytes) {
+        files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
+    }
+    Ok(Staged::Written)
+}
+
+/// Why a newer incoming version couldn't be staged.
+fn not_staged(unit: &Unit, why: Reason) -> String {
+    let incoming = unit.incoming();
+    let found = match why {
+        Reason::Tracked => format!("Git tracks {incoming}"),
+        Reason::Changed => format!("{incoming} changed since thencee staged it"),
+        _ => format!("{incoming} is already there and thencee didn't write it"),
+    };
+    format!("{found}, so thencee left it alone and didn't stage the new team version. Move it aside and pull again.")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Found {
+    Missing,
+    Same,
+    Different,
+}
+
+/// Compares a recorded file with the checkout. Anything but a regular file
+/// in real folders counts as different, so it stays.
+fn compare(root: &Path, relative: &str, hash: &str) -> Result<Found> {
+    let path = root.join(relative);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Ok(Found::Different),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Found::Missing),
+        Err(error) => {
+            return Err(Error::failed(format!(
+                "Can't read {}: {error}",
+                display(&path)
+            )))
+        }
+    }
+    let parent = path.parent().ok_or("Missing parent folder")?;
+    if files::check_existing_directory(root, parent).is_err() {
+        return Ok(Found::Different);
+    }
+    let bytes = fs::read(&path)
+        .map_err(|error| Error::failed(format!("Can't read {}: {error}", display(&path))))?;
+    Ok(if digest(&bytes) == hash {
+        Found::Same
+    } else {
+        Found::Different
+    })
+}
+
+fn remove(root: &Path, relative: &str) -> Result<()> {
+    let path = root.join(relative);
+    fs::remove_file(&path)
+        .map_err(|error| Error::failed(format!("Can't remove {}: {error}", display(&path))))?;
+    prune(root, &path);
+    Ok(())
+}
+
+/// Removes folders left empty above a removed file, up to the checkout.
+fn prune(root: &Path, removed: &Path) {
+    let mut folder = removed.parent();
+    while let Some(current) = folder {
+        if current == root || !current.starts_with(root) || fs::remove_dir(current).is_err() {
+            break;
+        }
+        folder = current.parent();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::Kind;
+
+    fn file_unit(path: &str, body: &[u8]) -> (Unit, HashMap<String, Vec<u8>>) {
+        let hash = digest(body);
+        let unit = Unit {
+            kind: Kind::Memory,
+            resource_id: Some("r".into()),
+            title: path.into(),
+            path: path.into(),
+            folder: false,
+            files: vec![Target {
+                path: path.into(),
+                hash: hash.clone(),
+                executable: false,
+            }],
+            review: false,
+        };
+        (unit, HashMap::from([(hash, body.to_vec())]))
+    }
+
+    fn staged(reason: Reason) -> Outcome {
+        Outcome::Staged(Staging {
+            reason,
+            beside: true,
+            again: false,
+        })
+    }
+
+    fn run(
+        root: &Path,
+        units: &[Unit],
+        content: &HashMap<String, Vec<u8>>,
+        previous: &State,
+    ) -> Report {
+        apply(
+            root,
+            units,
+            content,
+            previous,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        )
+        .unwrap()
+    }
+
+    /// A one-file item with its own resource ID.
+    fn item(id: &str, path: &str, body: &[u8]) -> (Unit, HashMap<String, Vec<u8>>) {
+        let (mut unit, content) = file_unit(path, body);
+        unit.resource_id = Some(id.into());
+        (unit, content)
+    }
+
+    fn ids(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn writes_updates_and_keeps_local_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let path = ".thencee/memory/a.md";
+        let (first, content) = file_unit(path, b"one");
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&first),
+            &content,
+            &State::default(),
+        );
+        assert_eq!(report.outcomes, [Outcome::Added]);
+        assert_eq!(fs::read(root.path().join(path)).unwrap(), b"one");
+
+        // An unchanged file takes the new version.
+        let (second, content) = file_unit(path, b"two");
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&second),
+            &content,
+            &report.state,
+        );
+        assert_eq!(report.outcomes, [Outcome::Updated]);
+        assert_eq!(fs::read(root.path().join(path)).unwrap(), b"two");
+
+        // A local edit stays, and the incoming version waits beside it.
+        fs::write(root.path().join(path), "mine").unwrap();
+        let (third, content) = file_unit(path, b"three");
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&third),
+            &content,
+            &report.state,
+        );
+        assert_eq!(report.outcomes, [staged(Reason::Changed)]);
+        assert_eq!(fs::read(root.path().join(path)).unwrap(), b"mine");
+        assert_eq!(
+            fs::read(root.path().join(format!("{path}.incoming"))).unwrap(),
+            b"three"
+        );
+        // The record still holds what thencee wrote, so the edit stays visible next time.
+        assert_eq!(report.state.files[path], digest(b"two"));
+
+        // Taking the incoming version settles it: the staged copy goes away,
+        // and the file is thencee's again because thencee wrote that version.
+        fs::rename(
+            root.path().join(format!("{path}.incoming")),
+            root.path().join(path),
+        )
+        .unwrap();
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&third),
+            &content,
+            &report.state,
+        );
+        assert_eq!(report.outcomes, [Outcome::Unchanged]);
+        assert!(!root.path().join(format!("{path}.incoming")).exists());
+        assert_eq!(report.state.files[path], digest(b"three"));
+    }
+
+    #[test]
+    fn never_overwrites_unrecorded_or_tracked_files() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("AGENTS.md"), "local").unwrap();
+        let (unit, content) = file_unit("AGENTS.md", b"shared");
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&unit),
+            &content,
+            &State::default(),
+        );
+        assert_eq!(report.outcomes, [staged(Reason::Unrecorded)]);
+        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
+        assert!(report.state.files.is_empty());
+
+        let previous = State {
+            files: BTreeMap::from([("AGENTS.md".to_owned(), digest(b"local"))]),
+            ..State::default()
+        };
+        let tracked = BTreeSet::from(["AGENTS.md".to_owned()]);
+        let report = apply(
+            root.path(),
+            &[unit],
+            &content,
+            &previous,
+            &tracked,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert_eq!(report.outcomes, [staged(Reason::Tracked)]);
+        assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"local");
+    }
+
+    #[test]
+    fn review_units_are_only_staged() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut unit, content) = file_unit("CLAUDE.md", b"reviewed later");
+        unit.review = true;
+        let waiting = |again| {
+            [Outcome::Staged(Staging {
+                reason: Reason::Review,
+                beside: false,
+                again,
+            })]
+        };
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&unit),
+            &content,
+            &State::default(),
+        );
+        assert_eq!(report.outcomes, waiting(false));
+        assert!(!root.path().join("CLAUDE.md").exists());
+        assert!(root.path().join("CLAUDE.md.incoming").exists());
+        assert!(report.state.files.is_empty());
+
+        // The same version again leaves the staged copy as it is.
+        let report = run(root.path(), &[unit], &content, &report.state);
+        assert_eq!(report.outcomes, waiting(true));
+
+        // A newer one replaces it.
+        let (mut newer, content) = file_unit("CLAUDE.md", b"newer");
+        newer.review = true;
+        let report = run(root.path(), &[newer], &content, &report.state);
+        assert_eq!(report.outcomes, waiting(false));
+        assert_eq!(
+            fs::read(root.path().join("CLAUDE.md.incoming")).unwrap(),
+            b"newer"
+        );
+    }
+
+    /// A file that already matches the team version stays yours, whether
+    /// thencee holds nothing in the checkout yet or holds other files there:
+    /// nothing records it, the report names it, an upstream deletion leaves
+    /// it, and a later version waits beside it.
+    #[test]
+    fn identical_files_stay_yours() {
+        let (memory, memory_content) = item("m", ".thencee/memory/m.md", b"m");
+        for holding in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let mut content = memory_content.clone();
+            let held = if holding {
+                run(
+                    root.path(),
+                    std::slice::from_ref(&memory),
+                    &content,
+                    &State::default(),
+                )
+                .state
+            } else {
+                State::default()
+            };
+            let others: Vec<Unit> = if holding {
+                vec![memory.clone()]
+            } else {
+                Vec::new()
+            };
+            fs::write(root.path().join("AGENTS.md"), "shared").unwrap();
+            let (unit, more) = item("a", "AGENTS.md", b"shared");
+            content.extend(more);
+            // A file of thencee's own, such as the memory index, which no
+            // shared item stands behind, is never named.
+            fs::write(root.path().join("INDEX.md"), "index").unwrap();
+            let (mut index, more) = file_unit("INDEX.md", b"index");
+            index.resource_id = None;
+            content.extend(more);
+            let units = [others.clone(), vec![index, unit]].concat();
+            let report = run(root.path(), &units, &content, &held);
+            assert_eq!(report.outcomes.last(), Some(&Outcome::Unchanged));
+            assert!(!report.state.files.contains_key("AGENTS.md"));
+            assert!(!report.state.items.contains_key("AGENTS.md"));
+            assert_eq!(report.yours, ["AGENTS.md"]);
+
+            let report = apply(
+                root.path(),
+                &others,
+                &content,
+                &report.state,
+                &BTreeSet::new(),
+                &ids(&["a"]),
+            )
+            .unwrap();
+            assert!(report.removed.is_empty());
+            assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
+
+            let (newer, more) = item("a", "AGENTS.md", b"newer");
+            content.extend(more);
+            let units = [others, vec![newer]].concat();
+            let report = run(root.path(), &units, &content, &report.state);
+            assert_eq!(report.outcomes.last(), Some(&staged(Reason::Unrecorded)));
+            assert_eq!(fs::read(root.path().join("AGENTS.md")).unwrap(), b"shared");
+            // The summary lists it as staged instead.
+            assert!(report.yours.is_empty());
+        }
+    }
+
+    /// The staged version of a file thencee never wrote stays yours once
+    /// you take it, also where it is all thencee holds, on every later pull.
+    #[test]
+    fn a_staged_copy_you_take_stays_yours() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("AGENTS.md"), "mine").unwrap();
+        let (unit, content) = item("a", "AGENTS.md", b"shared");
+        let mut report = run(
+            root.path(),
+            std::slice::from_ref(&unit),
+            &content,
+            &State::default(),
+        );
+        assert_eq!(report.outcomes, [staged(Reason::Unrecorded)]);
+        fs::rename(
+            root.path().join("AGENTS.md.incoming"),
+            root.path().join("AGENTS.md"),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            report = run(
+                root.path(),
+                std::slice::from_ref(&unit),
+                &content,
+                &report.state,
+            );
+            assert_eq!(report.outcomes, [Outcome::Unchanged]);
+            assert!(report.state.files.is_empty());
+            // You chose it, so the report doesn't name it again.
+            assert!(report.yours.is_empty());
+        }
+    }
+
+    #[test]
+    fn items_left_out_of_a_pull_keep_their_files() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, content) = item("a", ".thencee/memory/a.md", b"a");
+        let report = run(root.path(), &[a], &content, &State::default());
+
+        // Hidden, outside a narrowed grant or skipped: absent, but not deleted.
+        let report = run(root.path(), &[], &content, &report.state);
+        assert!(report.removed.is_empty());
+        assert_eq!(report.absent, [".thencee/memory/a.md"]);
+        assert!(root.path().join(".thencee/memory/a.md").exists());
+        assert_eq!(report.state.items[".thencee/memory/a.md"], "a");
+
+        // It is still thencee's when it comes back.
+        let (a, content) = item("a", ".thencee/memory/a.md", b"a2");
+        let report = run(root.path(), &[a], &content, &report.state);
+        assert_eq!(report.outcomes, [Outcome::Updated]);
+        assert!(report.absent.is_empty());
+    }
+
+    #[test]
+    fn deleted_items_go_unless_changed_or_tracked() {
+        let root = tempfile::tempdir().unwrap();
+        let (a, content_a) = item("a", ".thencee/memory/x/a.md", b"a");
+        let (b, content_b) = item("b", ".thencee/memory/b.md", b"b");
+        let (c, content_c) = item("c", ".codex/plans/c.md", b"c");
+        let content: HashMap<_, _> = content_a
+            .into_iter()
+            .chain(content_b)
+            .chain(content_c)
+            .collect();
+        let report = run(root.path(), &[a, b, c], &content, &State::default());
+        fs::write(root.path().join(".thencee/memory/b.md"), "edited").unwrap();
+        let tracked = BTreeSet::from([".codex/plans/c.md".to_owned()]);
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &tracked,
+            &ids(&["a", "b", "c"]),
+        )
+        .unwrap();
+        assert_eq!(report.removed, [".thencee/memory/x/a.md"]);
+        assert!(!root.path().join(".thencee/memory/x").exists());
+        assert_eq!(
+            report.kept,
+            [
+                Kept {
+                    paths: vec![".thencee/memory/b.md".into()],
+                    file: ".thencee/memory/b.md".into(),
+                    reason: Reason::Changed
+                },
+                Kept {
+                    paths: vec![".codex/plans/c.md".into()],
+                    file: ".codex/plans/c.md".into(),
+                    reason: Reason::Tracked
+                },
+            ]
+        );
+        assert!(root.path().join(".thencee/memory/b.md").exists());
+        assert!(root.path().join(".codex/plans/c.md").exists());
+        assert!(report.absent.is_empty());
+    }
+
+    #[test]
+    fn moved_items_leave_their_old_place() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, content) = item("p", ".codex/plans/pi.md", b"plan");
+        let report = run(root.path(), &[old], &content, &State::default());
+        let (new, content) = item("p", ".thencee/plans/pi.md", b"plan");
+        let report = run(root.path(), &[new], &content, &report.state);
+        assert_eq!(report.outcomes, [Outcome::Added]);
+        assert_eq!(report.removed, [".codex/plans/pi.md"]);
+        assert!(!root.path().join(".codex").exists());
+        assert_eq!(
+            report.state.items,
+            BTreeMap::from([(".thencee/plans/pi.md".to_owned(), "p".to_owned())])
+        );
+    }
+
+    #[test]
+    fn a_deleted_skill_stays_whole_when_one_file_changed() {
+        let root = tempfile::tempdir().unwrap();
+        let units: Vec<Unit> = [".agents/skills/review", ".claude/skills/review"]
+            .into_iter()
+            .map(|folder| Unit {
+                kind: Kind::Skill,
+                resource_id: Some("s".into()),
+                title: "review".into(),
+                path: folder.into(),
+                folder: true,
+                files: [("SKILL.md", b"skill".as_slice()), ("run.sh", b"run")]
+                    .iter()
+                    .map(|(name, body)| Target {
+                        path: format!("{folder}/{name}"),
+                        hash: digest(body),
+                        executable: false,
+                    })
+                    .collect(),
+                review: false,
+            })
+            .collect();
+        let content = HashMap::from([
+            (digest(b"skill"), b"skill".to_vec()),
+            (digest(b"run"), b"run".to_vec()),
+        ]);
+        let report = run(root.path(), &units, &content, &State::default());
+        fs::write(root.path().join(".claude/skills/review/run.sh"), "mine").unwrap();
+        let deleted = ids(&["s"]);
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &BTreeSet::new(),
+            &deleted,
+        )
+        .unwrap();
+        assert!(report.removed.is_empty());
+        assert_eq!(
+            report.kept,
+            [Kept {
+                paths: vec![
+                    ".agents/skills/review/".into(),
+                    ".claude/skills/review/".into()
+                ],
+                file: ".claude/skills/review/run.sh".into(),
+                reason: Reason::Changed,
+            }]
+        );
+        assert!(root.path().join(".agents/skills/review/run.sh").exists());
+        assert!(root.path().join(".claude/skills/review/SKILL.md").exists());
+        assert_eq!(report.state.items.len(), 2);
+
+        // Once the change is undone, the whole skill goes.
+        fs::write(root.path().join(".claude/skills/review/run.sh"), "run").unwrap();
+        let report = apply(
+            root.path(),
+            &[],
+            &content,
+            &report.state,
+            &BTreeSet::new(),
+            &deleted,
+        )
+        .unwrap();
+        assert_eq!(report.removed.len(), 4);
+        assert!(!root.path().join(".agents").exists());
+        assert!(!root.path().join(".claude").exists());
+        assert!(report.state.files.is_empty());
+    }
+
+    #[test]
+    fn folders_update_as_a_unit() {
+        let root = tempfile::tempdir().unwrap();
+        let unit = |files: &[(&str, &[u8])]| {
+            let targets = files
+                .iter()
+                .map(|(path, body)| Target {
+                    path: format!(".claude/skills/review/{path}"),
+                    hash: digest(body),
+                    executable: false,
+                })
+                .collect();
+            let content = files
+                .iter()
+                .map(|(_, body)| (digest(body), body.to_vec()))
+                .collect::<HashMap<_, _>>();
+            (
+                Unit {
+                    kind: Kind::Skill,
+                    resource_id: Some("s".into()),
+                    title: "review".into(),
+                    path: ".claude/skills/review".into(),
+                    folder: true,
+                    files: targets,
+                    review: false,
+                },
+                content,
+            )
+        };
+        let (first, content) = unit(&[("SKILL.md", b"v1"), ("old.md", b"old")]);
+        let report = run(root.path(), &[first], &content, &State::default());
+        assert_eq!(report.outcomes, [Outcome::Added]);
+
+        let (second, content) = unit(&[("SKILL.md", b"v2")]);
+        let report = run(
+            root.path(),
+            std::slice::from_ref(&second),
+            &content,
+            &report.state,
+        );
+        assert_eq!(report.outcomes, [Outcome::Updated]);
+        assert!(!root.path().join(".claude/skills/review/old.md").exists());
+
+        fs::write(root.path().join(".claude/skills/review/notes.md"), "mine").unwrap();
+        let (third, content) = unit(&[("SKILL.md", b"v3")]);
+        let report = run(root.path(), &[third], &content, &report.state);
+        assert_eq!(report.outcomes, [staged(Reason::Changed)]);
+        assert_eq!(
+            fs::read(root.path().join(".thencee/incoming/skills/review/SKILL.md")).unwrap(),
+            b"v3"
+        );
+        assert_eq!(
+            fs::read(root.path().join(".claude/skills/review/SKILL.md")).unwrap(),
+            b"v2"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_destinations_are_left_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".thencee")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join(".thencee/memory")).unwrap();
+        let (unit, content) = file_unit(".thencee/memory/a.md", b"a");
+        let report = run(root.path(), &[unit], &content, &State::default());
+        assert!(matches!(report.outcomes[0], Outcome::Failed(_)));
+        assert!(fs::read_dir(outside.path()).unwrap().next().is_none());
+    }
+}

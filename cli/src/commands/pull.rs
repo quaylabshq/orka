@@ -1,0 +1,626 @@
+use super::{current_checkout, linked_here, now, one_line, Output, Signed};
+use crate::api::Api;
+use crate::apply::{self, Outcome, State};
+use crate::config;
+use crate::desktop;
+use crate::error::{Error, Result};
+use crate::exclude;
+use crate::files::digest;
+use crate::git;
+use crate::layout::{self, Target, Unit};
+use crate::memory;
+use crate::paths::display;
+use crate::snapshot;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub fn pull() -> Result<Output> {
+    desktop::refuse_writes()?;
+    let mut signed = Signed::load(linked_here()?.as_deref())?;
+    let root = current_checkout()?;
+    let link = config::link_for(&root)?.ok_or_else(|| {
+        Error::failed("This checkout isn't linked to a project. Run `thencee link` first.")
+    })?;
+    if link.server != signed.credential.server {
+        return Err(Error::failed(format!(
+            "This checkout is linked on {}, but thencee is signed in to {}. Run `thencee link` again.",
+            link.server, signed.credential.server
+        )));
+    }
+    if let Some(linked) = &link.account_id {
+        if signed.account()?.is_some_and(|account| &account != linked) {
+            return Err(Error::failed(
+                "This checkout was linked by another account. Run `thencee link` again.",
+            ));
+        }
+    }
+    let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
+    let source = json!(link.source_id);
+    let resources: Vec<Value> = snapshot
+        .resources
+        .into_iter()
+        .filter(|resource| matches!(resource["kind"].as_str(), Some("memory" | "skill" | "plan")))
+        .collect();
+    let mut plan = layout::plan(&root, &resources, &source, snapshot.governed);
+
+    let mut sizes = HashMap::new();
+    for file in resources
+        .iter()
+        .flat_map(|resource| resource["files"].as_array().into_iter().flatten())
+    {
+        if let (Some(hash), Some(size)) = (file["hash"].as_str(), file["size"].as_u64()) {
+            sizes.insert(hash.to_owned(), size);
+        }
+    }
+    // The index lists memories by their text, so it needs every memory's
+    // first file even when the memory itself was skipped.
+    let catalog_hashes: BTreeSet<String> = resources
+        .iter()
+        .filter(|r| {
+            r["kind"] == "memory"
+                && r["deleted"] == false
+                && r["sourceId"] == source
+                && r["access"]["mode"] != "hidden"
+        })
+        .filter_map(|r| r["files"][0]["hash"].as_str().map(str::to_owned))
+        .collect();
+    let Downloads {
+        mut content,
+        unusable,
+    } = download(
+        &signed.api,
+        &link.project_id,
+        &root,
+        &plan.units,
+        &catalog_hashes,
+        &sizes,
+    )?;
+    let texts: HashMap<String, String> = catalog_hashes
+        .iter()
+        .filter_map(|hash| {
+            let text = String::from_utf8(content.get(hash)?.clone()).ok()?;
+            Some((hash.clone(), text))
+        })
+        .collect();
+    let index = memory::index(&resources, &texts, &source, snapshot.governed).into_bytes();
+    let index_hash = digest(&index);
+    content.insert(index_hash.clone(), index);
+    plan.units.push(Unit {
+        kind: layout::Kind::Memory,
+        resource_id: None,
+        title: "Memory index".into(),
+        path: memory::INDEX_PATH.into(),
+        folder: false,
+        files: vec![Target {
+            path: memory::INDEX_PATH.into(),
+            hash: index_hash,
+            executable: false,
+        }],
+        review: false,
+    });
+
+    let previous = apply::load(&root)?.unwrap_or_default();
+    // Git is asked about every place this pull may write, stage or remove.
+    let mut places: Vec<String> = plan
+        .units
+        .iter()
+        .flat_map(|unit| [unit.path.clone(), unit.incoming()])
+        .collect();
+    places.extend(previous.items.keys().cloned());
+    places.extend(previous.files.keys().cloned());
+    places.extend(previous.staged.keys().cloned());
+    let tracked = git::tracked(&root, &pathspecs(&places))?;
+    // The feed keeps a deleted item as a tombstone for everyone who can still
+    // read it. An item that is simply missing, because access was hidden or
+    // the grant narrowed, keeps its files, as in the app.
+    let deleted: BTreeSet<String> = resources
+        .iter()
+        .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
+        .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
+        .collect();
+    let mut warnings = Vec::new();
+    // Before anything lands in `.thencee/`.
+    if let Err(error) = exclude::hide_own(&root, &tracked) {
+        warnings.push(format!(
+            "Couldn't write {}: {}. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
+            exclude::OWN_IGNORE,
+            error.message.trim_end_matches('.')
+        ));
+    }
+    let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
+    // A file that couldn't be downloaded fails only the items that need it.
+    for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
+        let reason = unit.files.iter().find_map(|file| {
+            let reason = unusable.get(&file.hash)?;
+            Some(format!("Couldn't download {}: {reason}", file.path))
+        });
+        if let (Outcome::Failed(message), Some(reason)) = (outcome, reason) {
+            *message = reason;
+        }
+    }
+    report.state.root = root.to_string_lossy().into_owned();
+    report.state.project_id = link.project_id.clone();
+    report.state.source_id = link.source_id.clone();
+    report.state.pulled_at = now();
+    apply::save(&root, &report.state)?;
+
+    let hidden = excluded(&report.state, &tracked);
+    // Read at the start of the pull, so this fails only if the file changed.
+    let linked: Vec<PathBuf> = config::links()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|link| PathBuf::from(link.root))
+        .collect();
+    let update = match exclude::link(&root) {
+        // Such a file stays as it is, however many pulls run.
+        Some(link) => Err(format!(
+            "Left Git's exclude file alone: {} is a link, which other repositories may share. The files thencee pulls outside .thencee/ show as untracked, and `git add -A` would add them.",
+            display(&link)
+        )),
+        None => exclude::update(&root, &hidden, &linked, |checkout| {
+            recorded(checkout, &root, &report.state)
+        })
+        .map_err(|error| {
+            format!(
+                "Couldn't update Git's exclude file: {}. Until a pull can update it, the files thencee pulls outside .thencee/ may show as untracked, and files you changed may stay hidden.",
+                error.message.trim_end_matches('.')
+            )
+        }),
+    };
+    let exclusion = match update {
+        Ok(update) => {
+            if update.unlocked {
+                warnings.push(
+                    "This file system can't lock Git's exclude file, so the pull updated it without waiting for pulls in other worktrees. If one ran at the same time, pull again.".to_owned(),
+                );
+            }
+            for path in &update.missing {
+                warnings.push(format!(
+                    "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it, then pull. If you deleted it, run `git worktree prune`.",
+                    display(path)
+                ));
+            }
+            Exclusion {
+                file: Some(display(&update.file)),
+                visible: update.visible,
+            }
+        }
+        Err(warning) => {
+            warnings.push(warning);
+            Exclusion {
+                file: None,
+                visible: Vec::new(),
+            }
+        }
+    };
+    Ok(summary(
+        &link,
+        &root,
+        snapshot.governed,
+        &plan,
+        &report,
+        exclusion,
+        warnings,
+    ))
+}
+
+/// What thencee wrote or staged in `checkout`, by path with its hash, from
+/// the record of its last pull there: for `root`, the pull just made.
+/// `None` when there is no record it can read.
+fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<String, String>> {
+    let other: State;
+    let state = if checkout == root {
+        state
+    } else {
+        other = apply::load(checkout).ok()??;
+        &other
+    };
+    Some(
+        state
+            .files
+            .iter()
+            .chain(&state.staged)
+            .map(|(path, hash)| (path.clone(), hash.clone()))
+            .collect(),
+    )
+}
+
+/// What Git doesn't need to see: thencee's own folder, and each file it
+/// wrote or staged that Git doesn't track. A skill folder thencee wrote goes
+/// in whole unless Git tracks something inside it. A file that was already
+/// there is never recorded, so it never lands here.
+fn excluded(state: &State, tracked: &BTreeSet<String>) -> BTreeSet<String> {
+    let untracked = |path: &str| {
+        let folder = format!("{path}/");
+        !tracked
+            .iter()
+            .any(|file| file == path || file.starts_with(&folder))
+    };
+    let mut excluded = BTreeSet::from([exclude::OWN.to_owned()]);
+    for path in state.files.keys().chain(state.staged.keys()) {
+        if path.starts_with(exclude::OWN) {
+            continue;
+        }
+        let folder = state
+            .items
+            .keys()
+            .find(|item| path.starts_with(&format!("{item}/")));
+        match folder {
+            Some(folder) if untracked(folder) => excluded.insert(format!("{folder}/")),
+            _ if untracked(path) => excluded.insert(path.clone()),
+            _ => false,
+        };
+    }
+    excluded
+}
+
+/// What the pull did with Git's exclude file.
+struct Exclusion {
+    /// The file, when the pull could update it.
+    file: Option<String>,
+    /// The paths no block hides because a checkout has a file of yours
+    /// there, with that checkout.
+    visible: Vec<(String, PathBuf)>,
+}
+
+/// The paths to ask Git about, each once: `.thencee/` as one folder, and
+/// nothing inside a folder that is already asked about.
+fn pathspecs(paths: &[String]) -> BTreeSet<String> {
+    let all: BTreeSet<&str> = paths
+        .iter()
+        .map(|path| match path.strip_prefix(".thencee/") {
+            Some(_) => ".thencee",
+            None => path.as_str(),
+        })
+        .collect();
+    all.iter()
+        .filter(|path| {
+            !all.iter()
+                .any(|folder| path.starts_with(&format!("{folder}/")))
+        })
+        .map(|path| (*path).to_owned())
+        .collect()
+}
+
+/// The verified bytes of each file by hash, and why any other file can't be used.
+struct Downloads {
+    content: HashMap<String, Vec<u8>>,
+    unusable: HashMap<String, String>,
+}
+
+/// Gets the bytes for every file to write, reusing matching local copies and
+/// downloading each remaining blob once. Files that can't be used are left
+/// out, with the reason, so only the items that need them fail.
+fn download(
+    api: &Api,
+    project: &str,
+    root: &Path,
+    units: &[Unit],
+    extra: &BTreeSet<String>,
+    sizes: &HashMap<String, u64>,
+) -> Result<Downloads> {
+    let mut local: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for unit in units {
+        for (file, incoming) in unit.files.iter().zip(unit.incoming_files()) {
+            local
+                .entry(file.hash.as_str())
+                .or_default()
+                .extend([file.path.clone(), incoming.path]);
+        }
+    }
+    let mut content = HashMap::new();
+    let mut unusable = HashMap::new();
+    for hash in local
+        .keys()
+        .copied()
+        .chain(extra.iter().map(String::as_str))
+    {
+        if content.contains_key(hash) || unusable.contains_key(hash) {
+            continue;
+        }
+        let Some(&size) = sizes.get(hash) else {
+            unusable.insert(
+                hash.to_owned(),
+                "The service gave no size for it".to_owned(),
+            );
+            continue;
+        };
+        // Only a regular file of the right size is read: never a symlink,
+        // a pipe or a device, which could block or never end.
+        let reused = local.get(hash).into_iter().flatten().find_map(|path| {
+            let path = root.join(path);
+            let metadata = fs::symlink_metadata(&path).ok()?;
+            if !metadata.is_file() || metadata.len() != size {
+                return None;
+            }
+            let bytes = fs::read(&path).ok()?;
+            (digest(&bytes) == hash).then_some(bytes)
+        });
+        let fetched = match reused {
+            Some(bytes) => Ok(bytes),
+            None => api.blob(project, hash, size)?,
+        };
+        match fetched {
+            Ok(bytes) => {
+                content.insert(hash.to_owned(), bytes);
+            }
+            Err(reason) => {
+                unusable.insert(hash.to_owned(), reason);
+            }
+        }
+    }
+    Ok(Downloads { content, unusable })
+}
+
+#[derive(Default)]
+struct Counts {
+    added: usize,
+    updated: usize,
+    unchanged: usize,
+    staged: usize,
+    failed: usize,
+}
+
+fn rank(outcome: &Outcome) -> u8 {
+    match outcome {
+        Outcome::Unchanged => 0,
+        Outcome::Added => 1,
+        Outcome::Updated => 2,
+        Outcome::Staged(_) => 3,
+        Outcome::Failed(_) => 4,
+    }
+}
+
+fn summary(
+    link: &config::Link,
+    root: &Path,
+    governed: bool,
+    plan: &layout::Plan,
+    report: &apply::Report,
+    exclusion: Exclusion,
+    warnings: Vec<String>,
+) -> Output {
+    // One outcome per shared item: a skill's two copies count once, as the
+    // copy that needs the most attention.
+    let mut items: BTreeMap<(layout::Kind, String), &Outcome> = BTreeMap::new();
+    let mut staged = Vec::new();
+    let mut failed = Vec::new();
+    for (unit, outcome) in plan.units.iter().zip(&report.outcomes) {
+        if let Some(id) = &unit.resource_id {
+            let entry = items.entry((unit.kind, id.clone())).or_insert(outcome);
+            if rank(outcome) > rank(entry) {
+                *entry = outcome;
+            }
+        }
+        match outcome {
+            Outcome::Staged(staging) => staged.push(json!({
+                "title": unit.title,
+                "path": unit.path,
+                "incoming": unit.incoming(),
+                "reason": staging.reason.key(),
+                "detail": staging.reason.describe(),
+                "localCopy": staging.beside,
+                "stagedBefore": staging.again,
+            })),
+            Outcome::Failed(reason) => {
+                failed.push(json!({"title":unit.title,"path":unit.path,"reason":reason}))
+            }
+            _ => {}
+        }
+    }
+    let mut counts: BTreeMap<layout::Kind, Counts> = BTreeMap::new();
+    for ((kind, _), outcome) in items {
+        let count = counts.entry(kind).or_default();
+        match outcome {
+            Outcome::Added => count.added += 1,
+            Outcome::Updated => count.updated += 1,
+            Outcome::Unchanged => count.unchanged += 1,
+            Outcome::Staged(_) => count.staged += 1,
+            Outcome::Failed(_) => count.failed += 1,
+        }
+    }
+
+    let repository = link
+        .source_name
+        .as_deref()
+        .map(|name| format!(" (repository “{}”)", one_line(name)))
+        .unwrap_or_default();
+    let mut text = format!(
+        "Pulled {}{repository} into {}.\n",
+        one_line(&link.project_name),
+        display(root)
+    );
+    let mut kinds = serde_json::Map::new();
+    for kind in [
+        layout::Kind::Memory,
+        layout::Kind::Instruction,
+        layout::Kind::Skill,
+        layout::Kind::Plan,
+    ] {
+        let count = counts.remove(&kind).unwrap_or_default();
+        let parts: Vec<String> = [
+            (count.added, "added"),
+            (count.updated, "updated"),
+            (count.unchanged, "unchanged"),
+            (count.staged, "staged"),
+            (count.failed, "failed"),
+        ]
+        .into_iter()
+        .filter(|(number, _)| *number > 0)
+        .map(|(number, label)| format!("{number} {label}"))
+        .collect();
+        text.push_str(&format!(
+            "{}: {}\n",
+            kind.label(),
+            if parts.is_empty() {
+                "none".to_owned()
+            } else {
+                parts.join(", ")
+            }
+        ));
+        kinds.insert(
+            kind.key().into(),
+            json!({"added":count.added,"updated":count.updated,"unchanged":count.unchanged,"staged":count.staged,"failed":count.failed}),
+        );
+    }
+    // Staged copies are listed once, by the pull that stages them.
+    let fresh = |beside: bool| {
+        staged
+            .iter()
+            .filter(move |item| item["localCopy"] == beside && item["stagedBefore"] == false)
+            .peekable()
+    };
+    let mut beside = fresh(true);
+    if beside.peek().is_some() {
+        text.push_str("Kept your version; the incoming version is next to it:\n");
+        for item in beside {
+            text.push_str(&format!(
+                "  {} → {} ({})\n",
+                item["path"].as_str().unwrap_or_default(),
+                item["incoming"].as_str().unwrap_or_default(),
+                item["detail"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    let mut review = fresh(false);
+    if review.peek().is_some() {
+        text.push_str("Staged for review:\n");
+        for item in review {
+            text.push_str(&format!(
+                "  {}: the team version is at {}\n",
+                item["path"].as_str().unwrap_or_default(),
+                item["incoming"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    if !report.yours.is_empty() {
+        text.push_str("Already the team version, but not written by thencee, so left as yours:\n");
+        for path in &report.yours {
+            text.push_str(&format!("  {path}\n"));
+        }
+    }
+    let waiting = staged
+        .iter()
+        .filter(|item| item["stagedBefore"] == true)
+        .count();
+    if waiting > 0 {
+        text.push_str(&format!(
+            "{waiting} incoming version{} from earlier pulls still wait{} next to your files.\n",
+            if waiting == 1 { "" } else { "s" },
+            if waiting == 1 { "s" } else { "" }
+        ));
+    }
+    if !report.removed.is_empty() {
+        text.push_str(&format!(
+            "Removed {} file{} of shared items that were deleted or moved.\n",
+            report.removed.len(),
+            if report.removed.len() == 1 { "" } else { "s" }
+        ));
+    }
+    if !report.kept.is_empty() {
+        text.push_str("Kept the old files of shared items that were deleted or moved:\n");
+        for kept in &report.kept {
+            let file = if kept.paths == [kept.file.as_str()] {
+                "it".to_owned()
+            } else {
+                kept.file.clone()
+            };
+            let why = match kept.reason {
+                apply::Reason::Tracked => format!("Git tracks {file}"),
+                apply::Reason::Unrecorded => format!(
+                    "you added {file}, so {} yours now",
+                    if kept.paths.len() == 1 {
+                        "it's"
+                    } else {
+                        "they're"
+                    }
+                ),
+                _ => format!("you changed {file}"),
+            };
+            text.push_str(&format!("  {} ({why})\n", kept.paths.join(", ")));
+        }
+    }
+    if !report.absent.is_empty() {
+        text.push_str("No longer in this pull; kept:\n");
+        for path in &report.absent {
+            text.push_str(&format!("  {path}\n"));
+        }
+    }
+    if !exclusion.visible.is_empty() {
+        text.push_str("Left visible to Git, because a worktree has a file of yours there:\n");
+        for (path, worktree) in &exclusion.visible {
+            text.push_str(&format!("  {path} (in {})\n", display(worktree)));
+        }
+    }
+    if !plan.skipped.is_empty() {
+        text.push_str("Skipped:\n");
+        for skipped in &plan.skipped {
+            text.push_str(&format!(
+                "  {}: {}\n",
+                one_line(&skipped.title),
+                skipped.reason
+            ));
+        }
+    }
+    if !failed.is_empty() {
+        text.push_str("Couldn't write:\n");
+        for item in &failed {
+            text.push_str(&format!(
+                "  {}: {}\n",
+                item["path"].as_str().unwrap_or_default(),
+                item["reason"].as_str().unwrap_or_default()
+            ));
+        }
+    }
+    for warning in &warnings {
+        text.push_str(&format!("Note: {warning}\n"));
+    }
+    let skipped: Vec<Value> = plan
+        .skipped
+        .iter()
+        .map(|item| json!({"resourceId":item.resource_id,"title":item.title,"reason":item.reason}))
+        .collect();
+    let kept: Vec<Value> = report
+        .kept
+        .iter()
+        .map(|kept| json!({"paths":kept.paths,"file":kept.file,"reason":kept.reason.key()}))
+        .collect();
+    let visible: Vec<Value> = exclusion
+        .visible
+        .iter()
+        .map(|(path, worktree)| json!({"path":path,"worktree":display(worktree)}))
+        .collect();
+    let output = Output::new(
+        text,
+        json!({
+            "project": {"id": link.project_id, "name": link.project_name},
+            "sourceId": link.source_id,
+            "root": display(root),
+            "governed": governed,
+            "kinds": kinds,
+            "staged": staged,
+            "yours": report.yours,
+            "removed": report.removed,
+            "kept": kept,
+            "notInPull": report.absent,
+            "skipped": skipped,
+            "failed": failed,
+            "leftVisible": visible,
+            "excludeFile": exclusion.file,
+            "warnings": warnings,
+        }),
+    );
+    if failed.is_empty() {
+        output
+    } else {
+        output.failing(Error::failed(format!(
+            "Couldn't write {} shared item{}. See \"failed\" for why.",
+            failed.len(),
+            if failed.len() == 1 { "" } else { "s" }
+        )))
+    }
+}

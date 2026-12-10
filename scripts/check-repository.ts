@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
+import { mirrorProblems, mirrorReport } from "./cli-mirror.js";
 
 const tracked = execFileSync("git", ["ls-files", "--cached", "-z"], {
   encoding: "utf8",
@@ -169,4 +170,7 @@ for (const path of files.filter((path) => /\.(md|html)$/.test(path)))
     !privateMetadata.test(readFileSync(path, "utf8")),
     `Review personal or internal metadata in ${path}`,
   );
+// An app change to code that thencee copies must reach the copy too.
+const mirror = mirrorProblems();
+assert.deepEqual(mirror, [], mirrorReport(mirror));
 console.log(`Repository boundaries passed for ${files.length} source files.`);

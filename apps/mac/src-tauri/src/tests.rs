@@ -3346,6 +3346,105 @@ for line in sys.stdin:
 }
 
 #[test]
+fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let configure = |config: Value| {
+        crate::commands::configure(config).unwrap();
+        db::get(&f.db, "config").unwrap()
+    };
+    let service = "https://service.example";
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    assert_eq!(configure(picked)["syncMinutesChosen"], true);
+    // Saving the same interval again, as sign-in does, keeps it picked.
+    let saved = configure(json!({"apiUrl":service,"syncMinutes":15}));
+    assert_eq!(saved["syncMinutesChosen"], true);
+    // An interval saved without being picked isn't.
+    let other = configure(json!({"apiUrl":service,"syncMinutes":5}));
+    assert_eq!(other.get("syncMinutesChosen"), None);
+}
+
+/// A profile still on 15 minutes, the former default, moves to five as the
+/// app starts, once. The move and the note that it happened are one write
+/// of the configuration, and a Settings save keeps the note.
+#[test]
+fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
+    use crate::sync_schedule::MIGRATED;
+    let f = Fixture::new();
+    let root = db::root().unwrap();
+    let service = "https://service.example";
+    let fifteen = json!({"apiUrl":service,"syncMinutes":15});
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    for (stored, moved) in [
+        (fifteen.clone(), true),
+        (json!({"apiUrl":service,"syncMinutes":1}), false),
+        (json!({"apiUrl":service,"syncMinutes":5}), false),
+        (picked, false),
+    ] {
+        db::set(&f.db, "config", &stored).unwrap();
+        crate::prepare_profile(&f.db);
+        let mut expected = stored.clone();
+        if moved {
+            expected["syncMinutes"] = json!(5);
+        }
+        expected[MIGRATED] = json!(moved);
+        assert_eq!(db::get(&f.db, "config").unwrap(), expected, "{stored}");
+        let snapshot = crate::commands::snapshot().unwrap();
+        assert_eq!(snapshot["syncMinutesMigrated"], moved, "{stored}");
+    }
+
+    // A profile without a configuration has nothing to move.
+    fs::remove_file(root.join("config.json")).unwrap();
+    crate::prepare_profile(&f.db);
+    assert_eq!(db::get(&f.db, "config").unwrap(), Value::Null);
+
+    // It moves once, so 15 saved again in Settings stays.
+    db::set(&f.db, "config", &fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    crate::commands::configure(fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    let config = db::get(&f.db, "config").unwrap();
+    assert_eq!(
+        (&config["syncMinutes"], &config[MIGRATED]),
+        (&json!(15), &json!(true))
+    );
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["syncMinutesMigrated"],
+        true
+    );
+}
+
+/// Only the app moves the interval, as it starts and before it takes a
+/// Settings save. The background worker, which may run in another process,
+/// never rewrites the configuration, so the two can't race.
+#[test]
+fn the_background_worker_leaves_the_former_default_interval_alone() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let fifteen = json!({"apiUrl":"https://service.example","syncMinutes":15});
+    db::set(&f.db, "config", &fifteen).unwrap();
+    db::set(&f.db, "background", &json!(false)).unwrap();
+    let worker = std::thread::spawn(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::sync::run_mode(true));
+    });
+    let started = std::time::Instant::now();
+    while db::get(&f.db, "daemon").unwrap()["running"] != true
+        && started.elapsed() < std::time::Duration::from_secs(10)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    worker.join().unwrap();
+
+    assert_eq!(db::get(&f.db, "daemon").unwrap()["running"], true);
+    assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
+}
+
+#[test]
 fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
     let _f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();
