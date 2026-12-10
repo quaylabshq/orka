@@ -698,8 +698,16 @@ pub enum InvitePreview {
         project_name: String,
         #[serde(rename = "expiresAt")]
         expires_at: String,
+        /// Who sent the invite and how many people the project has, when the server says.
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        teammates: Option<u64>,
     },
-    Unavailable,
+    Unavailable {
+        #[serde(rename = "invitedBy", skip_serializing_if = "Option::is_none")]
+        invited_by: Option<String>,
+    },
     Unsupported,
 }
 
@@ -736,6 +744,11 @@ impl InvitePreview {
         };
         let status = response.status().as_u16();
         let body: Value = response.json().await.unwrap_or(Value::Null);
+        let invited_by = body["invitedBy"]
+            .as_str()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
         Ok(match status {
             200 => Self::Available {
                 project_name: body["projectName"]
@@ -746,8 +759,10 @@ impl InvitePreview {
                     .as_str()
                     .ok_or("Unreadable invite preview")?
                     .into(),
+                invited_by,
+                teammates: body["teammates"].as_u64(),
             },
-            410 => Self::Unavailable,
+            410 => Self::Unavailable { invited_by },
             _ => Self::Unsupported,
         })
     }
@@ -807,9 +822,19 @@ mod invite_tests {
                 json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z"}),
             ),
             (
+                200,
+                r#"{"projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}"#,
+                json!({"status":"available","projectName":"Acme","expiresAt":"2027-01-02T03:04:05.000Z","invitedBy":"Maya","teammates":4}),
+            ),
+            (
                 410,
                 r#"{"error":"This invite is no longer valid. Ask the project owner for a new invite."}"#,
                 json!({"status":"unavailable"}),
+            ),
+            (
+                410,
+                r#"{"error":"Expired","invitedBy":" Maya "}"#,
+                json!({"status":"unavailable","invitedBy":"Maya"}),
             ),
             (
                 404,
