@@ -190,9 +190,9 @@ impl Heartbeat {
     }
 
     /// The line to note on this Mac when heartbeats start to fail, fail
-    /// another way, or go again, as other background work notes failures on
-    /// stderr. It says only how one failed, never what the service said or
-    /// anything else an error carries.
+    /// another way, or go again, which is when the service takes one, as
+    /// other background work notes failures on stderr. It says only how one
+    /// failed, never what the service said or anything else an error carries.
     fn note(&mut self, error: Option<&str>) -> Option<String> {
         let failing = error.map(|error| match SyncError(error).status() {
             Some(status) => format!("the service answered {status}"),
@@ -246,7 +246,12 @@ impl Heartbeat {
             None => return,
         }
         let sent = self.send().await;
-        if let Some(line) = self.note(sent.as_ref().err().map(String::as_str)) {
+        let noted = match &sent {
+            Ok(Some(_)) => self.note(None),
+            Ok(None) => None,
+            Err(error) => self.note(Some(error)),
+        };
+        if let Some(line) = noted {
             eprintln!("{line}");
         }
         match sent {

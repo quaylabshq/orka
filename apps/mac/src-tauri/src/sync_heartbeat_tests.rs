@@ -1133,6 +1133,33 @@ fn a_failing_heartbeat_is_noted_once_with_only_how_it_failed() {
     );
 }
 
+/// Heartbeats go again only once the service takes one, so a failure stays
+/// noted while none goes, as while the service takes none.
+#[tokio::test]
+async fn a_failing_heartbeat_is_noted_as_sent_again_only_once_one_goes() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    service.takes_heartbeats();
+    service.reply(404, json!({"error": "Not found"}));
+    heartbeat.beat().await;
+    let failed = Some("the service answered 404".to_owned());
+    assert_eq!(heartbeat.failing, failed);
+
+    // The service was rolled back to one without heartbeats.
+    due(&mut heartbeat);
+    service.reply(200, json!({"version": 1, "auth": {}}));
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT, INSTANCE]);
+    assert_eq!(heartbeat.failing, failed);
+
+    due(&mut heartbeat);
+    heartbeat.service = None;
+    service.takes_heartbeats();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+    assert_eq!(heartbeat.failing, None);
+}
+
 /// Another process holding the database doesn't stop a heartbeat: it goes
 /// without the outcomes and the run it would record, which go with the next.
 #[tokio::test]
