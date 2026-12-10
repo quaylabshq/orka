@@ -2605,6 +2605,36 @@ fn temporary(checkout: &Checkout) -> usize {
         .unwrap_or(0)
 }
 
+/// thencee's own files in `.thencee/`, as its `.gitignore`, go through
+/// `.thencee/tmp/` too, so a pull killed while it writes one leaves nothing
+/// anywhere else, and the next pull empties that folder.
+#[test]
+fn a_pull_killed_while_it_writes_its_own_files_leaves_nothing_behind() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    stopped_before_moving(&home, &checkout, ".thencee/.gitignore", "*\n", Stop::Kill);
+    let own = || -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(checkout.root.join(".thencee"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(own(), ["tmp"]);
+    assert_eq!(shown(&checkout.root), "");
+
+    pull(&home, &checkout);
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+    assert!(
+        own().iter().all(|name| !name.starts_with(".tmp")),
+        "{:?}",
+        own()
+    );
+    assert_eq!(shown(&checkout.root), "");
+}
+
 /// A pull writes each file in `.thencee/tmp/`, which Git never sees, and
 /// then moves it into place. So a pull killed on the way leaves no file Git
 /// can commit, and the next pull empties that folder.

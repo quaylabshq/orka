@@ -184,17 +184,16 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
     )
 }
 
-/// Like `create`, for a small file of thencee's own in `.thencee/`. Where
-/// the file system can't add a file without the risk of replacing one, as
-/// exFAT and FAT drives on macOS can't, it writes the file in place, still
-/// never replacing anything. A write cut short there leaves part of it.
-pub fn create_own(path: &Path, bytes: &[u8]) -> Result<bool> {
-    write(
-        path,
-        bytes,
-        Mode::CreateOwn,
-        path.parent().ok_or("Missing parent folder")?,
-    )
+/// Like `create`, for a small file of thencee's own in `.thencee/` of the
+/// checkout at `base`, written in `TEMP` first, as a pull writes the others.
+/// Where the file system can't add a file without the risk of replacing
+/// one, as exFAT and FAT drives on macOS can't, it writes the file in place,
+/// still never replacing anything. A write cut short there leaves part of
+/// it.
+pub fn create_own(base: &Path, path: &Path, bytes: &[u8]) -> Result<bool> {
+    let temp = base.join(TEMP);
+    safe_directory(base, &temp)?;
+    write(path, bytes, Mode::CreateOwn, &temp)
 }
 
 /// What `write` does with what is at its path.
@@ -254,7 +253,9 @@ fn write(path: &Path, bytes: &[u8], mode: Mode, temp: &Path) -> Result<bool> {
             )),
             _ => failed(error),
         })?;
-    } else if let Err(error) = persist_new(staged, path) {
+    } else if let Err(error) =
+        move_error_for_tests(path).map_or_else(|| persist_new(staged, path), Err)
+    {
         return match error.kind() {
             io::ErrorKind::AlreadyExists => Ok(false),
             io::ErrorKind::Unsupported if mode == Mode::CreateOwn => create_in_place(path, bytes),

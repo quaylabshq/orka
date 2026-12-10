@@ -181,7 +181,7 @@ pub fn checkout_id(root: &Path) -> Option<String> {
 pub fn mark(root: &Path, id: &str) -> Result<bool> {
     let path = root.join(CHECKOUT_ID);
     files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
-    files::create_own(&path, format!("{id}\n").as_bytes())
+    files::create_own(root, &path, format!("{id}\n").as_bytes())
 }
 
 /// Holds the checkout at `root` for one pull, so a second one there waits

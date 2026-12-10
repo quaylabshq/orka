@@ -35,7 +35,7 @@ pub fn hide_own(root: &Path, tracked: &BTreeSet<String>) -> Result<()> {
     }
     let path = root.join(OWN_IGNORE);
     files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
-    files::create_own(&path, b"*\n").map(|_| ())
+    files::create_own(root, &path, b"*\n").map(|_| ())
 }
 
 /// The exclude file of the checkout at `root`, or the `info` folder that
