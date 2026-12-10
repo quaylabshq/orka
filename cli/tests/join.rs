@@ -364,6 +364,31 @@ fn a_bare_token_goes_to_the_signed_in_server() {
     assert_eq!(server.find("POST", "/v2/invites/preview").len(), 1);
 }
 
+/// A bad `THENCEE_SERVER` is named, so it doesn't read as a bad invite, and
+/// its value isn't repeated, since it may hold a secret.
+#[test]
+fn a_bad_server_variable_is_named_without_its_value() {
+    let home = Home::new();
+    let browser = Browser::new(true);
+    for value in [
+        "api.tryorka.ai",
+        "https://user:hunter2@example.com",
+        "http://example.com",
+    ] {
+        let run = home.run_with(
+            &home.path,
+            &["join", TOKEN],
+            &[("THENCEE_SERVER", value), browser.variable()],
+        );
+        assert_eq!(run.code, 2, "{value}: {}{}", run.stdout, run.stderr);
+        assert_eq!(
+            run.stderr,
+            "thencee: THENCEE_SERVER isn't a valid server address. Set it to an https:// address, such as https://api.tryorka.ai.\n"
+        );
+        assert_eq!(browser.opened(), None);
+    }
+}
+
 #[test]
 fn a_token_in_the_environment_counts_once_its_server_accepts_it() {
     let server = service(self_hosted(), (200, preview()));

@@ -338,10 +338,19 @@ fn variable(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The server named by `THENCEE_SERVER`, if set.
+/// The server named by `THENCEE_SERVER`, if set. A bad one is named, so it
+/// doesn't read as a bad link or option, and its value isn't repeated, since
+/// it may hold a secret.
 pub fn server_variable() -> Result<Option<String>> {
     variable(SERVER_VARIABLE)
-        .map(|raw| config::server(&raw))
+        .map(|raw| {
+            config::server(&raw).map_err(|_| {
+                Error::usage(format!(
+                    "{SERVER_VARIABLE} isn't a valid server address. Set it to an https:// address, such as {}.",
+                    config::DEFAULT_SERVER
+                ))
+            })
+        })
         .transpose()
 }
 
