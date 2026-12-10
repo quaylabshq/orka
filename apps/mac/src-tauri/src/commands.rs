@@ -1735,6 +1735,7 @@ pub async fn retry_uploads(project_id: Option<String>) -> Result<()> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Background {
     Set,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     NeedsLoginItem,
 }
 #[tauri::command]
