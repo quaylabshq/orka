@@ -693,6 +693,50 @@ fn pushed_counts_only_uploads_sent_to_the_service() {
 }
 
 #[test]
+fn an_upload_waiting_for_the_owner_s_review_counts_as_pushed() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // An edit of a shared memory that the project's owner reviews first.
+    service.answer(
+        "GET /v2/projects/capabilities",
+        json!({"memoryDecisionPush": 1}),
+    );
+    let id = Uuid::new_v4().to_string();
+    let memory = Uuid::new_v4().to_string();
+    let bytes = b"# Launch\nShip on Friday.\n";
+    let resource = json!({"resourceId": memory, "projectId": project, "kind": "memory", "source": "shared", "logicalPath": "knowledge/launch.md", "title": "Launch", "deleted": false, "files": [{"path": "content.md", "executable": false, "size": bytes.len(), "hash": db::blob(bytes).unwrap()}]});
+    f.db.execute(
+        "INSERT INTO outbox(id,project,path,value) VALUES(?1,?2,'/v2/sync/push',?3)",
+        rusqlite::params![
+            id,
+            project,
+            json!({"id": id, "projectId": project, "resource": resource}).to_string()
+        ],
+    )
+    .unwrap();
+    service.answer(
+        "POST /v2/sync/push?memoryDecision=1",
+        json!({"status": "approval_required", "request": {"id": id, "projectId": project, "resourceId": memory, "decisionKind": "memory_conflict", "status": "pending"}}),
+    );
+
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["pushed"], 1, "{output}");
+    assert_eq!(output["projects"][0]["errors"], json!([]), "{output}");
+    let waiting: i64 =
+        f.db.query_row(
+            "SELECT count(*) FROM outbox WHERE id=?1 AND error=?2",
+            rusqlite::params![id, crate::selective_sharing::OWNER_DECISION_PENDING],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(waiting, 1, "the edit waits for the owner's decision");
+}
+
+#[test]
 fn a_failed_pass_exits_1() {
     let mut f = Fixture::new();
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1162,6 +1206,72 @@ fn project_finds_a_project_joined_since_the_last_full_pass() {
         output["projects"],
         json!([{"id": joined, "name": "joined", "pulled": 0, "pushed": 0, "conflicts": 0, "errors": []}])
     );
+}
+
+#[test]
+fn project_refuses_a_project_left_removed_or_archived() {
+    for state in ["left", "removed from this Mac", "archived"] {
+        let mut f = Fixture::new();
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
+        let mut listed = f.project.clone();
+        if state == "archived" {
+            listed["archivedAt"] = json!("2026-12-01T00:00:00Z");
+        }
+        let service = Service::start(if state == "left" {
+            Vec::new()
+        } else {
+            vec![listed]
+        });
+        let owner = sign_in(&mut f, &service.origin);
+        if state == "removed from this Mac" {
+            projects::remove_local(&f.db, &project).unwrap();
+        }
+        let request =
+            parse(&["--json", "--expect-account", &owner, "--project", &project]).unwrap();
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 1, "{state}: {output}");
+        assert_eq!(
+            output["error"]["message"],
+            "Project is removed, archived, or unavailable. Restore it in Settings → Projects first.",
+            "{state}"
+        );
+        let routes = service.routes();
+        assert!(
+            !routes
+                .iter()
+                .any(|route| route.contains(&project) || route.starts_with("POST /v2/sync/push")),
+            "{state}: {routes:?}"
+        );
+    }
+}
+
+#[test]
+fn project_leaves_onboarding_s_pending_folders_to_a_full_pass() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // Setup finished without connecting a folder it was asked to connect.
+    let folder = f.root.parent().unwrap().join("pending");
+    fs::create_dir(&folder).unwrap();
+    let scope = format!("{}:{}", json!(service.origin), json!(owner));
+    let draft = db::root()
+        .unwrap()
+        .join("onboarding-drafts")
+        .join(format!("{}.json", db::digest(scope.as_bytes())));
+    fs::create_dir_all(draft.parent().unwrap()).unwrap();
+    let pending = json!({"owner": owner, "service": service.origin, "draft": {"completedAt": "2026-12-10T00:00:00Z", "reviewed": true, "selected": [folder], "projects": [{"path": folder, "status": "error"}]}});
+    fs::write(&draft, pending.to_string()).unwrap();
+
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &project]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(fs::read(&draft).unwrap(), pending.to_string().into_bytes());
+
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    exit(&request.execute(proceed));
+    assert_ne!(fs::read(&draft).unwrap(), pending.to_string().into_bytes());
 }
 
 #[test]
