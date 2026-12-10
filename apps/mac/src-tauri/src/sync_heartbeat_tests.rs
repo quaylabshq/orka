@@ -19,12 +19,16 @@ const INSTANCE: &str = "GET /v2/instance";
 const REQUEST: &str = "1679091c-5a88-4faf-afb5-e6087eb1b2dc";
 const LATER: &str = "8f14e45f-ceea-467a-9575-2b1f2b5e6c9e";
 
+/// Something that happens on this Mac while the service handles a request.
+type Meanwhile = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
 /// A loopback service that answers each request with the next reply it was
 /// given, or 500 once there is none, and records the requests.
 struct Service {
     origin: String,
     seen: Arc<Mutex<Vec<(String, Value)>>>,
     replies: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    meanwhile: Meanwhile,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -34,12 +38,20 @@ impl Service {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let replies = Arc::new(Mutex::new(VecDeque::new()));
-        let (log, queue) = (Arc::clone(&seen), Arc::clone(&replies));
+        let meanwhile: Meanwhile = Arc::new(Mutex::new(None));
+        let (log, queue, event) = (
+            Arc::clone(&seen),
+            Arc::clone(&replies),
+            Arc::clone(&meanwhile),
+        );
         let task = tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
                 let mut socket = BufReader::new(socket);
                 let request = read_request(&mut socket).await;
                 log.lock().unwrap().push(request);
+                if let Some(event) = event.lock().unwrap().take() {
+                    event();
+                }
                 let next = queue.lock().unwrap().pop_front();
                 let (status, reply) = next.unwrap_or((500, json!({"error": "Unexpected request"})));
                 respond(socket, status, &reply).await;
@@ -49,12 +61,18 @@ impl Service {
             origin,
             seen,
             replies,
+            meanwhile,
             task,
         }
     }
 
     fn reply(&self, status: u16, body: Value) {
         self.replies.lock().unwrap().push_back((status, body));
+    }
+
+    /// Makes `event` happen while the service handles the next request.
+    fn meanwhile(&self, event: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some(Box::new(event));
     }
 
     /// The service that takes heartbeats, as `GET /v2/instance` answers.
@@ -741,6 +759,32 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
         next(&mut heartbeat, &service, json!({})).await["lastRun"]["trigger"],
         "manual"
     );
+}
+
+/// A job that finishes while a heartbeat is out is in the next heartbeat's
+/// run, and the run the service took isn't reported again.
+#[tokio::test]
+async fn a_job_that_finishes_during_a_heartbeat_is_in_the_next_run() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(&mut heartbeat, &service, vec![]).await;
+    finished(
+        &f.db,
+        &job(&id, Priority::Timer, "timer"),
+        &Ok(Outcome::Synced),
+    )
+    .unwrap();
+    service.meanwhile(move || {
+        let db = db::open().unwrap();
+        let job = job(&other, Priority::User, "sync now");
+        finished(&db, &job, &Ok(Outcome::Synced)).unwrap();
+    });
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(sent["lastRun"]["trigger"], "timer");
+
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(sent["lastRun"]["trigger"], "manual");
+    assert_eq!(sent["lastRun"]["projects"], 1);
 }
 
 /// A run reports a failure only while it lasts: a project's until a later
