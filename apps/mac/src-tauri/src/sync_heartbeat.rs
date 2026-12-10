@@ -186,10 +186,15 @@ impl Heartbeat {
     /// Sends a heartbeat when one is due, or early, at most every 10 seconds,
     /// when a job finished a sync request. A heartbeat that fails waits for
     /// the next regular one. None goes while no account is signed in, or
-    /// during onboarding, and it looks again a minute later.
+    /// during onboarding. Signed out, it looks only at which account is
+    /// selected, which needs no database, so a sign-in is heard at once.
+    /// During onboarding it looks again a minute later.
     async fn beat(&mut self) {
         let early = Instant::now() < self.due;
         if early && (Instant::now() < self.early || !self.outcome_ready()) {
+            return;
+        }
+        if !db::CacheScope::current().is_ok_and(|scope| scope.account().is_some()) {
             return;
         }
         if !signed_in() {

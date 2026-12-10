@@ -438,8 +438,9 @@ async fn a_heartbeat_refused_again_after_registering_waits_for_the_next() {
 }
 
 /// No heartbeat goes while no account is signed in, or during onboarding,
-/// as the worker doesn't sync then either. Until one may go, the heartbeat
-/// looks again a minute later, rather than every second.
+/// as the worker doesn't sync then either. Signed out, the heartbeat looks
+/// only at which account is selected, which needs no database, so it hears
+/// a sign-in at once. During onboarding it looks again a minute later.
 #[tokio::test]
 async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     let (f, service, mut heartbeat) = signed_in().await;
@@ -451,11 +452,7 @@ async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), Vec::<String>::new());
-
     start_session(&owner);
-    heartbeat.beat().await;
-    assert_eq!(service.routes(), Vec::<String>::new());
-    wait(&mut heartbeat, 60);
     heartbeat.beat().await;
     assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
 
@@ -464,6 +461,13 @@ async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     due(&mut heartbeat);
     heartbeat.beat().await;
     assert_eq!(service.routes(), Vec::<String>::new());
+    db::set(&db::open().unwrap(), "onboardingComplete", &json!(true)).unwrap();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+    wait(&mut heartbeat, 60);
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
 }
 
 /// A refusal that arrives after a switch to another account registers
