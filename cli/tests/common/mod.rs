@@ -262,7 +262,9 @@ impl Home {
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
         // The run gets none of your settings, and no browser of yours.
-        command.env_remove("BROWSER");
+        command
+            .env_remove("BROWSER")
+            .env_remove("THENCEE_TEST_CREATE_ERROR");
         for (name, value) in variables {
             command.env(name, value);
         }

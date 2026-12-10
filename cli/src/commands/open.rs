@@ -365,7 +365,12 @@ fn save_in(root: &Path, handoff: &Handoff) -> Result<(Saved, Option<String>)> {
     files::safe_directory(root, &folder)?;
     let path = folder.join(&handoff.filename);
     let markdown = handoff.markdown.as_bytes();
-    let before = !files::create(&path, markdown)?;
+    let before = !files::create(&path, markdown).map_err(|error| {
+        Error::failed(format!(
+            "{} Pass --out <file> to save the handoff to a file you name.",
+            error.message
+        ))
+    })?;
     // A symlink there isn't followed, whatever it leads to.
     let same = || {
         fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())

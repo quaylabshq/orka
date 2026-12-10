@@ -173,6 +173,24 @@ pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {
     write(path, bytes, false)
 }
 
+/// Renames `staged` to `path` only if nothing is there. Debug builds fail
+/// with the OS error that `THENCEE_TEST_CREATE_ERROR` names, as a file
+/// system without that rename would, since tests can't mount one.
+fn persist_new(staged: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    // Unit tests honour it in release builds too.
+    #[cfg(any(debug_assertions, test))]
+    if let Some(code) = std::env::var("THENCEE_TEST_CREATE_ERROR")
+        .ok()
+        .and_then(|code| code.parse().ok())
+    {
+        return Err(io::Error::from_raw_os_error(code));
+    }
+    staged
+        .persist_noclobber(path)
+        .map(drop)
+        .map_err(|error| error.error)
+}
+
 fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
     let parent = path.parent().ok_or("Missing parent folder")?;
     let failed =
@@ -205,10 +223,15 @@ fn write(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
     staged.as_file().sync_all().map_err(failed)?;
     if replace {
         staged.persist(path).map_err(|error| failed(error.error))?;
-    } else if let Err(error) = staged.persist_noclobber(path) {
-        return match error.error.kind() {
+    } else if let Err(error) = persist_new(staged, path) {
+        return match error.kind() {
             io::ErrorKind::AlreadyExists => Ok(false),
-            _ => Err(failed(error.error)),
+            // Writing in place instead could leave part of a file there.
+            io::ErrorKind::Unsupported => Err(Error::failed(format!(
+                "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT and FAT drives on macOS ({error}).",
+                display(path)
+            ))),
+            _ => Err(failed(error)),
         };
     }
     #[cfg(unix)]

@@ -652,6 +652,59 @@ fn saved_handoffs_stay_in_their_folder() {
     );
 }
 
+/// On a file system that can't rename a file only where its name is free,
+/// as exFAT and FAT drives on macOS can't, the rename fails with ENOTSUP.
+/// Writing in place instead could leave part of a handoff, which would
+/// later count as saved, so `open` says why it stopped and what to do.
+#[cfg(unix)]
+#[test]
+fn says_what_to_do_where_the_file_system_cant_save_safely() {
+    let server = service(handoff_for);
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"write":false}));
+    let checkout = Checkout::new("app", None);
+    link(&home, &checkout, &server.origin);
+    let unsupported = libc::ENOTSUP.to_string();
+    let variables = [("THENCEE_TEST_CREATE_ERROR", unsupported.as_str())];
+    let run = home.run_with(&checkout.root, &["open", session(), "--json"], &variables);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let path = saved(
+        &checkout,
+        &session_file(&format!("orka-handoff-{}", project()), session()),
+    );
+    run.fails_with(
+        "failed",
+        &format!(
+            "Can't write {}: its file system can't add a file without the risk of replacing one, as with exFAT and FAT drives on macOS (",
+            path.display()
+        ),
+    );
+    let message = run.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(
+        message.ends_with("). Pass --out <file> to save the handoff to a file you name."),
+        "{message}"
+    );
+    // Nothing is left there, not even the temporary file.
+    assert_eq!(
+        fs::read_dir(checkout.root.join(".thencee/handoffs"))
+            .unwrap()
+            .count(),
+        0
+    );
+
+    // --out replaces a file, which such a file system can do.
+    let run = home.run_with(
+        &checkout.root,
+        &["open", session(), "--out", "handoff.md", "--json"],
+        &variables,
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        fs::read_to_string(checkout.root.join("handoff.md")).unwrap(),
+        markdown()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn links_in_the_way_are_left_alone() {
