@@ -164,6 +164,8 @@ img.ob-home__status {
   background: var(--surface-secondary);
   box-shadow: none;
   color: var(--text-primary);
+  font-family: var(--onboarding-font-family);
+  font-optical-sizing: auto;
   translate: none;
   transform: none;
   outline: none;
@@ -287,6 +289,8 @@ img.ob-home__status {
   gap: 22px;
 }
 .ob-background .ob-background__title {
+  position: relative;
+  top: 1px;
   margin: 0;
   white-space: nowrap;
   font-size: var(--onboarding-modal-title-font-size);
