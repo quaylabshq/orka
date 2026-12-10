@@ -136,7 +136,8 @@ struct Heartbeat {
     failing: Option<String>,
 }
 
-/// An answer to a heartbeat, kept until this Mac records it.
+/// An answer to a heartbeat, kept until this Mac records it and refreshes
+/// the project list for the projects it names as joined.
 struct Unsaved {
     owner: String,
     origin: String,
@@ -144,6 +145,8 @@ struct Unsaved {
     /// What the heartbeat reported, which the answer says the service took.
     sent: Value,
     answer: Value,
+    /// Whether this Mac recorded the answer, and only the refresh is left.
+    recorded: bool,
 }
 
 impl Heartbeat {
@@ -278,6 +281,7 @@ impl Heartbeat {
                 at: Instant::now(),
                 sent: Value::Object(sent),
                 answer: answer.clone(),
+                recorded: false,
             });
             self.save(&scope, owner, origin);
         }
@@ -295,15 +299,17 @@ impl Heartbeat {
             kept.owner == owner && kept.origin == origin && kept.at.elapsed() < lifetime
         });
         let Ok(db) = patient(scope) else { return };
-        while !self.unsaved.is_empty() {
-            let kept = self.unsaved.remove(0);
+        while let Some(kept) = self.unsaved.first_mut() {
             // First, as the service hands out each request once.
-            let saved = answered(&db, &kept.sent, &kept.answer)
-                .and_then(|()| self.refresh(&db, owner, &kept.answer["joined"]));
-            if saved.is_err() {
-                self.unsaved.insert(0, kept);
+            if !kept.recorded && answered(&db, &kept.sent, &kept.answer).is_err() {
                 break;
             }
+            kept.recorded = true;
+            let joined = kept.answer["joined"].clone();
+            if self.refresh(&db, owner, &joined).is_err() {
+                break;
+            }
+            self.unsaved.remove(0);
         }
         if let Ok(requests) = load(&db) {
             self.holding = !requests.is_empty();

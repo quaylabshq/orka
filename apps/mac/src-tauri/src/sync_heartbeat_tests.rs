@@ -1079,6 +1079,46 @@ async fn an_answer_recorded_while_the_database_is_held_is_recorded_later() {
     assert_eq!(queue(&f), [(id, 2, REQUESTED.to_owned())]);
 }
 
+/// An answer is recorded before the project list refreshes, as the service
+/// hands out each request once. A refresh that fails goes again with the
+/// next heartbeat, which doesn't record the answer a second time.
+#[tokio::test]
+async fn an_answer_is_recorded_before_the_project_list_refreshes() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    let other = add_project(&f, json!({}));
+    collect(&mut heartbeat, &service, vec![]).await;
+    f.db.execute_batch(&format!(
+        "CREATE TRIGGER busy BEFORE INSERT ON sync_queue WHEN NEW.project='{WORKSPACE}'
+         BEGIN SELECT RAISE(ABORT,'database is locked'); END"
+    ))
+    .unwrap();
+    let news = json!({
+        "requests": [notice(REQUEST, &[&id], false)],
+        "changed": [other],
+        "joined": [uuid::Uuid::new_v4().to_string()],
+    });
+    next(&mut heartbeat, &service, news).await;
+    let mut queued = vec![
+        (id.clone(), 2, REQUESTED.to_owned()),
+        (other.clone(), 1, "remote-change".to_owned()),
+    ];
+    queued.sort();
+    assert_eq!(queue(&f), queued);
+
+    // The jobs ran before the next heartbeat.
+    f.db.execute_batch("DROP TRIGGER busy").unwrap();
+    finish(&f, &id, Ok(Outcome::Synced));
+    f.db.execute("DELETE FROM sync_queue WHERE project=?", [&other])
+        .unwrap();
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+    assert_eq!(queue(&f), [(WORKSPACE.to_owned(), 1, "joined".to_owned())]);
+}
+
 /// An answer recorded late forgets the run its heartbeat sent, but not one
 /// that later jobs joined since, which the service hasn't taken.
 #[tokio::test]
