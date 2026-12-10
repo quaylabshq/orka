@@ -36,6 +36,18 @@ pub(crate) async fn drain_outbox_once(owner: &str, project: &Value) -> Result<bo
     Ok(flow.is_break() || !pass.deferred.is_empty())
 }
 
+/// How many uploads one pass over a project's queued uploads counts as pushed,
+/// as a headless sync counts them.
+#[cfg(all(test, unix))]
+pub(crate) async fn pushed_once(owner: &str, project: &Value) -> Result<usize> {
+    let mut db = db::open()?;
+    let mut moved = HashMap::new();
+    let mut pass = SyncPass::new(&mut db, owner, None);
+    pass.moved = Some(&mut moved);
+    let _ = pass.drain_outbox(project).await?;
+    Ok(moved.values().map(|moved| moved.pushed).sum())
+}
+
 pub(crate) const SESSION_CONFLICT_CHANGED: &str = "409: Conflict changed; refresh before resolving";
 pub(crate) const PUBLISH_DENIED: &str =
     "403: Publishing requires permission; save a draft or submit a suggestion";
@@ -3103,6 +3115,9 @@ impl<'a> SyncPass<'a> {
                 index,
                 Some(uploads.len()),
             )?;
+            // Whether the project's cached catalog answered for the upload, a
+            // skill proposal the service already lists, so it wasn't sent.
+            let mut cached = false;
             let result = async {
                 let id = q["id"].as_str().ok_or("Missing request ID")?;
                 indexer::release_held_capture(db, id)?;
@@ -3228,6 +3243,7 @@ impl<'a> SyncPass<'a> {
                     if let Some(receipt) =
                         crate::context_sharing::frozen_skill_proposal(db, &q, owner)?
                     {
+                        cached = true;
                         return Ok(Some(receipt));
                     }
                     crate::context_sharing::upload(db, owner, &q).await?;
@@ -3281,7 +3297,7 @@ impl<'a> SyncPass<'a> {
             // An upload the service answered counts as pushed, also when it
             // waits for an approval or a review. One dropped unsent has no
             // receipt.
-            if matches!(result, Ok(Some(_))) {
+            if matches!(result, Ok(Some(_))) && !cached {
                 count(&mut self.moved, project, |moved| moved.pushed += 1);
             }
             match result {
