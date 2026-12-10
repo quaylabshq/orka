@@ -506,4 +506,4 @@ fn output(
 
 #[cfg(all(test, unix))]
 #[path = "headless_sync_tests.rs"]
-mod tests;
+pub(crate) mod tests;

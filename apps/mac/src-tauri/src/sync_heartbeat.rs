@@ -152,7 +152,7 @@ impl Heartbeat {
 /// a time, between heartbeats, so a job that finishes after a request was
 /// collected also started after it.
 pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<()> {
-    let Some(verdict) = Verdict::of(result) else {
+    let Some(verdict) = Verdict::of(db, job, result)? else {
         return Ok(());
     };
     let tx = immediate(db)?;
@@ -177,25 +177,36 @@ pub(crate) fn finished(db: &Connection, job: &Job, result: &Result<Outcome>) -> 
 }
 
 /// What a finished job tells the sync requests waiting on its project.
-enum Verdict<'a> {
+enum Verdict {
     Synced,
-    Failed(&'a str),
+    Failed(String),
     /// Someone stopped the project's sync on this Mac.
     Stopped,
     /// This Mac doesn't sync the project.
     Missing,
 }
 
-impl<'a> Verdict<'a> {
-    /// The verdict of a job's result, or nothing when the job runs again.
-    fn of(result: &'a Result<Outcome>) -> Option<Self> {
-        match result {
-            Ok(Outcome::Synced | Outcome::Deferred) => Some(Self::Synced),
-            Err(error) => Some(Self::Failed(error)),
-            Ok(Outcome::Cancelled) => Some(Self::Stopped),
-            Ok(Outcome::Skipped | Outcome::Captured) => Some(Self::Missing),
-            Ok(Outcome::Yielded) => None,
-        }
+impl Verdict {
+    /// The verdict of a job's result, or nothing when the job runs again. A
+    /// job that left its project with an error, or with an upload the service
+    /// refused, failed with the first, as a headless sync's report counts it.
+    fn of(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<Option<Self>> {
+        Ok(Some(match result {
+            Ok(Outcome::Synced | Outcome::Deferred) if job.project != WORKSPACE => {
+                match crate::sync::project_failures(db, &job.project)?
+                    .into_iter()
+                    .next()
+                {
+                    Some(error) => Self::Failed(error),
+                    None => Self::Synced,
+                }
+            }
+            Ok(Outcome::Synced | Outcome::Deferred) => Self::Synced,
+            Err(error) => Self::Failed(error.clone()),
+            Ok(Outcome::Cancelled) => Self::Stopped,
+            Ok(Outcome::Skipped | Outcome::Captured) => Self::Missing,
+            Ok(Outcome::Yielded) => return Ok(None),
+        }))
     }
 }
 
@@ -281,7 +292,7 @@ impl Request {
             Verdict::Synced => self.synced += 1,
             Verdict::Missing => self.missing += 1,
             Verdict::Failed(error) => {
-                self.error.get_or_insert_with(|| (*error).to_owned());
+                self.error.get_or_insert_with(|| error.clone());
             }
             Verdict::Stopped => {
                 self.error.get_or_insert_with(|| STOPPED.to_owned());

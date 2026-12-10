@@ -102,11 +102,11 @@ fn answer(news: Value) -> Value {
     answer
 }
 
-/// Signs the fixture in to `service`, with its project in the account's cache
-/// and the device the account registered.
-fn sign_in(f: &mut Fixture, service: &Service) {
+/// Signs the fixture in to the service at `origin`, with its project in the
+/// account's cache and the device the account registered.
+fn sign_in(f: &mut Fixture, origin: &str) {
     let owner = db::get(&f.db, "user").unwrap();
-    db::set(&f.db, "config", &json!({"apiUrl": service.origin})).unwrap();
+    db::set(&f.db, "config", &json!({"apiUrl": origin})).unwrap();
     crate::env::test_support::install_memory_keychain();
     crate::auth::test_session(&json!({
         "user": {"id": owner},
@@ -139,7 +139,7 @@ fn add_project(f: &Fixture, fields: Value) -> String {
 async fn signed_in() -> (Fixture, Service, Heartbeat) {
     let mut f = Fixture::new();
     let service = Service::start().await;
-    sign_in(&mut f, &service);
+    sign_in(&mut f, &service.origin);
     (f, service, Heartbeat::new())
 }
 
@@ -676,4 +676,58 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
         next(&mut heartbeat, &service, json!({})).await["lastRun"]["trigger"],
         "manual"
     );
+}
+
+#[tokio::test]
+async fn a_sync_that_left_its_project_with_errors_failed() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    // The job finished, but the project's pull failed, as a headless sync's
+    // report counts it.
+    f.db.execute(
+        "INSERT INTO errors(source,error) VALUES(?1||':pull','Folder unavailable')",
+        [&id],
+    )
+    .unwrap();
+    finish(&f, &id, Ok(Outcome::Deferred));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "failed", "error": "Folder unavailable"}])
+    );
+    assert_eq!(sent["lastRun"]["outcome"], "failed");
+    assert_eq!(sent["lastRun"]["error"], "Folder unavailable");
+}
+
+#[test]
+fn the_worker_counts_an_upload_the_service_refused_as_a_failure() {
+    let mut f = Fixture::new();
+    std::fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
+    let service = crate::headless_sync::tests::Service::start(vec![f.project.clone()]);
+    sign_in(&mut f, &service.origin);
+    service.fail("/v2/sync/push", 403);
+    let id = project(&f);
+    let handed_out = answer(json!({"requests": [notice(REQUEST, &[&id], false)]}));
+    answered(&f.db, &json!({}), &handed_out).unwrap();
+
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut queue = SyncQueue::new(SyncQueue::now());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    assert!(runtime
+        .block_on(queue.run_next(&interval, crate::sync::run_job))
+        .unwrap());
+    assert!(service.routes().contains(&"POST /v2/sync/push".to_owned()));
+    let refused = "403: Sharing isn't allowed in this project";
+    assert_eq!(
+        completions(&f.db, SyncQueue::now()).unwrap(),
+        [json!({"requestId": REQUEST, "outcome": "failed", "error": refused})]
+    );
+    let run: Run = serde_json::from_value(db::get(&f.db, RUN).unwrap()).unwrap();
+    assert_eq!(run.report()["error"], refused);
 }

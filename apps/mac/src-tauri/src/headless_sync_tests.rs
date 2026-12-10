@@ -78,8 +78,8 @@ type Hook = (&'static str, Box<dyn FnMut() + Send>);
 /// every upload into its first project, serves blobs back, takes sync reports,
 /// and records each request. A teammate's edit of the last upload arrives with
 /// the next pull.
-struct Service {
-    origin: String,
+pub(crate) struct Service {
+    pub(crate) origin: String,
     received: Arc<Mutex<Vec<Received>>>,
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
     /// Routes that fail: a path prefix and the status it answers with.
@@ -94,7 +94,7 @@ struct Service {
 }
 
 impl Service {
-    fn start(catalog: Vec<Value>) -> Self {
+    pub(crate) fn start(catalog: Vec<Value>) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -240,7 +240,7 @@ impl Service {
     }
 
     /// Requests whose path starts with `prefix` fail with `status`.
-    fn fail(&self, prefix: &'static str, status: u16) {
+    pub(crate) fn fail(&self, prefix: &'static str, status: u16) {
         self.failing.lock().unwrap().push((prefix, status));
     }
 
@@ -274,7 +274,7 @@ impl Service {
         *self.teammate.lock().unwrap() = Some(bytes.to_vec());
     }
 
-    fn routes(&self) -> Vec<String> {
+    pub(crate) fn routes(&self) -> Vec<String> {
         self.received
             .lock()
             .unwrap()
