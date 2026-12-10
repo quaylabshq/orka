@@ -481,11 +481,6 @@
       "count": 2
     }
   },
-  "tests/ui/onboarding.spec.ts": {
-    "unicorn/prefer-array-find": {
-      "count": 11
-    }
-  },
   "tests/ui/plugin-connections.spec.ts": {
     "typescript/unbound-method": {
       "count": 1
