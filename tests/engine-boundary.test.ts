@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import test from "node:test";
 import { check } from "../scripts/check-engine-boundary.js";
 
-/** What the check reports when `engine.rs` holds `code`, with places relative to the crate. */
-function problems(code: string) {
+/**
+ * What the check reports when `engine.rs` holds `code` and `files` hold the
+ * other files beside it, by path, with places relative to the crate.
+ */
+function problems(code: string, files: Record<string, string> = {}) {
   const source = mkdtempSync(join(tmpdir(), "engine-boundary-"));
   try {
     writeFileSync(
@@ -16,6 +19,10 @@ function problems(code: string) {
     writeFileSync(join(source, "profiles.rs"), "pub fn current() {}\n");
     writeFileSync(join(source, "updates.rs"), "pub fn executable() {}\n");
     writeFileSync(join(source, "engine.rs"), code);
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(source, path)), { recursive: true });
+      writeFileSync(join(source, path), text);
+    }
     const boundary = {
       engine: ["engine"],
       desktop: ["main", "profiles", "updates"],
@@ -90,4 +97,30 @@ await test("a desktop path is found after self, a single colon or another crate 
     ],
   ])
     assert.deepEqual(problems(code), expected, code);
+});
+
+await test("test code is skipped, and only test code", () => {
+  const helper = (cfg: string) =>
+    `#[cfg(${cfg})]\nfn helper() {\n    ${executable}\n}\n`;
+  for (const cfg of ["test", "all(test, unix)"])
+    assert.deepEqual(problems(helper(cfg)), [], cfg);
+  assert.deepEqual(problems(run("#[cfg(test)]", executable)), []);
+  assert.deepEqual(
+    problems('#[cfg(test)]\n#[path = "engine_tests.rs"]\nmod tests;\n', {
+      "engine_tests.rs": `use crate::updates;\n${run(executable)}`,
+    }),
+    [],
+  );
+  for (const cfg of ["any(test, debug_assertions)", "not(test)"])
+    assert.deepEqual(
+      problems(helper(cfg)),
+      ["engine -> updates::executable (engine.rs:3)"],
+      cfg,
+    );
+  assert.deepEqual(problems(`${helper("test")}${run(executable)}`), [
+    "engine -> updates::executable (engine.rs:6)",
+  ]);
+  assert.deepEqual(problems(run("#[cfg(test)]", "let _ = 1;", executable)), [
+    "engine -> updates::executable (engine.rs:4)",
+  ]);
 });
