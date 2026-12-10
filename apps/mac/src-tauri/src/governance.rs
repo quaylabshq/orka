@@ -1031,7 +1031,7 @@ pub async fn governance_command(action: String, input: Value) -> Result<Value> {
     let service = db::get(&db, "config")?["apiUrl"].clone();
     let record_usage = |name| {
         if let (Some(user), Some(origin)) = (account.as_str(), service.as_str()) {
-            crate::desktop_usage::governance_event(user, origin, name);
+            crate::host::get().record_outcome(user, origin, name);
         }
     };
     let project_id = input["projectId"].as_str().ok_or("Choose a project")?;

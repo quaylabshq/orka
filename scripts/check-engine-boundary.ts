@@ -102,13 +102,7 @@ const desktop = [
 ];
 
 /** The references that remain. A new place fails the check, and so does a count that is too high. */
-const known: Known = {
-  "governance -> desktop_usage::governance_event": {
-    count: 1,
-    reason:
-      "An --orka-context process reports its outcome itself. The usage hook would send a different event.",
-  },
-};
+const known: Known = {};
 
 type File = { module: string; path: string; depth: number; code: string };
 

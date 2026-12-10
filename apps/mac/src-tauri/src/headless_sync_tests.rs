@@ -401,6 +401,9 @@ impl crate::host::Host for Updates {
     fn signed_in_user(&self) -> db::Result<Value> {
         crate::test_host().signed_in_user()
     }
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str) {
+        crate::test_host().record_outcome(account, origin, name);
+    }
 }
 
 fn exit(result: &Result<Value, Failure>) -> (i32, Value) {

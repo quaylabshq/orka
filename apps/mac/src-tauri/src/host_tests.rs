@@ -78,6 +78,7 @@ impl Host for FakeHost {
     fn signed_in_user(&self) -> Result<Value> {
         Ok(Value::Null)
     }
+    fn record_outcome(&self, _: &str, _: &str, _: &'static str) {}
 }
 
 fn serial() -> MutexGuard<'static, ()> {

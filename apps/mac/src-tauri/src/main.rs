@@ -132,6 +132,9 @@ impl host::Host for DesktopHost {
     fn signed_in_user(&self) -> db::Result<serde_json::Value> {
         auth::session().map(|session| session["user"].clone())
     }
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str) {
+        desktop_usage::governance_event(account, origin, name);
+    }
 }
 
 /// The host for tests, which have no entry point to register one.

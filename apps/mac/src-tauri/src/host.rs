@@ -60,6 +60,11 @@ pub(crate) trait Host: Sync {
     /// The signed-in user as the sign-in service describes them, with their
     /// email and `user_metadata`.
     fn signed_in_user(&self) -> Result<Value>;
+    /// Records a usage event for the outcome of a governance action, such as a
+    /// saved memory candidate. Unlike `record_usage`, the host may hold it
+    /// until the action ends, so that a process that runs one action for an
+    /// agent can send it before exiting.
+    fn record_outcome(&self, account: &str, origin: &str, name: &'static str);
 }
 
 static HOST: OnceLock<&'static dyn Host> = OnceLock::new();
