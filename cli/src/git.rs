@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::files::digest;
 use crate::paths::{canonical, display};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -483,11 +483,12 @@ pub struct Worktree {
     pub prunable: bool,
 }
 
-/// The worktrees of this repository: its main worktree and the linked ones.
-/// `None` when Git can't list them. Git before 2.36 has no `-z`, and lists
-/// one field a line, the same but for a path with a line break in it. Git
-/// before 2.31 doesn't say which ones are locked or prunable.
-pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
+/// The worktrees of this repository, whose shared Git folder is `common`:
+/// its main worktree and the linked ones. `None` when Git can't list them.
+/// Git before 2.36 has no `-z`, and lists one field a line, the same but for
+/// a path with a line break in it. Git before 2.31 doesn't say which ones
+/// are locked or prunable, so thencee also reads that where Git keeps them.
+pub fn worktrees(root: &Path, common: &Path) -> Option<Vec<Worktree>> {
     let list = |args: &[&str]| {
         git(root, args)
             .ok()
@@ -499,6 +500,7 @@ pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
     };
     let text = String::from_utf8_lossy(&output.stdout);
     let fields: Vec<&str> = text.split(separator).collect();
+    let linked = linked_worktrees(common);
     Some(
         fields
             // One record per worktree, each ending with an empty field.
@@ -511,14 +513,39 @@ pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
                             .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
                     })
                 };
+                let path = PathBuf::from(record.first()?.strip_prefix("worktree ")?);
+                let kept = linked.get(&path);
+                let locked = flag("locked") || kept == Some(&true);
+                // As Git decides it: a linked worktree whose folder is
+                // missing, unless it is locked.
+                let prunable = flag("prunable")
+                    || kept.is_some() && !locked && fs::symlink_metadata(&path).is_err();
                 Some(Worktree {
-                    path: PathBuf::from(record.first()?.strip_prefix("worktree ")?),
-                    locked: flag("locked"),
-                    prunable: flag("prunable"),
+                    path,
+                    locked,
+                    prunable,
                 })
             })
             .collect(),
     )
+}
+
+/// The linked worktrees Git keeps in `common`, each by the folder it lists,
+/// with whether `git worktree lock` keeps it: Git's `worktrees/<id>` folder
+/// for it holds a `locked` file.
+fn linked_worktrees(common: &Path) -> BTreeMap<PathBuf, bool> {
+    let Ok(entries) = fs::read_dir(common.join("worktrees")) else {
+        return Default::default();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.path();
+            let gitdir = fs::read_to_string(folder.join("gitdir")).ok()?;
+            let path = PathBuf::from(gitdir.trim_end().strip_suffix("/.git")?);
+            Some((path, fs::symlink_metadata(folder.join("locked")).is_ok()))
+        })
+        .collect()
 }
 
 /// The paths `git rev-parse` gives for `args` in `root`, canonical. Git

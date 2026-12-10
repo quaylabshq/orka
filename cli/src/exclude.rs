@@ -96,7 +96,7 @@ fn checkouts(root: &Path, text: &str, linked: &[PathBuf]) -> Option<(Vec<Checkou
     let common = git::common_dir(root)?;
     let mut found = Vec::new();
     let mut missing = Vec::new();
-    for worktree in git::worktrees(root)? {
+    for worktree in git::worktrees(root, &common)? {
         if worktree.prunable {
             missing.push(worktree.path.components().collect());
         }

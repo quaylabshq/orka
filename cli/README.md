@@ -23,7 +23,7 @@ The platform packages are optional dependencies, and nothing runs at install tim
 
 The glibc builds need glibc 2.34 or later, as on Ubuntu 22.04, Debian 12 and RHEL 9. On an older Linux, install the static musl build instead with `npm install --global thencee --libc=musl`; thencee uses it when the glibc package is missing.
 
-thencee needs Git 2.7 or later. Git before 2.31 doesn't say which worktrees are locked, or were moved or deleted by hand, so there a pull doesn't name a worktree that is missing, and drops its block from Git's exclude file until a pull in that worktree writes it again.
+thencee needs Git 2.7 or later.
 
 ## Sign in
 
