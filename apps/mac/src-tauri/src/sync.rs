@@ -61,6 +61,8 @@ pub(crate) const EXACT_REVISION_CONFLICT: &str =
     "409: Resource changed; refresh and review the exact version again";
 const PLAN_REVIEW_PENDING: &str = "Queued plan upload needs review";
 pub(crate) const DESKTOP_VERSION_HEADER: &str = "X-Orka-Desktop-Version";
+/// The longest a request to the service may take.
+pub(crate) const API_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub async fn api(method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
     let owner = db::get(&db::open()?, "user")?;
@@ -94,7 +96,7 @@ async fn request_with(
 ) -> Result<reqwest::RequestBuilder> {
     db::validate_url(base)?;
     Ok(reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(API_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?

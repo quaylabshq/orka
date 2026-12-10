@@ -1897,6 +1897,55 @@ fn heartbeats_go_out_while_another_profile_holds_the_sync_slot() {
     worker.join().unwrap();
 }
 
+/// Stopping the heartbeats, as the worker does when it stops, never cuts a
+/// session refresh short. The beat that is out finishes the request it has
+/// out, so the rotated token is saved, and makes no other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_during_a_session_refresh_still_saves_the_rotated_token() {
+    let (f, service, _) = signed_in().await;
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    // The session is about to expire, so the first request refreshes it.
+    crate::auth::test_session(&json!({
+        "user": {"id": owner},
+        "access_token": "fixture",
+        "refresh_token": "fixture",
+        "expires_at": 0
+    }))
+    .unwrap();
+    let (refreshing, refresh) = std::sync::mpsc::channel();
+    let (stopping, stop) = std::sync::mpsc::channel();
+    service.meanwhile(move || {
+        refreshing.send(()).unwrap();
+        stop.recv().unwrap();
+        // The stop lands before the service answers.
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    service.reply(
+        200,
+        json!({
+            "access_token": "refreshed",
+            "refresh_token": "rotated",
+            "expires_in": 3600,
+            "user": {"id": owner}
+        }),
+    );
+    service.takes_heartbeats();
+    service.quiet();
+    let heartbeats = Heartbeats::start();
+    tokio::task::spawn_blocking(move || {
+        refresh.recv().unwrap();
+        stopping.send(()).unwrap();
+        drop(heartbeats);
+    })
+    .await
+    .unwrap();
+    assert_eq!(crate::auth::session().unwrap()["refresh_token"], "rotated");
+    assert_eq!(
+        service.routes(),
+        ["POST /auth/token?grant_type=refresh_token", INSTANCE]
+    );
+}
+
 #[test]
 fn a_sync_outside_the_daemon_sends_no_heartbeat() {
     let mut f = Fixture::new();

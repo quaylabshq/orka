@@ -57,18 +57,25 @@ const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run 
 
 /// The heartbeats of one background worker, on a thread of their own, so a
 /// long sync, or another profile holding the sync slot, doesn't hold them
-/// up. Dropping it stops them, and cancels one that is out.
+/// up. Dropping it stops them between beats: one that is out makes no new
+/// request and finishes the one it has out, so a session refresh that
+/// request started saves the rotated token. The worker waits for that as
+/// long as one request may take, then leaves the beat to finish on its own.
 pub(crate) struct Heartbeats {
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    stop: tokio::sync::watch::Sender<bool>,
+    /// Disconnects as the thread ends.
+    ended: std::sync::mpsc::Receiver<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Heartbeats {
     pub(crate) fn start() -> Self {
-        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let (stop, mut stopped) = tokio::sync::watch::channel(false);
+        let (ending, ended) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("sync heartbeat".into())
-            .spawn(|| {
+            .spawn(move || {
+                let _ending = ending;
                 let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -76,21 +83,21 @@ impl Heartbeats {
                     return;
                 };
                 runtime.block_on(async {
-                    let mut heartbeat = Heartbeat::new();
-                    tokio::select! {
-                        _ = stopped => {}
-                        () = async {
-                            loop {
-                                heartbeat.beat().await;
-                                tokio::time::sleep(Duration::from_secs(1)).await;
-                            }
-                        } => {}
+                    let mut heartbeat = Heartbeat {
+                        stopped: stopped.clone(),
+                        ..Heartbeat::new()
+                    };
+                    while !heartbeat.stopping() {
+                        heartbeat.beat().await;
+                        let wake = stopped.changed();
+                        let _ = tokio::time::timeout(Duration::from_secs(1), wake).await;
                     }
                 });
             })
             .ok();
         Self {
-            stop: Some(stop),
+            stop,
+            ended,
             thread,
         }
     }
@@ -98,9 +105,12 @@ impl Heartbeats {
 
 impl Drop for Heartbeats {
     fn drop(&mut self) {
-        drop(self.stop.take());
+        self.stop.send_replace(true);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let waited = self.ended.recv_timeout(crate::sync::API_TIMEOUT);
+            if waited == Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
+                let _ = thread.join();
+            }
         }
     }
 }
@@ -134,6 +144,8 @@ struct Heartbeat {
     unsaved: Vec<Unsaved>,
     /// How heartbeats fail, while they do.
     failing: Option<String>,
+    /// Whether the worker stopped the heartbeats.
+    stopped: tokio::sync::watch::Receiver<bool>,
 }
 
 /// An answer to a heartbeat, kept until this Mac records it and refreshes
@@ -160,7 +172,12 @@ impl Heartbeat {
             joined: HashSet::new(),
             unsaved: Vec::new(),
             failing: None,
+            stopped: tokio::sync::watch::channel(false).1,
         }
+    }
+
+    fn stopping(&self) -> bool {
+        *self.stopped.borrow()
     }
 
     /// The line to note on this Mac when heartbeats start to fail, fail
@@ -237,7 +254,8 @@ impl Heartbeat {
             return Ok(None);
         };
         self.save(&scope, owner, origin);
-        if origin.is_empty() || !self.accepts(owner, origin).await? {
+        // Once stopped, a heartbeat sends nothing more.
+        if origin.is_empty() || !self.accepts(owner, origin).await? || self.stopping() {
             return Ok(None);
         }
         let (device, body) = {
@@ -325,10 +343,11 @@ impl Heartbeat {
     /// returns whether it did. It registers only for the account that is
     /// still selected, and once until the service takes a heartbeat: a
     /// service that keeps refusing gets a heartbeat a minute, as after any
-    /// failure.
+    /// failure. Stopped heartbeats register nothing.
     async fn register(&mut self, owner: &str, origin: &str, device: &str) -> bool {
         let account = Some((owner.to_owned(), origin.to_owned()));
         if self.registered == account
+            || self.stopping()
             || !db::CacheScope::current().is_ok_and(|scope| scope.matches_account(owner, origin))
         {
             return false;
