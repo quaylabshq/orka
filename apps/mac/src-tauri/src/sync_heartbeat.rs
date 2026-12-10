@@ -289,10 +289,9 @@ enum Verdict {
 
 impl Verdict {
     /// The verdict of a job's result, or nothing when the job runs again. A
-    /// job that left its project with an error, or with an upload the service
-    /// refused, failed with the first, as a headless sync's report counts it.
-    /// One that left out a folder still waiting for its first sync runs again
-    /// when the wait ends.
+    /// job that left its project with a failure, as a headless sync's report
+    /// counts one, failed with the first. One that left out a folder still
+    /// waiting for its first sync runs again when the wait ends.
     fn of(db: &Connection, job: &Job, result: &Result<Outcome>) -> Result<Option<Self>> {
         Ok(Some(match result {
             Ok(Outcome::Synced | Outcome::Deferred) if job.project != WORKSPACE => {
