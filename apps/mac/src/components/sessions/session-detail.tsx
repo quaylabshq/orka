@@ -283,6 +283,7 @@ export function SessionDetail({
             }
             canPublish={!resource.access || resource.access.mode === "publish"}
             consumer={isConsumer(project)}
+            projectRole={project.role}
             busy={busy}
             localTranscript={
               oversized && !resource.deleted

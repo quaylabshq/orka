@@ -2,7 +2,11 @@ import { useProductView } from "../platform/desktop-usage.js";
 import { TriangleAlertIcon } from "lucide-react";
 import React from "react";
 import type { SessionConflict } from "@portable/protocol";
-import { consumerNotice } from "../access/knowledge-roles.js";
+import type { Project } from "../../types.js";
+import {
+  consumerNotice,
+  contributorApprover,
+} from "../access/knowledge-roles.js";
 import { sessionRecoverySharingHint } from "../sync/session-recovery.js";
 import { Button } from "../ui/button.js";
 import type {
@@ -10,25 +14,37 @@ import type {
   SessionVersion,
 } from "../library/use-resource-actions.js";
 
+// A consumer reads what they can view and the decision someone else makes.
 const summaries = {
   deletedWithOthers: {
     text: "Keeping it deleted or restoring this version closes every incoming version for this session. Create a copy to preserve one separately.",
-    consumer:
-      "Keeping it deleted or restoring this version closes every incoming version for this session.",
+    consumer: ["You can view each incoming version.", "whether to restore one"],
   },
   deleted: {
     text: "Review the incoming copy before deciding whether to restore the session.",
-    consumer: "Review the incoming copy.",
+    consumer: ["You can view the incoming copy.", "whether to restore it"],
   },
   session: {
     text: "Open sessions stay untouched. Override applies after the session closes.",
-    consumer: "Open sessions stay untouched.",
+    consumer: ["You can view either version.", "which one to keep"],
   },
   item: {
     text: "Review the shared and incoming versions before choosing which to keep.",
-    consumer: "Review the shared and incoming versions.",
+    consumer: ["You can view either version.", "which one to keep"],
   },
 };
+
+/** Only the person who shared an item decides its conflict, and only while
+ * they contribute. */
+function consumerSummary(
+  [view, decision]: string[],
+  shared: boolean,
+  role?: Project["role"],
+) {
+  return shared
+    ? `${view} To decide ${decision}, ask ${contributorApprover(role)} to make you a contributor.`
+    : `${view} The person who shared it decides ${decision}; you can ask them in the Inbox.`;
+}
 
 export function ConflictPanel({
   conflict,
@@ -42,6 +58,7 @@ export function ConflictPanel({
   canPublish,
   canCopy,
   consumer = false,
+  projectRole,
   localTranscript,
   preview,
   onPreview,
@@ -58,6 +75,8 @@ export function ConflictPanel({
   canPublish?: boolean;
   canCopy?: boolean;
   consumer?: boolean;
+  /** The user's project role, for whom a consumer asks. */
+  projectRole?: Project["role"];
   localTranscript?: { selected: boolean; onSelect: () => void };
   /** The conflict being read, or empty for the shared version. */
   preview: string;
@@ -91,12 +110,16 @@ export function ConflictPanel({
         <TriangleAlertIcon size={16} aria-hidden="true" />
         {recovery
           ? "This shared session was deleted."
-          : session
-            ? "Two session versions need a choice."
-            : "Two versions need a choice."}
+          : `Two ${session ? "session versions" : "versions"} ${
+              consumer ? "conflict" : "need a choice"
+            }.`}
       </strong>
-      <p>{consumer ? summary.consumer : summary.text}</p>
-      {sharingOff && <p>{sessionRecoverySharingHint}</p>}
+      <p>
+        {consumer
+          ? consumerSummary(summary.consumer, owner === user, projectRole)
+          : summary.text}
+      </p>
+      {sharingOff && !consumer && <p>{sessionRecoverySharingHint}</p>}
       {consumer && <p>{consumerNotice}</p>}
       <div className="actions">
         {localTranscript && (

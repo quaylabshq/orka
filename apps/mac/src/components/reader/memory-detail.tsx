@@ -148,6 +148,7 @@ export function MemoryDetail({
                 owner={resource.owner}
                 busy={busy}
                 consumer={isConsumer(project)}
+                projectRole={project.role}
                 preview={view.preview}
                 onPreview={view.setPreview}
                 onResolve={(action, conflictId, selected) =>

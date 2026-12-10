@@ -31,28 +31,36 @@ test("a memory conflict describes the versions and keeps its review controls vis
   await expect(incoming).toHaveAttribute("aria-pressed", "true");
 });
 
-test("a consumer reads a memory conflict but can’t resolve it", async ({
-  page,
-}) => {
-  const view = await open(page, compact, {
-    kind: "memory",
-    conflict: true,
-    consumer: true,
+for (const [owner, summary] of [
+  [
+    "me",
+    "You can view either version. To decide which one to keep, ask the project’s Owner or an Admin to make you a contributor.",
+  ],
+  [
+    "teammate",
+    "You can view either version. The person who shared it decides which one to keep; you can ask them in the Inbox.",
+  ],
+] as const)
+  test(`a consumer reads a memory conflict shared by ${owner} but can’t resolve it`, async ({
+    page,
+  }) => {
+    const view = await open(page, compact, {
+      kind: "memory",
+      conflict: true,
+      consumer: true,
+      owner,
+    });
+    const panel = view.locator(".conflict");
+    await expect(panel).toContainText("Two versions conflict.");
+    await expect(panel.getByText(summary, { exact: true })).toBeVisible();
+    await expect(panel).toContainText(
+      "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+    );
+    await expect(panel.getByRole("button")).toHaveText([
+      "View shared version",
+      "View incoming version",
+    ]);
   });
-  const panel = view.locator(".conflict");
-  await expect(panel).toContainText(
-    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
-  );
-  await expect(
-    panel.getByText("Review the shared and incoming versions.", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(panel.getByRole("button")).toHaveText([
-    "View shared version",
-    "View incoming version",
-  ]);
-});
 
 for (const kind of ["memory", "plan"] as const) {
   const folder = kind === "memory" ? "memories" : "plans";

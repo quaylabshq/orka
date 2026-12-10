@@ -269,7 +269,8 @@ async function detailFixture(page: Page, options: Options = {}) {
                   id: "one",
                   name: "Orka",
                   path: options.disconnected ? null : "/test/orka",
-                  role: "owner",
+                  // The project's Owner always contributes.
+                  role: options.knowledgeRole ? "member" : "owner",
                   knowledgeRole: options.knowledgeRole,
                 },
                 {
@@ -1047,12 +1048,16 @@ test("a consumer reads a session conflict but can’t resolve or copy it", async
     .getByRole("button", { name: "Polish navigation", exact: true })
     .click();
   const conflict = page.locator(".conflict");
+  await expect(conflict).toContainText("Two session versions conflict.");
+  await expect(
+    conflict.getByText(
+      "You can view either version. To decide which one to keep, ask the project’s Owner or an Admin to make you a contributor.",
+      { exact: true },
+    ),
+  ).toBeVisible();
   await expect(conflict).toContainText(
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
-  await expect(
-    conflict.getByText("Open sessions stay untouched.", { exact: true }),
-  ).toBeVisible();
   await expect(conflict.getByRole("button")).toHaveText([
     "View shared version",
     "View incoming version",
