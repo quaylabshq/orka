@@ -618,8 +618,13 @@ fn summary(
     if review.peek().is_some() {
         text.push_str("Staged for review:\n");
         for item in review {
+            // Only a file you deleted, which Git tracks, has another reason.
+            let why = match item["reason"].as_str() {
+                Some("review") => String::new(),
+                _ => format!(" ({})", item["detail"].as_str().unwrap_or_default()),
+            };
             text.push_str(&format!(
-                "  {}: the team version is at {}\n",
+                "  {}: the team version is at {}{why}\n",
                 item["path"].as_str().unwrap_or_default(),
                 item["incoming"].as_str().unwrap_or_default()
             ));

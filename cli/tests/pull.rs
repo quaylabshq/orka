@@ -3010,11 +3010,25 @@ fn a_tracked_file_you_deleted_gets_the_team_version_beside_it() {
     git(&checkout.root, &["commit", "--quiet", "-m", "Rules"]);
     fs::remove_file(checkout.root.join("AGENTS.md")).unwrap();
     fs::remove_dir_all(checkout.root.join(".claude").join("skills")).unwrap();
+    // You deleted them, so the summary doesn't say it kept them.
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "Staged for review:\n  AGENTS.md: the team version is at AGENTS.md.incoming (tracked \
+             by Git)\n  .claude/skills/review: the team version is at \
+             .thencee/incoming/skills/review (tracked by Git)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Kept your version"), "{}", run.stdout);
     let output = pull(&home, &checkout);
     let staged = output["staged"].as_array().unwrap();
     for path in ["AGENTS.md", ".claude/skills/review"] {
         let item = staged.iter().find(|item| item["path"] == path);
         assert_eq!(item.unwrap()["reason"], "tracked", "{staged:?}");
+        assert_eq!(item.unwrap()["localCopy"], false, "{staged:?}");
     }
     assert!(!checkout.root.join("AGENTS.md").exists());
     assert!(!checkout.root.join(".claude/skills/review").exists());
