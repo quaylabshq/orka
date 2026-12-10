@@ -139,6 +139,15 @@ fn checkouts(root: &Path, text: &str, linked: &[PathBuf]) -> Option<(Vec<Checkou
     Some((found, missing))
 }
 
+/// The record of the last pull in a checkout, as far as its block goes.
+pub struct Recorded {
+    /// The folder the checkout was in, which its block names. So a worktree
+    /// that `git worktree move` moved keeps its block until it pulls again.
+    pub root: PathBuf,
+    /// What thencee wrote or staged there, by path with its hash.
+    pub files: BTreeMap<String, String>,
+}
+
 /// What a pull did with Git's exclude file.
 pub struct Update {
     pub file: PathBuf,
@@ -158,17 +167,17 @@ pub struct Update {
 /// `env::files::exclude` writes, so worktrees share it, and Git applies
 /// every block in every worktree. So a path stays in the blocks only while
 /// no checkout thencee can read has a file of yours there; otherwise it
-/// leaves every block. `OWN` always stays. `recorded` gives what thencee
-/// wrote or staged in a checkout, by path with its hash, or `None` when it
-/// has no record there. `linked` lists the checkouts thencee links.
-/// The blocks of checkouts that are gone go; when Git can't list them,
-/// every other block stays. An exclude file or `info` folder that is a link
-/// may be shared with other repositories, so it is left alone.
+/// leaves every block. `OWN` always stays. `recorded` gives the record of
+/// the last pull in a checkout, or `None` when it has none there. `linked`
+/// lists the checkouts thencee links. The blocks of checkouts that are gone
+/// go; when Git can't list them, every other block stays. An exclude file or
+/// `info` folder that is a link may be shared with other repositories, so it
+/// is left alone.
 pub fn update(
     root: &Path,
     paths: &BTreeSet<String>,
     linked: &[PathBuf],
-    recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
+    recorded: impl Fn(&Path) -> Option<Recorded>,
 ) -> Result<Update> {
     let file = git::exclude_file(root)?;
     if let Some(link) = link(root) {
@@ -195,10 +204,30 @@ pub fn update(
     };
     let start = block_start(root);
     let (checkouts, missing) = checkouts(root, &current, linked).unzip();
+    let mut readable = vec![root.to_path_buf()];
+    readable.extend(
+        checkouts
+            .iter()
+            .flatten()
+            .filter(|checkout| checkout.readable && checkout.path != root)
+            .map(|checkout| checkout.path.clone()),
+    );
+    let records: Vec<(PathBuf, Option<Recorded>)> = readable
+        .into_iter()
+        .map(|checkout| {
+            let record = recorded(&checkout);
+            (checkout, record)
+        })
+        .collect();
     let live: Option<BTreeSet<String>> = checkouts.as_ref().map(|checkouts| {
         checkouts
             .iter()
             .map(|checkout| block_start(&checkout.path))
+            .chain(
+                records
+                    .iter()
+                    .filter_map(|(_, record)| Some(block_start(&record.as_ref()?.root))),
+            )
             .collect()
     });
     // Every path a block will hide: these, and those in the other blocks
@@ -214,26 +243,18 @@ pub fn update(
             );
         }
     }
-    let mut readable = vec![root.to_path_buf()];
-    readable.extend(
-        checkouts
-            .iter()
-            .flatten()
-            .filter(|checkout| checkout.readable && checkout.path != root)
-            .map(|checkout| checkout.path.clone()),
-    );
     let pathspecs: BTreeSet<String> = hidden
         .iter()
         .map(|path| path.trim_end_matches('/').to_owned())
         .collect();
     let mut visible = Vec::new();
-    for checkout in readable {
-        let recorded = recorded(&checkout);
+    for (checkout, record) in &records {
+        let recorded = record.as_ref().map(|record| &record.files);
         // A tracked file is never hidden. When Git can't say, every file
         // counts as untracked.
-        let tracked = git::tracked(&checkout, &pathspecs).unwrap_or_default();
+        let tracked = git::tracked(checkout, &pathspecs).unwrap_or_default();
         for path in hidden.iter().filter(|path| *path != OWN) {
-            if yours(&checkout, path, recorded.as_ref(), &tracked) {
+            if yours(checkout, path, recorded, &tracked) {
                 visible.push((path.clone(), checkout.clone()));
             }
         }

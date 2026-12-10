@@ -2274,6 +2274,45 @@ fn a_file_git_tracks_in_another_case_is_tracked() {
     assert_eq!(shown(&checkout.root), "");
 }
 
+/// A worktree that `git worktree move` moved keeps the block its last pull
+/// wrote, which names the folder it was in, until it pulls again. So the
+/// files thencee wrote there stay hidden, also those no other block hides.
+#[test]
+fn a_worktree_git_moved_keeps_its_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    // Git tracks AGENTS.md here, so the team version goes beside it, and only
+    // the other worktree's block hides the one thencee writes there.
+    checkout.write("AGENTS.md", "My rules.\n");
+    git(&checkout.root, &["add", "AGENTS.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Rules"]);
+    pull_at(&home, &other);
+    pull(&home, &checkout);
+    let moved = checkout.root.with_file_name("app-moved");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "move",
+            other.to_str().unwrap(),
+            moved.to_str().unwrap(),
+        ],
+    );
+
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&other)), "{text}");
+    assert_eq!(shown(&moved), "");
+
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    pull_at(&home, &moved);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&moved)), "{text}");
+    assert!(!text.contains(&block(&other)), "{text}");
+    assert_eq!(shown(&moved), "");
+}
+
 /// Git lists a worktree moved or deleted by hand at its old place, which is
 /// missing, so no pull can read it, and a file you changed there may stay
 /// hidden. Each pull says so until `git worktree repair` tells Git where it

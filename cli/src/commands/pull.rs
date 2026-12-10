@@ -296,10 +296,10 @@ pub fn pull() -> Result<Output> {
     ))
 }
 
-/// What thencee wrote or staged in `checkout`, by path with its hash, from
-/// the record of its last pull there: for `root`, the pull just made.
-/// `None` when there is no record it can read.
-fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<String, String>> {
+/// The record of the last pull in `checkout`, as far as its block in Git's
+/// exclude file goes: for `root`, `state`. `None` when there is no record it
+/// can read.
+fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<exclude::Recorded> {
     let other: State;
     let state = if checkout == root {
         state
@@ -307,14 +307,15 @@ fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<Stri
         other = apply::load(checkout).ok()??;
         &other
     };
-    Some(
-        state
+    Some(exclude::Recorded {
+        root: PathBuf::from(&state.root),
+        files: state
             .files
             .iter()
             .chain(&state.staged)
             .map(|(path, hash)| (path.clone(), hash.clone()))
             .collect(),
-    )
+    })
 }
 
 /// What Git doesn't need to see: thencee's own folder, and each file it
