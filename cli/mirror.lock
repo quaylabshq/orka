@@ -3,6 +3,7 @@
 # apps/mac/src-tauri/src; NAME is a constant and Type::name a method.
 # `bun scripts/cli-mirror.ts` checks them, and `--update` records new hashes
 # once thencee's copies match. See cli/README.md.
+agent_sessions.rs MAX_CONTEXT_SOURCES 9234acf8a4f8ad363454f361f91b80acd481d2f3f80a198df4efa4819f0f5d44
 context_sharing.rs known_publication_mode 65294877ca6aadbc111b7f17a2ae1d6829a6f618c29c3db8490638e66620dc15
 context_sharing.rs memory_outcome ca5adc884c1bb8188ec2c8479fb0ff5f5e4a81a16f4779d37d3559642a0b08b4
 context_sharing.rs publication_id 75ea2f82b60861dda9ebff3ce95a292f70479b521da20a243f1e078761e7f0a3

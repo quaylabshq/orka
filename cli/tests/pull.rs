@@ -19,6 +19,9 @@ use std::{
 
 const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
 const SOURCE: &str = "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const MEMORY: &str = "1a000000-0000-4000-8000-000000000001";
+const NOTES: &str = "2b000000-0000-4000-8000-000000000001";
+const TOPIC: &str = "2b000000-0000-4000-8000-000000000002";
 const AGENTS: &str = "3c000000-0000-4000-8000-000000000001";
 const DOCS: &str = "3c000000-0000-4000-8000-000000000002";
 const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
@@ -1135,9 +1138,6 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
         ids.sort();
         json!(ids)
     };
-    const MEMORY: &str = "1a000000-0000-4000-8000-000000000001";
-    const NOTES: &str = "2b000000-0000-4000-8000-000000000001";
-    const TOPIC: &str = "2b000000-0000-4000-8000-000000000002";
 
     // At the root: what the app records there. The superseded memory, the
     // plans and docs/CLAUDE.md don't count.
@@ -1202,6 +1202,91 @@ fn a_taken_instruction_file_counts_as_a_source() {
         .as_array()
         .unwrap()
         .contains(&json!(AGENTS)));
+}
+
+/// Whether a request sent anything to share: a file or a share.
+fn sends(request: &Request) -> bool {
+    request.method == "PUT" || request.path() == "/v2/sharing/selected"
+}
+
+/// A share never names an item that names the shared item as a source,
+/// directly or through other items: the service refuses that cycle. Here a
+/// teammate's memory draws on your AGENTS.md, and the review skill on that
+/// memory. Where the project isn't governed, every member can read every
+/// item, so sharing AGENTS.md again leaves both out. In a governed project,
+/// sources decide who can read an item, and leaving one out could let people
+/// who can't read it read AGENTS.md, so the share stops and sends nothing.
+#[test]
+fn a_share_never_names_an_item_that_names_it() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        project.edit(NOTES, |notes| notes["contextSources"] = json!([AGENTS]));
+        project.edit(SKILL, |skill| skill["contextSources"] = json!([NOTES]));
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        checkout.write("AGENTS.md", "Run the tests first.\n");
+        let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            assert_eq!(
+                run.stderr,
+                "thencee: Can't share “AGENTS.md”: “notes.md”, which thencee pulled here, names \
+                 it as a source, directly or through other items. The service refuses such a \
+                 source, and leaving it out could let people who can't read “notes.md” read \
+                 “AGENTS.md”, so thencee sent nothing.\n"
+            );
+            assert!(!project.server.requests().iter().any(sends));
+        } else {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            let sent = project.server.find("POST", "/v2/sharing/selected");
+            assert_eq!(
+                sent.last().unwrap().json()["resource"]["contextSources"],
+                json!([MEMORY, TOPIC])
+            );
+        }
+    }
+}
+
+/// The service takes at most 100 sources for an item, counting those it
+/// already names. Like the app, thencee never leaves one out to fit: a share
+/// that would name more stops before it sends anything.
+#[test]
+fn a_share_names_at_most_100_sources() {
+    let project = Project::start(false);
+    // A share at the root draws on five items; 95 more memories make 100.
+    for number in 0..95 {
+        let id = format!("7a000000-0000-4000-8000-{number:012}");
+        let text = format!("Fact {number}.\n");
+        project.add(
+            MEMORY,
+            &id,
+            &format!("knowledge/{id}.md"),
+            &[("content.md", &text)],
+        );
+    }
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".claude/plans/next.md", "Next steps.\n");
+    let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    let sources = sent.last().unwrap().json()["resource"]["contextSources"].clone();
+    assert_eq!(sources.as_array().unwrap().len(), 100);
+
+    // With one the plan already names, that's 101.
+    project.edit(SHIP, |ship| {
+        ship["contextSources"] = json!(["7b000000-0000-4000-8000-000000000001"])
+    });
+    checkout.write(".codex/plans/ship.md", "# Ship it\n\nOn Friday.\n");
+    let before = project.server.requests().len();
+    let run = home.run(&checkout.root, &["share", ".codex/plans/ship.md"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.stderr,
+        "thencee: Can't share “Ship it”: it would name 101 shared items as its sources, and the \
+         service takes at most 100, so thencee sent nothing.\n"
+    );
+    assert!(!project.server.requests()[before..].iter().any(sends));
 }
 
 /// Taking the team version of a file you already had leaves the file yours:

@@ -97,7 +97,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
     let snapshot = snapshot::fetch(&signed.api, &project_id)?;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
     let sources = context_sources(&root, &here, &snapshot)?;
-    let resource = resource(
+    let mut resource = resource(
         &project_id,
         source_id.as_deref(),
         &local,
@@ -157,6 +157,11 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             category_words(&resource)
         )));
     }
+    keep_sources(
+        &mut resource,
+        &snapshot,
+        snapshot.governed || row["governed"] == true,
+    )?;
     let require_approval = mode.as_deref() == Some("suggest");
     let account = signed.account()?.unwrap_or_default();
     let device = signed.device()?;
@@ -359,6 +364,81 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
         }
     }
     Ok(sources.into_iter().collect())
+}
+
+/// The most sources the service takes for one item, counting those it
+/// already names (`agent_sessions::MAX_CONTEXT_SOURCES`).
+const MAX_CONTEXT_SOURCES: usize = 100;
+
+/// Keeps a share's sources to those the service takes. It refuses a source
+/// that names the item being shared, directly or through other items, as a
+/// cycle, so thencee names no such source, as far as `snapshot` shows. In a
+/// `governed` project a share's sources decide who can read it, and leaving
+/// one out could let people who can't read that source read the share, so
+/// the share stops instead. Elsewhere every member can read every item, so
+/// leaving it out changes no one's access. Nor does the app leave a source
+/// out to stay within `MAX_CONTEXT_SOURCES` (`indexer::collect_agent_session`):
+/// a share with more stops.
+fn keep_sources(resource: &mut Value, snapshot: &snapshot::Snapshot, governed: bool) -> Result<()> {
+    let id = resource["resourceId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let title = one_line(resource["title"].as_str().unwrap_or("Untitled"));
+    let named = |item: &str| -> Vec<String> {
+        snapshot
+            .get(item)
+            .and_then(|item| item["contextSources"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|source| source.as_str().map(str::to_owned))
+            .collect()
+    };
+    // Whether `source` names the item being shared, directly or through others.
+    let cites = |source: &str| {
+        let mut next = named(source);
+        let mut seen = BTreeSet::new();
+        while let Some(item) = next.pop() {
+            if item == id {
+                return true;
+            }
+            if seen.insert(item.clone()) {
+                next.extend(named(&item));
+            }
+        }
+        false
+    };
+    let mut sources = Vec::new();
+    for source in resource["contextSources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !cites(source) {
+            sources.push(source.to_owned());
+        } else if governed {
+            let other = one_line(
+                snapshot
+                    .get(source)
+                    .and_then(|item| item["title"].as_str())
+                    .unwrap_or(source),
+            );
+            return Err(Error::failed(format!(
+                "Can't share “{title}”: “{other}”, which thencee pulled here, names it as a source, directly or through other items. The service refuses such a source, and leaving it out could let people who can't read “{other}” read “{title}”, so thencee sent nothing."
+            )));
+        }
+    }
+    let mut all: BTreeSet<String> = named(&id).into_iter().collect();
+    all.extend(sources.iter().cloned());
+    if all.len() > MAX_CONTEXT_SOURCES {
+        return Err(Error::failed(format!(
+            "Can't share “{title}”: it would name {} shared items as its sources, and the service takes at most {MAX_CONTEXT_SOURCES}, so thencee sent nothing.",
+            all.len()
+        )));
+    }
+    resource["contextSources"] = json!(sources);
+    Ok(())
 }
 
 /// Whether the checkout's file at `relative` is a regular file with `hash`.
@@ -981,6 +1061,29 @@ mod tests {
                 .contains("copies differ"));
             assert!(classify(&root, &root.join("README.md"), false).is_err());
         });
+    }
+
+    /// A source that names the item through others is left out, and items
+    /// that name each other but not the item don't stop the walk.
+    #[test]
+    fn sources_that_name_the_item_are_found_through_others() {
+        let item = |id: &str, sources: &[&str]| json!({"resourceId":id,"contextSources":sources});
+        let snapshot = Snapshot {
+            resources: vec![
+                item("a", &["b"]),
+                item("b", &["a"]),
+                item("c", &["d"]),
+                item("d", &["e"]),
+                item("e", &["shared"]),
+            ],
+            governed: false,
+        };
+        let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
+        keep_sources(&mut resource, &snapshot, false).unwrap();
+        assert_eq!(resource["contextSources"], json!(["a", "f"]));
+        let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
+        let error = keep_sources(&mut resource, &snapshot, true).unwrap_err();
+        assert!(error.message.contains("“c”"), "{}", error.message);
     }
 
     #[test]
