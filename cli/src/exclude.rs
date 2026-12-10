@@ -25,14 +25,16 @@ pub const OWN: &str = ".thencee/";
 /// exclude file, as when that file is a link or another pull holds it.
 pub const OWN_IGNORE: &str = ".thencee/.gitignore";
 
-/// Writes `OWN_IGNORE` in the checkout at `root` when it's missing. One you
-/// changed, or that Git tracks, stays as it is.
+/// Writes `OWN_IGNORE` in the checkout at `root` when it's missing, never
+/// through a link and never in place of anything. One you changed, or that
+/// Git tracks, stays as it is.
 pub fn hide_own(root: &Path, tracked: &BTreeSet<String>) -> Result<()> {
-    let path = root.join(OWN_IGNORE);
-    if tracked.contains(OWN_IGNORE) || fs::symlink_metadata(&path).is_ok() {
+    if tracked.contains(OWN_IGNORE) {
         return Ok(());
     }
-    files::write_file(root, &path, b"*\n", false)
+    let path = root.join(OWN_IGNORE);
+    files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
+    files::create(&path, b"*\n").map(|_| ())
 }
 
 /// The exclude file of the checkout at `root`, or the `info` folder that
@@ -902,6 +904,37 @@ mod tests {
         let source = ".git/info/exclude";
         assert!(managed(root.path(), source, "3", "/AGENTS.md").unwrap());
         assert!(!managed(root.path(), source, "1", "*.log").unwrap());
+    }
+
+    /// Like a handoff, `.thencee/.gitignore` is never written through a link
+    /// or in place of anything.
+    #[cfg(unix)]
+    #[test]
+    fn thencees_gitignore_goes_only_where_nothing_is() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = canonical(checkout.path()).unwrap();
+        let tracked = BTreeSet::new();
+        let path = root.join(OWN_IGNORE);
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join(".gitignore"), "!theirs\n").unwrap();
+        std::os::unix::fs::symlink(other.path(), root.join(".thencee")).unwrap();
+        let refused = hide_own(&root, &tracked).unwrap_err().message;
+        assert!(refused.contains("is a symlink or a file"), "{refused}");
+        fs::remove_file(root.join(".thencee")).unwrap();
+        fs::create_dir(root.join(".thencee")).unwrap();
+        std::os::unix::fs::symlink(other.path().join(".gitignore"), &path).unwrap();
+        hide_own(&root, &tracked).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        hide_own(&root, &tracked).unwrap();
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        hide_own(&root, &tracked).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "*\n");
+        assert_eq!(
+            fs::read_to_string(other.path().join(".gitignore")).unwrap(),
+            "!theirs\n"
+        );
     }
 
     #[test]

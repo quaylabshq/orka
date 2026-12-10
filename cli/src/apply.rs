@@ -157,11 +157,14 @@ pub fn checkout_id(root: &Path) -> Option<String> {
     Some(id.to_string())
 }
 
-/// Gives the checkout at `root`, which has no ID, the ID `id`. Whether it
-/// could.
+/// Gives the checkout at `root`, which has no ID, the ID `id`, as `open`
+/// saves a handoff: never through a link, and never in place of anything,
+/// such as a file that holds no ID. Whether it could.
 pub fn mark(root: &Path, id: &str) -> bool {
     let path = root.join(CHECKOUT_ID);
-    files::write_file(root, &path, format!("{id}\n").as_bytes(), false).is_ok()
+    path.parent()
+        .is_some_and(|folder| files::safe_directory(root, folder).is_ok())
+        && files::create(&path, format!("{id}\n").as_bytes()).unwrap_or(false)
 }
 
 /// The record of the last pull in the checkout at `root`, if there is one
@@ -1623,6 +1626,29 @@ mod tests {
         assert_eq!(fs::read_to_string(&theirs).unwrap(), format!("{id}\n"));
         fs::remove_file(root.join(CHECKOUT_ID)).unwrap();
         assert!(mark(&root, id));
+        assert_eq!(checkout_id(&root).as_deref(), Some(id));
+    }
+
+    /// The ID goes only where nothing is, as a handoff does: a file that
+    /// holds no ID, or a folder, stays as it is.
+    #[test]
+    fn the_checkout_id_is_never_written_in_place_of_anything() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = paths::canonical(checkout.path()).unwrap();
+        let id = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+        let path = root.join(CHECKOUT_ID);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "Mine.\n").unwrap();
+        assert_eq!(checkout_id(&root), None);
+        assert!(!mark(&root, id));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "Mine.\n");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(!mark(&root, id));
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        assert!(mark(&root, id));
+        assert!(!mark(&root, "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d"));
         assert_eq!(checkout_id(&root).as_deref(), Some(id));
     }
 
