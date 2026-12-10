@@ -368,6 +368,7 @@ pub struct Kept {
     pub reason: Reason,
 }
 
+#[derive(PartialEq, Eq)]
 enum Local {
     Missing,
     Files(BTreeMap<String, String>),
@@ -507,7 +508,8 @@ pub fn apply(
     let mut items = BTreeMap::new();
     let mut outcomes = Vec::new();
     let mut identical = BTreeSet::new();
-    for (unit, (step, recorded)) in units.iter().zip(decisions.steps) {
+    let Decisions { steps, pending } = decisions;
+    for (unit, (step, recorded)) in units.iter().zip(steps) {
         // Whether the pull set out to write the unit's files, or its staged
         // copy: a write that fails part way leaves some of them written.
         let (mut wrote_files, mut wrote_staged) = (false, false);
@@ -517,22 +519,27 @@ pub fn apply(
                 match write(root, unit, content, &current) {
                     Ok(true) => Ok(outcome),
                     // You changed it while the pull ran, so the incoming
-                    // version goes beside it.
+                    // version goes beside it, or where it was, if you
+                    // deleted it.
                     Ok(false) => {
                         wrote_staged = true;
                         let reason = match recorded.is_empty() {
                             true => Reason::Unrecorded,
                             false => Reason::Changed,
                         };
-                        let staging = Staging::new(reason, true);
-                        stage_now(root, unit, content, staging, tracked, previous, &staged)
+                        let beside =
+                            !matches!(local(root, &unit.path, unit.folder), Ok(Local::Missing));
+                        let staging = Staging::new(reason, beside);
+                        let now = (&staged, &pending.staged);
+                        stage_now(root, unit, content, staging, tracked, previous, now)
                     }
                     Err(error) => Err(error),
                 }
             }
             Step::Stage(staging) => {
                 wrote_staged = true;
-                stage_now(root, unit, content, staging, tracked, previous, &staged)
+                let now = (&staged, &pending.staged);
+                stage_now(root, unit, content, staging, tracked, previous, now)
             }
             Step::Leave(outcome) => Ok(outcome),
         }
@@ -992,7 +999,8 @@ fn staging(
 
 /// Stages the unit's incoming version as `staging` says, after `stage`
 /// looks again at what is there just before, as you may change it while
-/// the pull runs. `now` is what this pull staged so far.
+/// the pull runs. `now` is what this pull staged so far, and what its
+/// record names as staged, which it saved before it wrote anything.
 fn stage_now(
     root: &Path,
     unit: &Unit,
@@ -1000,13 +1008,36 @@ fn stage_now(
     staging: Staging,
     tracked: &BTreeSet<String>,
     previous: &State,
-    now: &BTreeMap<String, String>,
+    (now, named): (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Outcome> {
     let step = self::staging(root, unit, content, staging, tracked, &previous.staged, now)?;
     match step {
-        Step::Stage(staging) => {
-            write_staged(root, unit, content).map(|()| Outcome::Staged(staging))
+        // Only a copy that the record names, so a pull killed after it
+        // writes it leaves nothing that Git can commit. One it doesn't name
+        // was in the way when the pull began, as a copy of yours.
+        Step::Stage(_)
+            if !unit
+                .incoming_files()
+                .iter()
+                .all(|file| named.get(&file.path) == Some(&file.hash)) =>
+        {
+            Ok(Outcome::Failed(format!(
+                "{} changed while thencee pulled, and {} held a copy of yours when the pull began, so thencee didn't stage the new team version. Pull again.",
+                unit.path,
+                unit.incoming()
+            )))
         }
+        Step::Stage(staging) => Ok(match write_staged(root, unit, content)? {
+            true => Outcome::Staged(staging),
+            // Changed while it was written, as you may meanwhile.
+            false => Outcome::Failed(not_staged(
+                unit,
+                match recorded(&previous.staged, &unit.incoming()).is_empty() {
+                    true => Reason::Unrecorded,
+                    false => Reason::Changed,
+                },
+            )),
+        }),
         // Staging never writes the unit itself.
         Step::Leave(outcome) | Step::Write(outcome, _) => Ok(outcome),
     }
@@ -1203,30 +1234,54 @@ fn stage(
 }
 
 /// Writes the incoming version where `Unit::incoming` says, in place of the
-/// copy an earlier pull staged there.
-fn write_staged(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<()> {
+/// copy an earlier pull staged there. It reads what is there again just
+/// before it replaces it, once the new version is on disk: `false` says it
+/// changed since staging looked, and stays as it is. A skill's copy is
+/// written whole in `files::TEMP` first, then takes the old one's place.
+fn write_staged(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<bool> {
     let wanted = unit.incoming_files();
     let bytes = wanted
         .iter()
         .map(|file| bytes(content, file))
         .collect::<Result<Vec<_>>>()?;
-    let incoming = root.join(unit.incoming());
-    if unit.folder && incoming.exists() {
-        files::check_existing_directory(root, &incoming)?;
-        fs::remove_dir_all(&incoming).map_err(|error| {
-            Error::failed(format!("Can't replace {}: {error}", display(&incoming)))
-        })?;
+    let relative = unit.incoming();
+    let found = local(root, &relative, unit.folder)?;
+    let still = || Ok(local(root, &relative, unit.folder)? == found);
+    if !unit.folder {
+        for (file, bytes) in wanted.iter().zip(bytes) {
+            let path = root.join(&file.path);
+            if !files::write_file(root, &path, bytes, file.executable, &still)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let fresh = root
+        .join(files::TEMP)
+        .join(relative.trim_start_matches(".thencee/"));
+    if fs::symlink_metadata(&fresh).is_ok() {
+        files::check_existing_directory(root, &fresh)?;
+        fs::remove_dir_all(&fresh)
+            .map_err(|error| Error::failed(format!("Can't empty {}: {error}", display(&fresh))))?;
     }
     for (file, bytes) in wanted.iter().zip(bytes) {
-        files::write_file(
-            root,
-            &root.join(&file.path),
-            bytes,
-            file.executable,
-            &|| Ok(true),
-        )?;
+        let path = fresh.join(&file.path[relative.len() + 1..]);
+        files::write_file(root, &path, bytes, file.executable, &|| Ok(true))?;
     }
-    Ok(())
+    // What is left in `files::TEMP` goes at the next pull.
+    if !still()? {
+        return Ok(false);
+    }
+    let incoming = root.join(&relative);
+    let replace =
+        |error: io::Error| Error::failed(format!("Can't replace {}: {error}", display(&incoming)));
+    files::safe_directory(root, incoming.parent().ok_or("Missing parent folder")?)?;
+    if fs::symlink_metadata(&incoming).is_ok() {
+        files::check_existing_directory(root, &incoming)?;
+        fs::remove_dir_all(&incoming).map_err(replace)?;
+    }
+    fs::rename(&fresh, &incoming).map_err(replace)?;
+    Ok(true)
 }
 
 /// Why a newer incoming version couldn't be staged, and what to do. Moving

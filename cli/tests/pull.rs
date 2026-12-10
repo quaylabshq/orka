@@ -1497,6 +1497,15 @@ fn sends(request: &Request) -> bool {
     request.method == "PUT" || request.path() == "/v2/sharing/selected"
 }
 
+/// The places of `item`, the instruction file or the review skill.
+fn places(item: &str) -> &'static [&'static str] {
+    if item == SKILL {
+        &[".agents/skills/review", ".claude/skills/review"]
+    } else {
+        &["AGENTS.md"]
+    }
+}
+
 /// A share never names an item that names the shared item as a source,
 /// directly or through other items: the service refuses that cycle. Here a
 /// teammate's memory draws on your AGENTS.md, and the review skill on that
@@ -3133,6 +3142,42 @@ fn a_file_you_change_while_a_pull_runs_stays_yours() {
     assert_eq!(output["failed"][0]["path"], "AGENTS.md", "{output}");
 }
 
+/// Runs a pull with `variables` that pauses before it moves into place the
+/// file whose path ends with `path`, makes `change` meanwhile, then lets it
+/// go on. What it printed, with its exit code.
+fn paused_pull(
+    home: &Home,
+    checkout: &Checkout,
+    path: &str,
+    variables: &[(&str, &str)],
+    change: impl FnOnce(),
+) -> (i32, Value) {
+    let paused = checkout.root.join(".thencee").join("tmp").join("paused");
+    let pause = format!("pause:{path}");
+    let mut all = vec![("THENCEE_TEST_MOVE", pause.as_str())];
+    all.extend_from_slice(variables);
+    let mut child = home
+        .command(&checkout.root, &["pull", "--json"], &all)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(50);
+    while !paused.exists() {
+        if Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!("the pull never paused before it moved {path}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    change();
+    fs::remove_file(&paused).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let printed = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    (output.status.code().unwrap_or(-1), printed)
+}
+
 /// The pull reads a file again last, once the new version is on disk and
 /// just before that moves into place, so a file you change while thencee
 /// writes the new version stays as it is too, and the team version goes
@@ -3143,32 +3188,11 @@ fn a_file_you_change_while_its_new_version_is_written_stays_yours() {
     let (home, checkout) = linked(&project);
     pull(&home, &checkout);
     project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
-    let paused = checkout.root.join(".thencee").join("tmp").join("paused");
-    let mut child = home
-        .command(
-            &checkout.root,
-            &["pull", "--json"],
-            // Not its copy in `.thencee/memory/instructions/`.
-            &[("THENCEE_TEST_MOVE", "pause:app/AGENTS.md")],
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(50);
-    while !paused.exists() {
-        if Instant::now() > deadline || child.try_wait().unwrap().is_some() {
-            let _ = child.kill();
-            panic!("the pull never paused before it moved AGENTS.md");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    checkout.write("AGENTS.md", "My rules.\n");
-    fs::remove_file(&paused).unwrap();
-    let output = child.wait_with_output().unwrap();
-    let printed: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
-    assert_eq!(output.status.code(), Some(0), "{printed}");
+    // Not its copy in `.thencee/memory/instructions/`.
+    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
+        checkout.write("AGENTS.md", "My rules.\n")
+    });
+    assert_eq!(code, 0, "{printed}");
     assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
     assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
     let staged = printed["staged"].as_array().unwrap();
@@ -3177,10 +3201,151 @@ fn a_file_you_change_while_its_new_version_is_written_stays_yours() {
     assert_eq!(temporary(&checkout), 0);
 }
 
+/// A file you delete while a pull is about to replace it isn't called
+/// kept, as nothing is left to keep: the team version goes where it would
+/// have gone beside it, and the summary lists that with why.
+#[test]
+fn a_file_you_delete_while_a_pull_replaces_it_isnt_called_kept() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
+        fs::remove_file(checkout.root.join("AGENTS.md")).unwrap()
+    });
+    assert_eq!(code, 0, "{printed}");
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    let staged = printed["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(agents.unwrap()["localCopy"], false, "{staged:?}");
+}
+
+/// A skill folder you delete while a pull runs stays deleted, also when
+/// the pull was about to update it: no empty folder comes back in its
+/// place, and the team version waits in `.thencee/incoming/skills/`.
+#[test]
+fn a_skill_folder_you_delete_while_a_pull_runs_stays_deleted() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.update(SKILL, &[("SKILL.md", "Review v2.\n")]);
+    // AGENTS.md comes before the skill.
+    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
+        fs::remove_dir_all(checkout.root.join(".claude/skills/review")).unwrap()
+    });
+    assert_eq!(code, 0, "{printed}");
+    assert!(!checkout.root.join(".claude/skills/review").exists());
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+}
+
+/// The pull reads a staged copy again last too, just before the newer
+/// version takes its place, so an edit you make to it meanwhile stays, and
+/// the pull fails that item, saying why. A skill's newer version is written
+/// whole in `.thencee/tmp/` first.
+#[test]
+fn a_staged_copy_you_change_while_a_pull_replaces_it_stays() {
+    for item in [AGENTS, SKILL] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let (path, file, staged, last) = match item == SKILL {
+            true => (
+                ".claude/skills/review/SKILL.md",
+                "SKILL.md",
+                ".thencee/incoming/skills/review/SKILL.md",
+                "incoming/skills/review/scripts/check.sh",
+            ),
+            false => (
+                "AGENTS.md",
+                "content.md",
+                "AGENTS.md.incoming",
+                "app/AGENTS.md.incoming",
+            ),
+        };
+        checkout.write(path, "My version.\n");
+        project.update(item, &[(file, "Newer team version.\n")]);
+        pull(&home, &checkout);
+        assert_eq!(checkout.read(staged), "Newer team version.\n");
+        project.update(item, &[(file, "Newest team version.\n")]);
+        let (code, printed) = paused_pull(&home, &checkout, last, &[], || {
+            checkout.write(staged, "My merge.\n")
+        });
+        assert_eq!(code, 1, "{printed}");
+        assert_eq!(checkout.read(staged), "My merge.\n");
+        let failed = &printed["failed"][0];
+        assert_eq!(
+            failed["path"],
+            places(item)[places(item).len() - 1],
+            "{printed}"
+        );
+        assert!(
+            failed["reason"]
+                .as_str()
+                .unwrap()
+                .contains("changed since thencee staged it"),
+            "{printed}"
+        );
+    }
+}
+
+/// A pull writes a staged copy only where its record says so first. If you
+/// change a file while a pull replaces it, and a copy of yours that was
+/// where the team version would go when the pull began is gone by then, the
+/// pull stages nothing there and says so. So one stopped after that leaves
+/// nothing that Git can commit.
+#[test]
+fn a_pull_stages_nothing_its_record_doesnt_name() {
+    for stop in [false, true] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+        checkout.write("AGENTS.md.incoming", "My notes.\n");
+        let variables: &[(&str, &str)] = if stop {
+            &[("THENCEE_TEST_STOP", "1")]
+        } else {
+            &[]
+        };
+        let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", variables, || {
+            checkout.write("AGENTS.md", "My rules.\n");
+            fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+        });
+        assert!(!checkout.root.join("AGENTS.md.incoming").exists());
+        assert!(!untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+        if stop {
+            assert_eq!(code, 9);
+        } else {
+            assert_eq!(code, 1, "{printed}");
+            assert_eq!(printed["failed"][0]["path"], "AGENTS.md", "{printed}");
+            assert!(
+                printed["failed"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("AGENTS.md changed while thencee pulled"),
+                "{printed}"
+            );
+        }
+        // The next pull stages it beside your file.
+        pull(&home, &checkout);
+        assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+        assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    }
+}
+
 /// A pull killed while it stages a newer version of a skill, which it
-/// writes whole in place of the one it staged before, leaves part of it.
-/// The next pull stages it whole, rather than taking that part for your
-/// edits and failing the skill.
+/// writes whole in `.thencee/tmp/` before it takes the place of the one it
+/// staged before, leaves that one as it was. The next pull stages the new version whole, rather than taking
+/// part of it for your edits and failing the skill.
 #[test]
 fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
     let project = Project::start(false);
@@ -3207,8 +3372,13 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
         ],
     );
     let path = ".thencee/incoming/skills/review/scripts/check.sh";
-    stopped_before_moving(&home, &checkout, path, "exit 3\n", Stop::Kill);
-    assert!(!checkout.root.join(path).exists());
+    let writing = "incoming/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, writing, "exit 3\n", Stop::Kill);
+    assert_eq!(checkout.read(path), "exit 2\n");
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
 
     let output = pull(&home, &checkout);
     assert_eq!(output["failed"], json!([]));

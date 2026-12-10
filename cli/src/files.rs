@@ -390,7 +390,8 @@ pub const TEMP: &str = ".thencee/tmp";
 /// package's executable bit on Unix. Unlike the app, it writes the bytes in
 /// `TEMP` of the checkout at `base` first, and asks `still` last, just
 /// before they replace what is at `path`, whether they may: `false` leaves
-/// that as it is.
+/// that as it is, and makes no folder, so one you deleted meanwhile stays
+/// deleted.
 pub fn write_file(
     base: &Path,
     path: &Path,
@@ -398,10 +399,17 @@ pub fn write_file(
     executable: bool,
     still: &dyn Fn() -> Result<bool>,
 ) -> Result<bool> {
-    safe_directory(base, path.parent().ok_or("Missing parent folder")?)?;
+    let parent = path.parent().ok_or("Missing parent folder")?;
     let temp = base.join(TEMP);
     safe_directory(base, &temp)?;
-    if !write(path, bytes, Mode::Replace, &temp, still)? {
+    let ready = || -> Result<bool> {
+        if !still()? {
+            return Ok(false);
+        }
+        safe_directory(base, parent)?;
+        Ok(true)
+    };
+    if !write(path, bytes, Mode::Replace, &temp, &ready)? {
         return Ok(false);
     }
     #[cfg(unix)]
