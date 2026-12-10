@@ -2064,13 +2064,11 @@ pub(crate) async fn onboarding_once(scope: Option<(&str, &str)>) -> Result<()> {
 pub(crate) const SCOPE_CHANGED: &str = "Account or service changed. Reopen onboarding.";
 
 /// What one project moved in a headless pass: updates the pull brought and
-/// this machine applied, uploads the service accepted, and the errors of the
-/// uploads it refused. A refusal stays on its outbox row, not in `errors`.
+/// this machine applied, and uploads the service accepted.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Moved {
     pub(crate) pulled: usize,
     pub(crate) pushed: usize,
-    pub(crate) refused: Vec<String>,
 }
 
 /// The error of a headless pass that another sync or project operation kept
@@ -3365,7 +3363,6 @@ impl<'a> SyncPass<'a> {
                         deferred.insert(q["id"].clone());
                     } else if terminal_error(&error) {
                         deferred.remove(&q["id"]);
-                        count(&mut self.moved, project, |moved| moved.refused.push(error));
                     } else {
                         return Err(error);
                     }
@@ -3902,6 +3899,34 @@ fn sync_ready_view(db: &rusqlite::Connection, project: &Value) -> Result<(Value,
         SyncQueue::request_at(db, id, Priority::Local, "new folder", at)?;
     }
     Ok((view, waiting))
+}
+
+/// One error for each item of `project` that failed: the project, a source
+/// of it or a resource, then each upload the service refused. A refused
+/// upload keeps its error on its queued row and later passes don't send it
+/// again, so it counts in every pass until it's retried or discarded, as the
+/// plugin counts it blocked. A headless sync reports a pass that left a
+/// project with any as failed.
+pub(crate) fn project_failures(db: &rusqlite::Connection, project: &str) -> Result<Vec<String>> {
+    let errors = db::rows(
+        db,
+        "SELECT json_quote(error) FROM errors WHERE source=?1 OR substr(source,1,length(?1)+1)=?1||':' OR source IN (SELECT id FROM resources WHERE project=?1) ORDER BY source",
+        &[&project],
+    )?;
+    let refused = db::rows(
+        db,
+        "SELECT json_quote(error) FROM outbox WHERE project=? AND error IS NOT NULL ORDER BY rowid",
+        &[&project],
+    )?;
+    Ok(errors
+        .iter()
+        .chain(
+            refused
+                .iter()
+                .filter(|error| error.as_str().is_some_and(terminal_error)),
+        )
+        .filter_map(|error| error.as_str().map(str::to_owned))
+        .collect())
 }
 
 fn project_has_retryable_errors(db: &rusqlite::Connection, project: &str) -> Result<bool> {

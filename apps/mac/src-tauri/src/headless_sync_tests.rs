@@ -1230,22 +1230,33 @@ fn a_refused_upload_is_an_error_of_its_project() {
     service.advertise_heartbeat();
     service.fail("/v2/sync/push", 403);
     let request = parse(&["--json", "--expect-account", &owner]).unwrap();
-    let (code, output) = exit(&request.execute(proceed));
-    assert_eq!(code, 0, "{output}");
-    assert!(service.routes().contains(&"POST /v2/sync/push".to_string()));
-    assert_eq!(output["projects"][0]["pushed"], 0, "{output}");
-    assert_eq!(
-        output["projects"][0]["errors"],
-        json!(["403: Sharing isn't allowed in this project"]),
-        "{output}"
-    );
-    let report = service.reports().pop().unwrap();
-    assert_eq!(report["outcome"], "failed");
-    assert_eq!(
-        report["error"],
-        "403: Sharing isn't allowed in this project"
-    );
-    assert_eq!(report["projects"][0]["failed"], 1);
+    let pushes = || {
+        service
+            .routes()
+            .iter()
+            .filter(|route| *route == "POST /v2/sync/push")
+            .count()
+    };
+    // The refusal stays on the queued upload, which later passes don't send
+    // again, so each pass names it until someone retries or discards it.
+    for sent in [1, 1] {
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(pushes(), sent);
+        assert_eq!(output["projects"][0]["pushed"], 0, "{output}");
+        assert_eq!(
+            output["projects"][0]["errors"],
+            json!(["403: Sharing isn't allowed in this project"]),
+            "{output}"
+        );
+        let report = service.reports().pop().unwrap();
+        assert_eq!(report["outcome"], "failed");
+        assert_eq!(
+            report["error"],
+            "403: Sharing isn't allowed in this project"
+        );
+        assert_eq!(report["projects"][0]["failed"], 1);
+    }
 }
 
 #[test]

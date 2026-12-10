@@ -464,19 +464,13 @@ fn summary(
                     |row| row.get(0),
                 )
                 .map_err(|error| error.to_string())?;
-            // One error for each item that failed: the project, a source of it
-            // or a resource, then each upload the service refused in this pass.
-            let mut failing = db::rows(
-                &db,
-                "SELECT json_quote(error) FROM errors WHERE source=?1 OR substr(source,1,length(?1)+1)=?1||':' OR source IN (SELECT id FROM resources WHERE project=?1) ORDER BY source",
-                &[&id],
-            )?;
-            failing.extend(moved.refused.iter().map(|error| json!(error)));
+            let failing = sync::project_failures(&db, id)?;
             let failed = failing.len();
             let mut seen = HashSet::new();
             let errors: Vec<Value> = failing
                 .into_iter()
-                .filter(|error| seen.insert(error.to_string()))
+                .filter(|error| seen.insert(error.clone()))
+                .map(Value::from)
                 .collect();
             Ok(ProjectRun {
                 summary: json!({
