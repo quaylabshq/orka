@@ -3,7 +3,7 @@
 //! service joins an account through its own sign-in, never a thencee
 //! credential, so it never calls `/v2/join`.
 
-use super::{connections_page, describe_date, one_line, parse_time, Output, Signed};
+use super::{connections_page, describe_date, link_server, one_line, parse_time, Output, Signed};
 use crate::api::{self, Api};
 use crate::config::{self, DEFAULT_SERVER};
 use crate::credentials::{self, TOKEN_VARIABLE};
@@ -144,7 +144,7 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
     .ok_or_else(invalid)?
     .to_owned();
     if url.scheme() != "orka" {
-        let origin = config::server(&url.origin().ascii_serialization()).map_err(|_| invalid())?;
+        let origin = link_server(&url).ok_or_else(invalid)?;
         let server = if origin == DASHBOARD {
             DEFAULT_SERVER.to_owned()
         } else {
@@ -163,10 +163,11 @@ fn invite(input: &str) -> Result<(String, Option<String>)> {
         [] => None,
         [server] => {
             let server = config::server(server).map_err(|_| invalid())?;
-            if !Url::parse(&server).is_ok_and(|url| url.path() == "/") {
-                return Err(invalid());
-            }
-            Some(server)
+            let url = Url::parse(&server)
+                .ok()
+                .filter(|url| url.path() == "/")
+                .ok_or_else(invalid)?;
+            Some(link_server(&url).ok_or_else(invalid)?)
         }
         _ => return Err(invalid()),
     };
@@ -457,6 +458,21 @@ mod tests {
         assert_eq!(
             parsed(&format!("orka://join/{TOKEN}")),
             Some((token(), None))
+        );
+        // A fully qualified host names the same server.
+        assert_eq!(
+            parsed(&format!("https://dashboard.tryorka.ai./join/{TOKEN}")),
+            Some((token(), Some(DEFAULT_SERVER.into())))
+        );
+        assert_eq!(
+            parsed(&format!("https://orka.example.com.:8443/join/{TOKEN}")),
+            Some((token(), Some("https://orka.example.com:8443".into())))
+        );
+        assert_eq!(
+            parsed(&format!(
+                "orka://join/{TOKEN}?server=https://orka.example.com./"
+            )),
+            Some((token(), Some("https://orka.example.com".into())))
         );
     }
 

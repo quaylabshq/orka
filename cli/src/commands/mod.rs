@@ -51,6 +51,18 @@ impl Output {
     }
 }
 
+/// The server a link's origin names, checked as `config::server` checks it.
+/// A fully qualified host's final dot goes, so `https://orka.example.com./`
+/// names `https://orka.example.com`.
+pub fn link_server(url: &reqwest::Url) -> Option<String> {
+    let mut url = url.clone();
+    if let Some(host) = url.host_str().and_then(|host| host.strip_suffix('.')) {
+        let host = host.to_owned();
+        url.set_host(Some(&host)).ok()?;
+    }
+    config::server(&url.origin().ascii_serialization()).ok()
+}
+
 /// A title or name someone else set, on one line: line breaks and tabs
 /// become spaces, so it can't start a line of its own. Printing drops other
 /// control and hidden characters.

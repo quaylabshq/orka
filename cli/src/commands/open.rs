@@ -3,7 +3,7 @@
 //! It writes only the handoff, and in a linked checkout the `.gitignore`
 //! that hides it, so it runs where the Orka app is installed too.
 
-use super::{connections_page, current_checkout, one_line, Output, Signed};
+use super::{connections_page, current_checkout, link_server, one_line, Output, Signed};
 use crate::api::{self, Api};
 use crate::config::{self, Link};
 use crate::error::{Error, Result};
@@ -133,7 +133,7 @@ fn parse(input: &str) -> Result<Target> {
     {
         return Err(unknown());
     }
-    let origin = config::server(&url.origin().ascii_serialization()).map_err(|_| unknown())?;
+    let origin = link_server(&url).ok_or_else(unknown)?;
     Ok(Target::Link {
         origin,
         token: key.to_owned(),
@@ -458,6 +458,10 @@ mod tests {
         assert_eq!(
             parse(&format!("http://127.0.0.1:3000/handoff/{TOKEN}")).unwrap(),
             link("http://127.0.0.1:3000")
+        );
+        assert_eq!(
+            parse(&format!("https://dashboard.tryorka.ai./handoff/{TOKEN}")).unwrap(),
+            link("https://dashboard.tryorka.ai")
         );
         for input in [
             String::new(),
