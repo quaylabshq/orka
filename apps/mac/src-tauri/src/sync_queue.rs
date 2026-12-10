@@ -448,7 +448,7 @@ impl SyncQueue {
         Ok(Value::Array(states))
     }
 
-    fn running(db: &Connection, project: &str) -> Result<bool> {
+    pub(crate) fn running(db: &Connection, project: &str) -> Result<bool> {
         Ok(db::get(db, &claim_key(project))?.is_string())
     }
 

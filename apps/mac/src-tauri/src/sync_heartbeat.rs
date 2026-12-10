@@ -243,8 +243,10 @@ impl Heartbeat {
     }
 
     /// Refreshes the project list for projects the account joined that this
-    /// Mac doesn't know. Each project refreshes it once it's queued, so one
-    /// the list doesn't bring can't refresh it every minute.
+    /// Mac doesn't know. Each project refreshes it once a workspace sync that
+    /// starts after the join is queued, so one the list doesn't bring can't
+    /// refresh it every minute. A workspace sync that runs may have listed
+    /// the projects before the join, so another follows it.
     fn refresh(&mut self, db: &Connection, owner: &str, joined: &Value) -> Result<()> {
         let mut unknown = Vec::new();
         for project in ids(joined) {
@@ -254,7 +256,9 @@ impl Heartbeat {
             }
         }
         if !unknown.is_empty() {
-            hint(db, WORKSPACE, "joined")?;
+            if SyncQueue::running(db, WORKSPACE)? || !SyncQueue::queued(db, WORKSPACE)? {
+                SyncQueue::request(db, WORKSPACE, Priority::Local, "joined")?;
+            }
             self.joined.extend(unknown);
         }
         Ok(())

@@ -1061,6 +1061,30 @@ async fn a_request_for_a_just_joined_project_says_why_the_workspace_sync_failed(
     );
 }
 
+/// A workspace sync that runs when the answer names a joined project may
+/// have listed the projects before the join, so another follows it.
+#[tokio::test]
+async fn a_project_joined_while_the_workspace_syncs_refreshes_the_list_after() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let joined = uuid::Uuid::new_v4().to_string();
+    SyncQueue::request(&f.db, WORKSPACE, Priority::Timer, "timer").unwrap();
+    service.takes_heartbeats();
+    service.reply(200, answer(json!({"joined": [joined]})));
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut worker = SyncQueue::new(SyncQueue::now());
+    assert!(worker
+        .run_next(&interval, async |_, job| {
+            assert_eq!(job.project, WORKSPACE);
+            heartbeat.beat().await;
+            Ok(Outcome::Synced)
+        })
+        .await
+        .unwrap());
+    assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
+    let next = SyncQueue::next(&f.db, SyncQueue::now()).unwrap();
+    assert_eq!(next.map(|job| job.project), Some(WORKSPACE.to_owned()));
+}
+
 /// A joined project counts as handled only once the workspace sync that
 /// adds it is queued.
 #[tokio::test]
