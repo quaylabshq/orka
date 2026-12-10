@@ -201,11 +201,21 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Whether thencee can add and replace files in `folder`, which it makes
-/// when it's missing: it adds one there, and removes it.
+/// Whether thencee can add and replace files in `folder`: it adds one
+/// there, and removes it. For a missing folder, the nearest folder above it
+/// counts, as thencee would make it there, so this makes no folder. Its
+/// error names no file.
 pub fn writable(folder: &Path) -> io::Result<()> {
-    fs::create_dir_all(folder)?;
-    tempfile::NamedTempFile::new_in(folder)?.close()
+    let existing = folder
+        .ancestors()
+        .find(|path| path.exists())
+        .unwrap_or(folder);
+    let probe = existing.join(format!(".thencee-{}", uuid::Uuid::new_v4()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)?;
+    fs::remove_file(&probe)
 }
 
 /// Mirrors `packages::write_file`: safe parent folders, atomic bytes, and the

@@ -873,6 +873,37 @@ mod tests {
         assert!(!managed(root.path(), ".gitignore", "3", "/AGENTS.md").unwrap());
     }
 
+    /// A pull leaves an exclude file that is a link alone, but Git applies
+    /// its rules, so a rule on a line of a block there, which a pull in the
+    /// repository that owns the file wrote, is still thencee's.
+    #[cfg(unix)]
+    #[test]
+    fn rules_in_a_linked_exclude_file_are_read_through_the_link() {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let shared = tempfile::tempdir().unwrap();
+        let target = shared.path().join("exclude");
+        let start = block_start(Path::new("/work/owner"));
+        fs::write(
+            &target,
+            format!("*.log\n{start}\n/AGENTS.md\n{BLOCK_END}\n"),
+        )
+        .unwrap();
+        let info = root.path().join(".git/info");
+        fs::create_dir_all(&info).unwrap();
+        let _ = fs::remove_file(info.join("exclude"));
+        std::os::unix::fs::symlink(&target, info.join("exclude")).unwrap();
+        assert!(link(root.path()).is_some());
+        let source = ".git/info/exclude";
+        assert!(managed(root.path(), source, "3", "/AGENTS.md").unwrap());
+        assert!(!managed(root.path(), source, "1", "*.log").unwrap());
+    }
+
     #[test]
     fn patterns_read_back_as_paths() {
         for path in [".thencee/", ".claude/skills/my skill/", "a\\b*c?[d]#e!f.md"] {

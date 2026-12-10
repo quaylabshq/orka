@@ -259,7 +259,6 @@ fn pull_at(home: &Home, root: &Path) -> Value {
     run.json()
 }
 
-/// What the last pull recorded for the checkout, from its Git folder.
 /// Where a main checkout keeps the record of its last pull.
 fn record(checkout: &Checkout) -> std::path::PathBuf {
     checkout
@@ -269,6 +268,7 @@ fn record(checkout: &Checkout) -> std::path::PathBuf {
         .join("state.json")
 }
 
+/// What the last pull recorded for the checkout, from its Git folder.
 fn pull_state(checkout: &Checkout) -> Value {
     serde_json::from_slice(&fs::read(record(checkout)).unwrap()).unwrap()
 }
@@ -2914,6 +2914,15 @@ fn cant_write_git_folder(folder: &Path) -> String {
     format!("Can't write to {}: ", folder.display())
 }
 
+/// Whether `stderr` says that a pull can't write to `folder` and changed
+/// nothing, with the OS error between, which names no file.
+fn says_cant_write(stderr: &str, folder: &Path) -> bool {
+    stderr
+        .split_once(&cant_write_git_folder(folder))
+        .and_then(|(_, rest)| rest.split_once(CHANGED_NOTHING))
+        .is_some_and(|(error, _)| !error.contains(['/', '\\']))
+}
+
 /// What it says after the OS error.
 const CHANGED_NOTHING: &str = ". thencee needs to write to this checkout's Git folder, where it \
      keeps its record of each pull and Git's exclude file, so it changed nothing. If a sandbox \
@@ -2933,12 +2942,10 @@ fn a_pull_that_cant_write_the_exclude_files_folder_changes_nothing() {
     let before = files(&checkout.root);
     let run = home.run(&checkout.root, &["pull"]);
     assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr.contains(&cant_write_git_folder(&info)) && run.stderr.contains(CHANGED_NOTHING),
-        "{}",
-        run.stderr
-    );
+    assert!(says_cant_write(&run.stderr, &info), "{}", run.stderr);
     assert_eq!(files(&checkout.root), before);
+    // Nor did it make the folder for its record, which it could.
+    assert!(!checkout.root.join(".git").join("thencee").exists());
 }
 
 /// A pull that can't write to the checkout's Git folder, as in an agent's
@@ -2960,9 +2967,7 @@ fn a_pull_that_cant_write_the_git_folder_changes_nothing() {
         fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
         assert!(
-            run.stderr
-                .contains(&cant_write_git_folder(&git.join("thencee")))
-                && run.stderr.contains(CHANGED_NOTHING),
+            says_cant_write(&run.stderr, &git.join("thencee")),
             "{}",
             run.stderr
         );
@@ -2972,6 +2977,18 @@ fn a_pull_that_cant_write_the_git_folder_changes_nothing() {
     let output = pull(&home, &checkout);
     assert_eq!(output["yours"], json!([]));
     assert_eq!(would_add(&checkout.root), Vec::<String>::new());
+
+    // A folder for the record that is there but can't be written is named,
+    // and nothing in it.
+    let folder = git.join("thencee");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    if tempfile::NamedTempFile::new_in(&folder).is_err() {
+        let run = home.run(&checkout.root, &["pull"]);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert!(says_cant_write(&run.stderr, &folder), "{}", run.stderr);
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// In a repository shared with a group, the lock file beside Git's exclude
