@@ -446,8 +446,6 @@ async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     let (f, service, mut heartbeat) = signed_in().await;
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     db::guest().unwrap();
-    // The fixture named its account before it signed in.
-    db::set(&db::open().unwrap(), "user", &Value::Null).unwrap();
     service.takes_heartbeats();
     service.quiet();
     heartbeat.beat().await;
@@ -465,6 +463,69 @@ async fn no_heartbeat_goes_while_signed_out_or_during_onboarding() {
     heartbeat.beat().await;
     assert_eq!(service.routes(), Vec::<String>::new());
     wait(&mut heartbeat, 60);
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+/// Signed out, the heartbeat opens no database, not even to look for a
+/// request a job finished, so it never creates the guest's.
+#[tokio::test]
+async fn signed_out_the_heartbeat_opens_no_database() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    db::guest().unwrap();
+    let guest = db::root().unwrap().join("guest");
+    std::fs::remove_dir_all(&guest).unwrap();
+    heartbeat.beat().await;
+    assert!(!guest.exists());
+    assert_eq!(service.routes(), Vec::<String>::new());
+}
+
+/// A sign-in, or a switch to another account, is heard on the next beat,
+/// however long the last heartbeat asked the next to wait.
+#[tokio::test]
+async fn a_heartbeat_goes_at_once_after_a_sign_in_or_an_account_switch() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
+    collect(&mut heartbeat, &service, vec![]).await;
+    db::guest().unwrap();
+    heartbeat.beat().await;
+    start_session(&owner);
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+
+    // An account past onboarding.
+    start_session(&uuid::Uuid::new_v4().to_string());
+    db::set(&db::open().unwrap(), "onboardingComplete", &json!(true)).unwrap();
+    service.quiet();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+/// A sign-in names the account before it writes the account's `user` row.
+/// A beat between the two waits for the row without pausing a minute, so
+/// the heartbeat goes on the beat after the row is written.
+#[tokio::test]
+async fn a_heartbeat_waits_for_a_sign_in_to_finish_without_pausing() {
+    let (_f, service, mut heartbeat) = signed_in().await;
+    collect(&mut heartbeat, &service, vec![]).await;
+    start_session(&uuid::Uuid::new_v4().to_string());
+    let signing_in = db::open().unwrap();
+    db::set(&signing_in, "onboardingComplete", &json!(true)).unwrap();
+    let user = db::get(&signing_in, "user").unwrap();
+    db::set(&signing_in, "user", &Value::Null).unwrap();
+    heartbeat.beat().await;
+    assert_eq!(service.routes(), Vec::<String>::new());
+
+    db::set(&signing_in, "user", &user).unwrap();
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), [HEARTBEAT]);

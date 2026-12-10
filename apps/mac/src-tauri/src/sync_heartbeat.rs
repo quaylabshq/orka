@@ -115,16 +115,21 @@ impl Drop for Heartbeats {
     }
 }
 
-/// Whether an account is signed in and past onboarding, as the worker syncs.
-fn signed_in() -> bool {
-    db::open().is_ok_and(|db| {
-        db::get(&db, "user").is_ok_and(|user| user.as_str().is_some_and(|id| !id.is_empty()))
-            && !crate::onboarding::snapshot(&db).is_ok_and(|state| state["active"] == true)
-    })
+/// Whether the worker syncs the selected account: `None` until its sign-in
+/// names it in its database, `Some(false)` during onboarding.
+fn syncs(scope: &db::CacheScope) -> Option<bool> {
+    let db = scope.open().ok()?;
+    db::get(&db, "user")
+        .ok()?
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    Some(!crate::onboarding::snapshot(&db).is_ok_and(|state| state["active"] == true))
 }
 
 /// The heartbeat of one background worker.
 struct Heartbeat {
+    /// The account and service last selected, or nothing while signed out.
+    account: Option<(String, String)>,
     due: Instant,
     /// The earliest the next early heartbeat may go. One goes when a job
     /// finished a sync request, so its outcome doesn't wait for `due`.
@@ -164,6 +169,7 @@ struct Unsaved {
 impl Heartbeat {
     fn new() -> Self {
         Self {
+            account: None,
             due: Instant::now(),
             early: Instant::now(),
             holding: false,
@@ -204,20 +210,37 @@ impl Heartbeat {
     /// when a job finished a sync request. A heartbeat that fails waits for
     /// the next regular one. None goes while no account is signed in, or
     /// during onboarding. Signed out, it looks only at which account is
-    /// selected, which needs no database, so a sign-in is heard at once.
-    /// During onboarding it looks again a minute later.
+    /// selected, which needs no database. A sign-in, or a switch to another
+    /// account, makes one due at once, and it goes as soon as the sign-in
+    /// has named the account in its database. During onboarding it looks
+    /// again a minute later.
     async fn beat(&mut self) {
-        let early = Instant::now() < self.due;
-        if early && (Instant::now() < self.early || !self.outcome_ready()) {
+        let Ok(scope) = db::CacheScope::current() else {
             return;
-        }
-        if !db::CacheScope::current().is_ok_and(|scope| scope.account().is_some()) {
-            return;
-        }
-        if !signed_in() {
-            self.due = Instant::now() + SPACING;
+        };
+        let account = scope
+            .account()
+            .map(|owner| (owner.to_owned(), scope.origin().to_owned()));
+        if account != self.account {
+            self.account = account;
+            self.due = Instant::now();
             self.early = self.due;
+        }
+        if self.account.is_none() {
             return;
+        }
+        let early = Instant::now() < self.due;
+        if early && (Instant::now() < self.early || !self.outcome_ready(&scope)) {
+            return;
+        }
+        match syncs(&scope) {
+            Some(true) => {}
+            Some(false) => {
+                self.due = Instant::now() + SPACING;
+                self.early = self.due;
+                return;
+            }
+            None => return,
         }
         let sent = self.send().await;
         if let Some(line) = self.note(sent.as_ref().err().map(String::as_str)) {
@@ -236,9 +259,10 @@ impl Heartbeat {
     }
 
     /// Whether a job finished a sync request this Mac holds.
-    fn outcome_ready(&self) -> bool {
+    fn outcome_ready(&self, scope: &db::CacheScope) -> bool {
         self.holding
-            && db::open()
+            && scope
+                .open()
                 .and_then(|db| load(&db))
                 .is_ok_and(|requests| requests.values().any(|request| request.waiting.is_empty()))
     }
