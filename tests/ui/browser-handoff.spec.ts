@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
+import type { ProjectResource } from "../../apps/mac/src/types.js";
 import {
   resourceLibraryFixture,
   type LibraryWindow,
@@ -59,6 +60,8 @@ async function handoffFixture(
   page: Page,
   options: {
     browserHandoffs?: boolean;
+    emptyLocal?: boolean;
+    online?: boolean;
     browserHandoffSkills?: boolean;
     browserHandoffProjects?: boolean;
     extraMemories?: number;
@@ -69,6 +72,8 @@ async function handoffFixture(
 ) {
   await resourceLibraryFixture(page, {
     browserHandoffs: options.browserHandoffs ?? true,
+    emptyLocal: options.emptyLocal,
+    online: options.online,
     browserHandoffSkills: options.browserHandoffSkills,
     browserHandoffProjects: options.browserHandoffProjects,
     piSession: true,
@@ -287,6 +292,160 @@ async function openHandoffFromRow(page: Page, name: string) {
     .getByRole("menuitem", { name: "Share handoff link…", exact: true })
     .click();
 }
+
+test("a changed Codex conversation can be reviewed and handed off before sync", async ({
+  page,
+}) => {
+  test.slow();
+  await handoffFixture(page, { emptyLocal: true, online: true });
+  await page.evaluate(() => {
+    const host = window as unknown as HandoffWindow;
+    const original = host.__TAURI_INTERNALS__.invoke;
+    let synced = false;
+    host.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
+      const snapshotHash = `conversation-${host.library.tail}`;
+      if (command === "sync_now") synced = true;
+      if (command === "snapshot" && synced) {
+        const workspace = (await original(command, args)) as {
+          resources: ProjectResource[];
+        };
+        return {
+          ...workspace,
+          resources: workspace.resources.map((resource) =>
+            resource.resourceId === "session-own"
+              ? {
+                  ...resource,
+                  revision: resource.revision + 1,
+                  files: resource.files.map((file) => ({
+                    ...file,
+                    hash: snapshotHash,
+                  })),
+                }
+              : resource,
+          ),
+        };
+      }
+      if (command === "session_messages" && args.id === "session-own") {
+        return {
+          ...((await original(command, args)) as object),
+          sessionSnapshot: { snapshotHash },
+        };
+      }
+      if (
+        command === "handoff_candidates" &&
+        args.sessionId === "session-own"
+      ) {
+        const selection = args.sessionSnapshot as
+          { snapshotHash: string } | undefined;
+        if (selection?.snapshotHash !== snapshotHash) {
+          throw new Error(
+            "The session or a selected memory changed. Reopen the handoff to review it again.",
+          );
+        }
+        return {
+          ...((await original(command, args)) as object),
+          sessionSnapshot: { snapshotHash, title: "My shared session" },
+        };
+      }
+      return original(command, args);
+    };
+  });
+  await openSessions(page);
+  const openSession = () =>
+    page
+      .getByRole("button", { name: "My shared session", exact: true })
+      .click();
+  const openHandoff = async () => {
+    await page
+      .getByRole("button", { name: "Choose how to open session" })
+      .click();
+    await page
+      .getByRole("menuitem", { name: "Share handoff link…", exact: true })
+      .click();
+    return page.getByRole("dialog", { name: "Share handoff link" });
+  };
+
+  const conversation = page.getByLabel("Conversation", { exact: true });
+  const appendTurn = () =>
+    page.evaluate(() => {
+      (window as unknown as HandoffWindow).library.tail += 1;
+    });
+  const reopenSession = async () => {
+    await page
+      .getByRole("button", { name: "Back to Sessions", exact: true })
+      .click();
+    await openSession();
+  };
+  const expectStaleHandoff = async () => {
+    const handoff = await openHandoff();
+    await expect(handoff.getByRole("alert")).toHaveText(
+      "The content changed. Reopen the session to review it before sharing.",
+    );
+    await expect(
+      handoff.getByRole("button", { name: "Create handoff link" }),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+  };
+  const shareReviewedTurn = async (turn: number) => {
+    await expect(conversation).toContainText(
+      `Private session conversation ${turn}`,
+    );
+    const handoff = await openHandoff();
+    await handoff.getByRole("button", { name: "Create handoff link" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Handoff link ready" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+  };
+
+  await openSession();
+  await expect(conversation).toContainText("Private session conversation 0");
+
+  await test.step("a running session requires review after it writes another turn", async () => {
+    await appendTurn();
+    await expectStaleHandoff();
+    await reopenSession();
+    await shareReviewedTurn(1);
+    await appendTurn();
+  });
+
+  await test.step("a stopped session can be reviewed and shared before syncing", async () => {
+    await expectStaleHandoff();
+    await reopenSession();
+    await shareReviewedTurn(2);
+  });
+
+  expect(
+    await page.evaluate(() => {
+      const host = window as unknown as HandoffWindow;
+      return {
+        syncCalls: host.library.calls.filter(
+          ({ command }) => command === "sync_now",
+        ).length,
+        snapshots: host.handoffControls.createdInputs.map(
+          ({ sessionSnapshot }) =>
+            (sessionSnapshot as { snapshotHash: string }).snapshotHash,
+        ),
+      };
+    }),
+  ).toEqual({
+    syncCalls: 0,
+    snapshots: ["conversation-1", "conversation-2"],
+  });
+
+  await test.step("the conversation can still be handed off after sync", async () => {
+    await page.locator(".workspace-header .sync-status").click();
+    await page.getByRole("button", { name: "Sync now", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(
+      page
+        .getByRole("region", { name: "Session info" })
+        .getByRole("definition")
+        .filter({ hasText: /^4$/ }),
+    ).toHaveText("4");
+    await shareReviewedTurn(2);
+  });
+});
 
 test("creates a members-only project handoff only when selected", async ({
   page,

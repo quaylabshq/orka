@@ -265,7 +265,10 @@ test("a content change refills as many turns as were showing", async () => {
 });
 
 test("a local session reopens cached turns and refreshes its native content", async () => {
-  vi.mocked(invoke).mockResolvedValueOnce(page("Earlier native turn"));
+  vi.mocked(invoke).mockResolvedValueOnce({
+    ...page("Earlier native turn"),
+    sessionSnapshot: { snapshotHash: "earlier" },
+  });
   const tree = (visible: boolean, conflict = "") => (
     <WorkspaceCacheProvider state={state}>
       {visible && (
@@ -278,7 +281,8 @@ test("a local session reopens cached turns and refreshes its native content", as
     </WorkspaceCacheProvider>
   );
   const { rerender } = render(tree(true));
-  await screen.findByText("Earlier native turn");
+  const earlier = await screen.findByText("Earlier native turn");
+  expect(earlier.closest("section")?.dataset.snapshot).toBe("earlier");
   rerender(tree(false));
   let finish: (value: SessionPage) => void = () => {};
   vi.mocked(invoke).mockReturnValueOnce(
@@ -287,11 +291,20 @@ test("a local session reopens cached turns and refreshes its native content", as
     }),
   );
   rerender(tree(true));
-  expect(screen.getByText("Earlier native turn")).toBeTruthy();
+  expect(
+    screen.getByText("Earlier native turn").closest("section")?.dataset
+      .snapshot,
+  ).toBeUndefined();
   expect(screen.queryByRole("status")).toBeNull();
   expect(reads()).toHaveLength(2);
-  await act(async () => finish(page("Earlier native turn", "New native turn")));
-  expect(await screen.findByText("New native turn")).toBeTruthy();
+  await act(async () =>
+    finish({
+      ...page("Earlier native turn", "New native turn"),
+      sessionSnapshot: { snapshotHash: "current" },
+    }),
+  );
+  const current = await screen.findByText("New native turn");
+  expect(current.closest("section")?.dataset.snapshot).toBe("current");
 });
 
 test("a fixed conflict preview does not revalidate a local session on reopen", async () => {

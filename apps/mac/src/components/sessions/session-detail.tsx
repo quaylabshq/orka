@@ -84,6 +84,12 @@ export function SessionDetail({
   const displayedSnapshot = view.fullTranscript
     ? transcriptSnapshot
     : conversationSnapshot;
+  const refreshConversation = Boolean(
+    (user !== null && resource.owner === user) ||
+    resource.local ||
+    resource.localChanges ||
+    resource.fork,
+  );
   const handoffSelection =
     !oversized &&
     sessionSelection !== null &&
@@ -116,9 +122,7 @@ export function SessionDetail({
       id={resource.resourceId}
       contentKey={view.sessionContentKey}
       onConversationSnapshot={setConversationSnapshot}
-      refreshOnMount={Boolean(
-        resource.local || resource.localChanges || resource.fork,
-      )}
+      refreshOnMount={refreshConversation}
       conflictId={view.preview}
       source={version.source}
       mode={view.fullTranscript ? "transcript" : "conversation"}
