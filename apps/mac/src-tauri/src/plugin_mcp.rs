@@ -596,6 +596,9 @@ fn register(message: &Value) -> Registration {
         Ok(response) if response["state"] == "busy" => Registration::Busy,
         Ok(_) => Registration::Ready,
         Err(error) if error == plugin_broker::UNAVAILABLE => Registration::Unavailable,
+        // A full broker turns connections away, as when registrations wait
+        // out a workspace sync, so try again later.
+        Err(error) if error == plugin_broker::CLOSED => Registration::Busy,
         Err(error) => Registration::Failed(error),
     }
 }

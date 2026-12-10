@@ -25,6 +25,9 @@ use std::{
 
 const RESPONSE_LIMIT: usize = 16_000_000;
 pub(crate) const UNAVAILABLE: &str = "Orka desktop is unavailable. Open Orka and try again.";
+/// A connection that ended without an answer, as when the broker is already
+/// serving as many requests as it takes at once.
+pub(crate) const CLOSED: &str = "Connector transport closed";
 
 pub(crate) fn directory() -> Result<PathBuf> {
     let profile = db::root()?;
@@ -87,17 +90,13 @@ pub(crate) fn verify_peer(stream: &UnixStream) -> Result<()> {
 }
 fn read_frame(stream: &mut UnixStream, limit: usize) -> Result<(Value, usize)> {
     let mut header = [0u8; 4];
-    stream
-        .read_exact(&mut header)
-        .map_err(|_| "Connector transport closed")?;
+    stream.read_exact(&mut header).map_err(|_| CLOSED)?;
     let len = u32::from_be_bytes(header) as usize;
     if len == 0 || len > limit {
         return Err("Invalid connector frame size".into());
     }
     let mut body = vec![0u8; len];
-    stream
-        .read_exact(&mut body)
-        .map_err(|_| "Connector transport closed")?;
+    stream.read_exact(&mut body).map_err(|_| CLOSED)?;
     serde_json::from_slice(&body)
         .map(|value| (value, len))
         .map_err(|_| "Invalid connector message".into())
@@ -159,7 +158,7 @@ fn write_frame(stream: &mut UnixStream, value: &Value, limit: usize) -> Result<(
     stream
         .write_all(&(body.len() as u32).to_be_bytes())
         .and_then(|_| stream.write_all(&body))
-        .map_err(|_| "Connector transport closed".into())
+        .map_err(|_| CLOSED.into())
 }
 
 pub(crate) struct Broker {
@@ -313,12 +312,13 @@ pub(crate) fn exchange(request: &Value) -> Result<Value> {
     }
     let mut stream = UnixStream::connect(path).map_err(|_| UNAVAILABLE)?;
     verify_peer(&stream)?;
+    // macOS refuses these once the broker has closed the connection.
     stream
         .set_read_timeout(Some(Duration::from_secs(90)))
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| CLOSED)?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| CLOSED)?;
     write_frame(&mut stream, request, request_limit(request))?;
     let (response, _) = read_frame(&mut stream, RESPONSE_LIMIT)?;
     if let Some(error) = response["error"].as_str() {
