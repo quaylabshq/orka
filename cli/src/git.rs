@@ -349,6 +349,23 @@ fn git(root: &Path, args: &[&str]) -> Result<Output> {
         .map_err(|_| Error::failed(NEEDS_GIT))
 }
 
+/// Whether Git ignores the file at `path`, by any rule, so it can't be
+/// committed by accident. A file Git tracks isn't ignored. `None` outside a
+/// Git checkout, or when Git can't say.
+pub fn ignored(path: &Path) -> Option<bool> {
+    let status = command(path.parent()?, &["check-ignore", "-q", "--"])
+        .arg(path.file_name()?)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .ok()?;
+    match status.code() {
+        Some(0) => Some(true),
+        Some(1) => Some(false),
+        _ => None,
+    }
+}
+
 /// Mirrors `indexer::git_instruction_allowed` for a file in a checkout:
 /// whether Git would let it be committed. thencee's own block in the exclude
 /// file doesn't count, so a pulled instruction file can be shared back.

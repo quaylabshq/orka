@@ -67,13 +67,14 @@ pub fn open(target: String, project: Option<String>, out: Option<String>) -> Res
         Ok(root) => config::link_for(&root)?.map(|link| (root, link)),
         Err(_) => None,
     };
+    let link = matches!(target, Target::Link { .. });
     let handoff = match target {
         Target::Link { origin, token } => download(&origin, &token)?,
         Target::Session(session) => {
             prepare(&session, project, linked.as_ref().map(|(_, link)| link))?
         }
     };
-    let (saved, warnings) = match (out, &linked) {
+    let (saved, mut warnings) = match (out, &linked) {
         (Some(out), _) => {
             let path = save_to(&out, &handoff.markdown)?;
             (
@@ -90,6 +91,15 @@ pub fn open(target: String, project: Option<String>, out: Option<String>) -> Res
         }
         (None, None) => (None, Vec::new()),
     };
+    // A link's handoff holds the link, which anyone can use until it expires.
+    if let Some(Saved { path, .. }) = saved.as_ref().filter(|_| link) {
+        if git::ignored(path) == Some(false) {
+            warnings.push(format!(
+                "Git doesn't ignore {}, and it holds the handoff's link, which anyone can use. Keep it out of commits.",
+                display(path)
+            ));
+        }
+    }
     Ok(output(handoff, saved, warnings))
 }
 

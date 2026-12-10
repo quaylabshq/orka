@@ -502,6 +502,44 @@ fn opens_a_handoff_link_without_sending_a_sign_in() {
 }
 
 #[test]
+fn says_when_git_would_commit_a_link() {
+    let dashboard = dashboard();
+    let home = Home::new();
+    let checkout = Checkout::new("app", None);
+    let address = format!("{}/handoff/{HANDOFF}", dashboard.origin);
+    let warning = |path: &std::path::Path| {
+        format!(
+            "Git doesn't ignore {}, and it holds the handoff's link, which anyone can use. Keep it out of commits.",
+            path.display()
+        )
+    };
+    // A file Git would commit holds the link, which anyone can use.
+    let run = home.run(
+        &checkout.root,
+        &["open", &address, "--out", "handoff.md", "--json"],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let out = checkout.root.join("handoff.md");
+    assert_eq!(run.json()["warnings"], json!([warning(&out)]));
+    let run = home.run(&checkout.root, &["open", &address, "--out", "handoff.md"]);
+    assert!(run.stdout.contains(&warning(&out)), "{}", run.stdout);
+
+    // Ignored files, files outside a checkout and saved handoffs are fine.
+    checkout.write(".gitignore", "handoff.md\n");
+    let outside = tempfile::tempdir().unwrap();
+    let elsewhere = outside.path().join("handoff.md");
+    for out in ["handoff.md", elsewhere.to_str().unwrap()] {
+        let run = home.run(&checkout.root, &["open", &address, "--out", out, "--json"]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.json()["warnings"], json!([]), "{out}");
+    }
+    link(&home, &checkout, "https://api.example.test");
+    let run = home.run(&checkout.root, &["open", &address, "--json"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["warnings"], json!([]));
+}
+
+#[test]
 fn handoff_link_failures_are_explained() {
     let dashboard = dashboard();
     let home = Home::new();
