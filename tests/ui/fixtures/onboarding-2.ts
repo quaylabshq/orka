@@ -487,6 +487,14 @@ export async function signedOut(page: Page, options: SignedOutOptions = {}) {
               if (options.code && args.code && args.code !== options.code)
                 throw new Error("problem:other");
               state.user = "alex";
+              state.onboarding ??= {
+                active: true,
+                completed: false,
+                draft: null,
+                setup: null,
+                home: null,
+                location: { ok: true, path: "/Applications/Thencee.app" },
+              };
               return { signedIn: true };
             }
             if (command === "retry_sign_in_storage") {
