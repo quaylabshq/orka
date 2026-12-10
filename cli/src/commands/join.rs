@@ -219,7 +219,9 @@ fn preview(api: &Api, token: &str, guessed: bool) -> Result<Option<Preview>> {
             }
             Err(Error::failed(message))
         }
-        404 | 405 => Ok(None),
+        // Services before the preview don't know the route, or, before
+        // v0.7.4, ask for a sign-in there, which thencee never sends.
+        401 | 404 | 405 => Ok(None),
         status => Err(api::failure(status, &reply.body)),
     }
 }

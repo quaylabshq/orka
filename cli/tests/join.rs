@@ -324,24 +324,31 @@ fn unusable_invites_open_nothing() {
 
 #[test]
 fn services_without_a_preview_still_open_the_page() {
-    let server = service(self_hosted(), (404, json!({"error":"Not found"})));
-    let home = Home::new();
-    let browser = Browser::new(true);
-    let link = format!("{}/join/{TOKEN}", server.origin);
-    let run = home.run_with(
-        &home.path,
-        &["join", &link, "--json"],
-        &[browser.variable()],
-    );
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    let output = run.json();
-    assert_eq!(output["project"], Value::Null);
-    assert_eq!(output["opened"], true);
-    let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
-    assert!(run.stdout.starts_with(&format!(
-        "Invite on {}. This server can't preview invites",
-        server.origin
-    )));
+    // Services before v0.7.4 ask for a sign-in at the route, which thencee
+    // never sends; others may not know it at all.
+    for (status, body) in [
+        (401, json!({"error":"Sign in required"})),
+        (404, json!({"error":"Not found"})),
+    ] {
+        let server = service(self_hosted(), (status, body));
+        let home = Home::new();
+        let browser = Browser::new(true);
+        let link = format!("{}/join/{TOKEN}", server.origin);
+        let run = home.run_with(
+            &home.path,
+            &["join", &link, "--json"],
+            &[browser.variable()],
+        );
+        assert_eq!(run.code, 0, "{status}: {}{}", run.stdout, run.stderr);
+        let output = run.json();
+        assert_eq!(output["project"], Value::Null);
+        assert_eq!(output["opened"], true);
+        let run = home.run_with(&home.path, &["join", &link], &[browser.variable()]);
+        assert!(run.stdout.starts_with(&format!(
+            "Invite on {}. This server can't preview invites",
+            server.origin
+        )));
+    }
 }
 
 #[test]

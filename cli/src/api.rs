@@ -240,10 +240,11 @@ pub const READ_ONLY: &str = "This thencee sign-in is read-only. To save changes,
 /// service's own words. Revoking a Hosted MCP connection signs out its
 /// sign-ins, and a new ticket needs the connection back.
 pub fn sign_in_again(said: &str) -> String {
-    let said = if said.is_empty() {
-        "Your thencee sign-in expired or was revoked."
-    } else {
-        said
+    let said = match said {
+        "" => "Your thencee sign-in expired or was revoked.".to_owned(),
+        // Older services leave out the period.
+        said if !said.ends_with(['.', '!', '?']) => format!("{said}."),
+        said => said.to_owned(),
     };
     format!("{said} If its Hosted MCP connection was revoked, reconnect Hosted MCP first. Then ask your assistant for a new ticket and run `thencee login --ticket <ticket>`.")
 }
@@ -300,6 +301,10 @@ mod tests {
         assert!(failure(401, &Value::Null)
             .message
             .starts_with("Your thencee sign-in expired or was revoked. If its Hosted MCP"));
+        // Older services say it without a period.
+        assert!(failure(401, &json!({"error":"Sign in required"}))
+            .message
+            .starts_with("Sign in required. If its Hosted MCP"));
         assert_eq!(
             refusal("cliLoginUnavailable"),
             "This server has turned off thencee sign-in."
