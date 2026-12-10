@@ -53,7 +53,8 @@ struct ProtectedCredential {
 
 impl ProtectedCredential {
     fn name(&self) -> Vec<u16> {
-        super::wide(OsStr::new(&self.scope)).expect("Credential scope is hexadecimal")
+        crate::windows_platform::wide(OsStr::new(&self.scope))
+            .expect("Credential scope is hexadecimal")
     }
 
     fn open_key(create: bool) -> Result<Key> {

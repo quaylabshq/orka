@@ -237,6 +237,12 @@ impl Binding {
     }
 }
 
+impl crate::host::AssistantConnection for Binding {
+    fn check_current(&self) -> Result<()> {
+        Binding::check_current(self)
+    }
+}
+
 fn expires(value: &Value) -> bool {
     value
         .as_str()

@@ -53,6 +53,7 @@ export function QueuedUploadReview({
   const [attempt, setAttempt] = useState(0);
   const mounted = useRef(true);
   const submitting = useRef(false);
+  const dismiss = useRef<HTMLButtonElement>(null);
   const current = useRef(!stale);
   current.current = !stale;
   const { accountId, serviceOrigin, projectId, resourceId, uploadId } = input;
@@ -115,6 +116,13 @@ export function QueuedUploadReview({
       if (mounted.current) setBusy(false);
     }
   };
+  const retryable = !loading && !preview && !stale;
+  const keepable = preview?.kind === "memory";
+  const besideAnAction = retryable || keepable || !consumer;
+  const reloadWithFocusOnDismiss = () => {
+    dismiss.current?.focus();
+    setAttempt((value) => value + 1);
+  };
   return (
     <Modal
       title="Review queued upload"
@@ -140,55 +148,50 @@ export function QueuedUploadReview({
       closeLabel="Close queued upload review"
       closeDisabled={busy}
       footer={
-        consumer && preview?.kind !== "memory" ? (
-          <Button size="sm" disabled={busy} onClick={onClose}>
-            Close
-          </Button>
-        ) : (
-          <>
-            {!loading && !preview && !stale && (
-              <Button
-                size="sm"
-                disabled={busy || parentBusy}
-                onClick={() => setAttempt((value) => value + 1)}
-              >
-                Review latest version
-              </Button>
-            )}
+        <>
+          {retryable && (
             <Button
               size="sm"
-              variant="tertiary"
-              disabled={busy}
-              onClick={onClose}
+              disabled={busy || parentBusy}
+              onClick={reloadWithFocusOnDismiss}
             >
-              Cancel
+              Review latest version
             </Button>
-            {preview?.kind === "memory" && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || parentBusy || stale}
-                onClick={() => void submit(true)}
-              >
-                Keep as private draft
-              </Button>
-            )}
-            {!consumer && (
-              <Button
-                size="sm"
-                disabled={busy || parentBusy || loading || !preview || stale}
-                aria-busy={busy}
-                onClick={() => void submit()}
-              >
-                {busy
-                  ? "Queuing update…"
-                  : preview?.kind === "memory"
-                    ? "Retry after upgrade"
-                    : "Queue reviewed update"}
-              </Button>
-            )}
-          </>
-        )
+          )}
+          <Button
+            ref={dismiss}
+            size="sm"
+            variant={besideAnAction ? "tertiary" : "secondary"}
+            disabled={busy}
+            onClick={onClose}
+          >
+            {besideAnAction ? "Cancel" : "Close"}
+          </Button>
+          {keepable && (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || parentBusy || stale}
+              onClick={() => void submit(true)}
+            >
+              Keep as private draft
+            </Button>
+          )}
+          {!consumer && (
+            <Button
+              size="sm"
+              disabled={busy || parentBusy || loading || !preview || stale}
+              aria-busy={busy}
+              onClick={() => void submit()}
+            >
+              {busy
+                ? "Queuing update…"
+                : preview?.kind === "memory"
+                  ? "Retry after upgrade"
+                  : "Queue reviewed update"}
+            </Button>
+          )}
+        </>
       }
     >
       <div className="changes-review-body">

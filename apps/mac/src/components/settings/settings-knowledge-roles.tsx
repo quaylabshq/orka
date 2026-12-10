@@ -14,13 +14,17 @@ import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 import {
+  differingRolesNotice,
   mergeChoices,
   seatNotes,
   seatReason,
   type KnowledgeRolesConversion,
   type KnowledgeRolesPreview,
 } from "./knowledge-roles-model.js";
-import { existingAccessNames } from "./settings-permission-model.js";
+import {
+  existingAccessNames,
+  readOnlyNotice,
+} from "./settings-permission-model.js";
 import { MemberIdentity, roleName } from "./settings-members.js";
 
 const roleOptions = (["contributor", "consumer"] as const).map((value) => ({
@@ -54,7 +58,7 @@ export function ReviewRoles({
   onChanged: () => void;
   onConverted: (
     conversion?: KnowledgeRolesConversion,
-    differsFromChoices?: boolean,
+    conversionNotice?: string,
   ) => void;
   onLost: () => void;
 }) {
@@ -79,19 +83,40 @@ export function ReviewRoles({
       operationId,
     });
   async function convertedAlready() {
+    let unchecked = false;
     for (const operationId of unansweredOperations.current) {
-      const answer = await check(operationId).catch(() => undefined);
-      if (answer?.status === "committed") {
+      let answer: KnowledgeRolesConversion & { status: string };
+      try {
+        answer = await check(operationId);
+      } catch (failure) {
+        const noLongerOwner = serviceStatus(failure) === 403;
+        if (noLongerOwner) {
+          onConverted(
+            undefined,
+            `This project now uses knowledge roles. ${readOnlyNotice}`,
+          );
+          return;
+        }
+        unchecked = true;
+        continue;
+      }
+      if (answer.status === "committed") {
+        const differing = answer.roles
+          .filter((seat) => choices[seat.userId] !== seat.knowledgeRole)
+          .map((seat) => name(seat.userId));
         onConverted(
           answer,
-          answer.roles.some(
-            (seat) => choices[seat.userId] !== seat.knowledgeRole,
-          ),
+          differing.length ? differingRolesNotice(differing) : undefined,
         );
         return;
       }
     }
-    onConverted();
+    onConverted(
+      undefined,
+      unchecked
+        ? "This project now uses knowledge roles, but Orka couldn’t confirm which of your choices were applied. Check each person’s role."
+        : undefined,
+    );
   }
   async function reviewAgain() {
     onChanged();
@@ -192,6 +217,11 @@ export function ReviewRoles({
       onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <>
+          {!online && (
+            <p className="review-footer-note" role="status">
+              You’re offline. Reconnect to confirm roles.
+            </p>
+          )}
           <Button size="sm" disabled={busy} onClick={onClose}>
             Stay
           </Button>
@@ -331,9 +361,6 @@ export function ReviewRoles({
         />
         I reviewed the roles for every current Admin and Member.
       </label>
-      {!online && (
-        <p role="status">You’re offline. Reconnect to confirm roles.</p>
-      )}
     </Modal>
   );
 }

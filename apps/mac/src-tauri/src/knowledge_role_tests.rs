@@ -5,7 +5,7 @@ use super::*;
 use crate::test_http::serve;
 
 /// Signs this Mac in to a loopback service.
-async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
+pub(super) async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     db::set(
         &f.db,
@@ -20,6 +20,35 @@ async fn loopback(f: &Fixture) -> tokio::net::TcpListener {
     )
     .unwrap();
     listener
+}
+
+/// The request for the project list that sync reads.
+pub(super) const CATALOG_ROUTE: &str = "GET /v2/projects?includeArchived=true&projectLifecycle=1";
+
+/// The service's project list, which gives this user these roles in the
+/// fixture's project.
+pub(super) fn role_catalog(f: &Fixture, role: &str, knowledge_role: &str) -> Value {
+    let mut project = f.project.clone();
+    project["role"] = json!(role);
+    project["knowledgeRoles"] = json!(true);
+    project["knowledgeRole"] = json!(knowledge_role);
+    json!([project])
+}
+
+/// The governance catalog the service gives a member with this knowledge role:
+/// a consumer reads, a contributor publishes.
+pub(super) fn governance_catalog(knowledge_role: &str) -> Value {
+    let access = if knowledge_role == "consumer" {
+        json!({"mode":"read","create":"hidden"})
+    } else {
+        json!({"mode":"publish","create":"publish"})
+    };
+    let access: serde_json::Map<String, Value> =
+        ["instructions", "memory", "skill", "session", "plan"]
+            .into_iter()
+            .map(|category| (category.to_owned(), access.clone()))
+            .collect();
+    json!({"owner":false,"role":"member","governed":true,"knowledgeRoles":true,"knowledgeRole":knowledge_role,"access":access})
 }
 
 /// Creates a project against a loopback service with these capabilities, which
@@ -39,12 +68,7 @@ async fn create(capabilities: Value, expected: Value) {
                 capabilities,
             ),
             ("POST /v2/projects", expected, 200, created.clone()),
-            (
-                "GET /v2/projects?includeArchived=true&projectLifecycle=1",
-                Value::Null,
-                200,
-                json!([created]),
-            ),
+            (CATALOG_ROUTE, Value::Null, 200, json!([created])),
             ("GET /v2/instance", Value::Null, 200, json!({})),
         ],
     ));
@@ -87,21 +111,11 @@ fn a_consumers_scan_shares_nothing_and_keeps_the_sharing_choices_on_this_mac() {
         f.project["sharing"] =
             json!({"memory":true,"skill":true,"session":true,"plan":true,"env":false});
         db::upsert(&f.db, "projects", &id, &id, &f.project).unwrap();
-        // The catalog the last sync saw: a consumer reads, a contributor publishes.
-        let access = if role == "consumer" {
-            json!({"mode":"read","create":"hidden"})
-        } else {
-            json!({"mode":"publish","create":"publish"})
-        };
-        let access: serde_json::Map<String, Value> =
-            ["instructions", "memory", "skill", "session", "plan"]
-                .into_iter()
-                .map(|category| (category.to_owned(), access.clone()))
-                .collect();
+        // The catalog the last sync saw.
         db::set(
             &f.db,
             &format!("governance:{id}"),
-            &json!({"owner":false,"role":"member","governed":true,"knowledgeRoles":true,"knowledgeRole":role,"access":access}),
+            &governance_catalog(role),
         )
         .unwrap();
 

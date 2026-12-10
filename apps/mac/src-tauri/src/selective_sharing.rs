@@ -939,7 +939,7 @@ pub async fn command(action: &str, input: &Value) -> Result<Value> {
 pub(crate) async fn plugin_command(
     action: &str,
     input: &Value,
-    binding: &crate::plugin_connection::Binding,
+    binding: &dyn crate::host::AssistantConnection,
 ) -> Result<Value> {
     command_bound(action, input, Some(binding)).await
 }
@@ -947,19 +947,27 @@ pub(crate) async fn plugin_command(
 async fn command_bound(
     action: &str,
     input: &Value,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
     let _lock = projects::lock()?;
     if let Some(binding) = binding {
         binding.check_current()?;
     }
     let db = db::open()?;
-    let project = context(&db, input)?;
-    match action {
-        // The service refuses a consumer's share, so nothing is prepared or queued.
-        "preview_share" | "share_selected" if project["knowledgeRole"] == "consumer" => {
-            Err(sync::CONSUMER_NOTICE.into())
+    let mut project = context(&db, input)?;
+    if matches!(action, "preview_share" | "share_selected")
+        && project["knowledgeRole"] == "consumer"
+    {
+        // The service refuses a consumer's share, so nothing is prepared or
+        // queued unless the service says this user contributes now.
+        let owner = input["accountId"].as_str().ok_or("Sign in required")?;
+        project = projects::refuse_consumer(&db, owner, project).await?;
+        context(&db::open()?, input)?;
+        if let Some(binding) = binding {
+            binding.check_current()?;
         }
+    }
+    match action {
         "list_local_resources" => catalog(&db, &project, input),
         "preview_share" => {
             let mut prepared = input.clone();

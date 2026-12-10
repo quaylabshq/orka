@@ -64,6 +64,7 @@ import {
   type PolicyDraft,
   type PolicySubmission,
   type RolePolicies,
+  readOnlyNotice,
 } from "./settings-permission-model.js";
 
 const icons = {
@@ -282,8 +283,13 @@ export const SettingsPermissions = forwardRef<
     locked = useRef(false),
     current = useRef(record),
     heading = useRef<HTMLHeadingElement>(null),
-    focusHeading = useRef(false);
+    focusHeading = useRef(false),
+    outcomeOnceReviewCloses = useRef<
+      { notice: string } | { lost: true } | null
+    >(null),
+    wasOwner = useRef(false);
   current.current = record;
+  if (project.role === "owner") wasOwner.current = true;
   useEffect(() => {
     active.current = true;
     return () => {
@@ -314,13 +320,19 @@ export const SettingsPermissions = forwardRef<
         draft: catalog.rolePolicies,
         revision: catalog.policyRevision,
       });
-    if (catalog && !catalog.owner) setLost(true);
+    if (wasOwner.current && catalog && !catalog.owner) setLost(true);
   }, [query.data, scope]);
   const catalog = query.data?.catalog;
   const converted = Boolean(
     catalog ? catalog.knowledgeRoles : project.knowledgeRoles,
   );
-  const rolesOffered = Boolean(query.data?.knowledgeRoles) && !converted;
+  const rolesOffered =
+    Boolean(query.data?.knowledgeRoles) && !converted && !notice;
+  const convertedButRolesUnloaded =
+    Boolean(notice) && !converted && Boolean(query.error);
+  const pageNotice = convertedButRolesUnloaded
+    ? "This project now uses knowledge roles, but Orka couldn’t load the roles. Retry, then check each person’s role."
+    : notice;
   const owner =
     project.role === "owner" && Boolean(query.data?.catalog.owner) && !lost;
   const rolesOwner = project.role === "owner" && Boolean(catalog?.owner);
@@ -344,11 +356,12 @@ export const SettingsPermissions = forwardRef<
     Boolean(record?.submission) ||
     Boolean(conflict);
   const online = state.sync?.online !== false;
+  const reviewBlocked = dirty || !online;
   const authority = useRef(owner);
   authority.current = owner;
   const [verifiedMissing, setVerifiedMissing] = useState(false);
   useEffect(() => {
-    if (query.error.includes("403:")) setLost(true);
+    if (wasOwner.current && query.error.includes("403:")) setLost(true);
   }, [query.error]);
   const applyResult = (result: SaveResult) => {
     if (query.data)
@@ -746,6 +759,10 @@ export const SettingsPermissions = forwardRef<
           )
         }
       />
+      <div className="settings-page-status" role="status">
+        {lost && !converted && <p>{readOnlyNotice}</p>}
+        {pageNotice && <p>{pageNotice}</p>}
+      </div>
       {rolesOffered && (
         <div className="settings-notice">
           <p>
@@ -762,7 +779,7 @@ export const SettingsPermissions = forwardRef<
           {owner && (
             <Button
               variant="primary"
-              disabled={dirty || !online}
+              disabled={reviewBlocked}
               aria-disabled={loadingReview || undefined}
               onClick={() => void reviewRoles()}
             >
@@ -858,13 +875,7 @@ export const SettingsPermissions = forwardRef<
           You’re offline. Your draft is kept. Reconnect, then save manually.
         </p>
       )}
-      {lost && !converted && (
-        <p role="status">
-          Your editing access changed. Permissions are read-only.
-        </p>
-      )}
       {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
       {record?.needsReview && !conflict && owner && (
         <Button
           disabled={!online || phase === "loading-latest"}
@@ -960,29 +971,32 @@ export const SettingsPermissions = forwardRef<
           online={online}
           onClose={() => setRoleReview(null)}
           onCloseAutoFocus={(event) => {
-            if (!focusHeading.current) return;
+            const outcome = outcomeOnceReviewCloses.current;
+            outcomeOnceReviewCloses.current = null;
+            if (outcome && "lost" in outcome) setLost(true);
+            else if (outcome) setNotice(outcome.notice);
+            if (!focusHeading.current && !reviewBlocked) return;
             focusHeading.current = false;
             event.preventDefault();
             heading.current?.focus();
           }}
           onChanged={() => void query.refresh()}
-          onConverted={(conversion, differsFromChoices) => {
+          onConverted={(conversion, conversionNotice) => {
             focusHeading.current = true;
             setRoleReview(null);
             setRecord(null);
             permissionDrafts.delete(scope);
             if (conversion) showConversion(conversion);
-            setNotice(
-              differsFromChoices
-                ? "This project now uses knowledge roles. Your earlier confirmation went through, so some roles differ from your last choices."
-                : "This project now uses knowledge roles.",
-            );
+            outcomeOnceReviewCloses.current = {
+              notice:
+                conversionNotice ?? "This project now uses knowledge roles.",
+            };
             void query.refresh();
           }}
           onLost={() => {
             focusHeading.current = true;
             setRoleReview(null);
-            setLost(true);
+            outcomeOnceReviewCloses.current = { lost: true };
           }}
         />
       )}
