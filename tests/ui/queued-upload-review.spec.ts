@@ -75,6 +75,7 @@ test("a consumer reviews a queued upload but can’t queue it again", async ({
   );
   const actions = review.locator(".ui-modal-footer").getByRole("button");
   await expect(actions).toHaveText(["Close"]);
+  await expect(actions).toHaveClass(/ui-button--secondary/);
   await actions.click();
   await expect(review).toHaveCount(0);
   expect(
@@ -106,10 +107,12 @@ test("a consumer can still keep a queued memory as a private draft", async ({
     .click();
   const review = page.getByRole("dialog", { name: "Review queued upload" });
   const actions = review.locator(".ui-modal-footer").getByRole("button");
+  const close = review.getByRole("button", { name: "Close", exact: true });
   await expect(review.getByRole("alert")).toContainText(
     "queued snapshot was kept",
   );
   await expect(actions).toHaveText(["Review latest version", "Close"]);
+  await expect(close).toHaveClass(/ui-button--tertiary/);
   await page.evaluate(() => {
     window.attentionFixture.failUploadPreview = false;
   });
@@ -121,6 +124,7 @@ test("a consumer can still keep a queued memory as a private draft", async ({
     "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
   );
   await expect(actions).toHaveText(["Close", "Keep as private draft"]);
+  await expect(close).toHaveClass(/ui-button--tertiary/);
   await review
     .getByRole("button", { name: "Keep as private draft", exact: true })
     .click();

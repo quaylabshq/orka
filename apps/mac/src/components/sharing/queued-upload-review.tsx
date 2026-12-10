@@ -115,6 +115,8 @@ export function QueuedUploadReview({
       if (mounted.current) setBusy(false);
     }
   };
+  const retryable = !loading && !preview && !stale;
+  const keepable = preview?.kind === "memory";
   return (
     <Modal
       title="Review queued upload"
@@ -141,7 +143,7 @@ export function QueuedUploadReview({
       closeDisabled={busy}
       footer={
         <>
-          {!loading && !preview && !stale && (
+          {retryable && (
             <Button
               size="sm"
               disabled={busy || parentBusy}
@@ -152,13 +154,15 @@ export function QueuedUploadReview({
           )}
           <Button
             size="sm"
-            variant={consumer ? "secondary" : "tertiary"}
+            variant={
+              consumer && !retryable && !keepable ? "secondary" : "tertiary"
+            }
             disabled={busy}
             onClick={onClose}
           >
             {consumer ? "Close" : "Cancel"}
           </Button>
-          {preview?.kind === "memory" && (
+          {keepable && (
             <Button
               size="sm"
               variant="secondary"
