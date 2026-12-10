@@ -208,6 +208,7 @@ async fn a_heartbeat_lists_each_synced_project_with_its_cursor_and_policy_revisi
     let (f, service, mut heartbeat) = signed_in().await;
     let first = project(&f);
     let fresh = add_project(&f, json!({}));
+    let unknown = add_project(&f, json!({}));
     for hidden in [
         json!({"hidden": true}),
         json!({"revoked": true}),
@@ -221,6 +222,8 @@ async fn a_heartbeat_lists_each_synced_project_with_its_cursor_and_policy_revisi
         .unwrap();
     db::set(&f.db, &format!("policyRevision:{first}"), &json!(3)).unwrap();
     db::set(&f.db, &format!("policyRevision:{fresh}"), &Value::Null).unwrap();
+    // A pull asks with -1 while the revision is unknown.
+    db::set(&f.db, &format!("policyRevision:{unknown}"), &json!(-1)).unwrap();
 
     service.takes_heartbeats();
     service.quiet();
@@ -228,6 +231,7 @@ async fn a_heartbeat_lists_each_synced_project_with_its_cursor_and_policy_revisi
     let mut listed = vec![
         json!({"projectId": first, "cursor": 12, "policyRevision": 3}),
         json!({"projectId": fresh, "cursor": 0}),
+        json!({"projectId": unknown, "cursor": 0}),
     ];
     listed.sort_by_key(|project| project["projectId"].as_str().unwrap().to_owned());
     assert_eq!(
@@ -790,6 +794,68 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     assert_eq!(
         sent["completed"],
         json!([{"requestId": REQUEST, "outcome": "synced"}])
+    );
+}
+
+/// The answer to a heartbeat is about the account that sent it. One that
+/// arrives after a switch to another account changes neither account.
+#[tokio::test]
+async fn an_answer_that_arrives_after_an_account_switch_changes_nothing() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(&mut heartbeat, &service, vec![]).await;
+    service.meanwhile(|| {
+        crate::auth::test_session(&json!({
+            "user": {"id": uuid::Uuid::new_v4().to_string()},
+            "access_token": "fixture",
+            "refresh_token": "fixture",
+            "expires_at": i64::MAX
+        }))
+        .unwrap();
+    });
+    let news = json!({"requests": [notice(REQUEST, &[&id], false)], "changed": [id]});
+    next(&mut heartbeat, &service, news).await;
+
+    let switched = db::open().unwrap();
+    for db in [&f.db, &switched] {
+        assert!(load(db).unwrap().is_empty());
+        assert!(!SyncQueue::queued(db, &id).unwrap());
+    }
+}
+
+/// A request waiting on a job someone cancelled reports the stop, also when
+/// the cancel lands after the job's last check.
+#[tokio::test]
+async fn a_request_reports_a_sync_cancelled_after_the_jobs_last_check() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let id = project(&f);
+    collect(
+        &mut heartbeat,
+        &service,
+        vec![notice(REQUEST, &[&id], false)],
+    )
+    .await;
+    // A job for a project this Mac no longer syncs ends without a check.
+    f.db.execute(
+        "UPDATE projects SET value=json_set(value,'$.revoked',1) WHERE id=?",
+        [&id],
+    )
+    .unwrap();
+    let app = db::open().unwrap();
+    let interval = crate::sync_schedule::Interval::from_config(&json!({}));
+    let mut worker = SyncQueue::new(SyncQueue::now());
+    assert!(worker
+        .run_next(&interval, async |db, job| {
+            SyncQueue::cancel(&app, &job.project)?;
+            crate::sync::run_job(db, job).await
+        })
+        .await
+        .unwrap());
+
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(
+        sent["completed"],
+        json!([{"requestId": REQUEST, "outcome": "failed", "error": STOPPED}])
     );
 }
 
