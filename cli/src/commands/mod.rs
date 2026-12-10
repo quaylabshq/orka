@@ -294,6 +294,16 @@ pub fn projects(api: &Api) -> Result<Vec<Value>> {
         .collect())
 }
 
+/// How an error names the project given as `id`: by its ID, unless that may
+/// hold a secret, as a token pasted in its place would.
+pub fn project_named(id: &str) -> String {
+    if crate::error::may_hold_secret(id) {
+        "That project".to_owned()
+    } else {
+        format!("Project {id}")
+    }
+}
+
 pub fn project_summary(project: &Value) -> Value {
     json!({"id":project["id"],"name":project["name"]})
 }

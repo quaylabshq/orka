@@ -1,5 +1,6 @@
 use super::{
-    current_checkout, linked_here, now, one_line, project_summary, projects, Output, Signed,
+    current_checkout, linked_here, now, one_line, project_named, project_summary, projects, Output,
+    Signed,
 };
 use crate::config::{self, Link};
 use crate::desktop;
@@ -22,7 +23,8 @@ pub fn link(project: Option<String>) -> Result<Output> {
             .find(|candidate| candidate["id"] == id.as_str())
             .ok_or_else(|| {
                 Error::failed(format!(
-                    "Project {id} isn't available to this sign-in.{}",
+                    "{} isn't available to this sign-in.{}",
+                    project_named(id),
                     choices(&available)
                 ))
             })?,
