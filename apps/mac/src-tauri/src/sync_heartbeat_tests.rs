@@ -2048,7 +2048,7 @@ async fn a_job_whose_ending_can_never_be_recorded_waits_to_run_again() {
     .unwrap();
     let ran = std::cell::RefCell::new(Vec::new());
     tick(&f, 3, &ran).await;
-    assert_eq!(ran.into_inner(), [id.clone()]);
+    assert_eq!(ran.into_inner(), [id]);
     assert!(SyncQueue::next(&f.db, SyncQueue::now()).unwrap().is_none());
     assert_eq!(
         completions(&f.db, SyncQueue::now()).unwrap(),
