@@ -120,12 +120,17 @@ pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// A path for messages, without the `\\?\` prefix Windows adds to canonical paths.
+/// A path for messages, without the `\\?\` prefix Windows adds to canonical
+/// paths. On Windows its separators are all Windows' own, though thencee
+/// joins paths such as `.thencee/checkout-id` to a folder as they are.
 pub fn display(path: &Path) -> String {
     let text = path.display().to_string();
-    text.strip_prefix(r"\\?\")
-        .map(str::to_owned)
-        .unwrap_or(text)
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    if cfg!(windows) {
+        text.replace('/', r"\")
+    } else {
+        text.to_owned()
+    }
 }
 
 fn write_error(path: &Path, error: &io::Error) -> Error {
@@ -179,6 +184,18 @@ mod tests {
         let expected = format!("Can't write {}: {os}", display(&path));
         assert_eq!(write_error(&path, &error).message, expected);
         assert_eq!(write_error(&path, &os).message, expected);
+    }
+
+    /// thencee joins paths such as `.thencee/checkout-id` to a folder as
+    /// they are, so on Windows a message shows Windows' separator in their
+    /// place. Elsewhere a backslash belongs to a file's name, and stays.
+    #[test]
+    fn messages_show_the_systems_separators() {
+        let path = Path::new("app").join(".thencee/checkout-id");
+        let parts = Path::new("app").join(".thencee").join("checkout-id");
+        assert_eq!(display(&path), parts.display().to_string());
+        #[cfg(unix)]
+        assert_eq!(display(Path::new(r"app/a\b")), r"app/a\b");
     }
 
     #[test]

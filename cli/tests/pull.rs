@@ -3979,7 +3979,8 @@ fn a_pull_that_cant_give_the_checkout_an_id_says_so_once() {
     let id = checkout.read(CHECKOUT_ID);
     assert_eq!(pull_state(&checkout)["checkout"], json!(id.trim()));
 
-    // EIO, or on Windows ERROR_ACCESS_DENIED.
+    // EIO, or on Windows ERROR_ACCESS_DENIED, for each file a pull adds
+    // without replacing one, so `.thencee/.gitignore` has a warning too.
     fs::remove_file(checkout.root.join(CHECKOUT_ID)).unwrap();
     let failing = [("THENCEE_TEST_CREATE_ERROR", "5")];
     let path = checkout.root.join(".thencee").join("checkout-id");
