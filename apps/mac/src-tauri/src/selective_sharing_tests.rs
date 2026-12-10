@@ -1,6 +1,6 @@
 use super::knowledge_role_tests::{governance_catalog, loopback, role_catalog, CATALOG_ROUTE};
 use super::*;
-use crate::test_http::serve;
+use crate::test_http::{read_request, respond, serve};
 use crate::{governance, selective_sharing};
 
 fn input(f: &Fixture) -> Value {
@@ -745,6 +745,57 @@ async fn a_consumers_role_check_waits_at_most_ten_seconds_for_the_service() {
     );
     let waited = started.elapsed().as_secs();
     assert!((10..15).contains(&waited), "waited {waited} seconds");
+}
+
+#[tokio::test]
+async fn a_role_check_that_finds_a_new_role_waits_at_most_ten_seconds_in_all() {
+    let mut f = Fixture::new();
+    let (_, listener) = consumer_share(&mut f).await;
+    let id = f.project["id"].as_str().unwrap().to_owned();
+    f.project["governed"] = json!(true);
+    db::upsert(&f.db, "projects", &id, "", &f.project).unwrap();
+    db::set(
+        &f.db,
+        &format!("governance:{id}"),
+        &governance_catalog("consumer"),
+    )
+    .unwrap();
+    let contributor = role_catalog(&f, "member", "contributor");
+    // The project list comes after seven seconds and the permissions catalog
+    // never does. Both waits hold the workspace lock, so they share 10 seconds.
+    let service = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        assert_eq!(read_request(&mut socket).await.0, CATALOG_ROUTE);
+        tokio::time::sleep(std::time::Duration::from_secs(7)).await;
+        respond(socket, 200, &contributor).await;
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        assert_eq!(
+            read_request(&mut socket).await.0,
+            "POST /v2/governance/action"
+        );
+        std::future::pending::<()>().await;
+    });
+    let owner = db::get(&f.db, "user").unwrap();
+    let started = std::time::Instant::now();
+    let project =
+        crate::projects::refuse_consumer(&f.db, owner.as_str().unwrap(), f.project.clone())
+            .await
+            .unwrap();
+    let waited = started.elapsed().as_secs();
+    service.abort();
+    assert!((10..14).contains(&waited), "waited {waited} seconds");
+    assert_eq!(project["knowledgeRole"], "contributor");
+    // Without the catalog, what this user may publish is unknown until sync.
+    assert_eq!(
+        db::get(&f.db, &format!("governance:{id}")).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        db::get(&f.db, &format!("policyRevision:{id}")).unwrap(),
+        json!(-1)
+    );
 }
 
 #[tokio::test]

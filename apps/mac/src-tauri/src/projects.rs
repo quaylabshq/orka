@@ -546,7 +546,8 @@ pub fn merge_catalog(db: &Connection, remote: &Value) -> Result<()> {
     Ok(())
 }
 
-/// How long a role check waits for the service. It holds the workspace lock.
+/// How long a role check waits for the service in all. It holds the workspace
+/// lock.
 const ROLE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Refuses a consumer's share or upload, and returns the project otherwise.
@@ -557,13 +558,11 @@ pub(crate) async fn refuse_consumer(db: &Connection, owner: &str, project: Value
     if project["knowledgeRole"] != "consumer" {
         return Ok(project);
     }
+    let deadline = tokio::time::Instant::now() + ROLE_CHECK_TIMEOUT;
     let id = project["id"].as_str().ok_or("Missing project")?;
-    let answer = tokio::time::timeout(
-        ROLE_CHECK_TIMEOUT,
-        sync::api_as(owner, "GET", CATALOG_PATH, None),
-    )
-    .await
-    .unwrap_or_else(|_| Err("Cloud unavailable; local work stays queued".into()));
+    let answer = tokio::time::timeout_at(deadline, sync::api_as(owner, "GET", CATALOG_PATH, None))
+        .await
+        .unwrap_or_else(|_| Err("Cloud unavailable; local work stays queued".into()));
     let catalog = answer.map_err(|error| {
         let refusal = sync::consumer_refusal(&project);
         if sync::temporary_service_failure(&error) {
@@ -586,21 +585,27 @@ pub(crate) async fn refuse_consumer(db: &Connection, owner: &str, project: Value
     if project["knowledgeRole"] == "consumer" {
         return Err(sync::consumer_refusal(&project));
     }
-    refresh_permissions(db, owner, &project).await?;
+    refresh_permissions(db, owner, &project, deadline).await?;
     Ok(project)
 }
 
 /// The permissions this Mac cached for a consumer are stale once the service
-/// gives another role. The governance catalog is read again, and each shared
-/// item's access is unknown until the next sync reads it again.
-async fn refresh_permissions(db: &Connection, owner: &str, project: &Value) -> Result<()> {
+/// gives another role. The governance catalog is read again, by the role
+/// check's deadline, and each shared item's access is unknown until the next
+/// sync reads it again.
+async fn refresh_permissions(
+    db: &Connection,
+    owner: &str,
+    project: &Value,
+    deadline: tokio::time::Instant,
+) -> Result<()> {
     if project["governed"] != true {
         return Ok(());
     }
     let id = project["id"].as_str().ok_or("Missing project")?;
     let key = format!("governance:{id}");
-    let answer = tokio::time::timeout(
-        ROLE_CHECK_TIMEOUT,
+    let answer = tokio::time::timeout_at(
+        deadline,
         sync::api_as(
             owner,
             "POST",
