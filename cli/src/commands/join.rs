@@ -182,9 +182,11 @@ fn is_token(text: &str) -> bool {
 }
 
 /// Whether `THENCEE_TOKEN` holds a credential for `server` that `server`
-/// accepts. A credential for another server isn't sent there.
+/// accepts. A credential for another server isn't sent there. The invite
+/// doesn't name the token's server: without `THENCEE_SERVER`, the token is
+/// Orka Cloud's, as for any command, and thencee says so.
 fn token_accepted(server: &str) -> bool {
-    Signed::load(Some(server))
+    Signed::load(None)
         .is_ok_and(|mut signed| signed.credential.server == server && signed.refresh().is_ok())
 }
 

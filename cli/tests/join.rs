@@ -395,21 +395,57 @@ fn a_token_in_the_environment_counts_once_its_server_accepts_it() {
         "{output}"
     );
 
-    // Nor does one for another server, which isn't sent here.
+    // Nor does one for another server, which isn't sent to either.
     let checks = server.find("GET", "/v2/cli/credential").len();
+    let other = service(self_hosted(), (200, preview()));
     let run = home.run_with(
         &home.path,
         &["join", &link, "--json"],
-        &[("THENCEE_TOKEN", CREDENTIAL), browser.variable()],
+        &[
+            ("THENCEE_TOKEN", CREDENTIAL),
+            ("THENCEE_SERVER", other.origin.as_str()),
+            browser.variable(),
+        ],
     );
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
     assert_eq!(server.find("GET", "/v2/cli/credential").len(), checks);
+    assert!(other.requests().is_empty());
     assert!(server
         .requests()
         .iter()
         .all(|request| request.bearer().is_none() || request.path() == "/v2/cli/credential"));
     no_join_request(&server);
+}
+
+/// As for every command, `THENCEE_TOKEN` without `THENCEE_SERVER` is Orka
+/// Cloud's when nothing here names a server, and thencee says so on stderr.
+#[test]
+fn a_token_without_its_server_says_it_is_for_orka_cloud() {
+    let server = service(self_hosted(), (200, preview()));
+    let home = Home::new();
+    let browser = Browser::new(true);
+    let link = format!("{}/join/{TOKEN}", server.origin);
+    let note = "Using Orka Cloud. Set THENCEE_SERVER for a self-hosted server.\n";
+    // Anything sent to Orka Cloud goes to a closed port on this machine.
+    let run = home.run_with(
+        &home.path,
+        &["join", &link, "--json"],
+        &[
+            ("THENCEE_TOKEN", CREDENTIAL),
+            ("HTTPS_PROXY", "http://127.0.0.1:9"),
+            ("https_proxy", "http://127.0.0.1:9"),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+            browser.variable(),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    run.shows_no_secret();
+    assert_eq!(run.stderr.matches(note).count(), 1, "{}", run.stderr);
+    // An Orka Cloud credential isn't this server's, so it isn't sent here.
+    assert!(steps(&run.json())[1].starts_with("Connect an assistant to Hosted MCP"));
+    assert!(server.find("GET", "/v2/cli/credential").is_empty());
 }
 
 #[test]
