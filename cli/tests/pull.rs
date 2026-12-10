@@ -2426,16 +2426,26 @@ fn a_pull_where_files_cant_be_locked_says_so() {
 fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
+    // EIO, or on Windows ERROR_ACCESS_DENIED: no sign of a file system that
+    // can't lock files.
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_LOCK_ERROR", "5")],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
     // One part at a time, so the path shows with Windows' separators there.
-    let info = checkout.root.join(".git").join("info");
-    fs::remove_dir_all(&info).unwrap();
-    fs::write(&info, "").unwrap();
-    let output = pull(&home, &checkout);
+    let lock = checkout
+        .root
+        .join(".git")
+        .join("info")
+        .join("thencee-exclude.lock");
     let warning = output["warnings"][0].as_str().unwrap();
     assert!(
         warning.starts_with(&format!(
-            "Couldn't update Git's exclude file: Can't create {}: ",
-            info.display()
+            "Couldn't update Git's exclude file: Can't lock {}: ",
+            lock.display()
         )) && warning.ends_with(
             ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
              show as untracked, and files you changed may stay hidden."
@@ -2447,6 +2457,72 @@ fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
         "{:?}",
         would_add(&checkout.root)
     );
+}
+
+/// What a pull that can't write to `folder`, in the checkout's Git folder,
+/// says before the OS error.
+fn cant_write_git_folder(folder: &Path) -> String {
+    format!("Can't write to {}: ", folder.display())
+}
+
+/// What it says after the OS error.
+const CHANGED_NOTHING: &str = ". thencee needs to write to this checkout's Git folder, where it \
+     keeps its record of each pull and Git's exclude file, so it changed nothing. If a sandbox \
+     protects that folder, as some agent sandboxes do, run thencee outside it or allow it to \
+     write there, then pull again.";
+
+/// A pull that can't write the exclude file's folder stops before it
+/// changes anything, and says why.
+#[test]
+fn a_pull_that_cant_write_the_exclude_files_folder_changes_nothing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // One part at a time, so the path shows with Windows' separators there.
+    let info = checkout.root.join(".git").join("info");
+    fs::remove_dir_all(&info).unwrap();
+    fs::write(&info, "").unwrap();
+    let before = files(&checkout.root);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr.contains(&cant_write_git_folder(&info)) && run.stderr.contains(CHANGED_NOTHING),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(files(&checkout.root), before);
+}
+
+/// A pull that can't write to the checkout's Git folder, as in an agent's
+/// sandbox that protects it, stops before it changes anything, so it never
+/// leaves the files it pulls without a record. Once it can, a pull writes
+/// them all as thencee's.
+#[cfg(unix)]
+#[test]
+fn a_pull_that_cant_write_the_git_folder_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let git = checkout.root.join(".git");
+    let before = files(&checkout.root);
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root, as in a container, can write there all the same.
+    if tempfile::NamedTempFile::new_in(&git).is_err() {
+        let run = home.run(&checkout.root, &["pull"]);
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr
+                .contains(&cant_write_git_folder(&git.join("thencee")))
+                && run.stderr.contains(CHANGED_NOTHING),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(files(&checkout.root), before);
+    }
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["yours"], json!([]));
+    assert_eq!(would_add(&checkout.root), Vec::<String>::new());
 }
 
 /// In a repository shared with a group, the lock file beside Git's exclude

@@ -56,15 +56,19 @@ pub struct State {
     pub yours: BTreeSet<String>,
 }
 
-/// Where the record of the last pull in the checkout at `root` is kept: in
-/// the checkout's own Git folder, `.git/thencee/` in a main checkout and
-/// `.git/worktrees/<name>/thencee/` in a linked worktree. So the record moves
-/// with the checkout, through `git worktree move`, a move by hand and `git
-/// worktree repair`, or a renamed folder, whatever home folder thencee runs
-/// with, and Git removes it with the worktree.
-fn record(root: &Path) -> Result<PathBuf> {
+/// The folder that holds the record of the last pull in the checkout at
+/// `root`: in the checkout's own Git folder, `.git/thencee/` in a main
+/// checkout and `.git/worktrees/<name>/thencee/` in a linked worktree. So the
+/// record moves with the checkout, through `git worktree move`, a move by
+/// hand and `git worktree repair`, or a renamed folder, whatever home folder
+/// thencee runs with, and Git removes it with the worktree.
+pub fn record_folder(root: &Path) -> Result<PathBuf> {
     let folder = git::git_dir(root).ok_or("Can't find this checkout's Git folder")?;
-    Ok(folder.join("thencee").join("state.json"))
+    Ok(folder.join("thencee"))
+}
+
+fn record(root: &Path) -> Result<PathBuf> {
+    Ok(record_folder(root)?.join("state.json"))
 }
 
 /// The record of the last pull in the checkout at `root`, if there is one.

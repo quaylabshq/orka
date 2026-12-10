@@ -201,6 +201,13 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Whether thencee can add and replace files in `folder`, which it makes
+/// when it's missing: it adds one there, and removes it.
+pub fn writable(folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    tempfile::NamedTempFile::new_in(folder)?.close()
+}
+
 /// Mirrors `packages::write_file`: safe parent folders, atomic bytes, and the
 /// package's executable bit on Unix.
 pub fn write_file(base: &Path, path: &Path, bytes: &[u8], executable: bool) -> Result<()> {

@@ -5,7 +5,7 @@ use crate::config;
 use crate::desktop;
 use crate::error::{Error, Result};
 use crate::exclude;
-use crate::files::digest;
+use crate::files::{self, digest};
 use crate::git;
 use crate::layout::{self, Target, Unit};
 use crate::memory;
@@ -38,6 +38,7 @@ pub fn pull() -> Result<Output> {
             ));
         }
     }
+    check_git_folder(&root)?;
     let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
     let source = json!(link.source_id);
     let resources: Vec<Value> = snapshot
@@ -373,6 +374,27 @@ fn rank(outcome: &Outcome) -> u8 {
         Outcome::Staged(_) => 3,
         Outcome::Failed(_) => 4,
     }
+}
+
+/// Stops a pull that can't write where it keeps its record and Git's
+/// exclude file, in the checkout's Git folder, which some agent sandboxes
+/// protect, before it changes anything. A pull that wrote its files but not
+/// its record would leave them yours, and Git would see them.
+fn check_git_folder(root: &Path) -> Result<()> {
+    let mut folders = vec![apply::record_folder(root)?];
+    // An exclude file that is a link is left alone.
+    if exclude::link(root).is_none() {
+        folders.extend(git::exclude_file(root)?.parent().map(Path::to_path_buf));
+    }
+    for folder in folders {
+        files::writable(&folder).map_err(|error| {
+            Error::failed(format!(
+                "Can't write to {}: {error}. thencee needs to write to this checkout's Git folder, where it keeps its record of each pull and Git's exclude file, so it changed nothing. If a sandbox protects that folder, as some agent sandboxes do, run thencee outside it or allow it to write there, then pull again.",
+                display(&folder)
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 fn summary(
