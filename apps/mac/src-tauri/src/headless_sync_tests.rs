@@ -974,14 +974,15 @@ fn a_pass_yields_to_a_waiting_project_operation_until_wait() {
     release.join().unwrap();
 }
 
-#[test]
-fn a_pass_yields_to_an_operation_that_starts_waiting_and_connects_once() {
+/// A project operation that starts waiting for the workspace, as
+/// `wait_for_lock` waits, while the pass refreshes the project list, `after`
+/// that request has taken that long. It holds the workspace for 200 ms once
+/// it gets it, and gives when it got it.
+fn an_operation_starts_waiting(
+    service: &Service,
+    after: Duration,
+) -> Arc<Mutex<Option<std::thread::JoinHandle<Instant>>>> {
     use fs2::FileExt;
-    let mut f = Fixture::new();
-    let service = Service::start(vec![f.project.clone()]);
-    let owner = sign_in(&mut f, &service.origin);
-    // While the pass refreshes the project list, a project operation starts
-    // waiting for the workspace, as `wait_for_lock` waits, then holds it.
     let root = db::root().unwrap();
     let operation = Arc::new(Mutex::new(None));
     let started = Arc::clone(&operation);
@@ -990,6 +991,7 @@ fn a_pass_yields_to_an_operation_that_starts_waiting_and_connects_once() {
         if started.is_some() {
             return;
         }
+        std::thread::sleep(after);
         let open = |name| {
             fs::OpenOptions::new()
                 .write(true)
@@ -1010,6 +1012,15 @@ fn a_pass_yields_to_an_operation_that_starts_waiting_and_connects_once() {
             got
         }));
     });
+    operation
+}
+
+#[test]
+fn a_pass_yields_to_an_operation_that_starts_waiting_and_connects_once() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let operation = an_operation_starts_waiting(&service, Duration::ZERO);
     let request = parse(&["--json", "--expect-account", &owner, "--wait", "30"]).unwrap();
     let (code, output) = exit(&request.execute(proceed));
     let finished = Instant::now();
@@ -1027,6 +1038,25 @@ fn a_pass_yields_to_an_operation_that_starts_waiting_and_connects_once() {
             "{routes:?}"
         );
     }
+}
+
+#[test]
+fn wait_counts_only_the_time_spent_waiting() {
+    let mut f = Fixture::new();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // The pass works for longer than it may wait before an operation makes it
+    // yield, so it still has all of its wait for the operation.
+    let operation = an_operation_starts_waiting(&service, Duration::from_millis(1500));
+    let request = parse(&["--json", "--expect-account", &owner, "--wait", "1"]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    let finished = Instant::now();
+    assert_eq!(code, 0, "{output}");
+    let operation = operation.lock().unwrap().take().unwrap();
+    assert!(
+        operation.join().unwrap() < finished,
+        "the pass didn't yield"
+    );
 }
 
 #[test]
@@ -1504,7 +1534,7 @@ fn the_summary_counts_each_project_s_own_conflicts() {
         .unwrap()
         .guard()
         .unwrap();
-    let projects = summary(&scope, None, &sync::Headless::until(Instant::now())).unwrap();
+    let projects = summary(&scope, None, &sync::Headless::waiting(Duration::ZERO)).unwrap();
     let conflicts: HashMap<String, Value> = projects
         .iter()
         .map(|run| {
@@ -1539,7 +1569,7 @@ fn the_report_counts_failed_items_and_the_summary_names_each_error_once() {
         .unwrap()
         .guard()
         .unwrap();
-    let projects = summary(&scope, None, &sync::Headless::until(Instant::now())).unwrap();
+    let projects = summary(&scope, None, &sync::Headless::waiting(Duration::ZERO)).unwrap();
     assert_eq!(projects[0].summary["errors"], json!(["404: Not found"]));
     let report = report_body("device", &projects, None);
     assert_eq!(report["projects"][0]["failed"], 2);

@@ -294,7 +294,7 @@ impl Request {
             None => return Err(Failure::LaunchRefused),
         };
         let started = Instant::now();
-        let mut headless = sync::Headless::until(started + self.wait());
+        let mut headless = sync::Headless::waiting(self.wait());
         let runtime =
             tokio::runtime::Runtime::new().map_err(|error| Failure::Failed(error.to_string()))?;
         let project = self.project.as_deref();
