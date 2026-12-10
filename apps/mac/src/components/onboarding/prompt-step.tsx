@@ -117,7 +117,7 @@ export function PromptStep({
   const heading = useRef<HTMLHeadingElement>(null);
   const [copied, setCopied] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useOnboardingStep("prompt");
+  const step = useOnboardingStep("prompt");
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
     return () => clearTimeout(timer.current);
@@ -153,6 +153,7 @@ export function PromptStep({
               className="ob-skip"
               onClick={() => {
                 onboardingEvents.control("prompt", "later");
+                step.skipped();
                 onLater();
               }}
             >
@@ -163,6 +164,7 @@ export function PromptStep({
             variant="primary"
             onClick={() => {
               onboardingEvents.control("prompt", "continue");
+              step.completed();
               onContinue();
             }}
           >

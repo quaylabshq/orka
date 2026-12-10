@@ -259,6 +259,7 @@ export function ProfileStep({
     }
     toast.clear();
     onboardingEvents.control("profile", "continue");
+    step.completeOnLeave();
     const saved = await onSave({
       displayName: name.trim(),
       jobRole: role,
@@ -267,8 +268,9 @@ export function ProfileStep({
       avatarData: photo,
       avatarUrl: photo ? null : (profile?.avatarUrl ?? null),
     });
-    if (saved) step.completed();
-    else if (active.current)
+    if (saved) return;
+    step.stay();
+    if (active.current)
       toast.show({
         kind: "profile_save",
         message: "Couldn’t save your profile.",
