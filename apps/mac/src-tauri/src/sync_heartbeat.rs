@@ -132,6 +132,8 @@ struct Heartbeat {
     joined: HashSet<(String, String)>,
     /// The answers this Mac couldn't record yet, in the order they came.
     unsaved: Vec<Unsaved>,
+    /// How heartbeats fail, while they do.
+    failing: Option<String>,
 }
 
 /// An answer to a heartbeat, kept until this Mac records it.
@@ -154,7 +156,28 @@ impl Heartbeat {
             registered: None,
             joined: HashSet::new(),
             unsaved: Vec::new(),
+            failing: None,
         }
+    }
+
+    /// The line to note on this Mac when heartbeats start to fail, fail
+    /// another way, or go again, as other background work notes failures on
+    /// stderr. It says only how one failed, never what the service said or
+    /// anything else an error carries.
+    fn note(&mut self, error: Option<&str>) -> Option<String> {
+        let failing = error.map(|error| match SyncError(error).status() {
+            Some(status) => format!("the service answered {status}"),
+            None if crate::sync::offline_error(error) => "this Mac is offline".to_owned(),
+            None => "on this Mac".to_owned(),
+        });
+        if failing == self.failing {
+            return None;
+        }
+        self.failing = failing;
+        Some(match &self.failing {
+            Some(how) => format!("Orka sync heartbeat failed: {how}"),
+            None => "Orka sync heartbeat: sent again".to_owned(),
+        })
     }
 
     /// Sends a heartbeat when one is due, or early, at most every 10 seconds,
@@ -166,7 +189,11 @@ impl Heartbeat {
         if (early && (Instant::now() < self.early || !self.outcome_ready())) || !signed_in() {
             return;
         }
-        match self.send().await {
+        let sent = self.send().await;
+        if let Some(line) = self.note(sent.as_ref().err().map(String::as_str)) {
+            eprintln!("{line}");
+        }
+        match sent {
             Ok(Some(spacing)) => {
                 self.due = Instant::now() + spacing;
                 if early {

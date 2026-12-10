@@ -963,6 +963,38 @@ async fn a_request_collected_during_its_projects_job_waits_for_the_next() {
     );
 }
 
+/// A failing heartbeat is noted on this Mac once until it fails another way
+/// or goes again, with only how it failed: never what the service said, nor
+/// anything else an error carries.
+#[test]
+fn a_failing_heartbeat_is_noted_once_with_only_how_it_failed() {
+    let mut heartbeat = Heartbeat::new();
+    let offline = "Cloud unavailable; local work stays queued";
+    let noted = [
+        heartbeat.note(Some(
+            "400: Invalid project 1679091c-5a88-4faf-afb5-e6087eb1b2dc",
+        )),
+        heartbeat.note(Some("400: Invalid request")),
+        heartbeat.note(Some(offline)),
+        heartbeat.note(Some(offline)),
+        heartbeat.note(Some("unable to open database file: /Users/someone/Orka")),
+        heartbeat.note(None),
+        heartbeat.note(None),
+    ];
+    assert_eq!(
+        noted.map(|line| line.unwrap_or_default()),
+        [
+            "Orka sync heartbeat failed: the service answered 400",
+            "",
+            "Orka sync heartbeat failed: this Mac is offline",
+            "",
+            "Orka sync heartbeat failed: on this Mac",
+            "Orka sync heartbeat: sent again",
+            "",
+        ]
+    );
+}
+
 /// Another process holding the database doesn't stop a heartbeat: it goes
 /// without the outcomes and the run it would record, which go with the next.
 #[tokio::test]
