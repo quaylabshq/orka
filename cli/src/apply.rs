@@ -97,26 +97,20 @@ pub struct Pending {
 impl State {
     /// The record once the pull that saved it made its pending writes, as
     /// far as `found` says what a file holds: one that holds the hash the
-    /// pull was writing is thencee's. One that is missing counts for
-    /// nothing, also where the record had it, as a staged copy that the pull
-    /// removed before it wrote it again. One that holds anything else stays
-    /// as the record had it: whoever wrote it, it is never taken as
-    /// thencee's.
+    /// pull was writing is thencee's. A staged copy that is missing counts
+    /// for nothing, also where the record had it, as the pull removes one
+    /// before it writes it again. Any other file stays as the record had it:
+    /// one you deleted, or one that holds anything else, whoever wrote it,
+    /// is never taken as thencee's.
     pub fn settled(mut self, found: impl Fn(&str, &str) -> Found) -> State {
         let Some(pending) = self.pending.take() else {
             return self;
         };
         let mut written = BTreeSet::new();
         for (path, hash) in pending.files {
-            match found(&path, &hash) {
-                Found::Same => {
-                    written.insert(path.clone());
-                    self.files.insert(path, hash);
-                }
-                Found::Missing => {
-                    self.files.remove(&path);
-                }
-                Found::Different => {}
+            if found(&path, &hash) == Found::Same {
+                written.insert(path.clone());
+                self.files.insert(path, hash);
             }
         }
         for (path, id) in pending.items {
@@ -538,12 +532,15 @@ pub fn apply(
             Step::Leave(outcome) => Ok(outcome),
         }
         .unwrap_or_else(|error| Outcome::Failed(error.message));
-        // Each file that holds what the pull was writing is thencee's, and
-        // one that is gone counts for nothing, as when a pull that stopped on
-        // the way settles its record.
+        // Each file that holds what the pull was writing is thencee's, as
+        // when a pull that stopped on the way settles its record. It removes
+        // only the files the new version no longer has.
         let recorded = match &outcome {
             Outcome::Added | Outcome::Updated => recorded,
-            _ if wrote_files => partly(root, recorded, &targets(&unit.files)),
+            _ if wrote_files => {
+                let planned = targets(&unit.files);
+                partly(root, recorded, &planned, |path| !planned.contains_key(path))
+            }
             _ => recorded,
         };
         let written = match &outcome {
@@ -576,7 +573,8 @@ pub fn apply(
             Outcome::Failed(_) => {
                 let mut before = self::recorded(&previous.staged, &unit.incoming());
                 if wrote_staged {
-                    before = partly(root, before, &targets(&unit.incoming_files()));
+                    // It removes a staged copy before it writes it again.
+                    before = partly(root, before, &targets(&unit.incoming_files()), |_| true);
                 }
                 if let Some(id) = &unit.resource_id {
                     staged_items.extend(before.keys().map(|path| (path.clone(), id.clone())));
@@ -997,17 +995,19 @@ fn stage_now(
 
 /// What a write that failed part way, or found a change on the way, left
 /// of `recorded`: each of the `planned` files that holds what the pull was
-/// writing is thencee's, and one that is gone counts for nothing, as when a
-/// pull that stopped on the way settles its record (`State::settled`).
+/// writing is thencee's, and one the pull `removed` that is gone counts for
+/// nothing, as when a pull that stopped on the way settles its record
+/// (`State::settled`). Any other stays as recorded, also one you deleted.
 fn partly(
     root: &Path,
     recorded: BTreeMap<String, String>,
     planned: &BTreeMap<String, String>,
+    removed: impl Fn(&str) -> bool,
 ) -> BTreeMap<String, String> {
     let found = |path: &str, hash: &str| compare(root, path, hash).unwrap_or(Found::Different);
     let mut files: BTreeMap<String, String> = recorded
         .into_iter()
-        .filter(|(path, hash)| found(path, hash) != Found::Missing)
+        .filter(|(path, hash)| !removed(path) || found(path, hash) != Found::Missing)
         .collect();
     for (path, hash) in planned {
         if found(path, hash) == Found::Same {
@@ -1844,7 +1844,7 @@ mod tests {
         });
         assert_eq!(
             settled.files,
-            map(&[("a", "1"), ("b", "old"), ("skill/x", "4")])
+            map(&[("a", "1"), ("b", "old"), ("c", "old"), ("skill/x", "4")])
         );
         assert_eq!(
             settled.items,

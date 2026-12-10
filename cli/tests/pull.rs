@@ -2932,45 +2932,60 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
     );
 }
 
-/// A file you delete from a skill while a pull updates it, a pull that is
-/// then killed, stays deleted: the next pull takes the skill for one you
+/// A file you delete from a skill while a pull updates it stays deleted,
+/// whether the pull replaces that file or not, and whether the pull goes on
+/// or is killed: the pull, or the next one, takes the skill for one you
 /// changed, and stages the team version beside it.
 #[test]
-fn a_file_you_delete_from_a_skill_a_killed_pull_was_updating_stays_deleted() {
-    let project = Project::start(false);
-    let (home, checkout) = linked(&project);
-    pull(&home, &checkout);
-    let texts = project.texts(SKILL);
-    let script = &texts[1];
-    assert_eq!(script.0, "scripts/check.sh");
-    project.update(
-        SKILL,
-        &[
-            ("SKILL.md", "Review v2.\n"),
-            ("scripts/check.sh", &script.1),
-        ],
-    );
-    let deleted = checkout.root.join(".agents/skills/review/scripts/check.sh");
-    stopped_after(
-        &home,
-        &checkout,
-        ".agents/skills/review/SKILL.md",
-        "Review v2.\n",
-        Stop::Kill,
-        || fs::remove_file(&deleted).unwrap(),
-    );
+fn a_file_you_delete_from_a_skill_while_a_pull_updates_it_stays_deleted() {
+    for (file, killed) in [
+        ("scripts/check.sh", true),
+        ("SKILL.md", true),
+        ("SKILL.md", false),
+    ] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let texts = project.texts(SKILL);
+        let script = &texts[1];
+        assert_eq!(script.0, "scripts/check.sh");
+        project.update(
+            SKILL,
+            &[
+                ("SKILL.md", "Review v2.\n"),
+                ("scripts/check.sh", &script.1),
+            ],
+        );
+        let deleted = checkout.root.join(".agents/skills/review").join(file);
+        let delete = || fs::remove_file(&deleted).unwrap();
+        let replaced = ".agents/skills/review/SKILL.md";
+        if killed {
+            stopped_after(
+                &home,
+                &checkout,
+                replaced,
+                "Review v2.\n",
+                Stop::Kill,
+                delete,
+            );
+        } else {
+            let saved = |pending: &Value| pending["files"].get(replaced).is_some();
+            let (code, output) = changed_while_pulling(&home, &checkout, saved, delete);
+            assert_eq!(code, 0, "{output}");
+        }
 
-    let output = pull(&home, &checkout);
-    assert!(!deleted.exists());
-    let staged = output["staged"].as_array().unwrap();
-    let skill = staged
-        .iter()
-        .find(|item| item["path"] == ".agents/skills/review");
-    assert_eq!(skill.unwrap()["reason"], "changed", "{staged:?}");
-    assert_eq!(
-        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
-        "Review v2.\n"
-    );
+        let output = pull(&home, &checkout);
+        assert!(!deleted.exists(), "{file}, killed: {killed}");
+        let staged = output["staged"].as_array().unwrap();
+        let skill = staged
+            .iter()
+            .find(|item| item["path"] == ".agents/skills/review");
+        assert_eq!(skill.unwrap()["reason"], "changed", "{staged:?}");
+        assert_eq!(
+            checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+            "Review v2.\n"
+        );
+    }
 }
 
 /// A skill whose second file can't be written fails, but the first one the
