@@ -270,7 +270,11 @@ fn pull_state(checkout: &Checkout) -> Value {
     serde_json::from_slice(&fs::read(record(checkout)).unwrap()).unwrap()
 }
 
-/// Every file in the checkout outside `.git`, with its hash.
+/// The file that holds a checkout's ID, which is random.
+const CHECKOUT_ID: &str = ".thencee/checkout-id";
+
+/// Every file in the checkout outside `.git`, with its hash, but for the
+/// checkout's random ID.
 fn files(root: &Path) -> BTreeMap<String, String> {
     fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
         for entry in fs::read_dir(folder).unwrap() {
@@ -291,7 +295,22 @@ fn files(root: &Path) -> BTreeMap<String, String> {
     }
     let mut found = BTreeMap::new();
     walk(root, root, &mut found);
+    found.remove(CHECKOUT_ID);
     found
+}
+
+/// Copies the folder `from` to `to`, as `cp -R` does.
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
 }
 
 /// The app's layout for the same items as thencee writes it: `.orka/` is
@@ -366,6 +385,10 @@ fn pull_writes_what_the_app_writes() {
     assert!(!home.path.join(".claude").exists());
     assert_eq!(files(&checkout.root), want);
     assert_eq!(checkout.read(".thencee/memory/index.md"), index);
+    // With the checkout's own ID, which its record names.
+    let id = checkout.read(CHECKOUT_ID);
+    assert!(uuid::Uuid::parse_str(id.trim()).is_ok(), "{id}");
+    assert_eq!(pull_state(&checkout)["checkout"], id.trim());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -2085,6 +2108,56 @@ fn a_renamed_checkout_keeps_its_record() {
         "Newer team rules.\n"
     );
     assert_eq!(shown(&moved), "");
+}
+
+/// A `.git` folder copied under another work tree brings the record of the
+/// checkout it came from, which says nothing about the files there. So a
+/// pull there has no record: a file of yours with the team's text stays
+/// yours, and a team edit goes beside it.
+#[test]
+fn a_git_folder_copied_under_another_work_tree_brings_no_record() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let fresh = checkout.root.with_file_name("fresh");
+    copy_folder(&checkout.root.join(".git"), &fresh.join(".git"));
+    let agents = project.text(AGENTS);
+    fs::write(fresh.join("AGENTS.md"), &agents).unwrap();
+    assert_eq!(home.run(&fresh, &["link"]).code, 0);
+
+    let output = pull_at(&home, &fresh);
+    assert_eq!(output["yours"], json!(["AGENTS.md"]));
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    pull_at(&home, &fresh);
+    assert_eq!(fs::read_to_string(fresh.join("AGENTS.md")).unwrap(), agents);
+    assert_eq!(
+        fs::read_to_string(fresh.join("AGENTS.md.incoming")).unwrap(),
+        "Newer team rules.\n"
+    );
+    assert!(
+        shown(&fresh).contains("?? AGENTS.md\n"),
+        "{}",
+        shown(&fresh)
+    );
+}
+
+/// A record that names no ID, as an earlier thencee's, is still the
+/// checkout's in the same folder: a file you changed since the last pull
+/// counts as changed, not as one thencee has no record of.
+#[test]
+fn a_record_without_an_id_is_still_the_checkouts_in_its_folder() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let mut state = pull_state(&checkout);
+    state.as_object_mut().unwrap().remove("checkout");
+    fs::write(record(&checkout), state.to_string()).unwrap();
+    fs::remove_file(checkout.root.join(".thencee").join("checkout-id")).unwrap();
+    checkout.write("AGENTS.md", "My rules.\n");
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["path"], "AGENTS.md");
+    assert_eq!(output["staged"][0]["reason"], "changed");
 }
 
 /// A staged copy you took stays yours after you rename the checkout: Git

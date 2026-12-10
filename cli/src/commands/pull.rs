@@ -140,6 +140,8 @@ pub fn pull() -> Result<Output> {
             error.message.trim_end_matches('.')
         ));
     }
+    // So the record stays this checkout's when it moves.
+    let checkout = apply::mark(&root);
     let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
     // A file that couldn't be downloaded fails only the items that need it.
     for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
@@ -152,6 +154,7 @@ pub fn pull() -> Result<Output> {
         }
     }
     report.state.root = root.to_string_lossy().into_owned();
+    report.state.checkout = checkout;
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();

@@ -30,6 +30,9 @@ use std::{
 #[serde(rename_all = "camelCase")]
 pub struct State {
     pub root: String,
+    /// The ID in the checkout's `CHECKOUT_ID` file.
+    #[serde(default)]
+    pub checkout: Option<String>,
     pub project_id: String,
     #[serde(default)]
     pub source_id: Option<String>,
@@ -71,9 +74,42 @@ fn record(root: &Path) -> Result<PathBuf> {
     Ok(record_folder(root)?.join("state.json"))
 }
 
-/// The record of the last pull in the checkout at `root`, if there is one.
+/// The file that holds a checkout's ID, which its record names too, so the
+/// record stays the checkout's when the checkout moves. It is in thencee's
+/// own folder, which Git never sees.
+pub const CHECKOUT_ID: &str = ".thencee/checkout-id";
+
+/// The ID of the checkout at `root`, if it has one.
+fn checkout_id(root: &Path) -> Option<String> {
+    let text = fs::read_to_string(root.join(CHECKOUT_ID)).ok()?;
+    let id = uuid::Uuid::parse_str(text.trim()).ok()?;
+    Some(id.to_string())
+}
+
+/// The ID of the checkout at `root`. One without an ID gets a new one,
+/// unless it can't be written.
+pub fn mark(root: &Path) -> Option<String> {
+    if let Some(id) = checkout_id(root) {
+        return Some(id);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = root.join(CHECKOUT_ID);
+    files::write_file(root, &path, format!("{id}\n").as_bytes(), false).ok()?;
+    Some(id)
+}
+
+/// The record of the last pull in the checkout at `root`, if there is one
+/// and it is this checkout's: one that names its folder, or its ID, which
+/// moves with it. A `.git` folder copied under another work tree brings the
+/// record of the checkout it came from, which says nothing about the files
+/// here.
 pub fn load(root: &Path) -> Result<Option<State>> {
-    paths::read_json(&record(root)?)
+    let Some(state) = paths::read_json::<State>(&record(root)?)? else {
+        return Ok(None);
+    };
+    let own = state.root == root.to_string_lossy()
+        || state.checkout.is_some() && state.checkout == checkout_id(root);
+    Ok(own.then_some(state))
 }
 
 /// What earlier pulls wrote and staged in the checkout at `root`, as far as
@@ -492,6 +528,7 @@ pub fn apply(
     Ok(Report {
         state: State {
             root: previous.root.clone(),
+            checkout: previous.checkout.clone(),
             project_id: previous.project_id.clone(),
             source_id: previous.source_id.clone(),
             pulled_at: previous.pulled_at.clone(),
