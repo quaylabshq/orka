@@ -873,18 +873,18 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     );
 
     // A run says what asked for it and its first error, until a heartbeat
-    // takes it.
+    // takes it. The service is back once a later job syncs.
     run(
         &id,
         Priority::User,
         "sync now",
-        Err("503: Service unavailable".into()),
+        Err("Folder unavailable".into()),
     );
     run(
         &other,
         Priority::User,
         REQUESTED,
-        Err("Network error".into()),
+        Err("503: Service unavailable".into()),
     );
     run(WORKSPACE, Priority::Timer, "timer", Ok(Outcome::Synced));
     due(&mut heartbeat);
@@ -894,7 +894,7 @@ async fn a_heartbeat_reports_the_jobs_finished_since_the_last_one_as_a_run() {
     assert_eq!(failed["outcome"], "failed");
     assert_eq!(failed["trigger"], "request");
     assert_eq!(failed["projects"], 2);
-    assert_eq!(failed["error"], "503: Service unavailable");
+    assert_eq!(failed["error"], "Folder unavailable");
     assert_eq!(
         next(&mut heartbeat, &service, json!({})).await["lastRun"],
         failed
@@ -1154,6 +1154,59 @@ async fn a_run_stops_reporting_a_failure_that_is_over() {
     assert_eq!(synced["lastRun"]["outcome"], "synced");
 }
 
+/// The service keeps the last run it took until a heartbeat brings another,
+/// so each run says whether a failure lasts, also one from an earlier run or
+/// before a restart.
+#[tokio::test]
+async fn a_failure_lasts_across_heartbeats_and_restarts_until_it_is_over() {
+    let (f, service, mut heartbeat) = signed_in().await;
+    let (id, other) = (project(&f), add_project(&f, json!({})));
+    collect(&mut heartbeat, &service, vec![]).await;
+    let run = |project: &str, result| {
+        finished(
+            &f.db,
+            &job(project, Priority::Timer, "timer"),
+            SyncQueue::now(),
+            &result,
+        )
+        .unwrap();
+    };
+    let outcome = |sent: &Value| {
+        let run = &sent["lastRun"];
+        (run["outcome"].clone(), run["error"].clone())
+    };
+    let failed = |error: &str| (json!("failed"), json!(error));
+    let synced = (json!("synced"), Value::Null);
+    run(&id, Err("Folder unavailable".into()));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(outcome(&sent), failed("Folder unavailable"));
+
+    // Another project's sync doesn't end it.
+    run(&other, Ok(Outcome::Synced));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(outcome(&sent), failed("Folder unavailable"));
+    assert_eq!(sent["lastRun"]["projects"], 1);
+
+    // Nor does a restart.
+    let mut heartbeat = Heartbeat::new();
+    service.takes_heartbeats();
+    run(&other, Ok(Outcome::Synced));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(outcome(&sent), failed("Folder unavailable"));
+
+    run(&id, Ok(Outcome::Synced));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(outcome(&sent), synced);
+
+    // A service that was unavailable is back once any later job syncs.
+    run(&other, Err("503: Service unavailable".into()));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(outcome(&sent), failed("503: Service unavailable"));
+    run(&id, Ok(Outcome::Synced));
+    let sent = next(&mut heartbeat, &service, json!({})).await;
+    assert_eq!(outcome(&sent), synced);
+}
+
 #[tokio::test]
 async fn a_job_that_answers_a_request_is_a_request_run() {
     let (f, service, mut heartbeat) = signed_in().await;
@@ -1344,8 +1397,7 @@ fn the_worker_counts_an_upload_the_service_refused_as_a_failure() {
         completions(&f.db, SyncQueue::now()).unwrap(),
         [json!({"requestId": REQUEST, "outcome": "failed", "error": refused})]
     );
-    let run: Run = serde_json::from_value(db::get(&f.db, RUN).unwrap()).unwrap();
-    assert_eq!(run.report()["error"], refused);
+    assert_eq!(sending(&f.db).unwrap().unwrap()["error"], refused);
 }
 
 /// Heartbeats keep their own schedule, so the service hears from this Mac

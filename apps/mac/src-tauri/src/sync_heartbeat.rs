@@ -41,6 +41,8 @@ const REQUESTS: &str = "remoteSyncRequests";
 const RUN: &str = "syncHeartbeatRun";
 /// The run a heartbeat sent, until the service takes it.
 const SENT: &str = "syncHeartbeatSentRun";
+/// The failures that aren't over, whichever run they happened in.
+const FAILURES: &str = "syncHeartbeatFailures";
 /// The reason a sync request queues its projects with.
 const REQUESTED: &str = "remote";
 /// How long the service waits for a request's outcome before it times it out.
@@ -194,7 +196,7 @@ impl Heartbeat {
                 body["completed"] = json!(completed);
             }
             if let Some(run) = sending(&db)? {
-                body["lastRun"] = run.report();
+                body["lastRun"] = run;
             }
             (device, body)
         };
@@ -302,8 +304,9 @@ pub(crate) fn finished(
     }
     if let Verdict::Synced | Verdict::Failed(_) = verdict {
         let mut run = stored::<Run>(&tx, RUN)?.unwrap_or_default();
-        run.merge(Run::job(job, &verdict, waited));
+        run.merge(Run::job(job, waited));
         db::set(&tx, RUN, &json!(run))?;
+        Failure::record(&tx, &job.project, &verdict)?;
     }
     tx.commit().map_err(|e| e.to_string())
 }
@@ -378,29 +381,14 @@ struct Run {
     trigger: Trigger,
     /// The projects whose jobs ran.
     projects: Vec<String>,
-    /// The projects, and the workspace, with a job that synced.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    synced: Vec<String>,
-    /// The failures that aren't over, in the order they happened.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    failures: Vec<Failure>,
-}
-
-/// A job's failure. It's over when a later job for its project syncs, and,
-/// for being offline, when any later job syncs.
-#[derive(Deserialize, Serialize)]
-struct Failure {
-    project: String,
-    error: String,
 }
 
 impl Run {
     /// The run of one finished job. One that `answered` a sync request ran
     /// for it, even when it kept the reason of a job that already waited,
     /// since the queue keeps the first reason at a priority.
-    fn job(job: &Job, verdict: &Verdict, answered: bool) -> Self {
-        let project = job.project.clone();
-        let mut run = Self {
+    fn job(job: &Job, answered: bool) -> Self {
+        Self {
             finished_at: db::now(),
             trigger: if answered || job.reason() == REQUESTED {
                 Trigger::Request
@@ -409,58 +397,29 @@ impl Run {
             } else {
                 Trigger::Timer
             },
-            ..Self::default()
-        };
-        if project != WORKSPACE {
-            run.projects.push(project.clone());
+            projects: (job.project != WORKSPACE)
+                .then(|| job.project.clone())
+                .into_iter()
+                .collect(),
         }
-        match verdict {
-            Verdict::Failed(error) => run.failures.push(Failure {
-                project,
-                error: shorten(error, ERROR_LIMIT),
-            }),
-            _ => run.synced.push(project),
-        }
-        run
     }
 
-    /// Adds the jobs of a `later` run. A later job that synced ends its
-    /// project's failure, and every failure from being offline.
+    /// Adds the jobs of a `later` run.
     fn merge(&mut self, later: Run) {
         self.finished_at = later.finished_at;
         self.trigger = self.trigger.max(later.trigger);
-        let synced_any = !later.synced.is_empty();
-        self.failures.retain(|failure| {
-            !later.synced.contains(&failure.project)
-                && !(synced_any && crate::sync::offline_error(&failure.error))
-        });
-        for failure in later.failures {
-            match self
-                .failures
-                .iter_mut()
-                .find(|f| f.project == failure.project)
-            {
-                Some(kept) => kept.error = failure.error,
-                None => self.failures.push(failure),
+        for project in later.projects {
+            if self.projects.len() < MAX_PROJECTS && !self.projects.contains(&project) {
+                self.projects.push(project);
             }
         }
-        for (list, added) in [
-            (&mut self.projects, later.projects),
-            (&mut self.synced, later.synced),
-        ] {
-            for project in added {
-                if list.len() < MAX_PROJECTS && !list.contains(&project) {
-                    list.push(project);
-                }
-            }
-        }
-        self.failures.truncate(MAX_PROJECTS);
     }
 
-    /// The run as the protocol's `syncRun`, with the first failure that isn't
-    /// over.
-    fn report(&self) -> Value {
-        let error = self.failures.first().map(|failure| &failure.error);
+    /// The run as the protocol's `syncRun`. The service keeps it until it
+    /// takes another, so it fails while any failure lasts, with the first,
+    /// even one from an earlier run.
+    fn report(&self, failures: &[Failure]) -> Value {
+        let error = failures.first().map(|failure| &failure.error);
         json!({
             "finishedAt": self.finished_at,
             "outcome": if error.is_some() { "failed" } else { "synced" },
@@ -468,6 +427,58 @@ impl Run {
             "projects": self.projects.len(),
             "error": error,
         })
+    }
+}
+
+/// A job's failure. It lasts until a later job for its project syncs, and,
+/// when the service was unavailable or this Mac offline, until any later job
+/// syncs.
+#[derive(Deserialize, Serialize)]
+struct Failure {
+    project: String,
+    error: String,
+}
+
+impl Failure {
+    /// The failures that last, in the order they happened, for the projects
+    /// this Mac still syncs and the workspace.
+    fn lasting(db: &Connection) -> Result<Vec<Self>> {
+        let mut lasting = Vec::new();
+        for failure in stored::<Vec<Self>>(db, FAILURES)?.unwrap_or_default() {
+            if failure.project == WORKSPACE || crate::projects::is_active(db, &failure.project)? {
+                lasting.push(failure);
+            }
+        }
+        Ok(lasting)
+    }
+
+    /// Records how a job for `project` that ran ended: one that failed keeps
+    /// its project's place with its latest error, and one that synced ends
+    /// the failures it shows are over.
+    fn record(db: &Connection, project: &str, verdict: &Verdict) -> Result<()> {
+        let mut failures = Self::lasting(db)?;
+        match verdict {
+            Verdict::Failed(error) => {
+                let error = shorten(error, ERROR_LIMIT);
+                match failures.iter_mut().find(|f| f.project == project) {
+                    Some(kept) => kept.error = error,
+                    None => failures.push(Self {
+                        project: project.to_owned(),
+                        error,
+                    }),
+                }
+            }
+            _ => failures.retain(|failure| {
+                failure.project != project
+                    && !crate::sync::temporary_service_failure(&failure.error)
+            }),
+        }
+        failures.truncate(MAX_PROJECTS);
+        if failures.is_empty() {
+            forget(db, FAILURES)
+        } else {
+            db::set(db, FAILURES, &json!(failures))
+        }
     }
 }
 
@@ -615,10 +626,10 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// Takes the run for a heartbeat to send: the jobs finished since the last
-/// heartbeat the service took. Jobs that finish while it's out start the
-/// next run.
-fn sending(db: &Connection) -> Result<Option<Run>> {
+/// Takes the run for a heartbeat to send, as the protocol's `syncRun`: the
+/// jobs finished since the last heartbeat the service took. Jobs that finish
+/// while it's out start the next run.
+fn sending(db: &Connection) -> Result<Option<Value>> {
     let tx = immediate(db)?;
     let mut run = stored::<Run>(&tx, SENT)?;
     if let Some(later) = stored::<Run>(&tx, RUN)? {
@@ -629,8 +640,12 @@ fn sending(db: &Connection) -> Result<Option<Run>> {
         forget(&tx, RUN)?;
         db::set(&tx, SENT, &json!(run))?;
     }
+    let report = match run {
+        Some(run) => Some(run.report(&Failure::lasting(&tx)?)),
+        None => None,
+    };
     tx.commit().map_err(|e| e.to_string())?;
-    Ok(run)
+    Ok(report)
 }
 
 /// The value stored at `key`, or nothing.
