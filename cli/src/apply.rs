@@ -12,6 +12,10 @@
 //! yours. Files of an item that this pull leaves out stay; only an upstream
 //! deletion, or a move to another destination, removes them, and only when
 //! nobody changed them.
+//!
+//! A pull decides what it writes before it writes anything (`decide`), and
+//! saves that in its record as pending, so a pull that stops before it saves
+//! its record again still knows which files it wrote (`load`).
 
 use crate::error::{Error, Result};
 use crate::files::{self, digest};
@@ -57,6 +61,66 @@ pub struct State {
     /// at the pull that finds it.
     #[serde(default)]
     pub yours: BTreeSet<String>,
+    /// What a pull was about to write when it saved this record, before it
+    /// wrote anything. A pull that saved its record again since has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Pending>,
+}
+
+/// What a pull is about to write, by path relative to the checkout.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pending {
+    /// The files it writes, with their hashes.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+    /// The incoming versions it stages, with their hashes.
+    #[serde(default)]
+    pub staged: BTreeMap<String, String>,
+    /// The shared item behind each file or skill folder it writes.
+    #[serde(default)]
+    pub items: BTreeMap<String, String>,
+    /// The shared item behind each file in `staged`.
+    #[serde(default)]
+    pub staged_items: BTreeMap<String, String>,
+}
+
+impl State {
+    /// The record once the pull that saved it made its pending writes, as
+    /// far as `wrote` says: whether a file holds the hash the pull was
+    /// writing. Each such file is thencee's. Any other stays as the record
+    /// had it: one that is missing counts for nothing, and one that holds
+    /// anything else, whoever wrote it, is never taken as thencee's.
+    pub fn settled(mut self, wrote: impl Fn(&str, &str) -> bool) -> State {
+        let Some(pending) = self.pending.take() else {
+            return self;
+        };
+        let mut written = BTreeSet::new();
+        for (path, hash) in pending.files {
+            if wrote(&path, &hash) {
+                written.insert(path.clone());
+                self.files.insert(path, hash);
+            }
+        }
+        for (path, id) in pending.items {
+            let prefix = format!("{path}/");
+            if written
+                .iter()
+                .any(|file| *file == path || file.starts_with(&prefix))
+            {
+                self.items.insert(path, id);
+            }
+        }
+        for (path, hash) in pending.staged {
+            if wrote(&path, &hash) {
+                if let Some(id) = pending.staged_items.get(&path) {
+                    self.staged_items.insert(path.clone(), id.clone());
+                }
+                self.staged.insert(path, hash);
+            }
+        }
+        self
+    }
 }
 
 /// The folder that holds the record of the last pull in the checkout at
@@ -80,36 +144,36 @@ fn record(root: &Path) -> Result<PathBuf> {
 pub const CHECKOUT_ID: &str = ".thencee/checkout-id";
 
 /// The ID of the checkout at `root`, if it has one.
-fn checkout_id(root: &Path) -> Option<String> {
+pub fn checkout_id(root: &Path) -> Option<String> {
     let text = fs::read_to_string(root.join(CHECKOUT_ID)).ok()?;
     let id = uuid::Uuid::parse_str(text.trim()).ok()?;
     Some(id.to_string())
 }
 
-/// The ID of the checkout at `root`. One without an ID gets a new one,
-/// unless it can't be written.
-pub fn mark(root: &Path) -> Option<String> {
-    if let Some(id) = checkout_id(root) {
-        return Some(id);
-    }
-    let id = uuid::Uuid::new_v4().to_string();
+/// Gives the checkout at `root`, which has no ID, the ID `id`. Whether it
+/// could.
+pub fn mark(root: &Path, id: &str) -> bool {
     let path = root.join(CHECKOUT_ID);
-    files::write_file(root, &path, format!("{id}\n").as_bytes(), false).ok()?;
-    Some(id)
+    files::write_file(root, &path, format!("{id}\n").as_bytes(), false).is_ok()
 }
 
 /// The record of the last pull in the checkout at `root`, if there is one
 /// and it is this checkout's: one that names its folder, or its ID, which
 /// moves with it. A `.git` folder copied under another work tree brings the
 /// record of the checkout it came from, which says nothing about the files
-/// here.
+/// here. A pull that stopped before it saved its record again left what it
+/// was about to write, so each of those files that holds what it was
+/// writing is thencee's.
 pub fn load(root: &Path) -> Result<Option<State>> {
     let Some(state) = paths::read_json::<State>(&record(root)?)? else {
         return Ok(None);
     };
     let own = state.root == root.to_string_lossy()
         || state.checkout.is_some() && state.checkout == checkout_id(root);
-    Ok(own.then_some(state))
+    Ok(own.then(|| {
+        state
+            .settled(|path, hash| compare(root, path, hash).is_ok_and(|found| found == Found::Same))
+    }))
 }
 
 /// Keeps the record of the pull just made in the checkout at `root`. Pulls
@@ -213,23 +277,35 @@ enum Local {
     Files(BTreeMap<String, String>),
 }
 
-/// Applies `units` to `root`. `content` maps a hash to its verified bytes,
-/// `tracked` lists the paths Git tracks, relative to the checkout, and
-/// `deleted` holds the resource IDs of items deleted upstream.
-pub fn apply(
+/// What a pull does with each unit, decided before it writes anything.
+pub struct Decisions {
+    /// One per unit, in unit order, with what the last pull wrote for it.
+    steps: Vec<(Step, BTreeMap<String, String>)>,
+    /// What the steps write.
+    pub pending: Pending,
+}
+
+/// What a pull does with one unit.
+enum Step {
+    /// Writes the unit, with this outcome, over the files of the version
+    /// there now.
+    Write(Outcome, BTreeMap<String, String>),
+    /// Writes the incoming version where `Unit::incoming` says.
+    Stage(Staging),
+    /// Writes nothing.
+    Leave(Outcome),
+}
+
+/// Decides what a pull does with `units` in `root`, and what that writes,
+/// before it writes anything. `content` maps a hash to its verified bytes,
+/// and `tracked` lists the paths Git tracks, relative to the checkout.
+pub fn decide(
     root: &Path,
     units: &[Unit],
     content: &HashMap<String, Vec<u8>>,
     previous: &State,
     tracked: &BTreeSet<String>,
-    deleted: &BTreeSet<String>,
-) -> Result<Report> {
-    let mut files = BTreeMap::new();
-    let mut staged = BTreeMap::new();
-    let mut staged_items = BTreeMap::new();
-    let mut items = BTreeMap::new();
-    let mut outcomes = Vec::new();
-    let mut identical = BTreeSet::new();
+) -> Decisions {
     // The items whose skill folder another item now takes and you added a
     // file to. That folder is yours, as a deleted skill's is: the item
     // planned there is staged beside it, and nothing in it is recorded.
@@ -253,23 +329,78 @@ pub fn apply(
         })
         .map(|(_, id)| id.as_str())
         .collect();
+    let mut steps = Vec::new();
+    let mut pending = Pending::default();
     for unit in units {
         let recorded = match previous.items.get(&unit.path) {
             Some(id) if yours.contains(id.as_str()) => BTreeMap::new(),
             _ => recorded(&previous.files, &unit.path),
         };
-        let outcome = match apply_unit(
+        let step = decide_unit(
             root,
             unit,
             content,
             &recorded,
             tracked,
             &previous.staged,
-            &staged,
-        ) {
-            Ok(outcome) => outcome,
-            Err(error) => Outcome::Failed(error.message),
-        };
+            &pending.staged,
+        )
+        .unwrap_or_else(|error| Step::Leave(Outcome::Failed(error.message)));
+        match &step {
+            Step::Write(_, current) => {
+                pending.files.extend(
+                    unit.files
+                        .iter()
+                        .filter(|file| current.get(&file.path) != Some(&file.hash))
+                        .map(|file| (file.path.clone(), file.hash.clone())),
+                );
+                if let Some(id) = &unit.resource_id {
+                    pending.items.insert(unit.path.clone(), id.clone());
+                }
+            }
+            Step::Stage(_) => {
+                let incoming = targets(&unit.incoming_files());
+                if let Some(id) = &unit.resource_id {
+                    pending
+                        .staged_items
+                        .extend(incoming.keys().map(|path| (path.clone(), id.clone())));
+                }
+                pending.staged.extend(incoming);
+            }
+            Step::Leave(_) => {}
+        }
+        steps.push((step, recorded));
+    }
+    Decisions { steps, pending }
+}
+
+/// Carries out `decisions` for `units` in `root`. `content` maps a hash to
+/// its verified bytes, `tracked` lists the paths Git tracks, relative to the
+/// checkout, and `deleted` holds the resource IDs of items deleted upstream.
+pub fn apply(
+    root: &Path,
+    units: &[Unit],
+    content: &HashMap<String, Vec<u8>>,
+    previous: &State,
+    decisions: Decisions,
+    tracked: &BTreeSet<String>,
+    deleted: &BTreeSet<String>,
+) -> Result<Report> {
+    let mut files = BTreeMap::new();
+    let mut staged = BTreeMap::new();
+    let mut staged_items = BTreeMap::new();
+    let mut items = BTreeMap::new();
+    let mut outcomes = Vec::new();
+    let mut identical = BTreeSet::new();
+    for (unit, (step, recorded)) in units.iter().zip(decisions.steps) {
+        let outcome = match step {
+            Step::Write(outcome, current) => write(root, unit, content, &current).map(|()| outcome),
+            Step::Stage(staging) => {
+                write_staged(root, unit, content).map(|()| Outcome::Staged(staging))
+            }
+            Step::Leave(outcome) => Ok(outcome),
+        }
+        .unwrap_or_else(|error| Outcome::Failed(error.message));
         let written = match &outcome {
             Outcome::Added | Outcome::Updated => targets(&unit.files),
             // A file that already matched is thencee's only if thencee wrote
@@ -492,6 +623,7 @@ pub fn apply(
             staged_items,
             items,
             yours: identical.clone(),
+            pending: None,
         },
         outcomes,
         removed,
@@ -584,9 +716,9 @@ fn shown(files: &BTreeMap<String, String>, path: &str) -> String {
     }
 }
 
-/// Applies one unit. `before` is what the last pull staged, and `now` what
-/// this one has staged so far.
-fn apply_unit(
+/// Decides what to do with one unit. `before` is what the last pull staged,
+/// and `now` what this one stages so far.
+fn decide_unit(
     root: &Path,
     unit: &Unit,
     content: &HashMap<String, Vec<u8>>,
@@ -594,36 +726,41 @@ fn apply_unit(
     tracked: &BTreeSet<String>,
     before: &BTreeMap<String, String>,
     now: &BTreeMap<String, String>,
-) -> Result<Outcome> {
-    let desired: BTreeMap<String, String> = unit
-        .files
-        .iter()
-        .map(|f| (f.path.clone(), f.hash.clone()))
-        .collect();
-    let staging = |reason, beside| -> Result<Outcome> {
-        let again = match stage(root, unit, content, before, now, tracked)? {
-            Staged::Written => false,
-            Staged::Already => staged_before(unit, before),
-            // Nothing new since the last pull: your edits to its copy stay.
-            Staged::Kept(_) if staged_before(unit, before) => true,
-            Staged::Kept(why) => return Ok(Outcome::Failed(not_staged(unit, why))),
-        };
-        Ok(Outcome::Staged(Staging {
+) -> Result<Step> {
+    // Every file's bytes first, so a missing one writes nothing.
+    let available = || {
+        unit.files
+            .iter()
+            .try_for_each(|file| bytes(content, file).map(|_| ()))
+    };
+    let staging = |reason, beside| -> Result<Step> {
+        let staging = |again| Staging {
             reason,
             beside,
             again,
-        }))
+        };
+        Ok(match stage(root, unit, before, now, tracked)? {
+            Staged::Write => {
+                available()?;
+                Step::Stage(staging(false))
+            }
+            Staged::Already => Step::Leave(Outcome::Staged(staging(staged_before(unit, before)))),
+            // Nothing new since the last pull: your edits to its copy stay.
+            Staged::Kept(_) if staged_before(unit, before) => {
+                Step::Leave(Outcome::Staged(staging(true)))
+            }
+            Staged::Kept(why) => Step::Leave(Outcome::Failed(not_staged(unit, why))),
+        })
     };
-    let local = local(root, &unit.path, unit.folder)?;
-    let Local::Files(current) = &local else {
+    let Local::Files(current) = local(root, &unit.path, unit.folder)? else {
         if unit.review {
             return staging(Reason::Review, false);
         }
-        write(root, unit, content, &BTreeMap::new())?;
-        return Ok(Outcome::Added);
+        available()?;
+        return Ok(Step::Write(Outcome::Added, BTreeMap::new()));
     };
-    if *current == desired {
-        return Ok(Outcome::Unchanged);
+    if current == targets(&unit.files) {
+        return Ok(Step::Leave(Outcome::Unchanged));
     }
     let reason = if unit.review {
         Some(Reason::Review)
@@ -631,7 +768,7 @@ fn apply_unit(
         Some(Reason::Tracked)
     } else if recorded.is_empty() {
         Some(Reason::Unrecorded)
-    } else if current != recorded {
+    } else if current != *recorded {
         Some(Reason::Changed)
     } else {
         None
@@ -639,8 +776,8 @@ fn apply_unit(
     if let Some(reason) = reason {
         return staging(reason, true);
     }
-    write(root, unit, content, current)?;
-    Ok(Outcome::Updated)
+    available()?;
+    Ok(Step::Write(Outcome::Updated, current))
 }
 
 /// The local copy of a file, or of a folder's files, at `relative`.
@@ -727,40 +864,41 @@ fn write(
     Ok(())
 }
 
-/// What staging found where `Unit::incoming` says.
+/// What staging finds where `Unit::incoming` says.
 enum Staged {
-    /// It wrote the incoming version there.
-    Written,
-    /// The copy there is the incoming version, as an earlier pull staged it.
+    /// Nothing, or a copy an earlier pull staged and nobody changed since:
+    /// the incoming version goes there.
+    Write,
+    /// The incoming version, as an earlier pull staged it, or as this one
+    /// stages it for a skill's other copy.
     Already,
-    /// The copy there is tracked by Git, isn't one thencee staged, or changed
+    /// A copy that is tracked by Git, isn't one thencee staged, or changed
     /// since it did, so it stays as it is.
     Kept(Reason),
 }
 
-/// Writes the incoming version where `Unit::incoming` says. It replaces only
-/// a copy that an earlier pull staged and nobody changed since, the same
-/// check that decides whether a staged copy may be removed. `before` is what
-/// the last pull staged, and `now` what this one has staged so far.
+/// What staging finds where `Unit::incoming` says. It replaces only a copy
+/// that an earlier pull staged and nobody changed since, the same check that
+/// decides whether a staged copy may be removed. `before` is what the last
+/// pull staged, and `now` what this one stages so far: a skill's two copies
+/// share one.
 fn stage(
     root: &Path,
     unit: &Unit,
-    content: &HashMap<String, Vec<u8>>,
     before: &BTreeMap<String, String>,
     now: &BTreeMap<String, String>,
     tracked: &BTreeSet<String>,
 ) -> Result<Staged> {
-    let wanted = unit.incoming_files();
+    let wanted = targets(&unit.incoming_files());
     let incoming_path = unit.incoming();
+    if recorded(now, &incoming_path) == wanted {
+        return Ok(Staged::Already);
+    }
     if let Local::Files(current) = local(root, &incoming_path, unit.folder)? {
         let staged = recorded(before, &incoming_path);
         // Only a copy that a pull staged is thencee's, even when it already
-        // has the team's text: one you made yourself stays yours. A skill's
-        // two copies share one, which this pull may have staged for the
-        // other.
-        if current == targets(&wanted)
-            && (current == staged || current == recorded(now, &incoming_path))
-        {
+        // has the team's text: one you made yourself stays yours.
+        if current == wanted && current == staged {
             return Ok(Staged::Already);
         }
         if tracked_at(tracked, &incoming_path, true) {
@@ -773,6 +911,13 @@ fn stage(
             return Ok(Staged::Kept(Reason::Changed));
         }
     }
+    Ok(Staged::Write)
+}
+
+/// Writes the incoming version where `Unit::incoming` says, in place of the
+/// copy an earlier pull staged there.
+fn write_staged(root: &Path, unit: &Unit, content: &HashMap<String, Vec<u8>>) -> Result<()> {
+    let wanted = unit.incoming_files();
     let bytes = wanted
         .iter()
         .map(|file| bytes(content, file))
@@ -787,7 +932,7 @@ fn stage(
     for (file, bytes) in wanted.iter().zip(bytes) {
         files::write_file(root, &root.join(&file.path), bytes, file.executable)?;
     }
-    Ok(Staged::Written)
+    Ok(())
 }
 
 /// Why a newer incoming version couldn't be staged.
@@ -892,7 +1037,7 @@ mod tests {
         content: &HashMap<String, Vec<u8>>,
         previous: &State,
     ) -> Report {
-        apply(
+        apply_all(
             root,
             units,
             content,
@@ -901,6 +1046,19 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap()
+    }
+
+    /// Decides, then applies, as a pull does.
+    fn apply_all(
+        root: &Path,
+        units: &[Unit],
+        content: &HashMap<String, Vec<u8>>,
+        previous: &State,
+        tracked: &BTreeSet<String>,
+        deleted: &BTreeSet<String>,
+    ) -> Result<Report> {
+        let decisions = decide(root, units, content, previous, tracked);
+        apply(root, units, content, previous, decisions, tracked, deleted)
     }
 
     /// A one-file item with its own resource ID.
@@ -997,7 +1155,7 @@ mod tests {
             ..State::default()
         };
         let tracked = BTreeSet::from(["AGENTS.md".to_owned()]);
-        let report = apply(
+        let report = apply_all(
             root.path(),
             &[unit],
             &content,
@@ -1097,7 +1255,7 @@ mod tests {
             assert!(!report.state.items.contains_key("AGENTS.md"));
             assert_eq!(report.yours, ["AGENTS.md"]);
 
-            let report = apply(
+            let report = apply_all(
                 root.path(),
                 &others,
                 &content,
@@ -1187,7 +1345,7 @@ mod tests {
         let report = run(root.path(), &[a, b, c], &content, &State::default());
         fs::write(root.path().join(".thencee/memory/b.md"), "edited").unwrap();
         let tracked = BTreeSet::from([".codex/plans/c.md".to_owned()]);
-        let report = apply(
+        let report = apply_all(
             root.path(),
             &[],
             &content,
@@ -1263,7 +1421,7 @@ mod tests {
         let report = run(root.path(), &units, &content, &State::default());
         fs::write(root.path().join(".claude/skills/review/run.sh"), "mine").unwrap();
         let deleted = ids(&["s"]);
-        let report = apply(
+        let report = apply_all(
             root.path(),
             &[],
             &content,
@@ -1290,7 +1448,7 @@ mod tests {
 
         // Once the change is undone, the whole skill goes.
         fs::write(root.path().join(".claude/skills/review/run.sh"), "run").unwrap();
-        let report = apply(
+        let report = apply_all(
             root.path(),
             &[],
             &content,
@@ -1360,6 +1518,43 @@ mod tests {
             fs::read(root.path().join(".claude/skills/review/SKILL.md")).unwrap(),
             b"v2"
         );
+    }
+
+    /// A pending write counts only where the file holds what it was
+    /// writing. One that is missing, or holds anything else, leaves the
+    /// record as it was.
+    #[test]
+    fn pending_writes_count_only_where_they_were_made() {
+        let map = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let state = State {
+            files: map(&[("b", "old")]),
+            items: map(&[("b", "B")]),
+            pending: Some(Pending {
+                files: map(&[("a", "1"), ("b", "2"), ("c", "3"), ("skill/x", "4")]),
+                staged: map(&[("d.incoming", "5"), ("e.incoming", "6")]),
+                items: map(&[("a", "A"), ("b", "B2"), ("c", "C"), ("skill", "S")]),
+                staged_items: map(&[("d.incoming", "D"), ("e.incoming", "E")]),
+            }),
+            ..State::default()
+        };
+        let made = ["a", "skill/x", "d.incoming"];
+        let settled = state.settled(|path, _| made.contains(&path));
+        assert_eq!(
+            settled.files,
+            map(&[("a", "1"), ("b", "old"), ("skill/x", "4")])
+        );
+        assert_eq!(
+            settled.items,
+            map(&[("a", "A"), ("b", "B"), ("skill", "S")])
+        );
+        assert_eq!(settled.staged, map(&[("d.incoming", "5")]));
+        assert_eq!(settled.staged_items, map(&[("d.incoming", "D")]));
+        assert!(settled.pending.is_none());
     }
 
     #[cfg(unix)]

@@ -240,6 +240,7 @@ impl Home {
             .env_remove("THENCEE_TOKEN")
             .env_remove("THENCEE_SERVER")
             .env_remove("THENCEE_TEST_LOCK_ERROR")
+            .env_remove("THENCEE_TEST_STOP")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
         for (name, value) in variables {

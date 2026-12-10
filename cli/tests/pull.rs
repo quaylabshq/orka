@@ -2266,6 +2266,119 @@ fn a_record_without_an_id_is_still_the_checkouts_in_its_folder() {
     assert_eq!(output["staged"][0]["reason"], "changed");
 }
 
+/// Runs a pull that stops after it writes its files, before it saves its
+/// record again, as a pull that is killed there does.
+fn stopped_pull(home: &Home, checkout: &Checkout) {
+    let run = home.run_with(&checkout.root, &["pull"], &[("THENCEE_TEST_STOP", "1")]);
+    assert_eq!(run.code, 9, "{}{}", run.stdout, run.stderr);
+}
+
+/// A pull saves what it is about to write in its record first, and Git's
+/// exclude file hides it, so a pull stopped before it saves its record again
+/// still knows which files it wrote. Each one that holds what the pull was
+/// writing is thencee's: a team edit replaces it, and a deletion upstream
+/// removes it. One that is missing is written again, and one that holds
+/// anything else is yours.
+#[test]
+fn a_pull_stopped_before_saving_its_record_knows_what_it_wrote() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    let state = pull_state(&checkout);
+    assert_eq!(state["files"], json!({}));
+    assert_eq!(
+        state["pending"]["files"]["AGENTS.md"],
+        json!(digest(project.text(AGENTS).as_bytes()))
+    );
+    assert_eq!(shown(&checkout.root), "");
+    fs::remove_file(checkout.root.join(".codex/plans/ship.md")).unwrap();
+    checkout.write("docs/CLAUDE.md", "My docs.\n");
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["yours"], json!([]));
+    let staged = output["staged"].as_array().unwrap();
+    assert_eq!(
+        staged
+            .iter()
+            .filter(|item| !item["path"].as_str().unwrap().starts_with(".thencee/"))
+            .map(|item| (&item["path"], &item["reason"]))
+            .collect::<Vec<_>>(),
+        [(&json!("docs/CLAUDE.md"), &json!("unrecorded"))]
+    );
+    assert_eq!(checkout.read(".codex/plans/ship.md"), project.text(SHIP));
+    let state = pull_state(&checkout);
+    assert!(state.get("pending").is_none(), "{state}");
+    assert!(state["files"].get("AGENTS.md").is_some());
+    assert!(state["files"].get("docs/CLAUDE.md").is_none());
+    assert_eq!(shown(&checkout.root), "?? docs/CLAUDE.md\n");
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    project.delete(AGENTS);
+    let output = pull(&home, &checkout);
+    assert!(output["removed"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("AGENTS.md")));
+    assert!(!checkout.root.join("AGENTS.md").exists());
+}
+
+/// The same for a later pull that replaces a file thencee wrote and stages a
+/// team edit beside a file you changed: the next pull finds that both are
+/// thencee's, so newer team edits replace them.
+#[test]
+fn a_pull_stopped_while_replacing_and_staging_knows_what_it_wrote() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write("AGENTS.md", "My rules.\n");
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.update(DOCS, &[("content.md", "Docs use title case.\n")]);
+    stopped_pull(&home, &checkout);
+    assert_eq!(checkout.read("docs/CLAUDE.md"), "Docs use title case.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md\n");
+
+    let output = pull(&home, &checkout);
+    let staged = output["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["stagedBefore"], true, "{staged:?}");
+    project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
+    project.update(DOCS, &[("content.md", "Docs use sentence case.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(checkout.read("docs/CLAUDE.md"), "Docs use sentence case.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newest team rules.\n");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+}
+
+/// A pull saves its record before it writes anything, so one that can't
+/// save it, here because the record is a symlink, changes nothing.
+#[cfg(unix)]
+#[test]
+fn a_pull_that_cant_save_its_record_changes_nothing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let record = record(&checkout);
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("nowhere.json", &record).unwrap();
+    let exclude = checkout.read(".git/info/exclude");
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.stderr,
+        format!(
+            "thencee: {} is a symlink, so thencee left it alone. A pull saves its record there \
+             before it writes anything, so this one changed nothing.\n",
+            record.display()
+        )
+    );
+    assert_eq!(files(&checkout.root), BTreeMap::new());
+    assert!(!checkout.root.join(".thencee").exists());
+    assert_eq!(checkout.read(".git/info/exclude"), exclude);
+}
+
 /// A staged copy you took stays yours after you rename the checkout: Git
 /// shows it, and a deletion upstream leaves it.
 #[test]

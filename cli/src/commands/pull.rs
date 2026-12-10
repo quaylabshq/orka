@@ -127,6 +127,47 @@ pub fn pull() -> Result<Output> {
         .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
         .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
         .collect();
+    let decisions = apply::decide(&root, &plan.units, &content, &previous, &tracked);
+    // The record names the checkout's ID, so it stays the checkout's when the
+    // checkout moves.
+    let found = apply::checkout_id(&root);
+    let id = found
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    // Before anything is written, the record says what will be, so a pull
+    // that stops before it saves its record again still knows which files
+    // it wrote. A pull that can't save it changes nothing.
+    let mut record = previous.clone();
+    record.root = root.to_string_lossy().into_owned();
+    record.checkout = Some(id.clone());
+    record.project_id = link.project_id.clone();
+    record.source_id = link.source_id.clone();
+    record.pending = Some(decisions.pending.clone());
+    apply::save(&root, &record).map_err(|error| {
+        Error::failed(format!(
+            "{}. A pull saves its record there before it writes anything, so this one changed nothing.",
+            error.message.trim_end_matches('.')
+        ))
+    })?;
+    // Read at the start of the pull, so this fails only if the file changed.
+    let linked: Vec<PathBuf> = config::links()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|link| PathBuf::from(link.root))
+        .collect();
+    // And Git's exclude file hides each file before it is written. Files
+    // that thencee wrote and that a pull replaces are checked against what
+    // they hold now, so they stay hidden. If this fails, the update after
+    // the pull says why. Paths it leaves visible are named with that one's.
+    let mut early = Vec::new();
+    if exclude::link(&root).is_none() && decisions.pending != apply::Pending::default() {
+        let hidden = excluded(&record.clone().settled(|_, _| true), &tracked);
+        if let Ok(update) = exclude::update(&root, &hidden, &linked, |checkout| {
+            recorded(checkout, &root, &previous)
+        }) {
+            early = update.visible;
+        }
+    }
     let mut warnings = Vec::new();
     // Before anything lands in `.thencee/`.
     if let Err(error) = exclude::hide_own(&root, &tracked) {
@@ -136,9 +177,16 @@ pub fn pull() -> Result<Output> {
             error.message.trim_end_matches('.')
         ));
     }
-    // So the record stays this checkout's when it moves.
-    let checkout = apply::mark(&root);
-    let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
+    let checkout = (found.is_some() || apply::mark(&root, &id)).then_some(id);
+    let mut report = apply::apply(
+        &root,
+        &plan.units,
+        &content,
+        &previous,
+        decisions,
+        &tracked,
+        &deleted,
+    )?;
     // A file that couldn't be downloaded fails only the items that need it.
     for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
         let reason = unit.files.iter().find_map(|file| {
@@ -154,15 +202,10 @@ pub fn pull() -> Result<Output> {
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();
+    stop_for_tests();
     apply::save(&root, &report.state)?;
 
     let hidden = excluded(&report.state, &tracked);
-    // Read at the start of the pull, so this fails only if the file changed.
-    let linked: Vec<PathBuf> = config::links()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|link| PathBuf::from(link.root))
-        .collect();
     let update = match exclude::link(&root) {
         // Such a file stays as it is, however many pulls run.
         Some(link) => Err(format!(
@@ -179,7 +222,7 @@ pub fn pull() -> Result<Output> {
             )
         }),
     };
-    let exclusion = match update {
+    let mut exclusion = match update {
         Ok(update) => {
             if update.unlocked {
                 warnings.push(
@@ -205,6 +248,9 @@ pub fn pull() -> Result<Output> {
             }
         }
     };
+    exclusion.visible.extend(early);
+    exclusion.visible.sort();
+    exclusion.visible.dedup();
     Ok(summary(
         &link,
         &root,
@@ -383,10 +429,21 @@ fn rank(outcome: &Outcome) -> u8 {
     }
 }
 
+/// Debug builds stop here, before the pull saves its record again, when
+/// `THENCEE_TEST_STOP` is set, as a pull killed after it wrote its files
+/// would, since tests can't time a kill. They exit with 9, as no run
+/// otherwise does.
+fn stop_for_tests() {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("THENCEE_TEST_STOP").is_some() {
+        std::process::exit(9);
+    }
+}
+
 /// Stops a pull that can't write where it keeps its record and Git's
 /// exclude file, in the checkout's Git folder, which some agent sandboxes
-/// protect, before it changes anything. A pull that wrote its files but not
-/// its record would leave them yours, and Git would see them.
+/// protect, before it changes anything. Git would see the files of a pull
+/// that can't update the exclude file.
 fn check_git_folder(root: &Path) -> Result<()> {
     let mut folders = vec![apply::record_folder(root)?];
     // An exclude file that is a link is left alone.
