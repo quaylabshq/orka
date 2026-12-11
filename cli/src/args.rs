@@ -116,8 +116,8 @@ pub fn help(command: Option<&str>) -> String {
 }
 
 const COMMANDS: [&str; 12] = [
-    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "share", "join",
-    "open",
+    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "share",
+    "join", "open",
 ];
 const VALUE_OPTIONS: [&str; 7] = [
     "--ticket",
