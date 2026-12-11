@@ -70,6 +70,9 @@ fn files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 /// A request the fake service received: method, path and JSON body.
 type Received = (String, String, Value);
 
+/// A fixed response's method and path prefix, status and JSON body.
+type Answer = (&'static str, u16, Value);
+
 /// What the fake service does when a request arrives, before it answers: a
 /// method and path prefix, and what to run.
 type Hook = (&'static str, Box<dyn FnMut() + Send>);
@@ -84,8 +87,7 @@ pub(crate) struct Service {
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
     /// Routes that fail: a path prefix and the status it answers with.
     failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
-    /// Routes with a set answer: a method and path prefix, and the body.
-    answers: Arc<Mutex<Vec<(&'static str, Value)>>>,
+    answers: Arc<Mutex<Vec<Answer>>>,
     hooks: Arc<Mutex<Vec<Hook>>>,
     /// Whether `GET /v2/instance` advertises `syncHeartbeat: 1`.
     heartbeat: Arc<AtomicBool>,
@@ -101,7 +103,7 @@ impl Service {
         let received = Arc::new(Mutex::new(Vec::new()));
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
         let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
-        let answers = Arc::new(Mutex::new(Vec::<(&'static str, Value)>::new()));
+        let answers = Arc::new(Mutex::new(Vec::<Answer>::new()));
         let hooks = Arc::new(Mutex::new(Vec::<Hook>::new()));
         let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
@@ -161,10 +163,10 @@ impl Service {
                     .lock()
                     .unwrap()
                     .iter()
-                    .find(|(prefix, _)| route.starts_with(prefix))
-                    .map(|(_, answer)| answer.clone());
-                if let Some(answer) = answer {
-                    reply(&mut stream, 200, answer.to_string().as_bytes());
+                    .find(|(prefix, _, _)| route.starts_with(prefix))
+                    .map(|(_, status, answer)| (*status, answer.clone()));
+                if let Some((status, answer)) = answer {
+                    reply(&mut stream, status, answer.to_string().as_bytes());
                     continue;
                 }
                 let hash = path.rsplit('/').next().unwrap_or("").to_owned();
@@ -251,7 +253,11 @@ impl Service {
     /// Requests whose method and path start with `route`, such as
     /// `"POST /v2/sessions/reconcile"`, get `answer`.
     fn answer(&self, route: &'static str, answer: Value) {
-        self.answers.lock().unwrap().push((route, answer));
+        self.answer_with_status(route, 200, answer);
+    }
+
+    fn answer_with_status(&self, route: &'static str, status: u16, answer: Value) {
+        self.answers.lock().unwrap().push((route, status, answer));
     }
 
     pub(crate) fn advertise_heartbeat(&self) {
@@ -673,6 +679,85 @@ fn intake_push_of_an_unchanged_upload_needs_no_event() {
     assert_eq!(receipts[0]["id"], id);
     assert_eq!(receipts[0]["projectId"], project);
     assert_eq!(receipts[0]["outcome"], "dropped");
+}
+
+#[test]
+fn queued_intake_replays_frozen_bytes_without_reuploading_blobs() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agent instructions\n").unwrap();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let queued_route = "POST /v2/sync/push?intake=2";
+    let replay_route = "POST /v2/sync/push?intake=1";
+    let caps = json!({"intake": 1, "intakeQueue": 1});
+    let id = uuid::Uuid::new_v4().to_string();
+    service.answer("GET /v2/projects/capabilities", caps.clone());
+    service.answer_with_status(
+        queued_route,
+        202,
+        json!({"id":id,"outcome":"queued","reason":null}),
+    );
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["pushed"], 1);
+    let queued = db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap();
+    assert_eq!(queued.len(), 1);
+    let saved =
+        crate::intake_receipts::Dispatch::load(&f.db, &project, queued[0]["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+
+    let make_event = || {
+        let mut resource = saved.change["resource"].clone();
+        resource["revision"] = json!(1);
+        resource["projectId"] = json!(project);
+        json!({
+            "id": id, "outcome": "kept", "reason": null, "conflict": false,
+            "event": {"revision": 1, "resource": resource, "conflicts": [], "activity": null},
+        })
+    };
+    service.answers.lock().unwrap().clear();
+    service.answer("GET /v2/projects/capabilities", json!({"intake":1}));
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap(),
+        queued
+    );
+
+    service.answers.lock().unwrap().clear();
+    service.answer("GET /v2/projects/capabilities", caps);
+    service.answer(
+        queued_route,
+        json!({"id":id,"outcome":"kept","reason":null}),
+    );
+    service.answer(replay_route, make_event());
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert!(db::rows(&f.db, "SELECT value FROM outbox", &[])
+        .unwrap()
+        .is_empty());
+    let requests = service.received.lock().unwrap();
+    let sent: Vec<_> = requests
+        .iter()
+        .filter(|(method, path, _)| method == "POST" && path.starts_with("/v2/sync/push"))
+        .map(|(_, path, body)| (path.as_str(), body))
+        .collect();
+    let expected = [
+        ("/v2/sync/push?intake=2", &saved.change),
+        ("/v2/sync/push?intake=2", &saved.change),
+        ("/v2/sync/push?intake=1", &saved.change),
+    ];
+    assert_eq!(sent, expected);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(method, _, _)| method == "PUT")
+            .count(),
+        1
+    );
 }
 
 #[test]

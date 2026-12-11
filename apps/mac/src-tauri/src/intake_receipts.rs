@@ -1,35 +1,102 @@
 use crate::db::{self, Result};
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use uuid::Uuid;
 
 const SERVICE: &str = "intakeService";
+const QUEUE_SERVICE: &str = "intakeQueueService";
 const MAX_ACKS: usize = 200;
 const RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
 
 /// Remember support only for the service that supplied the capability.
 pub(crate) fn remember_service(db: &Connection, origin: &str, enabled: bool) -> Result<()> {
+    remember_capability(db, SERVICE, origin, enabled)
+}
+
+pub(crate) fn remember_queue(db: &Connection, origin: &str, enabled: bool) -> Result<()> {
+    remember_capability(db, QUEUE_SERVICE, origin, enabled)
+}
+
+fn remember_capability(db: &Connection, key: &str, origin: &str, enabled: bool) -> Result<()> {
     let service = json!({"origin": origin.trim_end_matches('/'), "enabled": enabled});
-    if db::get(db, SERVICE)? != service {
-        db::set(db, SERVICE, &service)?;
+    if db::get(db, key)? != service {
+        db::set(db, key, &service)?;
     }
     Ok(())
 }
 
 pub(crate) fn supported(db: &Connection, origin: &str) -> Result<bool> {
-    let service = db::get(db, SERVICE)?;
+    capability(db, SERVICE, origin)
+}
+
+pub(crate) fn queue_supported(db: &Connection, origin: &str) -> Result<bool> {
+    capability(db, QUEUE_SERVICE, origin)
+}
+
+fn capability(db: &Connection, key: &str, origin: &str) -> Result<bool> {
+    let service = db::get(db, key)?;
     Ok(service["origin"] == origin.trim_end_matches('/') && service["enabled"] == true)
 }
 
 /// Keep the route stored in the outbox unchanged. Negotiate on dispatch.
 pub(crate) fn path(path: &str, enabled: bool) -> Cow<'_, str> {
     if enabled {
-        let separator = if path.contains('?') { '&' } else { '?' };
-        format!("{path}{separator}intake=1").into()
+        with_version(path, 1).into()
     } else {
         path.into()
     }
+}
+
+fn with_version(path: &str, version: u8) -> String {
+    let separator = if path.contains('?') { '&' } else { '?' };
+    format!("{path}{separator}intake={version}")
+}
+
+/// The immutable request which may already be running in the intake worker.
+/// Keep it until the matching outbox row is removed, including on a lost reply.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Dispatch {
+    path: String,
+    pub(crate) change: Value,
+}
+
+impl Dispatch {
+    pub(crate) fn freeze(db: &Connection, path: String, change: &Value) -> Result<Self> {
+        let request = change["id"].as_str().ok_or("Missing request ID")?;
+        let dispatch = Self {
+            path,
+            change: change.clone(),
+        };
+        db::set(db, &dispatch_key(request), &json!(dispatch))?;
+        Ok(dispatch)
+    }
+
+    pub(crate) fn load(db: &Connection, project: &str, request: &str) -> Result<Option<Self>> {
+        let value = db::get(db, &dispatch_key(request))?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let dispatch: Self = serde_json::from_value(value)
+            .map_err(|_| "Could not read the queued intake request")?;
+        if dispatch.change["projectId"] != project || dispatch.change["id"] != request {
+            return Err("The queued intake request belongs to a different upload".into());
+        }
+        Ok(Some(dispatch))
+    }
+
+    pub(crate) fn enqueue_path(&self) -> String {
+        with_version(&self.path, 2)
+    }
+
+    pub(crate) fn replay_path(&self) -> String {
+        with_version(&self.path, 1)
+    }
+}
+
+fn dispatch_key(request: &str) -> String {
+    format!("intake-dispatch:{request}")
 }
 
 fn uuid(value: &Value) -> Option<String> {
@@ -39,9 +106,20 @@ fn uuid(value: &Value) -> Option<String> {
 }
 
 fn outcome(value: &Value) -> Option<&str> {
-    value
-        .as_str()
-        .filter(|value| matches!(*value, "kept" | "merged" | "held" | "dropped" | "rejected"))
+    value.as_str().filter(|value| {
+        matches!(
+            *value,
+            "queued" | "kept" | "merged" | "held" | "dropped" | "rejected"
+        )
+    })
+}
+
+pub(crate) fn queue_outcome(reply: &Value) -> Option<&str> {
+    if reply["event"].is_null() && uuid(&reply["id"]).is_some() {
+        outcome(&reply["outcome"])
+    } else {
+        None
+    }
 }
 
 /// The only successful push reply without a resource event. The service
@@ -78,7 +156,11 @@ pub(crate) fn record_summary(db: &Connection, change: &Value, reply: &Value) -> 
     });
     db.execute(
         "INSERT INTO intake_receipts(id,project,request,value,seen_at) VALUES(?1,?2,?3,?4,?5)
-         ON CONFLICT(id) DO NOTHING",
+         ON CONFLICT(id) DO UPDATE SET value=excluded.value,seen_at=excluded.seen_at
+         WHERE intake_receipts.project=excluded.project AND intake_receipts.request=excluded.request
+            AND intake_receipts.decided_at IS NULL
+            AND json_extract(intake_receipts.value,'$.outcome')='queued'
+            AND json_extract(excluded.value,'$.outcome')<>'queued'",
         params![
             id,
             project,
@@ -110,9 +192,9 @@ pub(crate) fn pending(db: &Connection) -> Result<Vec<String>> {
 /// Run in the heartbeat answer transaction. Clear only the successfully sent
 /// tokens, then record any newer decision and its token together. An old token
 /// cannot acknowledge a changed outcome.
-pub(crate) fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
+pub(crate) fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<Vec<String>> {
     let Some(receipts) = answer["receipts"].as_array() else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     if let Some(tokens) = sent["receiptAcks"].as_array() {
         let mut clear = db
@@ -123,18 +205,23 @@ pub(crate) fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<
         }
     }
     let now = chrono::Utc::now().timestamp();
+    let mut projects = Vec::new();
     for receipt in receipts.iter().take(MAX_ACKS) {
-        record_decision(db, receipt, now)?;
+        if let Some(project) = record_decision(db, receipt, now)? {
+            projects.push(project);
+        }
     }
     db.execute(
         "DELETE FROM intake_receipts WHERE seen_at < ?1",
         [now - RETENTION_SECONDS],
     )
-    .map(drop)
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    projects.sort_unstable();
+    projects.dedup();
+    Ok(projects)
 }
 
-fn record_decision(db: &Connection, receipt: &Value, now: i64) -> Result<()> {
+fn record_decision(db: &Connection, receipt: &Value, now: i64) -> Result<Option<String>> {
     let (Some(id), Some(project), Some(request), Some(token), Some(decided_at)) = (
         uuid(&receipt["id"]),
         uuid(&receipt["projectId"]),
@@ -144,19 +231,19 @@ fn record_decision(db: &Connection, receipt: &Value, now: i64) -> Result<()> {
             .as_str()
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()),
     ) else {
-        return Ok(());
+        return Ok(None);
     };
     if receipt["audience"] != "team"
         || uuid(&receipt["resourceId"]).is_none()
-        || outcome(&receipt["outcome"]).is_none()
+        || outcome(&receipt["outcome"]).is_none_or(|status| status == "queued")
     {
-        return Ok(());
+        return Ok(None);
     }
     let mut value = receipt.clone();
     if let Some(fields) = value.as_object_mut() {
         fields.remove("ackToken");
     }
-    db.execute(
+    let written = db.execute(
         "INSERT INTO intake_receipts(id,project,request,value,decided_at,seen_at,ack_token)
          VALUES(?1,?2,?3,?4,?5,?6,?7)
          ON CONFLICT(id) DO UPDATE SET value=excluded.value,decided_at=excluded.decided_at,
@@ -165,8 +252,15 @@ fn record_decision(db: &Connection, receipt: &Value, now: i64) -> Result<()> {
             AND (intake_receipts.decided_at IS NULL OR intake_receipts.decided_at<=excluded.decided_at)",
         params![id, project, request, value.to_string(), decided_at.timestamp_micros(), now, token],
     )
-    .map(drop)
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    if written == 0 {
+        return Ok(None);
+    }
+    let dispatch = db::get(db, &dispatch_key(&request))?;
+    Ok(
+        (dispatch["change"]["projectId"] == project && dispatch["change"]["id"] == request)
+            .then_some(project),
+    )
 }
 
 #[cfg(test)]
@@ -277,5 +371,58 @@ mod tests {
         )
         .unwrap();
         assert_eq!(pending(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn terminal_intake_decision_wakes_only_its_frozen_project() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let original = receipt();
+        let mut other = receipt();
+        other["requestId"] = original["requestId"].clone();
+        let change = json!({"id": original["requestId"], "projectId": original["projectId"]});
+        let path = "/v2/sync/push?memoryDecision=2";
+        Dispatch::freeze(&db, path.into(), &change).unwrap();
+        let stored = Dispatch::load(
+            &db,
+            change["projectId"].as_str().unwrap(),
+            change["id"].as_str().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(stored.change, change);
+        assert_eq!(stored.enqueue_path(), format!("{path}&intake=2"));
+        assert_eq!(stored.replay_path(), format!("{path}&intake=1"));
+        assert_eq!(
+            answered(&db, &Value::Null, &json!({"receipts": [other, original]})).unwrap(),
+            [change["projectId"].as_str().unwrap()],
+        );
+        assert_eq!(pending(&db).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn queue_summary_can_reach_a_terminal_outcome_without_a_heartbeat() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let decision = receipt();
+        let change = json!({
+            "id": decision["requestId"],
+            "projectId": decision["projectId"],
+            "resource": {"resourceId": decision["resourceId"], "kind": "session"},
+        });
+        let queued = json!({"id":decision["id"],"outcome":"queued","reason":null});
+        let terminal =
+            json!({"id":decision["id"],"outcome":"rejected","reason":"credential_detected"});
+        record_summary(&db, &change, &queued).unwrap();
+        record_summary(&db, &change, &terminal).unwrap();
+        record_summary(&db, &change, &queued).unwrap();
+        let saved: String = db
+            .query_row("SELECT value FROM intake_receipts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&saved).unwrap()["outcome"],
+            "rejected"
+        );
+        assert!(pending(&db).unwrap().is_empty());
     }
 }

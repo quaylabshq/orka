@@ -314,7 +314,14 @@ pub fn open_at(root: &Path) -> Result<Connection> {
             value TEXT NOT NULL, decided_at INTEGER, seen_at INTEGER NOT NULL, ack_token TEXT
          );
          CREATE INDEX IF NOT EXISTS intake_pending_acks ON intake_receipts(seen_at,id)
-         WHERE ack_token IS NOT NULL;",
+         WHERE ack_token IS NOT NULL;
+         CREATE TRIGGER IF NOT EXISTS clear_intake_dispatch AFTER DELETE ON outbox BEGIN
+            DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clear_replaced_intake_dispatch AFTER UPDATE OF id ON outbox
+         WHEN OLD.id<>NEW.id BEGIN
+            DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
+         END;",
     )
     .map_err(|e| e.to_string())?;
     migrate_share_destinations(&db)?;
