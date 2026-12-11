@@ -91,7 +91,8 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
             target,
             project,
             out,
-        } => commands::open(target, project, out),
+            native,
+        } => commands::open(target, project, out, native),
     }
 }
 

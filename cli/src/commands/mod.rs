@@ -7,6 +7,7 @@ mod join;
 mod link;
 mod login;
 mod logout;
+mod native_open;
 mod only_me;
 mod open;
 mod pull;

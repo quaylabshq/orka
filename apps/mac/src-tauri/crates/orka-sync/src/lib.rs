@@ -1,5 +1,8 @@
 //! Sync operations shared by the desktop engine and the thencee CLI.
 
+pub mod compact_session;
+pub mod native_session;
+pub mod session_redaction;
 pub mod skill_scripts;
 
 pub const BLOB_VERIFICATION_ERROR: &str = "Downloaded blob failed verification";
