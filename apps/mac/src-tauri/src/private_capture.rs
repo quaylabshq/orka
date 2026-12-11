@@ -129,8 +129,61 @@ fn upload_revision(
                 .then_some(revision)
         }
         // A missing item that we previously saved may have been deleted.
-        None => recorded.is_null().then_some(0),
+        None => recorded["revision"].is_null().then_some(0),
     }
+}
+
+fn pending_revision(recorded: &Value, remote: Option<&Value>, project: &str) -> Option<u64> {
+    let expected = recorded["pending"]["expectedRevision"].as_u64()?;
+    let recorded_revision = recorded["revision"].as_u64().unwrap_or_default();
+    if expected != recorded_revision {
+        return None;
+    }
+    match remote {
+        Some(item) => {
+            let revision = item["revision"].as_u64()?;
+            (item["projectId"] == project
+                && (revision == expected || revision.checked_sub(1) == Some(expected)))
+            .then_some(expected)
+        }
+        None => (expected == 0).then_some(expected),
+    }
+}
+
+fn record_capture(
+    db: &rusqlite::Connection,
+    owner: &str,
+    origin: &str,
+    id: &str,
+    key: &str,
+    recorded: &Value,
+) -> db::Result<()> {
+    let tx = db
+        .unchecked_transaction()
+        .map_err(|error| error.to_string())?;
+    db::set(&tx, key, recorded)?;
+    remember(&tx, owner, origin, id)?;
+    tx.commit().map_err(|error| error.to_string())
+}
+
+/// Recreate the uploaded body for comparison. The service omits a skill file's
+/// executable field when false; the snapshot always includes it.
+fn stored_snapshot_hash(mut item: Value) -> String {
+    if item["kind"] == "skill" {
+        for file in item["content"]["files"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            if file["executable"].is_null() {
+                file["executable"] = json!(false);
+            }
+        }
+    }
+    let body = json!({
+        "id":item["id"],"kind":item["kind"],"title":item["title"],"content":item["content"],
+    });
+    db::digest(body.to_string().as_bytes())
 }
 
 pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
@@ -196,20 +249,65 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
             .ok_or("Missing Only me item ID")?
             .to_owned();
         let key = format!("private-capture:{scope}:{project}:{id}");
-        let previous = db::get(&check_account(owner, origin)?, &key)?;
+        let mut previous = db::get(&check_account(owner, origin)?, &key)?;
+        let remote = remote.get(id.as_str()).copied();
         let hash = db::digest(body.to_string().as_bytes());
-        let Some(revision) =
-            upload_revision(&previous, remote.get(id.as_str()).copied(), &project, &hash)
-        else {
+        let next = upload_revision(&previous, remote, &project, &hash);
+        let retry = pending_revision(&previous, remote, &project);
+        if next.is_none() && retry.is_none() {
             continue;
-        };
+        }
 
         let settings = read_settings(owner, origin).await?;
         if !allowed(&settings, body["kind"].as_str().unwrap_or_default()) {
             continue;
         }
+        let revision = if let Some(revision) = retry.filter(|_| previous["pending"]["hash"] == hash)
+        {
+            // The server returns the existing revision for an identical CAS
+            // replay after an unreadable or lost reply.
+            revision
+        } else if let Some(revision) = next {
+            revision
+        } else if let Some(revision) = retry
+            .and_then(|value| value.checked_add(1))
+            .filter(|revision| remote.is_some_and(|item| item["revision"] == *revision))
+        {
+            // The source changed while the receipt was missing. Compare the
+            // remote body before adopting the revision, without storing a
+            // second local copy of the transcript or other content.
+            let path = format!("{ITEMS}/{id}?expectedRevision={revision}");
+            let item = match sync::api_at(owner, origin, "GET", &path, None).await {
+                Ok(item) => item,
+                Err(error) if sync::temporary_service_failure(&error) => return Err(error),
+                Err(_) => continue,
+            };
+            if item["id"] != id
+                || item["projectId"] != project
+                || item["revision"] != revision
+                || previous["pending"]["hash"] != stored_snapshot_hash(item)
+            {
+                continue;
+            }
+            previous = json!({"revision":revision,"hash":previous["pending"]["hash"]});
+            record_capture(
+                &check_account(owner, origin)?,
+                owner,
+                origin,
+                &id,
+                &key,
+                &previous,
+            )?;
+            revision
+        } else {
+            continue;
+        };
         body["projectId"] = json!(project);
         body["expectedRevision"] = json!(revision);
+        // Write the pending digest before sending so a crash cannot lose the
+        // information needed to identify this upload on the next cycle.
+        previous["pending"] = json!({"expectedRevision":revision,"hash":hash});
+        db::set(&check_account(owner, origin)?, &key, &previous)?;
         match sync::api_at(
             owner,
             origin,
@@ -220,16 +318,19 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
         .await
         {
             Ok(result) if result["id"] == id && result["projectId"] == project => {
-                let Some(revision) = result["revision"].as_u64() else {
+                let Some(saved_revision) = result["revision"].as_u64().filter(|saved| {
+                    *saved > 0 && (*saved == revision || saved.checked_sub(1) == Some(revision))
+                }) else {
                     continue;
                 };
-                let db = check_account(owner, origin)?;
-                let tx = db
-                    .unchecked_transaction()
-                    .map_err(|error| error.to_string())?;
-                db::set(&tx, &key, &json!({"revision":revision,"hash":hash}))?;
-                remember(&tx, owner, origin, &id)?;
-                tx.commit().map_err(|error| error.to_string())?;
+                record_capture(
+                    &check_account(owner, origin)?,
+                    owner,
+                    origin,
+                    &id,
+                    &key,
+                    &json!({"revision":saved_revision,"hash":hash}),
+                )?;
             }
             Err(error) if error == SAVING_OFF => {
                 let db = check_account(owner, origin)?;
@@ -295,5 +396,18 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_pending_capture_must_match_the_project_and_possible_revision() {
+        let recorded = json!({"revision":3,"pending":{"expectedRevision":3,"hash":"upload"}});
+        let item = |project: &str, revision| json!({"projectId":project,"revision":revision});
+        assert_eq!(
+            pending_revision(&recorded, Some(&item("p", 4)), "p"),
+            Some(3)
+        );
+        assert_eq!(pending_revision(&recorded, Some(&item("q", 4)), "p"), None);
+        assert_eq!(pending_revision(&recorded, Some(&item("p", 5)), "p"), None);
+        assert_eq!(pending_revision(&recorded, None, "p"), None);
     }
 }

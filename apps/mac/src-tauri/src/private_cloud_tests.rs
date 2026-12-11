@@ -235,6 +235,142 @@ async fn automatic_capture_posts_an_owned_project_item_once_in_the_interval() {
 }
 
 #[tokio::test]
+async fn automatic_capture_recovers_a_saved_item_after_losing_the_response() {
+    for (file_changed, remote_changed, enabled) in [
+        (false, false, true),
+        (true, false, true),
+        (true, true, true),
+        (false, false, false),
+    ] {
+        let f = local_only();
+        let service = Service::start(&f).await;
+        let original = "---\nname: only-me\ndescription: A local skill.\n---\n\nOriginal";
+        let updated = "---\nname: only-me\ndescription: A local skill.\n---\n\nUpdated";
+        write_capture_skill(&f, original);
+        let (owner, origin) = (service.owner.clone(), service.origin.clone());
+        let project = f.project["id"].clone();
+        let (listener, db) = (service.listener, service.db);
+        let server = tokio::spawn(async move {
+            async fn answer(
+                listener: &tokio::net::TcpListener,
+                (path, body, status, response): (&str, Value, u16, Value),
+            ) {
+                let mut socket = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+                let (line, actual) = read_request(&mut socket).await;
+                assert_eq!(line, path);
+                assert_eq!(actual, body);
+                respond(socket, status, &response).await;
+            }
+
+            const LIST: &str = "GET /v2/cloud/private-items?limit=100&cursor=";
+            const SAVE: &str = "POST /v2/cloud/private-items?metadata=1&automatic=1";
+            for request in [
+                automatic_capabilities(),
+                automatic_settings(true, true),
+                (LIST, Value::Null, 200, json!({"items":[]})),
+                automatic_settings(true, true),
+            ] {
+                answer(&listener, request).await;
+            }
+            let mut socket = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+            let (line, first) = read_request(&mut socket).await;
+            assert_eq!(line, SAVE);
+            assert_eq!(first["expectedRevision"], 0);
+            assert_eq!(first["content"]["files"][0]["content"], original);
+            let id = first["id"].clone();
+            let metadata = json!({"id":id,"projectId":project,"revision":1});
+            // The service committed the item and lost its response.
+            drop(socket);
+
+            answer(&listener, automatic_capabilities()).await;
+            answer(&listener, automatic_settings(enabled, true)).await;
+            if !enabled {
+                return id;
+            }
+            answer(
+                &listener,
+                (LIST, Value::Null, 200, json!({"items":[metadata]})),
+            )
+            .await;
+            answer(&listener, automatic_settings(true, true)).await;
+            if file_changed {
+                let mut item = metadata.clone();
+                item["title"] = first["title"].clone();
+                item["kind"] = first["kind"].clone();
+                item["content"] = first["content"].clone();
+                item["content"]["files"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("executable");
+                if remote_changed {
+                    item["title"] = json!("Independent update");
+                }
+                let path = format!(
+                    "GET /v2/cloud/private-items/{}?expectedRevision=1",
+                    id.as_str().unwrap()
+                );
+                answer(&listener, (&path, Value::Null, 200, item)).await;
+                if remote_changed {
+                    return id;
+                }
+            }
+            let mut socket = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+            let (line, replay) = read_request(&mut socket).await;
+            assert_eq!(line, SAVE);
+            if file_changed {
+                assert_eq!(replay["expectedRevision"], 1);
+                assert_eq!(replay["id"], id);
+                assert_eq!(replay["projectId"], project);
+                assert_eq!(replay["content"]["files"][0]["content"], updated);
+            } else {
+                assert_eq!(replay, first);
+            }
+            let revision = if file_changed { 2 } else { 1 };
+            respond(
+                socket,
+                200,
+                &json!({"id":id,"projectId":project,"revision":revision}),
+            )
+            .await;
+            id
+        });
+
+        let error = private_cloud::capture::save_due(&owner, &origin)
+            .await
+            .unwrap_err();
+        assert!(crate::sync::temporary_service_failure(&error), "{error}");
+        assert_eq!(private_cloud::saved(&db).unwrap(), json!([]));
+        let scope = db::digest(json!([owner, origin]).to_string().as_bytes());
+        db::set(&db, &format!("private-capture-cycle:{scope}"), &json!(0)).unwrap();
+        if file_changed {
+            write_capture_skill(&f, updated);
+        }
+        private_cloud::capture::save_due(&owner, &origin)
+            .await
+            .unwrap();
+        let id = tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap();
+        let recovered = enabled && !remote_changed;
+        assert_eq!(
+            private_cloud::saved(&db).unwrap(),
+            if recovered { json!([id]) } else { json!([]) }
+        );
+        let key = format!(
+            "private-capture:{scope}:{}:{}",
+            f.project["id"].as_str().unwrap(),
+            id.as_str().unwrap()
+        );
+        let recorded = db::get(&db, &key).unwrap();
+        assert_eq!(recorded["pending"].is_null(), recovered);
+        if recovered {
+            assert_eq!(recorded["revision"], if file_changed { 2 } else { 1 });
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_only_me_save_names_its_project_when_the_service_files_items() {
     for one_space in [true, false] {
         let f = local_only();
