@@ -1125,6 +1125,7 @@ mod tests {
             let snapshot = Snapshot {
                 resources: existing.into_iter().collect(),
                 governed: false,
+                held_memory: Default::default(),
             };
             let sources: Vec<String> =
                 serde_json::from_value(case["exposedSources"].clone()).unwrap();
@@ -1261,6 +1262,7 @@ mod tests {
                 item("e", &["shared"]),
             ],
             governed: false,
+            held_memory: Default::default(),
         };
         let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
         keep_sources(&mut resource, &snapshot, false).unwrap();

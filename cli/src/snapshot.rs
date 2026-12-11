@@ -5,18 +5,20 @@
 use crate::api::Api;
 use crate::error::{Error, Result};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Snapshot {
     /// Every item the sign-in can read, deleted ones included, by resource ID.
     pub resources: Vec<Value>,
     pub governed: bool,
+    pub held_memory: BTreeSet<String>,
 }
 
 pub fn fetch(api: &Api, project: &str) -> Result<Snapshot> {
     let mut resources = BTreeMap::new();
     let mut cursor = 0;
     let mut policy = -1;
+    let mut held_memory = BTreeSet::new();
     let governed = loop {
         let page = api.get(&format!(
             "/v2/sync/pull?projectId={project}&cursor={cursor}&governance=1&policyRevision={policy}"
@@ -29,6 +31,13 @@ pub fn fetch(api: &Api, project: &str) -> Result<Snapshot> {
             apply_event(&mut resources, event)?;
         }
         policy = page["policyRevision"].as_i64().unwrap_or(-1);
+        if let Some(held) = page["heldMemoryIds"].as_array() {
+            held_memory = held
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+        }
         if page["hasMore"] != true {
             break page["governed"] == true;
         }
@@ -41,6 +50,7 @@ pub fn fetch(api: &Api, project: &str) -> Result<Snapshot> {
     Ok(Snapshot {
         resources: resources.into_values().collect(),
         governed,
+        held_memory,
     })
 }
 

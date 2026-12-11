@@ -14,6 +14,8 @@ mod error;
 mod exclude;
 mod files;
 mod git;
+mod hook_context;
+mod hooks;
 mod layout;
 mod memory;
 mod paths;
@@ -31,6 +33,10 @@ use std::io::Write;
 
 fn main() {
     let words: Vec<_> = std::env::args_os().skip(1).collect();
+    if words.first().is_some_and(|word| word == hooks::RUN_FLAG) {
+        hooks::run(&words[1..]);
+        return;
+    }
     let json = words.iter().any(|word| word == "--json");
     let code = match args::parse(words).and_then(|args| run(args.command, args.json)) {
         Ok(output) => print(output, json),
@@ -78,6 +84,7 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
         ),
         Command::Approve { skill, project } => commands::approve(&skill, project.as_deref(), json),
         Command::Daemon(action) => commands::daemon(action),
+        Command::Hook { install, provider } => commands::hook(install, provider),
         Command::Share { path, project } => commands::share(path, project),
         Command::Join { link } => commands::join(link),
         Command::Open {

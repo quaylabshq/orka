@@ -117,6 +117,21 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     .map(|_| ())
 }
 
+/// Replaces the file only if it still has the bytes the caller inspected.
+pub(crate) fn replace_if(
+    path: &Path,
+    bytes: &[u8],
+    still: &dyn Fn() -> Result<bool>,
+) -> Result<bool> {
+    write(
+        path,
+        bytes,
+        Mode::Replace,
+        path.parent().ok_or("Missing parent folder")?,
+        still,
+    )
+}
+
 /// Like `atomic`, but never replaces anything at `path`, even something that
 /// appears while it writes: `false` says something was there.
 pub fn create(path: &Path, bytes: &[u8]) -> Result<bool> {

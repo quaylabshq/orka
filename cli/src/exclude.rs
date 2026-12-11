@@ -57,6 +57,104 @@ pub fn link(root: &Path) -> Option<PathBuf> {
     found
 }
 
+/// Provider settings contain a user's executable path and stay local. Keep
+/// hook rules independent of the blocks that pull recalculates.
+pub(crate) fn protect_prompt_hook(root: &Path, relative: &str, install: bool) -> Result<()> {
+    let target = root.join(relative);
+    let file = git::exclude_file(root)?;
+    if link(root).is_some() {
+        return if !install || git::ignored(&target) == Some(true) {
+            Ok(())
+        } else {
+            Err(Error::failed("Git's exclude file is linked. Ignore the provider's local hook file before installing."))
+        };
+    }
+    let parent = file.parent().ok_or("Missing Git info folder")?;
+    if !install && !parent.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let _lock = Lock::take(&file, WAIT, git::shared_with_group(root))?
+        .ok_or("The Git exclude file needs a file system that supports locking.")?;
+    let old = crate::hook_context::read_bytes(&file, 1_048_576)?;
+    let current = std::str::from_utf8(old.as_deref().unwrap_or_default())
+        .map_err(|_| "Git's exclude file is not UTF-8.")?;
+    let root_id = digest(root.as_os_str().as_encoded_bytes());
+    let rule = format!("# thencee prompt hook {root_id} {relative}\n/{relative}\n");
+    let own = current
+        .match_indices(&rule)
+        .find(|(offset, _)| *offset == 0 || current.as_bytes()[offset - 1] == b'\n')
+        .map(|(offset, _)| offset);
+    if !install && own.is_none() {
+        return Ok(());
+    }
+    let ignored = git::ignored(&target) == Some(true);
+    if install && ignored {
+        let another_installation = current.lines().any(|line| {
+            line.starts_with("# thencee prompt hook ") && line.ends_with(&format!(" {relative}"))
+        });
+        if own.is_some() || !another_installation {
+            return Ok(());
+        }
+    }
+    if install && !ignored {
+        let common =
+            git::common_dir(root).ok_or("Can't find the repository's shared Git folder")?;
+        let worktrees = git::worktrees(root, &common).ok_or("Can't inspect other Git worktrees")?;
+        if worktrees
+            .into_iter()
+            .filter(|worktree| worktree.path != root)
+            .any(|worktree| {
+                let sibling = worktree.path.join(relative);
+                sibling.exists() && git::ignored(&sibling) != Some(true)
+            })
+        {
+            return Err(Error::failed("Another Git worktree has a visible provider settings file. Keep your prompt hook in a repository whose local settings are ignored."));
+        }
+    }
+    let next = if install {
+        if own.is_some() {
+            return Err(Error::failed(
+                "Git includes the provider's hook file. Review the ignore rules first.",
+            ));
+        }
+        let newline = if current.is_empty() || current.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        format!("{current}{newline}{rule}")
+    } else {
+        let mut next = current.to_owned();
+        let start = own.expect("found owned exclude lines");
+        next.replace_range(start..start + rule.len(), "");
+        next
+    };
+    let unchanged = || Ok(crate::hook_context::read_bytes(&file, 1_048_576)? == old);
+    let written = if old.is_some() {
+        files::replace_if(&file, next.as_bytes(), &unchanged)?
+    } else {
+        files::create(&file, next.as_bytes())?
+    };
+    if !written {
+        return Err(Error::failed(
+            "Git's exclude file changed. Try the command again.",
+        ));
+    }
+    if install && git::ignored(&target) != Some(true) {
+        files::replace_if(&file, current.as_bytes(), &|| {
+            Ok(
+                crate::hook_context::read_bytes(&file, 1_048_576)?.as_deref()
+                    == Some(next.as_bytes()),
+            )
+        })?;
+        return Err(Error::failed(
+            "Git includes the provider's hook file. Review the ignore rules first.",
+        ));
+    }
+    Ok(())
+}
+
 const BLOCK_START: &str = "# thencee: files written by `thencee pull`";
 const BLOCK_NOTE: &str = " (managed; edits inside are replaced)";
 const BLOCK_END: &str = "# thencee: end";

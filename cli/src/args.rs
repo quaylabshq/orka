@@ -2,6 +2,7 @@
 
 use crate::commands;
 use crate::error::{may_hold_secret, Error, Result};
+use crate::hooks::Provider;
 use std::ffi::OsString;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +42,10 @@ pub enum Command {
         project: Option<String>,
     },
     Daemon(DaemonAction),
+    Hook {
+        install: bool,
+        provider: Provider,
+    },
     Share {
         path: String,
         project: Option<String>,
@@ -80,6 +85,8 @@ Commands:
                     Approve the current scripts in a shared skill
   daemon <install | status | uninstall>
                     Manage background sync for this user's linked checkouts
+  hook install|remove claude|codex
+                    Manage a local prompt hook for the linked checkout
   share <path> [--project <id>]
                     Share one memory, instruction file, skill folder or plan
   join <invite link | token>
@@ -107,6 +114,7 @@ pub fn help(command: Option<&str>) -> String {
         Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nThe optional --wait controls how long Orka waits for another operation.\n",
         Some("approve") => "Usage: thencee approve <skill> [--project <id>]\n\nAsks for terminal confirmation before approving a shared skill's current scripts.\nUses the linked checkout's project unless you specify another granted project.\nUse the name or resource ID listed by thencee pull or sync.\n",
         Some("daemon") => "Usage: thencee daemon <install | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUses the sign-in saved by thencee login. Install again after switching accounts\nor moving this thencee executable.\n",
+        Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nRun thencee pull or sync to refresh authorized project memory locally.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
         Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
         Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file>]\n\nSaves a browser handoff link's prompt, or a team session as a handoff, for a new\nconversation with your assistant. A link needs no sign-in; a session needs one\nthat includes sessions, and its project: the linked checkout's, or --project.\nIn a linked checkout it saves to .thencee/handoffs/ and never replaces a file.\n--out saves to that file instead; otherwise it prints the Markdown. A session's\nstarter prompt prints last.\n",
@@ -115,9 +123,9 @@ pub fn help(command: Option<&str>) -> String {
     text.into()
 }
 
-const COMMANDS: [&str; 12] = [
-    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "share",
-    "join", "open",
+const COMMANDS: [&str; 13] = [
+    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "hook",
+    "share", "join", "open",
 ];
 const VALUE_OPTIONS: [&str; 7] = [
     "--ticket",
@@ -244,6 +252,18 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             Some("run") => DaemonAction::Run,
             _ => return Err(missing(&name, "install, status, or uninstall")),
         }),
+        "hook" => {
+            let install = match rest.first().map(String::as_str) {
+                Some("install") => true,
+                Some("remove") => false,
+                _ => return Err(missing(&name, "install or remove")),
+            };
+            let provider = rest
+                .get(1)
+                .and_then(|value| Provider::parse(value))
+                .ok_or_else(|| missing(&name, "claude or codex"))?;
+            Command::Hook { install, provider }
+        }
         "join" => Command::Join {
             link: rest
                 .first()
@@ -266,10 +286,11 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             project: options.value("--project")?,
         },
     };
-    let expected = usize::from(matches!(
-        name.as_str(),
-        "share" | "join" | "open" | "approve" | "only-me" | "daemon"
-    ));
+    let expected = match name.as_str() {
+        "hook" => 2,
+        "share" | "join" | "open" | "approve" | "only-me" | "daemon" => 1,
+        _ => 0,
+    };
     if rest.len() > expected {
         // Another link would hold its token, so it isn't repeated.
         return Err(Error::usage(match name.as_str() {

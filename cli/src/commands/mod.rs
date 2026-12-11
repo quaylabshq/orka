@@ -2,6 +2,7 @@
 
 mod approve;
 mod daemon;
+mod hook;
 mod join;
 mod link;
 mod login;
@@ -15,6 +16,7 @@ mod sync;
 
 pub use approve::approve;
 pub use daemon::daemon;
+pub use hook::hook;
 pub use join::{is_invite, join};
 pub use link::link;
 pub use login::login;
