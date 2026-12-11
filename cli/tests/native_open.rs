@@ -4,10 +4,7 @@ mod common;
 
 use common::*;
 use serde_json::{json, Value};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
 const SESSION: &str = "08fb012d-563e-4718-80c1-93befdedc887";
@@ -259,5 +256,5 @@ fn refuses_to_write_through_a_native_home_symlink() {
     home.sign_in(&server.origin, json!({}));
     let checkout = Checkout::new("work", None);
     assert_eq!(native(&home, &checkout, "codex").code, 1);
-    assert!(!Path::new(elsewhere.path()).join("sessions").exists());
+    assert!(!elsewhere.path().join("sessions").exists());
 }
