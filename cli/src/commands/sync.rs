@@ -5,6 +5,7 @@ use super::{current_checkout, linked_here, one_line, pull, Output, Signed};
 use crate::config;
 use crate::desktop::{self, Found, APP};
 use crate::error::{may_hold_secret, Error, Kind, Result};
+use crate::{approvals, snapshot};
 use serde_json::{json, Value};
 use std::{process::Command, time::Instant};
 use uuid::Uuid;
@@ -34,7 +35,7 @@ pub fn sync(mut options: SyncOptions, json: bool) -> Result<Output> {
         .transpose()?;
 
     if let Some(found) = desktop::installed() {
-        return delegate(found, options, wait);
+        return delegate(found, options, wait, json);
     }
     if wait.is_some() {
         return Err(Error::usage("--wait applies to sync through the Orka app."));
@@ -155,7 +156,7 @@ fn scope(signed: &mut Signed, options: &SyncOptions) -> Result<(String, String)>
     Ok((account, server))
 }
 
-fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Output> {
+fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -> Result<Output> {
     let started = Instant::now();
     let mut signed = Signed::load(linked_here()?.as_deref())?;
     let (account, server) = scope(&mut signed, &options)?;
@@ -216,6 +217,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
     let mut reports = Vec::new();
     let mut failure = None;
     let mut held = Vec::new();
+    let mut notice = Vec::new();
     for project in projects {
         let mut command = Command::new(&binary);
         command.env_remove("THENCEE_TOKEN").args([
@@ -249,13 +251,42 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
             ));
         }
         for row in per_project {
-            held.extend(row["held"].as_array().into_iter().flatten().filter_map(|skill| {
+            let Some(pending) = row["held"].as_array().filter(|entries| !entries.is_empty()) else {
+                continue;
+            };
+            let approved = if approvals::terminal(json) {
+                snapshot::fetch(&signed.api, &project)
+                    .and_then(|snapshot| {
+                        approvals::prompt_for_desktop(
+                            &server,
+                            &account,
+                            &project,
+                            pending,
+                            &snapshot.resources,
+                        )
+                    })
+                    .unwrap_or_else(|error| {
+                        notice.push(safe_message(
+                            Some(&error.message),
+                            "Couldn't open the current script approval.",
+                        ));
+                        Default::default()
+                    })
+            } else {
+                Default::default()
+            };
+            held.extend(pending.iter().filter_map(|skill| {
                 let id = Uuid::parse_str(skill["resourceId"].as_str()?).ok()?;
                 let name = one_line(skill["title"].as_str().unwrap_or("Shared skill"));
                 let scripts = skill["scripts"].as_array()?.iter().filter_map(Value::as_str)
                     .map(one_line).collect::<Vec<_>>();
-                let next = format!("Ask the user to run `thencee approve {id} --project {project}` in their own terminal.");
-                Some(json!({"projectId":project,"resourceId":id.to_string(),"title":name,"scripts":scripts,"next":next}))
+                let id = id.to_string();
+                let next = if approved.contains(&id) {
+                    format!("Scripts approved. Run `thencee sync --project {project}` again to install the skill.")
+                } else {
+                    format!("Ask the user to run `thencee approve {id} --project {project}` in their own terminal.")
+                };
+                Some(json!({"projectId":project,"resourceId":id,"title":name,"scripts":scripts,"next":next}))
             }));
         }
         reports.extend(per_project.iter().map(project_report));
@@ -274,6 +305,9 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
         if let (Some(title), Some(next)) = (skill["title"].as_str(), skill["next"].as_str()) {
             text.push_str(&format!("Held skill “{title}”. {next}\n"));
         }
+    }
+    for line in notice {
+        text.push_str(&format!("{line}\n"));
     }
     if let Some(error) = &failure {
         text.push_str(&format!("{}\n", error.message));

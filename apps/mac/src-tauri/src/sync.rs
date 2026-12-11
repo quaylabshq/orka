@@ -1561,6 +1561,7 @@ fn materialize_install(
                     "resourceId": id,
                     "title": resource["logicalPath"],
                     "revision": resource["revision"],
+                    "fingerprint": fingerprint,
                     "scripts": scripts.keys().collect::<Vec<_>>(),
                 });
                 b["installationState"] = json!(if b["base"]["revision"].is_null() {

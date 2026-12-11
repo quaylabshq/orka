@@ -275,3 +275,112 @@ fn standalone_rejects_a_different_account_before_the_feed_is_read() {
     assert_eq!(run.json()["error"]["code"], "sign_in_mismatch");
     assert!(server.find("GET", "/v2/sync/pull").is_empty());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_can_approve_the_reported_exact_desktop_version_once() {
+    use std::{
+        fs::File,
+        io::{Read, Write},
+        os::fd::FromRawFd as _,
+        process::Stdio,
+    };
+    const SKILL: &str = "bb88a91a-d753-4c21-83dc-b24519179a44";
+    const SCRIPT: &str = "scripts/check.sh";
+    let hash = digest(b"echo fixture");
+    let fingerprint = digest(json!({(SCRIPT):[&hash,true]}).to_string().as_bytes());
+    let server = Server::start(move |request| match request.path() {
+        "/v2/cli/credential" => reply(200, json!({"accountId":ACCOUNT,"grant":grant(&[PROJECT])})),
+        "/v2/sync/pull" => reply(
+            200,
+            json!({"events":[{"resource":{
+                "resourceId":SKILL,"kind":"skill","logicalPath":"fixture","revision":1,
+                "files":[{"path":SCRIPT,"hash":hash,"executable":true}]
+            }}]}),
+        ),
+        _ => reply(400, json!({"error":"Unexpected fixture request"})),
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, grant(&[PROJECT]));
+    desktop(
+        &home,
+        &format!(
+            r#"
+if [ "$1" = --orka-version ]; then
+    printf '%s\n' '{{"version":"0.3.36","syncContract":2}}'
+    exit 0
+fi
+printf '%s\n' '{{"ok":true,"projects":[{{"id":"{PROJECT}","held":[{{"resourceId":"{SKILL}","title":"fixture","fingerprint":"{fingerprint}","scripts":["{SCRIPT}"]}}]}}]}}'
+"#
+        ),
+    );
+    let terminal = |args: &[&str], input: &[u8]| {
+        let mut master = -1;
+        let mut slave = -1;
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(opened, 0);
+        let mut master = unsafe { File::from_raw_fd(master) };
+        let slave = unsafe { File::from_raw_fd(slave) };
+        let mut child = home
+            .command(&home.path, args, &[])
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::from(slave))
+            .spawn()
+            .unwrap();
+        master.write_all(input).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("thencee didn't finish on the terminal");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let mut output = String::new();
+        // After the slave closes, a Linux pty can answer EIO instead of EOF.
+        let _ = master.read_to_string(&mut output);
+        assert!(status.success(), "{output}");
+        output
+    };
+
+    let json = terminal(&["sync", "--project", PROJECT, "--json"], b"");
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["held"][0]["resourceId"], SKILL);
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+
+    let args = &["sync", "--project", PROJECT];
+    let output = terminal(args, b"y\n");
+    assert!(output.contains("Approve scripts in skill"), "{output}");
+    assert!(output.contains("Scripts approved"), "{output}");
+    let again = terminal(args, b"");
+    assert!(!again.contains("Approve scripts in skill"), "{again}");
+    let marked = digest(
+        json!([
+            server.origin,
+            ACCOUNT,
+            PROJECT,
+            SKILL,
+            fingerprint,
+            "approved"
+        ])
+        .to_string()
+        .as_bytes(),
+    );
+    assert_eq!(
+        std::fs::read(home.state(&format!("skill-approvals/{marked}"))).unwrap(),
+        b"yes"
+    );
+}

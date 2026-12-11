@@ -9,9 +9,9 @@ use crate::{
     layout::{Kind, Unit},
     paths, skill_scripts,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{self, IsTerminal as _, Write as _},
     path::PathBuf,
 };
@@ -49,6 +49,19 @@ impl Version {
             fingerprint: skill_scripts::fingerprint(scripts),
             scripts: scripts.keys().map(|path| (*path).to_owned()).collect(),
         })
+    }
+
+    fn from_resource(resource: &Value) -> Option<Self> {
+        if resource["kind"] != "skill"
+            || resource["deleted"] == true
+            || resource["access"]["mode"] == "hidden"
+        {
+            return None;
+        }
+        let id = resource["resourceId"].as_str()?;
+        uuid::Uuid::parse_str(id).ok()?;
+        let name = resource["logicalPath"].as_str().unwrap_or("Shared skill");
+        Self::new(name, id, &skill_scripts::resource_manifest(resource))
     }
 }
 
@@ -91,6 +104,19 @@ fn first_prompt(marker: &std::path::Path) -> Result<bool> {
             "Couldn't record the script prompt: {error}"
         ))),
     }
+}
+
+fn prompt_once(server: &str, account: &str, project: &str, version: &Version) -> Result<bool> {
+    let approved = marker(server, account, project, version, "approved")?;
+    if skill_scripts::approved(&approved) {
+        return Ok(true);
+    }
+    let asked = marker(server, account, project, version, "asked")?;
+    if !first_prompt(&asked)? || !confirm(version)? {
+        return Ok(false);
+    }
+    save(&approved, b"yes")?;
+    Ok(true)
 }
 
 pub fn terminal(json: bool) -> bool {
@@ -175,19 +201,44 @@ pub fn hold(server: &str, account: &str, link: &Link, units: &[Unit], json: bool
         )?) {
             continue;
         }
-        if terminal(json) && uuid::Uuid::parse_str(&version.id).is_ok() {
-            let asked = marker(server, account, &link.project_id, &version, "asked")?;
-            if first_prompt(&asked)? && confirm(&version)? {
-                save(
-                    &marker(server, account, &link.project_id, &version, "approved")?,
-                    b"yes",
-                )?;
-                continue;
-            }
+        if terminal(json)
+            && uuid::Uuid::parse_str(&version.id).is_ok()
+            && prompt_once(server, account, &link.project_id, &version)?
+        {
+            continue;
         }
         held.versions.insert(version.name.clone(), version);
     }
     Ok(held)
+}
+
+/// Prompt only for a script version both Orka and the current, scoped feed
+/// identify. If the feed advanced while Orka was running, keep its report held.
+pub fn prompt_for_desktop(
+    server: &str,
+    account: &str,
+    project: &str,
+    held: &[Value],
+    resources: &[Value],
+) -> Result<BTreeSet<String>> {
+    let held: BTreeMap<_, _> = held
+        .iter()
+        .filter_map(|skill| {
+            Some((
+                skill["resourceId"].as_str()?,
+                skill["fingerprint"].as_str()?,
+            ))
+        })
+        .collect();
+    let mut approved = BTreeSet::new();
+    for version in resources.iter().filter_map(Version::from_resource) {
+        if held.get(version.id.as_str()) == Some(&version.fingerprint.as_str())
+            && prompt_once(server, account, project, &version)?
+        {
+            approved.insert(version.id);
+        }
+    }
+    Ok(approved)
 }
 
 pub fn approve(
@@ -213,13 +264,8 @@ pub fn approve(
             "Several shared skills have that name. Use the resource ID from the sync report.",
         ));
     }
-    let id = resource["resourceId"]
-        .as_str()
-        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
-        .ok_or("This skill doesn't have a valid resource ID.")?;
-    let name = resource["logicalPath"].as_str().unwrap_or("Shared skill");
-    let version = Version::new(name, id, &skill_scripts::resource_manifest(resource))
-        .ok_or("This skill has no scripts that need approval.")?;
+    let version =
+        Version::from_resource(resource).ok_or("This skill has no scripts that need approval.")?;
     let path = marker(server, account, project, &version, "approved")?;
     let approved = if skill_scripts::approved(&path) || confirm(&version)? {
         save(&path, b"yes")?;
