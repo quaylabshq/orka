@@ -255,8 +255,8 @@ async fn intake_receipt_acknowledgements_survive_restart_and_a_lost_reply() {
     assert_eq!(first[1].0, path);
     assert!(first[1].1["receiptAcks"].is_null());
     assert_eq!(
-        intake_receipts::pending(&fixture.db).unwrap(),
-        [token.clone()]
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&token)
     );
 
     // A reply that never confirms delivery must leave the prior token pending,
@@ -270,8 +270,8 @@ async fn intake_receipt_acknowledgements_survive_restart_and_a_lost_reply() {
     assert_eq!(retry[1].0, path);
     assert_eq!(retry[1].1["receiptAcks"], json!([token]));
     assert_eq!(
-        intake_receipts::pending(&fixture.db).unwrap(),
-        [token.clone()]
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&token)
     );
 
     receipt["ackToken"] = json!(next_token);
@@ -285,8 +285,8 @@ async fn intake_receipt_acknowledgements_survive_restart_and_a_lost_reply() {
     assert_eq!(confirmed[0].0, path);
     assert_eq!(confirmed[0].1["receiptAcks"], json!([token]));
     assert_eq!(
-        intake_receipts::pending(&fixture.db).unwrap(),
-        [next_token.clone()]
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&next_token)
     );
 
     service.reply(200, answer(json!({"receipts": []})));
