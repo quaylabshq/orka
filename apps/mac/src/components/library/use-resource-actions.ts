@@ -2,7 +2,6 @@ import { productAction } from "../platform/desktop-usage.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
 import { save } from "@tauri-apps/plugin-dialog";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import type {
   SessionSnapshotSelection,
   WorkspaceResource as Resource,
@@ -64,7 +63,6 @@ export function useResourceActions({
   sessionSelection?: SessionSnapshotSelection | null;
 }) {
   const { resourceId: id, source, owner, title, kind } = resource;
-  const startFeature = useDesktopFeature();
   const commandKey = JSON.stringify([
     scope,
     id,
@@ -140,9 +138,6 @@ export function useResourceActions({
         launching.current = true;
         const record = productAction();
         record(fork ? "session_fork_started" : "session_resume_started");
-        const recordLaunch = startFeature(
-          fork ? "feature:session_forked" : "feature:session_resumed",
-        );
         return act(
           async () => {
             setLaunchFailure(null);
@@ -173,7 +168,8 @@ export function useResourceActions({
               !r.manualCommand &&
               !r.handoff &&
               target?.destination !== "iterm2";
-            if (fork ? r.forked === true : resumed) recordLaunch();
+            if (fork ? r.forked === true : resumed)
+              record(fork ? "session_forked" : "session_resumed");
             if (activeKey.current !== commandKey) return;
             if (r.manualCommand) {
               setManualCommand({
@@ -293,7 +289,6 @@ export function useResourceActions({
       resource.revision,
       resource.projectId,
       sessionSelection,
-      startFeature,
     ],
   );
 }

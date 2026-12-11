@@ -307,12 +307,12 @@ test("records a confirmed launch when the reader changes before it finishes", as
   expect(onNotice).not.toHaveBeenCalled();
   expect(batches().flatMap(({ events }) => events)).toEqual([
     "session_resume_started",
-    "feature:session_resumed",
+    "session_resumed",
   ]);
 });
 
 test.each([
-  [{ opened: true }, undefined, false, "feature:session_resumed"],
+  [{ opened: true }, undefined, false, "session_resumed"],
   [
     { opened: false, manualCommand: "private command" },
     undefined,
@@ -322,8 +322,8 @@ test.each([
   [{ opened: true, handoff: "private path" }, undefined, false, false],
   [{ opened: true }, "iterm2", false, false],
   [{ opened: true }, undefined, true, false],
-  [{ opened: true, forked: true }, undefined, true, "feature:session_forked"],
-  [{ opened: true, forked: true }, undefined, false, "feature:session_resumed"],
+  [{ opened: true, forked: true }, undefined, true, "session_forked"],
+  [{ opened: true, forked: true }, undefined, false, "session_resumed"],
 ] as const)(
   "only reports a confirmed session resume or explicit fork from the foreground",
   async (reply, destination, fork, reported) => {
