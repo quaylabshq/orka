@@ -292,7 +292,12 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
             ));
             continue;
         }
-        if checkout_matches(&link, root, project) && engine::is_managed(root)? != setup.engine {
+        let owner_mismatch = if setup.engine {
+            !engine::is_managed(root)?
+        } else {
+            engine::has_claim(root)?
+        };
+        if checkout_matches(&link, root, project) && owner_mismatch {
             let (code, next) = if setup.engine {
                 (
                     "engine_checkout_required",
@@ -325,7 +330,7 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
         };
         let output = check().and_then(|()| {
             if setup.engine {
-                engine::run_link(&link, &mut signed, setup.publish, 300, false, check)
+                engine::run_link(&link, &mut signed, setup.publish, 300, false, true, check)
             } else {
                 pull::receive(root, &link, &signed, &setup.account, true, false, check)
             }

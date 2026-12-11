@@ -122,6 +122,25 @@ fn full_engine_scheduler_leaves_lightweight_checkout_ownership_alone() {
     assert!(server.find("GET", "/v2/sync/pull").is_empty());
     assert!(!checkout.root.join(".git/thencee/engine.json").exists());
 
+    let pending = checkout.root.join(".git/thencee/engine.json");
+    std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+    std::fs::write(&pending, r#"{"pending":true}"#).unwrap();
+    let interrupted = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(
+        interrupted.code, 0,
+        "{}{}",
+        interrupted.stdout, interrupted.stderr
+    );
+    assert_eq!(
+        interrupted.json()["projects"][0]["code"],
+        "engine_checkout_required"
+    );
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert_eq!(
+        std::fs::read_to_string(pending).unwrap(),
+        r#"{"pending":true}"#
+    );
+
     settings["engineConnection"] = json!(REMOVED);
     std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
     let paused = home.run(&home.path, &["daemon", "run", "--json"]);

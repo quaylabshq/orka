@@ -58,6 +58,7 @@ pub(super) fn run(
         options.publish,
         wait.unwrap_or(300),
         !json_mode,
+        false,
         || Ok(()),
     )
 }
@@ -68,6 +69,7 @@ pub(super) fn run_link(
     publish: bool,
     wait: u16,
     review: bool,
+    require_owner: bool,
     before_apply: impl FnOnce() -> Result<()>,
 ) -> Result<Output> {
     desktop::refuse_writes()?;
@@ -117,7 +119,7 @@ pub(super) fn run_link(
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or("The service did not confirm an assistant connection for this sign-in.")?;
     let owner = owner_scope(link, &account, binding);
-    let launch = claim(root, &owner, connection)?;
+    let launch = claim(root, &owner, connection, require_owner)?;
     let registered = if companion.prompt_context {
         hook_context::registered_authorization(root, link, &account)
     } else {
@@ -287,6 +289,8 @@ pub(super) fn verify_companion() -> Result<Companion> {
 struct Launch {
     marker: PathBuf,
     id: Uuid,
+    path: PathBuf,
+    lock: Option<std::fs::File>,
 }
 
 impl Drop for Launch {
@@ -298,6 +302,8 @@ impl Drop for Launch {
         }) {
             let _ = paths::remove_file(&self.marker);
         }
+        drop(self.lock.take());
+        let _ = paths::remove_file(&self.path);
     }
 }
 
@@ -346,12 +352,17 @@ pub(super) fn guard_relink(root: &Path, link: &config::Link, locked: bool) -> Re
     Ok(true)
 }
 
-fn claim(root: &Path, owner: &Value, connection: Uuid) -> Result<Launch> {
+fn claim(root: &Path, owner: &Value, connection: Uuid, require_owner: bool) -> Result<Launch> {
     let marker = owner_file(root)?;
     let previous: Option<Value> = paths::read_json(&marker)?;
     let already_owned = previous
         .as_ref()
-        .is_some_and(|previous| previous["pending"] != true);
+        .is_some_and(|previous| previous["pending"] == false);
+    if require_owner && !already_owned {
+        return Err(Error::failed(
+            "Run thencee sync --engine in this checkout to enable its full sync.",
+        ));
+    }
     if already_owned
         && previous
             .as_ref()
@@ -362,9 +373,24 @@ fn claim(root: &Path, owner: &Value, connection: Uuid) -> Result<Launch> {
     if !already_owned && apply::load(root)?.is_some() {
         return Err(Error::failed("Use a fresh linked checkout for the standalone engine. This checkout has a lightweight pull record."));
     }
+    let id = Uuid::new_v4();
+    let path = marker.with_file_name(format!("engine-launch-{id}.lock"));
+    let lock = std::fs::OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|error| error.to_string())?;
+    if lock.try_lock().is_err() {
+        drop(lock);
+        let _ = paths::remove_file(&path);
+        return Err("Couldn't lock the standalone engine launch.".into());
+    }
     let launch = Launch {
         marker,
-        id: Uuid::new_v4(),
+        id,
+        path,
+        lock: Some(lock),
     };
     let mut state = owner.clone();
     state["connection"] = json!(connection.to_string());
@@ -379,7 +405,7 @@ fn owner_file(root: &Path) -> Result<PathBuf> {
 }
 
 pub(super) fn check_basic_owner(root: &Path) -> Result<()> {
-    if is_managed(root)? {
+    if has_claim(root)? {
         return Err(Error::failed(
             "The standalone engine manages this checkout. Run thencee sync --engine.",
         ));
@@ -388,6 +414,11 @@ pub(super) fn check_basic_owner(root: &Path) -> Result<()> {
 }
 
 pub(super) fn is_managed(root: &Path) -> Result<bool> {
+    Ok(paths::read_json::<Value>(&owner_file(root)?)?
+        .is_some_and(|owner| owner["pending"] == false))
+}
+
+pub(super) fn has_claim(root: &Path) -> Result<bool> {
     Ok(owner_file(root)?.exists())
 }
 

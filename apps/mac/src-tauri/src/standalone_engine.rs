@@ -172,7 +172,7 @@ fn execute(input: Input) -> db::Result<Value> {
             sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout, &checkout_identity)?;
             let claim = json!({"account":account,"origin":origin,"project":project,"source":input.source,
                 "binding":input.binding,"primaryRemote":input.primary_remote,"connection":input.connection,"launch":input.launch});
-            let _checkout_lock = hold_claim(&git_dir, &claim)?;
+            let _checkout_lock = hold_claim(&git_dir, &input.launch, &claim)?;
             checked_checkout(&checkout, &input.binding, input.primary_remote.as_deref())?;
             reject_installed_desktop(&home)?;
             let mut path = home;
@@ -358,7 +358,7 @@ fn checked_checkout(
     Ok((root, git_dir))
 }
 
-fn hold_claim(git: &Path, expected: &Value) -> db::Result<std::fs::File> {
+fn hold_claim(git: &Path, launch: &str, expected: &Value) -> db::Result<std::fs::File> {
     let record = git.join("thencee");
     if !std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.is_dir()) {
         return Err("Run thencee sync --engine in the original linked checkout.".into());
@@ -367,9 +367,11 @@ fn hold_claim(git: &Path, expected: &Value) -> db::Result<std::fs::File> {
     native
         .try_lock()
         .map_err(|_| "Another checkout operation is still running.")?;
-    let parent = open_lock(&record.join("pull.lock"))?;
+    // Only this invocation's launcher holds this lease. Another checkout
+    // command can acquire the primary lock after an earlier parent stops.
+    let parent = open_lock(&record.join(format!("engine-launch-{launch}.lock")))?;
     if !matches!(parent.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
-        return Err("The thencee checkout operation lock is required.".into());
+        return Err("The thencee engine launcher is no longer running.".into());
     }
     read_claim(&record.join("engine.json"), expected)?;
     Ok(native)
