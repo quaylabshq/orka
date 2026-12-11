@@ -32,8 +32,15 @@ const SPACING: Duration = Duration::from_secs(60);
 const EARLY: Duration = Duration::from_secs(10);
 /// How long to believe a service that takes no heartbeats before asking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
-/// How long a heartbeat's write waits for another process's. A heartbeat
-/// goes without what it couldn't record, and records it with a later one.
+/// How long a stopping worker waits for a heartbeat that is out: past the 15
+/// seconds a session refresh may take, and well within the 30 seconds the
+/// app's installer gives Orka to quit before it gives up on an update.
+const STOP_WAIT: Duration = Duration::from_secs(20);
+/// How long a heartbeat waits for another process's writes. Each connection
+/// it opens waits only for what is left, not counting the time the
+/// heartbeat waits for the service, so one that finds the database held
+/// waits about this long in all. A heartbeat goes without what it couldn't
+/// record, and records it with a later one.
 const PATIENCE: Duration = Duration::from_secs(1);
 /// The most projects a heartbeat lists, and the most outcomes it reports.
 const MAX_PROJECTS: usize = 1000;
@@ -57,18 +64,25 @@ const FULL: &str = "The Orka app syncs what its settings choose; it doesn't run 
 
 /// The heartbeats of one background worker, on a thread of their own, so a
 /// long sync, or another profile holding the sync slot, doesn't hold them
-/// up. Dropping it stops them, and cancels one that is out.
+/// up. Dropping it stops them between beats: one that is out makes no new
+/// request and finishes the one it has out, so a session refresh that
+/// request started saves the rotated token. The worker waits for that up to
+/// `STOP_WAIT`, then leaves the beat to finish on its own.
 pub(crate) struct Heartbeats {
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    stop: tokio::sync::watch::Sender<bool>,
+    /// Disconnects as the thread ends.
+    ended: std::sync::mpsc::Receiver<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Heartbeats {
     pub(crate) fn start() -> Self {
-        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let (stop, mut stopped) = tokio::sync::watch::channel(false);
+        let (ending, ended) = std::sync::mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("sync heartbeat".into())
-            .spawn(|| {
+            .spawn(move || {
+                let _ending = ending;
                 let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -76,21 +90,21 @@ impl Heartbeats {
                     return;
                 };
                 runtime.block_on(async {
-                    let mut heartbeat = Heartbeat::new();
-                    tokio::select! {
-                        _ = stopped => {}
-                        () = async {
-                            loop {
-                                heartbeat.beat().await;
-                                tokio::time::sleep(Duration::from_secs(1)).await;
-                            }
-                        } => {}
+                    let mut heartbeat = Heartbeat {
+                        stopped: stopped.clone(),
+                        ..Heartbeat::new()
+                    };
+                    while !heartbeat.stopping() {
+                        heartbeat.beat().await;
+                        let wake = stopped.changed();
+                        let _ = tokio::time::timeout(Duration::from_secs(1), wake).await;
                     }
                 });
             })
             .ok();
         Self {
-            stop: Some(stop),
+            stop,
+            ended,
             thread,
         }
     }
@@ -98,23 +112,31 @@ impl Heartbeats {
 
 impl Drop for Heartbeats {
     fn drop(&mut self) {
-        drop(self.stop.take());
+        self.stop.send_replace(true);
         if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+            let waited = self.ended.recv_timeout(STOP_WAIT);
+            if waited == Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
+                let _ = thread.join();
+            }
         }
     }
 }
 
-/// Whether an account is signed in and past onboarding, as the worker syncs.
-fn signed_in() -> bool {
-    db::open().is_ok_and(|db| {
-        db::get(&db, "user").is_ok_and(|user| user.as_str().is_some_and(|id| !id.is_empty()))
-            && !crate::onboarding::snapshot(&db).is_ok_and(|state| state["active"] == true)
-    })
+/// Whether the worker syncs the selected account: `None` until its sign-in
+/// names it in its database, `Some(false)` during onboarding.
+fn syncs(scope: &db::CacheScope) -> Option<bool> {
+    let db = scope.open().ok()?;
+    db::get(&db, "user")
+        .ok()?
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    Some(!crate::onboarding::snapshot(&db).is_ok_and(|state| state["active"] == true))
 }
 
 /// The heartbeat of one background worker.
 struct Heartbeat {
+    /// The account and service last selected, or nothing while signed out.
+    account: Option<(String, String)>,
     due: Instant,
     /// The earliest the next early heartbeat may go. One goes when a job
     /// finished a sync request, so its outcome doesn't wait for `due`.
@@ -130,10 +152,13 @@ struct Heartbeat {
     registered: Option<(String, String)>,
     /// Each account's joined projects that refreshed the project list.
     joined: HashSet<(String, String)>,
-    /// The answers this Mac couldn't record yet, in the order they came.
+    /// The answers this Mac couldn't record yet, for any account, in the
+    /// order they came.
     unsaved: Vec<Unsaved>,
     /// How heartbeats fail, while they do.
     failing: Option<String>,
+    /// Whether the worker stopped the heartbeats.
+    stopped: tokio::sync::watch::Receiver<bool>,
 }
 
 /// An answer to a heartbeat, kept until this Mac records it and refreshes
@@ -152,6 +177,7 @@ struct Unsaved {
 impl Heartbeat {
     fn new() -> Self {
         Self {
+            account: None,
             due: Instant::now(),
             early: Instant::now(),
             holding: false,
@@ -160,13 +186,18 @@ impl Heartbeat {
             joined: HashSet::new(),
             unsaved: Vec::new(),
             failing: None,
+            stopped: tokio::sync::watch::channel(false).1,
         }
     }
 
+    fn stopping(&self) -> bool {
+        *self.stopped.borrow()
+    }
+
     /// The line to note on this Mac when heartbeats start to fail, fail
-    /// another way, or go again, as other background work notes failures on
-    /// stderr. It says only how one failed, never what the service said or
-    /// anything else an error carries.
+    /// another way, or go again, which is when the service takes one, as
+    /// other background work notes failures on stderr. It says only how one
+    /// failed, never what the service said or anything else an error carries.
     fn note(&mut self, error: Option<&str>) -> Option<String> {
         let failing = error.map(|error| match SyncError(error).status() {
             Some(status) => format!("the service answered {status}"),
@@ -187,23 +218,45 @@ impl Heartbeat {
     /// when a job finished a sync request. A heartbeat that fails waits for
     /// the next regular one. None goes while no account is signed in, or
     /// during onboarding. Signed out, it looks only at which account is
-    /// selected, which needs no database, so a sign-in is heard at once.
-    /// During onboarding it looks again a minute later.
+    /// selected, which needs no database. A sign-in, or a switch to another
+    /// account, makes one due at once, and it goes as soon as the sign-in
+    /// has named the account in its database. During onboarding it looks
+    /// again a minute later.
     async fn beat(&mut self) {
-        let early = Instant::now() < self.due;
-        if early && (Instant::now() < self.early || !self.outcome_ready()) {
+        let Ok(scope) = db::CacheScope::current() else {
             return;
-        }
-        if !db::CacheScope::current().is_ok_and(|scope| scope.account().is_some()) {
-            return;
-        }
-        if !signed_in() {
-            self.due = Instant::now() + SPACING;
+        };
+        let account = scope
+            .account()
+            .map(|owner| (owner.to_owned(), scope.origin().to_owned()));
+        if account != self.account {
+            self.account = account;
+            self.due = Instant::now();
             self.early = self.due;
+        }
+        if self.account.is_none() {
             return;
+        }
+        let early = Instant::now() < self.due;
+        if early && (Instant::now() < self.early || !self.outcome_ready(&scope)) {
+            return;
+        }
+        match syncs(&scope) {
+            Some(true) => {}
+            Some(false) => {
+                self.due = Instant::now() + SPACING;
+                self.early = self.due;
+                return;
+            }
+            None => return,
         }
         let sent = self.send().await;
-        if let Some(line) = self.note(sent.as_ref().err().map(String::as_str)) {
+        let noted = match &sent {
+            Ok(Some(_)) => self.note(None),
+            Ok(None) => None,
+            Err(error) => self.note(Some(error)),
+        };
+        if let Some(line) = noted {
             eprintln!("{line}");
         }
         match sent {
@@ -219,9 +272,10 @@ impl Heartbeat {
     }
 
     /// Whether a job finished a sync request this Mac holds.
-    fn outcome_ready(&self) -> bool {
+    fn outcome_ready(&self, scope: &db::CacheScope) -> bool {
         self.holding
-            && db::open()
+            && scope
+                .open()
                 .and_then(|db| load(&db))
                 .is_ok_and(|requests| requests.values().any(|request| request.waiting.is_empty()))
     }
@@ -230,18 +284,26 @@ impl Heartbeat {
     /// the service asked for, or nothing when it took no heartbeat. One the
     /// service refuses because the account hasn't registered this Mac's
     /// device, as before a new profile's first sync, registers it and goes
-    /// again.
+    /// again. Once the heartbeats stop, it makes no new request.
     async fn send(&mut self) -> Result<Option<Duration>> {
+        if self.stopping() {
+            return Ok(None);
+        }
         let scope = db::CacheScope::current()?;
         let (Some(owner), origin) = (scope.account(), scope.origin()) else {
             return Ok(None);
         };
-        self.save(&scope, owner, origin);
+        // The patience runs only while the heartbeat is on this Mac, not
+        // while it waits for the service.
+        let until = Instant::now() + PATIENCE;
+        self.save(&scope, owner, origin, until);
+        let left = until.saturating_duration_since(Instant::now());
         if origin.is_empty() || !self.accepts(owner, origin).await? {
             return Ok(None);
         }
+        let until = Instant::now() + left;
         let (device, body) = {
-            let db = patient(&scope)?;
+            let db = patient(&scope, until)?;
             let device = db::device(&db)?;
             let mut body = json!({
                 "deviceId": device,
@@ -261,9 +323,14 @@ impl Heartbeat {
             }
             (device, body)
         };
+        if self.stopping() {
+            return Ok(None);
+        }
+        let left = until.saturating_duration_since(Instant::now());
         let mut answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
         if answer.as_ref().is_err_and(|error| error == UNREGISTERED)
             && self.register(owner, origin, &device).await
+            && !self.stopping()
         {
             answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
         }
@@ -274,37 +341,44 @@ impl Heartbeat {
             }
         })?;
         self.registered = None;
+        let sent = ["completed", "lastRun"]
+            .into_iter()
+            .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
+            .collect();
+        self.unsaved.push(Unsaved {
+            owner: owner.to_owned(),
+            origin: origin.to_owned(),
+            at: Instant::now(),
+            sent: Value::Object(sent),
+            answer: answer.clone(),
+            recorded: false,
+        });
         // The answer is about the account that sent the heartbeat.
         if db::CacheScope::current()?.matches_account(owner, origin) {
-            let sent = ["completed", "lastRun"]
-                .into_iter()
-                .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
-                .collect();
-            self.unsaved.push(Unsaved {
-                owner: owner.to_owned(),
-                origin: origin.to_owned(),
-                at: Instant::now(),
-                sent: Value::Object(sent),
-                answer: answer.clone(),
-                recorded: false,
-            });
-            self.save(&scope, owner, origin);
+            self.save(&scope, owner, origin, Instant::now() + left);
         }
         Ok(Some(spacing(&answer)))
     }
 
-    /// Records the answers this Mac hasn't recorded yet, in the order they
-    /// came, and keeps those it can't record, as while another process holds
-    /// the database, for the next heartbeat. An answer is about the account
-    /// that sent its heartbeat, so one for another account is dropped, as is
-    /// one older than the service waits for a request's outcome.
-    fn save(&mut self, scope: &db::CacheScope, owner: &str, origin: &str) {
+    /// Records the answers for `owner` at `origin` this Mac hasn't recorded
+    /// yet, in the order they came, and keeps those it can't record, as while
+    /// another process holds the database, for the next heartbeat. An answer
+    /// is about the account that sent its heartbeat, so one for another
+    /// account waits until that account is selected again. One older than
+    /// the service waits for a request's outcome is dropped. Its writes wait
+    /// for another process's only until `until`.
+    fn save(&mut self, scope: &db::CacheScope, owner: &str, origin: &str, until: Instant) {
         let lifetime = Duration::from_millis(LIFETIME as u64);
-        self.unsaved.retain(|kept| {
-            kept.owner == owner && kept.origin == origin && kept.at.elapsed() < lifetime
-        });
-        let Ok(db) = patient(scope) else { return };
-        while let Some(kept) = self.unsaved.first_mut() {
+        self.unsaved.retain(|kept| kept.at.elapsed() < lifetime);
+        let Ok(db) = patient(scope, until) else {
+            return;
+        };
+        let mut at = 0;
+        while let Some(kept) = self.unsaved.get_mut(at) {
+            if kept.owner != owner || kept.origin != origin {
+                at += 1;
+                continue;
+            }
             // First, as the service hands out each request once.
             if !kept.recorded && answered(&db, &kept.sent, &kept.answer).is_err() {
                 break;
@@ -314,7 +388,7 @@ impl Heartbeat {
             if self.refresh(&db, owner, &joined).is_err() {
                 break;
             }
-            self.unsaved.remove(0);
+            self.unsaved.remove(at);
         }
         if let Ok(requests) = load(&db) {
             self.holding = !requests.is_empty();
@@ -325,10 +399,11 @@ impl Heartbeat {
     /// returns whether it did. It registers only for the account that is
     /// still selected, and once until the service takes a heartbeat: a
     /// service that keeps refusing gets a heartbeat a minute, as after any
-    /// failure.
+    /// failure. Stopped heartbeats register nothing.
     async fn register(&mut self, owner: &str, origin: &str, device: &str) -> bool {
         let account = Some((owner.to_owned(), origin.to_owned()));
         if self.registered == account
+            || self.stopping()
             || !db::CacheScope::current().is_ok_and(|scope| scope.matches_account(owner, origin))
         {
             return false;
@@ -376,19 +451,16 @@ impl Heartbeat {
     }
 }
 
-/// How a job started: when, and whether a folder of its project newly
-/// connected on this Mac still waited for its first sync, which leaves the
-/// folder out of the job however the wait ends while the job runs.
+/// How a job started: whether a folder of its project newly connected on
+/// this Mac still waited for its first sync, so the job may leave it out.
 #[derive(Default)]
 pub(crate) struct Start {
-    at: i64,
     folder_waits: bool,
 }
 
 impl Start {
     pub(crate) fn of(db: &Connection, job: &Job) -> Result<Self> {
         Ok(Self {
-            at: SyncQueue::now(),
             folder_waits: first_sync_waits(db, &job.project)?,
         })
     }
@@ -397,10 +469,13 @@ impl Start {
 /// Records how `job` ended for each sync request waiting on its project,
 /// adds a job that ran to the run the next heartbeat reports, and records
 /// the failures that last. The queue calls it in the transaction that
-/// settles the job, so a job whose ending isn't recorded stays claimed and
-/// runs again. A request collected after the job started waits for the
-/// project's next job, which collecting it queued, since this one may be
-/// past what the request asks it to sync.
+/// settles the job, while the job still holds its claim, so a job whose
+/// ending isn't recorded leaves the requests on its project waiting, and
+/// runs again: while another process holds the database, it stays claimed
+/// and the next tick's recovery queues it again, and otherwise it waits as
+/// a failed job does. A request collected while the job ran, as its claim
+/// tells, waits for the project's next job, which collecting it queued,
+/// since this one may be past what the request asks it to sync.
 pub(crate) fn finished(
     db: &Connection,
     job: &Job,
@@ -419,11 +494,16 @@ pub(crate) fn finished(
             .map(|failure| Verdict::Failed(failure.error)),
         _ => None,
     };
+    let claim = SyncQueue::claim_of(db, &job.project)?;
     let mut requests = load(db)?;
     let mut waited = false;
-    for request in requests.values_mut().filter(|r| r.received_at <= start.at) {
+    for request in requests.values_mut() {
+        if claim.is_some() && request.running.get(&job.project) == claim.as_ref() {
+            continue;
+        }
         if let Some(at) = request.waiting.iter().position(|id| *id == job.project) {
             request.waiting.remove(at);
+            request.running.remove(&job.project);
             match &unlisted {
                 Some(failed) if request.joining.contains(&job.project) => request.count(failed),
                 _ => request.count(&verdict),
@@ -457,7 +537,10 @@ impl Verdict {
     /// The verdict of a job's result, or nothing when the job runs again. A
     /// job that left its project with a failure, as a headless sync's report
     /// counts one, failed with the first. One that left out a folder still
-    /// waiting for its first sync runs again when the wait ends.
+    /// waiting for its first sync runs again when the wait ends: the job
+    /// leaves a folder out only while it waits, and then queues the project
+    /// again for when the wait ends. A folder that waited as the job started
+    /// and whose wait ended before the job came to it was synced.
     fn of(
         db: &Connection,
         job: &Job,
@@ -471,7 +554,9 @@ impl Verdict {
                     .next()
                 {
                     Some(error) => Self::Failed(error),
-                    None if start.folder_waits => return Ok(None),
+                    None if start.folder_waits && SyncQueue::queued_again(db, &job.project)? => {
+                        return Ok(None)
+                    }
                     None => Self::Synced,
                 }
             }
@@ -569,7 +654,8 @@ impl Run {
 
 /// A job's failure. It lasts until a later job for its project syncs, and,
 /// when the service was unavailable or this Mac offline, until any later job
-/// syncs.
+/// syncs. A 408 or 429 answer may be the project's alone, so it lasts until
+/// the project syncs.
 #[derive(Deserialize, Serialize)]
 struct Failure {
     project: String,
@@ -605,10 +691,8 @@ impl Failure {
                     }),
                 }
             }
-            _ => failures.retain(|failure| {
-                failure.project != project
-                    && !crate::sync::temporary_service_failure(&failure.error)
-            }),
+            _ => failures
+                .retain(|failure| failure.project != project && !unavailable(&failure.error)),
         }
         failures.truncate(MAX_PROJECTS);
         if failures.is_empty() {
@@ -617,6 +701,12 @@ impl Failure {
             db::set(db, FAILURES, &json!(failures))
         }
     }
+}
+
+/// Whether `error` says this Mac was offline or the service unavailable,
+/// which every project's job meets alike.
+fn unavailable(error: &str) -> bool {
+    crate::sync::offline_error(error) || matches!(SyncError(error).status(), Some(500..=599))
 }
 
 /// A sync request this Mac collected and hasn't reported yet.
@@ -629,6 +719,10 @@ struct Request {
     total: usize,
     /// The projects whose jobs haven't finished.
     waiting: Vec<String>,
+    /// The claims of the jobs that ran for its projects when this Mac
+    /// collected it, by project.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    running: BTreeMap<String, String>,
     /// The projects the account joined that this Mac didn't know yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joining: Vec<String>,
@@ -767,6 +861,9 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
             if joining || crate::projects::is_active(&tx, project)? {
                 SyncQueue::request(&tx, project, Priority::User, REQUESTED)?;
                 request.waiting.push(project.to_owned());
+                if let Some(claim) = SyncQueue::claim_of(&tx, project)? {
+                    request.running.insert(project.to_owned(), claim);
+                }
             } else {
                 request.missing += 1;
             }
@@ -852,11 +949,27 @@ fn immediate(db: &Connection) -> Result<Transaction<'_>> {
     Transaction::new_unchecked(db, TransactionBehavior::Immediate).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How long, in milliseconds, each connection the heartbeat opened on
+    /// this thread may wait for another process's writes, in the order it
+    /// opened them.
+    static WAITS: std::cell::RefCell<Vec<i64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A connection for the heartbeat, whose writes wait for another process's
-/// only as long as `PATIENCE`.
-fn patient(scope: &db::CacheScope) -> Result<Connection> {
+/// only until `until`.
+fn patient(scope: &db::CacheScope, until: Instant) -> Result<Connection> {
     let db = scope.open()?;
-    db.busy_timeout(PATIENCE).map_err(|e| e.to_string())?;
+    db.busy_timeout(until.saturating_duration_since(Instant::now()))
+        .map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    WAITS.with_borrow_mut(|waits| {
+        waits.push(
+            db.pragma_query_value(None, "busy_timeout", |row| row.get(0))
+                .unwrap(),
+        )
+    });
     Ok(db)
 }
 

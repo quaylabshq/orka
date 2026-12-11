@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::files::digest;
 use crate::paths::{canonical, display};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -402,6 +402,29 @@ pub fn not_ignored(root: &Path, relative: &str) -> Result<bool> {
     }
 }
 
+/// Whether `core.sharedRepository` lets the group write the repository's
+/// files, as Git reads it: `group`, `all` and their other names, or a mode
+/// that lets the group write.
+pub fn shared_with_group(root: &Path) -> bool {
+    let Ok(output) = git(root, &["config", "--get", "core.sharedRepository"]) else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let value = String::from_utf8_lossy(output.stdout.trim_ascii()).to_ascii_lowercase();
+    match value.as_str() {
+        "umask" => false,
+        "group" | "all" | "world" | "everybody" => true,
+        value => match u32::from_str_radix(value, 8) {
+            // 1 and 2 are old names for `group` and `all`.
+            Ok(mode) => matches!(mode, 1 | 2) || mode & 0o020 != 0,
+            // A name with no value means `group`.
+            Err(_) => matches!(value, "" | "true" | "yes" | "on"),
+        },
+    }
+}
+
 /// The tracked files under the given top-level folders or files, relative to
 /// the checkout. With `core.ignorecase`, as on most Mac and Windows volumes,
 /// a name that differs only in case is the same file, so it counts too,
@@ -410,7 +433,8 @@ pub fn tracked(root: &Path, tops: &BTreeSet<String>) -> Result<BTreeSet<String>>
     if tops.is_empty() {
         return Ok(BTreeSet::new());
     }
-    let ignorecase = git(root, &["config", "--type=bool", "--get", "core.ignorecase"])
+    // Git before 2.18 has no `--type=bool`.
+    let ignorecase = git(root, &["config", "--bool", "--get", "core.ignorecase"])
         .is_ok_and(|output| output.stdout.trim_ascii() == b"true");
     let magic = if ignorecase {
         ":(literal,icase)"
@@ -459,15 +483,24 @@ pub struct Worktree {
     pub prunable: bool,
 }
 
-/// The worktrees of this repository: its main worktree and the linked ones.
-/// `None` when Git can't list them.
-pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
-    let output = git(root, &["worktree", "list", "--porcelain", "-z"]).ok()?;
-    if !output.status.success() {
-        return None;
-    }
+/// The worktrees of this repository, whose shared Git folder is `common`:
+/// its main worktree and the linked ones. `None` when Git can't list them.
+/// Git before 2.36 has no `-z`, and lists one field a line, the same but for
+/// a path with a line break in it. Git before 2.31 doesn't say which ones
+/// are locked or prunable, so thencee also reads that where Git keeps them.
+pub fn worktrees(root: &Path, common: &Path) -> Option<Vec<Worktree>> {
+    let list = |args: &[&str]| {
+        git(root, args)
+            .ok()
+            .filter(|output| output.status.success())
+    };
+    let (output, separator) = match list(&["worktree", "list", "--porcelain", "-z"]) {
+        Some(output) => (output, '\0'),
+        None => (list(&["worktree", "list", "--porcelain"])?, '\n'),
+    };
     let text = String::from_utf8_lossy(&output.stdout);
-    let fields: Vec<&str> = text.split('\0').collect();
+    let fields: Vec<&str> = text.split(separator).collect();
+    let linked = linked_worktrees(common);
     Some(
         fields
             // One record per worktree, each ending with an empty field.
@@ -480,47 +513,99 @@ pub fn worktrees(root: &Path) -> Option<Vec<Worktree>> {
                             .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
                     })
                 };
+                let path = PathBuf::from(record.first()?.strip_prefix("worktree ")?);
+                let kept = linked.get(&path);
+                let locked = flag("locked") || kept == Some(&true);
+                // As Git decides it: a linked worktree whose folder is
+                // missing, unless it is locked.
+                let prunable = flag("prunable")
+                    || kept.is_some() && !locked && fs::symlink_metadata(&path).is_err();
                 Some(Worktree {
-                    path: PathBuf::from(record.first()?.strip_prefix("worktree ")?),
-                    locked: flag("locked"),
-                    prunable: flag("prunable"),
+                    path,
+                    locked,
+                    prunable,
                 })
             })
             .collect(),
     )
 }
 
-/// The paths `git rev-parse` gives for `args` in `root`, canonical.
-fn rev_parse_paths(root: &Path, args: &[&str]) -> Option<Vec<PathBuf>> {
-    let mut all = vec!["rev-parse", "--path-format=absolute"];
+/// The linked worktrees Git keeps in `common`, each by the folder it lists,
+/// with whether `git worktree lock` keeps it: Git's `worktrees/<id>` folder
+/// for it holds a `locked` file.
+fn linked_worktrees(common: &Path) -> BTreeMap<PathBuf, bool> {
+    let Ok(entries) = fs::read_dir(common.join("worktrees")) else {
+        return Default::default();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let folder = entry.path();
+            let gitdir = fs::read_to_string(folder.join("gitdir")).ok()?;
+            let path = PathBuf::from(gitdir.trim_end().strip_suffix("/.git")?);
+            Some((path, fs::symlink_metadata(folder.join("locked")).is_ok()))
+        })
+        .collect()
+}
+
+/// The paths `git rev-parse` gives for `args` in `root`, canonical. Git
+/// gives some relative to the folder it runs in, `root`. Its
+/// `--path-format=absolute` needs Git 2.31, and older Git prints it back as
+/// if it were a path. When Git can't give them, what it says.
+fn rev_parse_paths(root: &Path, args: &[&str]) -> Result<Vec<PathBuf>> {
+    let mut all = vec!["rev-parse"];
     all.extend(args);
-    let output = git(root, &all).ok()?;
+    let output = git(root, &all)?;
     if !output.status.success() {
-        return None;
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(Error::failed(match said.trim() {
+            "" => format!("Git stopped with {}", output.status),
+            said => format!("Git says: {said}"),
+        }));
     }
     String::from_utf8_lossy(&output.stdout)
         .lines()
-        .map(|line| canonical(Path::new(line)).ok())
+        .map(|line| {
+            // So does Git before 2.5 with `--git-common-dir`, as with any
+            // option it doesn't know.
+            if args.contains(&line) {
+                return Err(Error::failed("thencee needs Git 2.7 or later."));
+            }
+            let path = root.join(line);
+            canonical(&path)
+                .map_err(|error| Error::failed(format!("Git names {}: {error}", display(&path))))
+        })
         .collect()
 }
 
 /// The Git folder that all worktrees of this repository share, canonical.
 pub fn common_dir(root: &Path) -> Option<PathBuf> {
-    rev_parse_paths(root, &["--git-common-dir"])?.pop()
+    rev_parse_paths(root, &["--git-common-dir"]).ok()?.pop()
 }
 
 /// Whether `path`, canonical, is the top of a checkout of the repository
 /// whose shared Git folder is `common`.
 pub fn checkout_of(path: &Path, common: &Path) -> bool {
     rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
-        .is_some_and(|found| found == [common, path])
+        .is_ok_and(|found| found == [common, path])
 }
 
 /// Git's exclude file for the checkout at `root`: `info/exclude` in the Git
 /// folder its worktrees share. Keep a symlink at this path visible so a
 /// pull can detect it and leave the shared file alone.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
-    let common = common_dir(root).ok_or("Can't find this checkout's Git exclude file")?;
+    let common = rev_parse_paths(root, &["--git-common-dir"])
+        .and_then(|mut found| {
+            found
+                .pop()
+                .ok_or_else(|| Error::failed("Git names no folder"))
+        })
+        .map_err(|error| {
+            Error::failed(format!(
+                "Can't find this checkout's Git exclude file. {}",
+                error.message
+            ))
+        })?;
     Ok(common.join("info").join("exclude"))
 }
 
@@ -661,5 +746,32 @@ mod tests {
         );
         git(root, &["config", "core.ignorecase", "false"]).unwrap();
         assert!(tracked(root, &tops).unwrap().is_empty());
+    }
+
+    /// `core.sharedRepository` read as Git reads it.
+    #[test]
+    fn repositories_shared_with_a_group_are_told_apart() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        git(root, &["init", "--quiet"]).unwrap();
+        assert!(!shared_with_group(root));
+        for (value, shared) in [
+            ("group", true),
+            ("true", true),
+            ("all", true),
+            ("everybody", true),
+            ("1", true),
+            ("2", true),
+            ("0660", true),
+            ("0664", true),
+            ("umask", false),
+            ("false", false),
+            ("0", false),
+            ("0640", false),
+            ("0600", false),
+        ] {
+            git(root, &["config", "core.sharedRepository", value]).unwrap();
+            assert_eq!(shared_with_group(root), shared, "{value}");
+        }
     }
 }
