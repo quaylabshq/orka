@@ -56,6 +56,7 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
         } => commands::login(ticket, server, label, replace),
         Command::Logout => commands::logout(),
         Command::Status => commands::status(),
+        Command::OnlyMe(action) => commands::only_me(action, json),
         Command::Link { project } => commands::link(project),
         Command::Pull => commands::pull(json),
         Command::Sync {

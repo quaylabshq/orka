@@ -322,18 +322,13 @@ fn standalone_rejects_a_different_account_before_the_feed_is_read() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_terminal_can_approve_the_reported_exact_desktop_version_once() {
-    use std::{
-        fs::File,
-        io::{Read, Write},
-        os::fd::FromRawFd as _,
-        process::Stdio,
-    };
     const SKILL: &str = "bb88a91a-d753-4c21-83dc-b24519179a44";
     const SCRIPT: &str = "scripts/check.sh";
     let hash = digest(b"echo fixture");
     let fingerprint = digest(json!({(SCRIPT):[&hash,true]}).to_string().as_bytes());
     let server = Server::start(move |request| match request.path() {
         "/v2/cli/credential" => reply(200, json!({"accountId":ACCOUNT,"grant":grant(&[PROJECT])})),
+        "/v2/instance" => reply(200, json!({})),
         "/v2/sync/pull" => reply(
             200,
             json!({"events":[{"resource":{
@@ -357,58 +352,21 @@ printf '%s\n' '{{"ok":true,"projects":[{{"id":"{PROJECT}","held":[{{"resourceId"
 "#
         ),
     );
-    let terminal = |args: &[&str], input: &[u8]| {
-        let mut master = -1;
-        let mut slave = -1;
-        let opened = unsafe {
-            libc::openpty(
-                &mut master,
-                &mut slave,
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        assert_eq!(opened, 0);
-        let mut master = unsafe { File::from_raw_fd(master) };
-        let slave = unsafe { File::from_raw_fd(slave) };
-        let mut child = home
-            .command(&home.path, args, &[])
-            .stdin(Stdio::from(slave.try_clone().unwrap()))
-            .stdout(Stdio::from(slave.try_clone().unwrap()))
-            .stderr(Stdio::from(slave))
-            .spawn()
-            .unwrap();
-        master.write_all(input).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            if std::time::Instant::now() > deadline {
-                child.kill().unwrap();
-                child.wait().unwrap();
-                panic!("thencee didn't finish on the terminal");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        };
-        let mut output = String::new();
-        // After the slave closes, a Linux pty can answer EIO instead of EOF.
-        let _ = master.read_to_string(&mut output);
-        assert!(status.success(), "{output}");
-        output
-    };
-
-    let json = terminal(&["sync", "--project", PROJECT, "--json"], b"");
-    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let report = home.run_terminal(&["sync", "--project", PROJECT, "--json"], b"");
+    assert_eq!(report.code, 0, "{}", report.stdout);
+    let json = report.json();
     assert_eq!(json["held"][0]["resourceId"], SKILL);
     assert!(server.find("GET", "/v2/sync/pull").is_empty());
 
     let args = &["sync", "--project", PROJECT];
-    let output = terminal(args, b"y\n");
+    let approval = home.run_terminal(args, b"y\n");
+    assert_eq!(approval.code, 0, "{}", approval.stdout);
+    let output = approval.stdout;
     assert!(output.contains("Approve scripts in skill"), "{output}");
     assert!(output.contains("Scripts approved"), "{output}");
-    let again = terminal(args, b"");
+    let repeated = home.run_terminal(args, b"");
+    assert_eq!(repeated.code, 0, "{}", repeated.stdout);
+    let again = repeated.stdout;
     assert!(!again.contains("Approve scripts in skill"), "{again}");
     let marked = digest(
         json!([
@@ -426,4 +384,63 @@ printf '%s\n' '{{"ok":true,"projects":[{{"id":"{PROJECT}","held":[{{"resourceId"
         std::fs::read(home.state(&format!("skill-approvals/{marked}"))).unwrap(),
         b"yes"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_only_me_notice_precedes_the_pass_and_json_never_acknowledges_it() {
+    let home = Home::new();
+    let acknowledged = home.path.join("acknowledged");
+    let server = Server::start(move |request| {
+        const SETTINGS: &str = "/v2/cloud/private-cloud-settings";
+        let mut preferences = json!({
+            "allowMcpRead":true, "captureItems":true, "captureKinds":["memory"],
+            "captureNoticeAt": null
+        });
+        match (request.method.as_str(), request.path()) {
+            ("GET", "/v2/cli/credential") => {
+                reply(200, json!({"accountId":ACCOUNT,"grant":grant(&[PROJECT])}))
+            }
+            ("GET", "/v2/instance") => {
+                reply(200, json!({"itemCapture":1,"automaticItemCapture":1}))
+            }
+            ("GET", SETTINGS) => reply(200, preferences),
+            ("POST", SETTINGS) => {
+                assert_eq!(request.json(), json!({"noticeSeen":true}));
+                std::fs::write(&acknowledged, "seen").unwrap();
+                preferences["captureNoticeAt"] = json!("2026-12-10T09:00:00.000Z");
+                reply(200, preferences)
+            }
+            _ => reply(404, json!({"error":"Unexpected fixture request"})),
+        }
+    });
+    home.sign_in(&server.origin, grant(&[PROJECT]));
+    desktop(
+        &home,
+        &format!(
+            r#"
+if [ "$1" = --orka-version ]; then
+    printf '%s\n' '{{"version":"0.3.36","syncContract":2}}'
+    exit 0
+fi
+if [ -e "$THENCEE_TEST_HOME/expect-notice" ]; then
+    test -e "$THENCEE_TEST_HOME/acknowledged" || exit 9
+fi
+printf '%s\n' '{{"ok":true,"projects":[{{"id":"{PROJECT}","name":"Work","pulled":1}}]}}'
+"#
+        ),
+    );
+    let json = home.run(&home.path, &["sync", "--json", "--project", PROJECT]);
+    assert_eq!(json.code, 0, "{}{}", json.stdout, json.stderr);
+    assert!(server
+        .find("POST", "/v2/cloud/private-cloud-settings")
+        .is_empty());
+    assert!(!home.path.join("acknowledged").exists());
+
+    std::fs::write(home.path.join("expect-notice"), "before app launch").unwrap();
+    let reviewed = home.run_terminal(&["sync", "--project", PROJECT], b"k\n");
+    assert_eq!(reviewed.code, 0, "{}", reviewed.stdout);
+    assert!(reviewed.stdout.contains("Keep saving on [k]"));
+    assert!(reviewed.stdout.contains("Work: 1 pulled"));
+    assert!(home.path.join("acknowledged").exists());
 }

@@ -221,6 +221,8 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
         )));
     }
 
+    super::only_me::review_before_desktop_sync(&signed.api, &grant, json)?;
+
     let mut reports = Vec::new();
     let mut failure = None;
     let mut held = Vec::new();

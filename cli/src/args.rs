@@ -16,6 +16,7 @@ pub enum Command {
     },
     Logout,
     Status,
+    OnlyMe(commands::OnlyMeAction),
     Link {
         project: Option<String>,
     },
@@ -59,6 +60,8 @@ Commands:
                     Sign in with a ticket from an assistant connected to Hosted MCP
   logout            Revoke this machine's sign-in and forget it
   status            Show the sign-in, its access and expiry, and linked checkouts
+  only-me [status | review | off]
+                    View or change automatic Only me saving for your account
   link [--project <id>]
                     Bind the current Git checkout to a project
   pull              Write the project's shared memory, instructions, skills and plans
@@ -87,6 +90,7 @@ pub fn help(command: Option<&str>) -> String {
         Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.tryorka.ai.\n--replace switches to a different account or server.\n",
         Some("logout") => "Usage: thencee logout\n\nRevokes the stored credential on the server and removes it from this machine.\nLinked checkouts are kept.\n",
         Some("status") => "Usage: thencee status\n\nShows the server, account, access, expiry and linked checkouts. Works offline\nwith the last known state.\n",
+        Some("only-me") => "Usage: thencee only-me [status | review | off]\n\nStatus shows the account’s automatic Only me setting. Review asks for your\nchoice in a terminal. Off stops automatic saves across your devices.\n",
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
         Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nThe optional --wait controls how long Orka waits for another operation.\n",
@@ -99,8 +103,9 @@ pub fn help(command: Option<&str>) -> String {
     text.into()
 }
 
-const COMMANDS: [&str; 10] = [
-    "login", "logout", "status", "link", "pull", "sync", "approve", "share", "join", "open",
+const COMMANDS: [&str; 11] = [
+    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "share", "join",
+    "open",
 ];
 const VALUE_OPTIONS: [&str; 7] = [
     "--ticket",
@@ -192,6 +197,16 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
         },
         "logout" => Command::Logout,
         "status" => Command::Status,
+        "only-me" => Command::OnlyMe(match rest.first().map(String::as_str) {
+            None | Some("status") => commands::OnlyMeAction::Status,
+            Some("review") => commands::OnlyMeAction::Review,
+            Some("off") => commands::OnlyMeAction::Off,
+            _ => {
+                return Err(Error::usage(
+                    "Use `thencee only-me status`, `review` or `off`.",
+                ))
+            }
+        }),
         "link" => Command::Link {
             project: options.value("--project")?,
         },
@@ -234,7 +249,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
     };
     let expected = usize::from(matches!(
         name.as_str(),
-        "share" | "join" | "open" | "approve"
+        "share" | "join" | "open" | "approve" | "only-me"
     ));
     if rest.len() > expected {
         // Another link would hold its token, so it isn't repeated.
