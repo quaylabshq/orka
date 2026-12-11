@@ -1066,13 +1066,14 @@ for (const [kind, label, kindName] of [
           (window as unknown as MenuWindow).library.calls
             .filter(({ command }) => command === "record_desktop_usage")
             .flatMap(({ args }) =>
-              (args.events as string[]).filter((event) =>
-                event.startsWith("feature:"),
+              (args.events as string[]).filter(
+                (event) =>
+                  event.endsWith("_shared") || event.startsWith("feature:"),
               ),
             ),
         ),
       )
-      .toEqual([`feature:${kind}_shared`]);
+      .toEqual([`${kind}_shared`]);
   });
 
 for (const viewport of [
