@@ -29,8 +29,7 @@ pub fn portable_relative(path: &Path) -> Result<String> {
     orka_core::paths::portable_relative(path).map_err(relative_path_error)
 }
 
-#[cfg(test)]
-fn validate_windows_name(relative: &str) -> Result<()> {
+pub fn validate_windows_name(relative: &str) -> Result<()> {
     orka_core::paths::validate_windows_name(relative).map_err(relative_path_error)
 }
 
