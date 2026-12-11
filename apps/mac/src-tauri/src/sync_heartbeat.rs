@@ -855,7 +855,11 @@ fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
         let enabled = sent["intakeService"]["enabled"] == true;
         intake_receipts::remember_service(&tx, origin, enabled)?;
         if enabled {
-            intake_receipts::answered(&tx, sent, answer)?;
+            for project in intake_receipts::answered(&tx, sent, answer)? {
+                if crate::projects::is_active(&tx, &project)? {
+                    hint(&tx, &project, "remote-intake")?;
+                }
+            }
         }
     }
     let mut requests = load(&tx)?;

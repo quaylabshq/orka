@@ -2754,6 +2754,48 @@ fn count(
     }
 }
 
+async fn send_intake_dispatch(
+    owner: &str,
+    origin: &str,
+    dispatch: &crate::intake_receipts::Dispatch,
+) -> Result<Value> {
+    let reply = api_at(
+        owner,
+        origin,
+        "POST",
+        &dispatch.enqueue_path(),
+        Some(&dispatch.change),
+    )
+    .await?;
+    match crate::intake_receipts::queue_outcome(&reply) {
+        Some("kept" | "merged" | "held") => {
+            // Intake reports the result, while push replay carries the
+            // authoritative resource event for the already executed request.
+            let accepted = api_at(
+                owner,
+                origin,
+                "POST",
+                &dispatch.replay_path(),
+                Some(&dispatch.change),
+            )
+            .await?;
+            let resource = &accepted["event"]["resource"];
+            if accepted["id"] != reply["id"]
+                || resource["projectId"] != dispatch.change["projectId"]
+                || resource["resourceId"] != dispatch.change["resource"]["resourceId"]
+            {
+                return Err("503: The intake event did not match the queued upload".into());
+            }
+            Ok(accepted)
+        }
+        Some("queued" | "dropped" | "rejected") => Ok(reply),
+        // A server that accepted the normal push during a rollout can still
+        // return its authoritative event or a prior owner review.
+        _ if reply["event"].is_object() || reply["status"] == "approval_required" => Ok(reply),
+        _ => Err("503: The service returned an invalid intake receipt".into()),
+    }
+}
+
 /// The revision of each resource in `project`, by resource ID.
 fn revisions(db: &rusqlite::Connection, project: &str) -> Result<HashMap<String, Option<i64>>> {
     let mut query = db
@@ -2993,6 +3035,7 @@ impl<'a> SyncPass<'a> {
         let capabilities = register_device(owner, &origin, &device).await?;
         crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
         crate::intake_receipts::remember_service(db, &origin, capabilities["intake"] == 1)?;
+        crate::intake_receipts::remember_queue(db, &origin, capabilities["intakeQueue"] == 1)?;
         let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
@@ -3096,6 +3139,8 @@ impl<'a> SyncPass<'a> {
             .unwrap_or("")
             .to_owned();
         let intake = crate::intake_receipts::supported(db, &origin)?;
+        let queued_intake = intake && crate::intake_receipts::queue_supported(db, &origin)?;
+        let mut checked_intake_queue = None;
         let mut memory_decisions =
             crate::memory_upload_review::refresh_waiting(db, owner, p, &mut queued).await?;
         deferred.extend(
@@ -3119,6 +3164,37 @@ impl<'a> SyncPass<'a> {
             }
             let project_name = crate::projects::display_name(p);
             let mut input = q["value"].clone();
+            let id = q["id"].as_str().ok_or("Missing request ID")?;
+            let rebuild = db::get(db, &outbox_redaction_key(id))?.is_object();
+            let dispatched = if q["path"] == "/v2/sync/push"
+                && !rebuild
+                && !q["memoryDecisionStatus"].is_string()
+            {
+                crate::intake_receipts::Dispatch::load(db, project, id)?
+            } else {
+                None
+            };
+            if let Some(dispatch) = &dispatched {
+                // A rolled-back service might ignore the query and publish
+                // synchronously. Require its current capability before replay.
+                if checked_intake_queue.is_none() {
+                    checked_intake_queue = Some(
+                        match api_at(owner, &origin, "GET", "/v2/projects/capabilities", None).await
+                        {
+                            Ok(capabilities) => capabilities["intakeQueue"] == 1,
+                            Err(error) if error.starts_with("404:") => false,
+                            Err(error) => return Err(error),
+                        },
+                    );
+                }
+                if checked_intake_queue == Some(false) {
+                    deferred.insert(q["id"].clone());
+                    outbox.advance(db, &q["sequence"])?;
+                    continue;
+                }
+                input = dispatch.change.clone();
+            }
+            let mut queue_dispatch = dispatched.is_some();
             let resource_name = input["resource"]["title"]
                 .as_str()
                 .or(input["resource"]["logicalPath"].as_str());
@@ -3139,12 +3215,17 @@ impl<'a> SyncPass<'a> {
             // skill proposal the service already lists, so it wasn't sent.
             let mut cached = false;
             let result = async {
+                if let Some(dispatch) = &dispatched {
+                    return send_intake_dispatch(owner, &origin, dispatch)
+                        .await
+                        .map(Some);
+                }
                 let id = q["id"].as_str().ok_or("Missing request ID")?;
                 indexer::release_held_capture(db, id)?;
                 if q["path"] == "/v2/sync/push" && input["resource"]["kind"] == "session" {
                     release_automatic_session(db, id)?;
                 }
-                if db::get(db, &outbox_redaction_key(id))?.is_object() {
+                if rebuild {
                     let capabilities =
                         api_as(owner, "GET", "/v2/projects/capabilities", None).await?;
                     if capabilities["sessionUploadReconcile"] != 1
@@ -3298,6 +3379,13 @@ impl<'a> SyncPass<'a> {
                         crate::memory_upload_review::preserve_direct(db, &q)?;
                     }
                     let path = mode.push_path(db, &input)?;
+                    if checked_intake_queue.unwrap_or(queued_intake) {
+                        let dispatch = crate::intake_receipts::Dispatch::freeze(db, path, &input)?;
+                        queue_dispatch = true;
+                        return send_intake_dispatch(owner, &origin, &dispatch)
+                            .await
+                            .map(Some);
+                    }
                     let path = crate::intake_receipts::path(&path, intake);
                     return api_at(owner, &origin, "POST", &path, Some(&input))
                         .await
@@ -3313,10 +3401,30 @@ impl<'a> SyncPass<'a> {
             // An upload the service answered counts as pushed, also when it
             // waits for an approval or a review. One dropped unsent has no
             // receipt.
-            if matches!(result, Ok(Some(_))) && !cached {
+            if matches!(result, Ok(Some(_))) && !cached && dispatched.is_none() {
                 count(&mut self.moved, project, |moved| moved.pushed += 1);
             }
             match result {
+                Ok(Some(receipt))
+                    if queue_dispatch
+                        && crate::intake_receipts::queue_outcome(&receipt) == Some("queued") =>
+                {
+                    crate::intake_receipts::record_summary(db, &input, &receipt)?;
+                    deferred.insert(q["id"].clone());
+                }
+                Ok(Some(receipt))
+                    if queue_dispatch
+                        && crate::intake_receipts::queue_outcome(&receipt) == Some("rejected") =>
+                {
+                    crate::intake_receipts::record_summary(db, &input, &receipt)?;
+                    let reason = receipt["reason"].as_str().unwrap_or("unknown");
+                    record_upload_failure(
+                        db,
+                        &q,
+                        &format!("422: The service rejected this queued upload ({reason})."),
+                    )?;
+                    deferred.remove(&q["id"]);
+                }
                 Ok(Some(receipt))
                     if receipt["status"] == "approval_required"
                         && q["path"] != crate::selective_sharing::QUEUE_PATH =>
@@ -3333,12 +3441,17 @@ impl<'a> SyncPass<'a> {
                 Ok(receipt) => {
                     let tx = db.transaction().map_err(|e| e.to_string())?;
                     if let Some(receipt) = receipt {
-                        let intake_push = intake && q["path"] == "/v2/sync/push";
+                        let intake_push =
+                            (intake || queue_dispatch) && q["path"] == "/v2/sync/push";
                         if intake_push {
                             crate::intake_receipts::record_summary(&tx, &input, &receipt)?;
                         }
                         // A confirmed no-op has no event or new revision to apply.
-                        if !intake_push || !crate::intake_receipts::unchanged(&receipt) {
+                        let dropped = (intake_push && crate::intake_receipts::unchanged(&receipt))
+                            || (queue_dispatch
+                                && crate::intake_receipts::queue_outcome(&receipt)
+                                    == Some("dropped"));
+                        if !dropped {
                             if q["path"] == crate::global_skills::IMPORT_PATH
                                 || q["path"] == crate::context_sharing::QUEUE_PATH
                             {
