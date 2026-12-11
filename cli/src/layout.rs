@@ -99,6 +99,31 @@ impl Unit {
     }
 }
 
+/// Where a file staged at `path` goes when you take its copy, with the
+/// place it goes in: `X` for `X.incoming`, and for a file of a skill's copy
+/// in `INCOMING_SKILLS`, the same file in each skill folder of its name.
+pub fn taken_places(path: &str) -> Vec<(String, String)> {
+    match path
+        .strip_prefix(&format!("{INCOMING_SKILLS}/"))
+        .and_then(|rest| rest.split_once('/'))
+    {
+        Some((name, file)) => SKILL_FOLDERS
+            .iter()
+            .map(|folder| {
+                (
+                    format!("{folder}/{name}"),
+                    format!("{folder}/{name}/{file}"),
+                )
+            })
+            .collect(),
+        None => path
+            .strip_suffix(".incoming")
+            .map(|place| (place.to_owned(), place.to_owned()))
+            .into_iter()
+            .collect(),
+    }
+}
+
 /// An item the CLI won't write, with the reason.
 #[derive(Clone, Debug)]
 pub struct Skipped {

@@ -1,6 +1,5 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,12 +11,7 @@ static BASE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// The outbox path of a snapshot queued for one-off sharing.
 pub const SELECTED_SHARE_PATH: &str = "/local/selected-share";
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-pub fn digest(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
+pub use orka_core::{digest, hex};
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
@@ -308,6 +302,22 @@ pub fn open_at(root: &Path) -> Result<Connection> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS local_resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS worktree_routes(scope TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS worktree_sessions(tool TEXT NOT NULL,native_id TEXT NOT NULL,value TEXT NOT NULL,PRIMARY KEY(tool,native_id));").map_err(|e| e.to_string())?;
     db.execute_batch("CREATE TABLE IF NOT EXISTS sync_queue(project TEXT PRIMARY KEY,priority INTEGER NOT NULL,reason TEXT NOT NULL,requested_at INTEGER NOT NULL,not_before INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0);").map_err(|e|e.to_string())?;
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS intake_receipts(
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, request TEXT NOT NULL,
+            value TEXT NOT NULL, decided_at INTEGER, seen_at INTEGER NOT NULL, ack_token TEXT
+         );
+         CREATE INDEX IF NOT EXISTS intake_pending_acks ON intake_receipts(seen_at,id)
+         WHERE ack_token IS NOT NULL;
+         CREATE TRIGGER IF NOT EXISTS clear_intake_dispatch AFTER DELETE ON outbox BEGIN
+            DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
+         END;
+         CREATE TRIGGER IF NOT EXISTS clear_replaced_intake_dispatch AFTER UPDATE OF id ON outbox
+         WHEN OLD.id<>NEW.id BEGIN
+            DELETE FROM meta WHERE key='intake-dispatch:'||OLD.id;
+         END;",
+    )
+    .map_err(|e| e.to_string())?;
     migrate_share_destinations(&db)?;
     Ok(db)
 }

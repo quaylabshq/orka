@@ -106,10 +106,15 @@ impl Service {
                     Answer::Publish => {
                         let change = request.json();
                         let resource = &change["resource"];
+                        let mut feed = feed.lock().unwrap();
+                        let sources = match kept_sources(&feed, resource) {
+                            Ok(sources) => sources,
+                            Err(refusal) => return reply(400, json!({"error":refusal})),
+                        };
                         let mut published = resource.clone();
                         published["revision"] = json!(change["baseRevision"].as_u64().unwrap() + 1);
                         published["access"] = json!({"mode":"publish"});
-                        let mut feed = feed.lock().unwrap();
+                        published["contextSources"] = json!(sources);
                         feed.retain(|event| {
                             event["resource"]["resourceId"] != resource["resourceId"]
                         });
@@ -182,6 +187,45 @@ impl Service {
             .unwrap()
             .clone()
     }
+}
+
+/// The sources the service keeps for a share of `resource`, or why it
+/// refuses them, as `sourcePermissions` in `server/internal/server/permissions.go`
+/// checks them: with those the item already has, at most 100, never the item
+/// itself, and none that names the item, directly or through others.
+fn kept_sources(feed: &[Value], resource: &Value) -> Result<Vec<Value>, &'static str> {
+    let id = &resource["resourceId"];
+    let named = |item: &Value| -> Vec<Value> {
+        feed.iter()
+            .map(|event| &event["resource"])
+            .find(|stored| stored["resourceId"] == *item)
+            .and_then(|stored| stored["contextSources"].as_array().cloned())
+            .unwrap_or_default()
+    };
+    let mut sources = named(id);
+    for source in resource["contextSources"].as_array().into_iter().flatten() {
+        if !sources.contains(source) {
+            sources.push(source.clone());
+        }
+    }
+    if sources.len() > 100 {
+        return Err("Too many context references");
+    }
+    if sources.contains(id) {
+        return Err("A resource cannot derive from itself");
+    }
+    let mut next = sources.clone();
+    let mut seen = Vec::new();
+    while let Some(source) = next.pop() {
+        if source == *id {
+            return Err("Context references cannot form a cycle");
+        }
+        if !seen.contains(&source) {
+            next.extend(named(&source));
+            seen.push(source);
+        }
+    }
+    Ok(sources)
 }
 
 /// A signed-in home whose device ID for the service is the fixture's, and a
@@ -338,6 +382,36 @@ fn shares_send_the_apps_payload() {
         .as_str()
         .unwrap()
         .starts_with("thencee on "));
+}
+
+/// Files you wrote here are never sources of a share, even once shared:
+/// thencee didn't pull them. So you can share AGENTS.md, then CLAUDE.md, then
+/// an edit of AGENTS.md. Naming CLAUDE.md as a source of AGENTS.md, which
+/// is CLAUDE.md's, would be a cycle the service refuses every time.
+#[test]
+fn your_files_are_never_sources_of_each_other() {
+    let service = Service::start(false, "member", Answer::Publish);
+    let (home, checkout) = setup(&service, true);
+    checkout.write("AGENTS.md", "Run the tests first.\n");
+    checkout.write("CLAUDE.md", "Read AGENTS.md first.\n");
+    for (path, edit) in [
+        ("AGENTS.md", None),
+        ("CLAUDE.md", None),
+        ("AGENTS.md", Some("Run the tests twice.\n")),
+    ] {
+        if let Some(text) = edit {
+            checkout.write(path, text);
+        }
+        let run = home.run(&checkout.root, &["share", path, "--json"]);
+        assert_eq!(run.code, 0, "{path}: {}{}", run.stdout, run.stderr);
+        assert_eq!(run.json()["status"], "published", "{path}");
+        let sent = service.server.find("POST", "/v2/sharing/selected");
+        assert_eq!(
+            sent.last().unwrap().json()["resource"]["contextSources"],
+            json!([]),
+            "{path}"
+        );
+    }
 }
 
 #[test]

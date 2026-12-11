@@ -70,6 +70,9 @@ fn files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
 /// A request the fake service received: method, path and JSON body.
 type Received = (String, String, Value);
 
+/// A fixed response's method and path prefix, status and JSON body.
+type Answer = (&'static str, u16, Value);
+
 /// What the fake service does when a request arrives, before it answers: a
 /// method and path prefix, and what to run.
 type Hook = (&'static str, Box<dyn FnMut() + Send>);
@@ -84,8 +87,7 @@ pub(crate) struct Service {
     teammate: Arc<Mutex<Option<Vec<u8>>>>,
     /// Routes that fail: a path prefix and the status it answers with.
     failing: Arc<Mutex<Vec<(&'static str, u16)>>>,
-    /// Routes with a set answer: a method and path prefix, and the body.
-    answers: Arc<Mutex<Vec<(&'static str, Value)>>>,
+    answers: Arc<Mutex<Vec<Answer>>>,
     hooks: Arc<Mutex<Vec<Hook>>>,
     /// Whether `GET /v2/instance` advertises `syncHeartbeat: 1`.
     heartbeat: Arc<AtomicBool>,
@@ -101,7 +103,7 @@ impl Service {
         let received = Arc::new(Mutex::new(Vec::new()));
         let teammate = Arc::new(Mutex::new(None::<Vec<u8>>));
         let failing = Arc::new(Mutex::new(Vec::<(&'static str, u16)>::new()));
-        let answers = Arc::new(Mutex::new(Vec::<(&'static str, Value)>::new()));
+        let answers = Arc::new(Mutex::new(Vec::<Answer>::new()));
         let hooks = Arc::new(Mutex::new(Vec::<Hook>::new()));
         let heartbeat = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
@@ -161,10 +163,10 @@ impl Service {
                     .lock()
                     .unwrap()
                     .iter()
-                    .find(|(prefix, _)| route.starts_with(prefix))
-                    .map(|(_, answer)| answer.clone());
-                if let Some(answer) = answer {
-                    reply(&mut stream, 200, answer.to_string().as_bytes());
+                    .find(|(prefix, _, _)| route.starts_with(prefix))
+                    .map(|(_, status, answer)| (*status, answer.clone()));
+                if let Some((status, answer)) = answer {
+                    reply(&mut stream, status, answer.to_string().as_bytes());
                     continue;
                 }
                 let hash = path.rsplit('/').next().unwrap_or("").to_owned();
@@ -251,7 +253,11 @@ impl Service {
     /// Requests whose method and path start with `route`, such as
     /// `"POST /v2/sessions/reconcile"`, get `answer`.
     fn answer(&self, route: &'static str, answer: Value) {
-        self.answers.lock().unwrap().push((route, answer));
+        self.answer_with_status(route, 200, answer);
+    }
+
+    fn answer_with_status(&self, route: &'static str, status: u16, answer: Value) {
+        self.answers.lock().unwrap().push((route, status, answer));
     }
 
     pub(crate) fn advertise_heartbeat(&self) {
@@ -356,12 +362,14 @@ fn sign_in(f: &mut Fixture, origin: &str) -> String {
 /// Only the thread that puts it in place sees it.
 pub(crate) struct Updates {
     pub(crate) installing: AtomicBool,
+    start_after_check: AtomicBool,
 }
 
 impl Updates {
     pub(crate) fn replace() -> (&'static Self, crate::host::Replaced) {
         let updates: &'static Self = Box::leak(Box::new(Self {
             installing: AtomicBool::new(false),
+            start_after_check: AtomicBool::new(false),
         }));
         (updates, crate::host::replace(updates))
     }
@@ -381,7 +389,11 @@ impl crate::host::Host for Updates {
         crate::test_host().record_usage(account, origin, name);
     }
     fn update_pending(&self) -> bool {
-        self.installing.load(Ordering::Relaxed)
+        let pending = self.installing.load(Ordering::Relaxed);
+        if self.start_after_check.swap(false, Ordering::Relaxed) {
+            self.installing.store(true, Ordering::Relaxed);
+        }
+        pending
     }
     fn profile(&self) -> &str {
         crate::test_host().profile()
@@ -647,6 +659,114 @@ fn a_matching_account_syncs_and_summarizes_each_project() {
 }
 
 #[test]
+fn intake_push_of_an_unchanged_upload_needs_no_event() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agent instructions\n").unwrap();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.answer("GET /v2/projects/capabilities", json!({"intake": 1}));
+    let id = uuid::Uuid::new_v4().to_string();
+    let route = "POST /v2/sync/push?intake=1";
+    service.answer(
+        route,
+        json!({"id":id,"conflict":false,"outcome":"dropped","reason":"unchanged"}),
+    );
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["pushed"], 1);
+    assert!(service.routes().contains(&route.to_owned()));
+    assert!(db::rows(&f.db, "SELECT value FROM outbox", &[])
+        .unwrap()
+        .is_empty());
+    let receipts = db::rows(&f.db, "SELECT value FROM intake_receipts", &[]).unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0]["id"], id);
+    assert_eq!(receipts[0]["projectId"], project);
+    assert_eq!(receipts[0]["outcome"], "dropped");
+}
+
+#[test]
+fn queued_intake_replays_frozen_bytes_without_reuploading_blobs() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agent instructions\n").unwrap();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    let queued_route = "POST /v2/sync/push?intake=2";
+    let replay_route = "POST /v2/sync/push?intake=1";
+    let caps = json!({"intake": 1, "intakeQueue": 1});
+    let id = uuid::Uuid::new_v4().to_string();
+    service.answer("GET /v2/projects/capabilities", caps.clone());
+    service.answer_with_status(
+        queued_route,
+        202,
+        json!({"id":id,"outcome":"queued","reason":null}),
+    );
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["pushed"], 1);
+    let queued = db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap();
+    assert_eq!(queued.len(), 1);
+    let saved =
+        crate::intake_receipts::Dispatch::load(&f.db, &project, queued[0]["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+
+    let make_event = || {
+        let mut resource = saved.change["resource"].clone();
+        resource["revision"] = json!(1);
+        resource["projectId"] = json!(project);
+        json!({
+            "id": id, "outcome": "kept", "reason": null, "conflict": false,
+            "event": {"revision": 1, "resource": resource, "conflicts": [], "activity": null},
+        })
+    };
+    service.answers.lock().unwrap().clear();
+    service.answer("GET /v2/projects/capabilities", json!({"intake":1}));
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(
+        db::rows(&f.db, "SELECT value FROM outbox", &[]).unwrap(),
+        queued
+    );
+
+    service.answers.lock().unwrap().clear();
+    service.answer("GET /v2/projects/capabilities", caps);
+    service.answer(
+        queued_route,
+        json!({"id":id,"outcome":"kept","reason":null}),
+    );
+    service.answer(replay_route, make_event());
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert!(db::rows(&f.db, "SELECT value FROM outbox", &[])
+        .unwrap()
+        .is_empty());
+    let requests = service.received.lock().unwrap();
+    let sent: Vec<_> = requests
+        .iter()
+        .filter(|(method, path, _)| method == "POST" && path.starts_with("/v2/sync/push"))
+        .map(|(_, path, body)| (path.as_str(), body))
+        .collect();
+    let expected = [
+        ("/v2/sync/push?intake=2", &saved.change),
+        ("/v2/sync/push?intake=2", &saved.change),
+        ("/v2/sync/push?intake=1", &saved.change),
+    ];
+    assert_eq!(sent, expected);
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(method, _, _)| method == "PUT")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn pushed_counts_only_uploads_sent_to_the_service() {
     let mut f = Fixture::new();
     let project = f.project["id"].as_str().unwrap().to_owned();
@@ -894,6 +1014,8 @@ fn an_update_that_starts_while_a_sync_waits_exits_5() {
     let mut f = Fixture::new();
     let service = Service::start(vec![f.project.clone()]);
     let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    db::set(&f.db, "device", &json!(Uuid::new_v4().to_string())).unwrap();
     let (updates, _host) = Updates::replace();
     let request = parse(&["--json", "--expect-account", &owner, "--wait", "3"]).unwrap();
     // Another sync holds the slot, a project operation holds the workspace,
@@ -904,19 +1026,16 @@ fn an_update_that_starts_while_a_sync_waits_exits_5() {
         wait_for_workspace,
     ];
     for hold in holds {
-        updates.installing.store(false, Ordering::Relaxed);
         let held = hold();
-        let installing = &updates.installing;
-        let install = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
-            installing.store(true, Ordering::Relaxed);
-        });
-        let started = Instant::now();
+        // The first wait check sees no update. It starts installing before the
+        // retry while the same lock still blocks the pass.
+        updates.installing.store(false, Ordering::Relaxed);
+        updates.start_after_check.store(true, Ordering::Relaxed);
         let (code, output) = exit(&request.execute(proceed));
         assert_eq!(code, 5, "{output}");
         assert_eq!(output["error"]["code"], "update_in_progress");
-        assert!(started.elapsed() < Duration::from_secs(2));
-        install.join().unwrap();
+        assert_eq!(output["error"]["message"], sync::UPDATE_PENDING);
+        assert!(service.reports().is_empty());
         drop(held);
         // The pass let go of the slot and the workspace.
         drop(hold_sync_slot());
@@ -1403,6 +1522,47 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
 }
 
 #[test]
+fn a_held_script_is_reported_without_counting_an_unwritten_skill_as_pulled() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    f.project["governed"] = json!(false);
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    let docs = b"# Review skill\n";
+    let script = b"#!/bin/sh\necho fixture\n";
+    let id = uuid::Uuid::new_v4().to_string();
+    let resource = json!({
+        "resourceId":id,"projectId":project,"kind":"skill","source":"shared",
+        "logicalPath":"fixture","revision":1,"deleted":false,"access":{"mode":"read"},
+        "files":[
+            {"path":"SKILL.md","hash":db::blob(docs).unwrap(),"size":docs.len(),"executable":false},
+            {"path":"scripts/check.sh","hash":db::blob(script).unwrap(),"size":script.len(),"executable":true}
+        ]
+    });
+    service.answer(
+        "GET /v2/sync/pull",
+        json!({
+            "events":[{"resource":resource,"conflicts":[],"related":[],"activity":null}],
+            "cursor":1,"hasMore":false,"policyRevision":1,"requests":[],"presence":[]
+        }),
+    );
+
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &project]).unwrap();
+    let (code, result) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{result}");
+    assert_eq!(result["projects"][0]["pulled"], 0);
+    let held = &result["projects"][0]["held"][0];
+    assert_eq!(held["resourceId"], id);
+    assert_eq!(held["scripts"], json!(["scripts/check.sh"]));
+    assert!(!f.root.join(".agents/skills/fixture").exists());
+    let report = service.reports().pop().unwrap();
+    assert_eq!(report["outcome"], "held");
+    assert_eq!(report["projects"][0]["written"], 0);
+    assert_eq!(report["projects"][0]["held"], 1);
+}
+
+#[test]
 fn a_refused_upload_is_an_error_of_its_project() {
     let mut f = Fixture::new();
     fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
@@ -1643,14 +1803,14 @@ fn a_report_fits_the_protocol_limits() {
 fn orka_version_names_the_app_version_and_sync_contract() {
     assert_eq!(
         version(),
-        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 1})
+        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 2})
     );
     assert_eq!(
         printed(&["--orka-version"]),
         (
             Some(0),
             format!(
-                "{{\"syncContract\":1,\"version\":\"{}\"}}\n",
+                "{{\"syncContract\":2,\"version\":\"{}\"}}\n",
                 env!("CARGO_PKG_VERSION")
             ),
             String::new()

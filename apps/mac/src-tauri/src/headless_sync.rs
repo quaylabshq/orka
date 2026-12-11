@@ -3,7 +3,7 @@
 //! first. Both run before the Tauri builder, so they never open a window. A
 //! bare `--orka-sync` keeps its old behaviour in `main`.
 use crate::{
-    auth, db, projects, session_cleanup,
+    db, projects, session_cleanup,
     sync::{self, shorten},
     updates,
 };
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 /// The version of the `--orka-sync` contract this app keeps: its flags, exit
 /// codes and JSON. thencee reads it with `--orka-version` before delegating.
-const SYNC_CONTRACT: u32 = 1;
+const SYNC_CONTRACT: u32 = 2;
 
 const USAGE: &str = "Usage: --orka-sync [--json] [--expect-account <uuid>] [--expect-service <url>] [--project <uuid>] [--wait <seconds>]";
 
@@ -362,7 +362,9 @@ impl Request {
 /// that fails or takes too long changes nothing.
 async fn report(scope: &Scope, projects: &[ProjectRun], error: Option<&str>) {
     let send = async {
-        let instance = auth::capabilities(scope.service.clone()).await?;
+        let instance = crate::host::get()
+            .capabilities(scope.service.clone())
+            .await?;
         if instance["syncHeartbeat"] != 1 {
             return Ok(());
         }
@@ -387,7 +389,7 @@ async fn report(scope: &Scope, projects: &[ProjectRun], error: Option<&str>) {
 /// The report of a run: the API's `syncReportRequest`, in
 /// `packages/protocol/src/sync.ts` of orka-api. `written` counts what the pull
 /// brought and applied, and `failed` the project's items with an error. The
-/// app keeps no count of unchanged or held files, so those stay 0. A pass
+/// app keeps no count of unchanged files, so that count stays 0. A pass
 /// that left a project with errors failed too, and reports the first of them.
 fn report_body(device: &str, projects: &[ProjectRun], error: Option<&str>) -> Value {
     let error = error.or_else(|| {
@@ -403,14 +405,17 @@ fn report_body(device: &str, projects: &[ProjectRun], error: Option<&str>) -> Va
                 "projectId": run.summary["id"],
                 "written": run.summary["pulled"],
                 "unchanged": 0,
-                "held": 0,
+                "held": run.summary["held"].as_array().map_or(0, Vec::len),
                 "failed": run.failed,
             })
         })
         .collect::<Vec<_>>();
+    let held = projects
+        .iter()
+        .any(|project| project["held"].as_u64().unwrap_or_default() > 0);
     json!({
         "deviceId": device,
-        "outcome": if error.is_some() { "failed" } else { "synced" },
+        "outcome": if error.is_some() { "failed" } else if held { "held" } else { "synced" },
         "projects": projects,
         "error": error.map(|error| shorten(error, 500)),
     })
@@ -459,19 +464,43 @@ fn summary(
                 .filter(|error| seen.insert(error.clone()))
                 .map(Value::from)
                 .collect();
-            Ok(ProjectRun {
-                summary: json!({
+            let held = db::rows(&db, "SELECT json_extract(b.value,'$.pendingSkillScripts')
+                FROM bindings b JOIN resources r ON r.id=b.id AND r.project=b.project
+                WHERE b.project=? AND json_extract(r.value,'$.access.mode') IS NOT 'hidden'
+                  AND json_extract(r.value,'$.deleted') IS NOT 1
+                  AND json_extract(b.value,'$.pendingSkillScripts.revision')=json_extract(r.value,'$.revision')
+                ORDER BY b.id", &[&id])?;
+            let mut summary = json!({
                     "id": id,
                     "name": projects::display_name(project),
                     "pulled": moved.pulled,
                     "pushed": moved.pushed,
                     "conflicts": conflicts,
                     "errors": errors,
-                }),
-                failed,
-            })
+            });
+            if !held.is_empty() {
+                summary["held"] = json!(held);
+            }
+            Ok(ProjectRun { summary, failed })
         })
         .collect()
+}
+
+pub(crate) async fn standalone_summary(
+    account: &str,
+    origin: &str,
+    project: &str,
+    headless: &sync::Headless,
+) -> db::Result<Value> {
+    let scope = Scope {
+        cache: db::CacheScope::current()?,
+        account: account.to_owned(),
+        service: origin.to_owned(),
+    };
+    let projects = summary(&scope, Some(project), headless)?;
+    let ok = !projects.is_empty() && projects.iter().all(|run| run.failed == 0);
+    report(&scope, &projects, None).await;
+    Ok(json!({"ok":ok,"projects":projects.into_iter().map(|run| run.summary).collect::<Vec<_>>() }))
 }
 
 /// Prints the result, as one JSON line on stdout with `--json`, and returns

@@ -1855,6 +1855,8 @@ fn divergent_skill_recovery_preserves_queued_bytes_before_removing_uploads() {
 fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
+    let service = "https://service.example";
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let directory = f.root.join(".agents/skills/test-skill");
     fs::create_dir_all(directory.join("scripts")).unwrap();
     fs::write(directory.join("SKILL.md"), "skill").unwrap();
@@ -1865,8 +1867,26 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     )
     .unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    f.accept(&f.resources()[0]);
+    let accepted = f.accept(&f.resources()[0]);
     let mirror = f.root.join(".claude/skills/test-skill");
+    assert!(!mirror.join("scripts/run.sh").exists());
+    let owner = db::get(&f.db, "user").unwrap();
+    let marker = orka_sync::skill_scripts::marker(
+        &db::home().unwrap(),
+        [
+            service,
+            owner.as_str().unwrap(),
+            f.project["id"].as_str().unwrap(),
+            accepted["resourceId"].as_str().unwrap(),
+        ],
+        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(
+            &accepted,
+        )),
+        "approved",
+    );
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(marker, b"yes").unwrap();
+    sync::materialize(&f.db, &f.project, &accepted).unwrap();
     assert_eq!(
         fs::read(directory.join("scripts/run.sh")).unwrap(),
         fs::read(mirror.join("scripts/run.sh")).unwrap()

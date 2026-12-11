@@ -3,9 +3,10 @@ use crate::api::Api;
 use crate::apply::{self, Outcome, State};
 use crate::config;
 use crate::desktop;
+use crate::download_cache::{self, Cache};
 use crate::error::{Error, Result};
 use crate::exclude;
-use crate::files::digest;
+use crate::files::{self, digest};
 use crate::git;
 use crate::layout::{self, Target, Unit};
 use crate::memory;
@@ -18,34 +19,107 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn pull() -> Result<Output> {
+pub fn pull(json: bool) -> Result<Output> {
     desktop::refuse_writes()?;
     let mut signed = Signed::load(linked_here()?.as_deref())?;
     let root = current_checkout()?;
-    let link = config::link_for(&root)?.ok_or_else(|| {
+    let link = need_link(&root)?;
+    let account = signed
+        .account()?
+        .ok_or("The sign-in did not identify an account.")?;
+    receive(&root, &link, &signed, &account, json, false, || Ok(()))
+}
+
+pub(super) fn need_link(root: &Path) -> Result<config::Link> {
+    config::link_for(root)?.ok_or_else(|| {
         Error::failed("This checkout isn't linked to a project. Run `thencee link` first.")
-    })?;
+    })
+}
+
+pub(super) fn check_link(link: &config::Link, signed: &Signed, account: &str) -> Result<()> {
     if link.server != signed.credential.server {
         return Err(Error::failed(format!(
             "This checkout is linked on {}, but thencee is signed in to {}. Run `thencee link` again.",
             link.server, signed.credential.server
         )));
     }
-    if let Some(linked) = &link.account_id {
-        if signed.account()?.is_some_and(|account| &account != linked) {
-            return Err(Error::failed(
-                "This checkout was linked by another account. Run `thencee link` again.",
-            ));
-        }
+    if link
+        .account_id
+        .as_deref()
+        .is_some_and(|linked| account != linked)
+    {
+        return Err(Error::failed(
+            "This checkout was linked by another account. Run `thencee link` again.",
+        ));
     }
-    let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
+    Ok(())
+}
+
+pub(super) fn receive(
+    root: &Path,
+    link: &config::Link,
+    signed: &Signed,
+    account: &str,
+    json: bool,
+    full: bool,
+    before_apply: impl Fn() -> Result<()>,
+) -> Result<Output> {
+    check_link(link, signed, account)?;
+    if uuid::Uuid::parse_str(&link.project_id).is_err() {
+        return Err(Error::failed(
+            "This checkout's project ID is invalid. Run `thencee link` again.",
+        ));
+    }
+    check_git_folder(root)?;
+    // Lock before reading the feed. Otherwise a slow request for an older
+    // snapshot could finish after a newer pull and put old files back.
+    let _pulling = apply::hold(root)?;
+    if config::link_for(root)?.as_ref() != Some(link) {
+        return Err(Error::failed(
+            "The checkout link changed. Run thencee pull again.",
+        ));
+    }
+    super::engine::check_basic_owner(root)?;
+    let session = signed.saved_session();
+    let authorization = session.and_then(|session| {
+        crate::hook_context::authorization(session, &link.project_id)
+            .ok()
+            .flatten()
+    });
+    let snapshot = snapshot::fetch(&signed.api, &link.project_id, session)?;
+    let held_memory = snapshot.held_memory;
     let source = json!(link.source_id);
     let resources: Vec<Value> = snapshot
         .resources
         .into_iter()
         .filter(|resource| matches!(resource["kind"].as_str(), Some("memory" | "skill" | "plan")))
         .collect();
-    let mut plan = layout::plan(&root, &resources, &source, snapshot.governed);
+    let mut plan = layout::plan(root, &resources, &source, snapshot.governed);
+
+    let previous = apply::load(root)?
+        .map(|record| record.for_project(&link.project_id))
+        .unwrap_or_default();
+    // The feed keeps a deleted item as a tombstone for everyone who can still
+    // read it. An item that is simply missing, because access was hidden or
+    // the grant narrowed, keeps its files, as in the app.
+    let deleted: BTreeSet<String> = resources
+        .iter()
+        .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
+        .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
+        .collect();
+    // The service scopes resource IDs to projects, but the checkout record
+    // can associate each ID with only one project.
+    if let Some(id) = plan
+        .units
+        .iter()
+        .filter_map(|unit| unit.resource_id.as_deref())
+        .chain(deleted.iter().map(String::as_str))
+        .find(|id| previous.project_of(id) != previous.project_id)
+    {
+        return Err(Error::failed(format!(
+            "Resource {id} is already recorded for another project. Link this project in a separate checkout and pull there. The files and pull record in this checkout were left unchanged."
+        )));
+    }
 
     let mut sizes = HashMap::new();
     for file in resources
@@ -68,17 +142,27 @@ pub fn pull() -> Result<Output> {
         })
         .filter_map(|r| r["files"][0]["hash"].as_str().map(str::to_owned))
         .collect();
+    let held = crate::approvals::hold(&signed.api.server, account, link, &plan.units, json)?;
+    plan.units.retain(|unit| !held.contains(unit));
+    let cache = Cache::open(&signed.api.server, account, &link.project_id);
     let Downloads {
         mut content,
         unusable,
     } = download(
         &signed.api,
         &link.project_id,
-        &root,
+        root,
         &plan.units,
         &catalog_hashes,
         &sizes,
+        DownloadPolicy {
+            cache: cache.as_ref(),
+            full,
+        },
     )?;
+    if let Some(cache) = cache {
+        cache.trim();
+    }
     let texts: HashMap<String, String> = catalog_hashes
         .iter()
         .filter_map(|hash| {
@@ -103,7 +187,10 @@ pub fn pull() -> Result<Output> {
         review: false,
     });
 
-    let previous = apply::load(&root)?.unwrap_or_default();
+    // Without its record, every file here is yours. With it, the items that
+    // a pull for another project put here stay that project's.
+    before_apply()?;
+    apply::ready_own_folder(root)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan
         .units
@@ -113,25 +200,98 @@ pub fn pull() -> Result<Output> {
     places.extend(previous.items.keys().cloned());
     places.extend(previous.files.keys().cloned());
     places.extend(previous.staged.keys().cloned());
-    let tracked = git::tracked(&root, &pathspecs(&places))?;
-    // The feed keeps a deleted item as a tombstone for everyone who can still
-    // read it. An item that is simply missing, because access was hidden or
-    // the grant narrowed, keeps its files, as in the app.
-    let deleted: BTreeSet<String> = resources
-        .iter()
-        .filter(|resource| resource["deleted"] == true && resource["access"]["mode"] != "hidden")
-        .filter_map(|resource| resource["resourceId"].as_str().map(str::to_owned))
+    let tracked = git::tracked(root, &pathspecs(&places))?;
+    let decisions = apply::decide(root, &plan.units, &content, &previous, &tracked);
+    // The record names the checkout's ID, so it stays the checkout's when the
+    // checkout moves.
+    let found = apply::checkout_id(root);
+    let id = found
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    // Before anything is written, the record says what will be, so a pull
+    // that stops before it saves its record again still knows which files
+    // it wrote. A pull that can't save it changes nothing.
+    let mut record = previous.clone();
+    record.root = root.to_string_lossy().into_owned();
+    record.checkout = Some(id.clone());
+    record.project_id = link.project_id.clone();
+    record.source_id = link.source_id.clone();
+    record.pending = Some(decisions.pending.clone());
+    before_apply()?;
+    apply::save(root, &record).map_err(|error| {
+        Error::failed(format!(
+            "{}. A pull saves its record there before it writes anything, so this one changed nothing.",
+            error.message.trim_end_matches('.')
+        ))
+    })?;
+    // Read at the start of the pull, so this fails only if the file changed.
+    let linked: Vec<PathBuf> = config::links()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|link| PathBuf::from(link.root))
         .collect();
+    // And Git's exclude file hides each file before it is written. Files
+    // that thencee wrote and that a pull replaces are checked against what
+    // they hold now, so they stay hidden. A pull that can't update it stops,
+    // and its record goes back to what it was, so it changed nothing. Paths
+    // it leaves visible are named with the update after the pull's.
+    let mut early = Vec::new();
+    if exclude::link(root).is_none() && decisions.pending != apply::Pending::default() {
+        let hidden = excluded(&record.clone().settled(|_, _| apply::Found::Same), &tracked);
+        let update = exclude::update(root, &hidden, &linked, |checkout| {
+            recorded(checkout, root, &previous)
+        })
+        .map_err(|error| {
+            // Without a record before, one with no root is none.
+            let _ = apply::save(root, &previous);
+            Error::failed(format!(
+                "Couldn't update Git's exclude file: {}. A pull hides each file there before it writes it, so this one changed nothing.",
+                error.message.trim_end_matches('.')
+            ))
+        })?;
+        early = update.visible;
+    }
     let mut warnings = Vec::new();
     // Before anything lands in `.thencee/`.
-    if let Err(error) = exclude::hide_own(&root, &tracked) {
+    if let Err(error) = exclude::hide_own(root, &tracked) {
         warnings.push(format!(
             "Couldn't write {}: {}. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
             exclude::OWN_IGNORE,
             error.message.trim_end_matches('.')
         ));
     }
-    let mut report = apply::apply(&root, &plan.units, &content, &previous, &tracked, &deleted)?;
+    let mut unmarked = None;
+    let checkout = match found {
+        Some(_) => Some(id),
+        None => match apply::mark(root, &id) {
+            Ok(true) => Some(id),
+            Ok(false) => {
+                unmarked = Some(format!(
+                    "{} doesn't hold an ID, and thencee never replaces it, so the record of this pull names only this folder: if you move the checkout, its next pull has no record. Delete that file, and the next pull gives the checkout an ID.",
+                    apply::CHECKOUT_ID
+                ));
+                None
+            }
+            Err(error) => {
+                unmarked = Some(format!(
+                    "Couldn't give this checkout an ID: {}. So the record of this pull names only this folder: if you move the checkout, its next pull has no record.",
+                    error.message.trim_end_matches('.')
+                ));
+                None
+            }
+        },
+    };
+    // Each pull that can't says so, but once while it stays that way.
+    warnings.extend(unmarked.filter(|_| !previous.unmarked));
+    let mut report = apply::apply(
+        root,
+        &plan.units,
+        &content,
+        &previous,
+        decisions,
+        &tracked,
+        &deleted,
+    )?;
     // A file that couldn't be downloaded fails only the items that need it.
     for (unit, outcome) in plan.units.iter().zip(&mut report.outcomes) {
         let reason = unit.files.iter().find_map(|file| {
@@ -142,27 +302,39 @@ pub fn pull() -> Result<Output> {
             *message = reason;
         }
     }
+    report.absent.retain(|path| !held.kept_path(path));
     report.state.root = root.to_string_lossy().into_owned();
+    report.state.unmarked = checkout.is_none();
+    report.state.checkout = checkout;
     report.state.project_id = link.project_id.clone();
     report.state.source_id = link.source_id.clone();
     report.state.pulled_at = now();
-    apply::save(&root, &report.state)?;
+    stop_for_tests();
+    apply::save(root, &report.state)?;
+    if let Err(error) = crate::hook_context::refresh(
+        root,
+        link,
+        account,
+        &resources,
+        &held_memory,
+        &texts,
+        authorization.as_ref(),
+    ) {
+        warnings.push(format!(
+            "Couldn't refresh local prompt context: {}",
+            error.message
+        ));
+    }
 
     let hidden = excluded(&report.state, &tracked);
-    // Read at the start of the pull, so this fails only if the file changed.
-    let linked: Vec<PathBuf> = config::links()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|link| PathBuf::from(link.root))
-        .collect();
-    let update = match exclude::link(&root) {
+    let update = match exclude::link(root) {
         // Such a file stays as it is, however many pulls run.
         Some(link) => Err(format!(
             "Left Git's exclude file alone: {} is a link, which other repositories may share. The files thencee pulls outside .thencee/ show as untracked, and `git add -A` would add them.",
             display(&link)
         )),
-        None => exclude::update(&root, &hidden, &linked, |checkout| {
-            recorded(checkout, &root, &report.state)
+        None => exclude::update(root, &hidden, &linked, |checkout| {
+            recorded(checkout, root, &report.state)
         })
         .map_err(|error| {
             format!(
@@ -171,7 +343,7 @@ pub fn pull() -> Result<Output> {
             )
         }),
     };
-    let exclusion = match update {
+    let mut exclusion = match update {
         Ok(update) => {
             if update.unlocked {
                 warnings.push(
@@ -180,7 +352,7 @@ pub fn pull() -> Result<Output> {
             }
             for path in &update.missing {
                 warnings.push(format!(
-                    "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it, then pull. If you deleted it, run `git worktree prune`.",
+                    "A worktree of this repository is missing at {}. If you moved it, run `git worktree repair` in it (Git 2.29 or later) or move it back, then pull. If you deleted it, run `git worktree prune`.",
                     display(path)
                 ));
             }
@@ -197,21 +369,26 @@ pub fn pull() -> Result<Output> {
             }
         }
     };
-    Ok(summary(
-        &link,
-        &root,
+    exclusion.visible.extend(early);
+    exclusion.visible.sort();
+    exclusion.visible.dedup();
+    let mut output = summary(
+        link,
+        root,
         snapshot.governed,
         &plan,
         &report,
         exclusion,
         warnings,
-    ))
+    );
+    held.append_to(&mut output);
+    Ok(output)
 }
 
-/// What thencee wrote or staged in `checkout`, by path with its hash, from
-/// the record of its last pull there: for `root`, the pull just made.
-/// `None` when there is no record it can read.
-fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<String, String>> {
+/// The record of the last pull in `checkout`, as far as its block in Git's
+/// exclude file goes: for `root`, `state`. `None` when there is no record it
+/// can read.
+fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<exclude::Recorded> {
     let other: State;
     let state = if checkout == root {
         state
@@ -219,14 +396,15 @@ fn recorded(checkout: &Path, root: &Path, state: &State) -> Option<BTreeMap<Stri
         other = apply::load(checkout).ok()??;
         &other
     };
-    Some(
-        state
+    Some(exclude::Recorded {
+        root: PathBuf::from(&state.root),
+        files: state
             .files
             .iter()
             .chain(&state.staged)
             .map(|(path, hash)| (path.clone(), hash.clone()))
             .collect(),
-    )
+    })
 }
 
 /// What Git doesn't need to see: thencee's own folder, and each file it
@@ -292,6 +470,11 @@ struct Downloads {
     unusable: HashMap<String, String>,
 }
 
+struct DownloadPolicy<'a> {
+    cache: Option<&'a Cache>,
+    full: bool,
+}
+
 /// Gets the bytes for every file to write, reusing matching local copies and
 /// downloading each remaining blob once. Files that can't be used are left
 /// out, with the reason, so only the items that need them fail.
@@ -302,26 +485,26 @@ fn download(
     units: &[Unit],
     extra: &BTreeSet<String>,
     sizes: &HashMap<String, u64>,
+    policy: DownloadPolicy<'_>,
 ) -> Result<Downloads> {
     let mut local: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for unit in units {
         for (file, incoming) in unit.files.iter().zip(unit.incoming_files()) {
             local
-                .entry(file.hash.as_str())
+                .entry(&file.hash)
                 .or_default()
                 .extend([file.path.clone(), incoming.path]);
         }
     }
-    let mut content = HashMap::new();
-    let mut unusable = HashMap::new();
-    for hash in local
+    let hashes = local
         .keys()
         .copied()
         .chain(extra.iter().map(String::as_str))
-    {
-        if content.contains_key(hash) || unusable.contains_key(hash) {
-            continue;
-        }
+        .collect::<BTreeSet<_>>();
+    let mut content = HashMap::new();
+    let mut unusable = HashMap::new();
+    let mut needed = Vec::new();
+    for hash in hashes {
         let Some(&size) = sizes.get(hash) else {
             unusable.insert(
                 hash.to_owned(),
@@ -329,23 +512,61 @@ fn download(
             );
             continue;
         };
-        // Only a regular file of the right size is read: never a symlink,
-        // a pipe or a device, which could block or never end.
-        let reused = local.get(hash).into_iter().flatten().find_map(|path| {
-            let path = root.join(path);
-            let metadata = fs::symlink_metadata(&path).ok()?;
-            if !metadata.is_file() || metadata.len() != size {
-                return None;
+        if !download_cache::blob_hash(hash) {
+            unusable.insert(
+                hash.to_owned(),
+                "The service gave an invalid blob hash".to_owned(),
+            );
+            continue;
+        }
+        if size > crate::api::MAX_BLOB {
+            unusable.insert(
+                hash.to_owned(),
+                "It is larger than the service allows".to_owned(),
+            );
+            continue;
+        }
+        if !policy.full {
+            let reused = local
+                .get(hash)
+                .into_iter()
+                .flatten()
+                .find_map(|path| {
+                    let path = root.join(path);
+                    let metadata = fs::symlink_metadata(&path).ok()?;
+                    if !metadata.is_file() || metadata.len() != size {
+                        return None;
+                    }
+                    let bytes = fs::read(&path).ok()?;
+                    orka_sync::blob_matches(&bytes, hash, size).then_some(bytes)
+                })
+                .or_else(|| policy.cache?.read(hash, size));
+            if let Some(bytes) = reused {
+                content.insert(hash.to_owned(), bytes);
+                continue;
             }
-            let bytes = fs::read(&path).ok()?;
-            (digest(&bytes) == hash).then_some(bytes)
-        });
-        let fetched = match reused {
+        }
+        needed.push((hash, size));
+    }
+    let supported = !needed.is_empty()
+        && api
+            .get("/v2/instance")
+            .is_ok_and(|instance| instance["blobLinks"] == 1);
+    let hashes = needed.iter().map(|(hash, _)| *hash).collect::<Vec<_>>();
+    let links = api.blob_links(project, &hashes, supported);
+    for (hash, size) in needed {
+        let fetched = match links
+            .get(hash)
+            .and_then(|url| api.signed_blob(url, project, hash, size))
+        {
             Some(bytes) => Ok(bytes),
             None => api.blob(project, hash, size)?,
         };
         match fetched {
             Ok(bytes) => {
+                if let Some(cache) = policy.cache {
+                    cache.write(hash, &bytes);
+                }
                 content.insert(hash.to_owned(), bytes);
             }
             Err(reason) => {
@@ -375,6 +596,38 @@ fn rank(outcome: &Outcome) -> u8 {
     }
 }
 
+/// Debug builds stop here, before the pull saves its record again, when
+/// `THENCEE_TEST_STOP` is set, as a pull killed after it wrote its files
+/// would, since tests can't time a kill. They exit with 9, as no run
+/// otherwise does.
+fn stop_for_tests() {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("THENCEE_TEST_STOP").is_some() {
+        std::process::exit(9);
+    }
+}
+
+/// Stops a pull that can't write where it keeps its record and Git's
+/// exclude file, in the checkout's Git folder, which some agent sandboxes
+/// protect, before it changes anything. Git would see the files of a pull
+/// that can't update the exclude file.
+fn check_git_folder(root: &Path) -> Result<()> {
+    let mut folders = vec![apply::record_folder(root)?];
+    // An exclude file that is a link is left alone.
+    if exclude::link(root).is_none() {
+        folders.extend(git::exclude_file(root)?.parent().map(Path::to_path_buf));
+    }
+    for folder in folders {
+        files::writable(&folder).map_err(|error| {
+            Error::failed(format!(
+                "Can't write to {}: {error}. thencee needs to write to this checkout's Git folder, where it keeps its record of each pull and Git's exclude file, so it changed nothing. If a sandbox protects that folder, as some agent sandboxes do, run thencee outside it or allow it to write there, then pull again.",
+                display(&folder)
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 fn summary(
     link: &config::Link,
     root: &Path,
@@ -389,6 +642,10 @@ fn summary(
     let mut items: BTreeMap<(layout::Kind, String), &Outcome> = BTreeMap::new();
     let mut staged = Vec::new();
     let mut failed = Vec::new();
+    // Staged copies from earlier pulls that still wait. A copy of yours that
+    // has the incoming version is named once, with the files of yours that
+    // have the team's text.
+    let mut waiting = 0;
     for (unit, outcome) in plan.units.iter().zip(&report.outcomes) {
         if let Some(id) = &unit.resource_id {
             let entry = items.entry((unit.kind, id.clone())).or_insert(outcome);
@@ -397,15 +654,18 @@ fn summary(
             }
         }
         match outcome {
-            Outcome::Staged(staging) => staged.push(json!({
-                "title": unit.title,
-                "path": unit.path,
-                "incoming": unit.incoming(),
-                "reason": staging.reason.key(),
-                "detail": staging.reason.describe(),
-                "localCopy": staging.beside,
-                "stagedBefore": staging.again,
-            })),
+            Outcome::Staged(staging) => {
+                waiting += usize::from(staging.again && !staging.yours);
+                staged.push(json!({
+                    "title": unit.title,
+                    "path": unit.path,
+                    "incoming": unit.incoming(),
+                    "reason": staging.reason.key(),
+                    "detail": staging.reason.describe(),
+                    "localCopy": staging.beside,
+                    "stagedBefore": staging.again,
+                }))
+            }
             Outcome::Failed(reason) => {
                 failed.push(json!({"title":unit.title,"path":unit.path,"reason":reason}))
             }
@@ -490,23 +750,32 @@ fn summary(
     if review.peek().is_some() {
         text.push_str("Staged for review:\n");
         for item in review {
+            // Only a file you deleted has another reason: one Git tracks, or
+            // one you deleted while the pull ran.
+            let why = match item["reason"].as_str() {
+                Some("review") => String::new(),
+                _ => format!(" ({})", item["detail"].as_str().unwrap_or_default()),
+            };
             text.push_str(&format!(
-                "  {}: the team version is at {}\n",
+                "  {}: the team version is at {}{why}\n",
                 item["path"].as_str().unwrap_or_default(),
                 item["incoming"].as_str().unwrap_or_default()
             ));
         }
     }
-    if !report.yours.is_empty() {
-        text.push_str("Already the team version, but not written by thencee, so left as yours:\n");
-        for path in &report.yours {
+    // Files of yours with the team's text are named once too, by the pull
+    // that finds them.
+    let mut yours = report
+        .yours
+        .iter()
+        .filter(|path| !report.yours_before.contains(*path))
+        .peekable();
+    if yours.peek().is_some() {
+        text.push_str("Already the team version, but thencee has no record of writing these. If an earlier pull wrote them, delete them and pull again:\n");
+        for path in yours {
             text.push_str(&format!("  {path}\n"));
         }
     }
-    let waiting = staged
-        .iter()
-        .filter(|item| item["stagedBefore"] == true)
-        .count();
     if waiting > 0 {
         text.push_str(&format!(
             "{waiting} incoming version{} from earlier pulls still wait{} next to your files.\n",

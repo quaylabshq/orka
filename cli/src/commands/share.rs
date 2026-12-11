@@ -16,8 +16,9 @@ use crate::sources;
 use reqwest::Method;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
+    io::{self, Write},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -63,6 +64,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         Some(_) => checkout_of(&start)?,
         None => current_checkout()?,
     };
+    let _checkout = crate::apply::hold(&root)?;
     let link = config::link_for(&root)?;
     let mut signed = Signed::load(link.as_ref().map(|link| link.server.as_str()))?;
     // The stored grant may be older than the connection's, and
@@ -103,15 +105,22 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         None => sources::matching_source(row, &root, &git::remotes(&root).keys)?
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
-    let snapshot = snapshot::fetch(&signed.api, &project_id)?;
+    let snapshot = snapshot::fetch(&signed.api, &project_id, signed.saved_session())?;
+    let governed = snapshot.governed || row["governed"] == true;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
-    let sources = context_sources(&root, &here, &snapshot)?;
-    let resource = resource(
+    let sources = context_sources(
+        &root,
+        &here,
+        (&project_id, governed),
+        link.as_ref().map(|link| link.project_id.as_str()),
+        &snapshot,
+    )?;
+    let mut resource = resource(
         &project_id,
         source_id.as_deref(),
         &local,
         &snapshot,
-        &sources,
+        &sources.ids,
     );
     let resource_id = resource["resourceId"]
         .as_str()
@@ -166,6 +175,11 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             category_words(&resource)
         )));
     }
+    let warnings = sources.missing(&title, governed)?;
+    for warning in &warnings {
+        let _ = writeln!(io::stderr(), "Note: {}", one_line(warning));
+    }
+    keep_sources(&mut resource, &snapshot, governed)?;
     let require_approval = mode.as_deref() == Some("suggest");
     let account = signed.account()?.unwrap_or_default();
     let device = signed.device()?;
@@ -262,6 +276,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
             "baseRevision": base,
             "publicationMode": mode,
             "request": result["request"],
+            "warnings": warnings,
         }),
     ))
 }
@@ -301,31 +316,153 @@ pub fn resource(
     resources::publication_resource(project, &resource)
 }
 
-/// The shared items the service counts as sources of a share, so that what
-/// you write from restricted items stays restricted. The app adds the items
-/// it showed an assistant (`governance::prepare_context`, recorded as
-/// `exposedSources` and added in `indexer::scanned_sources`). thencee counts
-/// the items its pulls wrote into this checkout, or staged and you took, by
-/// the same rule: current memories nothing supersedes whose scope holds
-/// `cwd`, skills, and instruction files in `cwd` or a folder above it. Plans
-/// don't count.
-fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Result<Vec<String>> {
-    let pulled = apply::load(root)?.unwrap_or_default();
-    let mut candidates: BTreeSet<&str> = pulled.items.values().map(String::as_str).collect();
-    // An instruction file you took since the last pull staged it: the next
-    // pull records it with the items.
-    for resource in &snapshot.resources {
-        let place = resource["logicalPath"]
-            .as_str()
-            .and_then(|path| path.strip_prefix("instructions/"));
-        let (Some(id), Some(place)) = (resource["resourceId"].as_str(), place) else {
-            continue;
+/// The shared items a share names as its sources, and the ones an assistant
+/// here may draw on that it can't name.
+struct Sources {
+    ids: Vec<String>,
+    /// Whether this checkout has no record of what thencee pulled here,
+    /// though a pull wrote here.
+    unrecorded: bool,
+    /// Where thencee pulled items that could count and that the project no
+    /// longer shows you, as when you can no longer read them.
+    unreadable: Vec<String>,
+    /// Where thencee pulled items that could count and that the team
+    /// deleted.
+    deleted: Vec<String>,
+}
+
+impl Sources {
+    /// What to say about the sources a share of `title` can't name. In a
+    /// `governed` project leaving out a source could let more people read
+    /// the share, so it stops instead, but for items the team deleted,
+    /// which the app leaves out too. Elsewhere every member can read every
+    /// item, so it only says so.
+    fn missing(&self, title: &str, governed: bool) -> Result<Vec<String>> {
+        let title = one_line(title);
+        // What they are, and the words that refer to them.
+        let named = |paths: &[String]| match paths {
+            [path] => (
+                format!("the shared item thencee pulled to {path}"),
+                "it",
+                "a source",
+            ),
+            _ => (
+                format!("the shared items thencee pulled to {}", paths.join(", ")),
+                "them",
+                "sources",
+            ),
         };
-        let staged = pulled.staged.get(&format!("{place}.incoming"));
-        if resource["kind"] == "memory" && staged.is_some_and(|hash| holds(root, place, hash)) {
-            candidates.insert(id);
+        if governed && self.unrecorded {
+            return Err(Error::failed(format!(
+                "Can't share “{title}”: this checkout has no record of what thencee pulled here, so it can't name the shared items an assistant here may draw on, and leaving them out could let more people read “{title}”. thencee sent nothing. To fix it, pull: it names the files it has no record of writing. Move those and .thencee/ aside, pull again, then share."
+            )));
+        }
+        if governed && !self.unreadable.is_empty() {
+            let (what, it, source) = named(&self.unreadable);
+            return Err(Error::failed(format!(
+                "Can't share “{title}”: you can no longer read {what}, so thencee can't name {it} as {source}, and leaving {it} out could let more people read “{title}”. thencee sent nothing. If “{title}” doesn't draw on {it}, delete what thencee pulled there, pull, then share again."
+            )));
+        }
+        let mut warnings = Vec::new();
+        if self.unrecorded {
+            warnings.push("This checkout has no record of what thencee pulled here, so the share names none of the shared items an assistant here may draw on. Outside a governed project every member can read every item, so that changes no one's access.".to_owned());
+        }
+        if !self.unreadable.is_empty() {
+            let (what, it, source) = named(&self.unreadable);
+            warnings.push(format!(
+                "The project no longer shows you {what}, so the share doesn't name {it} as {source}. Outside a governed project every member can read every item, so that changes no one's access."
+            ));
+        }
+        if !self.deleted.is_empty() {
+            let (what, it, source) = named(&self.deleted);
+            warnings.push(format!(
+                "The team deleted {what}, so, as in Orka for Mac, the share doesn't name {it} as {source}."
+            ));
+        }
+        Ok(warnings)
+    }
+}
+
+/// Whether an item thencee pulled to `path` could count as a source of a
+/// share from `cwd`, as far as its place says: a skill, a memory, or an
+/// instruction file in `cwd` or a folder above it. Plans don't count.
+fn could_count(root: &Path, cwd: &Path, path: &str) -> bool {
+    let within = |folder: &str| path.starts_with(&format!("{folder}/"));
+    if SKILL_FOLDERS.iter().any(|folder| within(folder)) || within(memory::MEMORY_DIR) {
+        return true;
+    }
+    Path::new(path)
+        .file_name()
+        .is_some_and(|name| INSTRUCTION_NAMES.iter().any(|known| name == *known))
+        && instruction_counts(root, cwd, path)
+}
+
+/// Whether the instruction file at `path` counts for an assistant in `cwd`:
+/// one in `cwd` or a folder above it, where the app looks for them.
+fn instruction_counts(root: &Path, cwd: &Path, path: &str) -> bool {
+    memory::discoverable(Path::new(path))
+        && files::safe_relative(path).is_ok_and(|path| {
+            root.join(path)
+                .parent()
+                .is_some_and(|folder| cwd.starts_with(folder))
+        })
+}
+
+/// The shared items the service counts as sources of a share to `project`,
+/// so that what you write from restricted items stays restricted. The app
+/// adds the items it showed an assistant (`governance::prepare_context`,
+/// recorded as `exposedSources` and added in `indexer::scanned_sources`).
+/// thencee counts the items here that pulls for `project` wrote or
+/// recorded, or staged and you took, by the same rule: current memories
+/// nothing supersedes whose scope holds `cwd`, skills, and instruction files
+/// in `cwd` or a folder above it. Plans don't count. It also finds the ones
+/// it can't name: all of them, when it has no record of what it pulled here,
+/// and those the project no longer shows you or that the team deleted. Like
+/// the app, which keeps them for each project, it counts none that a pull
+/// for another project put here, and, without a record, none for a share to
+/// another project than the one the checkout is `linked` to. In a `governed`
+/// project it never counts fewer: there it also counts whatever is at a
+/// place whose staged copy is gone or changed.
+fn context_sources(
+    root: &Path,
+    cwd: &Path,
+    (project, governed): (&str, bool),
+    linked: Option<&str>,
+    snapshot: &snapshot::Snapshot,
+) -> Result<Sources> {
+    let record = apply::load(root)?;
+    // Every pull writes the memory index and gives the checkout an ID.
+    let unrecorded = record.is_none()
+        && linked.is_none_or(|linked| linked == project)
+        && [memory::INDEX_PATH, apply::CHECKOUT_ID]
+            .iter()
+            .any(|path| fs::symlink_metadata(root.join(path)).is_ok());
+    let pulled = record.unwrap_or_default();
+    let mut places: BTreeMap<String, String> = pulled
+        .items
+        .iter()
+        .filter(|(_, id)| pulled.project_of(id) == project)
+        .map(|(path, id)| (path.clone(), id.clone()))
+        .collect();
+    // A staged copy you took since the last pull staged it is the item too,
+    // as the next pull records it, and in a governed project, so is what is
+    // where a staged copy is gone or changed.
+    places.extend(taken(root, &pulled, project, governed));
+    let (mut unreadable, mut deleted) = (Vec::new(), Vec::new());
+    for (path, id) in &places {
+        if !could_count(root, cwd, path) {
+            continue;
+        }
+        match snapshot.get(id) {
+            Some(resource) if resource["access"]["mode"] == "hidden" => {
+                unreadable.push(path.clone())
+            }
+            Some(resource) if resource["deleted"] != false => deleted.push(path.clone()),
+            Some(_) => {}
+            None => unreadable.push(path.clone()),
         }
     }
+    let candidates: BTreeSet<&str> = places.values().map(String::as_str).collect();
     let superseded: BTreeSet<&str> = snapshot
         .resources
         .iter()
@@ -345,14 +482,7 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
         let counts = match resource["kind"].as_str() {
             Some("skill") => true,
             Some("memory") => match logical.strip_prefix("instructions/") {
-                Some(path) => {
-                    memory::discoverable(Path::new(path))
-                        && files::safe_relative(path).is_ok_and(|path| {
-                            root.join(path)
-                                .parent()
-                                .is_some_and(|folder| cwd.starts_with(folder))
-                        })
-                }
+                Some(path) => instruction_counts(root, cwd, path),
                 None => {
                     let scope = resource["memory"]["scope"].as_str().unwrap_or("");
                     !superseded.contains(id)
@@ -367,7 +497,133 @@ fn context_sources(root: &Path, cwd: &Path, snapshot: &snapshot::Snapshot) -> Re
             sources.insert(id.to_owned());
         }
     }
-    Ok(sources.into_iter().collect())
+    Ok(Sources {
+        ids: sources.into_iter().collect(),
+        unrecorded,
+        unreadable,
+        deleted,
+    })
+}
+
+/// The most sources the service takes for one item, counting those it
+/// already names (`sourcePermissions`), for every share. The app keeps to
+/// it for the sessions it shares (`agent_sessions::MAX_CONTEXT_SOURCES`).
+const MAX_CONTEXT_SOURCES: usize = 100;
+
+/// Keeps a share's sources to those the service takes. It refuses a source
+/// that names the item being shared, directly or through other items, as a
+/// cycle, so thencee names no such source, as far as `snapshot` shows. In a
+/// `governed` project a share's sources decide who can read it, and leaving
+/// one out could let people who can't read that source read the share, so
+/// the share stops instead. Elsewhere every member can read every item, so
+/// leaving it out changes no one's access. Nor does the app leave a source
+/// out to stay within `MAX_CONTEXT_SOURCES` (`indexer::collect_agent_session`):
+/// a share with more stops.
+fn keep_sources(resource: &mut Value, snapshot: &snapshot::Snapshot, governed: bool) -> Result<()> {
+    let id = resource["resourceId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let title = one_line(resource["title"].as_str().unwrap_or("Untitled"));
+    let named = |item: &str| -> Vec<String> {
+        snapshot
+            .get(item)
+            .and_then(|item| item["contextSources"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|source| source.as_str().map(str::to_owned))
+            .collect()
+    };
+    // Whether `source` names the item being shared, directly or through others.
+    let cites = |source: &str| {
+        let mut next = named(source);
+        let mut seen = BTreeSet::new();
+        while let Some(item) = next.pop() {
+            if item == id {
+                return true;
+            }
+            if seen.insert(item.clone()) {
+                next.extend(named(&item));
+            }
+        }
+        false
+    };
+    let mut sources = Vec::new();
+    for source in resource["contextSources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !cites(source) {
+            sources.push(source.to_owned());
+        } else if governed {
+            let other = one_line(
+                snapshot
+                    .get(source)
+                    .and_then(|item| item["title"].as_str())
+                    .unwrap_or(source),
+            );
+            return Err(Error::failed(format!(
+                "Can't share “{title}”: “{other}”, which thencee pulled here, names it as a source, directly or through other items. The service refuses such a source, and leaving it out could let people who can't read “{other}” read “{title}”, so thencee sent nothing."
+            )));
+        }
+    }
+    let mut all: BTreeSet<String> = named(&id).into_iter().collect();
+    all.extend(sources.iter().cloned());
+    if all.len() > MAX_CONTEXT_SOURCES {
+        return Err(Error::failed(format!(
+            "Can't share “{title}”: it would name {} shared items as its sources, and the service takes at most {MAX_CONTEXT_SOURCES}, so thencee sent nothing.",
+            all.len()
+        )));
+    }
+    resource["contextSources"] = json!(sources);
+    Ok(())
+}
+
+/// Where you took a staged copy of an item of `project` that the record of
+/// what thencee `pulled` here names, with its item: the place it was staged
+/// for, `X` for `X.incoming`, or a skill folder of its name for a skill's
+/// copy in `.thencee/incoming/skills/`, now holding every file of the copy as
+/// it was staged. In a `governed` project, also each such place that holds
+/// anything while its staged copy is gone or changed, as you may have taken
+/// it and changed it.
+fn taken(
+    root: &Path,
+    pulled: &apply::State,
+    project: &str,
+    governed: bool,
+) -> BTreeMap<String, String> {
+    let ours = |id: &str| pulled.project_of(id) == project;
+    let mut places = apply::taken(root, pulled, ours);
+    if governed {
+        for (path, id) in &pulled.staged_items {
+            let Some(hash) = pulled.staged.get(path) else {
+                continue;
+            };
+            if !ours(id) || holds(root, path, hash) {
+                continue;
+            }
+            for (place, _) in layout::taken_places(path) {
+                if here(root, &place) {
+                    places.entry(place).or_insert_with(|| id.clone());
+                }
+            }
+        }
+    }
+    places.retain(|place, _| {
+        pulled
+            .items
+            .get(place)
+            .is_none_or(|id| pulled.project_of(id) == project)
+    });
+    places
+}
+
+/// Whether something is at `relative` in the checkout.
+fn here(root: &Path, relative: &str) -> bool {
+    files::safe_relative(relative)
+        .is_ok_and(|relative| fs::symlink_metadata(root.join(relative)).is_ok())
 }
 
 /// Whether the checkout's file at `relative` is a regular file with `hash`.
@@ -476,7 +732,7 @@ pub fn selected_path(capabilities: &Value, change: &Value, edited_at: Option<i64
 
 /// Registers this machine as a device of the account, as `sync::send_registration`
 /// does, naming it for the platform. The service needs one of its platforms.
-fn register_device(signed: &Signed, device: &str) -> Result<()> {
+pub(super) fn register_device(signed: &Signed, device: &str) -> Result<()> {
     let platform =
         super::login::platform().ok_or_else(|| Error::failed(super::login::UNSUPPORTED))?;
     let os = match platform {
@@ -870,6 +1126,7 @@ mod tests {
             let snapshot = Snapshot {
                 resources: existing.into_iter().collect(),
                 governed: false,
+                held_memory: Default::default(),
             };
             let sources: Vec<String> =
                 serde_json::from_value(case["exposedSources"].clone()).unwrap();
@@ -990,6 +1247,54 @@ mod tests {
                 .contains("copies differ"));
             assert!(classify(&root, &root.join("README.md"), false).is_err());
         });
+    }
+
+    /// A source that names the item through others is left out, and items
+    /// that name each other but not the item don't stop the walk.
+    #[test]
+    fn sources_that_name_the_item_are_found_through_others() {
+        let item = |id: &str, sources: &[&str]| json!({"resourceId":id,"contextSources":sources});
+        let snapshot = Snapshot {
+            resources: vec![
+                item("a", &["b"]),
+                item("b", &["a"]),
+                item("c", &["d"]),
+                item("d", &["e"]),
+                item("e", &["shared"]),
+            ],
+            governed: false,
+            held_memory: Default::default(),
+        };
+        let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
+        keep_sources(&mut resource, &snapshot, false).unwrap();
+        assert_eq!(resource["contextSources"], json!(["a", "f"]));
+        let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
+        let error = keep_sources(&mut resource, &snapshot, true).unwrap_err();
+        assert!(error.message.contains("“c”"), "{}", error.message);
+    }
+
+    /// A pulled item that a share can't name stops a governed share only
+    /// where it could count as a source: a skill, a memory, or an instruction
+    /// file the app reads in the current folder or one above it.
+    #[test]
+    fn only_items_that_could_count_are_missed() {
+        let root = Path::new("/work/app");
+        for (cwd, path, counts) in [
+            ("src", ".agents/skills/review", true),
+            ("src", ".claude/skills/review", true),
+            ("src", ".thencee/memory/resources/a/content.md", true),
+            ("src", "AGENTS.md", true),
+            ("src", "src/CLAUDE.md", true),
+            ("src", "docs/CLAUDE.md", false),
+            ("src", "src/vendor/AGENTS.md", false),
+            ("src", ".claude/plans/next.md", false),
+            ("src", ".thencee/plans/next.md", false),
+            // The app doesn't read instruction files in vendored code.
+            ("vendor/lib", "AGENTS.md", true),
+            ("vendor/lib", "vendor/AGENTS.md", false),
+        ] {
+            assert_eq!(could_count(root, &root.join(cwd), path), counts, "{path}");
+        }
     }
 
     #[test]

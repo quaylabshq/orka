@@ -106,30 +106,21 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
-/// `fs::canonicalize` without Windows' `\\?\` prefix on ordinary drive paths,
-/// so Git, Claude Code's folder names and messages see the usual form.
-pub fn canonical(path: &Path) -> io::Result<PathBuf> {
-    let path = fs::canonicalize(path)?;
-    if cfg!(windows) {
-        if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-            if plain.as_bytes().get(1) == Some(&b':') && plain.len() < 260 {
-                return Ok(PathBuf::from(plain));
-            }
-        }
-    }
-    Ok(path)
-}
-
-/// A path for messages, without the `\\?\` prefix Windows adds to canonical paths.
-pub fn display(path: &Path) -> String {
-    let text = path.display().to_string();
-    text.strip_prefix(r"\\?\")
-        .map(str::to_owned)
-        .unwrap_or(text)
-}
+pub use orka_core::checkout::{canonical, display};
 
 fn write_error(path: &Path, error: &io::Error) -> Error {
-    Error::failed(format!("Can't write {}: {error}", display(path)))
+    Error::failed(format!("Can't write {}: {}", display(path), said(error)))
+}
+
+/// What `error` says, for a message. tempfile's own errors end with
+/// " at path " and the temporary file's path, which means nothing to you,
+/// on every platform, so that part goes and the OS's words stay.
+pub fn said(error: &io::Error) -> String {
+    let text = error.to_string();
+    match (error.get_ref(), text.split_once(" at path ")) {
+        (Some(_), Some((said, _))) => said.to_owned(),
+        _ => text,
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +144,33 @@ mod tests {
         assert_eq!(mode(&folder), 0o700);
         assert_eq!(mode(&file), 0o600);
         assert_eq!(fs::read(&file).unwrap(), b"{\"changed\":true}");
+    }
+
+    /// tempfile's errors name its temporary file; a message names the file
+    /// being written and keeps only what the OS said.
+    #[test]
+    fn messages_keep_only_what_the_os_said() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("config.json");
+        let error = tempfile::NamedTempFile::new_in(home.path().join("missing")).unwrap_err();
+        assert!(error.to_string().contains(" at path "), "{error}");
+        // A folder that isn't there: ENOENT, or on Windows ERROR_PATH_NOT_FOUND.
+        let os = io::Error::from_raw_os_error(if cfg!(windows) { 3 } else { 2 });
+        let expected = format!("Can't write {}: {os}", display(&path));
+        assert_eq!(write_error(&path, &error).message, expected);
+        assert_eq!(write_error(&path, &os).message, expected);
+    }
+
+    /// thencee joins paths such as `.thencee/checkout-id` to a folder as
+    /// they are, so on Windows a message shows Windows' separator in their
+    /// place. Elsewhere a backslash belongs to a file's name, and stays.
+    #[test]
+    fn messages_show_the_systems_separators() {
+        let path = Path::new("app").join(".thencee/checkout-id");
+        let parts = Path::new("app").join(".thencee").join("checkout-id");
+        assert_eq!(display(&path), parts.display().to_string());
+        #[cfg(unix)]
+        assert_eq!(display(Path::new(r"app/a\b")), r"app/a\b");
     }
 
     #[test]

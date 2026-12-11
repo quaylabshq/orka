@@ -35,8 +35,24 @@ pub(crate) trait TokenSource: Sync {
 /// A service's capabilities on their way from the host.
 pub(crate) type CapabilitiesFuture<'a> = Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>>;
 
+pub(crate) const CHECKOUT_CHANGED: &str =
+    "The linked Git checkout or its primary remote changed before sync.";
+
 pub(crate) trait Host: Sync {
     fn tokens(&self) -> &dyn TokenSource;
+    /// The standalone host holds a scoped CLI credential and an isolated cache.
+    fn standalone_project(&self) -> Option<&str> {
+        None
+    }
+    /// A scoped checkout must still match the identity its launcher approved.
+    fn check_checkout(&self) -> Result<()> {
+        Ok(())
+    }
+    fn service_error_text(&self, message: &str) -> String {
+        message.to_owned()
+    }
+    /// A scoped host may remember a definitive denial from an access route.
+    fn observe_service_refusal(&self, _path: &str, _status: u16, _body: &Value) {}
     /// Runs before the signed-in account or the service changes. An error
     /// stops the change.
     fn account_changing(&self, reason: &str) -> Result<()>;

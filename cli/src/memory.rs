@@ -46,7 +46,7 @@ pub fn discoverable(path: &Path) -> bool {
 }
 
 /// Mirrors `memory_context::paragraphs`.
-fn paragraphs(text: &str) -> Vec<String> {
+pub(crate) fn paragraphs(text: &str) -> Vec<String> {
     let text = text.trim();
     let text = if let Some(frontmatter) = text.strip_prefix("---\n") {
         frontmatter

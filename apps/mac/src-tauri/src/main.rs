@@ -26,6 +26,7 @@ mod history;
 mod host;
 mod inbox;
 mod indexer;
+mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
 mod local_resources;
@@ -68,6 +69,7 @@ mod skill_decision;
 mod skill_reconciliation;
 mod skill_usage;
 mod sources;
+mod standalone_engine;
 mod sync;
 mod sync_heartbeat;
 mod sync_queue;
@@ -146,8 +148,11 @@ fn prepare_profile(db: &rusqlite::Connection) {
 }
 
 fn main() {
-    host::register(&DesktopHost);
     let mut args = std::env::args().collect::<Vec<_>>();
+    if let Some(code) = standalone_engine::run(&args) {
+        std::process::exit(code);
+    }
+    host::register(&DesktopHost);
     if let Err(error) = profiles::initialize(&mut args) {
         eprintln!("{error}");
         std::process::exit(1);
