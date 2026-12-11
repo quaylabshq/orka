@@ -265,6 +265,7 @@ fn prompt_denial(
         crate::api::Reply {
             status: evidence.status,
             body,
+            content_type: String::new(),
         },
     ))
 }
