@@ -229,7 +229,7 @@ pub(crate) fn install(root: &Path, link: &config::Link, provider: Provider) -> R
             "thencee prompt hook installation supports macOS and Linux.",
         ));
     }
-    let scope = Scope::current(link)?.ok_or_else(|| {
+    let (scope, _) = Scope::current(link)?.ok_or_else(|| {
         Error::failed("Sign in with a stored account that can read memory in the linked project.")
     })?;
     let base = hook_context::checkout_state(root)?;
@@ -407,7 +407,7 @@ fn response(words: &[OsString]) -> Option<Value> {
     }
     let link = config::link_for(&root).ok()??;
     let scope = Scope::current(&link).ok()??;
-    if scope != installed.scope {
+    if scope.0 != installed.scope {
         return None;
     }
     let session = input["session_id"]

@@ -155,9 +155,29 @@ fn each_provider_uses_the_last_authorized_local_context_and_respects_scope() {
     let held = events[2]["resource"]["resourceId"].clone();
     let hidden_release = Arc::new(Mutex::new(false));
     let hide = hidden_release.clone();
+    let access = Arc::new(Mutex::new("live"));
+    let service_access = access.clone();
     let service = Server::start(move |request| match request.path() {
         "/v2/projects" => project(),
+        "/v2/cli/credential" => match *service_access.lock().unwrap() {
+            "offline" => reply(503, json!({"error":"Service unavailable"})),
+            "revoked" => reply(401, json!({"error":"The credential was revoked"})),
+            "reduced" => reply(
+                200,
+                json!({"accountId":ACCOUNT,"grant":{"projectIds":[],"kinds":["memory"]}}),
+            ),
+            _ => reply(
+                200,
+                json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT],"kinds":["memory"]}}),
+            ),
+        },
         "/v2/sync/pull" => {
+            if *service_access.lock().unwrap() == "denied" {
+                return reply(
+                    403,
+                    json!({"code":"not_granted","error":"Project access denied"}),
+                );
+            }
             let mut current = events.clone();
             if *hide.lock().unwrap() {
                 current[0]["resource"]["access"]["mode"] = json!("hidden");
@@ -254,6 +274,40 @@ fn each_provider_uses_the_last_authorized_local_context_and_respects_scope() {
         .unwrap();
     assert_eq!(excerpt.matches("[manual]").count(), 4);
 
+    let context = |session| {
+        invoke(
+            &home,
+            &checkout.root,
+            codex,
+            prompt(&checkout.root, session),
+        )
+    };
+    *access.lock().unwrap() = "offline";
+    let status = home.run(&checkout.root, &["status", "--json"]);
+    assert_eq!(status.json()["state"], "cached");
+    assert!(context("temporary-outage")["hookSpecificOutput"].is_object());
+
+    *access.lock().unwrap() = "denied";
+    let pull = home.run(&checkout.root, &["pull", "--json"]);
+    assert_ne!(pull.code, 0, "{}{}", pull.stdout, pull.stderr);
+    assert_eq!(context("denied-project"), json!({}));
+    *access.lock().unwrap() = "live";
+    let pull = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(pull.code, 0, "{}{}", pull.stdout, pull.stderr);
+    assert!(context("fresh-after-denial")["hookSpecificOutput"].is_object());
+
+    *access.lock().unwrap() = "reduced";
+    let status = home.run(&checkout.root, &["status", "--json"]);
+    assert_eq!(status.json()["grant"]["projectIds"], json!([]));
+    assert_eq!(context("reduced-project"), json!({}));
+    *access.lock().unwrap() = "live";
+    let status = home.run(&checkout.root, &["status", "--json"]);
+    assert_eq!(status.json()["grant"]["projectIds"], json!([PROJECT]));
+    assert_eq!(context("reinstated-with-old-cache"), json!({}));
+    let pull = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(pull.code, 0, "{}{}", pull.stdout, pull.stderr);
+    assert!(context("fresh-after-reinstatement")["hookSpecificOutput"].is_object());
+
     *hidden_release.lock().unwrap() = true;
     let pull = home.run(&checkout.root, &["pull", "--json"]);
     assert_eq!(pull.code, 0, "{}{}", pull.stdout, pull.stderr);
@@ -266,6 +320,14 @@ fn each_provider_uses_the_last_authorized_local_context_and_respects_scope() {
         ),
         json!({})
     );
+
+    *hidden_release.lock().unwrap() = false;
+    let pull = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(pull.code, 0, "{}{}", pull.stdout, pull.stderr);
+    *access.lock().unwrap() = "revoked";
+    let status = home.run(&checkout.root, &["status", "--json"]);
+    assert_eq!(status.json()["state"], "revoked");
+    assert_eq!(context("revoked-sign-in"), json!({}));
 
     let mut signed = home.read_state("config.json");
     signed["session"]["accountId"] = json!("ed485b1f-6162-4cd6-9c53-ddd5159b50f1");

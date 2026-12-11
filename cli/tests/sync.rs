@@ -444,3 +444,91 @@ printf '%s\n' '{{"ok":true,"projects":[{{"id":"{PROJECT}","name":"Work","pulled"
     assert!(reviewed.stdout.contains("Work: 1 pulled"));
     assert!(home.path.join("acknowledged").exists());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn revocation_during_the_only_me_notice_prevents_the_desktop_pass() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let access_revoked = AtomicBool::new(false);
+    let server = Server::start(move |request| match request.path() {
+        "/v2/cli/credential" if access_revoked.load(Ordering::Relaxed) => reply(
+            401,
+            json!({"code":"cli_credential_invalid","error":"The sign-in was revoked"}),
+        ),
+        "/v2/cli/credential" => reply(200, json!({"accountId":ACCOUNT,"grant":grant(&[PROJECT])})),
+        "/v2/instance" => reply(200, json!({"itemCapture":1,"automaticItemCapture":1})),
+        "/v2/cloud/private-cloud-settings" => {
+            access_revoked.store(true, Ordering::Relaxed);
+            reply(
+                200,
+                json!({"allowMcpRead":true,"captureItems":true,"captureKinds":["memory"],"captureNoticeAt":null}),
+            )
+        }
+        _ => reply(404, json!({})),
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, grant(&[PROJECT]));
+    desktop(
+        &home,
+        r#"
+if [ "$1" = --orka-version ]; then
+    printf '%s\n' '{"version":"0.3.36","syncContract":2}'
+    exit 0
+fi
+touch "$THENCEE_TEST_HOME/launched"
+"#,
+    );
+
+    let reviewed = home.run_terminal(&["sync", "--project", PROJECT], b"\n");
+    assert_eq!(reviewed.code, 3, "{}", reviewed.stdout);
+    assert!(reviewed.stdout.contains("Keep saving on [k]"));
+    assert!(!home.path.join("launched").exists());
+    assert_eq!(server.find("GET", "/v2/cli/credential").len(), 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn project_removed_after_one_desktop_pass_is_never_started() {
+    const SECOND: &str = "ad1d3540-84ab-4ce7-a1d8-07b4db3950eb";
+
+    let home = Home::new();
+    let first_completed = home.path.join("first-completed");
+    let server = Server::start(move |request| {
+        assert_eq!(request.path(), "/v2/cli/credential");
+        let projects = if first_completed.exists() {
+            &[PROJECT][..]
+        } else {
+            &[PROJECT, SECOND][..]
+        };
+        reply(200, json!({"accountId":ACCOUNT,"grant":grant(projects)}))
+    });
+    home.sign_in(&server.origin, grant(&[PROJECT, SECOND]));
+    desktop(
+        &home,
+        &format!(
+            r#"
+if [ "$1" = --orka-version ]; then
+    printf '%s\n' '{{"version":"0.3.36","syncContract":2}}'
+    exit 0
+fi
+if [ "$8" = "{PROJECT}" ]; then
+    touch "$THENCEE_TEST_HOME/first-completed"
+    printf '%s\n' '{{"ok":true,"projects":[{{"id":"{PROJECT}"}}]}}'
+else
+    touch "$THENCEE_TEST_HOME/ungranted-pass"
+fi
+"#
+        ),
+    );
+
+    let run = home.run(&home.path, &["sync", "--json"]);
+    assert_ne!(run.code, 0);
+    assert_eq!(run.json()["projects"][0]["id"], PROJECT);
+    assert!(run.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no longer grants"));
+    assert!(!home.path.join("ungranted-pass").exists());
+    assert_eq!(server.find("GET", "/v2/cli/credential").len(), 3);
+}

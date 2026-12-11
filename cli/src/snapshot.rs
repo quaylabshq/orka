@@ -2,7 +2,8 @@
 //! (`sync::pull` and `sync::apply_event`). thencee keeps no cursor between
 //! runs, so every read starts from the beginning.
 
-use crate::api::Api;
+use crate::api::{self, Api};
+use crate::config::Session;
 use crate::error::{Error, Result};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,15 +15,25 @@ pub struct Snapshot {
     pub held_memory: BTreeSet<String>,
 }
 
-pub fn fetch(api: &Api, project: &str) -> Result<Snapshot> {
+pub fn fetch(api: &Api, project: &str, session: Option<&Session>) -> Result<Snapshot> {
     let mut resources = BTreeMap::new();
     let mut cursor = 0;
     let mut policy = -1;
     let mut held_memory = BTreeSet::new();
     let governed = loop {
-        let page = api.get(&format!(
+        let path = format!(
             "/v2/sync/pull?projectId={project}&cursor={cursor}&governance=1&policyRevision={policy}"
-        ))?;
+        );
+        let reply = api
+            .send(reqwest::Method::GET, &path, None)
+            .map_err(|(_, error)| error)?;
+        if !(200..300).contains(&reply.status) {
+            if let Some(session) = session {
+                crate::hook_context::observe(session, Some(project), &reply)?;
+            }
+            return Err(api::failure(reply.status, &reply.body));
+        }
+        let page = reply.body;
         // A reset carries every item the account can read now.
         if page["reset"] == true {
             resources.clear();

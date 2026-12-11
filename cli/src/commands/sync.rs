@@ -187,27 +187,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
             "This thencee sign-in has no matching project to sync.",
         ));
     }
-    // The native pass can drain the desktop's queued writes. A person's
-    // project role is enforced by the desktop and service separately from
-    // this assistant connection's permission to start that pass.
-    if grant["write"] != true {
-        return Err(Error::failed(
-            "This thencee sign-in is read-only. A full Orka desktop sync can send queued edits. In Orka, open this project and choose Sync now.",
-        ));
-    }
-    // The pass reads Only me state and uses the desktop's unfiltered feed
-    // and cursor. A Team-only or kind-limited sign-in cannot authorize it.
-    if grant["personal"] != true
-        || !grant["kinds"].as_array().is_some_and(|kinds| {
-            ["memory", "skill", "session", "plan"]
-                .iter()
-                .all(|kind| kinds.iter().any(|allowed| allowed == *kind))
-        })
-    {
-        return Err(Error::failed(
-            "This thencee sign-in cannot authorize the full Orka desktop sync. The pass reads Team sessions, skills, memories, plans, and Only me items. In Orka, open this project and choose Sync now.",
-        ));
-    }
+    require_desktop_grant(&grant)?;
     let binary = found.headless_binary()?;
     let version = Command::new(&binary)
         .env_remove("THENCEE_TOKEN")
@@ -233,6 +213,12 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
     let mut held = Vec::new();
     let mut notice = Vec::new();
     for project in projects {
+        // Waiting for a terminal choice or an earlier pass can take time. The
+        // desktop uses its own credential, so the CLI must check before each pass.
+        if let Err(error) = check_project_grant(&mut signed, &account, &project) {
+            failure = Some(error);
+            break;
+        }
         let mut command = Command::new(&binary);
         command.env_remove("THENCEE_TOKEN").args([
             "--orka-sync",
@@ -269,7 +255,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
                 continue;
             };
             let approved = if approvals::terminal(json) {
-                snapshot::fetch(&signed.api, &project)
+                snapshot::fetch(&signed.api, &project, signed.saved_session())
                     .and_then(|snapshot| {
                         approvals::prompt_for_desktop(
                             &server,
@@ -350,7 +336,63 @@ fn live_grant(signed: &mut Signed, account: &str) -> Result<Value> {
             "The live thencee sign-in is for a different account.",
         ));
     }
+    if signed
+        .saved_session()
+        .is_some_and(|saved| !saved.matches_confirmation(&live))
+    {
+        return Err(mismatch(
+            "The live thencee credential differs from the saved sign-in.",
+        ));
+    }
     Ok(live["grant"].clone())
+}
+
+fn check_project_grant(signed: &mut Signed, account: &str, project: &str) -> Result<()> {
+    let grant = live_grant(signed, account)?;
+    if let Some(previous) = signed.saved_session() {
+        if !config::load()?
+            .session
+            .as_ref()
+            .is_some_and(|current| current.same_sign_in(previous))
+        {
+            return Err(mismatch(
+                "The saved thencee sign-in changed before the desktop pass.",
+            ));
+        }
+    }
+    let target =
+        Uuid::parse_str(project).map_err(|_| Error::failed("Invalid desktop project ID."))?;
+    if !grant["projectIds"].as_array().is_some_and(|ids| {
+        ids.iter()
+            .any(|id| id.as_str().and_then(|id| Uuid::parse_str(id).ok()) == Some(target))
+    }) {
+        return Err(Error::failed(
+            "This thencee sign-in no longer grants access to the project.",
+        ));
+    }
+    require_desktop_grant(&grant)
+}
+
+fn require_desktop_grant(grant: &Value) -> Result<()> {
+    // The native pass can drain queued writes. It also uses the desktop's
+    // unfiltered Team feed and Only me state.
+    if grant["write"] != true {
+        return Err(Error::failed(
+            "This thencee sign-in is read-only. A full Orka desktop sync can send queued edits. In Orka, open this project and choose Sync now.",
+        ));
+    }
+    if grant["personal"] != true
+        || !grant["kinds"].as_array().is_some_and(|kinds| {
+            ["memory", "skill", "session", "plan"]
+                .iter()
+                .all(|kind| kinds.iter().any(|allowed| allowed == *kind))
+        })
+    {
+        return Err(Error::failed(
+            "This thencee sign-in cannot authorize the full Orka desktop sync. The pass reads Team sessions, skills, memories, plans, and Only me items. In Orka, open this project and choose Sync now.",
+        ));
+    }
+    Ok(())
 }
 
 fn project_report(row: &Value) -> Value {

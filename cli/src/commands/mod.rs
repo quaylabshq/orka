@@ -236,7 +236,17 @@ impl Signed {
     /// Asks the server for the live grant; fills in the account and grant for
     /// `THENCEE_TOKEN`.
     pub fn refresh(&mut self) -> Result<Value> {
-        let live = self.api.get("/v2/cli/credential")?;
+        let reply = self
+            .api
+            .send(reqwest::Method::GET, "/v2/cli/credential", None)
+            .map_err(|(_, error)| error)?;
+        if let Some(session) = self.saved_session() {
+            crate::hook_context::observe(session, None, &reply)?;
+        }
+        if !(200..300).contains(&reply.status) {
+            return Err(crate::api::failure(reply.status, &reply.body));
+        }
+        let live = reply.body;
         if let Some(account) = live["accountId"].as_str() {
             self.account = Some(account.to_owned());
         }
@@ -244,6 +254,13 @@ impl Signed {
             self.grant = live["grant"].clone();
         }
         Ok(live)
+    }
+
+    pub(super) fn saved_session(&self) -> Option<&config::Session> {
+        self.config
+            .session
+            .as_ref()
+            .filter(|_| matches!(self.credential.origin, Origin::Stored(_)))
     }
 
     /// The account, asking the server when only `THENCEE_TOKEN` is known.
@@ -257,12 +274,11 @@ impl Signed {
     /// This machine's device ID for the signed-in account.
     pub fn device(&mut self) -> Result<String> {
         let account = self.account()?.unwrap_or_default();
-        let known = self.config.devices.len();
-        let device = self.config.device(&self.credential.server, &account);
-        if self.config.devices.len() != known {
-            config::save(&self.config)?;
-        }
-        Ok(device)
+        config::update(|config| {
+            let known = config.devices.len();
+            let device = config.device(&self.credential.server, &account);
+            (device, config.devices.len() != known)
+        })
     }
 }
 

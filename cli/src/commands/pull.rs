@@ -74,7 +74,13 @@ pub(super) fn receive(
     // Lock before reading the feed. Otherwise a slow request for an older
     // snapshot could finish after a newer pull and put old files back.
     let _pulling = apply::hold(root)?;
-    let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
+    let session = signed.saved_session();
+    let authorization = session.and_then(|session| {
+        crate::hook_context::authorization(session, &link.project_id)
+            .ok()
+            .flatten()
+    });
+    let snapshot = snapshot::fetch(&signed.api, &link.project_id, session)?;
     let held_memory = snapshot.held_memory;
     let source = json!(link.source_id);
     let resources: Vec<Value> = snapshot
@@ -299,9 +305,15 @@ pub(super) fn receive(
     report.state.pulled_at = now();
     stop_for_tests();
     apply::save(root, &report.state)?;
-    if let Err(error) =
-        crate::hook_context::refresh(root, link, account, &resources, &held_memory, &texts)
-    {
+    if let Err(error) = crate::hook_context::refresh(
+        root,
+        link,
+        account,
+        &resources,
+        &held_memory,
+        &texts,
+        authorization.as_ref(),
+    ) {
         warnings.push(format!(
             "Couldn't refresh local prompt context: {}",
             error.message

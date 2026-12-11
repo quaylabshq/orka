@@ -1,14 +1,15 @@
 //! The local, authorized memory snapshot used by a checkout's prompt hooks.
 
-use crate::{commands, config, error::Result, files, hooks, memory, paths, resources};
+use crate::{api::Reply, commands, config, error::Result, files, hooks, memory, paths, resources};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
 };
+use uuid::Uuid;
 
 const CACHE_BYTES: u64 = 1_048_576;
 const CACHE_ENTRIES: usize = 128;
@@ -31,7 +32,7 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
-    pub(crate) fn current(link: &config::Link) -> Result<Option<Self>> {
+    pub(crate) fn current(link: &config::Link) -> Result<Option<(Self, Authorization)>> {
         // An alternate token has no durable browser grant or checkout identity.
         if std::env::var_os("THENCEE_TOKEN").is_some() {
             return Ok(None);
@@ -52,7 +53,10 @@ impl Scope {
         {
             return Ok(None);
         }
-        Ok(Some(Self {
+        let Some(authorization) = authorization(&session, &link.project_id)? else {
+            return Ok(None);
+        };
+        let scope = Self {
             root: link.root.clone(),
             checkout: checkout_stamp(Path::new(&link.root))?,
             account: session.account_id,
@@ -61,8 +65,124 @@ impl Scope {
             source: link.source_id.clone(),
             credential: session.credential_id,
             signed_in: session.signed_in_at,
-        }))
+        };
+        Ok(Some((scope, authorization)))
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Authorization {
+    sign_in: String,
+    revision: Option<String>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct OfflineAccess {
+    revoked: bool,
+    invalidated_projects: BTreeMap<String, String>,
+}
+
+fn sign_in_key(session: &config::Session) -> String {
+    files::digest(
+        serde_json::json!([
+            session.server,
+            session.account_id,
+            session.credential_id,
+            session.signed_in_at,
+        ])
+        .to_string()
+        .as_bytes(),
+    )
+}
+
+fn access_file(key: &str) -> Result<PathBuf> {
+    Ok(paths::state_root()?
+        .join("prompt-authorization")
+        .join(format!("{key}.json")))
+}
+
+pub(crate) fn authorization(
+    session: &config::Session,
+    project: &str,
+) -> Result<Option<Authorization>> {
+    let sign_in = sign_in_key(session);
+    let access = read::<OfflineAccess>(&access_file(&sign_in)?, CACHE_BYTES)?.unwrap_or_default();
+    Ok((!access.revoked).then(|| Authorization {
+        sign_in,
+        revision: access.invalidated_projects.get(project).cloned(),
+    }))
+}
+
+/// Only definite server decisions invalidate offline excerpts. Keep these
+/// observations tied to the exact credential that made the request, even if a
+/// different sign-in replaces it while the request is in progress.
+pub(crate) fn observe(
+    session: &config::Session,
+    project: Option<&str>,
+    reply: &Reply,
+) -> Result<()> {
+    if !cfg!(unix) {
+        return Ok(());
+    }
+    let code = reply.body["code"].as_str().unwrap_or_default();
+    let revoked = reply.status == 401;
+    let mut projects = BTreeSet::new();
+    if let Some(project) = project {
+        if reply.status == 403
+            && (code == "not_granted" || reply.body["error"] == "Project access denied")
+        {
+            projects.insert(project);
+        }
+    }
+    let unavailable = reply.status == 403 && code == "cli_login_unavailable";
+    let current_grant = &reply.body["grant"];
+    let live_grant =
+        project.is_none() && reply.status == 200 && session.matches_confirmation(&reply.body);
+    if unavailable || live_grant {
+        let no_memory = strings(&current_grant["kinds"])
+            .is_some_and(|kinds| !kinds.iter().any(|kind| kind == "memory"));
+        let allowed = strings(&current_grant["projectIds"]);
+        projects.extend(
+            strings(&session.grant["projectIds"])
+                .unwrap_or_default()
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|id| {
+                    unavailable
+                        || no_memory
+                        || allowed.is_some_and(|ids| !ids.iter().any(|p| p == id))
+                }),
+        );
+    }
+    if !revoked && projects.is_empty() {
+        return Ok(());
+    }
+
+    let path = access_file(&sign_in_key(session))?;
+    let parent = path
+        .parent()
+        .ok_or("Missing offline authorization folder")?;
+    paths::private_dir(parent)?;
+    let _lock = crate::exclude::Lock::on(
+        &path.with_extension("lock"),
+        crate::exclude::WAIT,
+        false,
+        "Another command is updating offline prompt authorization",
+    )?
+    .ok_or("Offline prompt authorization needs a file system that supports locking")?;
+    let mut access = read::<OfflineAccess>(&path, CACHE_BYTES)?.unwrap_or_default();
+    access.revoked |= revoked;
+    for id in projects {
+        access
+            .invalidated_projects
+            .insert(id.to_owned(), Uuid::new_v4().to_string());
+    }
+    paths::write_json(&path, &access)
+}
+
+fn strings(value: &Value) -> Option<&[Value]> {
+    let items = value.as_array()?;
+    items.iter().all(Value::is_string).then_some(items)
 }
 
 #[cfg(unix)]
@@ -86,6 +206,8 @@ pub(crate) fn checkout_state(root: &Path) -> Result<PathBuf> {
 #[derive(Deserialize, Serialize)]
 struct Snapshot {
     scope: Scope,
+    #[serde(default)]
+    authorization_revision: Option<String>,
     entries: Vec<Entry>,
 }
 
@@ -105,14 +227,20 @@ pub(crate) fn refresh(
     resources: &[Value],
     held: &BTreeSet<String>,
     texts: &HashMap<String, String>,
+    authorization: Option<&Authorization>,
 ) -> Result<()> {
     let base = checkout_state(root)?;
     if !cfg!(unix) || !base.is_dir() {
         return Ok(());
     }
-    let Some(scope) = Scope::current(link)?.filter(|scope| scope.account == account) else {
+    let Some((scope, current)) =
+        Scope::current(link)?.filter(|(scope, _)| scope.account == account)
+    else {
         return Ok(());
     };
+    if authorization != Some(&current) {
+        return Ok(());
+    }
     let _lock = hooks::hold(&base)?;
     if !hooks::installed_for(root, &scope)? {
         return Ok(());
@@ -183,7 +311,14 @@ pub(crate) fn refresh(
             break;
         }
     }
-    paths::write_json(&base.join("context.json"), &Snapshot { scope, entries })
+    paths::write_json(
+        &base.join("context.json"),
+        &Snapshot {
+            scope,
+            authorization_revision: current.revision,
+            entries,
+        },
+    )
 }
 
 /// Each provider session gets a bounded delivery record without keeping prompts.
@@ -201,7 +336,7 @@ struct SessionDelivery {
 pub(crate) fn deliver(
     root: &Path,
     cwd: &Path,
-    scope: &Scope,
+    scope: &(Scope, Authorization),
     provider: &str,
     session_id: &str,
     project_name: &str,
@@ -211,7 +346,8 @@ pub(crate) fn deliver(
     let Some(snapshot) = read::<Snapshot>(&base.join("context.json"), CACHE_BYTES)? else {
         return Ok(None);
     };
-    if &snapshot.scope != scope {
+    let (scope, authorization) = scope;
+    if &snapshot.scope != scope || snapshot.authorization_revision != authorization.revision {
         return Ok(None);
     }
     let mut query = terms(prompt);

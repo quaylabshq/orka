@@ -104,7 +104,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         None => sources::matching_source(row, &root, &git::remotes(&root).keys)?
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
-    let snapshot = snapshot::fetch(&signed.api, &project_id)?;
+    let snapshot = snapshot::fetch(&signed.api, &project_id, signed.saved_session())?;
     let governed = snapshot.governed || row["governed"] == true;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
     let sources = context_sources(
