@@ -171,7 +171,10 @@ impl Project {
             // Enough of the service for `share`.
             match (request.method.as_str(), path) {
                 ("GET", "/v2/cli/credential") => {
-                    return reply(200, json!({"accountId":ACCOUNT,"grant":{"write":true}}))
+                    return reply(
+                        200,
+                        json!({"accountId":ACCOUNT,"grant":{"write":true,"projectIds":[PROJECT,OTHER]}}),
+                    )
                 }
                 ("GET", "/v2/projects/capabilities") => {
                     return reply(200, json!({"selectedSharing":1,"memoryHold":1}))
