@@ -158,18 +158,17 @@ for (const part of ["bin", "lib"])
   cpSync(join(here, "thencee", part), join(main, part), { recursive: true });
 chmodSync(join(main, "bin", "thencee.mjs"), 0o755);
 copyFileSync(join(root, "LICENSE"), join(main, "LICENSE"));
-const readme = readFileSync(join(cli, "README.md"), "utf8");
 const fullReadme = `# thencee with the native sync engine
 
-Run \`npx --package @thencee/full thencee sync --engine\` in a linked checkout.
-The package supports x64 and ARM64 on macOS, Windows, and glibc Linux. The
-Linux companion is built on Ubuntu 24.04 and uses its GTK 3, WebKitGTK 4.1,
-and Ayatana AppIndicator runtime libraries.
+Run \`npx --package @thencee/full thencee-full sync --engine\` in a linked checkout.
+The package supports x64 and ARM64 on macOS, Windows, and Linux. The Linux
+build targets Ubuntu 24.04 with glibc 2.39 and depends on
+\`libgtk-3-0t64\`, \`libwebkit2gtk-4.1-0\`, and \`libayatana-appindicator3-1\`.
 
-The CLI commands and sign-in instructions below also apply to this package.
-
+Find sign-in instructions and the command reference in the [CLI guide](${repository}/blob/main/cli/README.md).
 `;
-writeFileSync(join(main, "README.md"), full ? fullReadme + readme : readme);
+if (full) writeFileSync(join(main, "README.md"), fullReadme);
+else copyFileSync(join(cli, "README.md"), join(main, "README.md"));
 write(main, {
   ...template,
   ...common,
@@ -177,6 +176,7 @@ write(main, {
   description: full
     ? "Sync projects from the command line with the native engine"
     : template.description,
+  bin: full ? { "thencee-full": template.bin.thencee } : template.bin,
   optionalDependencies: Object.fromEntries(
     releasePlatforms.map((platform) => [packageName(platform, full), version]),
   ),

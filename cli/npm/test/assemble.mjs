@@ -155,7 +155,7 @@ void test("the full package installs both sibling binaries for each supported ta
   const result = assemble(version, "--engine-binaries", engine);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(read("full").name, fullPackageName);
-  assert.deepEqual(read("full").bin, { thencee: "bin/thencee.mjs" });
+  assert.deepEqual(read("full").bin, { "thencee-full": "bin/thencee.mjs" });
   assert.match(
     readFileSync(join(out, "full", "README.md"), "utf8"),
     /sync --engine/,
