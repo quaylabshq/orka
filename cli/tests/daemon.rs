@@ -244,9 +244,23 @@ fn a_legacy_link_requires_explicit_confirmation_and_the_live_source_must_agree()
 #[test]
 fn replacing_the_checkout_during_pull_stops_before_writing_the_replacement() {
     let home = Home::new();
-    let checkout = Checkout::new("work", Some(SAME_REMOTE));
-    let root = checkout.root.clone();
+    // A linked worktree keeps its open pull lock in the primary repository,
+    // so Windows can rename the working directory during the HTTP request.
+    let repository = Checkout::new("main", Some(SAME_REMOTE));
+    git(
+        &repository.root,
+        &["commit", "--allow-empty", "-m", "Start"],
+    );
+    let checkout = repository.root.with_file_name("work");
+    git(
+        &repository.root,
+        &["worktree", "add", "-b", "work", checkout.to_str().unwrap()],
+    );
+    let root = checkout.clone();
     let saved = root.with_file_name("original");
+    let lock = repository
+        .root
+        .join(".git/worktrees/work/thencee/pull.lock");
     let server = Server::start(move |request| match request.path() {
         "/v2/projects" => reply(
             200,
@@ -257,6 +271,7 @@ fn replacing_the_checkout_during_pull_stops_before_writing_the_replacement() {
             json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT]}}),
         ),
         "/v2/sync/pull" => {
+            assert!(lock.is_file());
             std::fs::rename(&root, &saved).unwrap();
             std::fs::create_dir(&root).unwrap();
             git(&root, &["init", "--quiet"]);
@@ -266,11 +281,11 @@ fn replacing_the_checkout_during_pull_stops_before_writing_the_replacement() {
         _ => reply(404, json!({"error":"Unexpected request"})),
     });
     home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
-    link_checkout(&home, &checkout.root);
+    link_checkout(&home, &checkout);
     setup(&home, &server.origin);
 
     assert_relink(&run_daemon(&home));
     assert_eq!(server.find("GET", "/v2/sync/pull").len(), 1);
-    assert!(!checkout.root.join(".thencee").exists());
-    assert!(!checkout.root.join(".git/thencee").exists());
+    assert!(!checkout.join(".thencee").exists());
+    assert!(!checkout.join(".git/thencee").exists());
 }
