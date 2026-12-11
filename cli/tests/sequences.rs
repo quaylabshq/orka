@@ -985,6 +985,16 @@ fn run(service: &Service, config: Config, ops: &[Op]) -> Result<(), String> {
     service.reset(config);
     let home = Home::new();
     home.sign_in(&service.server.origin, json!({"write":true}));
+    for project in [PROJECT, OTHER] {
+        home.approve_fixture_script(
+            &service.server.origin,
+            project,
+            SKILL,
+            "scripts/check.sh",
+            &digest(b"exit 0\n"),
+            true,
+        );
+    }
     let world = World {
         service,
         home,

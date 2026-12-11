@@ -731,7 +731,7 @@ pub fn selected_path(capabilities: &Value, change: &Value, edited_at: Option<i64
 
 /// Registers this machine as a device of the account, as `sync::send_registration`
 /// does, naming it for the platform. The service needs one of its platforms.
-fn register_device(signed: &Signed, device: &str) -> Result<()> {
+pub(super) fn register_device(signed: &Signed, device: &str) -> Result<()> {
     let platform =
         super::login::platform().ok_or_else(|| Error::failed(super::login::UNSUPPORTED))?;
     let os = match platform {

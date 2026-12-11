@@ -254,6 +254,23 @@ impl Home {
         }
     }
 
+    pub fn approve_fixture_script(
+        &self,
+        server: &str,
+        project: &str,
+        id: &str,
+        path: &str,
+        hash: &str,
+        executable: bool,
+    ) {
+        let script = json!({(path):[hash, executable]});
+        let fingerprint = digest(script.to_string().as_bytes());
+        let key = json!([server, ACCOUNT, project, id, fingerprint, "approved"]);
+        let dir = self.path.join(".thencee/skill-approvals");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(digest(key.to_string().as_bytes())), b"yes").unwrap();
+    }
+
     pub fn run(&self, cwd: &Path, args: &[&str]) -> Run {
         self.run_with(cwd, args, &[])
     }

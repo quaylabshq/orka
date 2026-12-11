@@ -57,6 +57,7 @@ const engine = [
   "settings",
   "skill_decision",
   "skill_reconciliation",
+  "skill_scripts",
   "skill_usage",
   "sources",
   "sync",

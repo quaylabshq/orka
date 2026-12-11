@@ -10,7 +10,7 @@ use reqwest::{
     Method,
 };
 use serde_json::Value;
-use std::{io::Read, time::Duration};
+use std::{collections::HashMap, io::Read, time::Duration};
 
 const USER_AGENT: &str = concat!("thencee/", env!("CARGO_PKG_VERSION"));
 
@@ -198,6 +198,70 @@ impl Api {
                 _ => Ok(Err(error.message)),
             };
         }
+        self.verified_blob(response, hash, size)
+    }
+
+    /// Requests short-lived links only on a server that advertises them. A
+    /// previous server or a refused batch can still serve authenticated GETs.
+    pub fn blob_links(
+        &self,
+        project: &str,
+        hashes: &[&str],
+        supported: bool,
+    ) -> HashMap<String, String> {
+        let mut links = HashMap::new();
+        if !supported {
+            return links;
+        }
+        for chunk in hashes.chunks(200) {
+            if let Ok(reply) = self.post(
+                "/v2/blobs/links",
+                &serde_json::json!({"projectId":project,"hashes":chunk}),
+            ) {
+                for link in reply["links"].as_array().into_iter().flatten() {
+                    if let (Some(hash), Some(url)) = (link["hash"].as_str(), link["url"].as_str()) {
+                        if chunk.contains(&hash) {
+                            links.insert(hash.to_owned(), url.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        links
+    }
+
+    /// These requests carry no bearer and never follow redirects. Only the
+    /// current service's exact signed-file endpoint may receive the query.
+    pub fn signed_blob(&self, url: &str, project: &str, hash: &str, size: u64) -> Option<Vec<u8>> {
+        if size > MAX_BLOB {
+            return None;
+        }
+        let url = reqwest::Url::parse(url).ok()?;
+        let expected =
+            reqwest::Url::parse(&format!("{}/v2/blobs/signed/{project}/{hash}", self.server))
+                .ok()?;
+        if url.origin() != expected.origin()
+            || url.path() != expected.path()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || url.query().is_none()
+        {
+            return None;
+        }
+        let response = self.client.get(url).send().ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        self.verified_blob(response, hash, size).ok()?.ok()
+    }
+
+    fn verified_blob(
+        &self,
+        response: Response,
+        hash: &str,
+        size: u64,
+    ) -> Result<std::result::Result<Vec<u8>, String>> {
         let mut bytes = Vec::new();
         response
             .take(size + 1)

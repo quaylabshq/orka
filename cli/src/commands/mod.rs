@@ -1,5 +1,6 @@
 //! The commands and what they share: output, times and the signed-in client.
 
+mod approve;
 mod join;
 mod link;
 mod login;
@@ -8,7 +9,9 @@ mod open;
 mod pull;
 mod share;
 mod status;
+mod sync;
 
+pub use approve::approve;
 pub use join::{is_invite, join};
 pub use link::link;
 pub use login::login;
@@ -17,6 +20,7 @@ pub use open::open;
 pub use pull::pull;
 pub use share::share;
 pub use status::status;
+pub use sync::{sync, SyncOptions};
 
 use crate::api::Api;
 use crate::config::{self, Config};
