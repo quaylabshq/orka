@@ -19,6 +19,11 @@ export interface Failure {
   cue?: (page: Page) => Locator;
   fix?: (page: Page) => Promise<unknown>;
   calls?: (page: Page) => Promise<number>;
+  stays?: {
+    works: SignedOutOptions;
+    change: (page: Page) => Promise<unknown>;
+    again?: (page: Page) => Promise<unknown>;
+  };
   open: (page: Page) => Promise<unknown>;
   trigger: (page: Page) => Promise<unknown>;
   signIn?: (page: Page) => Promise<unknown>;
@@ -108,6 +113,11 @@ export const serverField = (page: Page) =>
   page.getByRole("textbox", { name: "Server address" });
 export const nameField = (page: Page) =>
   page.getByRole("textbox", { name: "Name" });
+const addFolder = (page: Page) =>
+  page
+    .locator(".ob-projects__header")
+    .getByRole("button", { name: "Add a folder" })
+    .click();
 export const blocked = history.map((row) =>
   row === history[2] ? { ...row, readable: false } : row,
 );
@@ -223,6 +233,10 @@ export const failures: Failure[] = [
     input: false,
     action: true,
     calls: (page) => counter(page, "onboarding_command", "save-profile")(),
+    stays: {
+      works: { saveProfile: "" },
+      change: (page) => nameField(page).fill("Alex Levinson"),
+    },
     open: async (page) => {
       await signedOut(page, {
         step: "profile",
@@ -245,6 +259,11 @@ export const failures: Failure[] = [
     input: false,
     action: true,
     calls: (page) => counter(page, "onboarding_command", "checkpoint")(),
+    stays: {
+      works: { checkpoint: "" },
+      change: (page) =>
+        page.getByRole("radio", { name: /Just for me/ }).click(),
+    },
     open: async (page) => {
       await signedOut(page, { step: "setup", checkpoint: "other" });
       await page.getByRole("radio", { name: /With my team/ }).click();
@@ -259,6 +278,11 @@ export const failures: Failure[] = [
     input: false,
     action: true,
     calls: (page) => counter(page, "onboarding_command", "accept-invite")(),
+    stays: {
+      works: { accept: "" },
+      change: (page) =>
+        page.getByRole("radio", { name: /With my team/ }).click(),
+    },
     open: async (page) => {
       await signedOut(page, {
         step: "setup",
@@ -277,6 +301,7 @@ export const failures: Failure[] = [
     input: false,
     action: true,
     calls: (page) => counter(page, "onboarding_command", "review")(),
+    stays: { works: { review: "" }, change: addFolder },
     open: async (page) => {
       await signedOut(page, {
         step: "select",
@@ -296,6 +321,11 @@ export const failures: Failure[] = [
     input: false,
     action: true,
     calls: (page) => counter(page, "onboarding_command", "create-folder")(),
+    stays: {
+      works: { create: "" },
+      change: addFolder,
+      again: (page) => button(page, "Create").click(),
+    },
     open: async (page) => {
       await signedOut(page, { step: "empty", create: "exists" });
       await expect(button(page, "Create a project")).toBeEnabled();

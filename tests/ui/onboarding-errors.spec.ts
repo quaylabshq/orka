@@ -2,6 +2,7 @@ import {
   drawnAt,
   history,
   openLink,
+  setOnboarding,
   signedOut,
 } from "./fixtures/onboarding-2.js";
 import {
@@ -208,22 +209,10 @@ for (const size of [
       });
   });
 
-const staysUntilRetried = new Set([
-  "profile · not saved",
-  "setup · choice not saved",
-  "setup · invite not joined",
-  "projects · not checked",
-  "projects · folder not made",
-]);
-
-for (const failure of failures)
+for (const failure of failures.filter(({ stays }) => !stays))
   test(`${failure.name}: the toast ${failure.input ? "stays until the input is fixed" : "leaves after a few seconds"}`, async ({
     page,
   }) => {
-    test.fail(
-      staysUntilRetried.has(failure.name),
-      "These failed-action toasts stay until Try again or a change. The checklist assumes they leave after a few seconds; not confirmed by design.",
-    );
     await page.clock.install({ time: drawnAt });
     await shown(page, failure);
     await page.clock.runFor(4_000);
@@ -240,6 +229,45 @@ for (const failure of failures)
       await expect(toast(page)).toHaveCount(0);
     }
   });
+
+for (const failure of failures.filter(({ stays }) => stays)) {
+  const { works, change, again } = failure.stays!;
+  const retry = async (page: Page) => {
+    const before = await failure.calls!(page);
+    await toast(page).getByRole("button", { name: "Try again" }).click();
+    await again?.(page);
+    await expect.poll(() => failure.calls!(page)).toBe(before + 1);
+  };
+
+  test(`${failure.name}: the toast stays until Try again works`, async ({
+    page,
+  }) => {
+    await page.clock.install({ time: drawnAt });
+    await shown(page, failure);
+    await page.clock.runFor(34_000);
+    await expect(toast(page)).toBeVisible();
+    await retry(page);
+    await expect(toast(page).locator(".ob-toast__message")).toHaveText(
+      failure.message,
+    );
+    await page.clock.runFor(34_000);
+    await expect(toast(page)).toBeVisible();
+    await setOnboarding(page, works);
+    await retry(page);
+    await expect(toast(page)).toHaveCount(0);
+  });
+
+  test(`${failure.name}: the toast stays until something on the step changes`, async ({
+    page,
+  }) => {
+    await page.clock.install({ time: drawnAt });
+    await shown(page, failure);
+    await page.clock.runFor(34_000);
+    await expect(toast(page)).toBeVisible();
+    await change(page);
+    await expect(toast(page)).toHaveCount(0);
+  });
+}
 
 for (const failure of failures.filter(({ name }) =>
   [
