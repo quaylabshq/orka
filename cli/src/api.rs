@@ -6,6 +6,7 @@ use crate::credentials::Secret;
 use crate::error::{Error, Result};
 use reqwest::{
     blocking::{Client, Response},
+    header::{ACCEPT, CONTENT_TYPE},
     Method,
 };
 use serde_json::Value;
@@ -30,6 +31,7 @@ pub struct Api {
 pub struct Reply {
     pub status: u16,
     pub body: Value,
+    pub content_type: String,
 }
 
 /// A file as a download route sends it, before any error mapping.
@@ -82,9 +84,22 @@ impl Api {
         path: &str,
         body: Option<&Value>,
     ) -> std::result::Result<Reply, (Delivery, Error)> {
+        self.send_accept(method, path, body, None)
+    }
+
+    pub fn send_accept(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        accept: Option<&str>,
+    ) -> std::result::Result<Reply, (Delivery, Error)> {
         let mut request = self.request(method, path);
         if let Some(body) = body {
             request = request.json(body);
+        }
+        if let Some(accept) = accept {
+            request = request.header(ACCEPT, accept);
         }
         let response = request.send().map_err(|error| {
             let delivery = if error.is_connect() {
@@ -95,12 +110,19 @@ impl Api {
             (delivery, self.unreachable())
         })?;
         let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
         let bytes = self
             .body(response)
             .map_err(|error| (Delivery::Unconfirmed, error))?;
         Ok(Reply {
             status,
             body: serde_json::from_slice(&bytes).unwrap_or_default(),
+            content_type,
         })
     }
 

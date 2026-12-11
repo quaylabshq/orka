@@ -3,14 +3,11 @@ use crate::{
     private_cloud, sync,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use flate2::{bufread::GzDecoder, write::GzEncoder, Compression};
+use flate2::{write::GzEncoder, Compression};
+use orka_sync::compact_session::{decode as content, FORMAT, LIMIT, PATH};
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-
-const FORMAT: &str = "orka-transcript-v1";
-const PATH: &str = "transcript.json.gz";
-const LIMIT: usize = 32_000_000;
 
 pub(crate) fn compact(resource: &Value) -> bool {
     resource["sessionFormat"] == FORMAT
@@ -140,27 +137,6 @@ fn tool_paths(input: &str) -> Vec<String> {
         })
         .map(|path| path.trim().to_owned())
         .collect()
-}
-
-fn content(encoded: &[u8], provider: &Value) -> Result<Value> {
-    if encoded.len() > LIMIT {
-        return Err("The compact session exceeds the supported size.".into());
-    }
-    let mut decoder = GzDecoder::new(encoded);
-    let mut decoded = Vec::new();
-    decoder
-        .by_ref()
-        .take((LIMIT + 1) as u64)
-        .read_to_end(&mut decoded)
-        .map_err(|_| "Invalid compact session compression")?;
-    if decoded.len() > LIMIT || !decoder.into_inner().is_empty() {
-        return Err("Invalid compact session size.".into());
-    }
-    let value: Value = serde_json::from_slice(&decoded).map_err(|_| "Invalid compact session")?;
-    if value["format"] != FORMAT || value["provider"] != *provider || !value["turns"].is_array() {
-        return Err("Invalid compact session manifest.".into());
-    }
-    Ok(value)
 }
 
 fn blob(resource: &Value, read: &impl Fn(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
