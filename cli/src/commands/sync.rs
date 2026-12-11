@@ -50,6 +50,15 @@ pub fn sync(mut options: SyncOptions, json: bool) -> Result<Output> {
     }
     let mut signed = Signed::load(Some(&link.server))?;
     let (account, server) = scope(&mut signed, &options)?;
+    let grant = live_grant(&mut signed, &account)?;
+    if !grant["projectIds"]
+        .as_array()
+        .is_some_and(|projects| projects.iter().any(|project| project == &link.project_id))
+    {
+        return Err(Error::failed(
+            "This thencee sign-in has no matching project to sync.",
+        ));
+    }
     let started = Instant::now();
     let mut output = pull::receive(&root, &link, &signed, &account, json, options.full)?;
     output.json["service"] = json!(server);
@@ -147,53 +156,46 @@ fn scope(signed: &mut Signed, options: &SyncOptions) -> Result<(String, String)>
 }
 
 fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Output> {
-    let binary = found.headless_binary()?;
     let started = Instant::now();
-    let (account, server, projects) = match (&options.account, &options.server, &options.project) {
-        // MCP provides all three when it requests one project. Orka verifies
-        // the account and service itself before doing any work.
-        (Some(account), Some(server), Some(project)) => {
-            (account.clone(), server.clone(), vec![project.clone()])
-        }
-        _ => {
-            let mut signed = Signed::load(linked_here()?.as_deref())?;
-            let (account, server) = scope(&mut signed, &options)?;
-            // When the request names no project, run only the live thencee
-            // grant's projects. Orka's no-project option covers the whole
-            // account and may include projects this connection cannot use.
-            signed.refresh()?;
-            if signed
-                .account
-                .as_deref()
-                .and_then(|id| Uuid::parse_str(id).ok())
-                != Uuid::parse_str(&account).ok()
-            {
-                return Err(mismatch(
-                    "The live thencee sign-in is for a different account.",
-                ));
-            }
-            let projects = signed.grant["projectIds"]
-                .as_array()
-                .ok_or("The server did not return this sign-in's projects.")?
+    let mut signed = Signed::load(linked_here()?.as_deref())?;
+    let (account, server) = scope(&mut signed, &options)?;
+    // Desktop authenticates with a different credential. Use the live grant,
+    // including for explicit targets, before starting any part of its pass.
+    let grant = live_grant(&mut signed, &account)?;
+    let projects = grant["projectIds"]
+        .as_array()
+        .ok_or("The server did not return this sign-in's projects.")?
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .map(|id| id.to_string())
+        .filter(|id| {
+            options
+                .project
+                .as_ref()
+                .is_none_or(|requested| requested == id)
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if projects.is_empty() {
+        return Err(Error::failed(
+            "This thencee sign-in has no matching project to sync.",
+        ));
+    }
+    // The desktop does not accept a filtered manifest or a download-only flag.
+    // A grant cannot authorize a native full pass if it excludes its work.
+    if grant["write"] != true
+        || grant["personal"] != true
+        || !grant["kinds"].as_array().is_some_and(|kinds| {
+            ["memory", "skill", "session", "plan"]
                 .iter()
-                .filter_map(Value::as_str)
-                .filter_map(|id| Uuid::parse_str(id).ok())
-                .map(|id| id.to_string())
-                .filter(|id| {
-                    options
-                        .project
-                        .as_ref()
-                        .is_none_or(|requested| requested == id)
-                })
-                .collect::<Vec<_>>();
-            if projects.is_empty() {
-                return Err(Error::failed(
-                    "This thencee sign-in has no matching project to sync.",
-                ));
-            }
-            (account, server, projects)
-        }
-    };
+                .all(|kind| kinds.iter().any(|allowed| allowed == *kind))
+        })
+    {
+        return Err(Error::failed(
+            "This thencee sign-in cannot authorize the full Orka desktop sync. Its grant must allow writes, sessions, skills, memories, plans, and Only me items.",
+        ));
+    }
+    let binary = found.headless_binary()?;
     let version = Command::new(&binary)
         .env_remove("THENCEE_TOKEN")
         .arg("--orka-version")
@@ -204,7 +206,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
     if version
         .as_ref()
         .and_then(|value| value["syncContract"].as_u64())
-        != Some(1)
+        != Some(2)
     {
         return Err(Error::desktop(format!(
             "Update {APP} before running guarded sync."
@@ -213,6 +215,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
 
     let mut reports = Vec::new();
     let mut failure = None;
+    let mut held = Vec::new();
     for project in projects {
         let mut command = Command::new(&binary);
         command.env_remove("THENCEE_TOKEN").args([
@@ -245,6 +248,16 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
                 "Orka returned a report for a different project.",
             ));
         }
+        for row in per_project {
+            held.extend(row["held"].as_array().into_iter().flatten().filter_map(|skill| {
+                let id = Uuid::parse_str(skill["resourceId"].as_str()?).ok()?;
+                let name = one_line(skill["title"].as_str().unwrap_or("Shared skill"));
+                let scripts = skill["scripts"].as_array()?.iter().filter_map(Value::as_str)
+                    .map(one_line).collect::<Vec<_>>();
+                let next = format!("Ask the user to run `thencee approve {id} --project {project}` in their own terminal.");
+                Some(json!({"projectId":project,"resourceId":id.to_string(),"title":name,"scripts":scripts,"next":next}))
+            }));
+        }
         reports.extend(per_project.iter().map(project_report));
     }
     let mut text = String::new();
@@ -257,6 +270,11 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
             row["conflicts"]
         ));
     }
+    for skill in &held {
+        if let (Some(title), Some(next)) = (skill["title"].as_str(), skill["next"].as_str()) {
+            text.push_str(&format!("Held skill “{title}”. {next}\n"));
+        }
+    }
     if let Some(error) = &failure {
         text.push_str(&format!("{}\n", error.message));
     } else if text.is_empty() {
@@ -265,12 +283,26 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Out
     let output = Output::new(
         text,
         json!({"mode":"desktop", "account":account,"service":server,
-        "projects":reports,"durationMs":elapsed(started),"held":[]}),
+        "projects":reports,"durationMs":elapsed(started),"held":held}),
     );
     Ok(match failure {
         Some(error) => output.failing(error),
         None => output,
     })
+}
+
+fn live_grant(signed: &mut Signed, account: &str) -> Result<Value> {
+    let live = signed.refresh()?;
+    if live["accountId"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        != Uuid::parse_str(account).ok()
+    {
+        return Err(mismatch(
+            "The live thencee sign-in is for a different account.",
+        ));
+    }
+    Ok(live["grant"].clone())
 }
 
 fn project_report(row: &Value) -> Value {

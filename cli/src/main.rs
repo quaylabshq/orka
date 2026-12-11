@@ -17,6 +17,7 @@ mod layout;
 mod memory;
 mod paths;
 mod resources;
+mod skill_scripts;
 mod snapshot;
 mod sources;
 #[cfg(test)]
@@ -74,7 +75,7 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
             },
             json,
         ),
-        Command::Approve { skill } => commands::approve(&skill, json),
+        Command::Approve { skill, project } => commands::approve(&skill, project.as_deref(), json),
         Command::Share { path, project } => commands::share(path, project),
         Command::Join { link } => commands::join(link),
         Command::Open {

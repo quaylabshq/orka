@@ -29,6 +29,7 @@ pub enum Command {
     },
     Approve {
         skill: String,
+        project: Option<String>,
     },
     Share {
         path: String,
@@ -63,7 +64,8 @@ Commands:
   pull              Write the project's shared memory, instructions, skills and plans
   sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]
                     Sync through Orka or refresh a linked checkout
-  approve <skill>   Approve the current scripts in a skill in your linked checkout
+  approve <skill> [--project <id>]
+                    Approve the current scripts in a shared skill
   share <path> [--project <id>]
                     Share one memory, instruction file, skill folder or plan
   join <invite link | token>
@@ -88,7 +90,7 @@ pub fn help(command: Option<&str>) -> String {
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
         Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nThe optional --wait controls how long Orka waits for another operation.\n",
-        Some("approve") => "Usage: thencee approve <skill>\n\nAsks for terminal confirmation before approving a skill's current scripts in the\nlinked checkout. Use the name or resource ID listed by thencee pull or sync.\n",
+        Some("approve") => "Usage: thencee approve <skill> [--project <id>]\n\nAsks for terminal confirmation before approving a shared skill's current scripts.\nUses the linked checkout's project unless you specify another granted project.\nUse the name or resource ID listed by thencee pull or sync.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
         Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
         Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file>]\n\nSaves a browser handoff link's prompt, or a team session as a handoff, for a new\nconversation with your assistant. A link needs no sign-in; a session needs one\nthat includes sessions, and its project: the linked checkout's, or --project.\nIn a linked checkout it saves to .thencee/handoffs/ and never replaces a file.\n--out saves to that file instead; otherwise it prints the Markdown. A session's\nstarter prompt prints last.\n",
@@ -206,6 +208,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
                 .first()
                 .cloned()
                 .ok_or_else(|| missing(&name, "<skill>"))?,
+            project: options.value("--project")?,
         },
         "join" => Command::Join {
             link: rest

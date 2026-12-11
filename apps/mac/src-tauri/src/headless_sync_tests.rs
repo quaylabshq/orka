@@ -1643,14 +1643,14 @@ fn a_report_fits_the_protocol_limits() {
 fn orka_version_names_the_app_version_and_sync_contract() {
     assert_eq!(
         version(),
-        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 1})
+        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 2})
     );
     assert_eq!(
         printed(&["--orka-version"]),
         (
             Some(0),
             format!(
-                "{{\"syncContract\":1,\"version\":\"{}\"}}\n",
+                "{{\"syncContract\":2,\"version\":\"{}\"}}\n",
                 env!("CARGO_PKG_VERSION")
             ),
             String::new()

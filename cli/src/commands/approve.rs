@@ -1,36 +1,51 @@
 use super::{current_checkout, linked_here, pull, Output, Signed};
 use crate::{
-    approvals, desktop,
+    approvals,
     error::{Error, Result},
-    layout, snapshot,
+    snapshot,
 };
-use serde_json::json;
+use uuid::Uuid;
 
-pub fn approve(skill: &str, json: bool) -> Result<Output> {
+pub fn approve(skill: &str, project: Option<&str>, json: bool) -> Result<Output> {
     if !approvals::terminal(json) {
         return Err(Error::usage(
             "Run `thencee approve <skill>` in your own interactive terminal.",
         ));
     }
-    desktop::refuse_writes()?;
     let mut signed = Signed::load(linked_here()?.as_deref())?;
-    let root = current_checkout()?;
-    let link = pull::need_link(&root)?;
-    let account = signed
-        .account()?
-        .ok_or("The sign-in did not identify an account.")?;
-    pull::check_link(&link, &signed, &account)?;
-    if uuid::Uuid::parse_str(&link.project_id).is_err() {
+    let link = if project.is_none() {
+        Some(pull::need_link(&current_checkout()?)?)
+    } else {
+        None
+    };
+    let project = project
+        .or_else(|| link.as_ref().map(|link| link.project_id.as_str()))
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(|| Error::usage("Choose a valid project ID for this skill."))?
+        .to_string();
+    let live = signed.refresh()?;
+    let account = live["accountId"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or("The sign-in did not identify an account.")?
+        .to_string();
+    if let Some(link) = link.as_ref() {
+        pull::check_link(link, &signed, &account)?;
+    }
+    if !live["grant"]["projectIds"]
+        .as_array()
+        .is_some_and(|projects| projects.iter().any(|id| id == &project))
+    {
         return Err(Error::failed(
-            "This checkout's project ID is invalid. Run `thencee link` again.",
+            "The current sign-in does not grant access to this project.",
         ));
     }
-    let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
-    let plan = layout::plan(
-        &root,
+    let snapshot = snapshot::fetch(&signed.api, &project)?;
+    approvals::approve(
+        &signed.api.server,
+        &account,
+        &project,
         &snapshot.resources,
-        &json!(link.source_id),
-        snapshot.governed,
-    );
-    approvals::approve(&signed.api.server, &account, &link, &plan.units, skill)
+        skill,
+    )
 }

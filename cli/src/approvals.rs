@@ -7,7 +7,7 @@ use crate::{
     error::{Error, Result},
     files,
     layout::{Kind, Unit},
-    paths,
+    paths, skill_scripts,
 };
 use serde_json::json;
 use std::{
@@ -27,83 +27,44 @@ fn version(unit: &Unit) -> Option<Version> {
     if unit.kind != Kind::Skill {
         return None;
     }
-    let mut scripts = BTreeMap::new();
-    for file in &unit.files {
+    let scripts = skill_scripts::manifest(unit.files.iter().filter_map(|file| {
         let relative = file.path.strip_prefix(&unit.path)?.strip_prefix('/')?;
-        if script(relative, file.executable) {
-            scripts.insert(relative, (&file.hash, file.executable));
-        }
-    }
-    if scripts.is_empty() {
-        return None;
-    }
-    let fingerprint = files::digest(json!(scripts).to_string().as_bytes());
-    Some(Version {
-        name: unit.title.clone(),
-        id: unit.resource_id.clone().unwrap_or_default(),
-        fingerprint,
-        scripts: scripts.keys().map(|path| (*path).to_owned()).collect(),
-    })
+        Some((relative, file.hash.as_str(), file.executable))
+    }));
+    Version::new(
+        &unit.title,
+        unit.resource_id.as_deref().unwrap_or_default(),
+        &scripts,
+    )
 }
 
-/// Scripts can be invoked through an interpreter even without an executable
-/// bit. Only recognized documentation and asset formats outside script
-/// directories qualify for automatic installation.
-fn script(path: &str, executable: bool) -> bool {
-    executable
-        || path
-            .split('/')
-            .any(|part| part.eq_ignore_ascii_case("scripts") || part.eq_ignore_ascii_case("bin"))
-        || !std::path::Path::new(path)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| {
-                matches!(
-                    ext.to_ascii_lowercase().as_str(),
-                    "md" | "markdown"
-                        | "txt"
-                        | "rst"
-                        | "png"
-                        | "jpg"
-                        | "jpeg"
-                        | "gif"
-                        | "webp"
-                        | "pdf"
-                        | "csv"
-                        | "json"
-                        | "yaml"
-                        | "yml"
-                        | "toml"
-                )
-            })
+impl Version {
+    fn new(name: &str, id: &str, scripts: &skill_scripts::Manifest<'_>) -> Option<Self> {
+        if scripts.is_empty() {
+            return None;
+        }
+        Some(Self {
+            name: name.to_owned(),
+            id: id.to_owned(),
+            fingerprint: skill_scripts::fingerprint(scripts),
+            scripts: scripts.keys().map(|path| (*path).to_owned()).collect(),
+        })
+    }
 }
 
 fn marker(
     server: &str,
     account: &str,
-    link: &Link,
+    project: &str,
     version: &Version,
     state: &str,
 ) -> Result<PathBuf> {
-    let root = paths::state_root()?;
-    let marker = files::digest(
-        json!([
-            server,
-            account,
-            link.project_id,
-            version.id,
-            version.fingerprint,
-            state,
-        ])
-        .to_string()
-        .as_bytes(),
-    );
-    Ok(root.join("skill-approvals").join(marker))
-}
-
-fn approved(path: &std::path::Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == 3)
-        && std::fs::read(path).is_ok_and(|bytes| bytes == b"yes")
+    Ok(skill_scripts::marker(
+        &paths::home()?,
+        [server, account, project, &version.id],
+        &version.fingerprint,
+        state,
+    ))
 }
 
 fn save(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
@@ -205,14 +166,20 @@ pub fn hold(server: &str, account: &str, link: &Link, units: &[Unit], json: bool
         let Some(version) = version(unit) else {
             continue;
         };
-        if approved(&marker(server, account, link, &version, "approved")?) {
+        if skill_scripts::approved(&marker(
+            server,
+            account,
+            &link.project_id,
+            &version,
+            "approved",
+        )?) {
             continue;
         }
         if terminal(json) && uuid::Uuid::parse_str(&version.id).is_ok() {
-            let asked = marker(server, account, link, &version, "asked")?;
+            let asked = marker(server, account, &link.project_id, &version, "asked")?;
             if first_prompt(&asked)? && confirm(&version)? {
                 save(
-                    &marker(server, account, link, &version, "approved")?,
+                    &marker(server, account, &link.project_id, &version, "approved")?,
                     b"yes",
                 )?;
                 continue;
@@ -226,29 +193,35 @@ pub fn hold(server: &str, account: &str, link: &Link, units: &[Unit], json: bool
 pub fn approve(
     server: &str,
     account: &str,
-    link: &Link,
-    units: &[Unit],
+    project: &str,
+    resources: &[serde_json::Value],
     skill: &str,
 ) -> Result<Output> {
-    let unit = units
-        .iter()
-        .find(|unit| {
-            unit.kind == Kind::Skill
-                && (unit.title == skill || unit.resource_id.as_deref() == Some(skill))
-        })
-        .ok_or("Couldn't find that shared skill for this checkout.")?;
-    let Some(version) = version(unit) else {
+    let mut matches = resources.iter().filter(|resource| {
+        resource["kind"] == "skill"
+            && resource["deleted"] != true
+            && resource["access"]["mode"] != "hidden"
+            && (resource["resourceId"] == skill
+                || resource["logicalPath"] == skill
+                || resource["title"] == skill)
+    });
+    let resource = matches
+        .next()
+        .ok_or("Couldn't find that shared skill for this project.")?;
+    if matches.next().is_some() {
         return Err(Error::failed(
-            "This skill has no scripts that need approval.",
-        ));
-    };
-    if uuid::Uuid::parse_str(&version.id).is_err() {
-        return Err(Error::failed(
-            "This skill doesn't have a valid resource ID.",
+            "Several shared skills have that name. Use the resource ID from the sync report.",
         ));
     }
-    let path = marker(server, account, link, &version, "approved")?;
-    let approved = if approved(&path) || confirm(&version)? {
+    let id = resource["resourceId"]
+        .as_str()
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+        .ok_or("This skill doesn't have a valid resource ID.")?;
+    let name = resource["logicalPath"].as_str().unwrap_or("Shared skill");
+    let version = Version::new(name, id, &skill_scripts::resource_manifest(resource))
+        .ok_or("This skill has no scripts that need approval.")?;
+    let path = marker(server, account, project, &version, "approved")?;
+    let approved = if skill_scripts::approved(&path) || confirm(&version)? {
         save(&path, b"yes")?;
         true
     } else {
@@ -298,8 +271,14 @@ mod tests {
         assert_eq!(before.scripts, ["test.py"]);
         assert_eq!(before.fingerprint, prose.fingerprint);
         assert_ne!(before.fingerprint, changed.fingerprint);
-        assert!(script("scripts/readme.md", false));
-        assert!(script("command.txt", true));
-        assert!(!script("SKILL.md", false));
+        let manifest = skill_scripts::manifest([
+            ("scripts/readme.md", "a", false),
+            ("command.txt", "b", true),
+            ("SKILL.md", "c", false),
+        ]);
+        assert_eq!(
+            manifest.keys().copied().collect::<Vec<_>>(),
+            ["command.txt", "scripts/readme.md"]
+        );
     }
 }
