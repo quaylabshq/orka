@@ -24,14 +24,22 @@ pub const OWN: &str = ".thencee/";
 /// exclude file, as when that file is a link or another pull holds it.
 pub const OWN_IGNORE: &str = ".thencee/.gitignore";
 
-/// Writes `OWN_IGNORE` in the checkout at `root` when it's missing. One you
-/// changed, or that Git tracks, stays as it is.
+/// Writes `OWN_IGNORE` in the checkout at `root` when it's missing, never
+/// through a link and never in place of anything, in place where the file
+/// system needs that (`files::create_own`). One you changed, or that Git
+/// tracks, stays as it is.
 pub fn hide_own(root: &Path, tracked: &BTreeSet<String>) -> Result<()> {
-    let path = root.join(OWN_IGNORE);
-    if tracked.contains(OWN_IGNORE) || fs::symlink_metadata(&path).is_ok() {
+    if tracked.contains(OWN_IGNORE) {
         return Ok(());
     }
-    files::write_file(root, &path, b"*\n", false)
+    let path = root.join(OWN_IGNORE);
+    files::safe_directory(root, path.parent().ok_or("Missing parent folder")?)?;
+    // Something there stays as it is, so nothing goes through `files::TEMP`
+    // for it: a pull may be emptying that folder, as `open` doesn't wait.
+    if fs::symlink_metadata(&path).is_ok() {
+        return Ok(());
+    }
+    files::create_own(root, &path, b"*\n").map(|_| ())
 }
 
 /// The exclude file of the checkout at `root`, or the `info` folder that
@@ -92,7 +100,7 @@ fn checkouts(root: &Path, text: &str, linked: &[PathBuf]) -> Option<(Vec<Checkou
     let common = git::common_dir(root)?;
     let mut found = Vec::new();
     let mut missing = Vec::new();
-    for worktree in git::worktrees(root)? {
+    for worktree in git::worktrees(root, &common)? {
         if worktree.prunable {
             missing.push(worktree.path.components().collect());
         }
@@ -135,6 +143,15 @@ fn checkouts(root: &Path, text: &str, linked: &[PathBuf]) -> Option<(Vec<Checkou
     Some((found, missing))
 }
 
+/// The record of the last pull in a checkout, as far as its block goes.
+pub struct Recorded {
+    /// The folder the checkout was in, which its block names. So a worktree
+    /// that `git worktree move` moved keeps its block until it pulls again.
+    pub root: PathBuf,
+    /// What thencee wrote or staged there, by path with its hash.
+    pub files: BTreeMap<String, String>,
+}
+
 /// What a pull did with Git's exclude file.
 pub struct Update {
     pub file: PathBuf,
@@ -153,17 +170,17 @@ pub struct Update {
 /// of `info/exclude`. Git applies every block in every worktree. A path
 /// stays in the blocks only while
 /// no checkout thencee can read has a file of yours there; otherwise it
-/// leaves every block. `OWN` always stays. `recorded` gives what thencee
-/// wrote or staged in a checkout, by path with its hash, or `None` when it
-/// has no record there. `linked` lists the checkouts thencee links.
-/// The blocks of checkouts that are gone go; when Git can't list them,
-/// every other block stays. An exclude file or `info` folder that is a link
-/// may be shared with other repositories, so it is left alone.
+/// leaves every block. `OWN` always stays. `recorded` gives the record of
+/// the last pull in a checkout, or `None` when it has none there. `linked`
+/// lists the checkouts thencee links. The blocks of checkouts that are gone
+/// go; when Git can't list them, every other block stays. An exclude file or
+/// `info` folder that is a link may be shared with other repositories, so it
+/// is left alone.
 pub fn update(
     root: &Path,
     paths: &BTreeSet<String>,
     linked: &[PathBuf],
-    recorded: impl Fn(&Path) -> Option<BTreeMap<String, String>>,
+    recorded: impl Fn(&Path) -> Option<Recorded>,
 ) -> Result<Update> {
     let file = git::exclude_file(root)?;
     if let Some(link) = link(root) {
@@ -177,7 +194,7 @@ pub fn update(
             .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(parent))))?;
     }
     // Pulls in other worktrees read and write the same file.
-    let lock = Lock::take(&file, WAIT)?;
+    let lock = Lock::take(&file, WAIT, git::shared_with_group(root))?;
     let current = match fs::read_to_string(&file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -190,10 +207,30 @@ pub fn update(
     };
     let start = block_start(root);
     let (checkouts, missing) = checkouts(root, &current, linked).unzip();
+    let mut readable = vec![root.to_path_buf()];
+    readable.extend(
+        checkouts
+            .iter()
+            .flatten()
+            .filter(|checkout| checkout.readable && checkout.path != root)
+            .map(|checkout| checkout.path.clone()),
+    );
+    let records: Vec<(PathBuf, Option<Recorded>)> = readable
+        .into_iter()
+        .map(|checkout| {
+            let record = recorded(&checkout);
+            (checkout, record)
+        })
+        .collect();
     let live: Option<BTreeSet<String>> = checkouts.as_ref().map(|checkouts| {
         checkouts
             .iter()
             .map(|checkout| block_start(&checkout.path))
+            .chain(
+                records
+                    .iter()
+                    .filter_map(|(_, record)| Some(block_start(&record.as_ref()?.root))),
+            )
             .collect()
     });
     // Every path a block will hide: these, and those in the other blocks
@@ -209,26 +246,18 @@ pub fn update(
             );
         }
     }
-    let mut readable = vec![root.to_path_buf()];
-    readable.extend(
-        checkouts
-            .iter()
-            .flatten()
-            .filter(|checkout| checkout.readable && checkout.path != root)
-            .map(|checkout| checkout.path.clone()),
-    );
     let pathspecs: BTreeSet<String> = hidden
         .iter()
         .map(|path| path.trim_end_matches('/').to_owned())
         .collect();
     let mut visible = Vec::new();
-    for checkout in readable {
-        let recorded = recorded(&checkout);
+    for (checkout, record) in &records {
+        let recorded = record.as_ref().map(|record| &record.files);
         // A tracked file is never hidden. When Git can't say, every file
         // counts as untracked.
-        let tracked = git::tracked(&checkout, &pathspecs).unwrap_or_default();
+        let tracked = git::tracked(checkout, &pathspecs).unwrap_or_default();
         for path in hidden.iter().filter(|path| *path != OWN) {
-            if yours(&checkout, path, recorded.as_ref(), &tracked) {
+            if yours(checkout, path, recorded, &tracked) {
                 visible.push((path.clone(), checkout.clone()));
             }
         }
@@ -248,49 +277,72 @@ pub fn update(
     })
 }
 
-/// How long a pull waits for another to finish with the exclude file.
-const WAIT: Duration = Duration::from_secs(10);
+/// How long a pull waits for another to finish with the exclude file, or
+/// with its checkout.
+pub const WAIT: Duration = Duration::from_secs(10);
 
-/// Git's exclude file, held by one pull at a time: an OS lock on a file
-/// beside it. The file stays; the lock goes when this is dropped, or when the
-/// process ends, also when it is stopped with Ctrl-C.
-struct Lock(fs::File);
+/// The file beside Git's exclude file that a pull locks.
+const EXCLUDE_LOCK: &str = "thencee-exclude.lock";
+
+/// What one pull at a time holds, such as Git's exclude file: an OS lock on
+/// a file, for the exclude file one beside it. The file stays; the lock
+/// goes when this is dropped, or when the process ends, also when it is
+/// stopped with Ctrl-C.
+pub struct Lock(fs::File);
 
 impl Lock {
-    /// Takes the lock, waiting up to `wait` for another pull to let it go.
-    /// `None` when the file system can't lock files: the pull goes on
-    /// without it.
-    fn take(file: &Path, wait: Duration) -> Result<Option<Lock>> {
-        let path = file.with_file_name("thencee-exclude.lock");
-        // A lock needs only read access, so a lock file only someone else can
-        // write, as in a repository shared with a group, is opened to read.
-        let lock = match fs::OpenOptions::new()
+    /// Takes the lock on Git's exclude `file`, as `on` does.
+    fn take(file: &Path, wait: Duration, group: bool) -> Result<Option<Lock>> {
+        Lock::on(
+            &file.with_file_name(EXCLUDE_LOCK),
+            wait,
+            group,
+            "another thencee pull is updating it",
+        )
+    }
+
+    /// Takes the lock on the file at `path`, waiting up to `wait` for another
+    /// pull to let it go; `busy` says why it couldn't. `None` when the file
+    /// system can't lock the file: the pull goes on without it. In a
+    /// repository shared with a `group`, the group may write the lock's file
+    /// too, as Git lets it write its own, so every member's pull can lock it.
+    pub fn on(path: &Path, wait: Duration, group: bool, busy: &str) -> Result<Option<Lock>> {
+        // Most file systems lock a file opened only to read, so a lock file
+        // only someone else can write, such as an earlier thencee's in a
+        // repository shared with a group, is opened to read.
+        let (lock, read_only) = match fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
-            .open(&path)
+            .open(path)
         {
-            Ok(lock) => lock,
-            Err(error) => fs::File::open(&path)
-                .map_err(|_| Error::failed(format!("Can't open {}: {error}", display(&path))))?,
+            Ok(lock) => {
+                if group {
+                    share(&lock);
+                }
+                (lock, false)
+            }
+            Err(error) => (
+                fs::File::open(path)
+                    .map_err(|_| Error::failed(format!("Can't open {}: {error}", display(path))))?,
+                true,
+            ),
         };
         let deadline = Instant::now() + wait;
         loop {
-            match lock.try_lock() {
+            match try_lock(&lock, path) {
                 Ok(()) => return Ok(Some(Lock(lock))),
                 Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
                     thread::sleep(Duration::from_millis(20));
                 }
-                Err(fs::TryLockError::WouldBlock) => {
-                    return Err(Error::failed(
-                        "another thencee pull is updating it".to_owned(),
-                    ))
+                Err(fs::TryLockError::WouldBlock) => return Err(Error::failed(busy.to_owned())),
+                Err(fs::TryLockError::Error(error)) if cant_lock(&error, read_only) => {
+                    return Ok(None)
                 }
-                Err(fs::TryLockError::Error(error)) if cant_lock(&error) => return Ok(None),
                 Err(fs::TryLockError::Error(error)) => {
                     return Err(Error::failed(format!(
                         "Can't lock {}: {error}",
-                        display(&path)
+                        display(path)
                     )))
                 }
             }
@@ -298,22 +350,55 @@ impl Lock {
     }
 }
 
-/// Whether `error` says the file system can't lock files at all, as a Mac
-/// volume mounted with `nolocks` (`ENOTSUP`, which Rust calls
-/// `Unsupported`) or NFS without its lock service (`ENOLCK`, which it
-/// doesn't).
-fn cant_lock(error: &io::Error) -> bool {
+/// Tries to take the lock on `lock`, the file at `path`, once. For the one
+/// beside Git's exclude file, debug builds fail with the OS error that
+/// `THENCEE_TEST_LOCK_ERROR` names, as a file system that can't lock files
+/// would, since tests can't mount one.
+fn try_lock(lock: &fs::File, path: &Path) -> std::result::Result<(), fs::TryLockError> {
+    // Unit tests honour it in release builds too.
+    #[cfg(any(debug_assertions, test))]
+    if let Some(code) = std::env::var("THENCEE_TEST_LOCK_ERROR")
+        .ok()
+        .and_then(|code| code.parse().ok())
+        .filter(|_| path.ends_with(EXCLUDE_LOCK))
+    {
+        return Err(fs::TryLockError::Error(io::Error::from_raw_os_error(code)));
+    }
+    let _ = path;
+    lock.try_lock()
+}
+
+/// Lets the group write `lock` as well, when this user owns it, as Git
+/// does with its own files in a repository shared with a group.
+fn share(lock: &fs::File) {
     #[cfg(unix)]
-    let codes = [libc::ENOLCK];
+    if let Ok(metadata) = lock.metadata() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = metadata.permissions().mode();
+        if mode & 0o060 != 0o060 {
+            let _ = lock.set_permissions(fs::Permissions::from_mode(mode | 0o060));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = lock;
+}
+
+/// Whether `error` says the file system can't lock the file, as a Mac
+/// volume mounted with `nolocks` (`ENOTSUP`, which Rust calls
+/// `Unsupported`), NFS without its lock service (`ENOLCK`, which it
+/// doesn't), or, for a file opened only to read, NFS on Linux (`EBADF`).
+fn cant_lock(error: &io::Error, read_only: bool) -> bool {
+    #[cfg(unix)]
+    let (codes, read_only_codes) = ([libc::ENOLCK], [libc::EBADF]);
     // ERROR_NOT_SUPPORTED
     #[cfg(windows)]
-    let codes = [50];
+    let (codes, read_only_codes): ([i32; 1], [i32; 0]) = ([50], []);
     #[cfg(not(any(unix, windows)))]
-    let codes: [i32; 0] = [];
+    let (codes, read_only_codes): ([i32; 0], [i32; 0]) = ([], []);
     error.kind() == io::ErrorKind::Unsupported
-        || error
-            .raw_os_error()
-            .is_some_and(|code| codes.contains(&code))
+        || error.raw_os_error().is_some_and(|code| {
+            codes.contains(&code) || (read_only && read_only_codes.contains(&code))
+        })
 }
 
 impl Drop for Lock {
@@ -670,17 +755,19 @@ mod tests {
     fn one_pull_at_a_time_holds_the_exclude_file() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("exclude");
-        let held = Lock::take(&file, Duration::ZERO).unwrap().unwrap();
+        let held = Lock::take(&file, Duration::ZERO, false).unwrap().unwrap();
         fs::File::options()
             .write(true)
             .open(folder.path().join("thencee-exclude.lock"))
             .unwrap()
             .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
             .unwrap();
-        let error = Lock::take(&file, Duration::from_millis(50)).err().unwrap();
+        let error = Lock::take(&file, Duration::from_millis(50), false)
+            .err()
+            .unwrap();
         assert_eq!(error.message, "another thencee pull is updating it");
         drop(held);
-        drop(Lock::take(&file, Duration::ZERO).unwrap().unwrap());
+        drop(Lock::take(&file, Duration::ZERO, false).unwrap().unwrap());
     }
 
     /// A pull that stopped, also with Ctrl-C, leaves the lock's file but not
@@ -690,7 +777,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join("thencee-exclude.lock"), "").unwrap();
         drop(
-            Lock::take(&folder.path().join("exclude"), Duration::ZERO)
+            Lock::take(&folder.path().join("exclude"), Duration::ZERO, false)
                 .unwrap()
                 .unwrap(),
         );
@@ -708,9 +795,9 @@ mod tests {
         let mut permissions = fs::metadata(&path).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&path, permissions).unwrap();
-        let held = Lock::take(&file, Duration::ZERO).unwrap();
+        let held = Lock::take(&file, Duration::ZERO, false).unwrap();
         assert!(held.is_some());
-        let error = Lock::take(&file, Duration::ZERO).err().unwrap();
+        let error = Lock::take(&file, Duration::ZERO, false).err().unwrap();
         assert_eq!(error.message, "another thencee pull is updating it");
         drop(held);
         // So the folder can go.
@@ -724,21 +811,53 @@ mod tests {
     }
 
     /// A pull goes on without the lock only where the file system can't lock
-    /// files at all; any other error stops it.
+    /// the file; any other error stops it.
     #[test]
     fn file_systems_that_cant_lock_are_told_apart() {
-        assert!(cant_lock(&io::Error::from(io::ErrorKind::Unsupported)));
-        #[cfg(unix)]
-        for code in [libc::ENOLCK, libc::ENOTSUP, libc::EOPNOTSUPP] {
-            assert!(cant_lock(&io::Error::from_raw_os_error(code)), "{code}");
+        for read_only in [false, true] {
+            assert!(cant_lock(
+                &io::Error::from(io::ErrorKind::Unsupported),
+                read_only
+            ));
+            #[cfg(unix)]
+            for code in [libc::ENOLCK, libc::ENOTSUP, libc::EOPNOTSUPP] {
+                assert!(cant_lock(&io::Error::from_raw_os_error(code), read_only));
+            }
+            #[cfg(windows)]
+            assert!(cant_lock(&io::Error::from_raw_os_error(50), read_only));
+            assert!(!cant_lock(
+                &io::Error::from(io::ErrorKind::PermissionDenied),
+                read_only
+            ));
         }
-        #[cfg(windows)]
-        assert!(cant_lock(&io::Error::from_raw_os_error(50)));
-        assert!(!cant_lock(&io::Error::from(
-            io::ErrorKind::PermissionDenied
-        )));
+        // NFS on Linux can't lock a file opened only to read for one pull
+        // alone. For one opened to write, the error means something else.
         #[cfg(unix)]
-        assert!(!cant_lock(&io::Error::from_raw_os_error(libc::EBADF)));
+        {
+            assert!(cant_lock(&io::Error::from_raw_os_error(libc::EBADF), true));
+            assert!(!cant_lock(
+                &io::Error::from_raw_os_error(libc::EBADF),
+                false
+            ));
+        }
+    }
+
+    /// In a repository shared with a group, the group may write the lock's
+    /// file too, also one an earlier thencee made.
+    #[cfg(unix)]
+    #[test]
+    fn the_group_can_write_the_lock_file_in_a_shared_repository() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("exclude");
+        let path = folder.path().join("thencee-exclude.lock");
+        let usual = folder.path().join("usual");
+        fs::File::create(&usual).unwrap();
+        drop(Lock::take(&file, Duration::ZERO, false).unwrap());
+        assert_eq!(mode(&path), mode(&usual));
+        drop(Lock::take(&file, Duration::ZERO, true).unwrap());
+        assert_eq!(mode(&path), mode(&usual) | 0o060);
     }
 
     /// Pulls never hold the file at the same time.
@@ -753,7 +872,7 @@ mod tests {
             for _ in 0..4 {
                 scope.spawn(|| {
                     for _ in 0..300 {
-                        let _lock = Lock::take(&file, WAIT).unwrap().unwrap();
+                        let _lock = Lock::take(&file, WAIT, false).unwrap().unwrap();
                         let now = holders.fetch_add(1, Ordering::SeqCst) + 1;
                         most.fetch_max(now, Ordering::SeqCst);
                         thread::yield_now();
@@ -790,6 +909,82 @@ mod tests {
         assert!(!managed(root.path(), source, "3", "/CLAUDE.md").unwrap());
         assert!(!managed(root.path(), source, "1", "*.log").unwrap());
         assert!(!managed(root.path(), ".gitignore", "3", "/AGENTS.md").unwrap());
+    }
+
+    /// A pull leaves an exclude file that is a link alone, but Git applies
+    /// its rules, so a rule on a line of a block there, which a pull in the
+    /// repository that owns the file wrote, is still thencee's.
+    #[cfg(unix)]
+    #[test]
+    fn rules_in_a_linked_exclude_file_are_read_through_the_link() {
+        let root = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(root.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let shared = tempfile::tempdir().unwrap();
+        let target = shared.path().join("exclude");
+        let start = block_start(Path::new("/work/owner"));
+        fs::write(
+            &target,
+            format!("*.log\n{start}\n/AGENTS.md\n{BLOCK_END}\n"),
+        )
+        .unwrap();
+        let info = root.path().join(".git/info");
+        fs::create_dir_all(&info).unwrap();
+        let _ = fs::remove_file(info.join("exclude"));
+        std::os::unix::fs::symlink(&target, info.join("exclude")).unwrap();
+        assert!(link(root.path()).is_some());
+        let source = ".git/info/exclude";
+        assert!(managed(root.path(), source, "3", "/AGENTS.md").unwrap());
+        assert!(!managed(root.path(), source, "1", "*.log").unwrap());
+    }
+
+    /// Like a handoff, `.thencee/.gitignore` is never written through a link
+    /// or in place of anything.
+    #[cfg(unix)]
+    #[test]
+    fn thencees_gitignore_goes_only_where_nothing_is() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = canonical(checkout.path()).unwrap();
+        let tracked = BTreeSet::new();
+        let path = root.join(OWN_IGNORE);
+        let other = tempfile::tempdir().unwrap();
+        fs::write(other.path().join(".gitignore"), "!theirs\n").unwrap();
+        std::os::unix::fs::symlink(other.path(), root.join(".thencee")).unwrap();
+        let refused = hide_own(&root, &tracked).unwrap_err().message;
+        assert!(refused.contains("is a symlink or a file"), "{refused}");
+        fs::remove_file(root.join(".thencee")).unwrap();
+        fs::create_dir(root.join(".thencee")).unwrap();
+        std::os::unix::fs::symlink(other.path().join(".gitignore"), &path).unwrap();
+        hide_own(&root, &tracked).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        hide_own(&root, &tracked).unwrap();
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        hide_own(&root, &tracked).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "*\n");
+        assert_eq!(
+            fs::read_to_string(other.path().join(".gitignore")).unwrap(),
+            "!theirs\n"
+        );
+    }
+
+    /// Once it's there, it writes nothing in `.thencee/tmp/`, which a pull
+    /// may be emptying meanwhile, as when `open` saves a handoff.
+    #[test]
+    fn thencees_gitignore_that_is_there_needs_no_temporary_file() {
+        let checkout = tempfile::tempdir().unwrap();
+        let root = canonical(checkout.path()).unwrap();
+        hide_own(&root, &BTreeSet::new()).unwrap();
+        let temp = root.join(files::TEMP);
+        fs::remove_dir_all(&temp).unwrap();
+        fs::write(&temp, "").unwrap();
+        hide_own(&root, &BTreeSet::new()).unwrap();
+        assert!(temp.is_file());
     }
 
     #[test]

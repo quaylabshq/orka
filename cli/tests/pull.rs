@@ -14,23 +14,36 @@ use std::{
     collections::BTreeMap,
     fs,
     path::Path,
+    process::Stdio,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
 const SOURCE: &str = "a3b2c1d0-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
+const MEMORY: &str = "1a000000-0000-4000-8000-000000000001";
+const NOTES: &str = "2b000000-0000-4000-8000-000000000001";
+const TOPIC: &str = "2b000000-0000-4000-8000-000000000002";
 const AGENTS: &str = "3c000000-0000-4000-8000-000000000001";
 const DOCS: &str = "3c000000-0000-4000-8000-000000000002";
 const SKILL: &str = "4d000000-0000-4000-8000-000000000001";
 const SHIP: &str = "5e000000-0000-4000-8000-000000000001";
 const DESIGN: &str = "5e000000-0000-4000-8000-000000000002";
 const NEW_SKILL: &str = "4d000000-0000-4000-8000-000000000002";
+/// Another project, with no items, that the sign-in may share to as well.
+const OTHER: &str = "8e000000-0000-4000-8000-000000000001";
+/// A skill of `OTHER`'s, once a test gives it one.
+const OTHER_SKILL: &str = "4d000000-0000-4000-8000-000000000003";
 
 /// A fake service for one project, serving the scenario's items in two pages.
 struct Project {
     server: Server,
     resources: Arc<Mutex<Vec<Value>>>,
     blobs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    /// Whether `OTHER` is governed, once the sign-in can share to it.
+    other: Arc<Mutex<Option<bool>>>,
+    /// `OTHER`'s items.
+    other_items: Arc<Mutex<Vec<Value>>>,
 }
 
 fn unexpected(request: &Request) -> Response {
@@ -54,17 +67,38 @@ impl Project {
                 .map(|(hash, text)| (hash.clone(), text.as_str().unwrap().as_bytes().to_vec()))
                 .collect::<BTreeMap<_, _>>(),
         ));
-        let (feed, stored) = (resources.clone(), blobs.clone());
+        let other = Arc::new(Mutex::new(None));
+        let other_items = Arc::new(Mutex::new(Vec::new()));
+        let (feed, stored, other_feed) = (resources.clone(), blobs.clone(), other.clone());
+        let other_resources = other_items.clone();
         let server = Server::start(move |request| {
             let path = request.path();
+            let other: Option<bool> = *other_feed.lock().unwrap();
             if path == "/v2/projects" {
-                return reply(
-                    200,
-                    json!([{"id":PROJECT,"name":"Team","governed":governed,"role":"owner","sources":[
+                let mut projects = vec![
+                    json!({"id":PROJECT,"name":"Team","governed":governed,"role":"owner","sources":[
                         {"id":SOURCE,"name":"app","remoteKey":remote_key("github.com/org/app")},
                         {"id":"b4c3d2e1-6f70-4b8c-9dae-1f2a3b4c5d6e","name":"api","remoteKey":remote_key("github.com/org/api")}
-                    ]}]),
-                );
+                    ]}),
+                ];
+                projects.extend(other.map(|governed| {
+                    json!({"id":OTHER,"name":"Other team","governed":governed,"role":"owner","sources":[]})
+                }));
+                return reply(200, json!(projects));
+            }
+            if let (Some(governed), "/v2/sync/pull") = (other, path) {
+                if request.query("projectId").as_deref() == Some(OTHER) {
+                    let events: Vec<Value> = other_resources
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .map(|resource| json!({"resource":resource}))
+                        .collect();
+                    return reply(
+                        200,
+                        json!({"reset":true,"events":events,"hasMore":false,"cursor":1,"policyRevision":1,"governed":governed}),
+                    );
+                }
             }
             if path == "/v2/sync/pull" {
                 if request.query("projectId").as_deref() != Some(PROJECT)
@@ -115,7 +149,10 @@ impl Project {
                 }
                 _ => {}
             }
-            if let Some(hash) = path.strip_prefix(&format!("/v2/blobs/{PROJECT}/")) {
+            let blob = [PROJECT, OTHER]
+                .iter()
+                .find_map(|project| path.strip_prefix(&format!("/v2/blobs/{project}/")));
+            if let Some(hash) = blob {
                 return match stored.lock().unwrap().get(hash) {
                     Some(content) => bytes(content),
                     None => reply(404, json!({"error":"Not found"})),
@@ -127,7 +164,14 @@ impl Project {
             server,
             resources,
             blobs,
+            other,
+            other_items,
         }
+    }
+
+    /// Lets the sign-in share to `OTHER` as well.
+    fn with_other(&self, governed: bool) {
+        *self.other.lock().unwrap() = Some(governed);
     }
 
     /// Leaves an item out of the feed, as the service does once the sign-in
@@ -190,6 +234,12 @@ impl Project {
         resource["revision"] = json!(resource["revision"].as_u64().unwrap() + 1);
     }
 
+    /// Publishes a new revision of an item with only these files.
+    fn replace(&self, id: &str, files: &[(&str, &str)]) {
+        self.edit(id, |resource| resource["files"] = json!([]));
+        self.update(id, files);
+    }
+
     fn edit(&self, id: &str, change: impl FnOnce(&mut Value)) {
         let mut resources = self.resources.lock().unwrap();
         change(
@@ -202,8 +252,44 @@ impl Project {
 
     /// Adds a new item like `like`, with its own ID, place and files.
     fn add(&self, like: &str, id: &str, logical_path: &str, files: &[(&str, &str)]) {
-        let mut resources = self.resources.lock().unwrap();
-        let mut resource = resources
+        let mut resource = self.like(like, id, files);
+        resource["logicalPath"] = json!(logical_path);
+        resource["title"] = json!(logical_path);
+        self.resources.lock().unwrap().push(resource);
+    }
+
+    /// Gives `OTHER` an item like this project's `like`, at the same place,
+    /// with its own ID and files, and no source, as `OTHER` has none.
+    fn add_other(&self, like: &str, id: &str, files: &[(&str, &str)]) {
+        let mut resource = self.like(like, id, files);
+        resource["projectId"] = json!(OTHER);
+        resource["sourceId"] = Value::Null;
+        self.other_items.lock().unwrap().push(resource);
+    }
+
+    fn add_other_review_skill(&self, identical: bool) -> Vec<(String, String)> {
+        let original = self.texts(SKILL);
+        let files: Vec<_> = original
+            .iter()
+            .map(|(path, text)| {
+                let text = if !identical && path == "SKILL.md" {
+                    "Their review.\n"
+                } else {
+                    text.as_str()
+                };
+                (path.as_str(), text)
+            })
+            .collect();
+        self.add_other(SKILL, OTHER_SKILL, &files);
+        original
+    }
+
+    /// A first revision of an item like `like`, with its own ID and files.
+    fn like(&self, like: &str, id: &str, files: &[(&str, &str)]) -> Value {
+        let mut resource = self
+            .resources
+            .lock()
+            .unwrap()
             .iter()
             .find(|resource| resource["resourceId"] == like)
             .unwrap()
@@ -218,12 +304,10 @@ impl Project {
             entries.push(json!({"path":path,"hash":hash,"size":text.len(),"executable":false}));
         }
         resource["resourceId"] = json!(id);
-        resource["logicalPath"] = json!(logical_path);
-        resource["title"] = json!(logical_path);
         resource["files"] = json!(entries);
         resource["revision"] = json!(1);
         resource["deleted"] = json!(false);
-        resources.push(resource);
+        resource
     }
 
     fn delete(&self, id: &str) {
@@ -256,13 +340,25 @@ fn pull_at(home: &Home, root: &Path) -> Value {
     run.json()
 }
 
-/// What the last pull recorded for the checkout, from its Git folder.
-fn pull_state(checkout: &Checkout) -> Value {
-    let record = checkout.root.join(".git/thencee/state.json");
-    serde_json::from_slice(&fs::read(record).unwrap()).unwrap()
+/// Where a main checkout keeps the record of its last pull.
+fn record(checkout: &Checkout) -> std::path::PathBuf {
+    checkout
+        .root
+        .join(".git")
+        .join("thencee")
+        .join("state.json")
 }
 
-/// Every file in the checkout outside `.git`, with its hash.
+/// What the last pull recorded for the checkout, from its Git folder.
+fn pull_state(checkout: &Checkout) -> Value {
+    serde_json::from_slice(&fs::read(record(checkout)).unwrap()).unwrap()
+}
+
+/// The file that holds a checkout's ID, which is random.
+const CHECKOUT_ID: &str = ".thencee/checkout-id";
+
+/// Every file in the checkout outside `.git`, with its hash, but for the
+/// checkout's random ID.
 fn files(root: &Path) -> BTreeMap<String, String> {
     fn walk(root: &Path, folder: &Path, found: &mut BTreeMap<String, String>) {
         for entry in fs::read_dir(folder).unwrap() {
@@ -283,7 +379,22 @@ fn files(root: &Path) -> BTreeMap<String, String> {
     }
     let mut found = BTreeMap::new();
     walk(root, root, &mut found);
+    found.remove(CHECKOUT_ID);
     found
+}
+
+/// Copies the folder `from` to `to`, as `cp -R` does.
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), &target).unwrap();
+        }
+    }
 }
 
 /// The app's layout for the same items as thencee writes it: `.orka/` is
@@ -358,6 +469,10 @@ fn pull_writes_what_the_app_writes() {
     assert!(!home.path.join(".claude").exists());
     assert_eq!(files(&checkout.root), want);
     assert_eq!(checkout.read(".thencee/memory/index.md"), index);
+    // With the checkout's own ID, which its record names.
+    let id = checkout.read(CHECKOUT_ID);
+    assert!(uuid::Uuid::parse_str(id.trim()).is_ok(), "{id}");
+    assert_eq!(pull_state(&checkout)["checkout"], id.trim());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -590,6 +705,170 @@ fn files_you_shared_stay_yours_at_the_first_pull() {
     for path in ["AGENTS.md", ".claude/skills/deploy/SKILL.md"] {
         assert!(!removed.contains(&json!(path)), "{path}: {removed:?}");
         assert!(checkout.root.join(path).exists(), "{path}");
+    }
+}
+
+/// The summary names a file that already has the team's text but that
+/// thencee has no record of writing, and says what to do if an earlier pull
+/// wrote it.
+#[test]
+fn the_summary_names_files_thencee_has_no_record_of_writing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", &project.text(AGENTS));
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "Already the team version, but thencee has no record of writing these. If an \
+             earlier pull wrote them, delete them and pull again:\n  AGENTS.md\n"
+        ),
+        "{}",
+        run.stdout
+    );
+}
+
+/// Such files are named once, by the pull that finds them, and never in
+/// thencee's own folder, which Git never sees. `--json` lists them at every
+/// pull.
+#[test]
+fn files_thencee_has_no_record_of_writing_are_named_once() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    // Without its record, nothing shows what the pull wrote.
+    fs::remove_file(record(&checkout)).unwrap();
+    let first = home.run(&checkout.root, &["pull"]);
+    assert_eq!(first.code, 0, "{}{}", first.stdout, first.stderr);
+    let named: Vec<&str> = first
+        .stdout
+        .split_once("delete them and pull again:\n")
+        .unwrap()
+        .1
+        .lines()
+        .take_while(|line| line.starts_with("  "))
+        .map(str::trim)
+        .collect();
+    assert!(named.contains(&"AGENTS.md"), "{}", first.stdout);
+    assert!(
+        named.iter().all(|path| !path.starts_with(".thencee/")),
+        "{}",
+        first.stdout
+    );
+    let second = home.run(&checkout.root, &["pull"]);
+    assert!(
+        !second.stdout.contains("no record of writing"),
+        "{}",
+        second.stdout
+    );
+    assert_eq!(pull(&home, &checkout)["yours"], json!(named));
+}
+
+/// A pull that finds no record, as after you moved a damaged one aside as a
+/// pull asks, or deleted it, has no record of writing any file here, so
+/// every one is yours, whatever Git's exclude file lists: the pull names
+/// those with the team's text, Git shows them, a team edit waits beside
+/// them, and a deletion upstream leaves them. Here a pull wrote AGENTS.md,
+/// and you edited and shared it, and you added a line for your own
+/// docs/CLAUDE.md, which has the team's text, to the checkout's block.
+#[test]
+fn a_pull_without_its_record_leaves_every_file_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("docs/CLAUDE.md", &project.text(DOCS));
+    pull(&home, &checkout);
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+    checkout.write("AGENTS.md", "My rules.\n");
+    project.update(AGENTS, &[("content.md", "My rules.\n")]);
+    let record = record(&checkout);
+    fs::write(&record, "{").unwrap();
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stderr
+            .contains("is damaged. Move it aside and try again."),
+        "{}",
+        run.stderr
+    );
+    fs::rename(&record, record.with_extension("old")).unwrap();
+    let exclude = checkout.root.join(".git").join("info").join("exclude");
+    let text = fs::read_to_string(&exclude).unwrap();
+    let start = text
+        .lines()
+        .find(|line| line.starts_with(&block(&checkout.root)))
+        .unwrap()
+        .to_owned();
+    fs::write(
+        &exclude,
+        text.replace(&start, &format!("{start}\n/docs/CLAUDE.md")),
+    )
+    .unwrap();
+
+    let output = pull(&home, &checkout);
+    let yours = output["yours"].as_array().unwrap();
+    let files = pull_state(&checkout)["files"].clone();
+    let shown = shown(&checkout.root);
+    for path in ["AGENTS.md", "docs/CLAUDE.md"] {
+        assert!(yours.contains(&json!(path)), "{path}: {yours:?}");
+        assert!(files.get(path).is_none(), "{path}: {files}");
+        assert!(shown.contains(&format!("?? {path}\n")), "{path}: {shown}");
+    }
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let output = pull(&home, &checkout);
+    let staged = output["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "unrecorded", "{staged:?}");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+
+    project.delete(AGENTS);
+    project.delete(DOCS);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["removed"], json!([]));
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    assert_eq!(checkout.read("docs/CLAUDE.md"), project.text(DOCS));
+}
+
+/// A worktree added again at the place of one you removed, or moved away,
+/// has no record of its own, though Git's exclude file still has the old
+/// worktree's block there. So a file of yours with the team's text stays
+/// yours, and a deletion upstream leaves it.
+#[test]
+fn a_worktree_added_again_at_an_old_place_has_no_record() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let removed = add_worktree(&home, &checkout, "app-removed");
+    let moved = add_worktree(&home, &checkout, "app-moved");
+    let away = checkout.root.with_file_name("app-away");
+    for (place, how) in [
+        (&removed, vec!["worktree", "remove", "--force"]),
+        (&moved, vec!["worktree", "move"]),
+    ] {
+        pull_at(&home, place);
+        let path = place.to_str().unwrap();
+        let mut how = how.clone();
+        how.push(path);
+        if how[1] == "move" {
+            how.push(away.to_str().unwrap());
+        }
+        git(&checkout.root, &how);
+        git(
+            &checkout.root,
+            &["worktree", "add", "--quiet", "--detach", path],
+        );
+        assert!(checkout.read(".git/info/exclude").contains(&block(place)));
+        fs::write(place.join("AGENTS.md"), project.text(AGENTS)).unwrap();
+        let output = pull_at(&home, place);
+        assert_eq!(output["yours"], json!(["AGENTS.md"]), "{how:?}");
+    }
+    project.delete(AGENTS);
+    for place in [&removed, &moved] {
+        pull_at(&home, place);
+        assert_eq!(
+            fs::read_to_string(place.join("AGENTS.md")).unwrap(),
+            project.text(AGENTS)
+        );
     }
 }
 
@@ -953,9 +1232,6 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
         ids.sort();
         json!(ids)
     };
-    const MEMORY: &str = "1a000000-0000-4000-8000-000000000001";
-    const NOTES: &str = "2b000000-0000-4000-8000-000000000001";
-    const TOPIC: &str = "2b000000-0000-4000-8000-000000000002";
 
     // At the root: what the app records there. The superseded memory, the
     // plans and docs/CLAUDE.md don't count.
@@ -982,6 +1258,140 @@ fn shares_name_the_pulled_items_they_may_draw_on() {
         share("", "AGENTS.md")["contextSources"],
         sources(&[MEMORY, NOTES])
     );
+}
+
+/// A share names the pulled items it may draw on from the record of what
+/// thencee pulled here. Where it can't name one, because the project no
+/// longer shows you that item or the checkout has no record, it says so. In
+/// a governed project leaving a source out could let more people read the
+/// share, so it stops and sends nothing; elsewhere every member can read
+/// every item, so it shares. An item the team deleted is left out, as the
+/// app leaves it out, and the share says so.
+#[test]
+fn a_share_says_which_sources_it_cant_name() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let topic = pull_state(&checkout)["items"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, id)| **id == TOPIC)
+            .map(|(path, _)| path.clone())
+            .unwrap();
+        let shares = || project.server.find("POST", "/v2/sharing/selected").len();
+        let share = |plan: &str| {
+            checkout.write(".claude/plans/next.md", plan);
+            home.run(
+                &checkout.root,
+                &["share", ".claude/plans/next.md", "--json"],
+            )
+        };
+        let shared = |run: &Run, warnings: &[&str]| {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["warnings"], json!(warnings));
+            let noted: String = warnings
+                .iter()
+                .map(|text| format!("Note: {text}\n"))
+                .collect();
+            assert_eq!(run.stderr, noted);
+        };
+
+        project.delete(SKILL);
+        let deleted = "The team deleted the shared items thencee pulled to .agents/skills/review, \
+                       .claude/skills/review, so, as in Orka for Mac, the share doesn't name them as \
+                       sources.";
+        shared(&share("Next steps.\n"), &[deleted]);
+        let sources = &project.server.find("POST", "/v2/sharing/selected")[0].json()["resource"]
+            ["contextSources"];
+        assert!(
+            !sources.as_array().unwrap().contains(&json!(SKILL)),
+            "{sources}"
+        );
+
+        project.hide(TOPIC);
+        let sent = shares();
+        let run = share("More steps.\n");
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                &format!(
+                    "Can't share “next”: you can no longer read the shared item \
+                     thencee pulled to {topic}, so thencee can't name it as a source, and leaving \
+                     it out could let more people read “next”. thencee sent \
+                     nothing. If “next” doesn't draw on it, delete what thencee \
+                     pulled there, pull, then share again."
+                ),
+            );
+            assert_eq!(shares(), sent);
+        } else {
+            let unreadable = format!(
+                "The project no longer shows you the shared item thencee pulled to {topic}, so \
+                 the share doesn't name it as a source. Outside a governed project every member \
+                 can read every item, so that changes no one's access."
+            );
+            shared(&run, &[&unreadable, deleted]);
+        }
+
+        fs::remove_file(record(&checkout)).unwrap();
+        let sent = shares();
+        let run = share("Last steps.\n");
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                "Can't share “next”: this checkout has no record of what \
+                 thencee pulled here, so it can't name the shared items an assistant here may \
+                 draw on, and leaving them out could let more people read \
+                 “next”. thencee sent nothing. To fix it, pull: it names the \
+                 files it has no record of writing. Move those and .thencee/ aside, pull again, \
+                 then share.",
+            );
+            assert_eq!(shares(), sent);
+        } else {
+            shared(
+                &run,
+                &[
+                    "This checkout has no record of what thencee pulled here, so the share names \
+                   none of the shared items an assistant here may draw on. Outside a governed \
+                   project every member can read every item, so that changes no one's access.",
+                ],
+            );
+        }
+    }
+}
+
+/// What thencee pulled here is the linked project's. Like the app, which
+/// keeps the items it showed an assistant for each project, a share to
+/// another project names none of them and says nothing about them, governed
+/// or not, also when the checkout has no record of what thencee pulled.
+#[test]
+fn a_share_to_another_project_draws_on_nothing_pulled_here() {
+    for governed in [false, true] {
+        let project = Project::start(false);
+        project.with_other(governed);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let share = |plan: &str, to: &str| {
+            checkout.write(".claude/plans/next.md", plan);
+            let run = home.run(
+                &checkout.root,
+                &["share", ".claude/plans/next.md", "--project", to, "--json"],
+            );
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.stderr, "");
+            assert_eq!(run.json()["warnings"], json!([]));
+            let sent = project.server.find("POST", "/v2/sharing/selected");
+            sent.last().unwrap().json()["resource"]["contextSources"].clone()
+        };
+        assert_eq!(share("Next steps.\n", OTHER), json!([]));
+        // A share to the linked project still names them.
+        assert_ne!(share("Next steps.\n", PROJECT), json!([]));
+        fs::remove_file(record(&checkout)).unwrap();
+        assert_eq!(share("More steps.\n", OTHER), json!([]));
+    }
 }
 
 /// An instruction file you took from a staged copy counts as a source of a
@@ -1020,6 +1430,741 @@ fn a_taken_instruction_file_counts_as_a_source() {
         .as_array()
         .unwrap()
         .contains(&json!(AGENTS)));
+
+    // And after a pull that fails the item, here as its newest version
+    // arrives damaged.
+    let newest = "Newest team rules.\n";
+    project.update(AGENTS, &[("content.md", newest)]);
+    project
+        .blobs
+        .lock()
+        .unwrap()
+        .get_mut(&digest(newest.as_bytes()))
+        .unwrap()
+        .push(b'!');
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.json()["failed"][0]["path"],
+        "AGENTS.md",
+        "{}",
+        run.stdout
+    );
+    assert!(sources("Final steps.\n")
+        .as_array()
+        .unwrap()
+        .contains(&json!(AGENTS)));
+}
+
+/// A staged copy you took is the item until a pull finds it gone, also once
+/// the project no longer shows you that item, so in a governed project a
+/// share that may draw on it stops: whether or not a pull ran since you took
+/// it, and for a skill you took from `.thencee/incoming/skills/` too. Once
+/// you delete it and pull, as the share says, it no longer counts.
+#[test]
+fn a_taken_copy_of_an_item_you_can_no_longer_read_stops_a_share() {
+    let skill = [".agents/skills/review", ".claude/skills/review"];
+    for (item, pulled) in [
+        (AGENTS, true),
+        (AGENTS, false),
+        (SKILL, true),
+        (SKILL, false),
+    ] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        let places: &[&str] = if item == SKILL {
+            // Skill folders of yours, so the pull stages the team's.
+            for place in skill {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+            &skill
+        } else {
+            &["AGENTS.md"]
+        };
+        pull(&home, &checkout);
+        for place in places {
+            let place = checkout.root.join(place);
+            if item == SKILL {
+                fs::remove_dir_all(&place).unwrap();
+                copy_folder(
+                    &checkout.root.join(".thencee/incoming/skills/review"),
+                    &place,
+                );
+            } else {
+                fs::rename(checkout.root.join("AGENTS.md.incoming"), &place).unwrap();
+            }
+        }
+        // A pull after you take it, and one after the item is hidden, or none.
+        if pulled {
+            pull(&home, &checkout);
+        }
+        project.hide(item);
+        if pulled {
+            pull(&home, &checkout);
+        }
+        let share = || {
+            checkout.write(".claude/plans/next.md", "Next steps.\n");
+            home.run(
+                &checkout.root,
+                &["share", ".claude/plans/next.md", "--json"],
+            )
+        };
+        let run = share();
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        let (what, it, source) = match places {
+            [place] => (
+                format!("the shared item thencee pulled to {place}"),
+                "it",
+                "a source",
+            ),
+            _ => (
+                format!("the shared items thencee pulled to {}", places.join(", ")),
+                "them",
+                "sources",
+            ),
+        };
+        run.fails_with(
+            "failed",
+            &format!(
+                "Can't share “next”: you can no longer read {what}, so thencee can't name {it} as \
+                 {source}, and leaving {it} out could let more people read “next”. thencee sent \
+                 nothing. If “next” doesn't draw on {it}, delete what thencee pulled there, pull, \
+                 then share again."
+            ),
+        );
+        assert!(!project.server.requests().iter().any(sends));
+
+        for place in places {
+            let place = checkout.root.join(place);
+            if item == SKILL {
+                fs::remove_dir_all(place).unwrap();
+            } else {
+                fs::remove_file(place).unwrap();
+            }
+        }
+        pull(&home, &checkout);
+        let run = share();
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    }
+}
+
+/// Whether a request sent anything to share: a file or a share.
+fn sends(request: &Request) -> bool {
+    request.method == "PUT" || request.path() == "/v2/sharing/selected"
+}
+
+/// What a share says of the review skill once the team deleted it.
+const DELETED_SKILL: &str = "The team deleted the shared items thencee pulled to .agents/skills/review, .claude/skills/review, so, as in Orka for Mac, the share doesn't name them as sources.";
+
+/// The places of `item`, the instruction file or the review skill.
+fn places(item: &str) -> &'static [&'static str] {
+    if item == SKILL {
+        &[".agents/skills/review", ".claude/skills/review"]
+    } else {
+        &["AGENTS.md"]
+    }
+}
+
+/// Takes the staged copy of `item` as you would: renames `AGENTS.md.incoming`
+/// to `AGENTS.md`, or moves the skill's copy to `.claude/skills/review` and
+/// copies it to `.agents/skills/review`, in place of what was there.
+fn take_staged(checkout: &Checkout, item: &str) {
+    let root = &checkout.root;
+    if item == SKILL {
+        let incoming = root.join(".thencee/incoming/skills/review");
+        for place in places(SKILL) {
+            let _ = fs::remove_dir_all(root.join(place));
+        }
+        copy_folder(&incoming, &root.join(".agents/skills/review"));
+        fs::rename(&incoming, root.join(".claude/skills/review")).unwrap();
+    } else {
+        fs::rename(root.join("AGENTS.md.incoming"), root.join("AGENTS.md")).unwrap();
+    }
+}
+
+/// Shares a plan from the checkout's root to `project`, or to the linked
+/// one, and returns the run.
+fn share_plan(home: &Home, checkout: &Checkout, project: Option<&str>) -> Run {
+    checkout.write(".claude/plans/next.md", "Next steps.\n");
+    let mut args = vec!["share", ".claude/plans/next.md", "--json"];
+    args.extend(project.map(|id| ["--project", id]).into_iter().flatten());
+    home.run(&checkout.root, &args)
+}
+
+/// The sources the last share sent named.
+fn last_sources(project: &Project) -> Value {
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    sent.last().unwrap().json()["resource"]["contextSources"].clone()
+}
+
+/// A staged copy you took is the item also once the team has a newer
+/// version, which the next pull stages beside it, also a pull that stops
+/// before it saves its record again: a share names it, and in a governed
+/// project, one stops once the project no longer shows it.
+#[test]
+fn a_taken_copy_stays_the_item_when_the_team_updates_it() {
+    for (item, stopped) in [
+        (AGENTS, false),
+        (AGENTS, true),
+        (SKILL, false),
+        (SKILL, true),
+    ] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        if item == SKILL {
+            // Skill folders of yours, so the pull stages the team's.
+            for place in places(SKILL) {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+        }
+        pull(&home, &checkout);
+        take_staged(&checkout, item);
+        let file = if item == SKILL {
+            "SKILL.md"
+        } else {
+            "content.md"
+        };
+        project.update(item, &[(file, "Newer team version.\n")]);
+        match stopped {
+            true => stopped_pull(&home, &checkout),
+            false => drop(pull(&home, &checkout)),
+        }
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let sources = last_sources(&project);
+        assert!(
+            sources.as_array().unwrap().contains(&json!(item)),
+            "{sources}"
+        );
+
+        project.hide(item);
+        pull(&home, &checkout);
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        let (what, named) = match places(item) {
+            [place] => ("item", place.to_string()),
+            all => ("items", all.join(", ")),
+        };
+        run.fails_with(
+            "failed",
+            &format!("Can't share “next”: you can no longer read the shared {what} thencee pulled to {named},"),
+        );
+    }
+}
+
+/// A staged copy you took of an item the team then deleted stays the item
+/// while it is there, also once a pull finds the item deleted: a share
+/// leaves it out and says so, as it does for a file a pull wrote.
+#[test]
+fn a_taken_copy_of_a_deleted_item_is_noted() {
+    for item in [AGENTS, SKILL] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        if item == SKILL {
+            for place in places(SKILL) {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+        }
+        pull(&home, &checkout);
+        project.delete(item);
+        take_staged(&checkout, item);
+        pull(&home, &checkout);
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let (what, it, source) = match places(item) {
+            [place] => (
+                format!("the shared item thencee pulled to {place}"),
+                "it",
+                "a source",
+            ),
+            all => (
+                format!("the shared items thencee pulled to {}", all.join(", ")),
+                "them",
+                "sources",
+            ),
+        };
+        assert_eq!(
+            run.json()["warnings"],
+            json!([format!(
+                "The team deleted {what}, so, as in Orka for Mac, the share doesn't name {it} as {source}."
+            )])
+        );
+    }
+}
+
+/// A skill that a pull wrote and that you change all of before the next
+/// pull is still the item once that pull stopped before it saved its record
+/// again: in a governed project a share stops once the project no longer
+/// shows it, as it does for a skill a whole pull wrote.
+#[test]
+fn a_skill_a_stopped_pull_wrote_stays_the_item_once_you_change_it() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    for place in places(SKILL) {
+        checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        checkout.write(&format!("{place}/scripts/check.sh"), "exit 1\n");
+    }
+    project.hide(SKILL);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    run.fails_with(
+        "failed",
+        "Can't share “next”: you can no longer read the shared items thencee pulled to \
+         .agents/skills/review, .claude/skills/review,",
+    );
+    assert!(!project.server.requests().iter().any(sends));
+}
+
+/// A skill that a pull which stopped on the way wrote, and whose SKILL.md
+/// you then changed, is still the item once the team deletes it: the pull
+/// that finds it deleted keeps the folders, as they have a file the record
+/// doesn't name, and a share says the team deleted the skill.
+#[test]
+fn a_skill_a_stopped_pull_wrote_and_you_changed_is_noted_once_deleted() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        let (home, checkout) = linked(&project);
+        stopped_pull(&home, &checkout);
+        for place in places(SKILL) {
+            checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        }
+        project.delete(SKILL);
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            assert_eq!(
+                checkout.read(&format!("{place}/SKILL.md")),
+                "My review skill.\n"
+            );
+        }
+        let run = share_plan(&home, &checkout, None);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.json()["warnings"], json!([DELETED_SKILL]));
+    }
+}
+
+/// In a governed project, a staged copy you took and then changed may hold
+/// the item's text, so until the item's next pull it counts: a share stops
+/// once the project no longer shows the item, rather than send what you made
+/// of it without a word. The next pull that has the item records the place
+/// as yours, as it does a staged copy you change before then, and a share
+/// after it doesn't count the place.
+#[test]
+fn a_taken_copy_you_change_counts_until_the_items_next_pull() {
+    for (item, pulled) in [
+        (AGENTS, false),
+        (AGENTS, true),
+        (SKILL, false),
+        (SKILL, true),
+    ] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        if item == SKILL {
+            for place in places(SKILL) {
+                checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+            }
+        }
+        pull(&home, &checkout);
+        take_staged(&checkout, item);
+        for place in places(item) {
+            let file = match item == SKILL {
+                true => format!("{place}/SKILL.md"),
+                false => place.to_string(),
+            };
+            checkout.write(&file, "My version of the team's text.\n");
+        }
+        if pulled {
+            pull(&home, &checkout);
+        }
+        project.hide(item);
+        let run = share_plan(&home, &checkout, None);
+        if pulled {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["warnings"], json!([]));
+        } else {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            assert!(!project.server.requests().iter().any(sends));
+        }
+    }
+}
+
+/// In a governed project, no pull replaces a staged copy you changed, so
+/// the place beside it keeps counting as the item past the item's next
+/// pull: a share stops once the project no longer shows the item. Once you
+/// delete that copy, the next pull stages it again, and the place is yours.
+#[test]
+fn a_staged_copy_you_change_keeps_the_place_beside_it_counted() {
+    for deleted in [false, true] {
+        let project = Project::start(true);
+        let (home, checkout) = linked(&project);
+        checkout.write("AGENTS.md", "My instructions.\n");
+        pull(&home, &checkout);
+        checkout.write("AGENTS.md.incoming", "The team's text, as I merged it.\n");
+        if deleted {
+            fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+        }
+        pull(&home, &checkout);
+        project.hide(AGENTS);
+        let run = share_plan(&home, &checkout, None);
+        if deleted {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert_eq!(run.json()["warnings"], json!([]));
+        } else {
+            assert_eq!(
+                checkout.read("AGENTS.md.incoming"),
+                "The team's text, as I merged it.\n"
+            );
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            assert!(!project.server.requests().iter().any(sends));
+        }
+    }
+}
+
+/// A pull stopped after it staged a copy still counts that copy as staged
+/// once you take it, so in a governed project a share stops once the
+/// project no longer shows the item.
+#[test]
+fn a_copy_a_stopped_pull_staged_counts_once_you_take_it() {
+    let project = Project::start(true);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    take_staged(&checkout, AGENTS);
+    project.hide(AGENTS);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    run.fails_with(
+        "failed",
+        "Can't share “next”: you can no longer read the shared item thencee pulled to AGENTS.md,",
+    );
+}
+
+/// What a pull put here stays its project's. Once you link the checkout to
+/// another project and pull that one, a share to it names none of the first
+/// project's items and says nothing of them, as the app keeps the items it
+/// showed an assistant for each project, and a share back to the first names
+/// that project's items still here, as before. In a governed project it
+/// stops for one the project no longer shows you.
+#[test]
+fn items_stay_their_projects_when_you_link_another() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        project.with_other(governed);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let share = |to: &str| share_plan(&home, &checkout, Some(to));
+        let run = share(PROJECT);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let before = last_sources(&project);
+        assert!(
+            before.as_array().unwrap().contains(&json!(SKILL)),
+            "{before}"
+        );
+
+        let relink = |to: &str| {
+            let run = home.run(&checkout.root, &["link", "--project", to]);
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            pull(&home, &checkout);
+        };
+        relink(OTHER);
+        let run = share(OTHER);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.stderr, "");
+        assert_eq!(run.json()["warnings"], json!([]));
+        assert_eq!(last_sources(&project), json!([]));
+        let run = share(PROJECT);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), before);
+
+        // And when you link it back, and pull.
+        relink(PROJECT);
+        let run = share(PROJECT);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), before);
+
+        relink(OTHER);
+        project.hide(SKILL);
+        let run = share(PROJECT);
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                "Can't share “next”: you can no longer read the shared items thencee pulled to \
+                 .agents/skills/review, .claude/skills/review,",
+            );
+        } else {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert!(run
+                .stderr
+                .contains(".agents/skills/review, .claude/skills/review"));
+        }
+    }
+}
+
+/// A pull for another project never takes a place that a pull for the first
+/// one recorded for its item: where you changed the first project's skill,
+/// the other project's skill of the same name goes beside it, and the
+/// folder stays the first project's item. So a share to the other project
+/// names nothing there, and one to the first counts the skill still.
+#[test]
+fn a_place_stays_its_projects_item_when_another_has_one_there() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        project.with_other(governed);
+        project.add_other(SKILL, OTHER_SKILL, &[("SKILL.md", "Their review.\n")]);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+        }
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        pull(&home, &checkout);
+        assert_eq!(
+            checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+            "Their review.\n"
+        );
+        let run = share_plan(&home, &checkout, Some(OTHER));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), json!([]));
+
+        project.hide(SKILL);
+        let run = share_plan(&home, &checkout, Some(PROJECT));
+        let named = ".agents/skills/review, .claude/skills/review";
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            run.fails_with(
+                "failed",
+                &format!("Can't share “next”: you can no longer read the shared items thencee pulled to {named},"),
+            );
+        } else {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            assert!(run.stderr.contains(named), "{}", run.stderr);
+        }
+    }
+}
+
+#[test]
+fn an_unchanged_skill_keeps_its_project_after_relinking() {
+    for identical in [false, true] {
+        let project = Project::start(true);
+        project.with_other(true);
+        let original = project.add_other_review_skill(identical);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        pull(&home, &checkout);
+
+        let state = pull_state(&checkout);
+        for place in places(SKILL) {
+            for (file, text) in &original {
+                assert_eq!(checkout.read(&format!("{place}/{file}")), *text);
+            }
+            assert_eq!(state["items"][place], SKILL);
+        }
+        assert_eq!(state["projects"][SKILL], PROJECT);
+        let run = share_plan(&home, &checkout, Some(OTHER));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(last_sources(&project), json!([]));
+        let run = share_plan(&home, &checkout, Some(PROJECT));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(last_sources(&project)
+            .as_array()
+            .unwrap()
+            .contains(&json!(SKILL)));
+
+        project.update(SKILL, &[("SKILL.md", "Updated original review.\n")]);
+        let run = home.run(&checkout.root, &["link", "--project", PROJECT]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            assert_eq!(
+                checkout.read(&format!("{place}/SKILL.md")),
+                "Updated original review.\n"
+            );
+        }
+    }
+}
+
+fn pull_with_reused_resource_id(deleted: bool) {
+    let project = Project::start(false);
+    project.with_other(false);
+    project.add_other(SKILL, SKILL, &[("SKILL.md", "Other review skill.\n")]);
+    {
+        let mut items = project.other_items.lock().unwrap();
+        items[0]["logicalPath"] = json!("other-review");
+        if deleted {
+            items[0]["deleted"] = json!(true);
+            items[0]["files"] = json!([]);
+        }
+    }
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let original_record = fs::read(record(&checkout)).unwrap();
+    let original_files = files(&checkout.root);
+    let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    run.fails_with(
+        "failed",
+        &format!("Resource {SKILL} is already recorded for another project"),
+    );
+    assert!(run.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("separate checkout"));
+    assert_eq!(fs::read(record(&checkout)).unwrap(), original_record);
+    assert_eq!(files(&checkout.root), original_files);
+
+    if !deleted {
+        let id = uuid::Uuid::new_v5(
+            &uuid::Uuid::NAMESPACE_URL,
+            format!("orka:{OTHER}:skill:other-review").as_bytes(),
+        )
+        .to_string();
+        project.other_items.lock().unwrap()[0]["resourceId"] = json!(id);
+        pull(&home, &checkout);
+        let state = pull_state(&checkout);
+        assert_eq!(state["items"][".agents/skills/other-review"], id);
+        assert_eq!(state["items"][".agents/skills/review"], SKILL);
+        assert_eq!(state["projects"][SKILL], PROJECT);
+    }
+}
+
+#[test]
+fn a_pull_refuses_a_live_resource_id_reused_in_another_project() {
+    pull_with_reused_resource_id(false);
+}
+
+#[test]
+fn a_pull_refuses_a_deleted_resource_id_reused_in_another_project() {
+    pull_with_reused_resource_id(true);
+}
+
+#[test]
+fn a_staged_skill_keeps_its_project_after_relinking() {
+    for identical in [false, true] {
+        let project = Project::start(true);
+        project.with_other(true);
+        let original = project.add_other_review_skill(identical);
+        let (home, checkout) = linked(&project);
+        for place in places(SKILL) {
+            checkout.write(&format!("{place}/SKILL.md"), "My local skill.\n");
+        }
+        pull(&home, &checkout);
+        let run = home.run(&checkout.root, &["link", "--project", OTHER]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        let run = home.run(&checkout.root, &["pull", "--json"]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert!(run.json()["failed"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Another project supplied"));
+
+        let state = pull_state(&checkout);
+        for (file, text) in &original {
+            let path = format!(".thencee/incoming/skills/review/{file}");
+            assert_eq!(checkout.read(&path), *text);
+            assert_eq!(state["stagedItems"][path], SKILL);
+        }
+        assert_eq!(state["projects"][SKILL], PROJECT);
+
+        // A pull can write to an empty place. The existing incoming copy
+        // still belongs to its project, even when its bytes happen to match.
+        for place in places(SKILL) {
+            fs::remove_dir_all(checkout.root.join(place)).unwrap();
+        }
+        pull(&home, &checkout);
+        for place in places(SKILL) {
+            assert_eq!(pull_state(&checkout)["items"][place], OTHER_SKILL);
+        }
+        let run = share_plan(&home, &checkout, Some(PROJECT));
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert!(!last_sources(&project)
+            .as_array()
+            .unwrap()
+            .contains(&json!(SKILL)));
+    }
+}
+
+/// A share never names an item that names the shared item as a source,
+/// directly or through other items: the service refuses that cycle. Here a
+/// teammate's memory draws on your AGENTS.md, and the review skill on that
+/// memory. Where the project isn't governed, every member can read every
+/// item, so sharing AGENTS.md again leaves both out. In a governed project,
+/// sources decide who can read an item, and leaving one out could let people
+/// who can't read it read AGENTS.md, so the share stops and sends nothing.
+#[test]
+fn a_share_never_names_an_item_that_names_it() {
+    for governed in [false, true] {
+        let project = Project::start(governed);
+        project.edit(NOTES, |notes| notes["contextSources"] = json!([AGENTS]));
+        project.edit(SKILL, |skill| skill["contextSources"] = json!([NOTES]));
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        checkout.write("AGENTS.md", "Run the tests first.\n");
+        let run = home.run(&checkout.root, &["share", "AGENTS.md"]);
+        if governed {
+            assert_eq!(run.code, 1, "{}", run.stdout);
+            assert_eq!(
+                run.stderr,
+                "thencee: Can't share “AGENTS.md”: “notes.md”, which thencee pulled here, names \
+                 it as a source, directly or through other items. The service refuses such a \
+                 source, and leaving it out could let people who can't read “notes.md” read \
+                 “AGENTS.md”, so thencee sent nothing.\n"
+            );
+            assert!(!project.server.requests().iter().any(sends));
+        } else {
+            assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+            let sent = project.server.find("POST", "/v2/sharing/selected");
+            assert_eq!(
+                sent.last().unwrap().json()["resource"]["contextSources"],
+                json!([MEMORY, TOPIC])
+            );
+        }
+    }
+}
+
+/// The service takes at most 100 sources for an item, counting those it
+/// already names. Like the app, thencee never leaves one out to fit: a share
+/// that would name more stops before it sends anything.
+#[test]
+fn a_share_names_at_most_100_sources() {
+    let project = Project::start(false);
+    // A share at the root draws on five items; 95 more memories make 100.
+    for number in 0..95 {
+        let id = format!("7a000000-0000-4000-8000-{number:012}");
+        let text = format!("Fact {number}.\n");
+        project.add(
+            MEMORY,
+            &id,
+            &format!("knowledge/{id}.md"),
+            &[("content.md", &text)],
+        );
+    }
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".claude/plans/next.md", "Next steps.\n");
+    let run = home.run(&checkout.root, &["share", ".claude/plans/next.md"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let sent = project.server.find("POST", "/v2/sharing/selected");
+    let sources = sent.last().unwrap().json()["resource"]["contextSources"].clone();
+    assert_eq!(sources.as_array().unwrap().len(), 100);
+
+    // With one the plan already names, that's 101.
+    project.edit(SHIP, |ship| {
+        ship["contextSources"] = json!(["7b000000-0000-4000-8000-000000000001"])
+    });
+    checkout.write(".codex/plans/ship.md", "# Ship it\n\nOn Friday.\n");
+    let before = project.server.requests().len();
+    let run = home.run(&checkout.root, &["share", ".codex/plans/ship.md"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.stderr,
+        "thencee: Can't share “Ship it”: it would name 101 shared items as its sources, and the \
+         service takes at most 100, so thencee sent nothing.\n"
+    );
+    assert!(!project.server.requests()[before..].iter().any(sends));
 }
 
 /// Taking the team version of a file you already had leaves the file yours:
@@ -1053,6 +2198,54 @@ fn taking_the_staged_version_of_your_file_keeps_it_yours() {
     assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
 }
 
+/// A file of yours at the staged copy's place that already has the team
+/// version, one you made or one Git tracks, stays yours: a pull doesn't
+/// record, hide or remove it, doesn't fail, and names it once, with the
+/// files of yours that already have the team's text.
+#[test]
+fn an_incoming_file_of_yours_with_the_team_version_stays_yours() {
+    for tracked in [false, true] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        checkout.write("AGENTS.md", "My own rules.\n");
+        checkout.write("AGENTS.md.incoming", &project.text(AGENTS));
+        if tracked {
+            git(&checkout.root, &["add", "AGENTS.md", "AGENTS.md.incoming"]);
+            git(&checkout.root, &["commit", "--quiet", "-m", "Mine"]);
+        }
+        let run = home.run(&checkout.root, &["pull"]);
+        assert_eq!(run.code, 0, "{tracked}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stdout.contains(
+                "Already the team version, but thencee has no record of writing these. If an \
+                 earlier pull wrote them, delete them and pull again:\n  AGENTS.md.incoming\n"
+            ),
+            "{tracked}: {}",
+            run.stdout
+        );
+        let run = home.run(&checkout.root, &["pull"]);
+        assert_eq!(run.code, 0, "{tracked}: {}{}", run.stdout, run.stderr);
+        assert!(
+            !run.stdout.contains("AGENTS.md"),
+            "{tracked}: {}",
+            run.stdout
+        );
+        let output = pull(&home, &checkout);
+        assert_eq!(output["staged"][0]["path"], "AGENTS.md");
+        assert_eq!(output["yours"], json!(["AGENTS.md.incoming"]));
+        assert!(pull_state(&checkout)["staged"]
+            .get("AGENTS.md.incoming")
+            .is_none());
+        if !tracked {
+            assert!(untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+        }
+
+        project.delete(AGENTS);
+        pull(&home, &checkout);
+        assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
+    }
+}
+
 /// A committed file at the staged copy's place is never replaced.
 #[test]
 fn staging_never_replaces_a_tracked_incoming_file() {
@@ -1069,18 +2262,28 @@ fn staging_never_replaces_a_tracked_incoming_file() {
     assert_eq!(run.code, 1, "{}", run.stdout);
     let failed = run.json()["failed"].clone();
     assert_eq!(failed[0]["path"], "AGENTS.md");
-    assert!(
-        failed[0]["reason"]
-            .as_str()
-            .unwrap()
-            .starts_with("Git tracks AGENTS.md.incoming, so thencee left it alone"),
-        "{failed}"
+    // Moving it aside would delete it in Git.
+    assert_eq!(
+        failed[0]["reason"],
+        "Git tracks AGENTS.md.incoming, so thencee left it alone and didn't stage the new \
+         team version. Rename it with `git mv`, or remove it with `git rm` if Git doesn't \
+         need it, then pull again."
     );
     assert_eq!(
         checkout.read("AGENTS.md.incoming"),
         "A committed file that uses this name.\n"
     );
     assert_eq!(git(&checkout.root, &["status", "--porcelain"]), "");
+
+    fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(run.json()["failed"][0], failed[0]);
+    assert!(!checkout.root.join("AGENTS.md.incoming").exists());
+    assert_eq!(
+        git(&checkout.root, &["status", "--porcelain"]),
+        " D AGENTS.md.incoming\n"
+    );
 }
 
 /// Your edits to a staged copy stay: a pull with nothing new leaves them, and
@@ -1238,7 +2441,8 @@ fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
 }
 
 /// A deleted skill stays whole when you added a file to its folder, as the
-/// app compares the whole folder, and the folder is yours from then on.
+/// app compares the whole folder, and the folder is yours from then on,
+/// though a share still says the team deleted the skill while it's there.
 #[test]
 fn a_file_you_added_keeps_a_deleted_skill_whole() {
     let project = Project::start(false);
@@ -1291,7 +2495,6 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
             .as_object()
             .unwrap()
             .keys()
-            .chain(state["items"].as_object().unwrap().keys())
             .any(|path| path.contains("skills/review"))
     };
     assert!(!recorded(&state), "{state}");
@@ -1299,6 +2502,9 @@ fn a_file_you_added_keeps_a_deleted_skill_whole() {
     assert_eq!(output["kept"], json!([]));
     assert_eq!(output["removed"], json!([]));
     assert_eq!(files(&checkout.root), now);
+    let run = share_plan(&home, &checkout, None);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["warnings"], json!([DELETED_SKILL]));
 }
 
 /// A new skill can take a deleted skill's folder. The folder is the new
@@ -1437,8 +2643,9 @@ fn a_new_skill_is_staged_beside_a_renamed_skills_folder_you_added_to() {
 const ADDED: &str = ".claude/skills/review/local-config.json";
 
 /// The review folders you added `ADDED` to stay as they were, and yours:
-/// thencee records nothing in them and Git shows them. The new skill waits
-/// in `.thencee/incoming/skills/review/`.
+/// thencee records none of their files and Git shows them, though they're
+/// still the old skill, which a share counts while they're there. The new
+/// skill waits in `.thencee/incoming/skills/review/`.
 fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &Value) {
     assert_eq!(
         output["kept"],
@@ -1475,17 +2682,17 @@ fn stays_yours(checkout: &Checkout, before: &BTreeMap<String, String>, output: &
         assert_eq!(now.get(path), Some(hash), "{path}");
     }
     let state = pull_state(checkout);
-    for map in ["files", "items"] {
-        let recorded: Vec<&String> = state[map]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|path| {
-                path.starts_with(".agents/skills/review")
-                    || path.starts_with(".claude/skills/review")
-            })
-            .collect();
-        assert!(recorded.is_empty(), "{map}: {recorded:?}");
+    let recorded: Vec<&String> = state["files"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .filter(|path| {
+            path.starts_with(".agents/skills/review") || path.starts_with(".claude/skills/review")
+        })
+        .collect();
+    assert!(recorded.is_empty(), "{recorded:?}");
+    for place in places(SKILL) {
+        assert_eq!(state["items"][place], SKILL, "{state}");
     }
     assert!(untracked(checkout).contains(&ADDED.to_owned()));
 }
@@ -1497,7 +2704,7 @@ fn says_yours(home: &Home, checkout: &Checkout) {
     assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
     for line in [
         format!("  .agents/skills/review/, .claude/skills/review/ (you added {ADDED}, so they're yours now)\n"),
-        "  .claude/skills/review → .thencee/incoming/skills/review (already there and not written by thencee)\n".to_owned(),
+        "  .claude/skills/review → .thencee/incoming/skills/review (already there, and thencee has no record of writing it)\n".to_owned(),
     ] {
         assert!(run.stdout.contains(&line), "{}", run.stdout);
     }
@@ -1841,10 +3048,50 @@ fn a_file_git_tracks_in_another_case_is_tracked() {
     assert_eq!(shown(&checkout.root), "");
 }
 
+/// A worktree that `git worktree move` moved keeps the block its last pull
+/// wrote, which names the folder it was in, until it pulls again. So the
+/// files thencee wrote there stay hidden, also those no other block hides.
+#[test]
+fn a_worktree_git_moved_keeps_its_block() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    // Git tracks AGENTS.md here, so the team version goes beside it, and only
+    // the other worktree's block hides the one thencee writes there.
+    checkout.write("AGENTS.md", "My rules.\n");
+    git(&checkout.root, &["add", "AGENTS.md"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Rules"]);
+    pull_at(&home, &other);
+    pull(&home, &checkout);
+    let moved = checkout.root.with_file_name("app-moved");
+    git(
+        &checkout.root,
+        &[
+            "worktree",
+            "move",
+            other.to_str().unwrap(),
+            moved.to_str().unwrap(),
+        ],
+    );
+
+    pull(&home, &checkout);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&other)), "{text}");
+    assert_eq!(shown(&moved), "");
+
+    assert_eq!(home.run(&moved, &["link"]).code, 0);
+    pull_at(&home, &moved);
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&moved)), "{text}");
+    assert!(!text.contains(&block(&other)), "{text}");
+    assert_eq!(shown(&moved), "");
+}
+
 /// Git lists a worktree moved or deleted by hand at its old place, which is
 /// missing, so no pull can read it, and a file you changed there may stay
 /// hidden. Each pull says so until `git worktree repair` tells Git where it
-/// is. From then on pulls read it again, and the file shows.
+/// is, or, with a Git before 2.29, which has no `repair`, it moves back.
+/// From then on pulls read it again, and the file shows.
 #[test]
 fn a_missing_worktree_is_named_until_repaired() {
     let project = Project::start(false);
@@ -1861,17 +3108,27 @@ fn a_missing_worktree_is_named_until_repaired() {
         output["warnings"],
         json!([format!(
             "A worktree of this repository is missing at {}. If you moved it, run \
-             `git worktree repair` in it, then pull. If you deleted it, run \
-             `git worktree prune`.",
+             `git worktree repair` in it (Git 2.29 or later) or move it back, then \
+             pull. If you deleted it, run `git worktree prune`.",
             other.display()
         )])
     );
     assert_eq!(shown(&moved), "");
 
-    git(&moved, &["worktree", "repair"]);
+    let repaired = std::process::Command::new("git")
+        .args(["worktree", "repair"])
+        .current_dir(&moved)
+        .output()
+        .unwrap();
+    let place = if repaired.status.success() {
+        moved
+    } else {
+        fs::rename(&moved, &other).unwrap();
+        other
+    };
     let output = pull(&home, &checkout);
     assert_eq!(output["warnings"], json!([]));
-    assert_eq!(shown(&moved), "?? AGENTS.md\n");
+    assert_eq!(shown(&place), "?? AGENTS.md\n");
 }
 
 /// The record of what thencee wrote lives in the checkout's Git folder, so it
@@ -1896,6 +3153,1021 @@ fn a_renamed_checkout_keeps_its_record() {
         "Newer team rules.\n"
     );
     assert_eq!(shown(&moved), "");
+}
+
+/// A `.git` folder copied under another work tree brings the record of the
+/// checkout it came from, which says nothing about the files there. So a
+/// pull there has no record: a file of yours with the team's text stays
+/// yours, and a team edit goes beside it. Also when the record names no ID,
+/// as an earlier thencee's, and the work tree has none either.
+#[test]
+fn a_git_folder_copied_under_another_work_tree_brings_no_record() {
+    for with_id in [true, false] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        if !with_id {
+            let mut state = pull_state(&checkout);
+            state.as_object_mut().unwrap().remove("checkout");
+            fs::write(record(&checkout), state.to_string()).unwrap();
+        }
+        let fresh = checkout.root.with_file_name("fresh");
+        copy_folder(&checkout.root.join(".git"), &fresh.join(".git"));
+        let agents = project.text(AGENTS);
+        fs::write(fresh.join("AGENTS.md"), &agents).unwrap();
+        assert_eq!(home.run(&fresh, &["link"]).code, 0);
+
+        let output = pull_at(&home, &fresh);
+        assert_eq!(output["yours"], json!(["AGENTS.md"]), "{with_id}");
+        project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+        pull_at(&home, &fresh);
+        assert_eq!(fs::read_to_string(fresh.join("AGENTS.md")).unwrap(), agents);
+        assert_eq!(
+            fs::read_to_string(fresh.join("AGENTS.md.incoming")).unwrap(),
+            "Newer team rules.\n"
+        );
+        assert!(
+            shown(&fresh).contains("?? AGENTS.md\n"),
+            "{}",
+            shown(&fresh)
+        );
+    }
+}
+
+/// A record that names no ID, as an earlier thencee's, is still the
+/// checkout's in the same folder: a file you changed since the last pull
+/// counts as changed, not as one thencee has no record of.
+#[test]
+fn a_record_without_an_id_is_still_the_checkouts_in_its_folder() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let mut state = pull_state(&checkout);
+    state.as_object_mut().unwrap().remove("checkout");
+    fs::write(record(&checkout), state.to_string()).unwrap();
+    fs::remove_file(checkout.root.join(".thencee").join("checkout-id")).unwrap();
+    checkout.write("AGENTS.md", "My rules.\n");
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"][0]["path"], "AGENTS.md");
+    assert_eq!(output["staged"][0]["reason"], "changed");
+}
+
+/// Runs a pull that stops after it writes its files, before it saves its
+/// record again, as a pull that is killed there does.
+fn stopped_pull(home: &Home, checkout: &Checkout) {
+    let run = home.run_with(&checkout.root, &["pull"], &[("THENCEE_TEST_STOP", "1")]);
+    assert_eq!(run.code, 9, "{}{}", run.stdout, run.stderr);
+}
+
+/// A pull saves what it is about to write in its record first, and Git's
+/// exclude file hides it, so a pull stopped before it saves its record again
+/// still knows which files it wrote. Each one that holds what the pull was
+/// writing is thencee's: a team edit replaces it, and a deletion upstream
+/// removes it. One that is missing is written again, and one that holds
+/// anything else is yours.
+#[test]
+fn a_pull_stopped_before_saving_its_record_knows_what_it_wrote() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    stopped_pull(&home, &checkout);
+    let state = pull_state(&checkout);
+    assert_eq!(state["files"], json!({}));
+    assert_eq!(
+        state["pending"]["files"]["AGENTS.md"],
+        json!(digest(project.text(AGENTS).as_bytes()))
+    );
+    assert_eq!(shown(&checkout.root), "");
+    fs::remove_file(checkout.root.join(".codex/plans/ship.md")).unwrap();
+    checkout.write("docs/CLAUDE.md", "My docs.\n");
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["yours"], json!([]));
+    let staged = output["staged"].as_array().unwrap();
+    assert_eq!(
+        staged
+            .iter()
+            .filter(|item| !item["path"].as_str().unwrap().starts_with(".thencee/"))
+            .map(|item| (&item["path"], &item["reason"]))
+            .collect::<Vec<_>>(),
+        [(&json!("docs/CLAUDE.md"), &json!("unrecorded"))]
+    );
+    assert_eq!(checkout.read(".codex/plans/ship.md"), project.text(SHIP));
+    let state = pull_state(&checkout);
+    assert!(state.get("pending").is_none(), "{state}");
+    assert!(state["files"].get("AGENTS.md").is_some());
+    assert!(state["files"].get("docs/CLAUDE.md").is_none());
+    assert_eq!(shown(&checkout.root), "?? docs/CLAUDE.md\n");
+
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    project.delete(AGENTS);
+    let output = pull(&home, &checkout);
+    assert!(output["removed"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("AGENTS.md")));
+    assert!(!checkout.root.join("AGENTS.md").exists());
+}
+
+/// The same for a later pull that replaces a file thencee wrote and stages a
+/// team edit beside a file you changed: the next pull finds that both are
+/// thencee's, so newer team edits replace them.
+#[test]
+fn a_pull_stopped_while_replacing_and_staging_knows_what_it_wrote() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write("AGENTS.md", "My rules.\n");
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.update(DOCS, &[("content.md", "Docs use title case.\n")]);
+    stopped_pull(&home, &checkout);
+    assert_eq!(checkout.read("docs/CLAUDE.md"), "Docs use title case.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md\n");
+
+    let output = pull(&home, &checkout);
+    let staged = output["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["stagedBefore"], true, "{staged:?}");
+    project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
+    project.update(DOCS, &[("content.md", "Docs use sentence case.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(checkout.read("docs/CLAUDE.md"), "Docs use sentence case.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newest team rules.\n");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+}
+
+/// A file of yours where the incoming version goes that already has the
+/// team's text stays yours after a pull that stops between saving its
+/// record and saving it again, as when it's killed: Git still shows it, and
+/// the next pull leaves it alone.
+#[test]
+fn an_incoming_file_of_yours_stays_after_a_stopped_pull() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    checkout.write("AGENTS.md.incoming", "Newer team rules.\n");
+    stopped_pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md.incoming\n");
+    pull(&home, &checkout);
+    assert!(checkout.root.join("AGENTS.md.incoming").exists());
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md.incoming\n");
+}
+
+/// A pull that stops after it writes a file it replaces never names that
+/// file's `<file>.incoming` as staged, as it stages one there only if you
+/// change the file while it runs, nor does the next pull, which settles its
+/// record, also when that one stops too. So one you add there later stays
+/// yours: the next whole pull leaves it alone and says so, and Git shows it.
+#[test]
+fn an_incoming_file_you_add_after_stopped_pulls_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    stopped_pull(&home, &checkout);
+    stopped_pull(&home, &checkout);
+    assert_eq!(checkout.read("AGENTS.md"), "Newer team rules.\n");
+    checkout.write("AGENTS.md.incoming", "My notes.\n");
+    checkout.write("AGENTS.md", "My rules.\n");
+    let run = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    let failed = &run.json()["failed"][0];
+    assert_eq!(failed["path"], "AGENTS.md", "{}", run.stdout);
+    assert!(
+        failed["reason"].as_str().unwrap().starts_with(
+            "AGENTS.md.incoming is already there, and thencee has no record of staging it"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "My notes.\n");
+    assert!(untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+}
+
+/// A skill's staged copy goes whole: a pull that stops after it stages a
+/// version with fewer files than the copy before keeps none of the old
+/// copy's files in its record, so the next pull stages a newer version in
+/// its place, rather than take the copy for one you changed.
+#[test]
+fn a_skill_staged_with_fewer_files_by_a_stopped_pull_is_staged_again() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    for place in places(SKILL) {
+        checkout.write(&format!("{place}/SKILL.md"), "My review skill.\n");
+    }
+    pull(&home, &checkout);
+    let copy = ".thencee/incoming/skills/review";
+    project.update(SKILL, &[("notes.md", "Notes.\n")]);
+    pull(&home, &checkout);
+    assert_eq!(checkout.read(&format!("{copy}/notes.md")), "Notes.\n");
+    project.replace(SKILL, &[("SKILL.md", "Review v3.\n")]);
+    stopped_pull(&home, &checkout);
+    assert!(!checkout.root.join(copy).join("notes.md").exists());
+    project.replace(SKILL, &[("SKILL.md", "Review v4.\n")]);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(checkout.read(&format!("{copy}/SKILL.md")), "Review v4.\n");
+}
+
+/// How a pull is stopped on the way.
+#[derive(Clone, Copy)]
+enum Stop {
+    /// Killed, as `kill -9` or a crash does.
+    Kill,
+    /// With SIGINT, as Ctrl-C does.
+    #[cfg(unix)]
+    Interrupt,
+}
+
+/// Runs a pull that stops for good, as `stop` says, with the file it writes
+/// at `path`, which holds `text`, written to a temporary file but not yet
+/// moved into place.
+fn stopped_before_moving(home: &Home, checkout: &Checkout, path: &str, text: &str, stop: Stop) {
+    stopped_after(home, checkout, path, text, stop, || {});
+}
+
+/// The same, but runs `meanwhile` while the pull waits, before it stops.
+fn stopped_after(
+    home: &Home,
+    checkout: &Checkout,
+    path: &str,
+    text: &str,
+    stop: Stop,
+    meanwhile: impl FnOnce(),
+) {
+    let wait = format!("wait:{path}");
+    let mut child = home
+        .command(&checkout.root, &["pull"], &[("THENCEE_TEST_MOVE", &wait)])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Wherever the pull writes it.
+    fn find(folder: &Path, text: &str) -> Option<std::path::PathBuf> {
+        fs::read_dir(folder).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                return (name != ".git").then(|| find(&path, text)).flatten();
+            }
+            let held = fs::read(&path).is_ok_and(|bytes| bytes == text.as_bytes());
+            (name.starts_with(".tmp") && held).then_some(path)
+        })
+    }
+    let waiting = || find(&checkout.root, text);
+    // The file that stays there is the one the pull waits to move: others
+    // with the same text, as a skill's other copy, move on within moments,
+    // also on a busy machine.
+    let deadline = Instant::now() + Duration::from_secs(50);
+    let mut seen: Option<(std::path::PathBuf, Instant)> = None;
+    loop {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the pull ended before it moved {path}"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the pull never waited to move {path}"
+        );
+        match (waiting(), &seen) {
+            (Some(name), Some((before, since))) if name == *before => {
+                if since.elapsed() > Duration::from_secs(1) {
+                    break;
+                }
+            }
+            (found, _) => seen = found.map(|name| (name, Instant::now())),
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    meanwhile();
+    match stop {
+        Stop::Kill => child.kill().unwrap(),
+        #[cfg(unix)]
+        Stop::Interrupt => {
+            let pid = libc::pid_t::try_from(child.id()).unwrap();
+            // SAFETY: kill only sends a signal to the child, which is ours.
+            assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
+        }
+    }
+    assert!(!child.wait().unwrap().success());
+}
+
+/// The files in `.thencee/tmp/`, where a pull writes each file first.
+fn temporary(checkout: &Checkout) -> usize {
+    fs::read_dir(checkout.root.join(".thencee").join("tmp"))
+        .map(|entries| entries.count())
+        .unwrap_or(0)
+}
+
+/// thencee's own files in `.thencee/`, as its `.gitignore`, go through
+/// `.thencee/tmp/` too, so a pull killed while it writes one leaves nothing
+/// anywhere else, and the next pull empties that folder.
+#[test]
+fn a_pull_killed_while_it_writes_its_own_files_leaves_nothing_behind() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    stopped_before_moving(&home, &checkout, ".thencee/.gitignore", "*\n", Stop::Kill);
+    let own = || -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(checkout.root.join(".thencee"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(own(), ["tmp"]);
+    assert_eq!(shown(&checkout.root), "");
+
+    pull(&home, &checkout);
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+    assert!(
+        own().iter().all(|name| !name.starts_with(".tmp")),
+        "{:?}",
+        own()
+    );
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A pull writes each file in `.thencee/tmp/`, which Git never sees, and
+/// then moves it into place. So a pull killed on the way leaves no file Git
+/// can commit, and the next pull empties that folder.
+#[test]
+fn a_pull_killed_while_it_writes_leaves_nothing_git_can_commit() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let text = project.text(AGENTS);
+    // Not `.thencee/memory/instructions/AGENTS.md`.
+    stopped_before_moving(&home, &checkout, "app/AGENTS.md", &text, Stop::Kill);
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert_eq!(temporary(&checkout), 1);
+    assert_eq!(shown(&checkout.root), "");
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["yours"], json!([]));
+    assert_eq!(checkout.read("AGENTS.md"), text);
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// The same for a pull stopped with Ctrl-C while it writes a skill: the
+/// skill's folder holds nothing of yours, so the next pull writes the rest
+/// of it in place rather than staging it as changed.
+#[cfg(unix)]
+#[test]
+fn a_skill_a_pull_stopped_with_ctrl_c_was_writing_holds_nothing_of_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let (_, check) = project.texts(SKILL).remove(1);
+    let path = ".agents/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, path, &check, Stop::Interrupt);
+    let skill = checkout.root.join(".agents").join("skills").join("review");
+    assert_eq!(files(&skill).into_keys().collect::<Vec<_>>(), ["SKILL.md"]);
+    assert_eq!(shown(&checkout.root), "");
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(checkout.read(path), check);
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// And a team deletion removes the part of a skill that a killed pull
+/// wrote: the file it was writing isn't in the skill's folder to keep it.
+#[test]
+fn a_skill_a_killed_pull_was_writing_goes_when_the_team_deletes_it() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let (_, check) = project.texts(SKILL).remove(1);
+    let path = ".agents/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, path, &check, Stop::Kill);
+    project.delete(SKILL);
+    let output = pull(&home, &checkout);
+    assert_eq!(output["kept"], json!([]));
+    assert_eq!(output["removed"], json!([".agents/skills/review/SKILL.md"]));
+    let skill = checkout.root.join(".agents").join("skills").join("review");
+    assert!(!skill.exists() || files(&skill).is_empty());
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A file that can't move from `.thencee/tmp/` into place, as when its
+/// folder is on another file system, fails alone and says why, naming the
+/// file, never the temporary one, which goes.
+#[test]
+fn a_file_that_cant_move_into_place_fails_alone() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // EXDEV, or on Windows ERROR_NOT_SAME_DEVICE.
+    let code = if cfg!(windows) { "17" } else { "18" };
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_MOVE", &format!("{code}:app/AGENTS.md"))],
+    );
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    let failed = &run.json()["failed"];
+    assert_eq!(failed.as_array().unwrap().len(), 1, "{failed}");
+    assert_eq!(failed[0]["path"], "AGENTS.md");
+    assert_eq!(
+        failed[0]["reason"],
+        format!(
+            "Can't write {}: it is on another file system than the checkout's .thencee folder, \
+             where thencee writes each file before it moves it into place",
+            checkout.root.join("AGENTS.md").display()
+        )
+    );
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert_eq!(checkout.read("docs/CLAUDE.md"), project.text(DOCS));
+    assert_eq!(temporary(&checkout), 0);
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A pull writes every file through `.thencee/`, so where that is a file,
+/// or a link that may lead into another checkout, it stops before it
+/// changes anything, and says what to do.
+#[test]
+fn a_thencee_file_or_link_stops_a_pull_before_it_changes_anything() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let own = checkout.root.join(".thencee");
+    let stopped = |home: &Home| {
+        let run = home.run(&checkout.root, &["pull"]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert_eq!(
+            run.stderr,
+            format!(
+                "thencee: {} is a symlink or a file, so thencee left it alone. A pull writes \
+                 every file through that folder, so this one changed nothing: move it aside, \
+                 then pull again.\n",
+                own.display()
+            )
+        );
+        assert!(!checkout.root.join("AGENTS.md").exists());
+        assert!(!record(&checkout).exists());
+    };
+    checkout.write(".thencee", "Mine.\n");
+    stopped(&home);
+    assert_eq!(checkout.read(".thencee"), "Mine.\n");
+    #[cfg(unix)]
+    {
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::remove_file(&own).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), &own).unwrap();
+        stopped(&home);
+        assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 0);
+    }
+}
+
+/// A second pull waits before fetching its snapshot, so it cannot apply an
+/// older snapshot after the first pull finishes.
+#[test]
+fn a_second_pull_in_a_checkout_waits_for_the_first() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let folder = record(&checkout).parent().unwrap().to_path_buf();
+    fs::create_dir_all(&folder).unwrap();
+    let lock = fs::File::create(folder.join("pull.lock")).unwrap();
+    lock.lock().unwrap();
+    let mut child = home
+        .command(&checkout.root, &["pull"], &[])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(child.try_wait().unwrap().is_none());
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert!(
+        !project
+            .server
+            .requests()
+            .iter()
+            .any(|request| request.path() == "/v2/sync/pull"),
+        "the second pull fetched its snapshot before it had the lock"
+    );
+    lock.unlock().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "the pull didn't finish");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(checkout.read("AGENTS.md"), project.text(AGENTS));
+}
+
+/// A file you deleted without `git rm` is still Git's, and so is a skill
+/// folder whose files Git tracks: the team version goes beside it, as for
+/// one you changed, so Git never sees the team's text there.
+#[test]
+fn a_tracked_file_you_deleted_gets_the_team_version_beside_it() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write("AGENTS.md", "Committed rules.\n");
+    checkout.write(".claude/skills/review/SKILL.md", "Committed skill.\n");
+    git(&checkout.root, &["add", "AGENTS.md", ".claude"]);
+    git(&checkout.root, &["commit", "--quiet", "-m", "Rules"]);
+    fs::remove_file(checkout.root.join("AGENTS.md")).unwrap();
+    fs::remove_dir_all(checkout.root.join(".claude").join("skills")).unwrap();
+    // You deleted them, so the summary doesn't say it kept them.
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(
+        run.stdout.contains(
+            "Staged for review:\n  AGENTS.md: the team version is at AGENTS.md.incoming (tracked \
+             by Git)\n  .claude/skills/review: the team version is at \
+             .thencee/incoming/skills/review (tracked by Git)\n"
+        ),
+        "{}",
+        run.stdout
+    );
+    assert!(!run.stdout.contains("Kept your version"), "{}", run.stdout);
+    let output = pull(&home, &checkout);
+    let staged = output["staged"].as_array().unwrap();
+    for path in ["AGENTS.md", ".claude/skills/review"] {
+        let item = staged.iter().find(|item| item["path"] == path);
+        assert_eq!(item.unwrap()["reason"], "tracked", "{staged:?}");
+        assert_eq!(item.unwrap()["localCopy"], false, "{staged:?}");
+    }
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert!(!checkout.root.join(".claude/skills/review").exists());
+    assert_eq!(checkout.read("AGENTS.md.incoming"), project.text(AGENTS));
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        project.texts(SKILL).remove(0).1
+    );
+    assert_eq!(
+        shown(&checkout.root),
+        " D .claude/skills/review/SKILL.md\n D AGENTS.md\n"
+    );
+}
+
+/// Runs a pull while another holds Git's exclude file, and once it has
+/// saved what it will write, which `saved` checks, makes `change` while it
+/// waits there, then lets it go on. What it printed, with its exit code.
+fn changed_while_pulling(
+    home: &Home,
+    checkout: &Checkout,
+    saved: impl Fn(&Value) -> bool,
+    change: impl FnOnce(),
+) -> (i32, Value) {
+    let lock = fs::File::create(
+        checkout
+            .root
+            .join(".git")
+            .join("info")
+            .join("thencee-exclude.lock"),
+    )
+    .unwrap();
+    lock.lock().unwrap();
+    let mut child = home
+        .command(&checkout.root, &["pull", "--json"], &[])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    // It waits for the lock up to 10 seconds, but only from when it saved
+    // its record, so a busy machine may take longer to get there.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let state: Option<Value> = fs::read(record(checkout))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        if state.is_some_and(|state| saved(&state["pending"])) {
+            break;
+        }
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the pull never saved its record");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    change();
+    lock.unlock().unwrap();
+    let output = child.wait_with_output().unwrap();
+    let printed = serde_json::from_slice(&output.stdout).unwrap();
+    (output.status.code().unwrap_or(-1), printed)
+}
+
+/// You may change a file while a pull runs, as while it waits for another
+/// pull to finish with Git's exclude file. The pull reads each file again
+/// just before it replaces it, so one you changed stays as it is, and the
+/// team version goes beside it.
+#[test]
+fn a_file_you_change_while_a_pull_runs_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let (code, output) = changed_while_pulling(
+        &home,
+        &checkout,
+        |pending| pending["files"].get("AGENTS.md").is_some(),
+        || checkout.write("AGENTS.md", "My rules.\n"),
+    );
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    let staged = output["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(agents.unwrap()["localCopy"], true, "{staged:?}");
+    assert_eq!(shown(&checkout.root), "?? AGENTS.md\n");
+
+    // And the staged copy a pull would replace, when you edit it then.
+    project.update(AGENTS, &[("content.md", "Newest team rules.\n")]);
+    let (code, output) = changed_while_pulling(
+        &home,
+        &checkout,
+        |pending| pending["staged"].get("AGENTS.md.incoming").is_some(),
+        || checkout.write("AGENTS.md.incoming", "My merge of the rules.\n"),
+    );
+    assert_eq!(code, 1, "{output}");
+    assert_eq!(
+        checkout.read("AGENTS.md.incoming"),
+        "My merge of the rules.\n"
+    );
+    assert_eq!(output["failed"][0]["path"], "AGENTS.md", "{output}");
+}
+
+/// Runs a pull with `variables` that pauses before it moves into place the
+/// file whose path ends with `path`, makes `change` meanwhile, then lets it
+/// go on. What it printed, with its exit code.
+fn paused_pull(
+    home: &Home,
+    checkout: &Checkout,
+    path: &str,
+    variables: &[(&str, &str)],
+    change: impl FnOnce(),
+) -> (i32, Value) {
+    let paused = checkout.root.join(".thencee").join("tmp").join("paused");
+    let pause = format!("pause:{path}");
+    let mut all = vec![("THENCEE_TEST_MOVE", pause.as_str())];
+    all.extend_from_slice(variables);
+    let mut child = home
+        .command(&checkout.root, &["pull", "--json"], &all)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(50);
+    while !paused.exists() {
+        if Instant::now() > deadline || child.try_wait().unwrap().is_some() {
+            let _ = child.kill();
+            panic!("the pull never paused before it moved {path}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    change();
+    fs::remove_file(&paused).unwrap();
+    let output = child.wait_with_output().unwrap();
+    let printed = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    (output.status.code().unwrap_or(-1), printed)
+}
+
+/// The pull reads a file again last, once the new version is on disk and
+/// just before that moves into place, so a file you change while thencee
+/// writes the new version stays as it is too, and the team version goes
+/// beside it.
+#[test]
+fn a_file_you_change_while_its_new_version_is_written_stays_yours() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    // Not its copy in `.thencee/memory/instructions/`.
+    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
+        checkout.write("AGENTS.md", "My rules.\n")
+    });
+    assert_eq!(code, 0, "{printed}");
+    assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    let staged = printed["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(temporary(&checkout), 0);
+}
+
+/// A file you delete while a pull is about to replace it isn't called
+/// kept, as nothing is left to keep: the team version goes where it would
+/// have gone beside it, and the summary lists that with why.
+#[test]
+fn a_file_you_delete_while_a_pull_replaces_it_isnt_called_kept() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
+        fs::remove_file(checkout.root.join("AGENTS.md")).unwrap()
+    });
+    assert_eq!(code, 0, "{printed}");
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+    let staged = printed["staged"].as_array().unwrap();
+    let agents = staged.iter().find(|item| item["path"] == "AGENTS.md");
+    assert_eq!(agents.unwrap()["reason"], "changed", "{staged:?}");
+    assert_eq!(agents.unwrap()["localCopy"], false, "{staged:?}");
+}
+
+/// A skill folder you delete while a pull runs stays deleted, also when
+/// the pull was about to update it: no empty folder comes back in its
+/// place, and the team version waits in `.thencee/incoming/skills/`.
+#[test]
+fn a_skill_folder_you_delete_while_a_pull_runs_stays_deleted() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+    project.update(SKILL, &[("SKILL.md", "Review v2.\n")]);
+    // AGENTS.md comes before the skill.
+    let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", &[], || {
+        fs::remove_dir_all(checkout.root.join(".claude/skills/review")).unwrap()
+    });
+    assert_eq!(code, 0, "{printed}");
+    assert!(!checkout.root.join(".claude/skills/review").exists());
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+}
+
+/// The pull reads a staged copy again last too, just before the newer
+/// version takes its place, so an edit you make to it meanwhile stays, and
+/// the pull fails that item, saying why. A skill's newer version is written
+/// whole in `.thencee/tmp/` first.
+#[test]
+fn a_staged_copy_you_change_while_a_pull_replaces_it_stays() {
+    for item in [AGENTS, SKILL] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let (path, file, staged, last) = match item == SKILL {
+            true => (
+                ".claude/skills/review/SKILL.md",
+                "SKILL.md",
+                ".thencee/incoming/skills/review/SKILL.md",
+                "incoming/skills/review/scripts/check.sh",
+            ),
+            false => (
+                "AGENTS.md",
+                "content.md",
+                "AGENTS.md.incoming",
+                "app/AGENTS.md.incoming",
+            ),
+        };
+        checkout.write(path, "My version.\n");
+        project.update(item, &[(file, "Newer team version.\n")]);
+        pull(&home, &checkout);
+        assert_eq!(checkout.read(staged), "Newer team version.\n");
+        project.update(item, &[(file, "Newest team version.\n")]);
+        let (code, printed) = paused_pull(&home, &checkout, last, &[], || {
+            checkout.write(staged, "My merge.\n")
+        });
+        assert_eq!(code, 1, "{printed}");
+        assert_eq!(checkout.read(staged), "My merge.\n");
+        let failed = &printed["failed"][0];
+        assert_eq!(
+            failed["path"],
+            places(item)[places(item).len() - 1],
+            "{printed}"
+        );
+        assert!(
+            failed["reason"]
+                .as_str()
+                .unwrap()
+                .contains("changed since thencee staged it"),
+            "{printed}"
+        );
+    }
+}
+
+/// A pull writes a staged copy only where its record says so first. If you
+/// change a file while a pull replaces it, and a copy of yours that was
+/// where the team version would go when the pull began is gone by then, the
+/// pull stages nothing there and says so. So one stopped after that leaves
+/// nothing that Git can commit.
+#[test]
+fn a_pull_stages_nothing_its_record_doesnt_name() {
+    for stop in [false, true] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        project.update(AGENTS, &[("content.md", "Newer team rules.\n")]);
+        checkout.write("AGENTS.md.incoming", "My notes.\n");
+        let variables: &[(&str, &str)] = if stop {
+            &[("THENCEE_TEST_STOP", "1")]
+        } else {
+            &[]
+        };
+        let (code, printed) = paused_pull(&home, &checkout, "app/AGENTS.md", variables, || {
+            checkout.write("AGENTS.md", "My rules.\n");
+            fs::remove_file(checkout.root.join("AGENTS.md.incoming")).unwrap();
+        });
+        assert!(!checkout.root.join("AGENTS.md.incoming").exists());
+        assert!(!untracked(&checkout).contains(&"AGENTS.md.incoming".to_owned()));
+        if stop {
+            assert_eq!(code, 9);
+        } else {
+            assert_eq!(code, 1, "{printed}");
+            assert_eq!(printed["failed"][0]["path"], "AGENTS.md", "{printed}");
+            assert!(
+                printed["failed"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("AGENTS.md changed while thencee pulled"),
+                "{printed}"
+            );
+        }
+        // The next pull stages it beside your file.
+        pull(&home, &checkout);
+        assert_eq!(checkout.read("AGENTS.md.incoming"), "Newer team rules.\n");
+        assert_eq!(checkout.read("AGENTS.md"), "My rules.\n");
+    }
+}
+
+/// A pull killed while it stages a newer version of a skill, which it
+/// writes whole in `.thencee/tmp/` before it takes the place of the one it
+/// staged before, leaves that one as it was. The next pull stages the new version whole, rather than taking
+/// part of it for your edits and failing the skill.
+#[test]
+fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    checkout.write(".claude/skills/review/SKILL.md", "My review skill.\n");
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v2.\n"),
+            ("scripts/check.sh", "exit 2\n"),
+        ],
+    );
+    pull(&home, &checkout);
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v3.\n"),
+            ("scripts/check.sh", "exit 3\n"),
+        ],
+    );
+    let path = ".thencee/incoming/skills/review/scripts/check.sh";
+    let writing = "incoming/skills/review/scripts/check.sh";
+    stopped_before_moving(&home, &checkout, writing, "exit 3\n", Stop::Kill);
+    assert_eq!(checkout.read(path), "exit 2\n");
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+
+    let output = pull(&home, &checkout);
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(
+        checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+        "Review v3.\n"
+    );
+    assert_eq!(checkout.read(path), "exit 3\n");
+    assert_eq!(
+        checkout.read(".claude/skills/review/SKILL.md"),
+        "My review skill.\n"
+    );
+}
+
+/// A file you delete from a skill while a pull updates it stays deleted,
+/// whether the pull replaces that file or not, and whether the pull goes on
+/// or is killed: the pull, or the next one, takes the skill for one you
+/// changed, and stages the team version beside it.
+#[test]
+fn a_file_you_delete_from_a_skill_while_a_pull_updates_it_stays_deleted() {
+    for (file, killed) in [
+        ("scripts/check.sh", true),
+        ("SKILL.md", true),
+        ("SKILL.md", false),
+    ] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let texts = project.texts(SKILL);
+        let script = &texts[1];
+        assert_eq!(script.0, "scripts/check.sh");
+        project.update(
+            SKILL,
+            &[
+                ("SKILL.md", "Review v2.\n"),
+                ("scripts/check.sh", &script.1),
+            ],
+        );
+        let deleted = checkout.root.join(".agents/skills/review").join(file);
+        let delete = || fs::remove_file(&deleted).unwrap();
+        let replaced = ".agents/skills/review/SKILL.md";
+        if killed {
+            stopped_after(
+                &home,
+                &checkout,
+                replaced,
+                "Review v2.\n",
+                Stop::Kill,
+                delete,
+            );
+        } else {
+            let saved = |pending: &Value| pending["files"].get(replaced).is_some();
+            let (code, output) = changed_while_pulling(&home, &checkout, saved, delete);
+            assert_eq!(code, 0, "{output}");
+        }
+
+        let output = pull(&home, &checkout);
+        assert!(!deleted.exists(), "{file}, killed: {killed}");
+        let staged = output["staged"].as_array().unwrap();
+        let skill = staged
+            .iter()
+            .find(|item| item["path"] == ".agents/skills/review");
+        assert_eq!(skill.unwrap()["reason"], "changed", "{staged:?}");
+        assert_eq!(
+            checkout.read(".thencee/incoming/skills/review/SKILL.md"),
+            "Review v2.\n"
+        );
+    }
+}
+
+/// A skill whose second file can't be written fails, but the first one the
+/// pull wrote is thencee's, so the next pull writes the rest in place
+/// rather than taking the skill for one you changed.
+#[test]
+fn a_skill_a_pull_could_write_only_part_of_is_written_whole_next_time() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    project.update(
+        SKILL,
+        &[
+            ("SKILL.md", "Review v2.\n"),
+            ("scripts/check.sh", "exit 2\n"),
+        ],
+    );
+    // EIO, or on Windows ERROR_ACCESS_DENIED.
+    let failing = [(
+        "THENCEE_TEST_MOVE",
+        "5:.agents/skills/review/scripts/check.sh",
+    )];
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        checkout.read(".agents/skills/review/SKILL.md"),
+        "Review v2.\n"
+    );
+    let output = pull(&home, &checkout);
+    assert_eq!(output["staged"], json!([]));
+    assert_eq!(output["failed"], json!([]));
+    assert_eq!(
+        checkout.read(".agents/skills/review/scripts/check.sh"),
+        "exit 2\n"
+    );
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A pull saves its record before it writes anything, so one that can't
+/// save it, here because the record is a symlink, changes nothing.
+#[cfg(unix)]
+#[test]
+fn a_pull_that_cant_save_its_record_changes_nothing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let record = record(&checkout);
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("nowhere.json", &record).unwrap();
+    let exclude = checkout.read(".git/info/exclude");
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert_eq!(
+        run.stderr,
+        format!(
+            "thencee: {} is a symlink, so thencee left it alone. A pull saves its record there \
+             before it writes anything, so this one changed nothing.\n",
+            record.display()
+        )
+    );
+    assert_eq!(files(&checkout.root), BTreeMap::new());
+    assert!(!checkout.root.join(".thencee").exists());
+    assert_eq!(checkout.read(".git/info/exclude"), exclude);
 }
 
 /// A staged copy you took stays yours after you rename the checkout: Git
@@ -2275,27 +4547,255 @@ fn a_pull_keeps_the_exclude_files_mode() {
     assert_eq!(mode(&exclude), mode(&usual) & 0o644);
 }
 
-/// A pull that can't update the exclude file says what that leaves: other
-/// pulled files may show, and files you changed may stay hidden, until a
-/// pull can. `.thencee/` stays hidden all the same.
+/// Pulls in other worktrees, also other users' in a repository shared with
+/// a group, read the record, so it gets a new file's usual mode, not a
+/// private one.
+#[cfg(unix)]
 #[test]
-fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
+fn the_record_is_readable_as_files_usually_are() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let usual = checkout.root.join(".git").join("usual");
+    fs::File::create(&usual).unwrap();
+    assert_eq!(mode(&record(&checkout)), mode(&usual) & 0o644);
+}
+
+/// The error a file system that can't lock files gives, as NFS without its
+/// lock service.
+#[cfg(unix)]
+fn no_locks() -> String {
+    libc::ENOLCK.to_string()
+}
+
+/// ERROR_NOT_SUPPORTED.
+#[cfg(windows)]
+fn no_locks() -> String {
+    "50".to_owned()
+}
+
+/// A stand-in for Git before 2.31, which has no `--path-format`: `rev-parse`
+/// prints it back, as an option it doesn't know, and the paths it gives
+/// relative to the folder it runs in. Nor has it `-z` for `worktree list`,
+/// which came in 2.36, and that list doesn't say which worktrees are locked
+/// or prunable. It runs the Git after it in `PATH`.
+#[cfg(unix)]
+const OLD_GIT: &str = r#"#!/bin/sh
+PATH="${PATH#*:}"
+if [ "$3" = worktree ] && [ "$4" = list ]; then
+  for arg do
+    if [ "$arg" = -z ]; then
+      echo "error: unknown switch \`z'" >&2
+      exit 129
+    fi
+  done
+  list=$(git "$@") || exit
+  printf '%s\n' "$list" | sed -e '/^locked/d' -e '/^prunable/d'
+  exit
+fi
+for arg do
+  shift
+  if [ "$arg" = --path-format=absolute ]; then
+    echo "$arg"
+  else
+    set -- "$@" "$arg"
+  fi
+done
+exec git "$@"
+"#;
+
+/// A folder with `script` as `git`, and the `PATH` that puts it first.
+#[cfg(unix)]
+fn fake_git(script: &str) -> (tempfile::TempDir, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = tempfile::tempdir().unwrap();
+    let git = bin.path().join("git");
+    fs::write(&git, script).unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    (bin, path)
+}
+
+/// A folder with `OLD_GIT` as `git`, and the `PATH` that puts it first.
+#[cfg(unix)]
+fn old_git() -> (tempfile::TempDir, String) {
+    fake_git(OLD_GIT)
+}
+
+/// A pull that Git can't tell where the exclude file is says what Git says,
+/// and asks for a newer Git only when Git is too old to know.
+#[cfg(unix)]
+#[test]
+fn a_pull_says_why_git_cant_find_the_exclude_file() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    for (answer, says) in [
+        (
+            "echo 'fatal: detected dubious ownership in repository' >&2; exit 128",
+            "Git says: fatal: detected dubious ownership in repository",
+        ),
+        ("exit 128", "Git stopped with exit status: 128"),
+        // Git before 2.5 prints back an option it doesn't know.
+        (
+            "echo --git-common-dir; exit 0",
+            "thencee needs Git 2.7 or later.",
+        ),
+    ] {
+        let (_bin, path) = fake_git(&format!(
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nif [ \"$3\" = rev-parse ] && [ \"$4\" = --git-common-dir ]; then\n  {answer}\nfi\nexec git \"$@\"\n"
+        ));
+        let run = home.run_with(&checkout.root, &["pull"], &[("PATH", &path)]);
+        assert_eq!(run.code, 1, "{}", run.stdout);
+        assert_eq!(
+            run.stderr,
+            format!("thencee: Can't find this checkout's Git exclude file. {says}\n")
+        );
+        assert!(!checkout.root.join("AGENTS.md").exists());
+    }
+}
+
+/// Pulls work with Git before 2.31, in a main checkout and in a worktree,
+/// also from a folder inside one, and hide what they write. A file of yours
+/// in the other worktree still takes its path out of the blocks.
+#[cfg(unix)]
+#[test]
+fn pulls_work_with_git_before_2_31() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let other = add_worktree(&home, &checkout, "app-other");
+    let (_bin, path) = old_git();
+    fs::create_dir(checkout.root.join("src")).unwrap();
+    for (root, folder) in [(&checkout.root, "src"), (&other, "")] {
+        let run = home.run_with(&root.join(folder), &["pull"], &[("PATH", &path)]);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+        assert_eq!(shown(root), "", "{}", root.display());
+        assert!(checkout.read(".git/info/exclude").contains(&block(root)));
+    }
+    fs::write(other.join("AGENTS.md"), "Rules for this branch.\n").unwrap();
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &[("PATH", &path)]);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["leftVisible"],
+        json!([{"path":"AGENTS.md","worktree":other.display().to_string()}])
+    );
+    assert_eq!(shown(&other), "?? AGENTS.md\n");
+}
+
+/// Git before 2.31 doesn't say which worktrees are locked or missing, so a
+/// pull reads that where Git keeps each one: a locked worktree on a drive
+/// that isn't mounted keeps its block, and one moved by hand is named.
+#[cfg(unix)]
+#[test]
+fn pulls_with_git_before_2_31_know_locked_and_missing_worktrees() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let unmounted = add_worktree(&home, &checkout, "app-unmounted");
+    let other = add_worktree(&home, &checkout, "app-other");
+    let (_bin, path) = old_git();
+    let old = [("PATH", path.as_str())];
+    for root in [&unmounted, &other] {
+        let run = home.run_with(root, &["pull"], &old);
+        assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    }
+    git(
+        &checkout.root,
+        &["worktree", "lock", unmounted.to_str().unwrap()],
+    );
+    fs::rename(&unmounted, checkout.root.with_file_name("app-away")).unwrap();
+    fs::rename(&other, checkout.root.with_file_name("app-moved")).unwrap();
+
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &old);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([format!(
+            "A worktree of this repository is missing at {}. If you moved it, run \
+             `git worktree repair` in it (Git 2.29 or later) or move it back, then \
+             pull. If you deleted it, run `git worktree prune`.",
+            other.display()
+        )])
+    );
+    let text = checkout.read(".git/info/exclude");
+    assert!(text.contains(&block(&unmounted)), "{text}");
+}
+
+/// Where the file system can't lock files, a pull updates the exclude file
+/// without waiting for pulls in other worktrees, and says so.
+#[test]
+fn a_pull_where_files_cant_be_locked_says_so() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_LOCK_ERROR", &no_locks())],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([
+            "This file system can't lock Git's exclude file, so the pull updated it without \
+             waiting for pulls in other worktrees. If one ran at the same time, pull again."
+        ])
+    );
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
+/// A pull hides each file in Git's exclude file before it writes it, so
+/// one that can't update that file stops and changes nothing. One with
+/// nothing new to write says what not updating it leaves: other pulled
+/// files may show, and files you changed may stay hidden, until a pull
+/// can. `.thencee/` stays hidden all the same.
+#[test]
+fn a_pull_that_cant_update_the_exclude_file_changes_nothing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // EIO, or on Windows ERROR_ACCESS_DENIED: no sign of a file system that
+    // can't lock files.
+    let failing = [("THENCEE_TEST_LOCK_ERROR", "5")];
     // One part at a time, so the path shows with Windows' separators there.
-    let info = checkout.root.join(".git").join("info");
-    fs::remove_dir_all(&info).unwrap();
-    fs::write(&info, "").unwrap();
-    let output = pull(&home, &checkout);
+    let lock = checkout
+        .root
+        .join(".git")
+        .join("info")
+        .join("thencee-exclude.lock");
+    let cant_lock = format!(
+        "Couldn't update Git's exclude file: Can't lock {}: ",
+        lock.display()
+    );
+    let run = home.run_with(&checkout.root, &["pull"], &failing);
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(
+        run.stderr.starts_with(&format!("thencee: {cant_lock}"))
+            && run.stderr.ends_with(
+                ". A pull hides each file there before it writes it, so this one changed \
+                 nothing.\n"
+            ),
+        "{}",
+        run.stderr
+    );
+    assert!(!checkout.root.join("AGENTS.md").exists());
+    assert!(!checkout.root.join(".thencee").exists());
+    assert!(pull_state(&checkout).get("pending").is_none());
+    assert_eq!(shown(&checkout.root), "");
+
+    pull(&home, &checkout);
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let output = run.json();
     let warning = output["warnings"][0].as_str().unwrap();
     assert!(
-        warning.starts_with(&format!(
-            "Couldn't update Git's exclude file: Can't create {}: ",
-            info.display()
-        )) && warning.ends_with(
-            ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
-             show as untracked, and files you changed may stay hidden."
-        ),
+        warning.starts_with(&cant_lock)
+            && warning.ends_with(
+                ". Until a pull can update it, the files thencee pulls outside .thencee/ may \
+                 show as untracked, and files you changed may stay hidden."
+            ),
         "{warning}"
     );
     assert!(
@@ -2303,6 +4803,89 @@ fn a_pull_that_cant_update_the_exclude_file_says_what_that_leaves() {
         "{:?}",
         would_add(&checkout.root)
     );
+}
+
+/// What a pull that can't write to `folder`, in the checkout's Git folder,
+/// says before the OS error.
+fn cant_write_git_folder(folder: &Path) -> String {
+    format!("Can't write to {}: ", folder.display())
+}
+
+/// Whether `stderr` says that a pull can't write to `folder` and changed
+/// nothing, with the OS error between, which names no file.
+fn says_cant_write(stderr: &str, folder: &Path) -> bool {
+    stderr
+        .split_once(&cant_write_git_folder(folder))
+        .and_then(|(_, rest)| rest.split_once(CHANGED_NOTHING))
+        .is_some_and(|(error, _)| !error.contains(['/', '\\']))
+}
+
+/// What it says after the OS error.
+const CHANGED_NOTHING: &str = ". thencee needs to write to this checkout's Git folder, where it \
+     keeps its record of each pull and Git's exclude file, so it changed nothing. If a sandbox \
+     protects that folder, as some agent sandboxes do, run thencee outside it or allow it to \
+     write there, then pull again.";
+
+/// A pull that can't write the exclude file's folder stops before it
+/// changes anything, and says why.
+#[test]
+fn a_pull_that_cant_write_the_exclude_files_folder_changes_nothing() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    // One part at a time, so the path shows with Windows' separators there.
+    let info = checkout.root.join(".git").join("info");
+    fs::remove_dir_all(&info).unwrap();
+    fs::write(&info, "").unwrap();
+    let before = files(&checkout.root);
+    let run = home.run(&checkout.root, &["pull"]);
+    assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+    assert!(says_cant_write(&run.stderr, &info), "{}", run.stderr);
+    assert_eq!(files(&checkout.root), before);
+    // Nor did it make the folder for its record, which it could.
+    assert!(!checkout.root.join(".git").join("thencee").exists());
+}
+
+/// A pull that can't write to the checkout's Git folder, as in an agent's
+/// sandbox that protects it, stops before it changes anything, so it never
+/// leaves the files it pulls without a record. Once it can, a pull writes
+/// them all as thencee's.
+#[cfg(unix)]
+#[test]
+fn a_pull_that_cant_write_the_git_folder_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let git = checkout.root.join(".git");
+    let before = files(&checkout.root);
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o555)).unwrap();
+    // Root, as in a container, can write there all the same.
+    if tempfile::NamedTempFile::new_in(&git).is_err() {
+        let run = home.run(&checkout.root, &["pull"]);
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert!(
+            says_cant_write(&run.stderr, &git.join("thencee")),
+            "{}",
+            run.stderr
+        );
+        assert_eq!(files(&checkout.root), before);
+    }
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = pull(&home, &checkout);
+    assert_eq!(output["yours"], json!([]));
+    assert_eq!(would_add(&checkout.root), Vec::<String>::new());
+
+    // A folder for the record that is there but can't be written is named,
+    // and nothing in it.
+    let folder = git.join("thencee");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    if tempfile::NamedTempFile::new_in(&folder).is_err() {
+        let run = home.run(&checkout.root, &["pull"]);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert!(says_cant_write(&run.stderr, &folder), "{}", run.stderr);
+    }
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// In a repository shared with a group, the lock file beside Git's exclude
@@ -2320,6 +4903,66 @@ fn a_lock_file_only_another_member_can_write_doesnt_stop_a_pull() {
     let output = pull(&home, &checkout);
     assert_eq!(output["warnings"], json!([]));
     assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
+/// NFS on Linux can't lock a file opened only to read for one pull alone.
+/// A pull that can only read the lock file there updates the exclude file
+/// without the lock, and says so.
+#[cfg(unix)]
+#[test]
+fn a_lock_file_that_can_only_be_read_and_not_locked_doesnt_stop_a_pull() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let lock = checkout
+        .root
+        .join(".git")
+        .join("info")
+        .join("thencee-exclude.lock");
+    fs::write(&lock, "").unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(0o444)).unwrap();
+    // Root, as in a container, can write it all the same.
+    if fs::OpenOptions::new().write(true).open(&lock).is_ok() {
+        return;
+    }
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_LOCK_ERROR", &libc::EBADF.to_string())],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(
+        run.json()["warnings"],
+        json!([
+            "This file system can't lock Git's exclude file, so the pull updated it without \
+             waiting for pulls in other worktrees. If one ran at the same time, pull again."
+        ])
+    );
+    assert!(exclude_block(&checkout).contains(&"/AGENTS.md".to_owned()));
+}
+
+/// In a repository shared with a group, the group may write the lock file
+/// too, as Git lets it write its own, so every member's pull can lock it.
+#[cfg(unix)]
+#[test]
+fn the_group_can_write_the_lock_file_of_a_shared_repository() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    git(
+        &checkout.root,
+        &["config", "core.sharedRepository", "group"],
+    );
+    pull(&home, &checkout);
+    let usual = checkout.root.join(".git").join("usual");
+    fs::File::create(&usual).unwrap();
+    let lock = checkout
+        .root
+        .join(".git")
+        .join("info")
+        .join("thencee-exclude.lock");
+    assert_eq!(mode(&lock), mode(&usual) | 0o060);
 }
 
 /// What a pull says when Git's exclude file, or its `info` folder, is the
@@ -2364,23 +5007,107 @@ fn thencees_folder_hides_itself() {
     assert!(!checkout.root.join(".thencee/.gitignore").exists());
 }
 
-/// A pull that can't write `.thencee/.gitignore`, here because `.thencee` is
-/// a file, says so and what hides the folder until then.
+/// Where the file system can't add a file without the risk of replacing
+/// one, as exFAT drives on macOS can't, a pull writes thencee's own
+/// `.gitignore` and the checkout's ID in place, still never in place of
+/// anything.
+#[cfg(unix)]
+#[test]
+fn a_pull_writes_thencees_own_files_in_place_where_it_must() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    let unsupported = libc::ENOTSUP.to_string();
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_CREATE_ERROR", &unsupported)],
+    );
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert_eq!(run.json()["warnings"], json!([]));
+    assert_eq!(checkout.read(".thencee/.gitignore"), "*\n");
+    let id = checkout.read(CHECKOUT_ID);
+    assert!(uuid::Uuid::parse_str(id.trim()).is_ok(), "{id}");
+    assert_eq!(pull_state(&checkout)["checkout"], json!(id.trim()));
+    assert_eq!(shown(&checkout.root), "");
+}
+
+/// A pull that can't give the checkout an ID says so, once while that
+/// lasts, as its record then names only the checkout's folder: where the
+/// ID's file holds none, and where the ID can't be written. It never
+/// replaces a file there.
+#[test]
+fn a_pull_that_cant_give_the_checkout_an_id_says_so_once() {
+    let project = Project::start(false);
+    let (home, checkout) = linked(&project);
+    checkout.write(CHECKOUT_ID, "Mine.\n");
+    assert_eq!(
+        pull(&home, &checkout)["warnings"],
+        json!([format!(
+            "{CHECKOUT_ID} doesn't hold an ID, and thencee never replaces it, so the record of \
+             this pull names only this folder: if you move the checkout, its next pull has no \
+             record. Delete that file, and the next pull gives the checkout an ID."
+        )])
+    );
+    assert_eq!(pull_state(&checkout)["checkout"], Value::Null);
+    assert_eq!(pull(&home, &checkout)["warnings"], json!([]));
+    assert_eq!(checkout.read(CHECKOUT_ID), "Mine.\n");
+    fs::remove_file(checkout.root.join(CHECKOUT_ID)).unwrap();
+    assert_eq!(pull(&home, &checkout)["warnings"], json!([]));
+    let id = checkout.read(CHECKOUT_ID);
+    assert_eq!(pull_state(&checkout)["checkout"], json!(id.trim()));
+
+    // EIO, or on Windows ERROR_ACCESS_DENIED, for each file a pull adds
+    // without replacing one, so `.thencee/.gitignore` has a warning too.
+    fs::remove_file(checkout.root.join(CHECKOUT_ID)).unwrap();
+    let failing = [("THENCEE_TEST_CREATE_ERROR", "5")];
+    let path = checkout.root.join(".thencee").join("checkout-id");
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let warnings = run.json()["warnings"].clone();
+    assert!(
+        warnings.as_array().unwrap().iter().any(|warning| {
+            let warning = warning.as_str().unwrap();
+            warning.starts_with(&format!(
+                "Couldn't give this checkout an ID: Can't write {}: ",
+                path.display()
+            )) && warning.ends_with(
+                ". So the record of this pull names only this folder: if you move the \
+                 checkout, its next pull has no record.",
+            )
+        }),
+        "{warnings}"
+    );
+    assert!(!path.exists());
+    let run = home.run_with(&checkout.root, &["pull", "--json"], &failing);
+    assert!(
+        !run.stdout.contains("Couldn't give this checkout an ID"),
+        "{}",
+        run.stdout
+    );
+}
+
+/// A pull that can't write `.thencee/.gitignore` says so, and what hides
+/// the folder until it can.
 #[test]
 fn a_pull_that_cant_hide_thencees_folder_says_so() {
     let project = Project::start(false);
     let (home, checkout) = linked(&project);
-    checkout.write(".thencee", "Mine.\n");
-    let run = home.run(&checkout.root, &["pull", "--json"]);
-    assert_eq!(
-        run.json()["warnings"],
-        json!([format!(
-            "Couldn't write .thencee/.gitignore: {} is a symlink or a file, so thencee left \
-             it alone. Until a pull can, only Git's exclude file keeps .thencee/ hidden.",
-            checkout.root.join(".thencee").display()
-        )])
+    let run = home.run_with(
+        &checkout.root,
+        &["pull", "--json"],
+        &[("THENCEE_TEST_CREATE_ERROR", "5")],
     );
-    assert_eq!(checkout.read(".thencee"), "Mine.\n");
+    let warning = run.json()["warnings"][0].as_str().unwrap().to_owned();
+    assert!(
+        warning.starts_with(&format!(
+            "Couldn't write .thencee/.gitignore: Can't write {}: ",
+            checkout.root.join(".thencee").join(".gitignore").display()
+        )) && warning
+            .ends_with(". Until a pull can, only Git's exclude file keeps .thencee/ hidden."),
+        "{warning}"
+    );
+    assert!(!checkout.root.join(".thencee/.gitignore").exists());
+    assert_eq!(shown(&checkout.root), "");
 }
 
 /// Pulls in several worktrees at once keep each other's blocks: one pull at
