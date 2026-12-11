@@ -3,13 +3,15 @@
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
-import { detectLibc, locate } from "../lib/platform.mjs";
+import { detectLibc, fullPackageName, locate } from "../lib/platform.mjs";
 
+const require = createRequire(import.meta.url);
 const found = locate({
   os: process.platform,
   cpu: process.arch,
   libc: detectLibc(),
-  resolve: createRequire(import.meta.url).resolve,
+  resolve: require.resolve,
+  full: require("../package.json").name === fullPackageName,
 });
 if (found.error) {
   console.error(`thencee: ${found.error}`);

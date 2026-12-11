@@ -1,10 +1,12 @@
 // Assembles the npm packages for a release: one package per platform with
 // its binary, and the main `thencee` package that depends on all of them.
 //
-//   node cli/npm/assemble.mjs <version> --binaries <folder> [--out <folder>]
+//   node cli/npm/assemble.mjs <version> --binaries <folder> [--engine-binaries <folder>] [--out <folder>]
 //
 // <folder> holds <rust target>/thencee, or thencee.exe for Windows. The
 // version must match cli/Cargo.toml so `thencee --version` agrees with npm.
+// With --engine-binaries, assemble @thencee/full using the companion
+// thencee-engine binaries from the same per-target folder structure.
 import {
   chmodSync,
   copyFileSync,
@@ -18,7 +20,13 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { binaryName, packageName, platforms } from "./thencee/lib/platform.mjs";
+import {
+  binaryName,
+  fullPackageName,
+  fullPlatforms,
+  packageName,
+  platforms,
+} from "./thencee/lib/platform.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = join(here, "..");
@@ -33,12 +41,15 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     binaries: { type: "string" },
+    "engine-binaries": { type: "string" },
     out: { type: "string", default: join(here, "dist") },
   },
 });
 const [version] = positionals;
 if (positionals.length !== 1 || !values.binaries)
-  fail("usage: assemble.mjs <version> --binaries <folder> [--out <folder>]");
+  fail(
+    "usage: assemble.mjs <version> --binaries <folder> [--engine-binaries <folder>] [--out <folder>]",
+  );
 if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version))
   fail(`${version} isn't a version like 1.2.3 or 1.2.3-beta.1.`);
 const manifest = readFileSync(join(cli, "Cargo.toml"), "utf8");
@@ -50,6 +61,24 @@ if (version !== crateVersion)
 const out = resolve(values.out);
 if (existsSync(out) && readdirSync(out).length > 0)
   fail(`${out} isn't empty. Remove it or pass another --out folder.`);
+
+const engineBinaries = values["engine-binaries"];
+const full = engineBinaries !== undefined;
+const mainPackage = full ? fullPackageName : "thencee";
+const releasePlatforms = full ? fullPlatforms : platforms;
+const targets = releasePlatforms.map((platform) => {
+  const binaries = {
+    [binaryName(platform.os)]: values.binaries,
+    ...(full
+      ? { [binaryName(platform.os, "thencee-engine")]: engineBinaries }
+      : {}),
+  };
+  for (const [name, source] of Object.entries(binaries)) {
+    const path = join(source, platform.target, name);
+    if (!existsSync(path)) fail(`missing ${path}`);
+  }
+  return { platform, binaries };
+});
 
 // npm checks provenance against the repository that built the package.
 const repository = process.env.GITHUB_REPOSITORY
@@ -73,36 +102,55 @@ const write = (folder, contents) =>
     `${JSON.stringify(contents, null, 2)}\n`,
   );
 
-for (const platform of platforms) {
-  const binary = join(
-    values.binaries,
-    platform.target,
-    binaryName(platform.os),
-  );
-  if (!existsSync(binary)) fail(`missing ${binary}`);
-  const folder = join(out, `cli-${platform.name}`);
+for (const { platform, binaries } of targets) {
+  const name = packageName(platform, full);
+  const folder = join(out, name.split("/")[1]);
+  const description = full
+    ? `The thencee CLI and native sync engine for ${platform.name}`
+    : `The thencee binary for ${platform.name}`;
   mkdirSync(join(folder, "bin"), { recursive: true });
-  const target = join(folder, "bin", binaryName(platform.os));
-  copyFileSync(binary, target);
-  chmodSync(target, 0o755);
+  for (const [filename, source] of Object.entries(binaries)) {
+    const target = join(folder, "bin", filename);
+    copyFileSync(join(source, platform.target, filename), target);
+    chmodSync(target, 0o755);
+  }
   copyFileSync(join(root, "LICENSE"), join(folder, "LICENSE"));
+  if (full) {
+    copyFileSync(
+      join(root, "THIRD_PARTY_NOTICES.md"),
+      join(folder, "THIRD_PARTY_NOTICES.md"),
+    );
+    cpSync(join(root, "licenses"), join(folder, "licenses"), {
+      recursive: true,
+    });
+    mkdirSync(join(folder, "docs"));
+    copyFileSync(
+      join(root, "docs", "dependency-licenses.md"),
+      join(folder, "docs", "dependency-licenses.md"),
+    );
+  }
   writeFileSync(
     join(folder, "README.md"),
-    `# ${packageName(platform)}\n\nThe thencee binary for ${platform.name}. Install [thencee](https://www.npmjs.com/package/thencee) instead; it uses this package on matching machines.\n`,
+    `# ${name}\n\n${description}. Install [${mainPackage}](https://www.npmjs.com/package/${mainPackage}) to use this package on matching machines.\n`,
   );
   write(folder, {
-    name: packageName(platform),
-    description: `The thencee binary for ${platform.name}`,
+    name,
+    description,
     ...common,
     os: [platform.os],
     cpu: [platform.cpu],
     ...(platform.libc ? { libc: [platform.libc] } : {}),
-    files: ["bin"],
+    files: [
+      "bin",
+      ...(full
+        ? ["THIRD_PARTY_NOTICES.md", "licenses", "docs/dependency-licenses.md"]
+        : []),
+    ],
     preferUnplugged: true,
   });
 }
 
-const main = join(out, "thencee");
+const main = join(out, full ? "full" : "thencee");
 const template = JSON.parse(
   readFileSync(join(here, "thencee", "package.json"), "utf8"),
 );
@@ -110,12 +158,27 @@ for (const part of ["bin", "lib"])
   cpSync(join(here, "thencee", part), join(main, part), { recursive: true });
 chmodSync(join(main, "bin", "thencee.mjs"), 0o755);
 copyFileSync(join(root, "LICENSE"), join(main, "LICENSE"));
-copyFileSync(join(cli, "README.md"), join(main, "README.md"));
+const readme = readFileSync(join(cli, "README.md"), "utf8");
+const fullReadme = `# thencee with the native sync engine
+
+Run \`npx --package @thencee/full thencee sync --engine\` in a linked checkout.
+The package supports x64 and ARM64 on macOS, Windows, and glibc Linux. The
+Linux companion is built on Ubuntu 24.04 and uses its GTK 3, WebKitGTK 4.1,
+and Ayatana AppIndicator runtime libraries.
+
+The CLI commands and sign-in instructions below also apply to this package.
+
+`;
+writeFileSync(join(main, "README.md"), full ? fullReadme + readme : readme);
 write(main, {
   ...template,
   ...common,
+  name: mainPackage,
+  description: full
+    ? "Sync projects from the command line with the native engine"
+    : template.description,
   optionalDependencies: Object.fromEntries(
-    platforms.map((platform) => [packageName(platform), version]),
+    releasePlatforms.map((platform) => [packageName(platform, full), version]),
   ),
 });
-console.log(`Assembled thencee ${version} in ${out}`);
+console.log(`Assembled ${mainPackage} ${version} in ${out}`);
