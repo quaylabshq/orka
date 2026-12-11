@@ -269,7 +269,9 @@ pub fn open_at(root: &Path) -> Result<Connection> {
         .map_err(|e| e.to_string())?;
     db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS resources(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS bindings(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY,project TEXT NOT NULL,path TEXT NOT NULL,value TEXT NOT NULL,error TEXT); CREATE TABLE IF NOT EXISTS cursors(project TEXT PRIMARY KEY,cursor INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS conflicts(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS activity(id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS active(native_id TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS errors(source TEXT PRIMARY KEY,error TEXT NOT NULL); CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,project TEXT NOT NULL,value TEXT NOT NULL);").map_err(|e|e.to_string())?;
     db.execute_batch(
-        "CREATE TRIGGER IF NOT EXISTS clear_reviewed_memory_push AFTER DELETE ON outbox BEGIN
+        "CREATE INDEX IF NOT EXISTS resources_project ON resources(project);
+         CREATE INDEX IF NOT EXISTS outbox_project ON outbox(project);
+         CREATE TRIGGER IF NOT EXISTS clear_reviewed_memory_push AFTER DELETE ON outbox BEGIN
            DELETE FROM meta WHERE key='reviewed-memory-push:'||OLD.id;
          END;
          CREATE TRIGGER IF NOT EXISTS clear_memory_edit_time AFTER DELETE ON outbox BEGIN
