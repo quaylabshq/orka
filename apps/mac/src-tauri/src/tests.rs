@@ -3205,6 +3205,20 @@ for line in sys.stdin:
 }
 
 #[test]
+fn configuration_saves_use_the_workspace_lock_even_for_the_current_service() {
+    let f = Fixture::new();
+    let config = json!({"apiUrl":"https://service.example","syncMinutes":5});
+    db::set(&f.db, "config", &config).unwrap();
+    let _lock = crate::projects::lock().unwrap();
+
+    let result =
+        crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":10}));
+
+    assert!(result.unwrap_err().contains("operation is in progress"));
+    assert_eq!(db::get(&f.db, "config").unwrap(), config);
+}
+
+#[test]
 fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
     let f = Fixture::new();
     db::set(&f.db, "user", &Value::Null).unwrap();
