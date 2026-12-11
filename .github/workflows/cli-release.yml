@@ -176,7 +176,7 @@ jobs:
           if [ "$PACKAGES" = full ] && [ "$MUSL" != true ]; then
             engine="target/$TARGET/release/thencee-engine"
             if [ -f "$engine.exe" ]; then engine="$engine.exe"; fi
-            "$engine" --thencee-engine-version | node -e 'if (JSON.parse(require("node:fs").readFileSync(0, "utf8")).standaloneSync !== 1) process.exit(1)'
+            "$engine" --thencee-engine-version | node -e 'const version = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (version.standaloneSync !== 1 || version.checkoutLease !== 1) process.exit(1)'
             cp "$engine" "$RUNNER_TEMP/binary/$TARGET/"
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
