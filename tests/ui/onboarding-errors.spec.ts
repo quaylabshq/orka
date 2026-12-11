@@ -16,7 +16,9 @@ import {
   later,
   longLink,
   longName,
+  nameField,
   preview,
+  serverField,
   shown,
   signIn,
   toast,
@@ -238,6 +240,58 @@ for (const failure of failures)
       await expect(toast(page)).toHaveCount(0);
     }
   });
+
+for (const failure of failures.filter(({ name }) =>
+  [
+    "sign in · invalid email",
+    "sign in · invalid server address",
+    "profile · name missing",
+  ].includes(name),
+))
+  test(`${failure.name}: the field has a red outline while the toast shows, and loses it when the field is edited`, async ({
+    page,
+  }) => {
+    await shown(page, failure);
+    const red = await redText(page);
+    const field = failure.cue!(page);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveCSS("border-top-color", red);
+    await failure.fix!(page);
+    await expect(toast(page)).toHaveCount(0);
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
+    await expect(field).not.toHaveCSS("border-top-color", red);
+  });
+
+test("Profile: the Name outline goes with its toast when another choice changes", async ({
+  page,
+}) => {
+  const failure = failures.find(
+    ({ name }) => name === "profile · name missing",
+  )!;
+  await shown(page, failure);
+  await expect(nameField(page)).toHaveAttribute("aria-invalid", "true");
+  await page
+    .getByRole("group", { name: "Role" })
+    .getByRole("button", { name: "Designer", exact: true })
+    .click();
+  await expect(toast(page)).toHaveCount(0);
+  await expect(nameField(page)).not.toHaveAttribute("aria-invalid", "true");
+});
+
+test("Sign in: the server address outline goes with its toast when leaving the screen", async ({
+  page,
+}) => {
+  const failure = failures.find(
+    ({ name }) => name === "sign in · invalid server address",
+  )!;
+  await shown(page, failure);
+  await expect(serverField(page)).toHaveAttribute("aria-invalid", "true");
+  await button(page, "Back").click();
+  await button(page, "Connect to your server").click();
+  await expect(serverField(page)).toBeVisible();
+  await expect(toast(page)).toHaveCount(0);
+  await expect(serverField(page)).not.toHaveAttribute("aria-invalid", "true");
+});
 
 for (const failure of failures.filter(({ action }) => action))
   test(`${failure.name}: Try again is reached with Tab, and Enter makes the call again`, async ({

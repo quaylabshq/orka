@@ -104,6 +104,10 @@ async function typeCode(page: Page) {
 }
 export const emails = (page: Page, text: string) =>
   page.getByRole("textbox", { name: "Emails" }).fill(text);
+export const serverField = (page: Page) =>
+  page.getByRole("textbox", { name: "Server address" });
+export const nameField = (page: Page) =>
+  page.getByRole("textbox", { name: "Name" });
 export const blocked = history.map((row) =>
   row === history[2] ? { ...row, readable: false } : row,
 );
@@ -148,18 +152,14 @@ export const failures: Failure[] = [
     message: "Enter a valid address, such as https://thencee.your-team.com.",
     layout: "floating",
     input: true,
-    fix: (page) =>
-      page
-        .getByRole("textbox", { name: "Server address" })
-        .fill("https://thencee.acme.test"),
+    cue: serverField,
+    fix: (page) => serverField(page).fill("https://thencee.acme.test"),
     open: async (page) => {
       await signIn(page);
       await button(page, "Connect to your server").click();
     },
     trigger: async (page) => {
-      await page
-        .getByRole("textbox", { name: "Server address" })
-        .fill("https//invalid");
+      await serverField(page).fill("https//invalid");
       await button(page, "Connect server").click();
     },
     signIn: async (page) => {
@@ -204,7 +204,8 @@ export const failures: Failure[] = [
     message: "Enter your name.",
     layout: "footer",
     input: true,
-    fix: (page) => page.getByRole("textbox", { name: "Name" }).fill("Alex"),
+    cue: nameField,
+    fix: (page) => nameField(page).fill("Alex"),
     open: async (page) => {
       await signedOut(page, {
         step: "profile",
@@ -212,8 +213,7 @@ export const failures: Failure[] = [
       });
       await expect(button(page, "Add photo")).toBeEnabled();
     },
-    trigger: (page) =>
-      page.getByRole("textbox", { name: "Name" }).press("Enter"),
+    trigger: (page) => nameField(page).press("Enter"),
   },
   {
     name: "profile · not saved",

@@ -13,7 +13,10 @@ import {
   OnboardingShell,
   onboardingArt,
 } from "../ui/onboarding/shell.js";
-import { useOnboardingToast } from "../ui/onboarding/toast.js";
+import {
+  useOnboardingToast,
+  useOnboardingToastKind,
+} from "../ui/onboarding/toast.js";
 import {
   onboardingEvents,
   useOnboardingStep,
@@ -225,6 +228,7 @@ export function ProfileStep({
   const dirty = useRef(false);
   const active = useRef(true);
   const toast = useOnboardingToast();
+  const nameMissing = useOnboardingToastKind() === "name_missing";
   const step = useOnboardingStep("profile");
   useEffect(() => {
     active.current = true;
@@ -388,6 +392,7 @@ export function ProfileStep({
               maxLength={80}
               autoComplete="name"
               aria-required="true"
+              aria-invalid={nameMissing || undefined}
               value={name}
               onChange={(event) => {
                 edit();

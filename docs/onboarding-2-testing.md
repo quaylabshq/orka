@@ -164,7 +164,7 @@ Tests are in `tests/ui/onboarding-invite.spec.ts` unless a line names another.
 - [x] A second error replaces the first toast; they never stack. **(assumed)** `tests/ui/onboarding-errors.spec.ts`, on Invite, Pick a project and Sign in.
 - [x] The toast is announced by VoiceOver and its action can be reached with the keyboard. `tests/ui/onboarding-errors.spec.ts`: an assertive live region that is in place before the error, and Try again by keyboard. Not heard with VoiceOver on this machine.
 - [x] The toast never covers the main button or the back button, at 1160×800 or full screen. `tests/ui/onboarding-errors.spec.ts`, all 22 errors at 1160×800 and 1440×900.
-- [ ] The bad field or pill keeps its red outline while the toast shows. Met for the sign-in email and the invite pills (`tests/ui/onboarding-errors.spec.ts`). The server address and Profile’s Name have no red outline, as their frames draw them.
+- [x] The bad field or pill keeps its red outline while the toast shows. `tests/ui/onboarding-errors.spec.ts`, at both sizes: the sign-in email, the server address, Profile’s Name and the invite pills. The outline goes when the field is edited; the Name outline also goes when another choice clears its toast, and the server address outline when leaving the screen does. The server address and Name were given the outline on 2026-12-11; their frames draw none (see the gap ledger).
 
 ## Toast position
 
