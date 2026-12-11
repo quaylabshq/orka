@@ -282,6 +282,20 @@ fn each_provider_uses_the_last_authorized_local_context_and_respects_scope() {
             prompt(&checkout.root, session),
         )
     };
+    git(
+        &checkout.root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/unlinked.git",
+        ],
+    );
+    assert_eq!(context("changed-primary-remote"), json!({}));
+    assert_eq!(service.requests().len(), request_count);
+    git(&checkout.root, &["remote", "remove", "origin"]);
+    assert!(context("original-primary-remote")["hookSpecificOutput"].is_object());
+
     *access.lock().unwrap() = "offline";
     let status = home.run(&checkout.root, &["status", "--json"]);
     assert_eq!(status.json()["state"], "cached");

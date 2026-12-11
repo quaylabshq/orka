@@ -51,6 +51,8 @@ pub(crate) trait Host: Sync {
     fn service_error_text(&self, message: &str) -> String {
         message.to_owned()
     }
+    /// A scoped host may remember a definitive denial from an access route.
+    fn observe_service_refusal(&self, _path: &str, _status: u16, _body: &Value) {}
     /// Runs before the signed-in account or the service changes. An error
     /// stops the change.
     fn account_changing(&self, reason: &str) -> Result<()>;

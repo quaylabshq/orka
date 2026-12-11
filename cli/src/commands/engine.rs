@@ -33,6 +33,14 @@ struct PromptContext {
     texts: HashMap<String, String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PromptAccess {
+    status: u16,
+    project_id: String,
+    kind: String,
+}
+
 pub(super) fn run(
     options: &sync::SyncOptions,
     wait: Option<u16>,
@@ -127,6 +135,10 @@ pub(super) fn run_link(
     };
     let mut hook_error = registered.is_err();
     let authorization = registered.unwrap_or_default();
+    let hook_session = signed
+        .saved_session()
+        .filter(|_| authorization.is_some())
+        .cloned();
     let mut request = owner;
     request["connection"] = json!(connection.to_string());
     request["launch"] = json!(launch.id.to_string());
@@ -158,14 +170,19 @@ pub(super) fn run_link(
     let context = body
         .as_object_mut()
         .and_then(|data| data.remove("promptContext"));
-    if let Some(authorization) = authorization.as_ref() {
+    let evidence = body
+        .as_object_mut()
+        .and_then(|data| data.remove("promptAccess"));
+    if let (Some(authorization), Some(session)) = (authorization.as_ref(), hook_session.as_ref()) {
+        let refusal = prompt_denial(evidence, &link.project_id);
+        if let Some((project, reply)) = &refusal {
+            hook_error = hook_context::observe(session, *project, reply).is_err();
+        }
         let live = sync::check_project_grant(signed, &account, &link.project_id);
-        if live.is_ok() {
+        if refusal.is_none() && live.is_ok() {
             if let Some(context) = context.filter(|_| output.status.success()) {
                 hook_error =
                     refresh_prompt(link, root, &account, project, authorization, context).is_err();
-            } else if project_read_denied(&body) {
-                hook_error = confirm_read_denial(signed, &link.project_id).is_err();
             }
         }
     }
@@ -230,33 +247,26 @@ fn refresh_prompt(
     )
 }
 
-fn project_read_denied(body: &Value) -> bool {
-    let denied = |error: &Value| {
-        matches!(
-            error.as_str(),
-            Some(
-                "403: Project access denied"
-                    | "403: not_member: Project access denied"
-                    | "403: project_deleted: Project access denied"
-                    | "403: project_archived: Project access denied"
-            )
-        )
-    };
-    denied(&body["error"])
-        || body["projects"][0]["errors"]
-            .as_array()
-            .is_some_and(|errors| errors.iter().any(denied))
-}
-
-fn confirm_read_denial(signed: &Signed, project: &str) -> Result<()> {
-    let path = format!("/v2/sync/pull?projectId={project}&cursor=0&governance=1&policyRevision=-1");
-    if let (Some(session), Ok(reply)) = (
-        signed.saved_session(),
-        signed.api.send(reqwest::Method::GET, &path, None),
-    ) {
-        hook_context::observe(session, Some(project), &reply)?;
+fn prompt_denial(
+    evidence: Option<Value>,
+    project: &str,
+) -> Option<(Option<&str>, crate::api::Reply)> {
+    let evidence: PromptAccess = serde_json::from_value(evidence?).ok()?;
+    if evidence.project_id != project {
+        return None;
     }
-    Ok(())
+    let (scope, body) = match (evidence.status, evidence.kind.as_str()) {
+        (403, "feed") => (Some(project), json!({"code":"not_granted"})),
+        (401, "credential") => (None, Value::Null),
+        _ => return None,
+    };
+    Some((
+        scope,
+        crate::api::Reply {
+            status: evidence.status,
+            body,
+        },
+    ))
 }
 
 pub(super) fn verify_companion() -> Result<Companion> {
@@ -268,10 +278,9 @@ pub(super) fn verify_companion() -> Result<Companion> {
         .ok()
         .filter(|output| output.status.success())
         .and_then(|output| serde_json::from_slice::<Value>(&output.stdout).ok());
-    if version
+    if !version
         .as_ref()
-        .and_then(|value| value["standaloneSync"].as_u64())
-        != Some(CONTRACT)
+        .is_some_and(|value| value["standaloneSync"] == CONTRACT && value["checkoutLease"] == 1)
     {
         return Err(Error::failed(
             "This thencee engine has an incompatible version.",

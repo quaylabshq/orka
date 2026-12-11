@@ -8,6 +8,10 @@ use std::{
     collections::BTreeSet,
     io::{IsTerminal, Read},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use uuid::Uuid;
@@ -17,6 +21,8 @@ const MAX_INPUT: u64 = 32_768;
 const PROMPT_BYTES: usize = 1_048_576;
 const PROMPT_BLOB_BYTES: u64 = 65_536;
 const PROMPT_ITEMS: usize = 128;
+const PROJECT_DENIED: u8 = 1;
+const CREDENTIAL_DENIED: u8 = 2;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,26 +48,44 @@ struct Input {
 pub(crate) fn run(args: &[String]) -> Option<i32> {
     match args.get(1)?.as_str() {
         "--thencee-engine-version" if args.len() == 2 => {
-            println!("{}", json!({"standaloneSync":CONTRACT,"promptContext":1}));
+            println!(
+                "{}",
+                json!({"standaloneSync":CONTRACT,"checkoutLease":1,"promptContext":1})
+            );
             Some(0)
         }
         "--thencee-engine" if args.len() == 2 => {
-            let result = read_input().and_then(|input| {
-                let bearer = input.bearer.clone();
-                execute(input)
-                    .map(|value| value.to_string().replace(&bearer, "[redacted]"))
-                    .map_err(|error| error.replace(&bearer, "[redacted]"))
-            });
-            match result {
-                Ok(value) => {
-                    println!("{value}");
-                    Some(0)
-                }
+            let input = match read_input() {
+                Ok(input) => input,
                 Err(error) => {
                     println!("{}", json!({"ok":false,"error":error}));
-                    Some(1)
+                    return Some(1);
                 }
+            };
+            let bearer = input.bearer.clone();
+            let project = input.project.clone();
+            let wants_prompt = input.prompt_context;
+            let refused = Arc::new(AtomicU8::new(0));
+            let (code, mut result) = match execute(input, Arc::clone(&refused)) {
+                Ok(result) => (0, result),
+                Err(error) => (1, json!({"ok":false,"error":error})),
+            };
+            if wants_prompt {
+                result["promptAccess"] = match refused.load(Ordering::Relaxed) {
+                    PROJECT_DENIED => json!({"status":403,"projectId":project,"kind":"feed"}),
+                    CREDENTIAL_DENIED => {
+                        json!({"status":401,"projectId":project,"kind":"credential"})
+                    }
+                    _ => Value::Null,
+                };
             }
+            let output = result.to_string();
+            if bearer.is_empty() {
+                println!("{output}");
+            } else {
+                println!("{}", output.replace(&bearer, "[redacted]"));
+            }
+            Some(code)
         }
         "--thencee-engine" | "--thencee-engine-version" => Some(2),
         _ => None,
@@ -85,7 +109,7 @@ fn read_input() -> db::Result<Input> {
     serde_json::from_slice(&raw).map_err(|_| "Invalid thencee companion request.".into())
 }
 
-fn execute(input: Input) -> db::Result<Value> {
+fn execute(input: Input, refused: Arc<AtomicU8>) -> db::Result<Value> {
     let origin = db::validate_url(&input.origin)?;
     if origin.as_str().trim_end_matches('/') != input.origin
         || !input.bearer.starts_with("thencee_cli_")
@@ -134,6 +158,7 @@ fn execute(input: Input) -> db::Result<Value> {
         checkout: checkout.clone(),
         binding: input.binding.clone(),
         primary_remote: input.primary_remote.clone(),
+        refused,
     }));
     host::register(host);
     tokio::runtime::Runtime::new()
@@ -431,6 +456,7 @@ struct StandaloneHost {
     checkout: PathBuf,
     binding: String,
     primary_remote: Option<String>,
+    refused: Arc<AtomicU8>,
 }
 
 impl host::TokenSource for StandaloneHost {
@@ -466,6 +492,22 @@ impl host::Host for StandaloneHost {
         crate::session_redaction::SessionRedactor::text(
             &message.replace(&self.bearer, "[REDACTED]"),
         )
+    }
+    fn observe_service_refusal(&self, path: &str, status: u16, body: &Value) {
+        let feed = path.split_once('?').is_some_and(|(path, query)| {
+            path == "/v2/sync/pull"
+                && query
+                    .split('&')
+                    .any(|param| param.strip_prefix("projectId=") == Some(&self.project))
+        });
+        if status == 401 && (path == "/v2/cli/credential" || feed) {
+            self.refused.fetch_max(CREDENTIAL_DENIED, Ordering::Relaxed);
+        } else if status == 403
+            && feed
+            && (body["code"] == "not_granted" || body["error"] == "Project access denied")
+        {
+            self.refused.fetch_max(PROJECT_DENIED, Ordering::Relaxed);
+        }
     }
     fn account_changing(&self, _: &str) -> db::Result<()> {
         Ok(())

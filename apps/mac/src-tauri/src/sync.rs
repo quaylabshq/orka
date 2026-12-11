@@ -173,7 +173,7 @@ pub(crate) async fn api_at_with_header(
     if let Some((name, value)) = header {
         request = request.header(name, value);
     }
-    send_api_request(request, body).await
+    send_api_request(request, path, body).await
 }
 
 /// The outcome of a request whose exact body bytes and error codes the caller owns.
@@ -229,6 +229,7 @@ pub(crate) async fn send_json_bytes_at(
 
 async fn send_api_request(
     mut request: reqwest::RequestBuilder,
+    path: &str,
     body: Option<&Value>,
 ) -> Result<Value> {
     if let Some(body) = body {
@@ -246,6 +247,7 @@ async fn send_api_request(
         )
     })?;
     if !status.is_success() {
+        crate::host::get().observe_service_refusal(path, status.as_u16(), &value);
         return Err(SyncError::message(
             status.as_u16(),
             &value,
@@ -288,7 +290,7 @@ pub(crate) async fn post_device_registration(
     send_registration(registration, async |body| {
         let request = request_at(owner, origin, "POST", "/v2/devices").await?;
         let request = with_desktop_version(request, report_desktop_version);
-        send_api_request(request, Some(body)).await?;
+        send_api_request(request, "/v2/devices", Some(body)).await?;
         Ok(())
     })
     .await

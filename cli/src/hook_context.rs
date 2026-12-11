@@ -23,6 +23,8 @@ const DELIVERY_FINGERPRINTS: usize = 32;
 pub(crate) struct Scope {
     root: String,
     checkout: (u64, u64),
+    #[serde(default)]
+    checkout_binding: Option<config::CheckoutBinding>,
     account: String,
     server: String,
     project: String,
@@ -32,6 +34,17 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
+    /// Keep an existing provider installation usable after adding the full
+    /// binding to snapshots. An old snapshot itself must refresh first.
+    pub(crate) fn matches_registration(&self, registration: &Self) -> bool {
+        if registration.checkout_binding.is_some() {
+            return self == registration;
+        }
+        let mut legacy = self.clone();
+        legacy.checkout_binding = None;
+        &legacy == registration
+    }
+
     pub(crate) fn current(link: &config::Link) -> Result<Option<(Self, Authorization)>> {
         // An alternate token has no durable browser grant or checkout identity.
         if std::env::var_os("THENCEE_TOKEN").is_some() {
@@ -53,12 +66,23 @@ impl Scope {
         {
             return Ok(None);
         }
+        let Some(binding) = link.checkout_binding.as_ref() else {
+            return Ok(None);
+        };
+        let root = Path::new(&link.root);
+        let (origin, remotes) = orka_core::checkout::remote_urls(root)?;
+        if orka_core::checkout::local_fingerprint(root)? != binding.fingerprint
+            || orka_core::checkout::primary_remote(&origin, &remotes) != binding.primary_remote
+        {
+            return Ok(None);
+        }
         let Some(authorization) = authorization(&session, &link.project_id)? else {
             return Ok(None);
         };
         let scope = Self {
             root: link.root.clone(),
-            checkout: checkout_stamp(Path::new(&link.root))?,
+            checkout: checkout_stamp(root)?,
+            checkout_binding: Some(binding.clone()),
             account: session.account_id,
             server: session.server,
             project: link.project_id.clone(),

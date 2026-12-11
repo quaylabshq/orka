@@ -346,7 +346,9 @@ pub(crate) fn remove(root: &Path, provider: Provider) -> Result<bool> {
 pub(crate) fn installed_for(root: &Path, scope: &Scope) -> Result<bool> {
     let base = hook_context::checkout_state(root)?;
     for provider in [Provider::Claude, Provider::Codex] {
-        if registration(&base, provider)?.is_some_and(|entry| &entry.scope == scope) {
+        if registration(&base, provider)?
+            .is_some_and(|entry| scope.matches_registration(&entry.scope))
+        {
             return Ok(true);
         }
     }
@@ -407,7 +409,7 @@ fn response(words: &[OsString]) -> Option<Value> {
     }
     let link = config::link_for(&root).ok()??;
     let scope = Scope::current(&link).ok()??;
-    if scope.0 != installed.scope {
+    if !scope.0.matches_registration(&installed.scope) {
         return None;
     }
     let session = input["session_id"]

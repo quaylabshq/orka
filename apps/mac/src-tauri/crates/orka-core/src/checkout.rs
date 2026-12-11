@@ -190,17 +190,27 @@ pub fn fingerprint(root: &Path) -> Result<(String, PathBuf)> {
     if worktree != root || git_dirs(root).as_ref() != Some(&(directory.clone(), common.clone())) {
         return Err("Git identifies a different checkout or Git directory.".into());
     }
-    let identities = [worktree, directory, common].map(|path| {
+    Ok((identity([worktree, directory, common])?, directory.clone()))
+}
+
+/// Recheck a previously Git-verified checkout without depending on Git being
+/// in the assistant hook's PATH. All three directory identities must match.
+pub fn local_fingerprint(root: &Path) -> Result<String> {
+    let (directory, common) = git_dirs(root).ok_or("Invalid Git directory")?;
+    identity([root, &directory, &common])
+}
+
+fn identity(paths: [&Path; 3]) -> Result<String> {
+    let identities = paths.map(|path| {
         directory_identity(path)
             .map_err(|error| format!("Can't identify {}: {error}", display(path)))
     });
     let [worktree, git_identity, common] = identities;
-    let fingerprint = crate::digest(
+    Ok(crate::digest(
         serde_json::json!(["checkout-v1", worktree?, git_identity?, common?])
             .to_string()
             .as_bytes(),
-    );
-    Ok((fingerprint, directory.clone()))
+    ))
 }
 
 #[cfg(unix)]
