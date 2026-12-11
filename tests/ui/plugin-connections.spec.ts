@@ -485,10 +485,7 @@ test("connections show reconnect instructions and refresh recorded approval", as
     "Connection checked. Reconnect required",
   );
   await expect(
-    panel.getByText(
-      "Review new requests here. Orka remembers access for verified assistants on this Mac.",
-      { exact: true },
-    ),
+    panel.getByText(/Review requests from local connectors here\./),
   ).toBeVisible();
   await page.screenshot({
     path: info.outputPath("desktop-reconnect.png"),

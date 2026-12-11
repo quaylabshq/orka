@@ -749,7 +749,7 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
                 assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), expected);
                 receipt.to_string()
             } else {
-                json!({"desktopConnector":1,"productFeedback":1}).to_string()
+                json!({"version":1,"auth":{},"desktopConnector":1,"productFeedback":1}).to_string()
             };
             let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
             stream
@@ -789,8 +789,41 @@ async fn feedback_uses_the_approved_assistant_and_signed_in_account() {
 
 #[tokio::test]
 async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_interface() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
     let mut f = Fixture::new();
-    let origin = "http://127.0.0.1:1";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let origin = address.as_str();
+    let legacy_service = tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let body = match line.trim_end() {
+                "GET /v2/instance HTTP/1.1" => r#"{"version":1,"auth":{},"desktopConnector":1}"#,
+                "GET /v2/projects/capabilities HTTP/1.1" => "{}",
+                route => panic!("Unexpected request in legacy service fixture: {route}"),
+            };
+            loop {
+                line.clear();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .unwrap();
+        }
+    });
     crate::test_support::install_memory_keychain();
     db::set(&f.db, "config", &json!({"apiUrl":origin})).unwrap();
     sign_in_connector_fixture(&f);
@@ -911,6 +944,7 @@ async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_
             .as_deref(),
         Some(origin)
     );
+    legacy_service.abort();
 }
 
 #[test]

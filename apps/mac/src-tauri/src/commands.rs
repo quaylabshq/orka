@@ -363,14 +363,10 @@ fn service_config(config: &Value) -> Result<Value> {
 }
 #[tauri::command]
 pub fn configure(config: Value) -> Result<()> {
+    let _lock = projects::lock()?;
     let next = service_config(&config)?;
     let db = db::open()?;
     let old = db::get(&db, "config")?;
-    let _lock = if old["apiUrl"] != next["apiUrl"] {
-        Some(projects::lock()?)
-    } else {
-        None
-    };
     if db::get(&db, "user")?.is_string() && old["apiUrl"] != next["apiUrl"] {
         return Err("Use Switch service to change your connection".into());
     }
@@ -382,8 +378,8 @@ pub fn configure(config: Value) -> Result<()> {
 }
 #[tauri::command]
 pub fn switch_service(config: Value) -> Result<()> {
-    let next = service_config(&config)?;
     let _lock = projects::lock()?;
+    let next = service_config(&config)?;
     auth::sign_out()?;
     let db = db::open()?;
     db::set(&db, "config", &next)?;
