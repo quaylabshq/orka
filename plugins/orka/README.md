@@ -1,6 +1,10 @@
-# Orka plugin 0.3.4
+# Orka plugin 0.3.5
 
-The plugin uses **one login: the account signed in to Orka desktop**. It has one stdio server and five workflow skills for shared context, teammate sessions, handoffs, selected sharing and resource operations.
+Orka desktop configures Codex and Claude Code to use the Hosted MCP URL advertised by the selected service. The assistant opens a browser so you can sign in and approve its access. Use thencee for checkout sync and to prepare a new conversation from a shared session when your service offers CLI sign-in.
+
+Services without Hosted MCP use the local connector. OpenCode, Pi and Antigravity also use their existing local setups. The local connector uses the account signed in to Orka desktop and provides the same five workflow skills.
+
+### Local connector
 
 ```text
 Assistant → local stdio bridge → running Orka desktop → Orka API
@@ -18,13 +22,13 @@ The plugin starts the bridge through its bundled `libexec/orka-mcp` script, whic
 
 Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable. Inside an app bundle, the bundle ID must be Orka's, and anything under Orka's update folder (`com.orka.updates`) is skipped. Apps found in steps 3 and 4 must also pass `/usr/bin/codesign --verify --deep --strict` against Orka's Developer ID requirement (Orka's team ID and bundle ID). That verifies the whole bundle, including the `portable-workspace-mac` helper the script runs, so unsigned, ad-hoc, modified or differently signed copies are skipped. If `codesign` is unavailable, those steps find nothing. The first two steps don't check the signature, so an explicit override or a recorded development app still works. If nothing matches, the script prints an error and exits. Orka desktops before this plugin release don't record their location, so if one of those lives outside the two Applications folders, set `ORKA_PLUGIN_BIN`.
 
-The bridge forwards requests over a private, profile-local Unix socket. It does not open account databases, read credentials or execute tools independently. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials never reach the assistant. There is no remote MCP server or browser plugin login. Ordinary Dashboard login remains available for the web product.
+The bridge forwards requests over a private, profile-local Unix socket. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials stay in Orka.
 
 ## Connect
 
-1. Install an updated Orka desktop and sign in normally. The service must advertise `desktopConnector: 1` at `/v2/instance` for shared tools.
+1. Install an updated Orka desktop and sign in. Codex and Claude Code use the Hosted MCP URL the service advertises at `/v2/instance`. The local connector needs `desktopConnector: 1` for shared tools.
 2. In the default Orka profile, open **Settings → Connections** and select **Install** next to the assistant you want to set up. If prompted to update the local plugin package first, select **Update Orka Plugin**, then install. Reopen the assistant when installation completes. OpenCode, Pi and Antigravity have their own steps in [Connect OpenCode](#connect-opencode), [Connect Pi](#connect-pi) and [Connect Antigravity](#connect-antigravity).
-3. When a verified assistant connects for the first time, Orka opens the approval dialog. Review the account and service, then choose **Allow connection**. All requested permissions are selected. Use **Advanced permissions** to turn off access before approving. Other setups can open **Settings → Connections → Review request**.
+3. For Hosted MCP, continue to the browser and approve the connection. For a local connector, review the account, service and requested permissions in Orka and choose **Allow connection**. A local connection without a verified assistant can open **Settings → Connections → Review request**.
 
 Orka remembers the selected access for Codex, Claude Code, Claude, OpenCode and Antigravity when macOS verifies the app's signing identity. Reopening a verified assistant restores those same permissions for the same Orka account and service. Other setups can still connect with approval for the running assistant. If a returning verified assistant needs attention, Orka shows a quiet toast with a link to **Connections**. Existing process-only approvals stay valid for their original connection. Review one fresh request to save access across restarts.
 
@@ -38,7 +42,7 @@ Open **Settings → Connections** and select **Update Orka Plugin** when an upda
 
 After the update, reopen the assistants shown as updated to load the new skills. For Pi, restart it or run `/reload`. For a disabled Codex plugin, enable it in Codex if you want Orka to update it. Claude Code keeps its current enabled or disabled state. Installs from other sources can be updated through their original marketplace.
 
-If you still have plugin 0.2.0, replace it through your assistant using the current desktop-only package. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
+If you still have plugin 0.2.0, replace it from Orka Settings. A remaining remote `orka` plus local `orka_local` pair indicates the old package and can cause repeated OAuth startup errors against retired endpoints.
 
 Closing the main window keeps Orka available through its menu bar. Explicit Quit stops the broker. Open Orka to use the connector after Quit.
 

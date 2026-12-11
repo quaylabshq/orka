@@ -226,6 +226,8 @@ pub(crate) async fn call_session(
             &[scope]
         };
         let binding = plugin_connection::authorize(id, secret, scopes)?;
+        #[cfg(unix)]
+        crate::plugin_update::require_legacy_connector(&binding).await?;
         let mut result = crate::inbox::run(
             action,
             &binding.account_id,
@@ -254,6 +256,8 @@ pub(crate) async fn call_session(
             _ => "orka.read",
         });
     let binding = plugin_connection::authorize(id, secret, &[scope])?;
+    #[cfg(unix)]
+    crate::plugin_update::require_legacy_connector(&binding).await?;
     let outcome = async {
         if handoff_scope.is_some() {
             return handoff_tools::run(&binding, name, arguments).await;
