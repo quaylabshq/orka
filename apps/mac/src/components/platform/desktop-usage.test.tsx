@@ -12,7 +12,7 @@ import type { Snapshot, WorkspaceResource } from "../../types.js";
 import {
   DesktopUsageProvider,
   DesktopUsageScreen,
-  useDesktopFeature,
+  productAction,
   type DesktopScreen,
 } from "./desktop-usage.js";
 import { useResourceActions } from "../library/use-resource-actions.js";
@@ -130,16 +130,11 @@ test("collects no usage for browser sessions or explicit self-hosted configurati
 });
 
 test("keeps a single bounded batch and drops completed actions from an old account", async () => {
-  const app = renderHook(() => useDesktopFeature(), {
-    wrapper: ({ children }: { children: ReactNode }) => (
-      <DesktopUsageProvider state={alice}>{children}</DesktopUsageProvider>
-    ),
-  });
-  const actions = Array.from({ length: 50 }, () =>
-    app.result.current("feature:skill_imported"),
+  const app = render(
+    <DesktopUsageProvider state={alice}>{null}</DesktopUsageProvider>,
   );
-  actions.forEach((finish) => finish());
-  actions[0]();
+  const actions = Array.from({ length: 50 }, () => productAction());
+  expect(actions.filter((record) => record("skill_imported"))).toHaveLength(16);
   await advance(1_000);
   expect(batches()).toEqual([]);
   await advance(1_000);
@@ -147,13 +142,13 @@ test("keeps a single bounded batch and drops completed actions from an old accou
     {
       accountId: "alice",
       serviceOrigin: origin,
-      events: Array.from({ length: 16 }, () => "feature:skill_imported"),
+      events: Array.from({ length: 16 }, () => "skill_imported"),
     },
   ]);
 
-  const old = app.result.current("feature:memory_shared");
+  const old = productAction();
   app.unmount();
-  old();
+  expect(old("memory_shared")).toBe(false);
   await advance(3_000);
   expect(batches()).toHaveLength(1);
 });
@@ -162,15 +157,11 @@ test("limits an account to 180 events across sign-outs and resets at UTC midnigh
   vi.setSystemTime(new Date("2030-06-15T12:00:00Z"));
   const state = { ...alice, user: "metered" };
   const trackAccount = () =>
-    renderHook(() => useDesktopFeature(), {
-      wrapper: ({ children }: { children: ReactNode }) => (
-        <DesktopUsageProvider state={state}>{children}</DesktopUsageProvider>
-      ),
-    });
+    render(<DesktopUsageProvider state={state}>{null}</DesktopUsageProvider>);
   const app = trackAccount();
   for (let batch = 0; batch < 12; batch += 1) {
     for (let event = 0; event < 16; event += 1)
-      app.result.current("feature:skill_imported")();
+      productAction()("skill_imported");
     await advance(1_250);
   }
   expect(batches().map(({ events }) => events.length)).toEqual([
@@ -179,27 +170,26 @@ test("limits an account to 180 events across sign-outs and resets at UTC midnigh
   ]);
   app.unmount();
 
-  const signedInAgain = trackAccount();
-  signedInAgain.result.current("feature:memory_shared")();
+  trackAccount();
+  productAction()("memory_shared");
   await advance(1_250);
   expect(batches()).toHaveLength(12);
 
   vi.setSystemTime(new Date("2030-06-16T00:00:00Z"));
-  signedInAgain.result.current("feature:memory_shared")();
+  productAction()("memory_shared");
   await advance(1_250);
-  expect(batches().at(-1)?.events).toEqual(["feature:memory_shared"]);
+  expect(batches().at(-1)?.events).toEqual(["memory_shared"]);
 });
 
 test("reserves room for successful actions after an account reaches its screen limit", async () => {
   const state = { ...alice, user: "frequent-navigation" };
   function Visit({ screen }: { screen: DesktopScreen }) {
-    const startFeature = useDesktopFeature();
     return (
       <>
         <DesktopUsageScreen screen={screen} />
         <button
           type="button"
-          onClick={() => startFeature("feature:settings_saved")()}
+          onClick={() => productAction()("settings_profile_saved")}
         >
           Save
         </button>
@@ -221,7 +211,7 @@ test("reserves room for successful actions after an account reaches its screen l
   await advance(1_250);
   const events = batches().flatMap(({ events }) => events);
   expect(events).toHaveLength(46);
-  expect(events.at(-1)).toBe("feature:settings_saved");
+  expect(events.at(-1)).toBe("settings_profile_saved");
 });
 
 test("reports a source connection only after native confirms a new local binding", async () => {
