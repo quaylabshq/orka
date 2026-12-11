@@ -50,6 +50,8 @@ keyring = { version = "3", features = [
   "async-io",
   "crypto-rust",
 ] }
+# Read an unlocked credential without asking Secret Service to unlock it.
+secret-service = { version = "4", features = ["rt-async-io-crypto-rust"] }
 
 [profile.release]
 strip = true

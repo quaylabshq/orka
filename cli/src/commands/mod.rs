@@ -1,6 +1,7 @@
 //! The commands and what they share: output, times and the signed-in client.
 
 mod approve;
+mod daemon;
 mod join;
 mod link;
 mod login;
@@ -13,6 +14,7 @@ mod status;
 mod sync;
 
 pub use approve::approve;
+pub use daemon::daemon;
 pub use join::{is_invite, join};
 pub use link::link;
 pub use login::login;
@@ -198,6 +200,15 @@ impl Signed {
         let config = config::load()?;
         let keyring = credentials::system_keyring();
         let credential = credentials::require(&config, keyring.as_ref(), linked)?;
+        Self::from_credential(config, credential)
+    }
+
+    pub fn load_saved(config: Config, interactive: bool) -> Result<Self> {
+        let credential = credentials::require_saved(&config, interactive)?;
+        Self::from_credential(config, credential)
+    }
+
+    fn from_credential(config: Config, credential: Credential) -> Result<Self> {
         let api = Api::new(&credential.server, Some(&credential.secret))?;
         let (account, grant) = match (&config.session, credential.origin) {
             (Some(session), Origin::Stored(_)) => {

@@ -27,7 +27,7 @@ pub fn pull(json: bool) -> Result<Output> {
     let account = signed
         .account()?
         .ok_or("The sign-in did not identify an account.")?;
-    receive(&root, &link, &signed, &account, json, false)
+    receive(&root, &link, &signed, &account, json, false, || Ok(()))
 }
 
 pub(super) fn need_link(root: &Path) -> Result<config::Link> {
@@ -62,6 +62,7 @@ pub(super) fn receive(
     account: &str,
     json: bool,
     full: bool,
+    before_apply: impl FnOnce() -> Result<()>,
 ) -> Result<Output> {
     check_link(link, signed, account)?;
     if uuid::Uuid::parse_str(&link.project_id).is_err() {
@@ -175,6 +176,7 @@ pub(super) fn receive(
 
     // Without its record, every file here is yours. With it, the items that
     // a pull for another project put here stay that project's.
+    before_apply()?;
     apply::ready_own_folder(root)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan

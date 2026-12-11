@@ -61,27 +61,32 @@ pub fn sync(mut options: SyncOptions, json: bool) -> Result<Output> {
         ));
     }
     let started = Instant::now();
-    let mut output = pull::receive(&root, &link, &signed, &account, json, options.full)?;
+    let mut output = pull::receive(&root, &link, &signed, &account, json, options.full, || {
+        Ok(())
+    })?;
     output.json["service"] = json!(server);
     output.json["account"] = json!(account);
     output.json["mode"] = json!("checkout");
     output.json["durationMs"] = json!(elapsed(started));
-    report_checkout(&mut signed, &link.project_id, &output);
+    if report_supported(&signed) {
+        if let Ok(device) = signed.device() {
+            report_checkout(&signed, &device, &link.project_id, &output);
+        }
+    }
     Ok(output)
 }
 
 /// A report is informational. Older servers and devices that cannot register
 /// still finish their local sync. It does not turn a pull into a contribution.
-fn report_checkout(signed: &mut Signed, project: &str, output: &Output) {
-    if !signed
+pub(super) fn report_supported(signed: &Signed) -> bool {
+    signed
         .api
         .get("/v2/instance")
         .is_ok_and(|instance| instance["syncHeartbeat"] == 1)
-    {
-        return;
-    }
-    let Ok(device) = signed.device() else { return };
-    if super::share::register_device(signed, &device).is_err() {
+}
+
+pub(super) fn report_checkout(signed: &Signed, device: &str, project: &str, output: &Output) {
+    if super::share::register_device(signed, device).is_err() {
         return;
     }
     let held = output.json["held"].as_array().map_or(0, Vec::len);

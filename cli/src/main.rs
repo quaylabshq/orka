@@ -7,6 +7,7 @@ mod args;
 mod commands;
 mod config;
 mod credentials;
+mod daemon_service;
 mod desktop;
 mod download_cache;
 mod error;
@@ -76,6 +77,7 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
             json,
         ),
         Command::Approve { skill, project } => commands::approve(&skill, project.as_deref(), json),
+        Command::Daemon(action) => commands::daemon(action),
         Command::Share { path, project } => commands::share(path, project),
         Command::Join { link } => commands::join(link),
         Command::Open {
