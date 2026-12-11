@@ -140,7 +140,18 @@ pub struct Link {
     pub source_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
+    /// Older links have only a path and need explicit confirmation before a
+    /// background worker can start writing into them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout_binding: Option<CheckoutBinding>,
     pub linked_at: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckoutBinding {
+    pub fingerprint: String,
+    pub primary_remote: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Serialize)]

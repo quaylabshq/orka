@@ -1,14 +1,14 @@
 //! Background sync refreshes linked checkouts for one saved sign-in. Each
 //! scheduler tick is independent, including errors and sign-in changes.
 
-use super::{checkout_of, now, pull, sync, Output, Signed};
+use super::{checkout_of, now, one_line, projects, pull, sync, Output, Signed};
 use crate::{
     args::DaemonAction,
     config::{self, Config, Link},
     daemon_service::Scheduler,
     desktop,
     error::{Error, Kind, Result},
-    paths,
+    git, paths, sources,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -17,6 +17,9 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
+
+const RELINK_CHECKOUT: &str =
+    "The checkout or its repository binding changed. Run `thencee link` in the intended checkout.";
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -73,8 +76,20 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
             }
             (false, false) => "Background sync is not installed.",
         };
+        let mut text = format!("{text}\n");
+        let reports = summary.as_ref().and_then(|run| run["projects"].as_array());
+        for report in reports
+            .into_iter()
+            .flatten()
+            .filter(|report| report["outcome"] == "skipped")
+        {
+            if let (Some(path), Some(next)) = (report["checkout"].as_str(), report["next"].as_str())
+            {
+                text.push_str(&format!("{}: {}\n", one_line(path), one_line(next)));
+            }
+        }
         return Ok(Output::new(
-            format!("{text}\n"),
+            text,
             json!({"scheduler":scheduler.name(),"registered":registered,"configuration":setup,"lastRun":summary}),
         ));
     }
@@ -209,37 +224,58 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
         ));
     }
 
+    let links: Vec<_> = config::links()?
+        .into_iter()
+        .filter(|link| setup.allows(link, &signed.grant))
+        .collect();
+    let catalog = if links.is_empty() {
+        Vec::new()
+    } else {
+        projects(&signed.api)?
+    };
     let mut reports = Vec::new();
     let mut failure = None;
     let mut report_supported = None;
-    for link in config::links()?
-        .into_iter()
-        .filter(|link| setup.allows(link, &signed.grant))
-    {
-        let selected = Path::new(&link.root);
-        // A path may now point at a different checkout or a parent repository.
-        // Only the exact, canonical root recorded by link can receive files.
-        let Ok(root) = checkout_of(selected) else {
+    for link in links {
+        let Some(project) = catalog
+            .iter()
+            .find(|project| project["id"] == link.project_id)
+        else {
+            reports.push(skipped(
+                &link,
+                "project_unavailable",
+                "Wait until the linked project is available again.",
+            ));
             continue;
         };
-        if root != selected {
+        let root = Path::new(&link.root);
+        if !root.exists() {
+            reports.push(skipped(
+                &link,
+                "checkout_unavailable",
+                "Reconnect the original checkout to resume background sync.",
+            ));
             continue;
         }
         let check = || -> Result<()> {
             desktop::refuse_writes()?;
             setup.check_sign_in(&config::load()?)?;
             if paths::read_json::<Setup>(setup_path)?.as_ref() != Some(setup)
-                || config::link_for(&root)?.as_ref() != Some(&link)
-                || checkout_of(&root)? != root
+                || config::link_for(root)?.as_ref() != Some(&link)
             {
                 return Err(Error::failed(
                     "The background sync setup or checkout link changed.",
                 ));
             }
-            Ok(())
+            if checkout_matches(&link, root, project) {
+                Ok(())
+            } else {
+                Err(Error::failed(RELINK_CHECKOUT))
+            }
         };
-        check()?;
-        match pull::receive(&root, &link, &signed, &setup.account, true, false, check) {
+        match check()
+            .and_then(|()| pull::receive(root, &link, &signed, &setup.account, true, false, check))
+        {
             Ok(output) => {
                 if output.error.is_some() {
                     failure.get_or_insert(Kind::Failed);
@@ -254,6 +290,9 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
                     "outcome":if output.error.is_some() {"failed"} else if output.json["held"].as_array().is_some_and(|items| !items.is_empty()) {"held"} else {"synced"},
                     "held":output.json["held"].as_array().map_or(0, Vec::len),
                 }));
+            }
+            Err(error) if error.message == RELINK_CHECKOUT => {
+                reports.push(skipped(&link, "checkout_relink_required", RELINK_CHECKOUT));
             }
             Err(error) => {
                 failure.get_or_insert(error.kind);
@@ -283,6 +322,33 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
     Ok(output)
 }
 
+fn checkout_matches(link: &Link, root: &Path, project: &Value) -> bool {
+    let Some(bound) = &link.checkout_binding else {
+        return false;
+    };
+    if !checkout_of(root).is_ok_and(|top| top == root)
+        || !git::checkout_fingerprint(root)
+            .is_ok_and(|fingerprint| fingerprint == bound.fingerprint)
+    {
+        return false;
+    }
+    let remotes = git::remotes(root);
+    if remotes.keys.is_err() || remotes.primary != bound.primary_remote {
+        return false;
+    }
+    match sources::matching_source(project, root, &remotes.keys) {
+        Ok(Some(source)) => source["id"]
+            .as_str()
+            .is_some_and(|id| Some(id) == link.source_id.as_deref()),
+        Ok(None) => link.source_id.is_none(),
+        Err(_) => false,
+    }
+}
+
+fn skipped(link: &Link, code: &str, next: &str) -> Value {
+    json!({"projectId":link.project_id,"checkout":link.root,"outcome":"skipped","code":code,"next":next})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,6 +369,7 @@ mod tests {
             project_name: "Team".into(),
             source_id: None,
             source_name: None,
+            checkout_binding: None,
             linked_at: String::new(),
         };
         let grant = json!({"projectIds":["team"]});

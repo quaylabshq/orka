@@ -62,7 +62,7 @@ pub(super) fn receive(
     account: &str,
     json: bool,
     full: bool,
-    before_apply: impl FnOnce() -> Result<()>,
+    before_apply: impl Fn() -> Result<()>,
 ) -> Result<Output> {
     check_link(link, signed, account)?;
     if uuid::Uuid::parse_str(&link.project_id).is_err() {
@@ -205,6 +205,7 @@ pub(super) fn receive(
     record.project_id = link.project_id.clone();
     record.source_id = link.source_id.clone();
     record.pending = Some(decisions.pending.clone());
+    before_apply()?;
     apply::save(root, &record).map_err(|error| {
         Error::failed(format!(
             "{}. A pull saves its record there before it writes anything, so this one changed nothing.",
