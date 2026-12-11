@@ -115,76 +115,8 @@ mod platform {
 }
 
 #[cfg(windows)]
-mod platform {
-    use super::*;
-    use std::{
-        fs::{self, OpenOptions},
-        os::windows::fs::{MetadataExt, OpenOptionsExt},
-        path::{Component, PathBuf},
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    };
-
-    fn hold_directory(path: &Path) -> io::Result<File> {
-        let file = OpenOptions::new()
-            // Attribute-only access does not participate in Windows share checks.
-            .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)?;
-        let info = file.metadata()?;
-        if !info.is_dir() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(io::Error::other(
-                "the session folder traverses a reparse point",
-            ));
-        }
-        Ok(file)
-    }
-
-    pub fn save(path: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-        let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut parts = folder.components();
-        let (Some(Component::Prefix(prefix)), Some(root @ Component::RootDir)) =
-            (parts.next(), parts.next())
-        else {
-            return Err(io::ErrorKind::InvalidInput.into());
-        };
-        let mut current = PathBuf::from(prefix.as_os_str());
-        current.push(root.as_os_str());
-        // Keep every verified directory open without write or delete sharing so
-        // no directory can be renamed or changed into a junction during publication.
-        let mut held = vec![hold_directory(&current)?];
-        for component in parts {
-            let Component::Normal(name) = component else {
-                return Err(io::ErrorKind::InvalidInput.into());
-            };
-            crate::files::validate_windows_name(name.to_str().ok_or(io::ErrorKind::InvalidInput)?)
-                .map_err(|_| io::ErrorKind::InvalidInput)?;
-            current.push(name);
-            let next = match hold_directory(&current) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    match fs::create_dir(&current) {
-                        Ok(()) => {}
-                        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                        Err(error) => return Err(error),
-                    }
-                    hold_directory(&current)?
-                }
-                next => next?,
-            };
-            held.push(next);
-        }
-        let mut staged = tempfile::NamedTempFile::new_in(folder)?;
-        write(staged.as_file_mut())?;
-        staged.as_file().sync_all()?;
-        staged
-            .persist_noclobber(path)
-            .map_err(|error| error.error)?;
-        Ok(())
-    }
-}
+#[path = "native_destination_windows.rs"]
+mod platform;
 
 pub use platform::save;
 
