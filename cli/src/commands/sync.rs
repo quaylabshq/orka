@@ -182,10 +182,17 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
             "This thencee sign-in has no matching project to sync.",
         ));
     }
-    // The desktop does not accept a filtered manifest or a download-only flag.
-    // A grant cannot authorize a native full pass if it excludes its work.
-    if grant["write"] != true
-        || grant["personal"] != true
+    // The native pass can drain the desktop's queued writes. A person's
+    // project role is enforced by the desktop and service separately from
+    // this assistant connection's permission to start that pass.
+    if grant["write"] != true {
+        return Err(Error::failed(
+            "This thencee sign-in is read-only. A full Orka desktop sync can send queued edits. In Orka, open this project and choose Sync now.",
+        ));
+    }
+    // The pass reads Only me state and uses the desktop's unfiltered feed
+    // and cursor. A Team-only or kind-limited sign-in cannot authorize it.
+    if grant["personal"] != true
         || !grant["kinds"].as_array().is_some_and(|kinds| {
             ["memory", "skill", "session", "plan"]
                 .iter()
@@ -193,7 +200,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
         })
     {
         return Err(Error::failed(
-            "This thencee sign-in cannot authorize the full Orka desktop sync. Its grant must allow writes, sessions, skills, memories, plans, and Only me items.",
+            "This thencee sign-in cannot authorize the full Orka desktop sync. The pass reads Team sessions, skills, memories, plans, and Only me items. In Orka, open this project and choose Sync now.",
         ));
     }
     let binary = found.headless_binary()?;

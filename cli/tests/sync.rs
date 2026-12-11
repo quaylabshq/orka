@@ -87,6 +87,49 @@ fn a_read_only_grant_never_starts_a_desktop_upload_pass() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn a_team_only_or_kind_limited_grant_cannot_start_either_writer_on_a_linked_checkout() {
+    for restriction in ["only me", "kind"] {
+        let server = Server::start(move |request| match request.path() {
+            "/v2/projects" => reply(
+                200,
+                json!([{"id":PROJECT,"name":"Consumer project","role":"member","knowledgeRole":"consumer","sources":[]}]),
+            ),
+            "/v2/cli/credential" => {
+                let mut grant = grant(&[PROJECT]);
+                if restriction == "only me" {
+                    grant["personal"] = json!(false);
+                } else {
+                    grant["kinds"] = json!(["memory", "skill"]);
+                }
+                reply(200, json!({"accountId":ACCOUNT,"grant":grant}))
+            }
+            _ => reply(400, json!({"error":"Unexpected request"})),
+        });
+        let home = Home::new();
+        home.sign_in(&server.origin, grant(&[PROJECT]));
+        let checkout = Checkout::new("work", None);
+        let link = home.run(&checkout.root, &["link", "--project", PROJECT]);
+        assert_eq!(link.code, 0, "{}{}", link.stdout, link.stderr);
+        desktop(
+            &home,
+            r#"printf 'started' > "$THENCEE_TEST_HOME/app-started"
+exit 77"#,
+        );
+
+        let run = home.run(&checkout.root, &["sync", "--json", "--project", PROJECT]);
+        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert!(run.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Sync now"));
+        assert!(!home.path.join("app-started").exists());
+        assert!(!checkout.root.join(".thencee/memory/index.md").exists());
+        assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn a_desktop_without_the_script_gate_is_never_asked_to_sync() {
     let home = Home::new();
     let server =
