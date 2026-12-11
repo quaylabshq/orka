@@ -210,6 +210,15 @@ fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
     );
     let settled = check_or_update(&root, &assistants, false, None, &transport).unwrap();
     assert_eq!(settled.hosts[0].status, Status::UpToDate);
+
+    let installed = codex.join("installed");
+    let mut listing = json_file(&installed).unwrap();
+    listing["installed"][0]["enabled"] = json!(false);
+    put(&installed, listing);
+    let other = Transport::Hosted(reqwest::Url::parse("https://other.example.test/mcp").unwrap());
+    let ignored = check_or_update(&root, &assistants, true, None, &other).unwrap();
+    assert_eq!(ignored.hosts[0].status, Status::Disabled);
+    assert!(package_matches_bundle(&root, &mut archive, &transport));
 }
 
 #[test]

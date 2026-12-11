@@ -164,6 +164,8 @@ pub struct HostStatus {
     host: Tool,
     status: Status,
     installed_version: Option<String>,
+    #[serde(skip)]
+    enabled_for_update: bool,
     /// Why an install or update couldn't finish, written for people.
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
@@ -184,6 +186,7 @@ impl HostStatus {
             host,
             status,
             installed_version,
+            enabled_for_update: true,
             message: None,
             kept: Vec::new(),
             removable: false,
@@ -308,6 +311,7 @@ impl Assistant {
             return result;
         };
         result.installed_version = Some(version.to_string());
+        result.enabled_for_update = self.tool != Tool::Codex || entry["enabled"] == true;
         let Some(source) = source else {
             result.status = Status::ManagedElsewhere;
             return result;
@@ -321,7 +325,7 @@ impl Assistant {
             result.status = Status::UpToDate;
         } else if source.cmp_precedence(bundled).is_gt() {
             result.status = Status::ManagedElsewhere;
-        } else if self.tool == Tool::Codex && entry["enabled"].as_bool() != Some(true) {
+        } else if !result.enabled_for_update {
             // Codex's supported install command always enables the plugin.
             result.status = Status::Disabled;
         } else {
@@ -1023,7 +1027,11 @@ fn check_or_update(
                 && host.has_version(&version)
                 && !assistant.transport_matches(root, transport)
             {
-                host.status = Status::UpdateAvailable;
+                host.status = if host.enabled_for_update {
+                    Status::UpdateAvailable
+                } else {
+                    Status::Disabled
+                };
             }
         }
     }
@@ -1048,7 +1056,14 @@ fn check_or_update(
                         if current.has_version(&version)
                             && !assistant.transport_matches(root, transport) =>
                     {
-                        assistant.apply(root, &version, PluginAction::Update, transport)
+                        if current.enabled_for_update {
+                            assistant.apply(root, &version, PluginAction::Update, transport)
+                        } else {
+                            HostStatus {
+                                status: Status::Disabled,
+                                ..current
+                            }
+                        }
                     }
                     Status::UpdateAvailable => {
                         assistant.apply(root, &version, PluginAction::Update, transport)
