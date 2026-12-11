@@ -187,6 +187,8 @@ fn stored_snapshot_hash(mut item: Value) -> String {
 }
 
 pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
+    let host = crate::host::get();
+    host.check_checkout()?;
     let _guard = BULK
         .try_lock()
         .map_err(|_| "An Only me save is already running")?;
@@ -212,13 +214,14 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
         return Ok(());
     }
     let settings = read_settings(owner, origin).await?;
-    if crate::host::get().standalone_project().is_some() && settings["allowMcpRead"] != true {
+    if host.standalone_project().is_some() && settings["allowMcpRead"] != true {
         return Ok(());
     }
     if !KINDS.iter().any(|kind| allowed(&settings, kind)) {
         return Ok(());
     }
     let records = saved_items(owner, origin).await?;
+    host.check_checkout()?;
     let remote: BTreeMap<_, _> = records
         .iter()
         .filter_map(|item| Some((item["id"].as_str()?, item)))
@@ -232,6 +235,7 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
     .map_err(|error| error.to_string())??;
 
     for (project, resource) in items {
+        host.check_checkout()?;
         let selection = json!({
             "accountId":owner,"serviceOrigin":origin,"projectId":project,"resourceId":resource,
         });
@@ -285,6 +289,7 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
                 Err(error) if sync::temporary_service_failure(&error) => return Err(error),
                 Err(_) => continue,
             };
+            host.check_checkout()?;
             if item["id"] != id
                 || item["projectId"] != project
                 || item["revision"] != revision
@@ -305,21 +310,23 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
         } else {
             continue;
         };
+        host.check_checkout()?;
         body["projectId"] = json!(project);
         body["expectedRevision"] = json!(revision);
         // Write the pending digest before sending so a crash cannot lose the
         // information needed to identify this upload on the next cycle.
         previous["pending"] = json!({"expectedRevision":revision,"hash":hash});
         db::set(&check_account(owner, origin)?, &key, &previous)?;
-        match sync::api_at(
+        let saved = sync::api_at(
             owner,
             origin,
             "POST",
             &format!("{ITEMS}?metadata=1&automatic=1"),
             Some(&body),
         )
-        .await
-        {
+        .await;
+        host.check_checkout()?;
+        match saved {
             Ok(result) if result["id"] == id && result["projectId"] == project => {
                 let Some(saved_revision) = result["revision"].as_u64().filter(|saved| {
                     *saved > 0 && (*saved == revision || saved.checked_sub(1) == Some(revision))

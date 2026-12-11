@@ -101,7 +101,12 @@ pub(crate) async fn request_at(
     method: &str,
     path: &str,
 ) -> Result<reqwest::RequestBuilder> {
-    request_with(crate::host::get().tokens(), owner, base, method, path).await
+    let host = crate::host::get();
+    let request = request_with(host.tokens(), owner, base, method, path).await?;
+    if !matches!(method, "GET" | "HEAD") {
+        host.check_checkout()?;
+    }
+    Ok(request)
 }
 async fn request_with(
     tokens: &dyn TokenSource,
@@ -364,7 +369,10 @@ pub(crate) async fn download(owner: &str, resource: &Value) -> Result<()> {
             request,
             hash,
             f["size"].as_u64().ok_or("Missing size")?,
-            |bytes| db::blob(bytes).map_err(|error| format!("Local download: {error}")),
+            |bytes| {
+                crate::host::get().check_checkout()?;
+                db::blob(bytes).map_err(|error| format!("Local download: {error}"))
+            },
         )
         .await?;
     }
@@ -2091,7 +2099,41 @@ pub fn current_progress(db: &rusqlite::Connection, running: bool) -> Result<Valu
     Ok(Value::Null)
 }
 
-async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &str) -> Result<()> {
+struct PullPosition {
+    cursor: i64,
+    policy_revision: Value,
+}
+
+impl PullPosition {
+    fn save(&self, db: &rusqlite::Connection, project: &str) -> Result<()> {
+        db::set(
+            db,
+            &format!("policyRevision:{project}"),
+            &self.policy_revision,
+        )?;
+        db.execute("INSERT INTO cursors VALUES(?,?) ON CONFLICT(project) DO UPDATE SET cursor=excluded.cursor", params![project, self.cursor]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+async fn pull(
+    owner: &str,
+    db: &mut rusqlite::Connection,
+    project: &str,
+    name: &str,
+) -> Result<Option<PullPosition>> {
+    let host = crate::host::get();
+    let standalone = host.standalone_project().is_some();
+    let mut position = PullPosition {
+        cursor: db
+            .query_row(
+                "SELECT cursor FROM cursors WHERE project=?",
+                [project],
+                |row| row.get(0),
+            )
+            .unwrap_or(0),
+        policy_revision: db::get(db, &format!("policyRevision:{project}"))?,
+    };
     let mut downloaded = 0;
     loop {
         transfer_progress(
@@ -2102,25 +2144,18 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
             downloaded,
             None,
         )?;
-        let cursor = db
-            .query_row(
-                "SELECT cursor FROM cursors WHERE project=?",
-                [project],
-                |r| r.get::<_, i64>(0),
-            )
-            .unwrap_or(0);
         let response = api_as(
             owner,
             "GET",
             &format!(
-                "/v2/sync/pull?projectId={project}&cursor={cursor}&governance=1&policyRevision={}",
-                db::get(db, &format!("policyRevision:{project}"))?
-                    .as_i64()
-                    .unwrap_or(-1)
+                "/v2/sync/pull?projectId={project}&cursor={}&governance=1&policyRevision={}",
+                position.cursor,
+                position.policy_revision.as_i64().unwrap_or(-1)
             ),
             None,
         )
         .await?;
+        host.check_checkout()?;
         if response["reset"] == true {
             crate::governance::reset(db, project, &response["events"])?;
         }
@@ -2129,11 +2164,13 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
             .ok_or("Invalid event feed")?
             .len();
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        db::set(
-            &tx,
-            &format!("policyRevision:{project}"),
-            &response["policyRevision"],
-        )?;
+        position = PullPosition {
+            cursor: response["cursor"].as_i64().ok_or("Invalid sync cursor")?,
+            policy_revision: response["policyRevision"].clone(),
+        };
+        if !standalone {
+            position.save(&tx, project)?;
+        }
         let requests = response
             .get("requests")
             .filter(|requests| !requests.is_null())
@@ -2157,14 +2194,15 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
         if response["hasMore"] != true {
             retire_rejected_session_choices(&tx, project, None)?;
         }
-        tx.execute("INSERT INTO cursors VALUES(?,?) ON CONFLICT(project) DO UPDATE SET cursor=excluded.cursor",params![project,response["cursor"].as_i64()]).map_err(|e|e.to_string())?;
         db::set(&tx, &format!("presence:{project}"), &response["presence"])?;
         tx.commit().map_err(|e| e.to_string())?;
         if response["hasMore"] != true {
             break;
         }
     }
-    Ok(())
+    // The standalone pass must finish using its verified checkout before
+    // acknowledging the feed. An interrupted apply replays the same cursor.
+    Ok(standalone.then_some(position))
 }
 pub async fn once() -> Result<()> {
     cycle().await.map(|_| ())
@@ -2518,6 +2556,7 @@ fn run_preflight_scan(
     retry_only: bool,
     reconcile: bool,
 ) -> Result<()> {
+    crate::host::get().check_checkout()?;
     let scan = || preflight_project(db, project, retry_only);
     if reconcile {
         crate::scan_cache::reconcile(scan)
@@ -2979,6 +3018,7 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        crate::host::get().check_checkout()?;
         let (view, _) = crate::sources::without_waiting(self.db, project)?;
         prepare_local(self.db, &view)?;
         Ok(Continue(()))
@@ -3230,6 +3270,7 @@ impl<'a> SyncPass<'a> {
     }
 
     async fn drain_outbox(&mut self, p: &Value) -> Stage {
+        crate::host::get().check_checkout()?;
         let device = self.device()?;
         let db = &mut *self.db;
         let owner = self.owner;
@@ -3270,6 +3311,7 @@ impl<'a> SyncPass<'a> {
             if crate::projects::foreground_waiting()? || SyncQueue::cancelled(db, project)? {
                 return Ok(Break(()));
             }
+            crate::host::get().check_checkout()?;
             let project_name = crate::projects::display_name(p);
             let mut input = q["value"].clone();
             let id = q["id"].as_str().ok_or("Missing request ID")?;
@@ -3502,6 +3544,7 @@ impl<'a> SyncPass<'a> {
                 api_as(owner, "POST", path, Some(&input)).await.map(Some)
             }
             .await;
+            crate::host::get().check_checkout()?;
             if let (Ok(Some(receipt)), Some(status)) = (&result, q["memoryDecisionStatus"].as_str())
             {
                 crate::memory_upload_review::check_terminal(&q, receipt, status)?;
@@ -3727,15 +3770,18 @@ impl<'a> SyncPass<'a> {
             self.held.insert(project.to_string());
             return Ok(Continue(()));
         }
-        if result.as_ref().is_err_and(|e| service_error(e)) {
-            return result.map(Continue);
-        }
-        let pulled = result.is_ok();
-        record_result(db, &format!("{project}:pull"), result)?;
-        if !pulled {
-            return Ok(Continue(()));
-        }
-        self.project_feed_read = true;
+        let position = match result {
+            Ok(position) => {
+                record_result(db, &format!("{project}:pull"), Ok(()))?;
+                position
+            }
+            Err(error) if service_error(&error) => return Err(error),
+            Err(error) => {
+                record_result(db, &format!("{project}:pull"), Err(error))?;
+                return Ok(Continue(()));
+            }
+        };
+        crate::host::get().check_checkout()?;
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
@@ -3802,6 +3848,7 @@ impl<'a> SyncPass<'a> {
                     download(owner, &conflict["candidate"]).await?;
                 }
                 if crate::sources::for_resource(p, r).is_some() {
+                    crate::host::get().check_checkout()?;
                     materialize(db, p, r)?;
                 }
                 Ok(())
@@ -3835,6 +3882,7 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
+        crate::host::get().check_checkout()?;
         if !retry_only {
             record_result(
                 db,
@@ -3870,6 +3918,13 @@ impl<'a> SyncPass<'a> {
             self.reconciliation_progress
                 .insert(project.to_owned(), (p.clone(), next));
         }
+        if let Some(position) = position {
+            crate::host::get().check_checkout()?;
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            position.save(&tx, project)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+        self.project_feed_read = true;
         Ok(Continue(()))
     }
 
@@ -4422,6 +4477,7 @@ pub(crate) fn transient_upload_error(error: &str) -> bool {
 
 pub(crate) fn service_error(error: &str) -> bool {
     temporary_service_failure(error)
+        || error == crate::host::CHECKOUT_CHANGED
         || SyncError(error).status() == Some(401)
         || error == "Sign in required"
         || error == "Missing sign-in session"

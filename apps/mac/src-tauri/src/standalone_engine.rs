@@ -131,6 +131,9 @@ fn execute(input: Input) -> db::Result<Value> {
         account: input.account,
         project: input.project,
         origin: input.origin,
+        checkout: checkout.clone(),
+        binding: input.binding.clone(),
+        primary_remote: input.primary_remote.clone(),
     }));
     host::register(host);
     tokio::runtime::Runtime::new()
@@ -214,9 +217,11 @@ fn execute(input: Input) -> db::Result<Value> {
                 sync::Headless::waiting(Duration::from_secs(u64::from(input.wait.min(3600))));
             sync::headless_once((account, origin), Some(project), &mut headless).await?;
             let mut result = crate::headless_sync::standalone_summary(account, origin, project, &headless).await?;
+            host::get().check_checkout()?;
             if crate::private_cloud::capture::save_due(account, origin).await.is_err() {
                 result["onlyMeCaptureError"] = json!("Automatic Only me saving could not finish this pass.");
             }
+            host::get().check_checkout()?;
             if input.prompt_context && headless.project_feed_read {
                 if let Ok(context) = prompt_context(project, input.source.as_deref()) {
                     result["promptContext"] = context;
@@ -353,7 +358,7 @@ fn checked_checkout(
     let (current, git_dir) = checkout::fingerprint(&root)?;
     let (origin, remotes) = checkout::remote_urls(&root)?;
     if current != fingerprint || checkout::primary_remote(&origin, &remotes).as_deref() != primary {
-        return Err("The linked Git checkout or its primary remote changed before sync.".into());
+        return Err(host::CHECKOUT_CHANGED.into());
     }
     Ok((root, git_dir))
 }
@@ -423,6 +428,9 @@ struct StandaloneHost {
     account: String,
     project: String,
     origin: String,
+    checkout: PathBuf,
+    binding: String,
+    primary_remote: Option<String>,
 }
 
 impl host::TokenSource for StandaloneHost {
@@ -444,6 +452,15 @@ impl host::Host for StandaloneHost {
     }
     fn standalone_project(&self) -> Option<&str> {
         Some(&self.project)
+    }
+    fn check_checkout(&self) -> db::Result<()> {
+        checked_checkout(
+            &self.checkout,
+            &self.binding,
+            self.primary_remote.as_deref(),
+        )
+        .map(|_| ())
+        .map_err(|_| host::CHECKOUT_CHANGED.into())
     }
     fn service_error_text(&self, message: &str) -> String {
         crate::session_redaction::SessionRedactor::text(
