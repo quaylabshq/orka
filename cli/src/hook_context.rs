@@ -203,6 +203,24 @@ pub(crate) fn checkout_state(root: &Path) -> Result<PathBuf> {
     Ok(paths::state_root()?.join("prompt-hooks").join(key))
 }
 
+/// An engine pass only needs a projection when this exact link has an
+/// installed hook. Keep the epoch from before the pass for the cache write.
+pub(crate) fn registered_authorization(
+    root: &Path,
+    link: &config::Link,
+    account: &str,
+) -> Result<Option<Authorization>> {
+    if !cfg!(unix) || !checkout_state(root)?.is_dir() {
+        return Ok(None);
+    }
+    let Some((scope, authorization)) =
+        Scope::current(link)?.filter(|(scope, _)| scope.account == account)
+    else {
+        return Ok(None);
+    };
+    Ok(hooks::installed_for(root, &scope)?.then_some(authorization))
+}
+
 #[derive(Deserialize, Serialize)]
 struct Snapshot {
     scope: Scope,

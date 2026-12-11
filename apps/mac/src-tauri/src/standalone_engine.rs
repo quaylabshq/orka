@@ -3,8 +3,9 @@
 
 use crate::{db, host, indexer, projects, sources, sync};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::{
+    collections::BTreeSet,
     io::{IsTerminal, Read},
     path::{Path, PathBuf},
     time::Duration,
@@ -13,6 +14,9 @@ use uuid::Uuid;
 
 const CONTRACT: u64 = 1;
 const MAX_INPUT: u64 = 32_768;
+const PROMPT_BYTES: usize = 1_048_576;
+const PROMPT_BLOB_BYTES: u64 = 65_536;
+const PROMPT_ITEMS: usize = 128;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -31,12 +35,14 @@ struct Input {
     bearer: String,
     publish: bool,
     wait: u16,
+    #[serde(default)]
+    prompt_context: bool,
 }
 
 pub(crate) fn run(args: &[String]) -> Option<i32> {
     match args.get(1)?.as_str() {
         "--thencee-engine-version" if args.len() == 2 => {
-            println!("{}", json!({"standaloneSync":CONTRACT}));
+            println!("{}", json!({"standaloneSync":CONTRACT,"promptContext":1}));
             Some(0)
         }
         "--thencee-engine" if args.len() == 2 => {
@@ -211,8 +217,91 @@ fn execute(input: Input) -> db::Result<Value> {
             if crate::private_cloud::capture::save_due(account, origin).await.is_err() {
                 result["onlyMeCaptureError"] = json!("Automatic Only me saving could not finish this pass.");
             }
+            if input.prompt_context && headless.project_feed_read {
+                if let Ok(context) = prompt_context(project, input.source.as_deref()) {
+                    result["promptContext"] = context;
+                }
+            }
             Ok(result)
         })
+}
+
+/// A projection of the successfully refreshed Team cache, sent only to the
+/// parent CLI. Local drafts and private items cannot source a prompt snapshot.
+fn prompt_context(project: &str, source: Option<&str>) -> db::Result<Value> {
+    let db = db::open()?;
+    let held = db::get(&db, &format!("held-memory-ids:{project}"))?;
+    let resources = db::rows(
+        &db,
+        "SELECT value FROM resources WHERE project=? AND json_extract(value,'$.kind')='memory'
+         ORDER BY json_extract(value,'$.updatedAt') DESC, id",
+        &[&project],
+    )?;
+    let superseded: BTreeSet<_> = resources
+        .iter()
+        .filter(|item| item["deleted"] == false)
+        .flat_map(|item| {
+            item["memory"]["supersedes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(Value::as_str)
+        .collect();
+    let cache = db::BlobStore::current()?;
+    let expected_source = json!(source);
+    let mut visible = Vec::new();
+    let mut texts = Map::new();
+    let mut remaining = PROMPT_BYTES;
+    for resource in &resources {
+        let Some(id) = resource["resourceId"].as_str() else {
+            continue;
+        };
+        if resource["projectId"] != project
+            || resource["sourceId"] != expected_source
+            || resource["deleted"] != false
+            || resource["revision"].as_u64().unwrap_or(0) == 0
+            || !matches!(
+                resource["access"]["mode"].as_str(),
+                Some("read" | "suggest" | "publish")
+            )
+            || !(resource["audience"].is_null() || resource["audience"] == "team")
+            || superseded.contains(id)
+            || held
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|held| held == id))
+            || crate::governance::protected(resource)
+        {
+            continue;
+        }
+        let file = &resource["files"][0];
+        let Some((hash, size)) = file["hash"].as_str().zip(file["size"].as_u64()) else {
+            continue;
+        };
+        if size > PROMPT_BLOB_BYTES || !cache.present(hash, size) {
+            continue;
+        }
+        let Ok(text) = db::blob_read(hash)
+            .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
+        else {
+            continue;
+        };
+        let item = json!({"projectId":project,"sourceId":source,"resourceId":id,"kind":"memory",
+            "title":resource["title"],"source":resource["source"],"logicalPath":resource["logicalPath"],
+            "memory":resource["memory"],"revision":resource["revision"],"updatedAt":resource["updatedAt"],
+            "deleted":false,"access":{"mode":resource["access"]["mode"]},"files":[{"hash":hash}]});
+        let bytes = item.to_string().len() + json!({(hash):&text}).to_string().len() + 2;
+        if bytes > remaining {
+            continue;
+        }
+        remaining -= bytes;
+        visible.push(item);
+        texts.insert(hash.to_owned(), Value::String(text));
+        if visible.len() == PROMPT_ITEMS {
+            break;
+        }
+    }
+    Ok(json!({"projectId":project,"sourceId":source,"resources":visible,"texts":texts}))
 }
 
 fn standalone_home() -> db::Result<PathBuf> {

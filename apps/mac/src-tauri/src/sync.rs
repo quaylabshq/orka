@@ -2222,6 +2222,8 @@ pub(crate) struct Headless {
     connected: bool,
     /// What the pass moved, by project.
     pub(crate) moved: HashMap<String, Moved>,
+    /// Whether a scoped pass read its current project feed.
+    pub(crate) project_feed_read: bool,
 }
 
 impl Headless {
@@ -2230,6 +2232,7 @@ impl Headless {
             wait,
             connected: false,
             moved: HashMap::new(),
+            project_feed_read: false,
         }
     }
 }
@@ -2827,6 +2830,7 @@ struct SyncPass<'a> {
     reconciliation_progress: HashMap<String, (Value, u64)>,
     /// What a headless pass moved, by project. Only headless passes count.
     moved: Option<&'a mut HashMap<String, Moved>>,
+    project_feed_read: bool,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2917,6 +2921,7 @@ impl<'a> SyncPass<'a> {
             reconciled_preflight: HashSet::new(),
             reconciliation_progress: HashMap::new(),
             moved: None,
+            project_feed_read: false,
         }
     }
 
@@ -3730,6 +3735,7 @@ impl<'a> SyncPass<'a> {
         if !pulled {
             return Ok(Continue(()));
         }
+        self.project_feed_read = true;
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
@@ -3994,8 +4000,12 @@ async fn sync_one_project(
     headless: &mut Headless,
 ) -> Result<WorkspaceSync> {
     let Headless {
-        moved, connected, ..
+        moved,
+        connected,
+        project_feed_read,
+        ..
     } = headless;
+    *project_feed_read = false;
     let mut pass = SyncPass::new(db, owner, None);
     pass.moved = Some(moved);
     let connection = pass.connect_once(Some(connected)).await;
@@ -4028,6 +4038,7 @@ async fn sync_one_project(
     if pass.sync_project(&p).await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
+    *project_feed_read = pass.project_feed_read;
     Ok(WorkspaceSync::Complete(
         !pass.deferred.is_empty()
             || !pass.held.is_empty()

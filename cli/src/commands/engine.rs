@@ -6,16 +6,32 @@ use super::{
 use crate::{
     apply, config, desktop,
     error::{Error, Result},
-    paths,
+    hook_context, paths,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 use uuid::Uuid;
 
 const CONTRACT: u64 = 1;
+
+pub(super) struct Companion {
+    binary: PathBuf,
+    prompt_context: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PromptContext {
+    project_id: String,
+    source_id: Option<String>,
+    resources: Vec<Value>,
+    texts: HashMap<String, String>,
+}
 
 pub(super) fn run(
     options: &sync::SyncOptions,
@@ -67,7 +83,7 @@ pub(super) fn run_link(
     pull::check_link(link, signed, &account)?;
     sync::check_project_grant(signed, &account, &link.project_id)?;
 
-    let binary = verify_companion()?;
+    let companion = verify_companion()?;
     if review {
         only_me::review_before_full_sync(&signed.api, &signed.grant, false)?;
     }
@@ -102,6 +118,13 @@ pub(super) fn run_link(
         .ok_or("The service did not confirm an assistant connection for this sign-in.")?;
     let owner = owner_scope(link, &account, binding);
     let launch = claim(root, &owner, connection)?;
+    let registered = if companion.prompt_context {
+        hook_context::registered_authorization(root, link, &account)
+    } else {
+        Ok(None)
+    };
+    let mut hook_error = registered.is_err();
+    let authorization = registered.unwrap_or_default();
     let mut request = owner;
     request["connection"] = json!(connection.to_string());
     request["launch"] = json!(launch.id.to_string());
@@ -111,8 +134,11 @@ pub(super) fn run_link(
     request["bearer"] = json!(signed.credential.secret.expose());
     request["publish"] = json!(publish);
     request["wait"] = json!(wait);
+    if authorization.is_some() {
+        request["promptContext"] = json!(true);
+    }
 
-    let mut child = sanitized_command(&binary)
+    let mut child = sanitized_command(&companion.binary)
         .arg("--thencee-engine")
         .current_dir(root)
         .stdin(Stdio::piped())
@@ -127,6 +153,20 @@ pub(super) fn run_link(
     write.map_err(|_| Error::failed("Couldn't send the standalone thencee engine request."))?;
     let mut body: Value = serde_json::from_slice(&output.stdout)
         .map_err(|_| Error::failed("The standalone thencee engine returned an invalid result."))?;
+    let context = body
+        .as_object_mut()
+        .and_then(|data| data.remove("promptContext"));
+    if let Some(authorization) = authorization.as_ref() {
+        let live = sync::check_project_grant(signed, &account, &link.project_id);
+        if live.is_ok() {
+            if let Some(context) = context.filter(|_| output.status.success()) {
+                hook_error =
+                    refresh_prompt(link, root, &account, project, authorization, context).is_err();
+            } else if project_read_denied(&body) {
+                hook_error = confirm_read_denial(signed, &link.project_id).is_err();
+            }
+        }
+    }
     body["mode"] = json!("standalone-engine");
     if !output.status.success() || body["ok"] != true {
         let detail = body["error"]
@@ -148,10 +188,76 @@ pub(super) fn run_link(
         summary.push_str(capture);
         summary.push('\n');
     }
+    if hook_error {
+        summary.push_str("Couldn't refresh local prompt context.\n");
+    }
     Ok(Output::new(summary, body))
 }
 
-pub(super) fn verify_companion() -> Result<PathBuf> {
+fn refresh_prompt(
+    link: &config::Link,
+    root: &Path,
+    account: &str,
+    project: &Value,
+    authorization: &hook_context::Authorization,
+    context: Value,
+) -> Result<()> {
+    let context: PromptContext =
+        serde_json::from_value(context).map_err(|_| "Invalid native prompt context")?;
+    let source = json!(context.source_id);
+    if context.project_id != link.project_id
+        || context.source_id != link.source_id
+        || !context.resources.iter().all(|resource| {
+            resource["projectId"] == context.project_id && resource["sourceId"] == source
+        })
+        || config::link_for(root)?.as_ref() != Some(link)
+        || !checkout_matches(link, root, project)
+    {
+        return Err(Error::failed(
+            "The prompt context no longer matches this checkout.",
+        ));
+    }
+    hook_context::refresh(
+        root,
+        link,
+        account,
+        &context.resources,
+        &BTreeSet::new(),
+        &context.texts,
+        Some(authorization),
+    )
+}
+
+fn project_read_denied(body: &Value) -> bool {
+    let denied = |error: &Value| {
+        matches!(
+            error.as_str(),
+            Some(
+                "403: Project access denied"
+                    | "403: not_member: Project access denied"
+                    | "403: project_deleted: Project access denied"
+                    | "403: project_archived: Project access denied"
+            )
+        )
+    };
+    denied(&body["error"])
+        || body["projects"][0]["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(denied))
+}
+
+fn confirm_read_denial(signed: &Signed, project: &str) -> Result<()> {
+    let path = format!("/v2/sync/pull?projectId={project}&cursor=0&governance=1&policyRevision=-1");
+    if let (Some(session), Ok(reply)) = (
+        signed.saved_session(),
+        signed.api.send(reqwest::Method::GET, &path, None),
+    ) {
+        hook_context::observe(session, Some(project), &reply)?;
+    }
+    Ok(())
+}
+
+pub(super) fn verify_companion() -> Result<Companion> {
     let binary = companion()?;
     let mut command = sanitized_command(&binary);
     let version = command
@@ -170,7 +276,12 @@ pub(super) fn verify_companion() -> Result<PathBuf> {
         ));
     }
 
-    Ok(binary)
+    Ok(Companion {
+        binary,
+        prompt_context: version
+            .as_ref()
+            .is_some_and(|value| value["promptContext"] == 1),
+    })
 }
 
 struct Launch {
