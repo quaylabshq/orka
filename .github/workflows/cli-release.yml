@@ -50,7 +50,7 @@ jobs:
     environment: ${{ !inputs.build_only && endsWith(matrix.target, '-apple-darwin') && 'macos-signing' || '' }}
     timeout-minutes: ${{ inputs.package == 'full' && 90 || 45 }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !inputs.build_only }}
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -92,6 +92,12 @@ jobs:
           node-version-file: .node-version
       - uses: ./.github/actions/setup
         if: inputs.package == 'full' && !matrix.musl
+        with:
+          install: ${{ runner.os == 'Windows' && 'false' || 'true' }}
+      - name: Install frontend dependencies on Windows
+        if: inputs.package == 'full' && runner.os == 'Windows'
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Build assets required by the Rust desktop crate
         if: inputs.package == 'full' && !matrix.musl
         working-directory: apps/mac
