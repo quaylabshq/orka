@@ -172,6 +172,27 @@ await test("markdown tinting marks frontmatter, headings, list markers, and code
   assert.deepEqual(tokens[6], [{ kind: "text", text: "# not a heading" }]);
 });
 
+await test("markdown tinting closes a fence only with its own marker", () => {
+  const code = (text: string) => [{ kind: "text", text }];
+  const nested = tokenizeMarkdown(
+    "````md\n```\n# not a heading\n```\n````\n# Title",
+  );
+  assert.deepEqual(nested.slice(1, 4), [
+    code("```"),
+    code("# not a heading"),
+    code("```"),
+  ]);
+  assert.deepEqual(nested[4], [{ kind: "punct", text: "````" }]);
+  assert.equal(nested[5][2].kind, "heading");
+  const info = tokenizeMarkdown("```\n```js\n# not a heading\n```");
+  assert.deepEqual(info.slice(1, 3), [code("```js"), code("# not a heading")]);
+  assert.deepEqual(info[3], [{ kind: "punct", text: "```" }]);
+  const tilde = tokenizeMarkdown("~~~\n```\n- item\n~~~~\n- item");
+  assert.deepEqual(tilde.slice(1, 3), [code("```"), code("- item")]);
+  assert.deepEqual(tilde[3], [{ kind: "punct", text: "~~~~" }]);
+  assert.equal(tilde[4][0].kind, "punct");
+});
+
 await test("binary changes use file identities and have no invented line counts", () => {
   const changes = changedFiles(
     {
