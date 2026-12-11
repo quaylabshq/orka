@@ -59,7 +59,6 @@ pub(super) fn run_link(
     let account = signed
         .account()?
         .ok_or("The saved sign-in did not identify an account.")?;
-    let origin = signed.credential.server.clone();
     let credential = signed
         .saved_session()
         .and_then(|session| session.credential_id.as_deref())
@@ -79,8 +78,7 @@ pub(super) fn run_link(
             "The standalone engine needs a local Git checkout record.",
         ));
     }
-    let _lock =
-        apply::hold(root)?.ok_or("The standalone engine needs a checkout with file locking.")?;
+    let _lock = apply::hold_for_engine(root)?;
     desktop::refuse_writes()?;
     sync::check_project_grant(signed, &account, &link.project_id)?;
     let catalog = projects(&signed.api)?;
@@ -94,18 +92,19 @@ pub(super) fn run_link(
         ));
     }
     before_apply()?;
-    let binding = &link
+    let binding = link
         .checkout_binding
         .as_ref()
-        .ok_or("Link this checkout again first.")?
-        .fingerprint;
+        .ok_or("Link this checkout again first.")?;
     let connection = signed.grant["connectionId"]
         .as_str()
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or("The service did not confirm an assistant connection for this sign-in.")?;
-    let owner = json!({"account":account,"origin":origin,"project":link.project_id,"source":link.source_id,"binding":binding,"connection":connection.to_string()});
-    claim(root, &owner)?;
+    let owner = owner_scope(link, &account, binding);
+    let launch = claim(root, &owner, connection)?;
     let mut request = owner;
+    request["connection"] = json!(connection.to_string());
+    request["launch"] = json!(launch.id.to_string());
     request["checkout"] = json!(root);
     request["credential"] = json!(credential.to_string());
     request["device"] = json!(device);
@@ -174,23 +173,94 @@ pub(super) fn verify_companion() -> Result<PathBuf> {
     Ok(binary)
 }
 
-fn claim(root: &Path, owner: &Value) -> Result<()> {
-    let marker = owner_file(root)?;
-    match paths::read_json::<Value>(&marker)? {
-        Some(previous) if &previous != owner => {
-            return Err(Error::failed(
-                "The standalone engine already owns this checkout for another link.",
-            ));
-        }
-        Some(_) => (),
-        None => {
-            if apply::load(root)?.is_some() {
-                return Err(Error::failed("Use a fresh linked checkout for the standalone engine. This checkout has a lightweight pull record."));
-            }
-            paths::write_json(&marker, owner)?;
+struct Launch {
+    marker: PathBuf,
+    id: Uuid,
+}
+
+impl Drop for Launch {
+    fn drop(&mut self) {
+        if paths::read_json::<Value>(&self.marker).is_ok_and(|state| {
+            state.is_some_and(|state| {
+                state["pending"] == true && state["launch"] == self.id.to_string()
+            })
+        }) {
+            let _ = paths::remove_file(&self.marker);
         }
     }
-    Ok(())
+}
+
+fn owner_scope(link: &config::Link, account: &str, binding: &config::CheckoutBinding) -> Value {
+    json!({"account":account,"origin":link.server,"project":link.project_id,"source":link.source_id,
+        "binding":binding.fingerprint,"primaryRemote":binding.primary_remote})
+}
+
+fn matching_owner(previous: &Value, proposed: &Value) -> bool {
+    proposed
+        .as_object()
+        .is_some_and(|fields| fields.iter().all(|(key, value)| previous[key] == *value))
+}
+
+fn changed_link() -> Error {
+    Error::failed("The standalone engine already owns this checkout. Link a fresh checkout to use a different account, service, project, or repository.")
+}
+
+/// A confirmed engine checkout keeps its original project and Git identity.
+/// The same link can be refreshed after a credential or connection changes.
+pub(super) fn guard_relink(root: &Path, link: &config::Link, locked: bool) -> Result<bool> {
+    let path = owner_file(root)?;
+    let Some(previous) = paths::read_json::<Value>(&path)? else {
+        return Ok(false);
+    };
+    if !locked {
+        return Err(Error::failed(
+            "Relinking an engine checkout needs file locking.",
+        ));
+    }
+    if previous["pending"] == true {
+        paths::remove_file(&path)?;
+        return Ok(false);
+    }
+    let proposed = link
+        .account_id
+        .as_deref()
+        .zip(link.checkout_binding.as_ref())
+        .map(|(account, binding)| owner_scope(link, account, binding));
+    if !proposed
+        .as_ref()
+        .is_some_and(|scope| matching_owner(&previous, scope))
+    {
+        return Err(changed_link());
+    }
+    Ok(true)
+}
+
+fn claim(root: &Path, owner: &Value, connection: Uuid) -> Result<Launch> {
+    let marker = owner_file(root)?;
+    let previous: Option<Value> = paths::read_json(&marker)?;
+    let already_owned = previous
+        .as_ref()
+        .is_some_and(|previous| previous["pending"] != true);
+    if already_owned
+        && previous
+            .as_ref()
+            .is_some_and(|previous| !matching_owner(previous, owner))
+    {
+        return Err(changed_link());
+    }
+    if !already_owned && apply::load(root)?.is_some() {
+        return Err(Error::failed("Use a fresh linked checkout for the standalone engine. This checkout has a lightweight pull record."));
+    }
+    let launch = Launch {
+        marker,
+        id: Uuid::new_v4(),
+    };
+    let mut state = owner.clone();
+    state["connection"] = json!(connection.to_string());
+    state["launch"] = json!(launch.id.to_string());
+    state["pending"] = json!(!already_owned);
+    paths::write_json(&launch.marker, &state)?;
+    Ok(launch)
 }
 
 fn owner_file(root: &Path) -> Result<PathBuf> {

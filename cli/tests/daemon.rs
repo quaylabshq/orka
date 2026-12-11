@@ -12,6 +12,7 @@ use std::sync::{
 const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
 const REMOVED: &str = "d9aa01ef-ebca-4647-b1ae-23fb46214df8";
 const DEVICE: &str = "6fd621bd-5551-40d4-87a8-f8cedfb8d2cf";
+const CONNECTION: &str = "088d6608-5042-4336-9ed1-d2857748b4f0";
 
 fn setup(home: &Home, server: &str) {
     let file = home.state("daemon/setup.json");
@@ -109,6 +110,7 @@ fn full_engine_scheduler_leaves_lightweight_checkout_ownership_alone() {
     let mut settings = home.read_state("daemon/setup.json");
     settings["engine"] = json!(true);
     settings["publish"] = json!(true);
+    settings["engineConnection"] = json!(CONNECTION);
     std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
 
     let result = home.run(&home.path, &["daemon", "run", "--json"]);
@@ -119,6 +121,16 @@ fn full_engine_scheduler_leaves_lightweight_checkout_ownership_alone() {
     );
     assert!(server.find("GET", "/v2/sync/pull").is_empty());
     assert!(!checkout.root.join(".git/thencee/engine.json").exists());
+
+    settings["engineConnection"] = json!(REMOVED);
+    std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
+    let paused = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(paused.code, 1);
+    assert_eq!(paused.json()["error"]["code"], "sign_in_mismatch");
+    assert!(paused.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("assistant connection changed"));
 }
 
 const SAME_REMOTE: &str = "https://github.com/example/work.git";
@@ -130,7 +142,7 @@ fn checkout_service(projects: impl Fn() -> serde_json::Value + Send + Sync + 'st
         "/v2/projects" => reply(200, projects()),
         "/v2/cli/credential" => reply(
             200,
-            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT]}}),
+            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT],"connectionId":CONNECTION}}),
         ),
         "/v2/sync/pull" => reply(200, json!({"events":[]})),
         "/v2/instance" => reply(200, json!({})),

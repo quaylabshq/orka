@@ -260,7 +260,45 @@ pub fn mark(root: &Path, id: &str) -> Result<bool> {
 /// Holds the checkout at `root` for one pull, so a second one there waits
 /// for it: an OS lock on a file beside the record. `None` where the file
 /// system can't lock files.
-pub fn hold(root: &Path) -> Result<Option<Lock>> {
+pub struct CheckoutLock {
+    _primary: Lock,
+    _companion: Lock,
+}
+
+pub fn hold(root: &Path) -> Result<Option<CheckoutLock>> {
+    let Some(primary) = hold_primary(root)? else {
+        return Ok(None);
+    };
+    let companion = hold_companion(root)?;
+    Ok(Some(CheckoutLock {
+        _primary: primary,
+        _companion: companion,
+    }))
+}
+
+/// Keep the primary lock in the CLI while the child owns the companion lock.
+pub fn hold_for_engine(root: &Path) -> Result<Lock> {
+    let primary =
+        hold_primary(root)?.ok_or("The standalone engine needs a checkout with file locking.")?;
+    // An earlier child can survive a stopped launcher. Wait for its actual
+    // native lifetime before starting a fresh claim.
+    drop(hold_companion(root)?);
+    Ok(primary)
+}
+
+fn hold_companion(root: &Path) -> Result<Lock> {
+    Lock::on(
+        &record_folder(root)?.join("engine-process.lock"),
+        crate::exclude::WAIT,
+        git::shared_with_group(root),
+        "The standalone engine is still running in this checkout",
+    )?
+    .ok_or_else(|| {
+        Error::failed("The checkout operation needs a file system that supports locking.")
+    })
+}
+
+fn hold_primary(root: &Path) -> Result<Option<Lock>> {
     let folder = record_folder(root)?;
     fs::create_dir_all(&folder)
         .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(&folder))))?;

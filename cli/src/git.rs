@@ -6,12 +6,13 @@ use crate::error::{Error, Result};
 #[cfg(test)]
 use crate::files::digest;
 use crate::paths::{canonical, display};
+use orka_core::checkout::{command, git_dirs, remote_urls, small_file, NEEDS_GIT};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 /// Mirrors `discovery::source_git_root`: the nearest folder with a `.git`
@@ -31,26 +32,6 @@ pub fn canonical_home() -> Option<PathBuf> {
     crate::paths::home()
         .ok()
         .map(|home| canonical(&home).unwrap_or(home))
-}
-
-/// Mirrors `discovery::git_metadata` (16 KB) and `indexer::small_git_file`
-/// (8 KB): a small regular file's text.
-fn small_file(path: &Path, limit: u64) -> Option<String> {
-    let metadata = fs::symlink_metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > limit {
-        return None;
-    }
-    let mut text = String::new();
-    fs::File::open(path)
-        .ok()?
-        .take(limit + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    (text.len() as u64 <= limit).then_some(text)
-}
-
-fn git_metadata(path: &Path) -> Option<String> {
-    small_file(path, 16 * 1024)
 }
 
 /// Mirrors `indexer::claude_memory_root` for a checkout root: the main
@@ -103,72 +84,6 @@ pub fn git_dir(root: &Path) -> Option<PathBuf> {
     git_dirs(root).map(|(directory, _)| directory)
 }
 
-/// Mirrors `discovery::git_dirs`: the checkout's Git folder and the common
-/// folder it shares with other worktrees.
-fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let git = root.join(".git");
-    if git.is_dir() {
-        let directory = canonical(&git).ok()?;
-        return Some((directory.clone(), directory));
-    }
-    let value = git_metadata(&git)?;
-    let target = value.trim().strip_prefix("gitdir:")?.trim();
-    if target.is_empty() {
-        return None;
-    }
-    let directory = resolved(&root.join(target));
-    let common = match git_metadata(&directory.join("commondir")) {
-        Some(common) if !common.trim().is_empty() => resolved(&directory.join(common.trim())),
-        _ => directory.clone(),
-    };
-    Some((directory, common))
-}
-
-/// Mirrors `discovery::remote_urls` without the display-only include lookup:
-/// remote URLs from the checkout's own config, origin first.
-fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
-    if !root.join(".git").exists() {
-        return Ok(Default::default());
-    }
-    let (directory, common) = git_dirs(root).ok_or("Invalid Git directory")?;
-    let config = if directory.join("config").is_file() {
-        directory.join("config")
-    } else if common != directory {
-        common.join("config")
-    } else {
-        return Ok(Default::default());
-    };
-    let file = fs::File::open(config).map_err(|error| error.to_string())?;
-    let mut other = Vec::new();
-    let mut origin = Vec::new();
-    let mut current = String::new();
-    for line in BufReader::new(file.take(1_000_000)).lines() {
-        let line = match line {
-            Ok(line) => line,
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                return Ok(Default::default())
-            }
-            Err(error) => return Err(Error::failed(error.to_string())),
-        };
-        let line = line.trim();
-        if line.starts_with('[') {
-            current = line.to_owned();
-        } else if current.starts_with("[remote ") {
-            if let Some((key, value)) = line.split_once('=') {
-                if key.trim() == "url" {
-                    let urls = if current == "[remote \"origin\"]" {
-                        &mut origin
-                    } else {
-                        &mut other
-                    };
-                    urls.push(value.trim().trim_matches('"').to_owned());
-                }
-            }
-        }
-    }
-    Ok((origin, other))
-}
-
 pub use orka_core::sources::key_for_remote;
 #[cfg(test)]
 use orka_core::sources::normalize_remote;
@@ -183,10 +98,7 @@ pub struct Remotes {
 pub fn remotes(root: &Path) -> Remotes {
     match remote_urls(root) {
         Ok((origin, other)) => Remotes {
-            primary: origin
-                .last()
-                .or(other.first())
-                .and_then(|url| key_for_remote(url)),
+            primary: orka_core::checkout::primary_remote(&origin, &other),
             keys: Ok(origin
                 .iter()
                 .chain(&other)
@@ -194,7 +106,7 @@ pub fn remotes(root: &Path) -> Remotes {
                 .collect()),
         },
         Err(error) => Remotes {
-            keys: Err(error),
+            keys: Err(Error::failed(error)),
             primary: None,
         },
     }
@@ -295,20 +207,6 @@ fn windows_system_folder(root: &Path, home: Option<&Path>) -> bool {
     folders
         .iter()
         .any(|folder| root.starts_with(folder) && (root == folder || folder.ends_with("Windows")))
-}
-
-const NEEDS_GIT: &str = "thencee needs Git. Install Git and try again.";
-
-/// Git in `root` without inherited `GIT_*` settings, as the app runs it.
-fn command(root: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new("git");
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command.arg("-C").arg(root).args(args);
-    command
 }
 
 /// Runs Git in `root` without inherited `GIT_*` settings, as the app does.
@@ -517,150 +415,40 @@ fn linked_worktrees(common: &Path) -> BTreeMap<PathBuf, bool> {
         .collect()
 }
 
-/// The paths `git rev-parse` gives for `args` in `root`, canonical. Git
-/// gives some relative to the folder it runs in, `root`. Its
-/// `--path-format=absolute` needs Git 2.31, and older Git prints it back as
-/// if it were a path. When Git can't give them, what it says.
-fn rev_parse_paths(root: &Path, args: &[&str]) -> Result<Vec<PathBuf>> {
-    let mut all = vec!["rev-parse"];
-    all.extend(args);
-    let output = git(root, &all)?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        return Err(Error::failed(match said.trim() {
-            "" => format!("Git stopped with {}", output.status),
-            said => format!("Git says: {said}"),
-        }));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(|line| {
-            // So does Git before 2.5 with `--git-common-dir`, as with any
-            // option it doesn't know.
-            if args.contains(&line) {
-                return Err(Error::failed("thencee needs Git 2.7 or later."));
-            }
-            let path = root.join(line);
-            canonical(&path)
-                .map_err(|error| Error::failed(format!("Git names {}: {error}", display(&path))))
-        })
-        .collect()
-}
-
 /// The Git folder that all worktrees of this repository share, canonical.
 pub fn common_dir(root: &Path) -> Option<PathBuf> {
-    rev_parse_paths(root, &["--git-common-dir"]).ok()?.pop()
+    orka_core::checkout::rev_parse_paths(root, &["--git-common-dir"])
+        .ok()?
+        .pop()
 }
 
 /// Whether `path`, canonical, is the top of a checkout of the repository
 /// whose shared Git folder is `common`.
 pub fn checkout_of(path: &Path, common: &Path) -> bool {
-    rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
+    orka_core::checkout::rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
         .is_ok_and(|found| found == [common, path])
 }
 
-/// Identify a working tree as Git sees it and bind its own administration
-/// directory and shared repository. Branch and file changes leave these
-/// directory identities alone. Recreating a checkout at the same name does
-/// not give it the old link, even when it uses the same remote.
 pub fn checkout_fingerprint(root: &Path) -> Result<String> {
-    let found = rev_parse_paths(root, &["--show-toplevel", "--git-dir", "--git-common-dir"])?;
-    let [worktree, directory, common] = found.as_slice() else {
-        return Err(Error::failed("Git did not identify this checkout."));
-    };
-    if worktree != root || git_dirs(root).as_ref() != Some(&(directory.clone(), common.clone())) {
-        return Err(Error::failed(
-            "Git identifies a different checkout or Git directory.",
-        ));
-    }
-    let identities = [worktree, directory, common].map(|path| {
-        directory_identity(path)
-            .map_err(|error| Error::failed(format!("Can't identify {}: {error}", display(path))))
-    });
-    let [worktree, directory, common] = identities;
-    Ok(crate::files::digest(
-        serde_json::json!(["checkout-v1", worktree?, directory?, common?])
-            .to_string()
-            .as_bytes(),
-    ))
-}
-
-#[cfg(unix)]
-fn directory_identity(path: &Path) -> std::io::Result<String> {
-    use std::os::unix::fs::MetadataExt as _;
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_dir() {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
-    let created = metadata
-        .created()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |time| time.as_nanos());
-    Ok(format!("{}:{}:{created}", metadata.dev(), metadata.ino()))
-}
-
-#[cfg(windows)]
-fn directory_identity(path: &Path) -> std::io::Result<String> {
-    use std::{
-        io,
-        os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _},
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES,
-    };
-
-    let file = fs::OpenOptions::new()
-        .access_mode(FILE_READ_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // The handle remains live while Windows reads this directory's identity.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
-        != FILE_ATTRIBUTE_DIRECTORY
-        || info.nFileIndexHigh == 0 && info.nFileIndexLow == 0
-    {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    Ok(format!(
-        "{}:{}:{}:{}:{}",
-        info.dwVolumeSerialNumber,
-        info.nFileIndexHigh,
-        info.nFileIndexLow,
-        info.ftCreationTime.dwHighDateTime,
-        info.ftCreationTime.dwLowDateTime
-    ))
-}
-
-#[cfg(not(any(unix, windows)))]
-fn directory_identity(_: &Path) -> std::io::Result<String> {
-    Err(std::io::ErrorKind::Unsupported.into())
+    orka_core::checkout::fingerprint(root)
+        .map(|(fingerprint, _)| fingerprint)
+        .map_err(Error::failed)
 }
 
 /// Git's exclude file for the checkout at `root`: `info/exclude` in the Git
 /// folder its worktrees share. Keep a symlink at this path visible so a
 /// pull can detect it and leave the shared file alone.
 pub fn exclude_file(root: &Path) -> Result<PathBuf> {
-    let common = rev_parse_paths(root, &["--git-common-dir"])
-        .and_then(|mut found| {
-            found
-                .pop()
-                .ok_or_else(|| Error::failed("Git names no folder"))
-        })
+    let common = orka_core::checkout::rev_parse_paths(root, &["--git-common-dir"])
+        .and_then(|mut found| found.pop().ok_or_else(|| "Git names no folder".to_owned()))
         .map_err(|error| {
             Error::failed(format!(
                 "Can't find this checkout's Git exclude file. {}",
-                error.message
+                error
             ))
         })?;
     Ok(common.join("info").join("exclude"))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

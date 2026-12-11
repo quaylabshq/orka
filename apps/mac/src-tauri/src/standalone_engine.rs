@@ -24,8 +24,10 @@ struct Input {
     device: String,
     checkout: PathBuf,
     binding: String,
+    primary_remote: Option<String>,
     credential: String,
     connection: String,
+    launch: String,
     bearer: String,
     publish: bool,
     wait: u16,
@@ -93,6 +95,7 @@ fn execute(input: Input) -> db::Result<Value> {
             &input.device,
             &input.credential,
             &input.connection,
+            &input.launch,
         ]
         .into_iter()
         .chain(input.source.as_ref())
@@ -102,16 +105,18 @@ fn execute(input: Input) -> db::Result<Value> {
     }
     let home = standalone_home()?;
     reject_installed_desktop(&home)?;
-    let (checkout, git_dir) = checked_checkout(&input.checkout)?;
+    let (checkout, git_dir) = checked_checkout(
+        &input.checkout,
+        &input.binding,
+        input.primary_remote.as_deref(),
+    )?;
     let checkout_identity = indexer::folder_identity(&checkout)?;
-    let git_identity = indexer::folder_identity(&git_dir)?;
     let state = json!([
         input.origin,
         input.account,
         input.connection,
         input.project,
         input.source,
-        checkout,
         input.binding
     ]);
     let key = db::digest(state.to_string().as_bytes());
@@ -158,15 +163,11 @@ fn execute(input: Input) -> db::Result<Value> {
 
             // Verify the actual checkout and attachment before opening the cache.
             let mut project_view = item.clone();
-            sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout)?;
-            if checked_checkout(&checkout)? != (checkout.clone(), git_dir.clone())
-                || !indexer::folder_identity_matches(&checkout, &checkout_identity)?
-                || !indexer::folder_identity_matches(&git_dir, &git_identity)?
-            {
-                return Err("The linked Git checkout changed before sync.".into());
-            }
-            let claim = json!({"account":account,"origin":origin,"project":project,"source":input.source,"binding":input.binding,"connection":input.connection});
-            check_claim(&git_dir, &claim)?;
+            sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout, &checkout_identity)?;
+            let claim = json!({"account":account,"origin":origin,"project":project,"source":input.source,
+                "binding":input.binding,"primaryRemote":input.primary_remote,"connection":input.connection,"launch":input.launch});
+            let _checkout_lock = hold_claim(&git_dir, &claim)?;
+            checked_checkout(&checkout, &input.binding, input.primary_remote.as_deref())?;
             reject_installed_desktop(&home)?;
             let mut path = home;
             for component in [".thencee", "engine", &key] {
@@ -189,7 +190,8 @@ fn execute(input: Input) -> db::Result<Value> {
                     .next()
                     .ok_or("The project is unavailable in the companion cache.")?;
             projects::active(&db, project)?;
-            sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout)?;
+            checked_checkout(&checkout, &input.binding, input.primary_remote.as_deref())?;
+            sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout, &checkout_identity)?;
             project_view["sharing"] = if input.publish {
                 json!(projects::Sharing::new_project())
             } else {
@@ -198,6 +200,10 @@ fn execute(input: Input) -> db::Result<Value> {
             db::upsert(&db, "projects", project, project, &project_view)?;
             drop(db);
 
+            let owner_file = git_dir.join("thencee/engine.json");
+            let mut owner = read_claim(&owner_file, &claim)?;
+            owner["pending"] = json!(false);
+            db::atomic(&owner_file, owner.to_string().as_bytes())?;
             let mut headless =
                 sync::Headless::waiting(Duration::from_secs(u64::from(input.wait.min(3600))));
             sync::headless_once((account, origin), Some(project), &mut headless).await?;
@@ -247,64 +253,65 @@ fn reject_installed_desktop(home: &Path) -> db::Result<()> {
     Ok(())
 }
 
-fn checked_checkout(path: &Path) -> db::Result<(PathBuf, PathBuf)> {
-    let root = path.canonicalize().map_err(|error| error.to_string())?;
-    let git = std::process::Command::new("git")
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-dir",
-        ])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_COMMON_DIR")
-        .current_dir(&root)
-        .output()
-        .map_err(|_| "The companion needs Git on this machine.")?;
-    if !git.status.success() {
-        return Err("Run the companion in the bound Git checkout.".into());
+fn checked_checkout(
+    path: &Path,
+    fingerprint: &str,
+    primary: Option<&str>,
+) -> db::Result<(PathBuf, PathBuf)> {
+    use orka_core::checkout;
+
+    let root = checkout::canonical(path).map_err(|error| error.to_string())?;
+    let (current, git_dir) = checkout::fingerprint(&root)?;
+    let (origin, remotes) = checkout::remote_urls(&root)?;
+    if current != fingerprint || checkout::primary_remote(&origin, &remotes).as_deref() != primary {
+        return Err("The linked Git checkout or its primary remote changed before sync.".into());
     }
-    let git = std::str::from_utf8(&git.stdout).map_err(|_| "Invalid Git checkout path.")?;
-    let mut paths = git.lines();
-    let top = paths
-        .next()
-        .and_then(|path| Path::new(path).canonicalize().ok());
-    let dir = paths
-        .next()
-        .and_then(|path| Path::new(path).canonicalize().ok());
-    if top.as_ref() != Some(&root) || paths.next().is_some() {
-        return Err("Run the companion in the bound Git checkout.".into());
-    }
-    Ok((
-        root,
-        dir.ok_or("Can't find the linked checkout's Git directory.")?,
-    ))
+    Ok((root, git_dir))
 }
 
-fn check_claim(git: &Path, expected: &Value) -> db::Result<()> {
+fn hold_claim(git: &Path, expected: &Value) -> db::Result<std::fs::File> {
     let record = git.join("thencee");
-    let owner = record.join("engine.json");
-    if !std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.is_dir())
-        || !std::fs::symlink_metadata(&owner)
-            .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_INPUT)
-        || std::fs::read(&owner)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .as_ref()
-            != Some(expected)
+    if !std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.is_dir()) {
+        return Err("Run thencee sync --engine in the original linked checkout.".into());
+    }
+    let native = open_lock(&record.join("engine-process.lock"))?;
+    native
+        .try_lock()
+        .map_err(|_| "Another checkout operation is still running.")?;
+    let parent = open_lock(&record.join("pull.lock"))?;
+    if !matches!(parent.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+        return Err("The thencee checkout operation lock is required.".into());
+    }
+    read_claim(&record.join("engine.json"), expected)?;
+    Ok(native)
+}
+
+fn open_lock(path: &Path) -> db::Result<std::fs::File> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file()) {
+        return Err("The thencee checkout operation lock is required.".into());
+    }
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| error.to_string())
+}
+
+fn read_claim(path: &Path, expected: &Value) -> db::Result<Value> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_INPUT)
     {
         return Err("Run thencee sync --engine in the original linked checkout.".into());
     }
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(record.join("pull.lock"))
-        .map_err(|error| error.to_string())?;
-    if !matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
-        return Err("The thencee checkout operation lock is required.".into());
+    let state: Value =
+        serde_json::from_slice(&std::fs::read(path).map_err(|error| error.to_string())?)
+            .map_err(|_| "Malformed thencee checkout claim.")?;
+    if !expected
+        .as_object()
+        .is_some_and(|fields| fields.iter().all(|(key, value)| state[key] == *value))
+    {
+        return Err("The thencee checkout claim changed.".into());
     }
-    Ok(())
+    Ok(state)
 }
 
 fn push_private_dir(path: &mut PathBuf, component: &str) -> db::Result<()> {

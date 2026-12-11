@@ -365,8 +365,8 @@ pub(crate) fn attach_standalone(
     project: &mut Value,
     source_id: Option<&str>,
     root: &Path,
+    identity: &str,
 ) -> Result<()> {
-    let identity = crate::indexer::folder_identity(root)?;
     if source_id.is_none() && project["sources"].as_array().is_some_and(Vec::is_empty) {
         project["sources"] = Value::Null;
     }
