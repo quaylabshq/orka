@@ -4585,7 +4585,10 @@ pub(crate) async fn run_mode(foreground: bool) {
                 drain_queue(&mut queue, &interval, foreground, until, run_job).await;
             }
         }
-        if !onboarding_active && !user.is_empty() && Instant::now() >= beat {
+        let due = !onboarding_active && !user.is_empty() && Instant::now() >= beat;
+        // A worker that stops, as for an update, leaves without waiting for
+        // the service.
+        if due && !stopping(foreground) {
             let _ = heartbeat().await;
             beat = Instant::now() + Duration::from_secs(60);
         }
@@ -4686,6 +4689,14 @@ mod memory_upload_review_tests;
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    /// A tick drains the queue a minute at most, so the presence it sends
+    /// after, which the service shows for three minutes, goes between drains
+    /// however many jobs stay ready.
+    #[test]
+    fn a_tick_drains_the_queue_a_minute_at_most() {
+        assert_eq!(DRAIN, Duration::from_secs(60));
+    }
 
     #[test]
     fn device_registration_only_reports_version_when_advertised() {
