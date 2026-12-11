@@ -119,9 +119,17 @@ impl Api {
         let bytes = self
             .body(response)
             .map_err(|error| (Delivery::Unconfirmed, error))?;
+        let mut body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        if !(200..300).contains(&status) {
+            if let (Some(token), Some(error)) = (&self.token, body.get_mut("error")) {
+                if let Some(message) = error.as_str() {
+                    *error = Value::String(message.replace(token.expose(), "[REDACTED]"));
+                }
+            }
+        }
         Ok(Reply {
             status,
-            body: serde_json::from_slice(&bytes).unwrap_or_default(),
+            body,
             content_type,
         })
     }

@@ -354,6 +354,11 @@ impl host::Host for StandaloneHost {
     fn standalone_project(&self) -> Option<&str> {
         Some(&self.project)
     }
+    fn service_error_text(&self, message: &str) -> String {
+        crate::session_redaction::SessionRedactor::text(
+            &message.replace(&self.bearer, "[REDACTED]"),
+        )
+    }
     fn account_changing(&self, _: &str) -> db::Result<()> {
         Ok(())
     }

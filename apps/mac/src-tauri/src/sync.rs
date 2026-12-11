@@ -207,7 +207,17 @@ pub(crate) async fn send_json_bytes_at(
     };
     let status = response.status().as_u16();
     match response.bytes().await {
-        Ok(bytes) => Sent::Response(status, serde_json::from_slice(&bytes).unwrap_or_default()),
+        Ok(bytes) => {
+            let mut body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            if !(200..300).contains(&status) {
+                if let Some(error) = body.get_mut("error") {
+                    if let Some(message) = error.as_str() {
+                        *error = json!(crate::host::get().service_error_text(message));
+                    }
+                }
+            }
+            Sent::Response(status, body)
+        }
         Err(_) => Sent::Unconfirmed,
     }
 }
@@ -4597,6 +4607,11 @@ impl<'a> SyncError<'a> {
         {
             return crate::selective_sharing::OWNER_DECISION_PENDING.into();
         }
+        let message = if crate::host::registered() {
+            crate::host::get().service_error_text(message)
+        } else {
+            message.to_owned()
+        };
         match body["code"]
             .as_str()
             .filter(|code| Self::ACCESS.contains(code) || *code == "knowledge_role_consumer")

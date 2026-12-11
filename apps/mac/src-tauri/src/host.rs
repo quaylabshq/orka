@@ -41,6 +41,9 @@ pub(crate) trait Host: Sync {
     fn standalone_project(&self) -> Option<&str> {
         None
     }
+    fn service_error_text(&self, message: &str) -> String {
+        message.to_owned()
+    }
     /// Runs before the signed-in account or the service changes. An error
     /// stops the change.
     fn account_changing(&self, reason: &str) -> Result<()>;
