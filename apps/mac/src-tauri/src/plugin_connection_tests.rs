@@ -796,17 +796,16 @@ async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_
     let address = format!("http://{}", listener.local_addr().unwrap());
     let origin = address.as_str();
     let legacy_service = tokio::spawn(async move {
-        let body = r#"{"version":1,"auth":{},"desktopConnector":1}"#;
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let mut stream = BufReader::new(stream);
             let mut line = String::new();
             stream.read_line(&mut line).await.unwrap();
-            assert_eq!(line.trim_end(), "GET /v2/instance HTTP/1.1");
+            let body = match line.trim_end() {
+                "GET /v2/instance HTTP/1.1" => r#"{"version":1,"auth":{},"desktopConnector":1}"#,
+                "GET /v2/projects/capabilities HTTP/1.1" => "{}",
+                route => panic!("Unexpected request in legacy service fixture: {route}"),
+            };
             loop {
                 line.clear();
                 assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
@@ -814,6 +813,10 @@ async fn connector_pi_shares_require_consent_for_the_frozen_preview_from_either_
                     break;
                 }
             }
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             stream
                 .get_mut()
                 .write_all(response.as_bytes())
