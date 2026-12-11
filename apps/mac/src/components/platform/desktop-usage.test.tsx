@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import {
   act,
   cleanup,
@@ -249,10 +249,7 @@ test("reports a source connection only after native confirms a new local binding
     {
       accountId: "alice",
       serviceOrigin: origin,
-      events: [
-        ...Array(4).fill("source_picker_opened"),
-        "feature:source_connected",
-      ],
+      events: [...Array(4).fill("source_picker_opened"), "source_connected"],
     },
   ]);
 });
@@ -370,3 +367,39 @@ test.each([
     ]);
   },
 );
+
+test("ignores a retained source connection action after the account changes", async () => {
+  native.open.mockResolvedValue("/tmp/example");
+  native.invoke.mockResolvedValue(true);
+  const action =
+    vi.fn<(connect: ReturnType<typeof useConnectProject>) => void>();
+  function Probe() {
+    const connect = useConnectProject();
+    useLayoutEffect(() => {
+      action(connect);
+    }, [connect]);
+    return null;
+  }
+  const withAccount = (user: string) => (
+    <DesktopUsageProvider state={{ ...alice, user }}>
+      <Probe />
+    </DesktopUsageProvider>
+  );
+  const app = render(withAccount("alice"));
+  const [stale] = action.mock.calls[0];
+  app.rerender(withAccount("bob"));
+  await stale("project");
+  await advance(1_250);
+  expect(batches()).toEqual([]);
+
+  const [current] = action.mock.calls[1];
+  await current("project");
+  await advance(1_250);
+  expect(batches()).toEqual([
+    {
+      accountId: "bob",
+      serviceOrigin: origin,
+      events: ["source_picker_opened", "source_connected"],
+    },
+  ]);
+});

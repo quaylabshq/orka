@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
+import { productAction } from "../platform/desktop-usage.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
@@ -19,7 +19,6 @@ export function RepositoryFolders({
   call: RepositoryController["call"];
 }) {
   const selection = useSourceFolders();
-  const startFeature = useDesktopFeature();
   const [results, setResults] = useState<Record<string, { error?: string }>>(
     {},
   );
@@ -105,7 +104,7 @@ export function RepositoryFolders({
   }
 
   async function connect() {
-    const recordConnected = startFeature("feature:source_connected");
+    const record = productAction();
     const next = { ...results };
     let connected = false;
     for (const path of pending) {
@@ -131,7 +130,7 @@ export function RepositoryFolders({
       }
       setResults({ ...next });
     }
-    if (connected) recordConnected();
+    if (connected) record("source_connected");
     try {
       await refresh();
     } finally {
