@@ -22,7 +22,10 @@ const PROMPT_BYTES: usize = 1_048_576;
 const PROMPT_BLOB_BYTES: u64 = 65_536;
 const PROMPT_ITEMS: usize = 128;
 const PROJECT_DENIED: u8 = 1;
-const CREDENTIAL_DENIED: u8 = 2;
+const PROJECT_GRANT_REMOVED: u8 = 2;
+const MEMORY_GRANT_REMOVED: u8 = 3;
+const CLI_LOGIN_DISABLED: u8 = 4;
+const CREDENTIAL_DENIED: u8 = 5;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -73,6 +76,13 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
             if wants_prompt {
                 result["promptAccess"] = match refused.load(Ordering::Relaxed) {
                     PROJECT_DENIED => json!({"status":403,"projectId":project,"kind":"feed"}),
+                    PROJECT_GRANT_REMOVED => {
+                        json!({"status":200,"projectId":project,"kind":"projectGrant"})
+                    }
+                    MEMORY_GRANT_REMOVED => {
+                        json!({"status":200,"projectId":project,"kind":"memoryGrant"})
+                    }
+                    CLI_LOGIN_DISABLED => json!({"status":403,"projectId":project,"kind":"login"}),
                     CREDENTIAL_DENIED => {
                         json!({"status":401,"projectId":project,"kind":"credential"})
                     }
@@ -169,10 +179,13 @@ fn execute(input: Input, refused: Arc<AtomicU8>) -> db::Result<Value> {
             let origin = host.origin.as_str();
             let live = sync::api_at(account, origin, "GET", "/v2/cli/credential", None).await?;
             let grant = &live["grant"];
-            if live["accountId"] != account
-                || live["credentialId"] != input.credential
-                || grant["connectionId"] != input.connection
-                || grant["write"] != true
+            let confirmed = live["accountId"] == account
+                && live["credentialId"] == input.credential
+                && grant["connectionId"] == input.connection;
+            if confirmed {
+                host.observe_current_grant(grant);
+            }
+            if !confirmed || grant["write"] != true
                 || grant["personal"] != true
                 || !grant["projectIds"]
                     .as_array()
@@ -459,6 +472,23 @@ struct StandaloneHost {
     refused: Arc<AtomicU8>,
 }
 
+impl StandaloneHost {
+    fn observe_current_grant(&self, grant: &Value) {
+        let removed = |field: &Value, id: &str| {
+            field.as_array().is_some_and(|ids| {
+                ids.iter().all(Value::is_string) && !ids.iter().any(|value| value == id)
+            })
+        };
+        if removed(&grant["kinds"], "memory") {
+            self.refused
+                .fetch_max(MEMORY_GRANT_REMOVED, Ordering::Relaxed);
+        } else if removed(&grant["projectIds"], &self.project) {
+            self.refused
+                .fetch_max(PROJECT_GRANT_REMOVED, Ordering::Relaxed);
+        }
+    }
+}
+
 impl host::TokenSource for StandaloneHost {
     fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> host::TokenFuture<'a> {
         Box::pin(async move {
@@ -502,6 +532,12 @@ impl host::Host for StandaloneHost {
         });
         if status == 401 && (path == "/v2/cli/credential" || feed) {
             self.refused.fetch_max(CREDENTIAL_DENIED, Ordering::Relaxed);
+        } else if status == 403
+            && path == "/v2/cli/credential"
+            && body["code"] == "cli_login_unavailable"
+        {
+            self.refused
+                .fetch_max(CLI_LOGIN_DISABLED, Ordering::Relaxed);
         } else if status == 403
             && feed
             && (body["code"] == "not_granted" || body["error"] == "Project access denied")

@@ -174,7 +174,7 @@ pub(super) fn run_link(
         .as_object_mut()
         .and_then(|data| data.remove("promptAccess"));
     if let (Some(authorization), Some(session)) = (authorization.as_ref(), hook_session.as_ref()) {
-        let refusal = prompt_denial(evidence, &link.project_id);
+        let refusal = prompt_denial(evidence, session, &link.project_id);
         if let Some((project, reply)) = &refusal {
             hook_error = hook_context::observe(session, *project, reply).is_err();
         }
@@ -247,17 +247,33 @@ fn refresh_prompt(
     )
 }
 
-fn prompt_denial(
+fn prompt_denial<'project>(
     evidence: Option<Value>,
-    project: &str,
-) -> Option<(Option<&str>, crate::api::Reply)> {
+    session: &config::Session,
+    project: &'project str,
+) -> Option<(Option<&'project str>, crate::api::Reply)> {
     let evidence: PromptAccess = serde_json::from_value(evidence?).ok()?;
     if evidence.project_id != project {
         return None;
     }
     let (scope, body) = match (evidence.status, evidence.kind.as_str()) {
         (403, "feed") => (Some(project), json!({"code":"not_granted"})),
+        (403, "login") => (None, json!({"code":"cli_login_unavailable"})),
         (401, "credential") => (None, Value::Null),
+        (200, "projectGrant" | "memoryGrant") => {
+            let mut grant = session.grant.clone();
+            if evidence.kind == "memoryGrant" {
+                grant["kinds"] = json!([]);
+            } else {
+                grant["projectIds"]
+                    .as_array_mut()?
+                    .retain(|id| id != project);
+            }
+            (
+                None,
+                json!({"accountId":session.account_id,"credentialId":session.credential_id,"grant":grant}),
+            )
+        }
         _ => return None,
     };
     Some((
