@@ -160,6 +160,8 @@ mod platform {
             let Component::Normal(name) = component else {
                 return Err(io::ErrorKind::InvalidInput.into());
             };
+            crate::files::validate_windows_name(name.to_str().ok_or(io::ErrorKind::InvalidInput)?)
+                .map_err(|_| io::ErrorKind::InvalidInput)?;
             current.push(name);
             let next = match hold_directory(&current) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {

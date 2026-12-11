@@ -147,15 +147,14 @@ pub fn open(
     if let Some(link) = link {
         pull::check_link(link, &signed, account)?;
     }
-    let grant = &live["grant"];
-    let includes = |key: &str, value: &str| {
-        grant[key]
-            .as_array()
-            .is_some_and(|items| items.iter().any(|item| item == value))
-    };
-    if !includes("projectIds", project) || !includes("kinds", "session") {
+    // The exposed sync kinds require tool access for sessions. For this text
+    // projection, the handoff endpoint checks conversation consent itself.
+    if !live["grant"]["projectIds"]
+        .as_array()
+        .is_some_and(|projects| projects.iter().any(|id| id == project))
+    {
         return Err(Error::failed(
-            "This thencee sign-in does not grant Team sessions in that project.",
+            "This thencee sign-in does not include that project.",
         ));
     }
 

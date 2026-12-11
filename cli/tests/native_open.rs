@@ -26,15 +26,15 @@ fn copy() -> Value {
     ]})
 }
 
-fn service(grants_sessions: bool, status: u16, content_type: &'static str, body: Value) -> Server {
+fn service(grants_project: bool, status: u16, content_type: &'static str, body: Value) -> Server {
     Server::start(move |request| {
         assert_eq!(request.bearer(), Some(CREDENTIAL));
         match (request.method.as_str(), request.path()) {
             ("GET", "/v2/cli/credential") => reply(
                 200,
                 json!({"accountId":ACCOUNT,"grant":{
-                    "projectIds":[PROJECT],"kinds":if grants_sessions {json!(["session"])} else {json!(["memory"])},
-                    "personal":false,"write":false,"sessionTools":false
+                    "projectIds":if grants_project {json!([PROJECT])} else {json!([])},
+                    "kinds":[],"personal":false,"write":false
                 }}),
             ),
             ("POST", "/v2/cli/handoff") => {
@@ -157,7 +157,7 @@ fn unauthorized_legacy_and_invalid_copies_never_create_history() {
             true,
             403,
             "application/json",
-            json!({"code":"not_granted"}),
+            json!({"code":"not_granted","error":"This thencee sign-in did not include sessions"}),
             1,
         ),
         (
