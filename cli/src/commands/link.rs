@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 pub fn link(project: Option<String>) -> Result<Output> {
     desktop::refuse_writes()?;
     let root = current_checkout()?;
-    let _checkout = crate::apply::hold(&root)?;
+    let checkout = crate::apply::hold_for_link(&root)?;
     desktop::refuse_writes()?;
     let mut signed = Signed::load(
         config::link_for(&root)?
@@ -86,7 +86,7 @@ pub fn link(project: Option<String>) -> Result<Output> {
         checkout_binding,
         linked_at: now(),
     };
-    let managed = engine::guard_relink(&root, &link, _checkout.is_some())?;
+    let managed = engine::guard_relink(&root, &link, checkout.has_record_lock)?;
     config::save_link(link.clone())?;
     let repository = link
         .source_name
