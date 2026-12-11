@@ -3648,7 +3648,12 @@ impl<'a> SyncPass<'a> {
                 return result.map(Continue);
             }
             if result.is_ok() && incoming.contains(id) {
-                count(&mut self.moved, project, |moved| moved.pulled += 1);
+                let held = r["kind"] == "skill"
+                    && indexer::binding(db, id)?["pendingSkillScripts"]["revision"]
+                        == r["revision"];
+                if !held {
+                    count(&mut self.moved, project, |moved| moved.pulled += 1);
+                }
             }
             record_result(db, id, result)?;
             if index + 1 == pending.len()
