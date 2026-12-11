@@ -143,14 +143,24 @@ fn directory(path: &Path, create: bool) -> io::Result<File> {
         if create && parts.peek().is_none() {
             access |= FILE_ADD_FILE;
         }
-        let folder = open_at(
+        let folder = match open_at(
             &current,
             name,
             access,
             SHARED,
-            if create { FILE_OPEN_IF } else { FILE_OPEN },
+            FILE_OPEN,
             FILE_DIRECTORY_FILE,
-        )?;
+        ) {
+            Err(error) if create && error.kind() == io::ErrorKind::NotFound => open_at(
+                &current,
+                name,
+                access,
+                SHARED,
+                FILE_OPEN_IF,
+                FILE_DIRECTORY_FILE,
+            )?,
+            opened => opened?,
+        };
         verify_directory(&folder)?;
         current = folder;
     }
