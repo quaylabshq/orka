@@ -18,6 +18,10 @@ by their repository.
 Use **Settings → General → Source Folder** to attach more repositories, locate a shared
 source on this Mac, or disconnect one source. In the source’s options menu,
 **Disconnect folder on this Mac** preserves the checkout and shared source.
+It removes Orka's own entries from the folder's Claude Code and Codex hook files,
+unless a connected source still uses the folder.
+Files that Orka can't edit safely, such as invalid JSON, symlinks and files tracked
+by Git, are left unchanged.
 It waits only for that folder's own unsent changes; changes queued for other
 folders do not block it.
 Owners can choose **Remove source folder** on updated services to stop syncing
@@ -56,8 +60,11 @@ remain separate from Orka project membership and context permissions.
 
 Use **Reconnect folder** beside a connected source to confirm its existing folder
 after a replacement or a stale connection warning. This preserves queued changes;
-changing the path still requires disconnecting first. On macOS, new connections
-use the volume's persistent UUID and directory ID, so disk device renumbering does
+changing the path to a folder whose remote Orka can't match to the source still
+requires disconnecting first. Moving a source also removes Orka's hook entries
+from the old folder, under the same rules as disconnecting. On macOS, new
+connections use the volume's persistent UUID and directory ID, so disk device
+renumbering does
 not invalidate them. Older connections upgrade during catalog refresh only while
 their original device and directory IDs still match. If those IDs already differ,
 select the existing folder once to reconnect; Orka does not silently trust it.

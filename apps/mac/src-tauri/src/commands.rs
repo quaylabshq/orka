@@ -761,6 +761,7 @@ pub fn disconnect_project(id: String) -> Result<()> {
     if p["sources"].is_array() {
         return Err("Choose the source folder to disconnect in Settings".into());
     }
+    let root = p["path"].as_str().map(PathBuf::from);
     p["path"] = Value::Null;
     db::upsert(&db, "projects", &id, &id, &p)?;
     db.execute(
@@ -771,6 +772,9 @@ pub fn disconnect_project(id: String) -> Result<()> {
         [id],
     )
     .map_err(|e| e.to_string())?;
+    if let Some(root) = root {
+        crate::sources::remove_unused_hooks(&db, &root);
+    }
     Ok(())
 }
 #[tauri::command]
