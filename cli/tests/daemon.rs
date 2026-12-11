@@ -96,6 +96,31 @@ fn scheduled_sync_retries_failures_inside_the_live_grant_and_uses_the_saved_sign
     assert_eq!(server.requests().len(), requests);
 }
 
+#[test]
+fn full_engine_scheduler_leaves_lightweight_checkout_ownership_alone() {
+    let server =
+        checkout_service(|| json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[]}]));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    let checkout = Checkout::new("lightweight", None);
+    let linked = home.run(&checkout.root, &["link", "--project", PROJECT]);
+    assert_eq!(linked.code, 0, "{}{}", linked.stdout, linked.stderr);
+    setup(&home, &server.origin);
+    let mut settings = home.read_state("daemon/setup.json");
+    settings["engine"] = json!(true);
+    settings["publish"] = json!(true);
+    std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
+
+    let result = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(result.code, 0, "{}{}", result.stdout, result.stderr);
+    assert_eq!(
+        result.json()["projects"][0]["code"],
+        "engine_checkout_required"
+    );
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert!(!checkout.root.join(".git/thencee/engine.json").exists());
+}
+
 const SAME_REMOTE: &str = "https://github.com/example/work.git";
 const SOURCE: &str = "ed76b785-25b3-49cf-8fe8-3044b72531b0";
 const OTHER_SOURCE: &str = "1e5041b3-9f90-4c40-91a9-16bb8647ed0c";

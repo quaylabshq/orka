@@ -74,6 +74,7 @@ pub(super) fn receive(
     // Lock before reading the feed. Otherwise a slow request for an older
     // snapshot could finish after a newer pull and put old files back.
     let _pulling = apply::hold(root)?;
+    super::engine::check_basic_owner(root)?;
     let session = signed.saved_session();
     let authorization = session.and_then(|session| {
         crate::hook_context::authorization(session, &link.project_id)

@@ -71,6 +71,8 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
             server,
             account,
             full,
+            engine,
+            publish,
             wait,
         } => commands::sync(
             commands::SyncOptions {
@@ -78,6 +80,8 @@ fn run(command: Command, json: bool) -> error::Result<Output> {
                 server,
                 account,
                 full,
+                engine,
+                publish,
                 wait,
             },
             json,

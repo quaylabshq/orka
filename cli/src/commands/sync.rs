@@ -15,6 +15,8 @@ pub struct SyncOptions {
     pub server: Option<String>,
     pub account: Option<String>,
     pub full: bool,
+    pub engine: bool,
+    pub publish: bool,
     pub wait: Option<String>,
 }
 
@@ -33,6 +35,18 @@ pub fn sync(mut options: SyncOptions, json: bool) -> Result<Output> {
                 .ok_or_else(|| Error::usage("--wait needs a number of seconds from 0 to 3600."))
         })
         .transpose()?;
+
+    if options.engine {
+        if options.full {
+            return Err(Error::usage(
+                "Use --full for a checkout refresh or --engine for the standalone sync engine.",
+            ));
+        }
+        return super::engine::run(&options, wait, json);
+    }
+    if options.publish {
+        return Err(Error::usage("--publish requires --engine."));
+    }
 
     if let Some(found) = desktop::installed() {
         return delegate(found, options, wait, json);
@@ -133,7 +147,7 @@ fn mismatch(message: &str) -> Error {
     }
 }
 
-fn scope(signed: &mut Signed, options: &SyncOptions) -> Result<(String, String)> {
+pub(super) fn scope(signed: &mut Signed, options: &SyncOptions) -> Result<(String, String)> {
     let server = signed.credential.server.clone();
     if options
         .server
@@ -206,7 +220,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
         )));
     }
 
-    super::only_me::review_before_desktop_sync(&signed.api, &grant, json)?;
+    super::only_me::review_before_full_sync(&signed.api, &grant, json)?;
 
     let mut reports = Vec::new();
     let mut failure = None;
@@ -347,7 +361,7 @@ fn live_grant(signed: &mut Signed, account: &str) -> Result<Value> {
     Ok(live["grant"].clone())
 }
 
-fn check_project_grant(signed: &mut Signed, account: &str, project: &str) -> Result<()> {
+pub(super) fn check_project_grant(signed: &mut Signed, account: &str, project: &str) -> Result<()> {
     let grant = live_grant(signed, account)?;
     if let Some(previous) = signed.saved_session() {
         if !config::load()?
@@ -373,7 +387,7 @@ fn check_project_grant(signed: &mut Signed, account: &str, project: &str) -> Res
     require_desktop_grant(&grant)
 }
 
-fn require_desktop_grant(grant: &Value) -> Result<()> {
+pub(super) fn require_desktop_grant(grant: &Value) -> Result<()> {
     // The native pass can drain queued writes. It also uses the desktop's
     // unfiltered Team feed and Only me state.
     if grant["write"] != true {

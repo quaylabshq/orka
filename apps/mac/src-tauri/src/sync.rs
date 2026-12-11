@@ -244,6 +244,12 @@ pub(crate) async fn register_device(owner: &str, origin: &str, device: &str) -> 
     let capabilities = api_at(owner, origin, "GET", "/v2/projects/capabilities", None)
         .await
         .unwrap_or(Value::Null);
+    if crate::host::get().standalone_project().is_some() {
+        let registration =
+            json!({"id":device,"name":"thencee engine","platform":std::env::consts::OS});
+        post_device_registration(owner, origin, registration, false).await?;
+        return Ok(capabilities);
+    }
     let mut registration = crate::device_metadata::registration(device, &capabilities);
     if capabilities["deviceHardware"] == 1 {
         registration["hardwareFamily"] = json!(crate::device_metadata::local_family(&db::open()?)?);
@@ -1144,9 +1150,14 @@ async fn prepare_automatic_team_session(
         }
         return Ok(None);
     }
-    let preference =
-        crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await?;
-    let include_tools = preference["includeToolCalls"] == true;
+    let include_tools = if crate::host::get().standalone_project().is_some() {
+        false
+    } else {
+        let preference =
+            crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None)
+                .await?;
+        preference["includeToolCalls"] == true
+    };
     let include_files = crate::settings::automatic_session_files(db, caps["sessionFiles"] == 1)?;
     if !crate::team_compact_session::needs_replacement(
         &queued["value"]["resource"],
@@ -3100,16 +3111,33 @@ impl<'a> SyncPass<'a> {
         let capabilities = register_device(owner, &origin, &device).await?;
         crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
         crate::intake_receipts::remember_service(db, &origin, capabilities["intake"] == 1)?;
-        crate::intake_receipts::remember_queue(db, &origin, capabilities["intakeQueue"] == 1)?;
-        let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
+        let standalone_project = crate::host::get().standalone_project();
+        let standalone = standalone_project.is_some();
+        crate::intake_receipts::remember_queue(
+            db,
+            &origin,
+            !standalone && capabilities["intakeQueue"] == 1,
+        )?;
+        let mut projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
+        if let Some(project) = standalone_project {
+            let projects = projects.as_array_mut().ok_or("Invalid project list")?;
+            projects.retain(|row| row["id"] == project);
+            for row in projects {
+                if row["sources"].as_array().is_some_and(Vec::is_empty) {
+                    row["sources"] = Value::Null;
+                }
+            }
+        }
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
         // Only me items are listed for the Library. A failure leaves the last list.
         let _ = crate::private_cloud::reconcile(db, &capabilities, owner, origin).await;
-        crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
-            crate::sources::post_remote_pin(owner, origin, &body).await
-        })
-        .await?;
+        if !standalone {
+            crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
+                crate::sources::post_remote_pin(owner, origin, &body).await
+            })
+            .await?;
+        }
         Ok(Continue(()))
     }
 
@@ -3155,7 +3183,7 @@ impl<'a> SyncPass<'a> {
                 } else {
                     crate::governance::block_legacy_retry(db, p)?;
                 }
-                if !retry_only {
+                if !retry_only && crate::host::get().standalone_project().is_none() {
                     crate::context_sharing::approve_own_pending(db, owner, p, &catalog).await?;
                 }
                 Ok(())

@@ -549,17 +549,19 @@ pub(crate) async fn reconcile(
     listing["listedAt"] = json!(started);
     db::set(db, LISTING, &listing)?;
     let items = saved_items(owner, origin).await?;
-    for (project, ids) in unfiled(db, &items)? {
-        for ids in ids.chunks(FILED_LIMIT) {
-            // A project that refuses leaves its items in the personal space.
-            let _ = sync::api_at(
-                owner,
-                origin,
-                "POST",
-                FILED,
-                Some(&json!({"projectId":project,"ids":ids})),
-            )
-            .await;
+    if crate::host::get().standalone_project().is_none() {
+        for (project, ids) in unfiled(db, &items)? {
+            for ids in ids.chunks(FILED_LIMIT) {
+                // A project that refuses leaves its items in the personal space.
+                let _ = sync::api_at(
+                    owner,
+                    origin,
+                    "POST",
+                    FILED,
+                    Some(&json!({"projectId":project,"ids":ids})),
+                )
+                .await;
+            }
         }
     }
     record_listing(db, owner, origin, &ids(&items), &started)

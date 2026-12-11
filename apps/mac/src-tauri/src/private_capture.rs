@@ -212,6 +212,9 @@ pub(crate) async fn save_due(owner: &str, origin: &str) -> db::Result<()> {
         return Ok(());
     }
     let settings = read_settings(owner, origin).await?;
+    if crate::host::get().standalone_project().is_some() && settings["allowMcpRead"] != true {
+        return Ok(());
+    }
     if !KINDS.iter().any(|kind| allowed(&settings, kind)) {
         return Ok(());
     }

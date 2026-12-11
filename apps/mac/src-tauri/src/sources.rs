@@ -359,6 +359,36 @@ pub(crate) fn checkout_source_index(
     }
 }
 
+/// Bind an existing source to a standalone checkout without changing the
+/// remote project or installing desktop hooks.
+pub(crate) fn attach_standalone(
+    project: &mut Value,
+    source_id: Option<&str>,
+    root: &Path,
+) -> Result<()> {
+    let identity = crate::indexer::folder_identity(root)?;
+    if source_id.is_none() && project["sources"].as_array().is_some_and(Vec::is_empty) {
+        project["sources"] = Value::Null;
+    }
+    if let Some(entries) = project["sources"].as_array() {
+        let source_id = source_id.ok_or("Link an existing project source to this checkout.")?;
+        let index = checkout_source_index(entries, root, &remote_keys(root))?
+            .filter(|&index| entries[index]["id"] == source_id)
+            .ok_or("The linked source no longer matches this checkout's repository.")?;
+        let source = &mut project["sources"][index];
+        source["path"] = json!(root);
+        source["folderIdentity"] = json!(identity);
+        refresh_pin_verification(source, &Value::Null);
+        return validate(&source_view(project, &project["sources"][index]));
+    }
+    if source_id.is_some() {
+        return Err("The linked source is no longer available.".into());
+    }
+    project["path"] = json!(root);
+    project["folderIdentity"] = json!(identity);
+    validate(project)
+}
+
 pub(crate) fn alternate_checkout_source(
     project: &Value,
     source_id: &str,

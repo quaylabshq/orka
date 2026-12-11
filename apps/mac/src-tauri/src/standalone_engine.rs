@@ -1,0 +1,373 @@
+//! The optional thencee companion runs the same native sync cycle with its own
+//! state and a short-lived, scoped bearer supplied on the parent's stdin pipe.
+
+use crate::{db, host, indexer, projects, sources, sync};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    io::{IsTerminal, Read},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use uuid::Uuid;
+
+const CONTRACT: u64 = 1;
+const MAX_INPUT: u64 = 32_768;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Input {
+    account: String,
+    origin: String,
+    project: String,
+    source: Option<String>,
+    device: String,
+    checkout: PathBuf,
+    binding: String,
+    credential: String,
+    connection: String,
+    bearer: String,
+    publish: bool,
+    wait: u16,
+}
+
+pub(crate) fn run(args: &[String]) -> Option<i32> {
+    match args.get(1)?.as_str() {
+        "--thencee-engine-version" if args.len() == 2 => {
+            println!("{}", json!({"standaloneSync":CONTRACT}));
+            Some(0)
+        }
+        "--thencee-engine" if args.len() == 2 => {
+            let result = read_input().and_then(|input| {
+                let bearer = input.bearer.clone();
+                execute(input)
+                    .map(|value| value.to_string().replace(&bearer, "[redacted]"))
+                    .map_err(|error| error.replace(&bearer, "[redacted]"))
+            });
+            match result {
+                Ok(value) => {
+                    println!("{value}");
+                    Some(0)
+                }
+                Err(error) => {
+                    println!("{}", json!({"ok":false,"error":error}));
+                    Some(1)
+                }
+            }
+        }
+        "--thencee-engine" | "--thencee-engine-version" => Some(2),
+        _ => None,
+    }
+}
+
+fn read_input() -> db::Result<Input> {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err("Run thencee sync --engine in your linked checkout.".into());
+    }
+    let mut raw = Vec::new();
+    stdin
+        .lock()
+        .take(MAX_INPUT + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    if raw.len() as u64 > MAX_INPUT {
+        return Err("The companion request is too large.".into());
+    }
+    serde_json::from_slice(&raw).map_err(|_| "Invalid thencee companion request.".into())
+}
+
+fn execute(input: Input) -> db::Result<Value> {
+    let origin = db::validate_url(&input.origin)?;
+    if origin.as_str().trim_end_matches('/') != input.origin
+        || !input.bearer.starts_with("thencee_cli_")
+        || !input
+            .bearer
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        || input.binding.len() != 64
+        || !input.binding.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || [
+            &input.account,
+            &input.project,
+            &input.device,
+            &input.credential,
+            &input.connection,
+        ]
+        .into_iter()
+        .chain(input.source.as_ref())
+        .any(|id| !Uuid::parse_str(id).is_ok_and(|value| value.to_string() == *id))
+    {
+        return Err("The companion needs a scoped thencee sign-in and a bound checkout.".into());
+    }
+    let home = standalone_home()?;
+    reject_installed_desktop(&home)?;
+    let (checkout, git_dir) = checked_checkout(&input.checkout)?;
+    let checkout_identity = indexer::folder_identity(&checkout)?;
+    let git_identity = indexer::folder_identity(&git_dir)?;
+    let state = json!([
+        input.origin,
+        input.account,
+        input.connection,
+        input.project,
+        input.source,
+        checkout,
+        input.binding
+    ]);
+    let key = db::digest(state.to_string().as_bytes());
+    let host = Box::leak(Box::new(StandaloneHost {
+        bearer: input.bearer,
+        account: input.account,
+        project: input.project,
+        origin: input.origin,
+    }));
+    host::register(host);
+    tokio::runtime::Runtime::new()
+        .map_err(|error| error.to_string())?
+        .block_on(async {
+            let account = host.account.as_str();
+            let project = host.project.as_str();
+            let origin = host.origin.as_str();
+            let live = sync::api_at(account, origin, "GET", "/v2/cli/credential", None).await?;
+            let grant = &live["grant"];
+            if live["accountId"] != account
+                || live["credentialId"] != input.credential
+                || grant["connectionId"] != input.connection
+                || grant["write"] != true
+                || grant["personal"] != true
+                || !grant["projectIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == project))
+                || !grant["kinds"].as_array().is_some_and(|kinds| {
+                    ["memory", "skill", "session", "plan"]
+                        .iter()
+                        .all(|kind| kinds.iter().any(|allowed| allowed == *kind))
+                })
+            {
+                return Err(
+                    "The saved thencee connection no longer grants this project full sync access."
+                        .into(),
+                );
+            }
+            let catalog =
+                sync::api_at(account, origin, "GET", projects::CATALOG_PATH, None).await?;
+            let item = catalog
+                .as_array()
+                .and_then(|items| items.iter().find(|item| item["id"] == project))
+                .ok_or("The linked project is unavailable to this connection.")?;
+
+            // Verify the actual checkout and attachment before opening the cache.
+            let mut project_view = item.clone();
+            sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout)?;
+            if checked_checkout(&checkout)? != (checkout.clone(), git_dir.clone())
+                || !indexer::folder_identity_matches(&checkout, &checkout_identity)?
+                || !indexer::folder_identity_matches(&git_dir, &git_identity)?
+            {
+                return Err("The linked Git checkout changed before sync.".into());
+            }
+            let claim = json!({"account":account,"origin":origin,"project":project,"source":input.source,"binding":input.binding,"connection":input.connection});
+            check_claim(&git_dir, &claim)?;
+            reject_installed_desktop(&home)?;
+            let mut path = home;
+            for component in [".thencee", "engine", &key] {
+                push_private_dir(&mut path, component)?;
+            }
+            db::set_base_root(path.clone());
+            db::set_root(path);
+            let _daemon = db::daemon_lock()?;
+            fs2::FileExt::try_lock_exclusive(&_daemon)
+                .map_err(|_| "This checkout's companion is already running.")?;
+            db::set(&db::open()?, "config", &json!({"apiUrl":origin}))?;
+            db::profile(account)?;
+            let db = db::open()?;
+            db::set(&db, "user", &json!(account))?;
+            db::set(&db, "device", &json!(input.device))?;
+            projects::merge_catalog(&db, &json!([item]))?;
+            let mut project_view =
+                db::rows(&db, "SELECT value FROM projects WHERE id=?", &[&project])?
+                    .into_iter()
+                    .next()
+                    .ok_or("The project is unavailable in the companion cache.")?;
+            projects::active(&db, project)?;
+            sources::attach_standalone(&mut project_view, input.source.as_deref(), &checkout)?;
+            project_view["sharing"] = if input.publish {
+                json!(projects::Sharing::new_project())
+            } else {
+                json!(projects::Sharing::default())
+            };
+            db::upsert(&db, "projects", project, project, &project_view)?;
+            drop(db);
+
+            let mut headless =
+                sync::Headless::waiting(Duration::from_secs(u64::from(input.wait.min(3600))));
+            sync::headless_once((account, origin), Some(project), &mut headless).await?;
+            let mut result = crate::headless_sync::standalone_summary(account, origin, project, &headless).await?;
+            if crate::private_cloud::capture::save_due(account, origin).await.is_err() {
+                result["onlyMeCaptureError"] = json!("Automatic Only me saving could not finish this pass.");
+            }
+            Ok(result)
+        })
+}
+
+fn standalone_home() -> db::Result<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(home) = std::env::var_os("THENCEE_TEST_HOME") {
+        return Ok(home.into());
+    }
+    dirs::home_dir().ok_or_else(|| "Can't find your home folder.".into())
+}
+
+fn reject_installed_desktop(home: &Path) -> db::Result<()> {
+    let test = cfg!(debug_assertions) && std::env::var_os("THENCEE_TEST_HOME").is_some();
+    let system = if test {
+        home.join("system")
+    } else {
+        PathBuf::from("/")
+    };
+    let data = if test {
+        Some(home.join("data/com.orka.v1"))
+    } else {
+        db::default_base_root()
+    };
+    let installed = if cfg!(target_os = "macos") {
+        system.join("Applications/Orka.app").exists() || home.join("Applications/Orka.app").exists()
+    } else if cfg!(target_os = "windows") {
+        let local = if test {
+            Some(home.join("data"))
+        } else {
+            std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        };
+        local.is_some_and(|path| path.join("Orka/uninstall.exe").exists())
+    } else {
+        system.join("usr/bin/orka").exists()
+    };
+    if installed || data.is_some_and(|path| path.exists()) {
+        return Err("Orka desktop manages sync on this machine.".into());
+    }
+    Ok(())
+}
+
+fn checked_checkout(path: &Path) -> db::Result<(PathBuf, PathBuf)> {
+    let root = path.canonicalize().map_err(|error| error.to_string())?;
+    let git = std::process::Command::new("git")
+        .args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-dir",
+        ])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .current_dir(&root)
+        .output()
+        .map_err(|_| "The companion needs Git on this machine.")?;
+    if !git.status.success() {
+        return Err("Run the companion in the bound Git checkout.".into());
+    }
+    let git = std::str::from_utf8(&git.stdout).map_err(|_| "Invalid Git checkout path.")?;
+    let mut paths = git.lines();
+    let top = paths
+        .next()
+        .and_then(|path| Path::new(path).canonicalize().ok());
+    let dir = paths
+        .next()
+        .and_then(|path| Path::new(path).canonicalize().ok());
+    if top.as_ref() != Some(&root) || paths.next().is_some() {
+        return Err("Run the companion in the bound Git checkout.".into());
+    }
+    Ok((
+        root,
+        dir.ok_or("Can't find the linked checkout's Git directory.")?,
+    ))
+}
+
+fn check_claim(git: &Path, expected: &Value) -> db::Result<()> {
+    let record = git.join("thencee");
+    let owner = record.join("engine.json");
+    if !std::fs::symlink_metadata(&record).is_ok_and(|meta| meta.is_dir())
+        || !std::fs::symlink_metadata(&owner)
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= MAX_INPUT)
+        || std::fs::read(&owner)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .as_ref()
+            != Some(expected)
+    {
+        return Err("Run thencee sync --engine in the original linked checkout.".into());
+    }
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(record.join("pull.lock"))
+        .map_err(|error| error.to_string())?;
+    if !matches!(lock.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+        return Err("The thencee checkout operation lock is required.".into());
+    }
+    Ok(())
+}
+
+fn push_private_dir(path: &mut PathBuf, component: &str) -> db::Result<()> {
+    path.push(component);
+    match std::fs::create_dir(&path) {
+        Ok(()) => (),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(error) => return Err(error.to_string()),
+    }
+    if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+        return Err("The companion's state folder must be local and cannot be linked.".into());
+    }
+    crate::compat::set_permissions_owner_rwx(path)
+}
+
+struct StandaloneHost {
+    bearer: String,
+    account: String,
+    project: String,
+    origin: String,
+}
+
+impl host::TokenSource for StandaloneHost {
+    fn token<'a>(&'a self, owner: &'a str, origin: &'a str) -> host::TokenFuture<'a> {
+        Box::pin(async move {
+            self.fresh_token(owner, origin)?
+                .ok_or_else(|| "Companion sign-in scope changed.".into())
+        })
+    }
+
+    fn fresh_token(&self, owner: &str, origin: &str) -> db::Result<Option<String>> {
+        Ok((self.account == owner && self.origin == origin).then(|| self.bearer.clone()))
+    }
+}
+
+impl host::Host for StandaloneHost {
+    fn tokens(&self) -> &dyn host::TokenSource {
+        self
+    }
+    fn standalone_project(&self) -> Option<&str> {
+        Some(&self.project)
+    }
+    fn account_changing(&self, _: &str) -> db::Result<()> {
+        Ok(())
+    }
+    fn account_changed(&self) {}
+    fn record_usage(&self, _: &str, _: &str, _: &'static str) {}
+    fn update_pending(&self) -> bool {
+        false
+    }
+    fn profile(&self) -> &str {
+        "thencee"
+    }
+    fn executable(&self) -> std::io::Result<PathBuf> {
+        std::env::current_exe()
+    }
+    fn capabilities(&self, origin: String) -> host::CapabilitiesFuture<'_> {
+        Box::pin(
+            async move { sync::api_at(&self.account, &origin, "GET", "/v2/instance", None).await },
+        )
+    }
+    fn signed_in_user(&self) -> db::Result<Value> {
+        Ok(json!({"id":self.account}))
+    }
+    fn record_outcome(&self, _: &str, _: &str, _: &'static str) {}
+}

@@ -37,6 +37,10 @@ pub(crate) type CapabilitiesFuture<'a> = Pin<Box<dyn Future<Output = Result<Valu
 
 pub(crate) trait Host: Sync {
     fn tokens(&self) -> &dyn TokenSource;
+    /// The standalone host holds a scoped CLI credential and an isolated cache.
+    fn standalone_project(&self) -> Option<&str> {
+        None
+    }
     /// Runs before the signed-in account or the service changes. An error
     /// stops the change.
     fn account_changing(&self, reason: &str) -> Result<()>;
