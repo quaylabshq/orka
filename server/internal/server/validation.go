@@ -183,14 +183,6 @@ func validateResourceContract(name string, value any) error {
 		if !validMCPScope(text(value)) {
 			return bad("Invalid request")
 		}
-	case "envManifest":
-		if number(field(value, "revision")) < 1 || number(field(value, "accessRevision")) < 1 {
-			return bad("Invalid request")
-		}
-	case "envHeader", "envVersion":
-		return validateResourceContract("envManifest", field(value, "manifest"))
-	case "envMutation":
-		return validateResourceContract("envManifest", field(field(value, "version"), "manifest"))
 	case "memoryMetadata":
 		if !safePath(text(field(value, "scope")), true) {
 			return bad("Invalid request")
@@ -271,6 +263,10 @@ func validateResource(r Object) error {
 	}
 	deleted := flag(r["deleted"])
 	if (!deleted && len(files) == 0) || (deleted && len(files) > 0) {
+		return fail()
+	}
+	if nativeSnapshotSource(source) && (kind != "session" || !validNativeSnapshotPath(source, path, text(r["resourceId"])) ||
+		(!deleted && (len(files) != 1 || !sessionFile || flag(field(files[0], "executable"))))) {
 		return fail()
 	}
 	switch kind {

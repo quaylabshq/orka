@@ -104,6 +104,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		auth := Object{"password": a.Settings.Password, "github": a.Settings.GitHub, "magicLink": a.Settings.MagicLink, "profileRedirect": true, "emailCode": a.Settings.MagicLink}
 		instance := Object{"version": 1, "onboarding": 1, "invites": Object{"email": a.invitationEmailAvailable()}, "profile": Object{"version": 2, "jobRole": true, "avatarUpload": true, "conditionalSave": 1}, "mode": a.Settings.Mode, "repositories": Object{"github": choose(a.Repositories.Settings.Enabled, 1, 0)}, "auth": auth}
 		instance["desktopConnector"] = 1
+		instance["inbox"] = 1
 		if a.Settings.DashboardURL != "" {
 			auth["browserOrigin"] = a.Settings.DashboardURL
 			if fromDashboard(r) {
@@ -154,6 +155,9 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	if strings.HasPrefix(path, "/auth/") && a.AuthURL != "" {
 		return nil, true, a.proxyAuth(w, r, r.URL, method)
 	}
+	if path == feedbackPath && (method != http.MethodGet || !fromDashboard(r)) {
+		return nil, false, &HTTPError{Status: http.StatusNotFound, Message: "Not found"}
+	}
 	authorization := r.Header.Get("Authorization")
 	if !strings.HasPrefix(authorization, "Bearer ") || len(authorization) == 7 {
 		return nil, false, &HTTPError{Status: 401, Message: "Sign in required"}
@@ -164,6 +168,13 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	if !validUUID(user) {
 		return nil, false, bad("Invalid request")
+	}
+	if path == feedbackPath {
+		result, err := s.dashboardFeedback(r.Context(), user, r.URL.Query().Get("cursor"))
+		return result, false, err
+	}
+	if _, _, ok := inboxRouteID(path); ok {
+		return a.inboxRoute(w, r, path, user)
 	}
 	var parsed any
 	parsedBody := false
@@ -178,7 +189,7 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		}
 		return parsed, nil
 	}
-	scoped := []string{"/v2/sync/push", "/v2/sharing/selected", "/v2/sessions/resolve", "/v2/sessions/copy", "/v2/presence", "/v2/env/action", "/v2/governance/action", "/v2/projects/action", "/v2/projects/sources", "/v2/projects/sources/remove", "/v2/invites", "/v2/invites/revoke", "/v2/github/action"}
+	scoped := []string{"/v2/sync/push", "/v2/sharing/selected", "/v2/sessions/resolve", "/v2/sessions/copy", "/v2/presence", "/v2/governance/action", "/v2/projects/action", "/v2/projects/sources", "/v2/projects/sources/remove", "/v2/invites", "/v2/invites/revoke", "/v2/github/action"}
 	project := r.URL.Query().Get("projectId")
 	if strings.HasPrefix(path, "/v2/blobs/") {
 		parts := strings.Split(path, "/")
@@ -194,12 +205,6 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		project = text(field(v, "projectId"))
 		if project == "" {
 			project = text(field(field(v, "input"), "projectId"))
-		}
-		if project == "" {
-			project = text(field(field(field(v, "call"), "input"), "projectId"))
-		}
-		if project == "" {
-			project = text(field(field(field(field(field(v, "call"), "input"), "version"), "manifest"), "projectId"))
 		}
 	}
 	if project != "" && r.Header.Get("X-Orka-Governance") != "1" {
@@ -240,13 +245,19 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 	}
 	switch {
 	case path == "/v2/connector/tools" && method == http.MethodGet:
-		return Object{"tools": connectorTools}, false, nil
+		tools := make([]Object, 0, len(connectorTools)-1)
+		for _, tool := range connectorTools {
+			if tool["name"] != feedbackTool {
+				tools = append(tools, tool)
+			}
+		}
+		return Object{"tools": tools}, false, nil
 	case path == "/v2/connector/tools" && method == http.MethodPost:
 		input, err := parse(map[string]Field{"name": strField(1, 80), "arguments": {Kind: "any"}})
 		if err != nil {
 			return nil, false, err
 		}
-		result, err := a.connectorTool(r.Context(), user, text(input["name"]), input["arguments"])
+		result, err := a.connectorTool(r, user, text(input["name"]), input["arguments"])
 		return result, false, err
 
 	case path == "/v2/github/action" && method == http.MethodPost:
@@ -256,14 +267,6 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		}
 		result, err := a.Repositories.Action(r.Context(), user, raw)
 		return result, false, err
-	case path == "/v2/env/capabilities" && method == http.MethodGet:
-		return Object{"format": 1, "maxPlaintextBytes": 1000000}, false, nil
-	case path == "/v2/env/action" && method == http.MethodPost:
-		input, err := contract("envSignedCall")
-		if err != nil {
-			return nil, false, err
-		}
-		return tx(func(q *Queries) any { return s.envAction(q, user, input) })
 	case path == "/v2/profile" && method == http.MethodGet:
 		return read(func(q *Queries) any { return s.getProfile(q, user) })
 	case path == "/v2/profile" && method == http.MethodPut:
@@ -278,12 +281,19 @@ func (a *API) handle(w http.ResponseWriter, r *http.Request) (any, bool, error) 
 		return tx(func(q *Queries) any { return s.putProfile(q, user, input) })
 	case path == "/v2/projects/capabilities" && method == http.MethodGet:
 		return read(func(q *Queries) any {
-			capabilities := Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": projectRestoreWindowDays(q), "governance": 1, "sources": 1, "sourcesRemoval": 1, "sourceRemoteKey": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "selectedSharing": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1, "memoryDecisionPush": 1, "memoryHold": 1}
+			capabilities := Object{"lifecycle": 1, "softDelete": 1, "projectTombstones": 1, "projectRestoreWindowDays": projectRestoreWindowDays(q), "governance": 1, "sources": 1, "sourcesRemoval": 1, "sourceRemoteKey": 1, "rename": 1, "rolePolicies": 1, "policyOperations": 1, "deviceHardware": 1, "selectedSharing": 1, "resourceDeletion": 1, "sessionLatestOnly": 1, "sessionUploadReconcile": 1, "piSessions": 1, "openCodeSessions": 1, "antigravitySessions": 1, "memoryDecisionPush": 1, "memoryHold": 1}
+			capabilities["sourcesMerge"] = 1
 			if a.Repositories.Settings.Enabled {
 				capabilities["sourceRepositoryRecovery"] = 1
 			}
 			return capabilities
 		})
+	case path == "/v2/projects/sources/merge" && method == http.MethodPost:
+		input, err := contract("mergeProjectSource")
+		if err != nil {
+			return nil, false, err
+		}
+		return tx(func(q *Queries) any { return s.mergeProjectSource(q, user, input) })
 	case path == "/v2/projects/sources/remove" && method == http.MethodPost:
 		input, err := contract("removeProjectSource")
 		if err != nil {

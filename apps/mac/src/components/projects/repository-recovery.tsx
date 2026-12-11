@@ -16,6 +16,7 @@ type Verification = {
   previousRemote?: string;
   repository?: { id: string; fullName: string };
   matchingSource?: { id: string; name: string };
+  alreadyConnected?: { id: string; name: string; path?: string };
   expectedRemoteKey?: string;
   expectedRevision?: number;
 };
@@ -25,6 +26,7 @@ export type RecoverySelection = { path?: string; previousRemote: string };
 export function RepositoryRecovery({
   source,
   projectId,
+  projectName,
   owner,
   call,
   onClose,
@@ -35,9 +37,10 @@ export function RepositoryRecovery({
 }: {
   source: RepositorySource;
   projectId: string;
+  projectName: string;
   owner: boolean;
   call: RepositoryController["call"];
-  onClose: (selection: RecoverySelection) => void;
+  onClose: (selection?: RecoverySelection) => void;
   onConnected: () => void;
   onGitHub: (selection: RecoverySelection) => void;
   onAddRepository?: () => void;
@@ -48,14 +51,18 @@ export function RepositoryRecovery({
     selection?.previousRemote ?? "",
   );
   const [verification, setVerification] = useState<Verification>();
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<"primary" | "check-again">();
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [repairDetails, setRepairDetails] = useState(Boolean(previousRemote));
   const matching = verification?.matchingSource;
+  const alreadyConnected = verification?.alreadyConnected;
+  const folderPath = alreadyConnected?.path ?? path;
   const found =
     verification?.repository?.fullName ?? verification?.checkoutRemote;
   const state = verification?.state;
+  const busy = pending !== undefined;
+  const needsOwner = state === "needs-owner" && !owner;
   const repairable =
     owner &&
     verification?.state === "repairable" &&
@@ -70,21 +77,24 @@ export function RepositoryRecovery({
         }
       : null;
 
-  async function run(task: () => Promise<void>) {
+  async function run(
+    task: () => Promise<void>,
+    action: NonNullable<typeof pending> = "primary",
+  ) {
     setError("");
     setCopied(false);
-    setBusy(true);
+    setPending(action);
     try {
       await task();
     } catch (error) {
       setError(String(error));
     } finally {
-      setBusy(false);
+      setPending(undefined);
     }
   }
 
   async function verify(folder: string) {
-    setVerification(undefined);
+    if (!needsOwner || folder !== path) setVerification(undefined);
     const result = await call<Verification>("verify-source-folder", {
       projectId,
       sourceId: source.id,
@@ -100,7 +110,7 @@ export function RepositoryRecovery({
       directory: true,
       multiple: false,
       title: "Choose a repository folder",
-      defaultPath: path,
+      defaultPath: folderPath,
     });
     if (!selected) return;
     setPath(selected);
@@ -129,44 +139,65 @@ export function RepositoryRecovery({
     onConnected();
   }
 
+  async function copyOwnerRequest() {
+    const request = [
+      `Could you verify the GitHub repository for the “${source.name}” source in the “${projectName}” Orka project?`,
+      ...(found ? [`My checkout points to ${found}.`] : []),
+      "In Orka, select the project and open Settings → General. Under Source folders, open this source’s options and choose Repair connection (or Locate Folder or Reconnect folder, if shown). Select a checkout. If the repository moved, enter its original GitHub repository to verify the move.",
+      "Please let me know when I can check my folder again.",
+    ].join("\n\n");
+    try {
+      await navigator.clipboard.writeText(request);
+      setCopied(true);
+    } catch {
+      setError("Couldn’t copy the request. Try again.");
+    }
+  }
+
   const canConnect = state === "verified" || repairable || Boolean(matching);
   const canCheck = Boolean(path) && (state !== "different" || repairDetails);
-  const primary = repairable
-    ? "Repair and connect"
-    : matching
-      ? "Connect matching source"
-      : canConnect
-        ? "Connect folder"
-        : !canCheck
-          ? "Choose folder"
-          : state === "unavailable"
-            ? "Retry"
-            : "Check folder";
+  const primary = alreadyConnected
+    ? "Done"
+    : repairable
+      ? "Repair and connect"
+      : matching
+        ? "Connect matching source"
+        : canConnect
+          ? "Connect folder"
+          : needsOwner
+            ? "Copy request for owner"
+            : !canCheck
+              ? "Choose folder"
+              : state === "unavailable"
+                ? "Retry"
+                : "Check folder";
   const originalRemote = verification?.previousRemote ?? previousRemote.trim();
   const movedRemote =
     repairable &&
     originalRemote &&
     originalRemote.toLowerCase() !== repairable.fullName.toLowerCase();
-  const status = matching
-    ? `Matches ${matching.name}.`
-    : state === "verified"
-      ? "Repository matches."
-      : repairable
-        ? previousRemote.trim()
-          ? "Links the repository to this project and keeps shared history."
-          : "Confirm the original repository to link it for the project and keep shared history."
-        : state === "different"
-          ? (verification?.message ??
-            "This folder belongs to a different repository.")
-          : state === "needs-owner"
-            ? owner
-              ? ""
-              : "A project owner needs to verify the original repository."
-            : state === "unavailable"
-              ? "Couldn’t verify this folder."
-              : "";
-  const later = () => {
-    if (!busy) onClose({ path, previousRemote });
+  const status = alreadyConnected
+    ? `Already connected as ${alreadyConnected.name}.`
+    : matching
+      ? `Matches ${matching.name}.`
+      : state === "verified"
+        ? "Repository matches."
+        : repairable
+          ? previousRemote.trim()
+            ? "Links the repository to this project and keeps shared history."
+            : "Confirm the original repository to link it for the project and keep shared history."
+          : state === "different"
+            ? (verification?.message ??
+              "This folder belongs to a different repository.")
+            : needsOwner
+              ? copied
+                ? "Request copied. Send it to a project owner, then check again after they verify the repository."
+                : "Ask a project owner to verify this repository. Check again after they finish."
+              : state === "unavailable"
+                ? "Couldn’t verify this folder."
+                : "";
+  const dismiss = () => {
+    if (!busy) onClose(alreadyConnected ? undefined : { path, previousRemote });
   };
 
   return (
@@ -174,29 +205,46 @@ export function RepositoryRecovery({
       title="Connect repository folder"
       className="repository-dialog"
       closeDisabled={busy}
-      onClose={later}
+      onClose={dismiss}
       error={error}
       fullWidthError
       footer={
         <>
-          <Button size="sm" disabled={busy} onClick={later}>
-            Later
-          </Button>
+          {!alreadyConnected && (
+            <Button size="sm" disabled={busy} onClick={dismiss}>
+              Later
+            </Button>
+          )}
+          {needsOwner && path && (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => void run(() => verify(path), "check-again")}
+            >
+              {pending === "check-again" && <ActivityIndicator />}
+              Check again
+            </Button>
+          )}
           <Button
             size="sm"
             variant="primary"
             disabled={busy}
-            onClick={() =>
-              void run(
-                canConnect
-                  ? connect
-                  : canCheck
-                    ? () => verify(path!)
-                    : chooseFolder,
-              )
+            onClick={
+              alreadyConnected
+                ? dismiss
+                : () =>
+                    void run(
+                      canConnect
+                        ? connect
+                        : needsOwner
+                          ? copyOwnerRequest
+                          : canCheck
+                            ? () => verify(path!)
+                            : chooseFolder,
+                    )
             }
           >
-            {busy && <ActivityIndicator />}
+            {pending === "primary" && <ActivityIndicator />}
             {primary}
           </Button>
         </>
@@ -208,11 +256,11 @@ export function RepositoryRecovery({
             <dt>Source</dt>
             <dd>{source.repository?.fullName ?? source.name}</dd>
           </div>
-          {path && (
+          {folderPath && (
             <div>
               <dt>Folder</dt>
               <dd className="repository-connection-folder">
-                <span>{path}</span>
+                <span>{folderPath}</span>
                 {(canCheck || canConnect) && (
                   <Button
                     size="sm"
@@ -273,26 +321,10 @@ export function RepositoryRecovery({
           Add as separate source
         </Button>
       )}
-      {verification?.state === "needs-owner" && !owner && (
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              await navigator.clipboard.writeText(
-                `Could you check the Git repository for the Orka source “${source.name}”?` +
-                  (found ? ` My checkout points to ${found}.` : ""),
-              );
-              setCopied(true);
-            })
-          }
-        >
-          {copied ? "Copied" : "Copy for owner"}
-        </Button>
-      )}
       {owner &&
         !source.repository &&
         !repairable &&
+        !alreadyConnected &&
         (repairDetails ? (
           <TextField
             label="Original GitHub repository"

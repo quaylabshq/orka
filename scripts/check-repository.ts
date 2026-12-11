@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
+import { mirrorProblems, mirrorReport } from "./cli-mirror.js";
 
 const tracked = execFileSync("git", ["ls-files", "--cached", "-z"], {
   encoding: "utf8",
@@ -35,7 +36,7 @@ assert.equal(
   protocol.integrity,
 );
 assert.ok(
-  !readFileSync("package-lock.json", "utf8").includes("@portable/server-core"),
+  !readFileSync("bun.lock", "utf8").includes("@portable/server-core"),
   "Keep server dependencies in the separate server workspace, outside the desktop dependency graph.",
 );
 const server = JSON.parse(
@@ -68,6 +69,13 @@ assert.deepEqual(
     "packages/server-core/migrations/009_project_tombstones.sql",
     "packages/server-core/migrations/010_unscored_memory_holds.sql",
     "packages/server-core/migrations/015_source_remote_key.sql",
+    "packages/server-core/migrations/027_source_merge.sql",
+    "packages/server-core/migrations/029_inbox.sql",
+    "packages/server-core/migrations/030_inbox_message_metadata.sql",
+    "packages/server-core/migrations/031_inbox_replies.sql",
+    "packages/server-core/migrations/032_inbox_source_agent.sql",
+    "packages/server-core/migrations/033_inbox_agent_identity.sql",
+    "packages/server-core/migrations/035_feedback.sql",
   ],
 );
 assert.equal(
@@ -116,7 +124,7 @@ const forbidden = files.filter((path) => {
     ((name === ".env" || name.startsWith(".env.")) &&
       name !== ".env.example") ||
     /\.(pem|key|p12|pfx|sqlite\w*|db|dump|log|dmg)$/.test(name) ||
-    /(^|\/)(node_modules|target|dist|artifacts|\.runtime|backups|\.orka)\//.test(
+    /(^|\/)(node_modules|target|dist|artifacts|\.runtime|backups|\.orka|\.scratch)\//.test(
       path,
     )
   );
@@ -138,6 +146,7 @@ for (const path of [
   "nested/data.sqlite",
   ".runtime/example.json",
   "artifacts/example.json",
+  ".scratch/capture.png",
 ]) {
   assert.equal(
     spawnSync("git", ["check-ignore", "--no-index", "--quiet", "--", path])
@@ -161,4 +170,7 @@ for (const path of files.filter((path) => /\.(md|html)$/.test(path)))
     !privateMetadata.test(readFileSync(path, "utf8")),
     `Review personal or internal metadata in ${path}`,
   );
+// An app change to code that thencee copies must reach the copy too.
+const mirror = mirrorProblems();
+assert.deepEqual(mirror, [], mirrorReport(mirror));
 console.log(`Repository boundaries passed for ${files.length} source files.`);

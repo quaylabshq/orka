@@ -62,22 +62,26 @@ pub(crate) async fn matching_source(
     }
 }
 
-pub(super) fn review_folders(context: &Context, input: Value) -> Result<Value> {
+pub(super) fn review_folders(db: &rusqlite::Connection, input: Value) -> Result<Value> {
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
     let paths = input["paths"]
         .as_array()
         .filter(|paths| !paths.is_empty() && paths.len() <= 100)
         .ok_or("Choose between 1 and 100 source folders")?;
-    let project = crate::governance::project(&context.database()?, project_id)?;
+    let project = crate::governance::project(db, project_id)?;
     let sources = project["sources"]
         .as_array()
         .ok_or("Project sources are unavailable")?;
+    let projects = db::rows(db, "SELECT value FROM projects", &[])?;
     paths.iter().map(|path| {
         let path = path.as_str().ok_or("Choose a folder")?;
         let root = match sources::selectable_root(path) {
             Ok(root) => root,
             Err(error) => return Ok(json!({"path":path,"state":"verify","message":error})),
         };
+        if let Some(message) = sources::checkout_location_conflict(&projects, project_id, None, &root) {
+            return Ok(json!({"path":path,"state":"blocked","message":message}));
+        }
         let remotes = remote_keys(&root);
         match sources::checkout_source_index(sources, &root, &remotes) {
             Ok(Some(index)) => {
@@ -89,6 +93,52 @@ pub(super) fn review_folders(context: &Context, input: Value) -> Result<Value> {
             Err(error) => Ok(json!({"path":path,"state":"verify","message":error})),
         }
     }).collect::<Result<Vec<_>>>().map(Value::Array)
+}
+
+#[cfg(test)]
+#[test]
+fn folder_review_uses_the_same_location_rules_as_connect() {
+    let fixture = tempfile::tempdir().unwrap();
+    let db = db::open_at(&fixture.path().join("database")).unwrap();
+    let parent = fixture.path().join("workspace");
+    let connected = parent.join("team");
+    let covered = connected.join("notes-app");
+    let independent = parent.join("team-docs");
+    let elsewhere = parent.join("elsewhere");
+    for path in [&covered, &independent, &elsewhere] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let connected = connected.canonicalize().unwrap();
+    let elsewhere = elsewhere.canonicalize().unwrap();
+    db::upsert(
+        &db,
+        "projects",
+        "one",
+        "one",
+        &json!({"id":"one","role":"owner","sources":[{"id":"team","name":"Team","path":connected}]}),
+    )
+    .unwrap();
+    db::upsert(
+        &db,
+        "projects",
+        "two",
+        "two",
+        &json!({"id":"two","role":"owner","sources":[{"id":"elsewhere","path":elsewhere}]}),
+    )
+    .unwrap();
+    let paths = [&covered, &parent, &elsewhere, &connected, &independent];
+    let rows = review_folders(&db, json!({"projectId":"one","paths":paths})).unwrap();
+    for (index, path) in paths[..3].iter().enumerate() {
+        let root = path.canonicalize().unwrap();
+        let error = sources::check_checkout_location(&db, "one", None, &root).unwrap_err();
+        assert_eq!(
+            rows[index],
+            json!({"path":path,"state":"blocked","message":error})
+        );
+    }
+    assert_eq!(rows[3]["state"], "matches");
+    assert_eq!(rows[3]["source"]["id"], "team");
+    assert_eq!(rows[4]["state"], "new");
 }
 
 fn previous_remote(input: &Value) -> Result<Option<String>> {
@@ -257,31 +307,59 @@ pub(super) async fn folder_command(context: &Context, action: &str, input: Value
     let project_id = input["projectId"].as_str().ok_or("Missing project")?;
     let source_id = input["sourceId"].as_str().ok_or("Missing source")?;
     let root = sources::selectable_root(input["path"].as_str().ok_or("Choose a folder")?)?;
-    let previous = previous_remote(&input["previousRemote"])?;
     let repairing = action == "repair-source-folder";
     context.check()?;
     let selected = source(context, project_id, source_id)?;
     let scope = (context.user.as_str(), context.service.as_str());
     let db = context.database()?;
     let mut lookup_alternate = false;
-    if !repairing && previous.is_none() {
+    let previous = if !repairing {
         let project = crate::governance::project(&db, project_id)?;
-        lookup_alternate = project["sources"].as_array().is_some_and(|sources| {
-            sources.iter().any(|source| {
-                source["id"] != source_id
-                    && source["removedAt"].is_null()
-                    && source["repository"]["id"].is_string()
-            })
-        });
-        if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root) {
-            if let Err(message) =
-                sources::check_checkout_location(&db, project_id, alternate["id"].as_str(), &root)
-            {
-                return Ok(json!({"state":"different","message":message}));
-            }
-            return Ok(json!({"state":"different","matchingSource":alternate}));
+        if let Some(connected) = sources::connected_checkout_source(&project, &selected, &root) {
+            let connected_path = connected["path"]
+                .as_str()
+                .map(Path::new)
+                .ok_or("Missing connected folder")?;
+            return Ok(
+                match sources::check_checkout_location(
+                    &db,
+                    project_id,
+                    connected["id"].as_str(),
+                    connected_path,
+                ) {
+                    Ok(()) => json!({"state":"verified","alreadyConnected":{
+                        "id":connected["id"],"name":connected["name"],"path":connected["path"]
+                    }}),
+                    Err(message) => json!({"state":"different","message":message}),
+                },
+            );
         }
-    }
+        let previous = previous_remote(&input["previousRemote"])?;
+        if previous.is_none() {
+            lookup_alternate = project["sources"].as_array().is_some_and(|sources| {
+                sources.iter().any(|source| {
+                    source["id"] != source_id
+                        && sources::is_active_source(source)
+                        && source["repository"]["id"].is_string()
+                })
+            });
+            if let Some(alternate) = sources::alternate_checkout_source(&project, source_id, &root)
+            {
+                if let Err(message) = sources::check_checkout_location(
+                    &db,
+                    project_id,
+                    alternate["id"].as_str(),
+                    &root,
+                ) {
+                    return Ok(json!({"state":"different","message":message}));
+                }
+                return Ok(json!({"state":"different","matchingSource":alternate}));
+            }
+        }
+        previous
+    } else {
+        previous_remote(&input["previousRemote"])?
+    };
     let location = sources::check_checkout_location(&db, project_id, Some(source_id), &root);
     drop(db);
     let mut reply = match location {

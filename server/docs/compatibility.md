@@ -36,6 +36,13 @@ distinguish a purge from lost membership. Both
 editions share this implementation, and the versioned protocol package exports
 the tombstone entry as `projectTombstone`.
 
+## Retired environment sharing
+
+The hosted and self-hosted server remove `GET /v2/env/capabilities` and
+`POST /v2/env/action`. Earlier clients lose access to the retired workflow.
+This change preserves stored ciphertext, existing schema and historical migrations.
+Ordinary process configuration and dotenv-file sharing restrictions still apply.
+
 ## Recoverable project deletion
 
 `softDelete: 1` in `/v2/projects/capabilities` identifies recoverable project
@@ -51,12 +58,60 @@ the receipt immediately instead of waiting for a background catalog refresh.
 Retries return the original receipt and markers, even after a later operation
 changes the project again. Purge receipts have no remaining lifecycle markers.
 
+## Pi session snapshots
+
+`piSessions: 1` in `/v2/projects/capabilities` advertises support for Pi
+session snapshots. Native snapshots use `source: "pi"`, a `pi/` logical path,
+and one non-executable `session.jsonl` file. New server-created copies use
+`pi/<resourceId>`. Existing copies under `copies/<resourceId>` can still be edited
+and removed. The service validates Pi tree formats (versions 2 and 3)
+before accepting a snapshot. The reader follows the last persisted entry back
+to the root and returns readable user and assistant messages from that branch.
+The original snapshot retains all branches. The reader never opens
+`parentSession` paths.
+
+Clients can use `provider: "pi"` with `list_sessions` and read the conversation
+with `fetch_resource`. Deploy the server before enabling Pi uploads. The
+capability only describes server support, not whether every desktop client in
+an existing project can read or sync Pi sessions.
+
+## OpenCode and Antigravity session snapshots
+
+`openCodeSessions: 1` and `antigravitySessions: 1` in
+`/v2/projects/capabilities` advertise support for these snapshots. Each uses
+`source: "opencode"` or `source: "antigravity"`, a logical path under a
+matching `opencode/` or `antigravity/` prefix, and one non-executable
+`session.jsonl` file. Server-created copies keep that prefix
+(`opencode/<resourceId>`, `antigravity/<resourceId>`). The service validates the
+format before accepting a snapshot, a copy or a conflict resolution.
+
+An OpenCode snapshot is the session's export, one record per line. The first
+record is `{"type":"opencode.session","version":1,"id":"ses_…","cwd":"/abs","info":{…}}`.
+`info` is the exported session info, and its `id` and `location.directory`
+must match the header. Every later record is
+`{"type":"opencode.message","message":{…}}` with the exported message and its unique
+`id` and `type`. The reader returns user `text` and assistant `text` parts.
+Reasoning, tool, synthetic, system and idle records stay in the snapshot.
+
+Antigravity stores conversations as protobuf steps, so the desktop decodes the
+steps it understands into redactable JSON and the snapshot is readable rather
+than resumable. The first record is
+`{"type":"antigravity.conversation","version":1,"id":"<uuid>","cwd":"/abs","surface":"app"|"cli"|"ide"}`.
+Each later record is an `antigravity.step` with a strictly increasing integer `index` and a
+`role` of `user`, `assistant` or `tool`. The reader returns user and assistant
+`text`.
+
+Clients can filter `list_sessions` with `provider: "opencode"` or
+`provider: "antigravity"` and read the conversation with `fetch_resource`.
+Deploy the server before the desktop uploads these snapshots. As with Pi, the
+capability describes server support only.
+
 ## Latest complete session snapshots
 
 `sessionLatestOnly: 1` in `/v2/projects/capabilities` advertises latest-only
 session storage and exact cached-session copying. Each session keeps its current
 complete native transcript and lineage, while superseded session snapshots are
-removed. Memory, plan, skill and encrypted ENV revision histories are unchanged.
+removed. Memory, plan and skill revision histories are unchanged.
 Unresolved session conflicts and pending reviews retain their candidate files.
 Session requests to `get_resource_history` and `compare_revisions` return an
 explicit latest-only error after normal authorization; use `fetch_resource` to
@@ -144,7 +199,7 @@ service origins. Remote MCP transport is no longer served. PostgreSQL integratio
 starts the production executable and
 verifies that SIGTERM drains an authenticated request before closing the pool
 and exiting. These checks supplement the HTTP, authorization, migration,
-encrypted ENV, sync and final-image suites; credential-dependent provider and
+sync and final-image suites; credential-dependent provider and
 native multi-Mac acceptance still require their configured environments.
 
 ## GitHub repository connections
@@ -317,7 +372,7 @@ compatible servers support personal names; shared renaming reports an explicit
 upgrade requirement. Production acceptance is recorded in the deployment receipt.
 
 The 0.5.0 source-folder model adds shared source descriptors and repository-scoped
-resource identity, signed ENV source identity, and native folder mapping. Existing
+resource identity and native folder mapping. Existing
 projects require the explicit server and per-Mac cache migrations documented in
 [project sources](project-sources.md). Coordinate desktop and API upgrades; older
 clients are outside this model's support contract. Both editions share schema 006,
@@ -325,8 +380,8 @@ the source API, and scoped authorization. Local candidate packages are distinct
 from a published or deployed release.
 
 New governed projects default to member editing and publication of instructions,
-memories, skills, plans and sessions. The existing ENV read/suggest rule, owner-only
-sharing management and creator-only session mutation are preserved. Both editions
+memories, skills, plans and sessions. Owner-only sharing management and
+creator-only session mutation are preserved. Both editions
 use the canonical protocol defaults through the shared store. No wire change,
 database migration or desktop update is required; the behavior takes effect when
 the updated backend is released and deployed. Existing saved policies are retained.
@@ -347,7 +402,7 @@ records and clears sharing delegation while preserving file access modes. Earlie
 clients may still read these modes, but attempts to delegate sharing are rejected.
 The current desktop removes file ACL editing and uses category access with one
 additions checkbox. Both OSS and managed entry points consume the same migration
-and core. No deployment settings or ENV encryption formats change.
+and core. Deployment settings are unchanged.
 
 The 0.4.1 candidate adds account display names to the existing member catalog and
 category access requests. Collection requests require 0.4.1 on the server; prior
@@ -371,12 +426,11 @@ release acceptance work.
 
 The 0.3.0 candidate adds JEV memory consolidation and optional `event.memoryResolutions` metadata while preserving v2 request/resource formats. No migration is required. Earlier clients ignore additive event fields and already retry HTTP 503 without dropping their queued edit. Operators must configure `JEV_API_KEY` for replacements or explicitly defer them with `MEMORY_JEV_ENABLED=false`. Both editions share the implementation; see [memory consolidation](memory-consolidation.md).
 
-Backend 0.2.0 extracts the previous Orka server without changing `/v2` resource, sync, encrypted ENV or native command formats. Both images use the same protocol 0.2.0, migration files and GoTrue v2.196.0.
+Backend 0.2.0 extracts the previous Orka server without changing `/v2` resource, sync or native command formats. Both images use the same protocol 0.2.0, migration files and GoTrue v2.196.0.
 
 | Consumer                                  | Backend                        | Validation                                                                                                    |
 | ----------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | Current `orka` onboarding branch          | OSS and managed 0.2.0          | Native stack test for email/code/PKCE, cache isolation, password, sync/conflicts, retries, daemon and restore |
-| Current `orka`                            | Packaged core/protocol 0.2.0   | PostgreSQL integration and three-native-client encrypted ENV/UI tests                                         |
 | Earlier password/default-callback clients | 0.2.0                          | Original route contracts retained; direct verify remains available, password is on by default                 |
 | Current `orka`                            | Previous password-only service | Capability fallback and existing native auth tests                                                            |
 

@@ -189,7 +189,10 @@
             "enum": [
               "shared",
               "claude",
-              "codex"
+              "codex",
+              "pi",
+              "opencode",
+              "antigravity"
             ]
           },
           "logicalPath": {
@@ -355,1327 +358,6 @@
     "type": "string",
     "pattern": "^[a-f0-9]{64}$"
   },
-  "envApproval": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "request": {
-        "type": "object",
-        "properties": {
-          "format": {
-            "type": "number",
-            "const": 1
-          },
-          "projectId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "setId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "device": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "owner": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100,
-                "x-orka-trim": true
-              },
-              "encryptionKey": {
-                "type": "string",
-                "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-              },
-              "signingKey": {
-                "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
-              }
-            },
-            "required": [
-              "id",
-              "owner",
-              "name",
-              "encryptionKey",
-              "signingKey"
-            ],
-            "additionalProperties": false
-          },
-          "nonce": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "expiresAt": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "format",
-          "projectId",
-          "setId",
-          "device",
-          "nonce",
-          "expiresAt"
-        ],
-        "additionalProperties": false
-      },
-      "signature": {
-        "type": "string",
-        "pattern": "^[a-f0-9]{128}$"
-      }
-    },
-    "required": [
-      "request",
-      "signature"
-    ],
-    "additionalProperties": false
-  },
-  "envCall": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "format": {
-        "type": "number",
-        "const": 1
-      },
-      "deviceId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "time": {
-        "type": "integer",
-        "minimum": -9007199254740991,
-        "maximum": 9007199254740991
-      },
-      "nonce": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "operation": {
-        "type": "string",
-        "enum": [
-          "enroll",
-          "directory",
-          "list",
-          "read",
-          "mutate"
-        ]
-      },
-      "input": {}
-    },
-    "required": [
-      "format",
-      "deviceId",
-      "time",
-      "nonce",
-      "operation",
-      "input"
-    ],
-    "additionalProperties": false
-  },
-  "envDevice": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "id": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "owner": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "name": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 100,
-        "x-orka-trim": true
-      },
-      "encryptionKey": {
-        "type": "string",
-        "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-      },
-      "signingKey": {
-        "type": "string",
-        "pattern": "^[a-f0-9]{64}$"
-      }
-    },
-    "required": [
-      "id",
-      "owner",
-      "name",
-      "encryptionKey",
-      "signingKey"
-    ],
-    "additionalProperties": false
-  },
-  "envHeader": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "manifest": {
-        "type": "object",
-        "properties": {
-          "format": {
-            "type": "number",
-            "const": 1
-          },
-          "projectId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "sourceId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "setId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100,
-            "x-orka-trim": true
-          },
-          "creator": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "accessRevision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "grants": {
-            "minItems": 1,
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            }
-          },
-          "devices": {
-            "minItems": 1,
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "owner": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "name": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100,
-                  "x-orka-trim": true
-                },
-                "encryptionKey": {
-                  "type": "string",
-                  "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                },
-                "signingKey": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
-              },
-              "required": [
-                "id",
-                "owner",
-                "name",
-                "encryptionKey",
-                "signingKey"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "approvals": {
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "request": {
-                  "type": "object",
-                  "properties": {
-                    "format": {
-                      "type": "number",
-                      "const": 1
-                    },
-                    "projectId": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "setId": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "device": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "owner": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "name": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100,
-                          "x-orka-trim": true
-                        },
-                        "encryptionKey": {
-                          "type": "string",
-                          "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                        },
-                        "signingKey": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "owner",
-                        "name",
-                        "encryptionKey",
-                        "signingKey"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "nonce": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "expiresAt": {
-                      "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "format",
-                    "projectId",
-                    "setId",
-                    "device",
-                    "nonce",
-                    "expiresAt"
-                  ],
-                  "additionalProperties": false
-                },
-                "signature": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{128}$"
-                }
-              },
-              "required": [
-                "request",
-                "signature"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "authorDeviceId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "previousHash": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
-              },
-              {
-                "type": "string",
-                "const": ""
-              }
-            ]
-          },
-          "ciphertextHash": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "deleted": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "format",
-          "projectId",
-          "setId",
-          "name",
-          "creator",
-          "revision",
-          "accessRevision",
-          "grants",
-          "devices",
-          "approvals",
-          "authorDeviceId",
-          "previousHash",
-          "ciphertextHash",
-          "deleted"
-        ],
-        "additionalProperties": false,
-        "x-orka-refinement": "envManifest"
-      },
-      "signature": {
-        "type": "string",
-        "pattern": "^[a-f0-9]{128}$"
-      }
-    },
-    "required": [
-      "manifest",
-      "signature"
-    ],
-    "additionalProperties": false
-  },
-  "envManifest": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "format": {
-        "type": "number",
-        "const": 1
-      },
-      "projectId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "sourceId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "setId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "name": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 100,
-        "x-orka-trim": true
-      },
-      "creator": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "revision": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 9007199254740991
-      },
-      "accessRevision": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 9007199254740991
-      },
-      "grants": {
-        "minItems": 1,
-        "maxItems": 100,
-        "type": "array",
-        "items": {
-          "type": "string",
-          "format": "uuid",
-          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-        }
-      },
-      "devices": {
-        "minItems": 1,
-        "maxItems": 200,
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "owner": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "name": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100,
-              "x-orka-trim": true
-            },
-            "encryptionKey": {
-              "type": "string",
-              "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-            },
-            "signingKey": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
-            }
-          },
-          "required": [
-            "id",
-            "owner",
-            "name",
-            "encryptionKey",
-            "signingKey"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "approvals": {
-        "maxItems": 200,
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "request": {
-              "type": "object",
-              "properties": {
-                "format": {
-                  "type": "number",
-                  "const": 1
-                },
-                "projectId": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "setId": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "device": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "owner": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "name": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 100,
-                      "x-orka-trim": true
-                    },
-                    "encryptionKey": {
-                      "type": "string",
-                      "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                    },
-                    "signingKey": {
-                      "type": "string",
-                      "pattern": "^[a-f0-9]{64}$"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "owner",
-                    "name",
-                    "encryptionKey",
-                    "signingKey"
-                  ],
-                  "additionalProperties": false
-                },
-                "nonce": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "expiresAt": {
-                  "type": "integer",
-                  "exclusiveMinimum": 0,
-                  "maximum": 9007199254740991
-                }
-              },
-              "required": [
-                "format",
-                "projectId",
-                "setId",
-                "device",
-                "nonce",
-                "expiresAt"
-              ],
-              "additionalProperties": false
-            },
-            "signature": {
-              "type": "string",
-              "pattern": "^[a-f0-9]{128}$"
-            }
-          },
-          "required": [
-            "request",
-            "signature"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "authorDeviceId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "previousHash": {
-        "anyOf": [
-          {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          {
-            "type": "string",
-            "const": ""
-          }
-        ]
-      },
-      "ciphertextHash": {
-        "type": "string",
-        "pattern": "^[a-f0-9]{64}$"
-      },
-      "deleted": {
-        "type": "boolean"
-      }
-    },
-    "required": [
-      "format",
-      "projectId",
-      "setId",
-      "name",
-      "creator",
-      "revision",
-      "accessRevision",
-      "grants",
-      "devices",
-      "approvals",
-      "authorDeviceId",
-      "previousHash",
-      "ciphertextHash",
-      "deleted"
-    ],
-    "additionalProperties": false,
-    "x-orka-refinement": "envManifest"
-  },
-  "envMutation": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "requestId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "expectedRevision": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 9007199254740991
-      },
-      "expectedAccessRevision": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 9007199254740991
-      },
-      "version": {
-        "type": "object",
-        "properties": {
-          "manifest": {
-            "type": "object",
-            "properties": {
-              "format": {
-                "type": "number",
-                "const": 1
-              },
-              "projectId": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "sourceId": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "setId": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "name": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100,
-                "x-orka-trim": true
-              },
-              "creator": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "revision": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "accessRevision": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "grants": {
-                "minItems": 1,
-                "maxItems": 100,
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                }
-              },
-              "devices": {
-                "minItems": 1,
-                "maxItems": 200,
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "owner": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "name": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 100,
-                      "x-orka-trim": true
-                    },
-                    "encryptionKey": {
-                      "type": "string",
-                      "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                    },
-                    "signingKey": {
-                      "type": "string",
-                      "pattern": "^[a-f0-9]{64}$"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "owner",
-                    "name",
-                    "encryptionKey",
-                    "signingKey"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "approvals": {
-                "maxItems": 200,
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "request": {
-                      "type": "object",
-                      "properties": {
-                        "format": {
-                          "type": "number",
-                          "const": 1
-                        },
-                        "projectId": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "setId": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "device": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string",
-                              "format": "uuid",
-                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                            },
-                            "owner": {
-                              "type": "string",
-                              "format": "uuid",
-                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                            },
-                            "name": {
-                              "type": "string",
-                              "minLength": 1,
-                              "maxLength": 100,
-                              "x-orka-trim": true
-                            },
-                            "encryptionKey": {
-                              "type": "string",
-                              "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                            },
-                            "signingKey": {
-                              "type": "string",
-                              "pattern": "^[a-f0-9]{64}$"
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "owner",
-                            "name",
-                            "encryptionKey",
-                            "signingKey"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "nonce": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "expiresAt": {
-                          "type": "integer",
-                          "exclusiveMinimum": 0,
-                          "maximum": 9007199254740991
-                        }
-                      },
-                      "required": [
-                        "format",
-                        "projectId",
-                        "setId",
-                        "device",
-                        "nonce",
-                        "expiresAt"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "signature": {
-                      "type": "string",
-                      "pattern": "^[a-f0-9]{128}$"
-                    }
-                  },
-                  "required": [
-                    "request",
-                    "signature"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "authorDeviceId": {
-                "type": "string",
-                "format": "uuid",
-                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-              },
-              "previousHash": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^[a-f0-9]{64}$"
-                  },
-                  {
-                    "type": "string",
-                    "const": ""
-                  }
-                ]
-              },
-              "ciphertextHash": {
-                "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
-              },
-              "deleted": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "format",
-              "projectId",
-              "setId",
-              "name",
-              "creator",
-              "revision",
-              "accessRevision",
-              "grants",
-              "devices",
-              "approvals",
-              "authorDeviceId",
-              "previousHash",
-              "ciphertextHash",
-              "deleted"
-            ],
-            "additionalProperties": false,
-            "x-orka-refinement": "envManifest"
-          },
-          "signature": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{128}$"
-          },
-          "ciphertext": {
-            "type": "string",
-            "maxLength": 1600000,
-            "pattern": "^[A-Za-z0-9+/]*={0,2}$"
-          }
-        },
-        "required": [
-          "manifest",
-          "signature",
-          "ciphertext"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "required": [
-      "requestId",
-      "expectedRevision",
-      "expectedAccessRevision",
-      "version"
-    ],
-    "additionalProperties": false
-  },
-  "envRequest": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "format": {
-        "type": "number",
-        "const": 1
-      },
-      "projectId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "setId": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "device": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "owner": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100,
-            "x-orka-trim": true
-          },
-          "encryptionKey": {
-            "type": "string",
-            "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-          },
-          "signingKey": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          }
-        },
-        "required": [
-          "id",
-          "owner",
-          "name",
-          "encryptionKey",
-          "signingKey"
-        ],
-        "additionalProperties": false
-      },
-      "nonce": {
-        "type": "string",
-        "format": "uuid",
-        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-      },
-      "expiresAt": {
-        "type": "integer",
-        "exclusiveMinimum": 0,
-        "maximum": 9007199254740991
-      }
-    },
-    "required": [
-      "format",
-      "projectId",
-      "setId",
-      "device",
-      "nonce",
-      "expiresAt"
-    ],
-    "additionalProperties": false
-  },
-  "envSignedCall": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "call": {
-        "type": "object",
-        "properties": {
-          "format": {
-            "type": "number",
-            "const": 1
-          },
-          "deviceId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "time": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "nonce": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "operation": {
-            "type": "string",
-            "enum": [
-              "enroll",
-              "directory",
-              "list",
-              "read",
-              "mutate"
-            ]
-          },
-          "input": {}
-        },
-        "required": [
-          "format",
-          "deviceId",
-          "time",
-          "nonce",
-          "operation",
-          "input"
-        ],
-        "additionalProperties": false
-      },
-      "signature": {
-        "type": "string",
-        "pattern": "^[a-f0-9]{128}$"
-      }
-    },
-    "required": [
-      "call",
-      "signature"
-    ],
-    "additionalProperties": false
-  },
-  "envVersion": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "manifest": {
-        "type": "object",
-        "properties": {
-          "format": {
-            "type": "number",
-            "const": 1
-          },
-          "projectId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "sourceId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "setId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100,
-            "x-orka-trim": true
-          },
-          "creator": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "revision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "accessRevision": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "grants": {
-            "minItems": 1,
-            "maxItems": 100,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            }
-          },
-          "devices": {
-            "minItems": 1,
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "owner": {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                "name": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100,
-                  "x-orka-trim": true
-                },
-                "encryptionKey": {
-                  "type": "string",
-                  "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                },
-                "signingKey": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
-                }
-              },
-              "required": [
-                "id",
-                "owner",
-                "name",
-                "encryptionKey",
-                "signingKey"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "approvals": {
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "request": {
-                  "type": "object",
-                  "properties": {
-                    "format": {
-                      "type": "number",
-                      "const": 1
-                    },
-                    "projectId": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "setId": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "device": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "owner": {
-                          "type": "string",
-                          "format": "uuid",
-                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                        },
-                        "name": {
-                          "type": "string",
-                          "minLength": 1,
-                          "maxLength": 100,
-                          "x-orka-trim": true
-                        },
-                        "encryptionKey": {
-                          "type": "string",
-                          "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
-                        },
-                        "signingKey": {
-                          "type": "string",
-                          "pattern": "^[a-f0-9]{64}$"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "owner",
-                        "name",
-                        "encryptionKey",
-                        "signingKey"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "nonce": {
-                      "type": "string",
-                      "format": "uuid",
-                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                    },
-                    "expiresAt": {
-                      "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991
-                    }
-                  },
-                  "required": [
-                    "format",
-                    "projectId",
-                    "setId",
-                    "device",
-                    "nonce",
-                    "expiresAt"
-                  ],
-                  "additionalProperties": false
-                },
-                "signature": {
-                  "type": "string",
-                  "pattern": "^[a-f0-9]{128}$"
-                }
-              },
-              "required": [
-                "request",
-                "signature"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "authorDeviceId": {
-            "type": "string",
-            "format": "uuid",
-            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-          },
-          "previousHash": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
-              },
-              {
-                "type": "string",
-                "const": ""
-              }
-            ]
-          },
-          "ciphertextHash": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "deleted": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "format",
-          "projectId",
-          "setId",
-          "name",
-          "creator",
-          "revision",
-          "accessRevision",
-          "grants",
-          "devices",
-          "approvals",
-          "authorDeviceId",
-          "previousHash",
-          "ciphertextHash",
-          "deleted"
-        ],
-        "additionalProperties": false,
-        "x-orka-refinement": "envManifest"
-      },
-      "signature": {
-        "type": "string",
-        "pattern": "^[a-f0-9]{128}$"
-      },
-      "ciphertext": {
-        "type": "string",
-        "maxLength": 1600000,
-        "pattern": "^[A-Za-z0-9+/]*={0,2}$"
-      }
-    },
-    "required": [
-      "manifest",
-      "signature",
-      "ciphertext"
-    ],
-    "additionalProperties": false
-  },
   "file": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -1798,6 +480,33 @@
     "additionalProperties": false,
     "x-orka-refinement": "memoryMetadata"
   },
+  "mergeProjectSource": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      },
+      "sourceId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      },
+      "targetSourceId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+      }
+    },
+    "required": [
+      "projectId",
+      "sourceId",
+      "targetSourceId"
+    ],
+    "additionalProperties": false
+  },
   "policyClassSchema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "string",
@@ -1806,8 +515,7 @@
       "memory",
       "skill",
       "plan",
-      "session",
-      "env"
+      "session"
     ]
   },
   "projectLifecycleAction": {
@@ -2016,37 +724,6 @@
           "create"
         ],
         "additionalProperties": false
-      },
-      "env": {
-        "type": "object",
-        "properties": {
-          "mode": {
-            "type": "string",
-            "enum": [
-              "hidden",
-              "read",
-              "suggest",
-              "publish"
-            ]
-          },
-          "canShare": {
-            "default": false,
-            "type": "boolean"
-          },
-          "create": {
-            "type": "string",
-            "enum": [
-              "hidden",
-              "suggest",
-              "publish"
-            ]
-          }
-        },
-        "required": [
-          "mode",
-          "create"
-        ],
-        "additionalProperties": false
       }
     },
     "required": [
@@ -2054,8 +731,7 @@
       "memory",
       "skill",
       "plan",
-      "session",
-      "env"
+      "session"
     ],
     "additionalProperties": false
   },
@@ -2078,6 +754,11 @@
         "type": "string",
         "format": "date-time",
         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+      },
+      "mergedIntoSourceId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
       },
       "remoteKey": {
         "type": "string",
@@ -2395,7 +1076,10 @@
         "enum": [
           "shared",
           "claude",
-          "codex"
+          "codex",
+          "pi",
+          "opencode",
+          "antigravity"
         ]
       },
       "logicalPath": {
@@ -2702,7 +1386,10 @@
             "enum": [
               "shared",
               "claude",
-              "codex"
+              "codex",
+              "pi",
+              "opencode",
+              "antigravity"
             ]
           },
           "logicalPath": {
@@ -2837,6 +1524,49 @@
     "format": "uuid",
     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
   },
+  "mcp:get-feedback": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "category": {
+        "type": "string",
+        "enum": [
+          "bug",
+          "missing_feature",
+          "blocker",
+          "other"
+        ]
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 8000,
+        "x-orka-trim": true
+      },
+      "tool": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 100,
+        "x-orka-trim": true
+      },
+      "context": {
+        "type": "string",
+        "maxLength": 2000,
+        "x-orka-trim": true
+      },
+      "requestId": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+        "description": "Stable retry ID. Reuse only with identical arguments."
+      }
+    },
+    "required": [
+      "category",
+      "text"
+    ],
+    "additionalProperties": false
+  },
   "mcp:list_projects": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -2944,7 +1674,10 @@
         "type": "string",
         "enum": [
           "codex",
-          "claude"
+          "claude",
+          "pi",
+          "opencode",
+          "antigravity"
         ]
       },
       "query": {

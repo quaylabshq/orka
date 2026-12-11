@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -29,8 +30,9 @@ import React, {
   useState,
 } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
 import { invoke } from "../platform/product-command.js";
+import { fileManagerAction } from "../platform/file-manager.js";
 import type {
   Project,
   ProjectResource,
@@ -48,18 +50,26 @@ import { Button } from "../ui/button.js";
 import { Icon } from "../ui/icon.js";
 import { MarkdownMarkIcon } from "../ui/icons.js";
 import { SessionLauncher } from "../sessions/session-launcher.js";
+import { SessionMessagesQuery } from "../sessions/use-session-messages.js";
 import type {
   ResourceComparison,
   ResourceView,
 } from "../reader/use-resource-view.js";
 import { sourcePath } from "../projects/project-sources.js";
+import { inactiveReason } from "../projects/project-inactive.js";
+import { isSnapshotSource, sourceName } from "../projects/source-label.js";
 import { skillReviewState } from "../skills/skill-review-state.js";
-import { useResourceActions, type Run } from "./use-resource-actions.js";
+import {
+  sessionTool,
+  useResourceActions,
+  type Run,
+} from "./use-resource-actions.js";
 import { QueuedUploadReview } from "../sharing/queued-upload-review.js";
 import { ArtifactLinkDialog } from "./artifact-link-dialog.js";
 import { BrowserHandoffDialog } from "../sharing/browser-handoff-dialog.js";
 import { PrivateCloudDialog } from "../sharing/private-cloud-dialog.js";
 import { useWorkspaceScope } from "../platform/workspace-cache.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import {
   fileSize,
   ShareDialog,
@@ -108,17 +118,25 @@ interface ResourceMenuContextValue {
 const ResourceMenuContext = createContext<ResourceMenuContextValue | null>(
   null,
 );
-const identity = (resource: ProjectResource) =>
-  JSON.stringify([
+const isSnapshotSession = (resource: ProjectResource) =>
+  resource.kind === "session" && isSnapshotSource(resource.source);
+
+// A Pi, OpenCode or Antigravity session row exposes Orka's private copy of the
+// live session, not the shared snapshot. Later private turns must not
+// invalidate a review of that snapshot.
+const identity = (resource: ProjectResource) => {
+  const snapshot = isSnapshotSession(resource);
+  return JSON.stringify([
     resource.projectId,
     resource.resourceId,
     Boolean(resource.oversizedLocalSession),
-    resource.source === "pi"
+    snapshot
       ? (resource.sharedRevision ?? resource.revision)
       : resource.revision,
-    resource.source === "pi" ? null : resource.hash,
-    resource.source === "pi" ? null : resource.files,
+    snapshot ? null : resource.hash,
+    snapshot ? null : resource.files,
   ]);
+};
 
 const resourceKey = (resource: ProjectResource) =>
   `${resource.projectId}/${resource.resourceId}`;
@@ -130,7 +148,7 @@ export function canDeleteSharedResource(
 ) {
   if (
     resource.local ||
-    (resource.localChanges && resource.source !== "pi") ||
+    (resource.localChanges && !isSnapshotSession(resource)) ||
     resource.revision < 1 ||
     resource.deleted
   )
@@ -178,6 +196,19 @@ export function ResourceMenuProvider({
   onOpenHandoffs?: () => void;
   children: React.ReactNode;
 }) {
+  const queryClient = useContext(QueryClientContext);
+  const workspaceScope = useWorkspaceScope();
+  const markConversationStale = useCallback(
+    (resourceId: string) => {
+      if (!queryClient) return;
+      void SessionMessagesQuery.markConversationStale(
+        queryClient,
+        workspaceScope,
+        resourceId,
+      );
+    },
+    [queryClient, workspaceScope],
+  );
   const currentResources = useRef(resources);
   currentResources.current = resources;
   const scope = useRef(props.scope);
@@ -201,6 +232,7 @@ export function ResourceMenuProvider({
     privateCloud: boolean;
     teamCompactSessions: boolean;
     browserHandoffSkills: boolean;
+    browserHandoffProjects: boolean;
   } | null>(null);
   useEffect(() => {
     if (!account || !service) {
@@ -214,6 +246,7 @@ export function ResourceMenuProvider({
       privateCloud?: number;
       teamCompactSessions?: number;
       browserHandoffSkills?: number;
+      browserHandoffProjects?: number;
       auth?: { browserOrigin?: string };
     }>("auth_capabilities", { apiUrl: service })
       .then((instance) => {
@@ -231,6 +264,7 @@ export function ResourceMenuProvider({
           privateCloud: instance?.privateCloud === 1,
           teamCompactSessions: instance?.teamCompactSessions === 1,
           browserHandoffSkills: instance?.browserHandoffSkills === 1,
+          browserHandoffProjects: instance?.browserHandoffProjects === 1,
         });
       })
       .catch(() => {});
@@ -288,6 +322,15 @@ export function ResourceMenuProvider({
   const requestedArtifact =
     request?.kind === "public-link"
       ? sharedArtifact(request.resource)
+      : undefined;
+  const handoffProject =
+    request?.kind === "browser-handoff" &&
+    currentCapabilities?.browserHandoffProjects
+      ? props.state.projects.find(
+          (project) =>
+            project.id === request.resource.projectId &&
+            !inactiveReason(project),
+        )
       : undefined;
   const isCurrent = (resource: ProjectResource) =>
     active.current &&
@@ -368,6 +411,11 @@ export function ResourceMenuProvider({
               uploadId: request.upload.id,
             }}
             title={request.upload.title ?? "Queued upload"}
+            consumer={isConsumer(
+              props.state.projects.find(
+                (project) => project.id === request.upload.project,
+              ),
+            )}
             stale={
               !props.state.outbox.some(
                 (upload) =>
@@ -412,7 +460,9 @@ export function ResourceMenuProvider({
             sessionSelection={request.sessionSelection ?? undefined}
             linkOrigin={browserHandoffOrigin}
             supportsSkills={currentCapabilities?.browserHandoffSkills ?? false}
+            project={handoffProject}
             stale={!hasHandoffSession(request.resource)}
+            onConversationStale={markConversationStale}
             onOpenHandoffs={onOpenHandoffs}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
@@ -430,6 +480,12 @@ export function ResourceMenuProvider({
             accountId={account}
             serviceOrigin={service}
             stale={!isCurrent(request.resource)}
+            savingOff={
+              props.state.projects.find(
+                (project) => project.id === request.resource.projectId,
+              )?.privateSaving === false
+            }
+            onRefresh={() => void props.onRefresh()}
             onClose={() => setRequest(null)}
             onCloseAutoFocus={(event) =>
               restoreResourceFocus(event, request.resource.resourceId)
@@ -632,6 +688,7 @@ function ResourceMenuTarget({
   ];
   if (
     !oversized &&
+    !isConsumer(project) &&
     (resource.local || resource.localChanges) &&
     resource.sharing !== "queued" &&
     resource.sharing !== "approval" &&
@@ -648,11 +705,14 @@ function ResourceMenuTarget({
       onSelect: () => context.request("share", resource),
     });
   if (resource.kind === "session") {
-    if (!oversized)
+    if (!oversized && sessionTool(resource.source))
       items.push({
         id: "launch",
         icon: GitForkIcon,
-        label: "Continue or fork in…",
+        label:
+          resource.source === "antigravity"
+            ? "Start in Antigravity…"
+            : "Continue or fork in…",
         disabled: context.busy,
         onSelect: () =>
           context.request("launch", resource, { sessionSelection }),
@@ -670,7 +730,7 @@ function ResourceMenuTarget({
             "session_prompt_copied",
           ),
       });
-    if (!oversized && shared && !resource.localChanges)
+    if (!oversized && shared && !resource.localChanges && !isConsumer(project))
       items.push({
         id: "copy",
         label: "Create copy",
@@ -747,7 +807,7 @@ function ResourceMenuTarget({
     secondary.push({
       id: "reveal",
       icon: FolderIcon,
-      label: "Show in Finder",
+      label: fileManagerAction(context.state.platform),
       disabled: context.busy,
       onSelect: () =>
         void context.act(
@@ -845,14 +905,19 @@ function ResourceMenuTarget({
     !resource.deleted &&
     !oversized &&
     resource.owner === context.state.user
-  )
+  ) {
+    const off = project.privateSaving === false;
     items.push({
       id: "private-cloud",
       icon: CloudIcon,
-      label: "Save to Private Cloud…",
-      disabled: context.busy,
+      label: shared ? "Save a private copy…" : "Save as Only me…",
+      disabled: context.busy || off,
+      reason: off
+        ? "The Owner turned off Only me saves for this project"
+        : undefined,
       onSelect: () => context.request("private-cloud", resource),
     });
+  }
   const configureAction = (item: ItemMenuAction): ItemMenuAction => ({
     ...item,
     group: actionGroups[item.id] ?? "item",
@@ -1022,7 +1087,10 @@ function SessionLaunchDialog({
   context: ResourceMenuContextValue;
   onClose: () => void;
 }) {
-  const title = "Continue or fork session";
+  const title =
+    resource.source === "antigravity"
+      ? "Start in Antigravity"
+      : "Continue or fork session";
   const project = context.state.projects.find(
     (item) => item.id === resource.projectId,
   );
@@ -1182,8 +1250,8 @@ function ResourceCommandDialog({
         return;
       }
       context.onNotice(
-        resource.source === "pi"
-          ? "Snapshot removed from shared history. The Pi session on its Mac is unchanged."
+        isSnapshotSession(resource)
+          ? `Snapshot removed from shared history. The ${sourceName(resource.source)} ${resource.source === "antigravity" ? "conversation" : "session"} on its Mac is unchanged.`
           : "Shared item deleted. Local copies follow sync and review rules.",
       );
       finished = true;

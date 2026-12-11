@@ -1,6 +1,6 @@
 use crate::{
     db::{self, Result},
-    global_skills, indexer, native, packages, projects, selective_sharing, sources, sync,
+    global_skills, indexer, packages, projects, selective_sharing, sources, sync,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -150,6 +150,14 @@ pub(crate) fn retry(db: &Connection, project: &Value) -> Result<Value> {
     )
 }
 
+/// Where `install_skill` can put a package: the selected project, or one
+/// assistant's global skill folder.
+pub(crate) fn install_targets() -> Vec<&'static str> {
+    std::iter::once("project")
+        .chain(global_skills::ASSISTANTS)
+        .collect()
+}
+
 fn validate_files(files: &[Value]) -> Result<()> {
     if files.is_empty() || files.len() > 200 || !files.iter().any(|f| f["path"] == "SKILL.md") {
         return Err("A complete skill package with SKILL.md is required".into());
@@ -218,15 +226,10 @@ pub(crate) fn install(
             ];
             (root, paths)
         }
-        "codex" => {
-            let root = native::codex_home()?;
-            (root.clone(), vec![root.join("skills").join(&name)])
+        assistant => {
+            let folders = global_skills::assistant_skills(assistant)?;
+            (folders.home, vec![folders.installed.join(&name)])
         }
-        "claude" => {
-            let root = native::claude_home()?;
-            (root.clone(), vec![root.join("skills").join(&name)])
-        }
-        _ => return Err("Unsupported coding agent".into()),
     };
     if !base.is_dir() {
         return Err(
@@ -264,7 +267,7 @@ pub(crate) fn install(
 pub(crate) async fn command(
     action: &str,
     input: &Value,
-    binding: Option<&crate::plugin_connection::Binding>,
+    binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
     if action == "get_sync_status" {
         if let Some(binding) = binding {

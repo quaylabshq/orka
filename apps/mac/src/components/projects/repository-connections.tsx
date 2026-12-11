@@ -3,6 +3,7 @@ import {
   ExternalLinkIcon,
   FolderIcon,
   FolderSearchIcon,
+  GitMergeIcon,
   Link2OffIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -17,6 +18,7 @@ import {
 } from "../ui/icons.js";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { invoke } from "../platform/product-command.js";
+import { fileManagerAction } from "../platform/file-manager.js";
 import type { RepositoryAccessRequest } from "@portable/protocol";
 import type { Project, Snapshot } from "../../types.js";
 import { Button } from "../ui/button.js";
@@ -42,7 +44,7 @@ import {
 import { RepositoryFolders } from "./repository-folders.js";
 import { useRepositories, useRepositoryCommand } from "./use-repositories.js";
 import { LoadingRegion } from "../ui/loading-region.js";
-import { activeSources } from "./project-sources.js";
+import { activeSources, sourceMergeTarget } from "./project-sources.js";
 import { useToastNotice } from "../ui/toasts.js";
 export { useRepositoryCommand } from "./use-repositories.js";
 
@@ -65,6 +67,7 @@ export function RepositoryConnections({
   onLocalFolder,
   onDisconnectSource,
   onRemoveSource,
+  onMergeSource,
   onResetSourceRemote,
   folderBusy = false,
   queued = 0,
@@ -85,6 +88,7 @@ export function RepositoryConnections({
   onLocalFolder?: () => Promise<unknown>;
   onDisconnectSource?: (sourceId: string) => void;
   onRemoveSource?: (sourceId: string) => void;
+  onMergeSource?: (sourceId: string, targetSourceId: string) => void;
   onResetSourceRemote?: (sourceId: string) => void;
   folderBusy?: boolean;
   queued?: number;
@@ -199,14 +203,16 @@ export function RepositoryConnections({
           dialog.source
         }
         projectId={project.id}
+        projectName={project.name}
         owner={project.role === "owner"}
         call={call}
         selection={dialog.selection}
         onClose={(selection) => {
-          setPendingRecovery({
-            ...pendingRecovery,
-            [recoveryKey(dialog.source.id)]: selection,
-          });
+          const nextPending = { ...pendingRecovery };
+          const key = recoveryKey(dialog.source.id);
+          if (selection) nextPending[key] = selection;
+          else delete nextPending[key];
+          setPendingRecovery(nextPending);
           close();
         }}
         onConnected={() => {
@@ -289,7 +295,7 @@ export function RepositoryConnections({
               disabled={busy || !reason.trim()}
               onClick={() =>
                 void run(async () => {
-                  const sourceId = dialog.source!.id;
+                  const sourceId = dialog.source.id;
                   await call("request-access", {
                     projectId: project.id,
                     sourceId,
@@ -405,7 +411,7 @@ export function RepositoryConnections({
               actions.push(
                 {
                   id: "reveal",
-                  label: "Show in Finder",
+                  label: fileManagerAction(state.platform),
                   icon: FolderIcon,
                   disabled,
                   onSelect: () =>
@@ -508,6 +514,17 @@ export function RepositoryConnections({
                 disabled,
                 onSelect: () => onResetSourceRemote(source.id),
               });
+            const mergeTarget =
+              onMergeSource && sourceMergeTarget(sources, source);
+            if (onMergeSource && mergeTarget)
+              actions.push({
+                id: "merge",
+                label: "Merge source…",
+                icon: GitMergeIcon,
+                restoreFocus: false,
+                disabled,
+                onSelect: () => onMergeSource(source.id, mergeTarget.id),
+              });
             if (project.role === "owner" && onRemoveSource)
               actions.push({
                 id: "remove",
@@ -528,7 +545,7 @@ export function RepositoryConnections({
               actions={actions}
               label={`Options for ${source.name}`}
             >
-              <div className="repository-card-row">
+              <div className="repository-card-row" data-source-id={source.id}>
                 <div className="repository-card-main">
                   <FolderIcon size={18} aria-hidden="true" />
                   <div className="repository-card-identity">

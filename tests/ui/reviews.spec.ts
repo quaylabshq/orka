@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./support/test.js";
 import {
   compact,
   day,
@@ -1242,21 +1242,25 @@ test("sync updates the Reviews count and the open list together", async ({
   await toReviews(page);
   await expect(reviews(page).getByText("Nothing to review")).toBeVisible();
 
+  const sidebarReviews = page.getByRole("button", {
+    name: "Reviews",
+    exact: true,
+  });
+  const badge = sidebarReviews.locator(".project-section-badge");
   const pending = req("skill-1", "release-checklist");
-  await setReviewRequests(page, [pending]);
-  await expect(
-    page.getByRole("button", { name: "Reviews 1", exact: true }),
-  ).toBeVisible();
+  const waiting = req("skill-2", "awaiting approval", { canReview: false });
+  await setReviewRequests(page, [pending, waiting]);
+  await expect(badge).toHaveText("1 pending");
+  await expect(sidebarReviews).toHaveAccessibleDescription("1 pending review");
   const actionable = reviews(page).getByRole("region", { name: "To decide 1" });
   await expect(
     actionable.getByRole("button", { name: "release-checklist" }),
   ).toBeVisible();
 
-  await setReviewRequests(page, [{ ...pending, status: "approved" }]);
-  await expect(
-    page.getByRole("button", { name: "Reviews", exact: true }),
-  ).toBeVisible();
-  await expect(reviews(page).getByText("Nothing to review")).toBeVisible();
+  await setReviewRequests(page, [{ ...pending, status: "approved" }, waiting]);
+  await expect(sidebarReviews).toBeVisible();
+  await expect(badge).toHaveCount(0);
+  await expect(actionable).toHaveCount(0);
 });
 test("a failed sync refresh leaves a Retry button that restores the list", async ({
   page,

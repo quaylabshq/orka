@@ -5,13 +5,28 @@ use crate::{
 };
 use serde_json::{json, Value};
 
+pub(crate) const SESSION_FILES_NOTICE: &str = "automaticSessionFilesNotice";
+
+pub(crate) fn automatic_session_files(db: &rusqlite::Connection, supported: bool) -> Result<bool> {
+    if !supported {
+        return Ok(false);
+    }
+    if db::get(db, SESSION_FILES_NOTICE)?.is_null() {
+        db.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES(?,?)",
+            [SESSION_FILES_NOTICE, "\"pending\""],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    Ok(db::get(db, SESSION_FILES_NOTICE)? == "acknowledged")
+}
+
 pub(crate) fn memory_newest_edit_wins(db: &rusqlite::Connection) -> Result<bool> {
     Ok(db::get(db, "memoryNewestEditWins")?
         .as_bool()
         .unwrap_or(true))
 }
 
-#[tauri::command]
 pub async fn settings_command(
     action: String,
     context: Value,
@@ -22,6 +37,15 @@ pub async fn settings_command(
     let service = db::get(&db, "config")?["apiUrl"].clone();
     if context["user"] != owner || context["service"] != service {
         return Err("Account or service changed. Reopen Settings.".into());
+    }
+    if action == "acknowledge-session-files-notice" {
+        if owner.is_null() || service.is_null() {
+            return Err("Sign in first.".into());
+        }
+        if db::get(&db, SESSION_FILES_NOTICE)? == "pending" {
+            db::set(&db, SESSION_FILES_NOTICE, &json!("acknowledged"))?;
+        }
+        return Ok(Value::Null);
     }
     if action == "memory-newest-edit-wins" {
         let enabled = input
@@ -37,7 +61,7 @@ pub async fn settings_command(
     ) {
         drop(db);
         let input = input.unwrap_or_default();
-        return tauri::async_runtime::spawn_blocking(move || {
+        return tokio::task::spawn_blocking(move || {
             let db = db::open()?;
             if db::get(&db, "user")? != owner || db::get(&db, "config")?["apiUrl"] != service {
                 return Err("Account or service changed. Reopen Settings.".into());
@@ -87,6 +111,27 @@ pub async fn settings_command(
             owner.as_str().ok_or("Sign in first")?,
             service.as_str().ok_or("Choose a service")?,
             input.as_ref(),
+        )
+        .await;
+    }
+    if matches!(
+        action.as_str(),
+        "private-capture-settings" | "set-private-capture"
+    ) {
+        drop(db);
+        let input = if action == "set-private-capture" {
+            Some(
+                input
+                    .as_ref()
+                    .ok_or("Choose an automatic Only me setting")?,
+            )
+        } else {
+            None
+        };
+        return crate::private_cloud::capture::settings(
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+            input,
         )
         .await;
     }

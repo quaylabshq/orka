@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { diffArrays } from "diff";
-import { isEnvPath } from "./env.js";
+import { isEnvPath } from "./secret-path.js";
 import {
   memoryMetadata,
   type MemoryEvidence,
   type ReviewRequest,
 } from "./governance.js";
-export * from "./env.js";
+export * from "./canonical.js";
+export * from "./secret-path.js";
 export * from "./governance.js";
 export * from "./sources.js";
 export * from "./repositories.js";
@@ -58,12 +59,25 @@ export const file = z
     executable: z.boolean(),
   })
   .strict();
+// Sources whose session snapshots the service decodes and validates.
+const nativeSessionLabels: Partial<Record<string, string>> = {
+  pi: "Pi",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+};
 export const resourceInput = z
   .object({
     resourceId: uuid,
     sourceId: uuid.optional(),
     kind: z.enum(["memory", "skill", "session", "plan"]),
-    source: z.enum(["shared", "claude", "codex"]),
+    source: z.enum([
+      "shared",
+      "claude",
+      "codex",
+      "pi",
+      "opencode",
+      "antigravity",
+    ]),
     logicalPath: relativePath,
     title: z.string().min(1).max(256),
     files: z.array(file).max(200),
@@ -73,10 +87,25 @@ export const resourceInput = z
   })
   .strict()
   .superRefine((r, ctx) => {
+    const native = nativeSessionLabels[r.source];
+    if (
+      native &&
+      (r.kind !== "session" ||
+        (!r.logicalPath.startsWith(`${r.source}/`) &&
+          !(r.source === "pi" && r.logicalPath === `copies/${r.resourceId}`)) ||
+        (!r.deleted &&
+          (r.files.length !== 1 ||
+            r.files[0].path !== "session.jsonl" ||
+            r.files[0].executable)))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: `Invalid ${native} session bundle`,
+      });
     if (r.kind === "skill" && r.files.some((f) => isEnvPath(f.path)))
       ctx.addIssue({
         code: "custom",
-        message: "ENV files must use encrypted ENV sets",
+        message: "Environment files cannot be shared in skills",
       });
     if (new Set(r.files.map((f) => f.path)).size !== r.files.length)
       ctx.addIssue({ code: "custom", message: "Duplicate file path" });

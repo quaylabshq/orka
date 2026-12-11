@@ -1,7 +1,6 @@
 use crate::{
-    auth,
     db::{self, Result},
-    sync,
+    host, sync,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
@@ -51,7 +50,17 @@ fn valid_avatar_data(raw: &str) -> bool {
     });
     #[cfg(not(target_os = "macos"))]
     {
-        false
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(&bytes));
+        decoder.set_limits(png::Limits {
+            bytes: 8 * 1024 * 1024,
+        });
+        let Ok(mut reader) = decoder.read_info() else {
+            return false;
+        };
+        let Some(size) = reader.output_buffer_size() else {
+            return false;
+        };
+        reader.next_frame(&mut vec![0; size]).is_ok() && reader.finish().is_ok()
     }
 }
 fn validate(input: &Value) -> Result<Value> {
@@ -81,7 +90,9 @@ fn validate(input: &Value) -> Result<Value> {
 }
 async fn capabilities() -> Result<Value> {
     let config = db::get(&db::open()?, "config")?;
-    auth::capabilities(config["apiUrl"].as_str().ok_or("Sign in first")?.into()).await
+    host::get()
+        .capabilities(config["apiUrl"].as_str().ok_or("Sign in first")?.into())
+        .await
 }
 fn same_account(owner: &Value, service: &Value) -> Result<()> {
     let db = db::open()?;
@@ -143,8 +154,7 @@ pub async fn load() -> Result<Value> {
     }
     let mut profile = db::get(&db, "accountProfile")?;
     if !profile["displayName"].is_string() {
-        let session = auth::session()?;
-        let user = &session["user"];
+        let user = host::get().signed_in_user()?;
         let metadata = &user["user_metadata"];
         let email = user["email"].as_str().unwrap_or("");
         let name = metadata["full_name"]
@@ -257,8 +267,10 @@ mod tests {
     use super::*;
     #[test]
     fn profile_input_is_bounded_and_roles_are_not_permissions() {
-        let photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII=";
+        let photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQMgn7DwAClAGcHVtGXwAAAABJRU5ErkJggg==";
         assert!(valid_avatar_data(photo));
+        #[cfg(not(target_os = "macos"))]
+        assert!(!valid_avatar_data("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ioAAAAASUVORK5CYII="));
         assert!(!valid_avatar_data("data:image/svg+xml;base64,PHN2Zy8+"));
         assert!(!valid_avatar_url(
             "https://avatars.githubusercontent.com.evil.test/a"

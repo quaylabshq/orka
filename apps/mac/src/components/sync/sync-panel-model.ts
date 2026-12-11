@@ -1,4 +1,5 @@
 import type { Project, Snapshot, SyncQueueEntry } from "../../types.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { projectLabel } from "../workspace/project-navigation.js";
 import { homeRelativePath } from "../projects/project-sources.js";
 import { recoveryEpisodes, type RecoveryEpisode } from "./session-recovery.js";
@@ -12,6 +13,7 @@ import {
   isFolderError,
   isTerminalUploadError,
   localOnlyReason,
+  writeError,
 } from "./sync-issues.js";
 import {
   firstSyncLabel,
@@ -537,7 +539,7 @@ function itemRow(
           ? "Your request needs a decision"
           : `${memberName(request.author, projectId)} requested your review`,
     });
-  if (item.binding || item.draft)
+  if (item.binding || (item.draft && !isConsumer(project)))
     return row(key, "review", {
       ...subject,
       reason:
@@ -562,7 +564,10 @@ function itemRow(
   );
   if (failed?.error) {
     if (isTerminalUploadError(failed.error))
-      return row(key, "uploadRejected", { ...subject, error: failed.error });
+      return row(key, "uploadRejected", {
+        ...subject,
+        error: writeError(failed.error),
+      });
     return {
       ...row(key, "uploadFailed", { ...subject, error: failed.error }),
       accessibleLabel: `Retry project uploads for ${projectLabel(project)}`,
@@ -932,7 +937,6 @@ export function resolveSyncPanel(
   const projectGroups = attention.flatMap(({ project, items, episodes }) => {
     const folders = folderRows(project);
     const rows = [
-      ...folders,
       ...episodes.map((episode): SessionRecoveryRow => ({
         kind: "sessionRecovery",
         key: `${project.id}:session-recovery:${episode.sessions[0].id}`,
@@ -945,8 +949,14 @@ export function resolveSyncPanel(
           [],
       ),
     ].sort((a, b) => rowPriority(a.kind) - rowPriority(b.kind));
-    return rows.length
-      ? [{ projectId: project.id, label: projectLabel(project), rows }]
+    return folders.length || rows.length
+      ? [
+          {
+            projectId: project.id,
+            label: projectLabel(project),
+            rows: [...folders, ...rows],
+          },
+        ]
       : [];
   });
   const workspace: NeedsYouRow[] = [];
@@ -962,16 +972,12 @@ export function resolveSyncPanel(
       row("refresh-error", "refreshError", { error: input.refreshError }),
     );
   if (!signedOut) workspace.push(...setupRows(state));
-  const labelled = projectGroups.length > 1;
   const needsYou: NeedsYouGroup[] = [
+    ...projectGroups.filter(({ rows }) => rows[0].kind === "folder"),
     ...(workspace.length
       ? [{ projectId: null, label: null, rows: workspace }]
       : []),
-    ...projectGroups.map((group) => ({
-      ...group,
-      label:
-        labelled || group.projectId !== input.projectId ? group.label : null,
-    })),
+    ...projectGroups.filter(({ rows }) => rows[0].kind !== "folder"),
   ];
   const needsYouCount = needsYou.reduce((n, g) => n + g.rows.length, 0);
 

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import type { Resource, ReviewRequest } from "@portable/protocol";
 import { describe, expect, test } from "vitest";
 import type { Snapshot, SyncQueueEntry } from "../../types.js";
@@ -613,7 +614,7 @@ describe("Needs you", () => {
     ]);
   });
 
-  test("groups every project and identifies a lone group outside the selected project", () => {
+  test("names each project group regardless of the selected project", () => {
     const both = panel({
       resources: [
         ...conflicted.resources!,
@@ -656,10 +657,55 @@ describe("Needs you", () => {
       name: "Needs you, 2 items",
       indicator: { kind: "dot", tone: "amber" },
     });
-    expect(panel(conflicted).needsYou[0].label).toBeNull();
+    expect(panel(conflicted).needsYou[0].label).toBe("Product");
     expect(panel(conflicted, [], { projectId: "two" }).needsYou[0].label).toBe(
       "Product",
     );
+  });
+
+  test("a project with a missing folder comes first and keeps its other notifications", () => {
+    const result = panel(
+      {
+        ...conflicted,
+        projects: [
+          base.projects[0],
+          { ...base.projects[1], folderState: "reconnect" },
+          {
+            id: "three",
+            name: "Site",
+            role: "owner",
+            path: "/Users/me/site",
+            folderState: "reconnect",
+          },
+        ],
+        resources: [
+          ...conflicted.resources!,
+          resource("notes", "two", "plan", "Docs notes"),
+        ],
+        outbox: [
+          {
+            id: "up",
+            project: "two",
+            resourceId: "notes",
+            error: "403: Docs access changed",
+          },
+        ],
+      },
+      [],
+      { refreshError: "Snapshot unavailable" },
+    );
+    expect(
+      result.needsYou.map(({ projectId, rows }) => [
+        projectId,
+        rows.map((row) => row.kind),
+      ]),
+    ).toEqual([
+      ["two", ["folder", "uploadRejected"]],
+      ["three", ["folder"]],
+      [null, ["refreshError"]],
+      ["one", ["conflict"]],
+    ]);
+    expect(result.needsYouCount).toBe(5);
   });
 
   test("a missing folder absorbs its scan errors and keeps the project's other rows", () => {
@@ -695,8 +741,8 @@ describe("Needs you", () => {
         },
       ],
     });
-    expect(rows(result).map((row) => row.kind)).toEqual(["review", "folder"]);
-    expect(rows(result)[1]).toEqual({
+    expect(rows(result).map((row) => row.kind)).toEqual(["folder", "review"]);
+    expect(rows(result)[0]).toEqual({
       key: "one:folder:src",
       kind: "folder",
       heading: "Project folder",
@@ -743,9 +789,9 @@ describe("Needs you", () => {
       })),
     });
     expect(rows(result).map((row) => row.kind)).toEqual([
+      "folder",
       "request",
       "conflict",
-      "folder",
     ]);
   });
 
@@ -917,6 +963,59 @@ describe("Needs you", () => {
       ["a", "uploadRejected", "Rejected by server · 403: Denied"],
       ["c", "issue", "Couldn’t read local file"],
     ]);
+  });
+
+  test("a consumer reads why the service refused their upload", () => {
+    const rejected = (role: "consumer" | "contributor", error: string) =>
+      rows(
+        panel({
+          projects: [
+            { ...base.projects[0], knowledgeRoles: true, knowledgeRole: role },
+          ],
+          resources: [resource("a", "one", "plan", "Roadmap")],
+          outbox: [{ id: "a", project: "one", resourceId: "a", error }],
+        }),
+      ).map((row) => row.reason);
+    const refusal =
+      "403: knowledge_role_consumer: Publishing requires permission; save a draft or submit a suggestion";
+    const notice =
+      "Rejected by server · You’re a consumer in this project. You can read and post in the Inbox, but not publish.";
+    // The service's code decides, since the role on this Mac can be stale.
+    expect(rejected("consumer", refusal)).toEqual([notice]);
+    expect(rejected("contributor", refusal)).toEqual([notice]);
+    const other = "403: Resource access denied";
+    expect(rejected("consumer", other)).toEqual([
+      `Rejected by server · ${other}`,
+    ]);
+    // A lost membership keeps its own message.
+    expect(rejected("consumer", "403: not_member: Not a member")).toEqual([
+      "Rejected by server · 403: not_member: Not a member",
+    ]);
+  });
+
+  test("a consumer's local edits stay on this Mac without asking to be shared", () => {
+    const edits = (role: "consumer" | "contributor") =>
+      rows(
+        panel({
+          projects: [
+            { ...base.projects[0], knowledgeRoles: true, knowledgeRole: role },
+          ],
+          resources: [resource("a", "one", "memory", "Saved learning")],
+          drafts: [
+            {
+              id: "draft-a",
+              projectId: "one",
+              status: "local",
+              createdAt: "2026-11-20T10:00:00Z",
+              resource: resource("a", "one", "memory", "Saved learning"),
+            },
+          ],
+        }),
+      ).map((row) => [row.kind, row.reason]);
+    expect(edits("contributor")).toEqual([
+      ["review", "Local changes ready to share"],
+    ]);
+    expect(edits("consumer")).toEqual([]);
   });
 
   test("each attention item gets exactly one kind, in the registry order", () => {

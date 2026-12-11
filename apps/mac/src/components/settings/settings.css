@@ -27,16 +27,6 @@
   .repository-source {
     @apply flex min-w-0 flex-col gap-2 border-t border-line pt-3;
   }
-  .repository-browser {
-    @apply flex min-w-0 flex-col gap-3;
-  }
-  .repository-browser label {
-    @apply flex flex-col gap-2 text-label-sm;
-  }
-  .repository-browser select {
-    @apply min-h-9 w-full border border-line bg-raised px-2 text-body-xs;
-    border-radius: var(--radius-control);
-  }
   .repository-panel .settings-row {
     @apply flex min-w-0 flex-wrap items-center justify-between gap-3;
   }
@@ -99,6 +89,9 @@
   }
   .repository-folders-dialog .source-folder-row + .source-folder-row {
     @apply border-t border-line;
+  }
+  .repository-folders-dialog .source-folder-row:has([aria-disabled="true"]) {
+    @apply cursor-default;
   }
   .repository-folders-dialog .source-folder-name {
     @apply whitespace-normal;
@@ -516,6 +509,12 @@
   .settings-notice {
     @apply space-y-3 rounded-lg border border-line p-4;
   }
+  .settings-page-status {
+    @apply space-y-2;
+  }
+  .settings-page-status:empty {
+    @apply absolute;
+  }
   .settings-codex-trust-detail {
     @apply m-0 text-body-xs text-muted;
   }
@@ -622,6 +621,16 @@
     --control-padding-y: 7px;
     border-radius: 8px;
     color: var(--text-primary);
+  }
+  .settings-private-cloud {
+    @apply p-px;
+  }
+  .settings-private-cloud .settings-row {
+    @apply px-4 py-3.5;
+    overflow-wrap: anywhere;
+  }
+  .settings-private-cloud-options {
+    @apply border-t border-line;
   }
   .settings-field-pair {
     @apply grid grid-cols-2 gap-5;
@@ -801,6 +810,12 @@
   .settings-member-controls {
     @apply flex shrink-0 items-center gap-2;
   }
+  .settings-seat-role {
+    @apply text-body-xs text-secondary;
+  }
+  .settings-seat-knowledge-role {
+    @apply inline-flex min-w-[7.5rem] justify-end text-body-xs;
+  }
   .settings-panel .settings-member-controls .permission-select-trigger {
     background: var(--surface-secondary);
     border: 1px solid var(--border-default);
@@ -946,6 +961,29 @@
   }
   .settings-migration .permission-select-trigger {
     @apply max-w-full;
+  }
+  .settings-roles-review td:first-child {
+    @apply min-w-32;
+  }
+  .settings-roles-review section {
+    @apply flex flex-col gap-2;
+  }
+  .settings-roles-review .settings-migration-ack {
+    @apply min-h-6;
+  }
+  .modal.settings-roles-review .review-footer-note {
+    @apply text-body-xs;
+    margin: 0 auto 0 0;
+  }
+  .modal.settings-roles-review h3 {
+    @apply m-0 text-label-sm;
+  }
+  .modal.settings-roles-review section p {
+    @apply text-body-xs;
+  }
+  .settings-roles-review ul {
+    @apply m-0 flex list-none flex-col gap-1 p-0 text-body-xs text-secondary;
+    overflow-wrap: anywhere;
   }
   .settings-invite {
     @apply w-full resize-none rounded-lg bg-raised p-3 text-body-sm;

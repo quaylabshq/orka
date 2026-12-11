@@ -38,6 +38,7 @@ import { SettingsDeviceScreen } from "./settings-devices.js";
 import { SettingsHandoffs } from "./settings-handoffs.js";
 import { SettingsProfile } from "./settings-profile.js";
 import { SettingsMembers } from "./settings-members.js";
+import { isConsumer } from "../access/knowledge-roles.js";
 import { SettingsPermissions } from "./settings-permissions.js";
 import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
 
@@ -78,7 +79,8 @@ function focusSection(panel: HTMLDivElement | null, section: SettingsSection) {
   }
 }
 const syncDraft = (state: Snapshot) => ({
-  minutes: state.config ? String(state.config.syncMinutes ?? 15) : "",
+  minutes: state.config ? String(state.config.syncMinutes ?? 5) : "",
+  chosen: state.config?.syncMinutesChosen === true,
   background: state.background,
   memoryNewestEditWins: state.memoryNewestEditWins ?? true,
 });
@@ -164,10 +166,15 @@ export const SettingsModal = forwardRef<
       : null,
   );
   const guardCloseAutoFocus = useRef<(() => void) | undefined>(undefined);
-  const [confirmation, setConfirmation] = useState<{
-    action: "disconnect" | "remove-source" | "reset-source-remote" | "signout";
-    sourceId?: string;
-  } | null>(null);
+  const [confirmation, setConfirmation] = useState<
+    | {
+        action:
+          "disconnect" | "remove-source" | "reset-source-remote" | "signout";
+        sourceId?: string;
+      }
+    | { action: "merge-source"; sourceId: string; targetSourceId: string }
+    | null
+  >(null);
   const [saving, setSaving] = useState(false),
     [folderBusy, setFolderBusy] = useState(false),
     [error, setError] = useState(""),
@@ -193,6 +200,7 @@ export const SettingsModal = forwardRef<
   }, [focusTarget]);
   const scheduleDirty =
     sync.minutes !== savedSync.minutes ||
+    sync.chosen !== savedSync.chosen ||
     sync.background !== savedSync.background;
   const syncDirty =
     scheduleDirty ||
@@ -214,6 +222,7 @@ export const SettingsModal = forwardRef<
   const folderChangeBlocked =
     !availableProject ||
     (confirmation?.action !== "reset-source-remote" &&
+      confirmation?.action !== "merge-source" &&
       queuedForConfirmation > 0);
   const projectMembers = project
     ? (state.governance?.find((entry) => entry.projectId === project.id)
@@ -232,6 +241,11 @@ export const SettingsModal = forwardRef<
     return () => window.cancelAnimationFrame(frame);
   }, [busy, sharingEdit]);
   const syncMinutes = state.config?.syncMinutes;
+  const syncMinutesChosen = state.config?.syncMinutesChosen === true;
+  const movedToNewDefault =
+    state.syncMinutesMigrated === true &&
+    !syncMinutesChosen &&
+    syncMinutes === 5;
   const background = state.background;
   const memoryNewestEditWins = state.memoryNewestEditWins ?? true;
   const hasConfig = Boolean(state.config);
@@ -247,14 +261,22 @@ export const SettingsModal = forwardRef<
   useEffect(() => {
     if (!syncDirty) {
       const next = {
-        minutes: hasConfig ? String(syncMinutes ?? 15) : "",
+        minutes: hasConfig ? String(syncMinutes ?? 5) : "",
+        chosen: syncMinutesChosen,
         background,
         memoryNewestEditWins,
       };
       setSync(next);
       setSavedSync(next);
     }
-  }, [syncMinutes, background, memoryNewestEditWins, syncDirty, hasConfig]);
+  }, [
+    syncMinutes,
+    syncMinutesChosen,
+    background,
+    memoryNewestEditWins,
+    syncDirty,
+    hasConfig,
+  ]);
   const run = async (
     action: () => Promise<unknown>,
     message = "",
@@ -569,24 +591,33 @@ export const SettingsModal = forwardRef<
       return run(async () => {
         let setting: "sync_interval" | "background_sync" | "sync" = "sync";
         try {
-          if (sync.minutes !== savedSync.minutes) {
+          if (
+            sync.minutes !== savedSync.minutes ||
+            sync.chosen !== savedSync.chosen
+          ) {
             setting = "sync_interval";
             if (!["1", "5", "15"].includes(sync.minutes))
               throw new Error("Choose one of the three sync intervals.");
             await invoke("configure", {
-              config: { ...state.config, syncMinutes: Number(sync.minutes) },
+              config: {
+                ...state.config,
+                syncMinutes: Number(sync.minutes),
+                syncMinutesChosen: true,
+              },
             });
-            record(
-              "settings_sync_interval_changed",
-              ["1", "5", "15"].includes(savedSync.minutes)
-                ? savedSync.minutes
-                : "other",
-              sync.minutes,
-            );
+            if (sync.minutes !== savedSync.minutes)
+              record(
+                "settings_sync_interval_changed",
+                ["1", "5", "15"].includes(savedSync.minutes)
+                  ? savedSync.minutes
+                  : "other",
+                sync.minutes,
+              );
             if (active.current)
               setSavedSync((current) => ({
                 ...current,
                 minutes: sync.minutes,
+                chosen: sync.chosen,
               }));
             completed.push("Sync interval saved.");
           }
@@ -637,6 +668,22 @@ export const SettingsModal = forwardRef<
         );
         return;
       }
+      if (confirmation.action === "merge-source") {
+        const { sourceId, targetSourceId } = confirmation;
+        const merged = await folderRun(() =>
+          invoke("project_command", {
+            action: "merge-source",
+            input: { projectId, sourceId, targetSourceId },
+          }),
+        );
+        if (merged) {
+          setConfirmation(null);
+          setNotice(
+            "Source folders merged. Shared history and access were kept.",
+          );
+        }
+        return;
+      }
       const saved = await folderRun(() =>
         confirmation.action === "remove-source" ||
         confirmation.action === "reset-source-remote"
@@ -668,6 +715,7 @@ export const SettingsModal = forwardRef<
     {
       disconnect: "Disconnect folder",
       "remove-source": "Remove source folder",
+      "merge-source": "Merge source folders",
       "reset-source-remote": "Reset Git repository",
       signout: "Sign out",
     }[confirmation.action];
@@ -876,6 +924,14 @@ export const SettingsModal = forwardRef<
                         onRemoveSource={(sourceId) =>
                           setConfirmation({ action: "remove-source", sourceId })
                         }
+                        onMergeSource={(sourceId, targetSourceId) => {
+                          setFolderError("");
+                          setConfirmation({
+                            action: "merge-source",
+                            sourceId,
+                            targetSourceId,
+                          });
+                        }}
                         onResetSourceRemote={(sourceId) =>
                           setConfirmation({
                             action: "reset-source-remote",
@@ -895,6 +951,13 @@ export const SettingsModal = forwardRef<
                     </section>
                     <section id="settings-sharing" aria-label="Sharing">
                       <h3 tabIndex={-1}>Sharing</h3>
+                      {isConsumer(project) && (
+                        <p>
+                          While you’re a consumer in this project, nothing is
+                          shared from this Mac. These choices apply again if you
+                          become a contributor.
+                        </p>
+                      )}
                       <ProjectSharingChoices
                         context="settings"
                         value={sharing}
@@ -960,12 +1023,17 @@ export const SettingsModal = forwardRef<
                                 until you choose a preset.
                               </p>
                             )}
+                          {movedToNewDefault && !sync.chosen && (
+                            <p>
+                              Changed from 15 to 5 minutes, the new default.
+                            </p>
+                          )}
                         </div>
                         <LoadingRegion
                           id="settings-sync-interval"
                           label="Loading sync interval…"
                           data={hasConfig ? sync.minutes : null}
-                          sample="15"
+                          sample="5"
                           loading={!hasConfig}
                         >
                           {(minutes) => (
@@ -979,7 +1047,11 @@ export const SettingsModal = forwardRef<
                               ]}
                               disabled={busy || !state.config}
                               onChange={(minutes) => {
-                                setSync({ ...sync, minutes });
+                                setSync({
+                                  ...sync,
+                                  minutes,
+                                  chosen: sync.chosen || movedToNewDefault,
+                                });
                                 setNotice("");
                               }}
                             />
@@ -1221,6 +1293,19 @@ export const SettingsModal = forwardRef<
           }}
           size="compact"
           closeDisabled={busy || folderBusy}
+          onCloseAutoFocus={(event) => {
+            if (confirmation.action !== "merge-source") return;
+            event.preventDefault();
+            const options = [confirmation.sourceId, confirmation.targetSourceId]
+              .map((id) =>
+                heading.current?.querySelector<HTMLButtonElement>(
+                  `[data-source-id="${CSS.escape(id)}"] button[aria-haspopup="menu"]`,
+                ),
+              )
+              .find((button) => Boolean(button && !button.disabled));
+            if (options) options.focus();
+            else focusSection(heading.current, "folder");
+          }}
           footer={
             <>
               <Button
@@ -1253,7 +1338,9 @@ export const SettingsModal = forwardRef<
                 ? `Remove ${project?.sources?.find((source) => source.id === confirmation.sourceId)?.name ?? "this source folder"} from the project? It will stop syncing on all Macs. Local files and previously shared content are kept.`
                 : confirmation.action === "reset-source-remote"
                   ? "Clear the saved Git repository on all Macs? Disconnect any unwanted checkouts first. The next validated folder that syncs or connects can set the repository again. Local files and GitHub links are kept."
-                  : "Projects and queued changes are kept. Sign in to this account again to resume sync."}
+                  : confirmation.action === "merge-source"
+                    ? `History from ${project?.sources?.find((source) => source.id === confirmation.sourceId)?.name ?? "the original source"} will appear under ${project?.sources?.find((source) => source.id === confirmation.targetSourceId)?.name ?? "the destination source"}. Existing access stays the same. New work uses the destination source.`
+                    : "Projects and queued changes are kept. Sign in to this account again to resume sync."}
           </p>
           {confirmation.action !== "signout"
             ? folderError && <p role="alert">{folderError}</p>

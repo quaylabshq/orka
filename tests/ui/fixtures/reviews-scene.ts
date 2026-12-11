@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { defaultProjectRules } from "@portable/protocol";
 
@@ -185,7 +185,6 @@ export async function open(page: Page, scene: Scene = {}, viewport = wide) {
         ],
         resourceRules: [],
         resourceCount: 1,
-        envSets: [],
         requests,
       };
       const state = scene.bindings ?? "none";

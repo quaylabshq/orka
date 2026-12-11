@@ -15,12 +15,12 @@ When `/v2/projects/capabilities` advertises `sourcesRemoval: 1`, owners can use
 `POST /v2/projects/sources/remove {projectId,sourceId}`. Removal is idempotent and
 returns `{sourceId,removedAt}`. Migration `005_source_removal.sql` adds the nullable
 timestamp. The source remains in the catalog with its name and `removedAt` so
-existing resources, snapshots, ENV signatures and history retain their identity.
+existing resources, snapshots and history retain their identity.
 Clients hide removed sources from connection and publication destinations and
 clear their local binding when the catalog refreshes. Removal does not delete
 local folders, downloaded code or shared content.
 
-Removed sources cannot receive new changes, repository links or ENV versions.
+Removed sources cannot receive new changes or repository links.
 Their GitHub binding is cleared and active repository access requests are
 canceled. A removed source ID cannot be registered again; add a new source to
 connect that folder later. Only active sources count toward the 100-source limit.
@@ -47,6 +47,21 @@ Migration `015_source_remote_key.sql` adds the nullable column. Older desktops
 never set it and keep connecting folders as before; desktops check the pin only
 when the capability is advertised.
 
+When `/v2/projects/capabilities` advertises `sourcesMerge: 1`, project owners can
+send `POST /v2/projects/sources/merge {projectId,sourceId,targetSourceId}` to
+combine duplicate source entries with the same repository identity. The
+destination needs a verified GitHub link. The other source must have either
+that same GitHub ID or a saved fingerprint matching the destination's current
+or verified former address. A successful response contains
+`{sourceId,mergedIntoSourceId}`. Repeating the same merge is safe.
+
+The catalog keeps the original source ID and adds `mergedIntoSourceId` so
+supporting clients group history under the destination and use it for new
+connections. The merge only changes the source catalog. Resources, versions,
+review requests and access rules retain their original identities.
+Clients that predate the merge capability can still read and sync those
+original source IDs.
+
 When GitHub repositories are enabled, `sourceRepositoryRecovery: 1` advertises
 verification and in-place repair through `POST /v2/github/action`. A client sends
 `verify-source` with `projectId`, `sourceId` and the checkout's `remote` name
@@ -70,8 +85,7 @@ project, cannot change after creation, and participates in logical-path
 uniqueness. An omitted source denotes a project-level resource; desktop
 filesystem materialization requires a specific connected source. Source identity
 survives receipts, snapshots, conflict candidates, reviews, and pull events.
-New ENV manifests can include a signed source ID, checked against the project
-and immutable across revisions. Existing signed ENV histories remain unmodified.
+
 
 ## Coordinated migration to 0.5.0
 

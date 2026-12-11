@@ -1,4 +1,5 @@
 import "./sync-menu.css";
+import { ChevronRightIcon } from "@primer/octicons-react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   CircleCheckIcon,
@@ -16,6 +17,7 @@ import {
 import React, {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -62,9 +64,11 @@ const tabNames: Record<SyncTab, string> = {
   needsYou: "Needs you",
   upNext: "Up next",
 };
+const expandedProjectLimit = 3;
 
 const fallbackFocus = (from: string | undefined) => [
   ...(from === "now" ? [] : [".sync-next-cancel:not(:disabled)"]),
+  ".sync-needs-project",
   ".sync-now-action:not(:disabled)",
   "button[aria-label='Close sync status']",
 ];
@@ -101,6 +105,8 @@ export function SyncMenu({
   actionError = null,
   refreshError = "",
   triggerRef,
+  describeAttentionCount = false,
+  revealActionError = false,
   open: controlledOpen,
   onOpenChange,
   onAction,
@@ -113,6 +119,8 @@ export function SyncMenu({
   actionError?: { title: string; error: string } | null;
   refreshError?: string;
   triggerRef?: React.Ref<HTMLButtonElement>;
+  describeAttentionCount?: boolean;
+  revealActionError?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onAction: (action: SyncPanelAction) => unknown;
@@ -133,8 +141,16 @@ export function SyncMenu({
   const open = controlledOpen ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
   const [now, setNow] = useState(Date.now);
+  const revealErrorOnOpen = useRef(revealActionError);
+  const projectListId = useId();
+  const [expandedProjects, setExpandedProjects] = useState(
+    () => new Map<string, boolean>(),
+  );
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setExpandedProjects((current) => (current.size ? new Map() : current));
+      return;
+    }
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
@@ -207,6 +223,17 @@ export function SyncMenu({
       selectedMemberName,
     ],
   );
+  useLayoutEffect(() => {
+    if (!open) return;
+    setExpandedProjects((current) => {
+      const defaults = panel.needsYou.flatMap(({ projectId, rows }) =>
+        projectId !== null && !current.has(projectId)
+          ? [[projectId, rows.length <= expandedProjectLimit] as const]
+          : [],
+      );
+      return defaults.length ? new Map([...current, ...defaults]) : current;
+    });
+  }, [open, panel.needsYou]);
   const view = presentNow(panel.now, now);
   useProductView(
     open && panel.needsYouCount > 0 ? "sync_issue_viewed" : undefined,
@@ -256,6 +283,7 @@ export function SyncMenu({
   const content = useRef<HTMLDivElement>(null);
   const focusInside = useRef(false);
   const lastFocused = useRef<string | undefined>(undefined);
+  const lastFocusedProject = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     if (!open || busy || !focusInside.current) return;
     const root = content.current;
@@ -265,13 +293,18 @@ export function SyncMenu({
       active.disabled &&
       Boolean(root?.contains(active));
     if (active !== document.body && !stranded) return;
-    const same = Array.from(
+    const controls = Array.from(
       root?.querySelectorAll<HTMLButtonElement>("[data-focus]") ?? [],
-    ).find(
+    );
+    const same = controls.find(
       (control) =>
         control.dataset.focus === lastFocused.current && !control.disabled,
     );
     if (same) return same.focus();
+    const project = controls.find(
+      (control) => control.dataset.focus === lastFocusedProject.current,
+    );
+    if (project) return project.focus();
     for (const selector of fallbackFocus(lastFocused.current)) {
       const target = root?.querySelector<HTMLElement>(selector);
       if (target) return target.focus();
@@ -343,6 +376,11 @@ export function SyncMenu({
           {chip.count > 0 && (
             <span className="sync-status-count" aria-hidden="true">
               {chip.count > 99 ? "99+" : chip.count}
+              {describeAttentionCount && chip.label !== "Needs you" && (
+                <span className="sync-status-count-label">
+                  {chip.count === 1 ? " needs attention" : " need attention"}
+                </span>
+              )}
             </span>
           )}
         </button>
@@ -356,6 +394,17 @@ export function SyncMenu({
           sideOffset={8}
           collisionPadding={12}
           aria-label="Sync status and notifications"
+          onOpenAutoFocus={(event) => {
+            if (!revealErrorOnOpen.current) return;
+            revealErrorOnOpen.current = false;
+            const action = content.current?.querySelector<HTMLButtonElement>(
+              '[data-focus="action-error"]:not(:disabled)',
+            );
+            if (action) {
+              event.preventDefault();
+              action.focus();
+            }
+          }}
           onCloseAutoFocus={(event) => {
             if (leaving.current && document.activeElement !== document.body)
               event.preventDefault();
@@ -364,6 +413,10 @@ export function SyncMenu({
           onFocus={(event) => {
             focusInside.current = true;
             lastFocused.current = (event.target as HTMLElement).dataset.focus;
+            lastFocusedProject.current = (event.target as HTMLElement)
+              .closest<HTMLElement>(".sync-needs-group")
+              ?.querySelector<HTMLButtonElement>(".sync-needs-project")
+              ?.dataset.focus;
           }}
           onBlur={(event) => {
             if (event.relatedTarget)
@@ -517,96 +570,149 @@ export function SyncMenu({
               >
                 {tab === "needsYou" ? (
                   panel.needsYou.length ? (
-                    panel.needsYou.map((group) => (
-                      <div
-                        key={group.projectId ?? "workspace"}
-                        className="sync-needs-group"
-                      >
-                        {group.label && (
-                          <p className="sync-needs-project">
-                            <Icon icon={FolderIcon} size="xs" />
-                            <span>{group.label}</span>
-                          </p>
-                        )}
-                        <ul
-                          className="sync-needs"
-                          aria-label={group.label ?? undefined}
+                    panel.needsYou.map((group) => {
+                      const { projectId, label, rows } = group;
+                      const projectKey =
+                        projectId === null ? undefined : `project:${projectId}`;
+                      const listId = projectKey
+                        ? `${projectListId}-${projectId}`
+                        : undefined;
+                      const expanded =
+                        projectId === null ||
+                        (expandedProjects.get(projectId) ??
+                          rows.length <= expandedProjectLimit);
+                      const missingFolder =
+                        !expanded && rows[0].kind === "folder";
+                      const count = rows.length;
+                      return (
+                        <div
+                          key={projectKey ?? "workspace"}
+                          className="sync-needs-group"
                         >
-                          {group.rows.map((row) =>
-                            row.kind === "sessionRecovery" ? (
-                              <li key={row.key}>
-                                <SessionRecoveryCard
-                                  episode={row.episode}
-                                  review={recoveryReview}
-                                  busy={busy}
-                                  sharing={
-                                    state.projects.find(
-                                      (project) => project.id === row.projectId,
-                                    )?.sharing?.session !== false
-                                  }
-                                  device={
-                                    state.devices?.find(
-                                      (device) =>
-                                        device.id === row.episode.device,
-                                    )?.name
-                                  }
-                                  onOpen={(resourceId) =>
-                                    run(row.key, {
-                                      kind: "open",
-                                      projectId: row.projectId,
-                                      resourceId,
-                                    })
-                                  }
-                                  onFinish={(result) =>
-                                    setRecoveryResult({
-                                      ...result,
-                                      projectId: row.projectId,
-                                    })
-                                  }
-                                />
-                              </li>
-                            ) : (
-                              <li key={row.key} className="sync-needs-row">
-                                <div className="sync-needs-copy">
-                                  <strong title={row.heading}>
-                                    {row.heading}
-                                  </strong>
-                                  <span
-                                    title={row.reason}
-                                    className={
-                                      row.kind === "actionError" ||
-                                      row.kind === "refreshError"
-                                        ? "sync-recovery-error"
-                                        : undefined
-                                    }
-                                  >
-                                    {row.reason}
-                                  </span>
-                                </div>
-                                {row.action && (
-                                  <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    className="sync-row-action"
-                                    data-focus={row.key}
-                                    aria-label={
-                                      working(row.key)
-                                        ? undefined
-                                        : (row.accessibleLabel ??
-                                          `${row.label} ${row.heading}`)
-                                    }
-                                    disabled={busy}
-                                    onClick={() => run(row.key, row.action!)}
-                                  >
-                                    {working(row.key) ? "Working…" : row.label}
-                                  </Button>
-                                )}
-                              </li>
-                            ),
+                          {projectId !== null && (
+                            <Button
+                              variant="tertiary"
+                              size="sm"
+                              className="sync-needs-project"
+                              aria-expanded={expanded}
+                              aria-controls={listId}
+                              data-focus={projectKey}
+                              onClick={() =>
+                                setExpandedProjects((current) =>
+                                  new Map(current).set(projectId, !expanded),
+                                )
+                              }
+                            >
+                              <ChevronRightIcon size={12} aria-hidden="true" />
+                              <span
+                                className="sync-project-name"
+                                title={label ?? undefined}
+                              >
+                                {label}
+                              </span>
+                              {missingFolder && (
+                                <span className="sync-project-priority">
+                                  Missing folder
+                                </span>
+                              )}
+                              <span className="sync-tab-count">
+                                {count}
+                                <span className="sr-only">
+                                  {count === 1
+                                    ? " notification"
+                                    : " notifications"}
+                                </span>
+                              </span>
+                            </Button>
                           )}
-                        </ul>
-                      </div>
-                    ))
+                          <ul
+                            id={listId}
+                            className="sync-needs"
+                            aria-label={label ?? undefined}
+                            hidden={!expanded}
+                          >
+                            {expanded &&
+                              rows.map((row) =>
+                                row.kind === "sessionRecovery" ? (
+                                  <li key={row.key}>
+                                    <SessionRecoveryCard
+                                      episode={row.episode}
+                                      review={recoveryReview}
+                                      busy={busy}
+                                      sharing={
+                                        state.projects.find(
+                                          (project) =>
+                                            project.id === row.projectId,
+                                        )?.sharing?.session !== false
+                                      }
+                                      device={
+                                        state.devices?.find(
+                                          (device) =>
+                                            device.id === row.episode.device,
+                                        )?.name
+                                      }
+                                      onOpen={(resourceId) =>
+                                        run(row.key, {
+                                          kind: "open",
+                                          projectId: row.projectId,
+                                          resourceId,
+                                        })
+                                      }
+                                      onFinish={(result) =>
+                                        setRecoveryResult({
+                                          ...result,
+                                          projectId: row.projectId,
+                                        })
+                                      }
+                                    />
+                                  </li>
+                                ) : (
+                                  <li key={row.key} className="sync-needs-row">
+                                    <div className="sync-needs-copy">
+                                      <strong title={row.heading}>
+                                        {row.heading}
+                                      </strong>
+                                      <span
+                                        title={row.reason}
+                                        className={
+                                          row.kind === "actionError" ||
+                                          row.kind === "refreshError"
+                                            ? "sync-recovery-error"
+                                            : undefined
+                                        }
+                                      >
+                                        {row.reason}
+                                      </span>
+                                    </div>
+                                    {row.action && (
+                                      <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        className="sync-row-action"
+                                        data-focus={row.key}
+                                        aria-label={
+                                          working(row.key)
+                                            ? undefined
+                                            : (row.accessibleLabel ??
+                                              `${row.label} ${row.heading}`)
+                                        }
+                                        disabled={busy}
+                                        onClick={() =>
+                                          run(row.key, row.action!)
+                                        }
+                                      >
+                                        {working(row.key)
+                                          ? "Working…"
+                                          : row.label}
+                                      </Button>
+                                    )}
+                                  </li>
+                                ),
+                              )}
+                          </ul>
+                        </div>
+                      );
+                    })
                   ) : (
                     <p className="sync-empty">
                       <Icon icon={CircleCheckIcon} size="md" />

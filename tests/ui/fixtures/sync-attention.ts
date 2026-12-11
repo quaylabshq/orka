@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page } from "../support/test.js";
 import type { Snapshot } from "../../../apps/mac/src/types.js";
 
 declare global {
@@ -23,6 +23,8 @@ export async function syncAttentionFixture(
     sessionRecovery?: boolean;
     queuedPlanContent?: string;
     planUnavailable?: "deleted" | "missing";
+    /** This user became a consumer in Product after queuing. */
+    consumer?: boolean;
   } = {},
 ) {
   await page.addInitScript((options) => {
@@ -99,8 +101,12 @@ export async function syncAttentionFixture(
             id: "one",
             name: "Product",
             path: "/synthetic/product",
-            role: "owner",
+            role: options.consumer ? "member" : "owner",
             governed: true,
+            ...(options.consumer && {
+              knowledgeRoles: true,
+              knowledgeRole: "consumer",
+            }),
           },
           { id: "two", name: "Docs", path: "/synthetic/docs", role: "owner" },
         ],
@@ -377,15 +383,17 @@ export async function syncAttentionFixture(
             return { messages: [], total: 0, offset: 0 };
           if (name.startsWith("plugin:")) return null;
           if (name === "resource_command") {
+            // Tauri rejects with the native error's text.
             if (args?.action === "preview-upload") {
               if (options.planUnavailable)
-                throw new Error(
-                  "The shared plan is unavailable. The queued snapshot was kept.",
-                );
+                throw "The shared plan is unavailable or its identity changed. The queued snapshot was kept.";
+              // Failures that a retry can fix. A memory review reads only
+              // this Mac, so it waits only for a sync to let go of the
+              // workspace; a plan review also reads the shared plan.
               if (fixture.failUploadPreview)
-                throw new Error(
-                  "Cloud unavailable; the queued snapshot was kept",
-                );
+                throw options.memoryUploadReview
+                  ? "A sync or project operation is in progress. Wait for it to finish and try again."
+                  : "Cloud unavailable; local work stays queued";
               fixture.uploadPreviewCount++;
               if (options.memoryUploadReview)
                 return {
@@ -403,7 +411,9 @@ export async function syncAttentionFixture(
                       binary: false,
                     },
                   ],
-                  note: "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review.",
+                  note: options.consumer
+                    ? "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it."
+                    : "This service cannot consolidate the queued edit. Keep this snapshot as a private draft to revise it, or retry the original upload after the service supports owner review.",
                 };
               return {
                 previewToken: `review-${fixture.uploadPreviewCount}`,
@@ -424,7 +434,9 @@ export async function syncAttentionFixture(
                 afterManifest: [
                   { path: "content.md", hash: "queued-plan", binary: false },
                 ],
-                note: "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.",
+                note: options.consumer
+                  ? "This snapshot won’t be sent. Ask the project’s Owner or an Admin to make you a contributor, then open this review again and queue it. Files on this Mac are kept; later local edits are not included."
+                  : "Only this queued snapshot will be resent against the reviewed shared version. It replaces that shared plan after sync. Files on this Mac are kept; later local edits are not included.",
               };
             }
             if (

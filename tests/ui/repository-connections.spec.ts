@@ -4,7 +4,7 @@ import {
   type Page,
   type TestInfo,
   type Locator,
-} from "@playwright/test";
+} from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 import {
@@ -272,8 +272,8 @@ test("records a confirmed clone attachment after closing repository settings", a
   ).toHaveCount(0);
   const features = () =>
     page.evaluate(() =>
-      window.repositoryUsageSignals.filter((event) =>
-        event.startsWith("feature:"),
+      window.repositoryUsageSignals.filter(
+        (event) => event === "source_connected" || event.startsWith("feature:"),
       ),
     );
   expect(await features()).toEqual([]);
@@ -281,7 +281,7 @@ test("records a confirmed clone attachment after closing repository settings", a
     window.repositoryControl.complete(true);
     window.repositoryControl.complete(true);
   });
-  await expect.poll(features).toEqual(["feature:source_connected"]);
+  await expect.poll(features).toEqual(["source_connected"]);
 });
 
 test("a failed clone retains its repository binding for retry", async ({
@@ -1287,6 +1287,32 @@ test("repository menus support keyboard selection and return focus", async ({
   await page.keyboard.press("Escape");
   await expect(repository).toBeFocused();
 });
+
+for (const platform of ["linux", "windows"] as const) {
+  test(`the ${platform} source menu opens the authorized folder in its file manager`, async ({
+    page,
+  }) => {
+    await fixture(page, { connected: true, platform });
+    await panel(page)
+      .locator(".repository-card-row")
+      .click({ button: "right" });
+    await page
+      .getByRole("menuitem", { name: "Open in file manager", exact: true })
+      .click();
+
+    await expect
+      .poll(
+        async () =>
+          (await calls(page)).find(({ action }) => action === "reveal")?.input,
+      )
+      .toEqual({
+        accountId: "user",
+        serviceOrigin: "https://test.orka",
+        projectId: "project",
+        sourceId: "source",
+      });
+  });
+}
 
 test("linked source context and ellipsis menus share actions and open the correct GitHub repository", async ({
   page,

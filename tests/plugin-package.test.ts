@@ -96,6 +96,22 @@ await test("plugin ZIP ships one desktop bridge and the same skills for Codex, C
       (await run("unzip", ["-p", output, "orka/README.md"])).stdout,
       await readFile("plugins/orka/README.md", "utf8"),
     );
+    // Orka desktop installs these files as OpenCode's context plugin and
+    // Pi's context extension.
+    for (const host of ["opencode", "pi"]) {
+      assert.equal(
+        (await run("unzip", ["-p", output, `orka/${host}/index.ts`])).stdout,
+        await readFile(`plugins/orka/${host}/index.ts`, "utf8"),
+      );
+      assert.deepEqual(
+        inventory
+          .split("\n")
+          .filter(
+            (path) => path.startsWith(`orka/${host}/`) && !path.endsWith("/"),
+          ),
+        [`orka/${host}/index.ts`],
+      );
+    }
     const verification = JSON.parse(
       await readFile(output + ".verification.json", "utf8"),
     );
@@ -251,8 +267,8 @@ await test("desktop shared-tool catalog matches the bundled service contract", a
     native.filter((tool) => tool.name !== "get_profile"),
     service,
   );
-  assert.equal(native.length, 18);
-  assert.equal(new Set(native.map((tool) => tool.name)).size, 18);
+  assert.equal(native.length, 19);
+  assert.equal(new Set(native.map((tool) => tool.name)).size, 19);
   assert.equal(
     native.find((tool) => tool.name === "get_profile")?.scope,
     "orka.read",

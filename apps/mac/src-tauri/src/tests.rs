@@ -9,6 +9,8 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 pub(crate) static SERIAL: Mutex<()> = Mutex::new(());
+#[path = "agent_session_sharing_tests.rs"]
+mod agent_session_sharing_tests;
 #[path = "attention_tests.rs"]
 mod attention_tests;
 #[path = "claude_memory_tests.rs"]
@@ -373,6 +375,8 @@ mod governance_tests;
 mod handoff_tests;
 #[path = "hook_capture_tests.rs"]
 mod hook_capture_tests;
+#[path = "knowledge_role_tests.rs"]
+mod knowledge_role_tests;
 #[path = "local_resource_tests.rs"]
 mod local_resource_tests;
 #[path = "memory_context_tests.rs"]
@@ -387,6 +391,8 @@ mod plugin_connection_tests;
 mod plugin_mcp_tests;
 #[path = "plugin_operations_tests.rs"]
 mod plugin_operations_tests;
+#[path = "private_cloud_tests.rs"]
+mod private_cloud_tests;
 #[path = "project_conflict_tests.rs"]
 mod project_conflict_tests;
 #[path = "project_export_tests.rs"]
@@ -419,81 +425,7 @@ mod updates_tests;
 mod upload_review_tests;
 
 #[test]
-fn disabled_env_commands_stop_before_credentials_network_and_file_access() {
-    if crate::env::enabled() {
-        return;
-    }
-    let f = Fixture::new();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    for action in [
-        "capabilities",
-        "enable",
-        "list",
-        "import",
-        "pull",
-        "publish",
-        "reveal",
-        "preview",
-        "apply",
-        "approve",
-        "approval_info",
-        "request",
-        "access",
-        "retry",
-        "discard",
-        "delete",
-        "compare",
-        "rebase",
-        "exclude",
-    ] {
-        assert_eq!(
-            runtime
-                .block_on(crate::env::env_command(action.into(), json!({})))
-                .unwrap_err(),
-            "ENV support is disabled",
-            "{action} must stop before reading credentials or validating input"
-        );
-    }
-    assert_eq!(
-        runtime
-            .block_on(crate::env::env_command("clear".into(), json!({})))
-            .unwrap(),
-        json!({})
-    );
-    for action in [
-        "request-access",
-        "policy",
-        "inherit",
-        "access",
-        "replace-env",
-    ] {
-        assert_eq!(
-            runtime
-                .block_on(crate::governance::governance_command(
-                    action.into(),
-                    json!({"class":"env"})
-                ))
-                .unwrap_err(),
-            "ENV support is disabled"
-        );
-    }
-    assert_eq!(
-        runtime
-            .block_on(crate::governance::governance_command(
-                "request-access".into(),
-                json!({"class":"skill"})
-            ))
-            .unwrap_err(),
-        "Choose a project"
-    );
-    assert!(f.outbox().is_empty());
-}
-
-#[test]
-fn disabled_env_ignores_saved_opt_in_and_preserves_pending_data() {
-    if crate::env::enabled() {
-        return;
-    }
+fn retired_sharing_preference_preserves_pending_data() {
     let f = Fixture::new();
     let mut project = f.project.clone();
     project["sharing"] = json!({"env":true,"memory":true,"skill":true,"session":true,"plan":true});
@@ -585,6 +517,59 @@ fn project_setup_wait_signals_sync_and_stops_when_cancelled() {
     let _lock =
         crate::projects::wait_for_lock_unless(std::time::Duration::from_millis(20), || false)
             .unwrap();
+}
+
+#[test]
+fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_holders() {
+    let f = Fixture::new();
+    let project_sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let shared = crate::projects::wait_for_shared_lock(std::time::Duration::from_secs(5)).unwrap();
+    assert!(shared.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop((shared, project_sync));
+    let exclusive = crate::projects::lock().unwrap();
+    let waiter = std::thread::spawn(|| {
+        crate::projects::wait_for_shared_lock(std::time::Duration::from_millis(300))
+            .map(|lock| lock.is_some())
+    });
+    // It doesn't ask the holder to yield, as a foreground wait does.
+    while !waiter.is_finished() {
+        assert!(!crate::projects::foreground_waiting().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!waiter.join().unwrap().unwrap());
+    drop(exclusive);
+}
+
+#[test]
+fn remembering_a_project_ignores_older_selection_requests() {
+    let fixture = Fixture::new();
+    let origin = "https://workspace.example";
+    let account = uuid::Uuid::new_v4().to_string();
+    db::set(&fixture.db, "config", &json!({"apiUrl": origin})).unwrap();
+    db::profile(&account).unwrap();
+    let db = db::open().unwrap();
+    db::set(&db, "user", &json!(account)).unwrap();
+    for id in ["first", "last"] {
+        db::upsert(&db, "projects", id, "", &json!({"id": id, "name": id})).unwrap();
+    }
+    let snapshot = || crate::commands::snapshot().unwrap();
+    let epoch = snapshot()["projectSelectionEpoch"].as_u64().unwrap();
+    let remember = |id: &str, order| {
+        crate::commands::remember_project(id.into(), account.clone(), origin.into(), order)
+            .unwrap();
+    };
+
+    remember("last", [epoch, 2]);
+    remember("first", [epoch, 1]);
+    assert_eq!(snapshot()["lastProjectId"], "last");
+
+    let reopened = snapshot()["projectSelectionEpoch"].as_u64().unwrap();
+    remember("first", [reopened, 1]);
+    remember("last", [epoch, 3]);
+    assert_eq!(snapshot()["lastProjectId"], "first");
 }
 
 #[test]
@@ -1101,7 +1086,7 @@ async fn deleting_a_project_during_another_projects_sync() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user":{"id":owner},"access_token":"expired","refresh_token":"old","expires_at":0
@@ -1220,7 +1205,7 @@ async fn deleting_a_project_during_another_projects_sync() {
             )
             .unwrap();
             let pending = delete(&b.to_uppercase()).await.unwrap_err();
-            assert!(pending.contains("before deleting this project"));
+            assert!(pending.contains("The encrypted data remains on this device."));
             db.execute("DELETE FROM meta WHERE key='env:fixture:pending:1'", [])
                 .unwrap();
 
@@ -1530,15 +1515,15 @@ fn forwarded_webview_events_do_not_repeat_native_sign_in_delivery() {
     assert!(!bob.join("focus").exists());
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _lock: MutexGuard<'static, ()>,
     _home: tempfile::TempDir,
-    root: PathBuf,
-    db: rusqlite::Connection,
-    project: Value,
+    pub(crate) root: PathBuf,
+    pub(crate) db: rusqlite::Connection,
+    pub(crate) project: Value,
 }
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_home(tempfile::tempdir().unwrap())
     }
 
@@ -1642,8 +1627,7 @@ fn sync_progress_local_scan_reports_the_file_without_an_estimated_total() {
     let f = Fixture::new();
     fs::write(f.root.join("AGENTS.md"), "Project instructions\n").unwrap();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":true,"skill":false,"plan":false,"session":false,"env":false});
+    project["sharing"] = json!({"memory":true,"skill":false,"plan":false,"session":false});
     indexer::scan(&f.db, &project).unwrap();
     assert_eq!(db::get(&f.db, "syncProgress").unwrap(), Value::Null);
     indexer::scan_with_progress(&f.db, &project).unwrap();
@@ -1871,6 +1855,8 @@ fn divergent_skill_recovery_preserves_queued_bytes_before_removing_uploads() {
 fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
+    let service = "https://service.example";
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let directory = f.root.join(".agents/skills/test-skill");
     fs::create_dir_all(directory.join("scripts")).unwrap();
     fs::write(directory.join("SKILL.md"), "skill").unwrap();
@@ -1881,8 +1867,26 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     )
     .unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    f.accept(&f.resources()[0]);
+    let accepted = f.accept(&f.resources()[0]);
     let mirror = f.root.join(".claude/skills/test-skill");
+    assert!(!mirror.join("scripts/run.sh").exists());
+    let owner = db::get(&f.db, "user").unwrap();
+    let marker = orka_sync::skill_scripts::marker(
+        &db::home().unwrap(),
+        [
+            service,
+            owner.as_str().unwrap(),
+            f.project["id"].as_str().unwrap(),
+            accepted["resourceId"].as_str().unwrap(),
+        ],
+        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(
+            &accepted,
+        )),
+        "approved",
+    );
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(marker, b"yes").unwrap();
+    sync::materialize(&f.db, &f.project, &accepted).unwrap();
     assert_eq!(
         fs::read(directory.join("scripts/run.sh")).unwrap(),
         fs::read(mirror.join("scripts/run.sh")).unwrap()
@@ -1983,6 +1987,24 @@ fn open_sessions_survive_updates_deletions_and_stop_is_not_session_end() {
     )
     .unwrap();
     assert!(!native::active(&f.db, &id, "claude"));
+}
+#[test]
+fn an_open_claude_session_does_not_make_another_agents_session_active() {
+    let f = Fixture::new();
+    let projects = native::claude_home().unwrap().join("projects/open");
+    fs::create_dir_all(&projects).unwrap();
+    let _open = fs::File::create(projects.join("session.jsonl")).unwrap();
+    assert!(native::active(&f.db, "another-session", "claude"));
+    for source in crate::agent_sessions::SOURCES {
+        assert!(!native::active(&f.db, "ses_agent1", source), "{source}");
+    }
+    // A session Orka itself opened is still reported.
+    f.db.execute(
+        "INSERT INTO active VALUES('ses_agent1','{\"pid\":null}')",
+        [],
+    )
+    .unwrap();
+    assert!(native::active(&f.db, "ses_agent1", "opencode"));
 }
 #[test]
 fn teammate_continuation_is_durably_promoted_even_without_network() {
@@ -3047,11 +3069,7 @@ fn env_skill_guards_run_before_caching_and_preserve_local_secrets() {
             .iter()
             .any(|e| e["error"]
                 .as_str()
-                .is_some_and(|e| e.contains(if crate::env::enabled() {
-                    "ENV"
-                } else {
-                    "Secret files"
-                })))
+                .is_some_and(|e| e.contains("Secret files")))
     );
     assert!(f.outbox().is_empty());
     assert!(!db::blob_path(&db::digest(b"KEY=ENV_CANARY_DO_NOT_CACHE"))
@@ -3074,92 +3092,6 @@ fn env_skill_guards_run_before_caching_and_preserve_local_secrets() {
     .unwrap();
     assert!(bundles::export(&f.db, &id, &f.root.join("unsafe.zip")).is_err());
     assert!(!f.root.join("unsafe.zip").exists());
-}
-
-#[test]
-fn env_file_merge_preserves_unrelated_values_and_checks_git_and_concurrent_writes() {
-    use crate::env::{dotenv, files};
-    use std::{os::unix::fs::PermissionsExt, process::Command};
-    let f = Fixture::new();
-    assert!(Command::new("git")
-        .arg("init")
-        .arg(&f.root)
-        .output()
-        .unwrap()
-        .status
-        .success());
-    fs::write(
-        f.root.join(".env.local"),
-        "# local comment\nKEEP=yes\nTOKEN=old # retain\n",
-    )
-    .unwrap();
-    let input = dotenv::parse("TOKEN='new value'\nADDED=${LITERAL}\n".into()).unwrap();
-    let entries: Vec<_> = input.assignments.into_iter().map(|a| a.entry).collect();
-    let before = files::preview(&f.root, ".env.local", &entries).unwrap();
-    assert_eq!(before["ignored"], false);
-    assert!(files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries
-    )
-    .is_err());
-    files::exclude(&f.root, ".env.local").unwrap();
-    files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries,
-    )
-    .unwrap();
-    let result = fs::read_to_string(f.root.join(".env.local")).unwrap();
-    assert_eq!(
-        result,
-        "# local comment\nKEEP=yes\nTOKEN='new value' # retain\nADDED=${LITERAL}\n"
-    );
-    assert_eq!(
-        fs::metadata(f.root.join(".env.local"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600
-    );
-    assert!(files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries
-    )
-    .unwrap_err()
-    .contains("changed"));
-    assert!(files::target(&f.root, "../.env").is_err());
-    assert!(files::target(&f.root, ".agents/.env").is_err());
-    assert!(files::target(&f.root, ".Git/.env").is_err());
-    assert!(files::target(&f.root, "AGENTS.md").is_err());
-    std::os::unix::fs::symlink(f.root.join(".env.local"), f.root.join(".env.link")).unwrap();
-    assert!(files::target(&f.root, ".env.link").is_err());
-    fs::write(f.root.join(".env.tracked"), "TRACKED=yes\n").unwrap();
-    assert!(Command::new("git")
-        .arg("-C")
-        .arg(&f.root)
-        .args(["add", ".env.tracked"])
-        .output()
-        .unwrap()
-        .status
-        .success());
-    assert!(files::preview(&f.root, ".env.tracked", &entries)
-        .unwrap_err()
-        .contains("tracked"));
-    let previous_index = std::env::var_os("GIT_INDEX_FILE");
-    std::env::set_var("GIT_INDEX_FILE", f.root.join("missing-index"));
-    let result = files::preview(&f.root, ".env.tracked", &entries);
-    if let Some(previous) = previous_index {
-        std::env::set_var("GIT_INDEX_FILE", previous);
-    } else {
-        std::env::remove_var("GIT_INDEX_FILE");
-    }
-    assert!(result.unwrap_err().contains("tracked"));
 }
 
 #[test]
@@ -3293,6 +3225,119 @@ for line in sys.stdin:
 }
 
 #[test]
+fn configuration_saves_use_the_workspace_lock_even_for_the_current_service() {
+    let f = Fixture::new();
+    let config = json!({"apiUrl":"https://service.example","syncMinutes":5});
+    db::set(&f.db, "config", &config).unwrap();
+    let _lock = crate::projects::lock().unwrap();
+
+    let result =
+        crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":10}));
+
+    assert!(result.unwrap_err().contains("operation is in progress"));
+    assert_eq!(db::get(&f.db, "config").unwrap(), config);
+}
+
+#[test]
+fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let configure = |config: Value| {
+        crate::commands::configure(config).unwrap();
+        db::get(&f.db, "config").unwrap()
+    };
+    let service = "https://service.example";
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    assert_eq!(configure(picked)["syncMinutesChosen"], true);
+    // Saving the same interval again, as sign-in does, keeps it picked.
+    let saved = configure(json!({"apiUrl":service,"syncMinutes":15}));
+    assert_eq!(saved["syncMinutesChosen"], true);
+    // An interval saved without being picked isn't.
+    let other = configure(json!({"apiUrl":service,"syncMinutes":5}));
+    assert_eq!(other.get("syncMinutesChosen"), None);
+}
+
+/// A profile still on 15 minutes, the former default, moves to five as the
+/// app starts, once. The move and the note that it happened are one write
+/// of the configuration, and a Settings save keeps the note.
+#[test]
+fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
+    use crate::sync_schedule::MIGRATED;
+    let f = Fixture::new();
+    let root = db::root().unwrap();
+    let service = "https://service.example";
+    let fifteen = json!({"apiUrl":service,"syncMinutes":15});
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    for (stored, moved) in [
+        (fifteen.clone(), true),
+        (json!({"apiUrl":service,"syncMinutes":1}), false),
+        (json!({"apiUrl":service,"syncMinutes":5}), false),
+        (picked, false),
+    ] {
+        db::set(&f.db, "config", &stored).unwrap();
+        crate::prepare_profile(&f.db);
+        let mut expected = stored.clone();
+        if moved {
+            expected["syncMinutes"] = json!(5);
+        }
+        expected[MIGRATED] = json!(moved);
+        assert_eq!(db::get(&f.db, "config").unwrap(), expected, "{stored}");
+        let snapshot = crate::commands::snapshot().unwrap();
+        assert_eq!(snapshot["syncMinutesMigrated"], moved, "{stored}");
+    }
+
+    // A profile without a configuration has nothing to move.
+    fs::remove_file(root.join("config.json")).unwrap();
+    crate::prepare_profile(&f.db);
+    assert_eq!(db::get(&f.db, "config").unwrap(), Value::Null);
+
+    // It moves once, so 15 saved again in Settings stays.
+    db::set(&f.db, "config", &fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    crate::commands::configure(fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    let config = db::get(&f.db, "config").unwrap();
+    assert_eq!(
+        (&config["syncMinutes"], &config[MIGRATED]),
+        (&json!(15), &json!(true))
+    );
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["syncMinutesMigrated"],
+        true
+    );
+}
+
+/// Only the app moves the interval, as it starts and before it takes a
+/// Settings save. The background worker, which may run in another process,
+/// never rewrites the configuration, so the two can't race.
+#[test]
+fn the_background_worker_leaves_the_former_default_interval_alone() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let fifteen = json!({"apiUrl":"https://service.example","syncMinutes":15});
+    db::set(&f.db, "config", &fifteen).unwrap();
+    db::set(&f.db, "background", &json!(false)).unwrap();
+    let worker = std::thread::spawn(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::sync::run_mode(true));
+    });
+    let started = std::time::Instant::now();
+    while db::get(&f.db, "daemon").unwrap()["running"] != true
+        && started.elapsed() < std::time::Duration::from_secs(10)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    worker.join().unwrap();
+
+    assert_eq!(db::get(&f.db, "daemon").unwrap()["running"], true);
+    assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
+}
+
+#[test]
 fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
     let _f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();
@@ -3380,7 +3425,7 @@ fn onboarding_refuses_a_folder_bound_to_a_different_project() {
                 "connect".into(),
                 json!({
                     "path":f.root,"name":"Project","existingId":destination,
-                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false,"env":false}
+                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
                 }),
                 None,
             ))
@@ -3419,8 +3464,7 @@ fn oversized_transcript_only_marks_its_project_even_with_plan_only_sharing() {
         .set_len(size)
         .unwrap();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":true});
     indexer::scan(&f.db, &project).unwrap();
     let owner = project["id"].clone();
     project["id"] = json!(uuid::Uuid::new_v4().to_string());
@@ -3489,7 +3533,7 @@ fn dismissed_missing_folder_does_not_block_an_existing_projects_first_scan() {
     )
     .unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let error = runtime.block_on(sync::once()).unwrap_err();
     assert_eq!(error, "Sync authentication: Sign in required");
     assert_eq!(db::get(&f.db, "sync").unwrap()["reason"], "signedOut");

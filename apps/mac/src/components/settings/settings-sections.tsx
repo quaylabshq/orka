@@ -2,14 +2,16 @@ import {
   CopyIcon,
   FolderIcon,
   FolderSearchIcon,
+  GitMergeIcon,
   LinkIcon,
   PlusIcon,
   TrashIcon,
   UnplugIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { invoke } from "../platform/product-command.js";
+import { fileManagerAction } from "../platform/file-manager.js";
 import {
   ItemContextMenu,
   ItemMenuButton,
@@ -23,7 +25,10 @@ import { Icon } from "../ui/icon.js";
 import { IconButton } from "../ui/icon-button.js";
 import { TextField } from "../ui/text-field.js";
 import { useConnectProject } from "../projects/use-project-setup.js";
-import { activeSources } from "../projects/project-sources.js";
+import {
+  activeSources,
+  sourceMergeTarget,
+} from "../projects/project-sources.js";
 import { SourceSyncButton } from "../projects/source-sync-button.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 import { useToastNotice } from "../ui/toasts.js";
@@ -103,6 +108,7 @@ export function SettingsFolder({
   onDisconnect,
   onDisconnectSource,
   onRemoveSource,
+  onMergeSource,
   onResetSourceRemote,
   onSyncActivity,
   run,
@@ -115,17 +121,20 @@ export function SettingsFolder({
   onDisconnect: () => void;
   onDisconnectSource: (sourceId: string) => void;
   onRemoveSource: (sourceId: string) => void;
+  onMergeSource: (sourceId: string, targetSourceId: string) => void;
   onResetSourceRemote: (sourceId: string) => void;
   onSyncActivity: () => void;
   run: (action: () => Promise<unknown>) => Promise<unknown>;
 }) {
   const connectProject = useConnectProject();
+  const sourceOptions = useRef(new Map<string, HTMLButtonElement>());
   const user = state.user,
     service = state.config?.apiUrl;
   const notice = useToastNotice();
   const loadCapabilities = useCallback(async () => {
     const capabilities = await invoke<{
       sourcesRemoval?: number;
+      sourcesMerge?: number;
       sourceRemoteKey?: number;
     }>("settings_command", {
       action: "capabilities",
@@ -139,6 +148,7 @@ export function SettingsFolder({
       ? data?.capabilities
       : undefined;
   const canRemove = ownerCapabilities?.sourcesRemoval === 1;
+  const canMerge = ownerCapabilities?.sourcesMerge === 1;
   const canReset = ownerCapabilities?.sourceRemoteKey === 1;
   const sources: NonNullable<Project["sources"]> = project.sources
     ? activeSources(project.sources)
@@ -160,6 +170,7 @@ export function SettingsFolder({
         queued={queued}
         onDisconnectSource={onDisconnectSource}
         onRemoveSource={canRemove ? onRemoveSource : undefined}
+        onMergeSource={canMerge ? onMergeSource : undefined}
         onResetSourceRemote={canReset ? onResetSourceRemote : undefined}
         onLocalFolder={async () => {
           let connected = false;
@@ -201,12 +212,17 @@ export function SettingsFolder({
                   (conflict && Boolean(onRecover)) ||
                   folderState === "locate" ||
                   folderState === "reconnect";
-                const connectLabel = conflict
-                  ? "Repair connection"
-                  : folderState === "locate"
-                    ? "Locate Folder"
-                    : "Reconnect";
-                if (canLocate)
+                const canRepair =
+                  project.role === "owner" &&
+                  Boolean(onRecover && source.id && source.remoteKey);
+                const repairFromMenu = !canLocate && canRepair;
+                const connectLabel =
+                  conflict || repairFromMenu
+                    ? "Repair connection"
+                    : folderState === "locate"
+                      ? "Locate Folder"
+                      : "Reconnect";
+                if (canLocate || canRepair)
                   actions.push({
                     id: "connect",
                     icon: FolderSearchIcon,
@@ -215,7 +231,12 @@ export function SettingsFolder({
                         ? "Reconnect folder"
                         : connectLabel,
                     disabled: busy,
-                    onSelect: connect,
+                    restoreFocus: repairFromMenu ? false : undefined,
+                    onSelect: () => {
+                      if (repairFromMenu)
+                        sourceOptions.current.get(source.id)?.focus();
+                      connect();
+                    },
                   });
                 if (source.id && source.path) {
                   const input = {
@@ -227,7 +248,7 @@ export function SettingsFolder({
                   actions.push(
                     {
                       id: "reveal",
-                      label: "Show in Finder",
+                      label: fileManagerAction(state.platform),
                       icon: FolderIcon,
                       disabled: busy,
                       onSelect: () =>
@@ -288,6 +309,19 @@ export function SettingsFolder({
                     disabled: busy,
                     onSelect: () => onResetSourceRemote(source.id),
                   });
+                const mergeTarget =
+                  canMerge && source.id
+                    ? sourceMergeTarget(sources, source)
+                    : undefined;
+                if (mergeTarget)
+                  actions.push({
+                    id: "merge",
+                    label: "Merge source…",
+                    icon: GitMergeIcon,
+                    restoreFocus: false,
+                    disabled: busy,
+                    onSelect: () => onMergeSource(source.id, mergeTarget.id),
+                  });
                 if (canRemove && source.id)
                   actions.push({
                     id: "remove",
@@ -307,7 +341,10 @@ export function SettingsFolder({
                     actions={actions}
                     label={`Options for ${source.name}`}
                   >
-                    <div className="settings-folder-row">
+                    <div
+                      className="settings-folder-row"
+                      data-source-id={source.id}
+                    >
                       <div className="settings-folder-identity">
                         <Icon
                           icon={FolderIcon}
@@ -390,6 +427,19 @@ export function SettingsFolder({
                             actions={actions}
                             label={`Options for ${source.name}`}
                             disabled={busy}
+                            triggerRef={
+                              repairFromMenu
+                                ? (button) => {
+                                    if (button)
+                                      sourceOptions.current.set(
+                                        source.id,
+                                        button,
+                                      );
+                                    else
+                                      sourceOptions.current.delete(source.id);
+                                  }
+                                : undefined
+                            }
                           />
                         ) : (
                           <IconButton

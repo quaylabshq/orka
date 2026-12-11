@@ -15,6 +15,7 @@ import {
   hasConnectedSource,
   repositoryLabel,
   repositoryLabelSuffix,
+  repositorySourceId,
 } from "./components/projects/project-sources.js";
 import React, {
   lazy,
@@ -37,7 +38,7 @@ import {
 import type { ItemMenuAction } from "./components/ui/item-menu.js";
 import type { IconGlyph } from "./components/ui/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
-import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
+import { isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
 import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
@@ -78,9 +79,10 @@ import {
   type ReviewsView,
 } from "./components/sharing/reviews-page.js";
 import { ReviewStepper } from "./components/sharing/review-stepper.js";
+import { PrivateCaptureNotice } from "./components/settings/private-capture-notice.js";
+import { SessionFilesNotice } from "./components/sharing/session-files-notice.js";
 import { RepositoryConnections } from "./components/projects/repository-connections.js";
 import { useBackgroundRepositoryAccess } from "./components/projects/use-repositories.js";
-import { RepositoryFilter } from "./components/projects/repository-filter.js";
 import { GlobalSkillImport } from "./components/skills/global-skill-import.js";
 import {
   resourceDisplayTitle,
@@ -91,8 +93,16 @@ import {
   SettingsModal,
   type SettingsNavigationHandle,
 } from "./components/settings/settings-modal.js";
-import type { SettingsSection } from "./components/settings/settings-navigation.js";
+import {
+  settingsSections,
+  type SettingsSection,
+} from "./components/settings/settings-navigation.js";
 import { SidebarQuickAccess } from "./components/workspace/sidebar-quick-access.js";
+import { Inbox } from "./components/inbox/inbox.js";
+import {
+  useOpenInboxCount,
+  useRefreshInbox,
+} from "./components/inbox/use-inbox.js";
 import { Onboarding } from "./components/onboarding/onboarding.js";
 import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
 import { SignInForm } from "./components/account/sign-in-form.js";
@@ -154,11 +164,6 @@ import {
   useToasts,
 } from "./components/ui/toasts.js";
 
-const EnvPage = lazy(() =>
-  import("./components/env/env-page.js").then(({ EnvPage }) => ({
-    default: EnvPage,
-  })),
-);
 const ResourceDetail = lazy(() =>
   import("./components/reader/resource-detail.js").then(
     ({ ResourceDetail }) => ({
@@ -169,7 +174,6 @@ const ResourceDetail = lazy(() =>
 
 const pageLabels: Record<ProjectPage, string> = {
   home: "home",
-  env: "ENVs",
   members: "Manage",
   reviews: "reviews",
   memory: "memories",
@@ -185,7 +189,6 @@ const projectUsageScreens: Record<ProjectPage, ProductScreen> = {
   skill: "resource_list_viewed:skill",
   plan: "resource_list_viewed:plan",
   reviews: "review_list_viewed",
-  env: "env_list_viewed",
   members: "project_logs_viewed",
 };
 
@@ -205,7 +208,7 @@ export function App() {
                     {" "}
                     On macOS, run{" "}
                     <code className="whitespace-nowrap">
-                      npm run dev:profile
+                      bun run dev:profile
                     </code>{" "}
                     from this repository.
                   </>
@@ -292,6 +295,16 @@ function WorkspaceApp({
   const { notify, queue: toasts } = useToasts();
   const toastShowing = toasts.length > 0;
   const workspaceScope = WorkspaceCache.scope(state);
+  const [inboxScope, setInboxScope] = useState<string | null>(null);
+  const [inboxHeaderActions, setInboxHeaderActions] =
+    useState<HTMLDivElement | null>(null);
+  const inboxOpen = inboxScope === workspaceScope;
+  const inboxAccount =
+    state.user && state.config?.apiUrl
+      ? { accountId: state.user, serviceOrigin: state.config.apiUrl }
+      : null;
+  const openInboxCount = useOpenInboxCount(inboxAccount);
+  const refreshInbox = useRefreshInbox();
   const updates = useDesktopUpdates(workspaceScope, state.user);
   const account = useAccount(state.config, !state.user);
   useBackgroundRepositoryAccess(state);
@@ -309,7 +322,6 @@ function WorkspaceApp({
   const reducedMotion = useReducedMotion();
   const [sidebarInstant, setSidebarInstant] = useState(false);
   const [tab, setTab] = useState<ProjectPage>("home");
-  const [envSet, setEnvSet] = useState("");
   const [resource, setResource] = useState("");
   const [comparison, setComparison] = useState<{
     resourceId: string;
@@ -440,7 +452,7 @@ function WorkspaceApp({
             title: `${name} couldn’t reconnect to Orka`,
             placement: "bottom-right",
             action: {
-              label: "Connectors",
+              label: settingsSections.connections.label,
               onClick: () => openSettings("connections"),
             },
             onDisplay: () => {
@@ -521,7 +533,6 @@ function WorkspaceApp({
   const [governance, setGovernance] = useState<{
     resource: string;
     mode?: "incoming" | "outgoing";
-    env?: { title: string };
   } | null>(null);
   const openManagement = useCallback(
     (
@@ -545,6 +556,7 @@ function WorkspaceApp({
           : null,
       );
       setSettings(null);
+      setInboxScope(null);
       setTab(section === "requests" ? "reviews" : "members");
       setReview(null);
       setResource("");
@@ -554,13 +566,11 @@ function WorkspaceApp({
   useToastNavigation(
     useCallback(
       (destination) => {
-        if (destination === "env" && !ENV_ENABLED) return;
         const navigate = () => {
           setSettings(null);
           setGovernance(null);
           if (destination === "requests") openManagement("requests");
-          else if (destination === "sync") showSyncDetails();
-          else setTab("env");
+          else showSyncDetails();
         };
         if (settingsNavigation.current)
           settingsNavigation.current.requestExit(navigate);
@@ -579,6 +589,7 @@ function WorkspaceApp({
     state.projects.find((p) => p.id === project) ?? inactiveProject;
   const review =
     !settings &&
+    !inboxOpen &&
     !inactiveProject &&
     tab === "reviews" &&
     reviewState?.scope === projectScope
@@ -608,13 +619,8 @@ function WorkspaceApp({
       label: source.name + repositoryLabelSuffix(sources, source),
     }));
   }, [selectedProject?.sources]);
-  const repository = repositories.some(
-    (source) => source.id === index.repository,
-  )
-    ? index.repository
-    : "all";
   const collectionFilters =
-    tab === "home" || tab === "env" || tab === "members" || tab === "reviews"
+    tab === "home" || tab === "members" || tab === "reviews"
       ? undefined
       : index.filters[tab];
   const filters = useMemo(
@@ -630,26 +636,29 @@ function WorkspaceApp({
     serviceOrigin: state.config?.apiUrl,
     syncMinutes: state.config?.syncMinutes,
   });
-  const catalogResources = useMemo<ProjectResource[]>(
-    () =>
-      resourceCatalog(state.resources, [
-        ...(state.localSkills ?? []),
-        ...localCatalog.resources,
-      ]).map((item) => ({
+  const catalogResources = useMemo<ProjectResource[]>(() => {
+    const onlyMe = new Set(state.privateItems);
+    return resourceCatalog(state.resources, [
+      ...(state.localSkills ?? []),
+      ...localCatalog.resources,
+    ]).map((item) => {
+      const sources =
+        state.projects.find((project) => project.id === item.projectId)
+          ?.sources ?? [];
+      return {
         ...item,
-        repositoryName: repositoryLabel(
-          state.projects.find((project) => project.id === item.projectId)
-            ?.sources ?? [],
-          item.sourceId,
-        ),
-      })),
-    [
-      state.resources,
-      state.localSkills,
-      localCatalog.resources,
-      state.projects,
-    ],
-  );
+        repositoryName: repositoryLabel(sources, item.sourceId),
+        repositorySourceId: repositorySourceId(sources, item.sourceId),
+        ...(onlyMe.has(item.resourceId) && { onlyMe: true as const }),
+      };
+    });
+  }, [
+    state.resources,
+    state.localSkills,
+    state.privateItems,
+    localCatalog.resources,
+    state.projects,
+  ]);
   const resources = useMemo(
     () =>
       catalogResources.filter(
@@ -738,19 +747,9 @@ function WorkspaceApp({
           setError(String(error));
         }
       }
-      if (link.hostname === "env") {
-        if (!ENV_ENABLED) return;
-        const [id, setId] = link.pathname.split("/").filter(Boolean);
-        if (id) {
-          index.setRepository("all");
-          setProject(id);
-          setTab("env");
-          setEnvSet(setId ?? "");
-          setResource("");
-        }
-      }
       if (link.hostname === "project") {
         const [id, resourceId] = link.pathname.split("/").filter(Boolean);
+        setInboxScope(null);
         setProject(id);
         if (resourceId) setResource(resourceId);
         else {
@@ -861,7 +860,7 @@ function WorkspaceApp({
   const connectorsDialog =
     settings === "connections" && (!state.user || state.onboarding?.active) ? (
       <Modal
-        title="Connectors"
+        title={settingsSections.connections.label}
         onClose={() => setSettings(null)}
         className="settings-updates-dialog"
         size="wide"
@@ -937,6 +936,7 @@ function WorkspaceApp({
       (r) => r.resourceId === item.resourceId && r.projectId === projectId,
     );
     setProject(projectId);
+    setInboxScope(null);
     setGovernance(null);
     if (
       target?.kind === "skill" &&
@@ -980,7 +980,6 @@ function WorkspaceApp({
             async () => {
               await invoke("sign_out");
               setResource("");
-              setEnvSet("");
               setTab("home");
             },
             { errorTitle: "Couldn’t start sign-in" },
@@ -1018,6 +1017,7 @@ function WorkspaceApp({
       case "open":
         return leaveSettings(() => {
           setProject(action.projectId);
+          setInboxScope(null);
           openResource(action.resourceId);
           const kind = state.resources.find(
             (r) =>
@@ -1046,15 +1046,14 @@ function WorkspaceApp({
     setResource("");
     view.setPreview("");
   };
-  const governanceSkill =
-    governance && !governance.env
-      ? state.resources.find(
-          (item) =>
-            item.resourceId === governance.resource &&
-            item.projectId === project &&
-            item.kind === "skill",
-        )
-      : undefined;
+  const governanceSkill = governance
+    ? state.resources.find(
+        (item) =>
+          item.resourceId === governance.resource &&
+          item.projectId === project &&
+          item.kind === "skill",
+      )
+    : undefined;
   const trackScreen = !(
     state.onboarding?.active ||
     setup.dialog ||
@@ -1066,13 +1065,13 @@ function WorkspaceApp({
   const workspaceUsageScreen =
     settings === "members"
       ? "member_list_viewed"
-      : settings
+      : settings || inboxOpen
         ? undefined
         : selectedProject
           ? undefined
           : "project_list_viewed";
   const projectUsagePage =
-    tab === "home" || tab === "reviews" || tab === "env" || tab === "members"
+    tab === "home" || tab === "reviews" || tab === "members"
       ? tab
       : (selected?.kind ?? tab);
   const resourceLabel = pageLabels[tab];
@@ -1120,6 +1119,7 @@ function WorkspaceApp({
       act={act}
       onOpen={(item, compare) =>
         leaveSettings(() => {
+          setInboxScope(null);
           setTab(item.kind);
           openResource(item.resourceId);
           setComparison(
@@ -1169,9 +1169,10 @@ function WorkspaceApp({
             collapsed={sidebarCollapsed}
             projects={state.projects}
             projectId={project}
-            activeKind={settings ? null : tab}
+            activeKind={settings ? null : inboxOpen ? "inbox" : tab}
             resources={catalogResources}
             pendingCounts={localCatalog.pendingCounts}
+            inbox={inboxAccount ? { openCount: openInboxCount } : undefined}
             reviewCount={
               !inactiveProject &&
               (selectedProject?.governed ||
@@ -1187,7 +1188,12 @@ function WorkspaceApp({
             }
             onNavigate={(kind) =>
               leaveSettings(() => {
-                setEnvSet("");
+                if (kind === "inbox") {
+                  if (!inboxOpen) refreshInbox();
+                  setInboxScope(workspaceScope);
+                  return;
+                }
+                setInboxScope(null);
                 setTab(kind);
                 setReview(null);
                 setResource("");
@@ -1224,8 +1230,8 @@ function WorkspaceApp({
                   onSelect: () =>
                     leaveSettings(() => {
                       setProject(target.id);
+                      setInboxScope(null);
                       setResource("");
-                      setEnvSet("");
                       setTab("home");
                     }),
                 };
@@ -1316,7 +1322,6 @@ function WorkspaceApp({
               }}
               onProjectChange={(id) => {
                 const change = () => {
-                  setEnvSet("");
                   setProject(id);
                   setResource("");
                   setReview(null);
@@ -1329,7 +1334,11 @@ function WorkspaceApp({
             />
           </div>
         </motion.aside>
-        <main>
+        <main
+          data-inbox={
+            (!settings && inboxOpen && Boolean(inboxAccount)) || undefined
+          }
+        >
           <WorkspaceHeader
             leading={
               review ? (
@@ -1340,7 +1349,7 @@ function WorkspaceApp({
                 >
                   <Icon icon={ArrowLeftIcon} /> Back to Reviews
                 </Button>
-              ) : !settings && inactiveProject ? (
+              ) : !settings && !inboxOpen && inactiveProject ? (
                 <Button
                   ref={(button) => {
                     if (
@@ -1357,7 +1366,7 @@ function WorkspaceApp({
                 >
                   <Icon icon={ArrowLeftIcon} /> Back to Projects
                 </Button>
-              ) : !settings && selected ? (
+              ) : !settings && !inboxOpen && selected ? (
                 <Button size="sm" variant="tertiary" onClick={closeDetail}>
                   <Icon icon={ArrowLeftIcon} /> Back to {collectionLabel}
                 </Button>
@@ -1366,11 +1375,13 @@ function WorkspaceApp({
             title={
               settings
                 ? "Settings"
-                : inactiveProject
-                  ? projectLabel(inactiveProject)
-                  : selectedProject
-                    ? collectionLabel
-                    : "Your projects"
+                : inboxOpen
+                  ? "Inbox"
+                  : inactiveProject
+                    ? projectLabel(inactiveProject)
+                    : selectedProject
+                      ? collectionLabel
+                      : "Your projects"
             }
             collapsed={sidebarCollapsed}
             onToggle={(instant) => {
@@ -1387,47 +1398,39 @@ function WorkspaceApp({
                 />
               )
             }
-            repositoryFilter={
-              !settings &&
-              selectedProject &&
-              !inactiveProject &&
-              repositories.length > 1 &&
-              tab === "env" ? (
-                <RepositoryFilter
-                  key={`${workspaceScope}:${project}`}
-                  repositories={repositories}
-                  value={repository}
-                  onChange={(value) => {
-                    index.setRepository(value);
-                    setResource("");
-                  }}
-                />
-              ) : undefined
-            }
             status={
-              <SyncMenu
-                key={`${workspaceScope}:${syncDetailsRequest}`}
-                projectId={project}
-                triggerRef={syncStatusTrigger}
-                open={syncOpen}
-                onOpenChange={setSyncOpen}
-                state={state}
-                queue={queue}
-                busy={busy}
-                actionError={
-                  error
-                    ? {
-                        title:
-                          errorFeedback?.errorTitle ??
-                          "Couldn’t complete this action",
-                        error,
-                      }
-                    : null
-                }
-                refreshError={refreshError}
-                onAction={runSyncAction}
-                onSettings={() => openSettings("sync")}
-              />
+              <>
+                <SyncMenu
+                  key={`${workspaceScope}:${syncDetailsRequest}`}
+                  projectId={project}
+                  triggerRef={syncStatusTrigger}
+                  open={syncOpen}
+                  onOpenChange={setSyncOpen}
+                  revealActionError={
+                    syncOpen && syncDetailsRequest > 0 && Boolean(error)
+                  }
+                  state={state}
+                  queue={queue}
+                  busy={busy}
+                  actionError={
+                    error
+                      ? {
+                          title:
+                            errorFeedback?.errorTitle ??
+                            "Couldn’t complete this action",
+                          error,
+                        }
+                      : null
+                  }
+                  refreshError={refreshError}
+                  onAction={runSyncAction}
+                  onSettings={() => openSettings("sync")}
+                  describeAttentionCount={!settings && inboxOpen}
+                />
+                {!settings && inboxOpen && inboxAccount && (
+                  <div ref={setInboxHeaderActions} />
+                )}
+              </>
             }
           />
           <DesktopUsageScreen
@@ -1443,10 +1446,10 @@ function WorkspaceApp({
               initialSection={settings}
               onSectionChange={setSettings}
               onViewInactiveProject={(id) => {
+                setInboxScope(null);
                 focusInactiveBack.current = id;
                 setProject(id);
                 setResource("");
-                setEnvSet("");
                 setReview(null);
                 setGovernance(null);
                 setTab("home");
@@ -1460,23 +1463,29 @@ function WorkspaceApp({
               run={run}
               onSharingSaved={workspace.acknowledgeProjectSharing}
               onSyncActivity={(id) => {
+                setInboxScope(null);
                 setProject(id);
                 setResource("");
-                setEnvSet("");
                 setTab("home");
                 setSettings(null);
                 showSyncDetails();
               }}
               onSignedOut={() => {
+                setInboxScope(null);
                 setSettings(null);
                 setResource("");
-                setEnvSet("");
                 setTab("home");
               }}
               onClose={() => {
                 setSettings(null);
                 requestAnimationFrame(focusSettingsTrigger);
               }}
+            />
+          ) : inboxOpen && inboxAccount ? (
+            <Inbox
+              key={workspaceScope}
+              account={inboxAccount}
+              headerActions={inboxHeaderActions}
             />
           ) : inactiveProject ? (
             <InactiveProject
@@ -1497,6 +1506,7 @@ function WorkspaceApp({
                 !(listPage && !selected) && (
                   <FolderConnectionPrompt
                     projectName={projectLabel(selectedProject)}
+                    platform={state.platform}
                     busy={busy}
                     repositories={connect.repositories}
                     onConnect={connect.onConnect}
@@ -1548,20 +1558,9 @@ function WorkspaceApp({
                     onSection={openManagement}
                     onRefresh={refresh}
                   />
-                ) : tab === "env" ? (
-                  <EnvPage
-                    onSettings={() => openSettings("sharing")}
-                    onGovernance={(resource, title) =>
-                      setGovernance({ resource, env: { title } })
-                    }
-                    key={`${state.user}:${project}:${envSet}`}
-                    project={selectedProject}
-                    user={state.user!}
-                    initialSet={envSet}
-                    repository={repository}
-                  />
                 ) : tab === "home" ? (
                   <ProjectHome
+                    key={projectScope}
                     scope={workspaceScope}
                     titleCache={titleCache}
                     project={selectedProject}
@@ -1569,7 +1568,6 @@ function WorkspaceApp({
                     resources={catalogResources}
                     pendingCounts={localCatalog.pendingCounts}
                     onNavigate={(kind) => {
-                      setEnvSet("");
                       setTab(kind);
                       setResource("");
                     }}
@@ -1758,12 +1756,28 @@ function WorkspaceApp({
             project={selectedProject}
             state={state}
             initialResource={governance.resource}
-            initialEnv={governance.env}
             onClose={() => setGovernance(null)}
             onRefresh={refresh}
           />
         )}
         {connectorDialog}
+        {state.sessionFilesNoticePending && state.config?.apiUrl && (
+          <SessionFilesNotice
+            key={workspaceScope}
+            user={state.user}
+            service={state.config.apiUrl}
+          />
+        )}
+        {!state.sessionFilesNoticePending &&
+          state.user &&
+          state.config?.apiUrl && (
+            <PrivateCaptureNotice
+              key={workspaceScope}
+              user={state.user}
+              service={state.config.apiUrl}
+              online={state.sync?.online}
+            />
+          )}
       </div>
     </ResourceMenuProvider>
   );

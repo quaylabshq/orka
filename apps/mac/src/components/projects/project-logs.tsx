@@ -12,15 +12,19 @@ import {
 
 function description(
   entry: Omit<ManagementLog, "action"> & {
-    action: ManagementLog["action"] | "invite.revoked";
+    action:
+      ManagementLog["action"] | "invite.revoked" | "project.source_merged";
   },
 ): string {
   const actor = displayText(entry.actorName),
     subject = displayText(entry.subjectName ?? "a member");
+  const policyClass = entry.category;
   const category =
-    permissionSections.find((section) =>
-      section.classes.includes(entry.category!),
-    )?.label ?? "project content";
+    (policyClass && policyClass !== "env"
+      ? permissionSections.find((section) =>
+          section.classes.includes(policyClass),
+        )?.label
+      : undefined) ?? "project content";
   switch (entry.action) {
     case "request.created":
       return entry.requestType === "access"
@@ -48,6 +52,8 @@ function description(
       return `${actor} joined the project`;
     case "project.created":
       return `${actor} created the project`;
+    case "project.source_merged":
+      return `${actor} merged two source folders`;
     case "project.source_removed":
       return `${actor} removed a source folder from the project`;
     case "invite.created":
@@ -56,8 +62,6 @@ function description(
       return `${actor} revoked a member invite`;
     case "access.granted":
       return `${actor} updated access for ${subject}`;
-    case "env.replaced":
-      return `${actor} replaced an ENV set`;
     default:
       return `${actor} updated the project`;
   }

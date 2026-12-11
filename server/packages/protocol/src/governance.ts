@@ -14,7 +14,6 @@ export const policyClasses = [
   "skill",
   "plan",
   "session",
-  "env",
 ] as const;
 export const policyClassSchema = z.enum(policyClasses);
 export type PolicyClass = z.infer<typeof policyClassSchema>;
@@ -44,7 +43,6 @@ export const projectRules = z
     skill: classRule,
     plan: classRule,
     session: classRule,
-    env: classRule,
   })
   .strict();
 export type ProjectRules = z.infer<typeof projectRules>;
@@ -54,7 +52,6 @@ export const defaultProjectRules: ProjectRules = {
   skill: { mode: "publish", canShare: false, create: "publish" },
   plan: { mode: "publish", canShare: false, create: "publish" },
   session: { mode: "publish", canShare: false, create: "publish" },
-  env: { mode: "read", canShare: false, create: "suggest" },
 };
 export type EffectiveAccess = AccessRule & {
   create: AccessMode;
@@ -103,7 +100,8 @@ export type ReviewRequest = MemoryEvidence & {
   policyRevision: number;
   previewHash: string;
   requestedMode?: AccessMode;
-  requestedClass?: PolicyClass;
+  /** Older servers may return a retired policy category in stored requests. */
+  requestedClass?: PolicyClass | "env";
   createdAt: string;
   reviewer?: string;
   canReview?: boolean;
@@ -126,6 +124,7 @@ export type ManagementLog = {
   action:
     | "project.remote_set"
     | "project.created"
+    | "project.source_merged"
     | "project.source_removed"
     | "project.source_remote_set"
     | "project.source_remote_reset"
@@ -148,7 +147,8 @@ export type ManagementLog = {
   sourceId?: string;
   requestType?: "change" | "access";
   status?: ReviewRequest["status"];
-  category?: PolicyClass;
+  /** Older servers may include a retired policy category in stored logs. */
+  category?: PolicyClass | "env";
   mode?: AccessMode;
   canAdd?: boolean;
 };
