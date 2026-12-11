@@ -57,6 +57,7 @@ pub enum Command {
         target: String,
         project: Option<String>,
         out: Option<String>,
+        native: Option<String>,
     },
 }
 
@@ -91,8 +92,8 @@ Commands:
                     Share one memory, instruction file, skill folder or plan
   join <invite link | token>
                     Preview a project invite and open it in the browser to join
-  open <handoff link | session ID> [--project <id>] [--out <file>]
-                    Save a browser handoff or a team session as Markdown
+  open <handoff link | session ID> [--project <id>] [--out <file> | --native <provider>]
+                    Save a Markdown handoff or make a native Team session copy
 
 Options:
   --json            Print machine-readable JSON
@@ -117,7 +118,7 @@ pub fn help(command: Option<&str>) -> String {
         Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nRun thencee pull or sync to refresh authorized project memory locally.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
         Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
-        Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file>]\n\nSaves a browser handoff link's prompt, or a team session as a handoff, for a new\nconversation with your assistant. A link needs no sign-in; a session needs one\nthat includes sessions, and its project: the linked checkout's, or --project.\nIn a linked checkout it saves to .thencee/handoffs/ and never replaces a file.\n--out saves to that file instead; otherwise it prints the Markdown. A session's\nstarter prompt prints last.\n",
+        Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file> | --native <codex|claude>]\n\nSaves a browser handoff link's prompt, or a team session as a Markdown handoff,\nfor a new conversation with your assistant. A link needs no sign-in. A session\nneeds a sign-in with session access and its project from the checkout or --project.\nIn a linked checkout a handoff saves to .thencee/handoffs/ and preserves earlier files.\n--out saves to the named Markdown file. On a machine without Orka, --native\nmakes a new local Codex or Claude Code session from a Team session\nin the current Git checkout. It prints the resume command.\n",
         _ => USAGE,
     };
     text.into()
@@ -127,12 +128,13 @@ const COMMANDS: [&str; 13] = [
     "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "hook",
     "share", "join", "open",
 ];
-const VALUE_OPTIONS: [&str; 7] = [
+const VALUE_OPTIONS: [&str; 8] = [
     "--ticket",
     "--server",
     "--label",
     "--project",
     "--out",
+    "--native",
     "--account",
     "--wait",
 ];
@@ -277,6 +279,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
                 .ok_or_else(|| missing(&name, "a handoff link or session ID"))?,
             project: options.value("--project")?,
             out: options.value("--out")?,
+            native: options.value("--native")?,
         },
         _ => Command::Share {
             path: rest
@@ -492,6 +495,7 @@ mod tests {
                 target: "s".into(),
                 project: Some("p".into()),
                 out: Some("a.md".into()),
+                native: None,
             }
         );
         for words in [
