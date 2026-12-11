@@ -24,6 +24,8 @@ Every candidate must be a `portable-workspace-mac` or `orka-desktop` executable.
 
 The bridge forwards requests over a private, profile-local Unix socket. The desktop executes local tools and calls the API with its own session for shared tools. Desktop credentials stay in Orka.
 
+An existing Codex or Claude Code local connector checks the selected service before running a tool. The service must be reachable for this check. Re-running the plugin update retries a failed switch as well as a new version.
+
 ## Connect
 
 1. Install an updated Orka desktop and sign in. Codex and Claude Code use the Hosted MCP URL the service advertises at `/v2/instance`. The local connector needs `desktopConnector: 1` for shared tools.

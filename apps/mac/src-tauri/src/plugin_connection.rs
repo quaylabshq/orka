@@ -191,6 +191,9 @@ pub(crate) struct Binding {
     pub(crate) session_id: Option<String>,
     #[serde(skip)]
     pub(crate) source_agent: Option<&'static str>,
+    #[cfg(unix)]
+    #[serde(skip)]
+    pub(crate) uses_hosted_plugin: bool,
     #[serde(skip)]
     pub(crate) inbox_write_allowed: bool,
 }
@@ -211,6 +214,8 @@ impl Binding {
             generation: generation()?,
             session_id: None,
             source_agent: None,
+            #[cfg(unix)]
+            uses_hosted_plugin: false,
             inbox_write_allowed: false,
         })
     }
@@ -520,6 +525,13 @@ pub(crate) fn authorize(id: &str, secret: &str, scopes: &[&str]) -> Result<Bindi
         Some("antigravity") => Some("antigravity"),
         _ => None,
     };
+    #[cfg(unix)]
+    {
+        binding.uses_hosted_plugin = matches!(
+            value["assistantApp"].as_str(),
+            Some("codex" | "claude_code")
+        );
+    }
     Ok(binding)
 }
 

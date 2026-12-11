@@ -157,7 +157,8 @@ case "$*" in
     ;;
   {apply})
     printf '%s\n' "$*" >> calls
-    if [ ! -f fail ]; then /bin/cp new installed; fi
+    if [ -f fail ]; then exit 2; fi
+    /bin/cp new installed
     printf '{{}}\n'
     ;;
   *) exit 2 ;;
@@ -171,6 +172,44 @@ esac
         tool,
         binary: Some(path),
     }
+}
+
+#[test]
+fn an_endpoint_change_retries_when_the_same_version_remains_installed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("marketplace");
+    let codex = temp.path().join("codex");
+    let (mut archive, version) = bundle().unwrap();
+    create_marketplace(&root, &mut archive, &Transport::Local).unwrap();
+    let assistants = [
+        cli(&codex, &root, Tool::Codex, true, &version),
+        Assistant {
+            tool: Tool::Claude,
+            binary: None,
+        },
+    ];
+    fs::copy(codex.join("new"), codex.join("installed")).unwrap();
+    fs::write(codex.join("fail"), "").unwrap();
+    let transport = Transport::Hosted(reqwest::Url::parse("https://mcp.example.test/mcp").unwrap());
+
+    let first = check_or_update(&root, &assistants, true, None, &transport).unwrap();
+    assert_eq!(first.hosts[0].status, Status::Error);
+    assert!(package_matches_bundle(&root, &mut archive, &transport));
+    let retry_needed = check_or_update(&root, &assistants, false, None, &transport).unwrap();
+    assert_eq!(retry_needed.hosts[0].status, Status::UpdateAvailable);
+
+    fs::remove_file(codex.join("fail")).unwrap();
+    let retry = check_or_update(&root, &assistants, true, None, &transport).unwrap();
+    assert_eq!(retry.hosts[0].status, Status::Updated);
+    assert_eq!(
+        fs::read_to_string(codex.join("calls"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    let settled = check_or_update(&root, &assistants, false, None, &transport).unwrap();
+    assert_eq!(settled.hosts[0].status, Status::UpToDate);
 }
 
 #[test]
