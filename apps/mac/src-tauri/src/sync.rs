@@ -101,7 +101,12 @@ pub(crate) async fn request_at(
     method: &str,
     path: &str,
 ) -> Result<reqwest::RequestBuilder> {
-    request_with(crate::host::get().tokens(), owner, base, method, path).await
+    let host = crate::host::get();
+    let request = request_with(host.tokens(), owner, base, method, path).await?;
+    if !matches!(method, "GET" | "HEAD") {
+        host.check_checkout()?;
+    }
+    Ok(request)
 }
 async fn request_with(
     tokens: &dyn TokenSource,
@@ -168,7 +173,7 @@ pub(crate) async fn api_at_with_header(
     if let Some((name, value)) = header {
         request = request.header(name, value);
     }
-    send_api_request(request, body).await
+    send_api_request(request, path, body).await
 }
 
 /// The outcome of a request whose exact body bytes and error codes the caller owns.
@@ -207,13 +212,24 @@ pub(crate) async fn send_json_bytes_at(
     };
     let status = response.status().as_u16();
     match response.bytes().await {
-        Ok(bytes) => Sent::Response(status, serde_json::from_slice(&bytes).unwrap_or_default()),
+        Ok(bytes) => {
+            let mut body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            if !(200..300).contains(&status) {
+                if let Some(error) = body.get_mut("error") {
+                    if let Some(message) = error.as_str() {
+                        *error = json!(crate::host::get().service_error_text(message));
+                    }
+                }
+            }
+            Sent::Response(status, body)
+        }
         Err(_) => Sent::Unconfirmed,
     }
 }
 
 async fn send_api_request(
     mut request: reqwest::RequestBuilder,
+    path: &str,
     body: Option<&Value>,
 ) -> Result<Value> {
     if let Some(body) = body {
@@ -231,6 +247,7 @@ async fn send_api_request(
         )
     })?;
     if !status.is_success() {
+        crate::host::get().observe_service_refusal(path, status.as_u16(), &value);
         return Err(SyncError::message(
             status.as_u16(),
             &value,
@@ -244,6 +261,12 @@ pub(crate) async fn register_device(owner: &str, origin: &str, device: &str) -> 
     let capabilities = api_at(owner, origin, "GET", "/v2/projects/capabilities", None)
         .await
         .unwrap_or(Value::Null);
+    if crate::host::get().standalone_project().is_some() {
+        let registration =
+            json!({"id":device,"name":"thencee engine","platform":std::env::consts::OS});
+        post_device_registration(owner, origin, registration, false).await?;
+        return Ok(capabilities);
+    }
     let mut registration = crate::device_metadata::registration(device, &capabilities);
     if capabilities["deviceHardware"] == 1 {
         registration["hardwareFamily"] = json!(crate::device_metadata::local_family(&db::open()?)?);
@@ -267,7 +290,7 @@ pub(crate) async fn post_device_registration(
     send_registration(registration, async |body| {
         let request = request_at(owner, origin, "POST", "/v2/devices").await?;
         let request = with_desktop_version(request, report_desktop_version);
-        send_api_request(request, Some(body)).await?;
+        send_api_request(request, "/v2/devices", Some(body)).await?;
         Ok(())
     })
     .await
@@ -348,7 +371,10 @@ pub(crate) async fn download(owner: &str, resource: &Value) -> Result<()> {
             request,
             hash,
             f["size"].as_u64().ok_or("Missing size")?,
-            |bytes| db::blob(bytes).map_err(|error| format!("Local download: {error}")),
+            |bytes| {
+                crate::host::get().check_checkout()?;
+                db::blob(bytes).map_err(|error| format!("Local download: {error}"))
+            },
         )
         .await?;
     }
@@ -1144,9 +1170,14 @@ async fn prepare_automatic_team_session(
         }
         return Ok(None);
     }
-    let preference =
-        crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None).await?;
-    let include_tools = preference["includeToolCalls"] == true;
+    let include_tools = if crate::host::get().standalone_project().is_some() {
+        false
+    } else {
+        let preference =
+            crate::private_cloud::preferences("cloud-session-preferences", owner, origin, None)
+                .await?;
+        preference["includeToolCalls"] == true
+    };
     let include_files = crate::settings::automatic_session_files(db, caps["sessionFiles"] == 1)?;
     if !crate::team_compact_session::needs_replacement(
         &queued["value"]["resource"],
@@ -2070,7 +2101,41 @@ pub fn current_progress(db: &rusqlite::Connection, running: bool) -> Result<Valu
     Ok(Value::Null)
 }
 
-async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &str) -> Result<()> {
+struct PullPosition {
+    cursor: i64,
+    policy_revision: Value,
+}
+
+impl PullPosition {
+    fn save(&self, db: &rusqlite::Connection, project: &str) -> Result<()> {
+        db::set(
+            db,
+            &format!("policyRevision:{project}"),
+            &self.policy_revision,
+        )?;
+        db.execute("INSERT INTO cursors VALUES(?,?) ON CONFLICT(project) DO UPDATE SET cursor=excluded.cursor", params![project, self.cursor]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+async fn pull(
+    owner: &str,
+    db: &mut rusqlite::Connection,
+    project: &str,
+    name: &str,
+) -> Result<Option<PullPosition>> {
+    let host = crate::host::get();
+    let standalone = host.standalone_project().is_some();
+    let mut position = PullPosition {
+        cursor: db
+            .query_row(
+                "SELECT cursor FROM cursors WHERE project=?",
+                [project],
+                |row| row.get(0),
+            )
+            .unwrap_or(0),
+        policy_revision: db::get(db, &format!("policyRevision:{project}"))?,
+    };
     let mut downloaded = 0;
     loop {
         transfer_progress(
@@ -2081,25 +2146,18 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
             downloaded,
             None,
         )?;
-        let cursor = db
-            .query_row(
-                "SELECT cursor FROM cursors WHERE project=?",
-                [project],
-                |r| r.get::<_, i64>(0),
-            )
-            .unwrap_or(0);
         let response = api_as(
             owner,
             "GET",
             &format!(
-                "/v2/sync/pull?projectId={project}&cursor={cursor}&governance=1&policyRevision={}",
-                db::get(db, &format!("policyRevision:{project}"))?
-                    .as_i64()
-                    .unwrap_or(-1)
+                "/v2/sync/pull?projectId={project}&cursor={}&governance=1&policyRevision={}",
+                position.cursor,
+                position.policy_revision.as_i64().unwrap_or(-1)
             ),
             None,
         )
         .await?;
+        host.check_checkout()?;
         if response["reset"] == true {
             crate::governance::reset(db, project, &response["events"])?;
         }
@@ -2108,11 +2166,13 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
             .ok_or("Invalid event feed")?
             .len();
         let tx = db.transaction().map_err(|e| e.to_string())?;
-        db::set(
-            &tx,
-            &format!("policyRevision:{project}"),
-            &response["policyRevision"],
-        )?;
+        position = PullPosition {
+            cursor: response["cursor"].as_i64().ok_or("Invalid sync cursor")?,
+            policy_revision: response["policyRevision"].clone(),
+        };
+        if !standalone {
+            position.save(&tx, project)?;
+        }
         let requests = response
             .get("requests")
             .filter(|requests| !requests.is_null())
@@ -2136,14 +2196,15 @@ async fn pull(owner: &str, db: &mut rusqlite::Connection, project: &str, name: &
         if response["hasMore"] != true {
             retire_rejected_session_choices(&tx, project, None)?;
         }
-        tx.execute("INSERT INTO cursors VALUES(?,?) ON CONFLICT(project) DO UPDATE SET cursor=excluded.cursor",params![project,response["cursor"].as_i64()]).map_err(|e|e.to_string())?;
         db::set(&tx, &format!("presence:{project}"), &response["presence"])?;
         tx.commit().map_err(|e| e.to_string())?;
         if response["hasMore"] != true {
             break;
         }
     }
-    Ok(())
+    // The standalone pass must finish using its verified checkout before
+    // acknowledging the feed. An interrupted apply replays the same cursor.
+    Ok(standalone.then_some(position))
 }
 pub async fn once() -> Result<()> {
     cycle().await.map(|_| ())
@@ -2201,6 +2262,8 @@ pub(crate) struct Headless {
     connected: bool,
     /// What the pass moved, by project.
     pub(crate) moved: HashMap<String, Moved>,
+    /// Whether a scoped pass read its current project feed.
+    pub(crate) project_feed_read: bool,
 }
 
 impl Headless {
@@ -2209,6 +2272,7 @@ impl Headless {
             wait,
             connected: false,
             moved: HashMap::new(),
+            project_feed_read: false,
         }
     }
 }
@@ -2494,6 +2558,7 @@ fn run_preflight_scan(
     retry_only: bool,
     reconcile: bool,
 ) -> Result<()> {
+    crate::host::get().check_checkout()?;
     let scan = || preflight_project(db, project, retry_only);
     if reconcile {
         crate::scan_cache::reconcile(scan)
@@ -2806,6 +2871,7 @@ struct SyncPass<'a> {
     reconciliation_progress: HashMap<String, (Value, u64)>,
     /// What a headless pass moved, by project. Only headless passes count.
     moved: Option<&'a mut HashMap<String, Moved>>,
+    project_feed_read: bool,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2896,6 +2962,7 @@ impl<'a> SyncPass<'a> {
             reconciled_preflight: HashSet::new(),
             reconciliation_progress: HashMap::new(),
             moved: None,
+            project_feed_read: false,
         }
     }
 
@@ -2953,6 +3020,7 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? {
             return Ok(Break(()));
         }
+        crate::host::get().check_checkout()?;
         let (view, _) = crate::sources::without_waiting(self.db, project)?;
         prepare_local(self.db, &view)?;
         Ok(Continue(()))
@@ -3100,16 +3168,33 @@ impl<'a> SyncPass<'a> {
         let capabilities = register_device(owner, &origin, &device).await?;
         crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
         crate::intake_receipts::remember_service(db, &origin, capabilities["intake"] == 1)?;
-        crate::intake_receipts::remember_queue(db, &origin, capabilities["intakeQueue"] == 1)?;
-        let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
+        let standalone_project = crate::host::get().standalone_project();
+        let standalone = standalone_project.is_some();
+        crate::intake_receipts::remember_queue(
+            db,
+            &origin,
+            !standalone && capabilities["intakeQueue"] == 1,
+        )?;
+        let mut projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
+        if let Some(project) = standalone_project {
+            let projects = projects.as_array_mut().ok_or("Invalid project list")?;
+            projects.retain(|row| row["id"] == project);
+            for row in projects {
+                if row["sources"].as_array().is_some_and(Vec::is_empty) {
+                    row["sources"] = Value::Null;
+                }
+            }
+        }
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
         // Only me items are listed for the Library. A failure leaves the last list.
         let _ = crate::private_cloud::reconcile(db, &capabilities, owner, origin).await;
-        crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
-            crate::sources::post_remote_pin(owner, origin, &body).await
-        })
-        .await?;
+        if !standalone {
+            crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
+                crate::sources::post_remote_pin(owner, origin, &body).await
+            })
+            .await?;
+        }
         Ok(Continue(()))
     }
 
@@ -3155,7 +3240,7 @@ impl<'a> SyncPass<'a> {
                 } else {
                     crate::governance::block_legacy_retry(db, p)?;
                 }
-                if !retry_only {
+                if !retry_only && crate::host::get().standalone_project().is_none() {
                     crate::context_sharing::approve_own_pending(db, owner, p, &catalog).await?;
                 }
                 Ok(())
@@ -3187,6 +3272,7 @@ impl<'a> SyncPass<'a> {
     }
 
     async fn drain_outbox(&mut self, p: &Value) -> Stage {
+        crate::host::get().check_checkout()?;
         let device = self.device()?;
         let db = &mut *self.db;
         let owner = self.owner;
@@ -3227,6 +3313,7 @@ impl<'a> SyncPass<'a> {
             if crate::projects::foreground_waiting()? || SyncQueue::cancelled(db, project)? {
                 return Ok(Break(()));
             }
+            crate::host::get().check_checkout()?;
             let project_name = crate::projects::display_name(p);
             let mut input = q["value"].clone();
             let id = q["id"].as_str().ok_or("Missing request ID")?;
@@ -3459,6 +3546,7 @@ impl<'a> SyncPass<'a> {
                 api_as(owner, "POST", path, Some(&input)).await.map(Some)
             }
             .await;
+            crate::host::get().check_checkout()?;
             if let (Ok(Some(receipt)), Some(status)) = (&result, q["memoryDecisionStatus"].as_str())
             {
                 crate::memory_upload_review::check_terminal(&q, receipt, status)?;
@@ -3684,14 +3772,18 @@ impl<'a> SyncPass<'a> {
             self.held.insert(project.to_string());
             return Ok(Continue(()));
         }
-        if result.as_ref().is_err_and(|e| service_error(e)) {
-            return result.map(Continue);
-        }
-        let pulled = result.is_ok();
-        record_result(db, &format!("{project}:pull"), result)?;
-        if !pulled {
-            return Ok(Continue(()));
-        }
+        let position = match result {
+            Ok(position) => {
+                record_result(db, &format!("{project}:pull"), Ok(()))?;
+                position
+            }
+            Err(error) if service_error(&error) => return Err(error),
+            Err(error) => {
+                record_result(db, &format!("{project}:pull"), Err(error))?;
+                return Ok(Continue(()));
+            }
+        };
+        crate::host::get().check_checkout()?;
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
@@ -3758,6 +3850,7 @@ impl<'a> SyncPass<'a> {
                     download(owner, &conflict["candidate"]).await?;
                 }
                 if crate::sources::for_resource(p, r).is_some() {
+                    crate::host::get().check_checkout()?;
                     materialize(db, p, r)?;
                 }
                 Ok(())
@@ -3791,6 +3884,7 @@ impl<'a> SyncPass<'a> {
         if crate::projects::foreground_waiting()? || boundary(db, project)?.is_break() {
             return Ok(Break(()));
         }
+        crate::host::get().check_checkout()?;
         if !retry_only {
             record_result(
                 db,
@@ -3826,6 +3920,13 @@ impl<'a> SyncPass<'a> {
             self.reconciliation_progress
                 .insert(project.to_owned(), (p.clone(), next));
         }
+        if let Some(position) = position {
+            crate::host::get().check_checkout()?;
+            let tx = db.transaction().map_err(|e| e.to_string())?;
+            position.save(&tx, project)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+        self.project_feed_read = true;
         Ok(Continue(()))
     }
 
@@ -3956,8 +4057,12 @@ async fn sync_one_project(
     headless: &mut Headless,
 ) -> Result<WorkspaceSync> {
     let Headless {
-        moved, connected, ..
+        moved,
+        connected,
+        project_feed_read,
+        ..
     } = headless;
+    *project_feed_read = false;
     let mut pass = SyncPass::new(db, owner, None);
     pass.moved = Some(moved);
     let connection = pass.connect_once(Some(connected)).await;
@@ -3990,6 +4095,7 @@ async fn sync_one_project(
     if pass.sync_project(&p).await?.is_break() {
         return Ok(WorkspaceSync::Yielded);
     }
+    *project_feed_read = pass.project_feed_read;
     Ok(WorkspaceSync::Complete(
         !pass.deferred.is_empty()
             || !pass.held.is_empty()
@@ -4373,6 +4479,7 @@ pub(crate) fn transient_upload_error(error: &str) -> bool {
 
 pub(crate) fn service_error(error: &str) -> bool {
     temporary_service_failure(error)
+        || error == crate::host::CHECKOUT_CHANGED
         || SyncError(error).status() == Some(401)
         || error == "Sign in required"
         || error == "Missing sign-in session"
@@ -4569,6 +4676,11 @@ impl<'a> SyncError<'a> {
         {
             return crate::selective_sharing::OWNER_DECISION_PENDING.into();
         }
+        let message = if crate::host::registered() {
+            crate::host::get().service_error_text(message)
+        } else {
+            message.to_owned()
+        };
         match body["code"]
             .as_str()
             .filter(|code| Self::ACCESS.contains(code) || *code == "knowledge_role_consumer")

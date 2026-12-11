@@ -428,14 +428,28 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             apps/mac/src-tauri/target/
-      - run: scripts/test-macos-recovery.sh
-        env:
-          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
-      - run: bun run licenses:check
-      # Native fixtures share process-wide environment variables and file locks.
-      - name: Run macOS Rust checks
-        run: cargo fmt --all --check && cargo test --workspace --locked -- --test-threads=1 && cargo clippy --workspace --locked --all-targets -- -D warnings
-        working-directory: apps/mac/src-tauri
+      # Recovery builds in a temporary directory and the license check reads
+      # dependency metadata. Native Rust fixtures still run serially.
+      - name: Run macOS Rust, recovery, and license checks
+        shell: bash
+        run: |
+          (
+            cd apps/mac/src-tauri
+            cargo fmt --all --check &&
+              cargo test --workspace --locked -- --test-threads=1 &&
+              cargo clippy --workspace --locked --all-targets -- -D warnings
+          ) &
+          rust_pid=$!
+          DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer scripts/test-macos-recovery.sh &
+          recovery_pid=$!
+          bun run licenses:check &
+          licenses_pid=$!
+
+          status=0
+          wait "$rust_pid" || status=1
+          wait "$recovery_pid" || status=1
+          wait "$licenses_pid" || status=1
+          exit "$status"
       - uses: ./.github/actions/budget
         with:
           seconds: 600

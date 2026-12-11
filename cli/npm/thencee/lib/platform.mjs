@@ -58,9 +58,17 @@ export const platforms = [
   },
 ];
 
-export const packageName = (platform) => `@thencee/cli-${platform.name}`;
+export const fullPackageName = "@thencee/full";
 
-export const binaryName = (os) => (os === "win32" ? "thencee.exe" : "thencee");
+export const fullPlatforms = platforms.filter(
+  (platform) => platform.libc !== "musl",
+);
+
+export const packageName = (platform, full = false) =>
+  `@thencee/cli-${platform.name}${full ? "-full" : ""}`;
+
+export const binaryName = (os, base = "thencee") =>
+  os === "win32" ? `${base}.exe` : base;
 
 // Node reports the glibc version it runs on; musl systems have none.
 export function detectLibc() {
@@ -86,21 +94,39 @@ export function candidates(os, cpu, libc) {
 
 // Finds the installed binary, or explains why there is none. `resolve` is
 // require.resolve from the main package.
-export function locate({ os, cpu, libc, resolve, exists = existsSync }) {
-  const options = candidates(os, cpu, libc);
+export function locate({
+  os,
+  cpu,
+  libc,
+  resolve,
+  full = false,
+  exists = existsSync,
+}) {
+  const available = candidates(os, cpu, libc);
+  const options = full
+    ? available.filter((platform) => fullPlatforms.includes(platform))
+    : available;
+  const main = full ? fullPackageName : "thencee";
   if (options.length === 0)
-    return { error: `There is no thencee build for ${os} on ${cpu}.` };
+    return {
+      error: `There is no ${main} build for ${os} on ${cpu}${libc ? ` (${libc})` : ""}.`,
+    };
   for (const platform of options) {
     let manifest;
     try {
-      manifest = resolve(`${packageName(platform)}/package.json`);
+      manifest = resolve(`${packageName(platform, full)}/package.json`);
     } catch {
       continue;
     }
-    const binary = join(dirname(manifest), "bin", binaryName(os));
-    if (exists(binary)) return { binary, platform };
+    const folder = join(dirname(manifest), "bin");
+    const binary = join(folder, binaryName(os));
+    if (
+      exists(binary) &&
+      (!full || exists(join(folder, binaryName(os, "thencee-engine"))))
+    )
+      return { binary, platform };
   }
   return {
-    error: `Couldn't find the thencee binary in ${packageName(options[0])}. npm leaves that package out when optional dependencies are turned off, for example with --omit=optional, --no-optional or omit=optional in .npmrc. Install thencee again with optional dependencies.`,
+    error: `Couldn't find the thencee binary in ${packageName(options[0], full)}. npm leaves that package out when optional dependencies are turned off, for example with --omit=optional, --no-optional or omit=optional in .npmrc. Install ${main} again with optional dependencies.`,
   };
 }

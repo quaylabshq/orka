@@ -1,5 +1,5 @@
 use super::{
-    current_checkout, linked_here, now, one_line, project_named, project_summary, projects, Output,
+    current_checkout, engine, now, one_line, project_named, project_summary, projects, Output,
     Signed,
 };
 use crate::config::{self, CheckoutBinding, Link};
@@ -12,8 +12,14 @@ use serde_json::{json, Value};
 
 pub fn link(project: Option<String>) -> Result<Output> {
     desktop::refuse_writes()?;
-    let mut signed = Signed::load(linked_here()?.as_deref())?;
     let root = current_checkout()?;
+    let checkout = crate::apply::hold_for_link(&root)?;
+    desktop::refuse_writes()?;
+    let mut signed = Signed::load(
+        config::link_for(&root)?
+            .as_ref()
+            .map(|link| link.server.as_str()),
+    )?;
     let account = signed.account()?;
     let available = projects(&signed.api)?;
     let remotes = git::remotes(&root);
@@ -80,6 +86,7 @@ pub fn link(project: Option<String>) -> Result<Output> {
         checkout_binding,
         linked_at: now(),
     };
+    let managed = engine::guard_relink(&root, &link, checkout.has_record_lock)?;
     config::save_link(link.clone())?;
     let repository = link
         .source_name
@@ -91,9 +98,14 @@ pub fn link(project: Option<String>) -> Result<Output> {
     } else {
         "Git could not verify this checkout for background sync. Check its Git setup, then run `thencee link` again.\n"
     };
+    let command = if managed {
+        "thencee sync --engine"
+    } else {
+        "thencee pull"
+    };
     Ok(Output::new(
         format!(
-            "Linked {} to {}{repository}.\nRun `thencee pull` to write its shared items here.\n{background}",
+            "Linked {} to {}{repository}.\nRun `{command}` to write its shared items here.\n{background}",
             display(&root),
             one_line(&link.project_name)
         ),

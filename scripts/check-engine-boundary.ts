@@ -72,7 +72,7 @@ const engine = [
   "worktrees",
 ];
 
-/** The app around the engine. `main` is the crate root. */
+/** The application hosts around the engine. `main` is the crate root. */
 const desktop = [
   "main",
   "app_record",
@@ -94,6 +94,7 @@ const desktop = [
   "profiles",
   "session_cleanup",
   "settings_lifecycle",
+  "standalone_engine",
   "test_support",
   "updates",
 ];

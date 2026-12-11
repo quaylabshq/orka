@@ -237,10 +237,10 @@ pub fn only_me(action: OnlyMeAction, json: bool) -> Result<Output> {
     Ok(capture.output(&grant))
 }
 
-/// Check before the desktop can automatically save anything. Headless clients
+/// Show the notice before a full engine pass can automatically save anything. Headless clients
 /// never read a choice from stdin. The desktop and the service both require
 /// a previously acknowledged notice on the account before automatic saves.
-pub(super) fn review_before_desktop_sync(api: &Api, grant: &Value, json: bool) -> Result<()> {
+pub(super) fn review_before_full_sync(api: &Api, grant: &Value, json: bool) -> Result<()> {
     if approvals::terminal(json) {
         if let Some(mut capture) = Capture::read(api)? {
             capture.review(api, grant)?;

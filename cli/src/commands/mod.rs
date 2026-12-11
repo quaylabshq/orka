@@ -2,6 +2,7 @@
 
 mod approve;
 mod daemon;
+mod engine;
 mod hook;
 mod join;
 mod link;

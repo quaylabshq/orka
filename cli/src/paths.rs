@@ -106,32 +106,7 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
-/// `fs::canonicalize` without Windows' `\\?\` prefix on ordinary drive paths,
-/// so Git, Claude Code's folder names and messages see the usual form.
-pub fn canonical(path: &Path) -> io::Result<PathBuf> {
-    let path = fs::canonicalize(path)?;
-    if cfg!(windows) {
-        if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-            if plain.as_bytes().get(1) == Some(&b':') && plain.len() < 260 {
-                return Ok(PathBuf::from(plain));
-            }
-        }
-    }
-    Ok(path)
-}
-
-/// A path for messages, without the `\\?\` prefix Windows adds to canonical
-/// paths. On Windows its separators are all Windows' own, though thencee
-/// joins paths such as `.thencee/checkout-id` to a folder as they are.
-pub fn display(path: &Path) -> String {
-    let text = path.display().to_string();
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
-    if cfg!(windows) {
-        text.replace('/', r"\")
-    } else {
-        text.to_owned()
-    }
-}
+pub use orka_core::checkout::{canonical, display};
 
 fn write_error(path: &Path, error: &io::Error) -> Error {
     Error::failed(format!("Can't write {}: {}", display(path), said(error)))

@@ -12,6 +12,7 @@ use std::sync::{
 const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
 const REMOVED: &str = "d9aa01ef-ebca-4647-b1ae-23fb46214df8";
 const DEVICE: &str = "6fd621bd-5551-40d4-87a8-f8cedfb8d2cf";
+const CONNECTION: &str = "088d6608-5042-4336-9ed1-d2857748b4f0";
 
 fn setup(home: &Home, server: &str) {
     let file = home.state("daemon/setup.json");
@@ -96,6 +97,61 @@ fn scheduled_sync_retries_failures_inside_the_live_grant_and_uses_the_saved_sign
     assert_eq!(server.requests().len(), requests);
 }
 
+#[test]
+fn full_engine_scheduler_leaves_lightweight_checkout_ownership_alone() {
+    let server =
+        checkout_service(|| json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[]}]));
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    let checkout = Checkout::new("lightweight", None);
+    let linked = home.run(&checkout.root, &["link", "--project", PROJECT]);
+    assert_eq!(linked.code, 0, "{}{}", linked.stdout, linked.stderr);
+    setup(&home, &server.origin);
+    let mut settings = home.read_state("daemon/setup.json");
+    settings["engine"] = json!(true);
+    settings["publish"] = json!(true);
+    settings["engineConnection"] = json!(CONNECTION);
+    std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
+
+    let result = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(result.code, 0, "{}{}", result.stdout, result.stderr);
+    assert_eq!(
+        result.json()["projects"][0]["code"],
+        "engine_checkout_required"
+    );
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert!(!checkout.root.join(".git/thencee/engine.json").exists());
+
+    let pending = checkout.root.join(".git/thencee/engine.json");
+    std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+    std::fs::write(&pending, r#"{"pending":true}"#).unwrap();
+    let interrupted = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(
+        interrupted.code, 0,
+        "{}{}",
+        interrupted.stdout, interrupted.stderr
+    );
+    assert_eq!(
+        interrupted.json()["projects"][0]["code"],
+        "engine_checkout_required"
+    );
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert_eq!(
+        std::fs::read_to_string(pending).unwrap(),
+        r#"{"pending":true}"#
+    );
+
+    settings["engineConnection"] = json!(REMOVED);
+    std::fs::write(home.state("daemon/setup.json"), settings.to_string()).unwrap();
+    let paused = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(paused.code, 1);
+    assert_eq!(paused.json()["error"]["code"], "sign_in_mismatch");
+    assert!(paused.json()["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("assistant connection changed"));
+}
+
 const SAME_REMOTE: &str = "https://github.com/example/work.git";
 const SOURCE: &str = "ed76b785-25b3-49cf-8fe8-3044b72531b0";
 const OTHER_SOURCE: &str = "1e5041b3-9f90-4c40-91a9-16bb8647ed0c";
@@ -105,7 +161,7 @@ fn checkout_service(projects: impl Fn() -> serde_json::Value + Send + Sync + 'st
         "/v2/projects" => reply(200, projects()),
         "/v2/cli/credential" => reply(
             200,
-            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT]}}),
+            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT],"connectionId":CONNECTION}}),
         ),
         "/v2/sync/pull" => reply(200, json!({"events":[]})),
         "/v2/instance" => reply(200, json!({})),

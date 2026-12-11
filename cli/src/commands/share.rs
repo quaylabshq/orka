@@ -64,6 +64,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         Some(_) => checkout_of(&start)?,
         None => current_checkout()?,
     };
+    let _checkout = crate::apply::hold(&root)?;
     let link = config::link_for(&root)?;
     let mut signed = Signed::load(link.as_ref().map(|link| link.server.as_str()))?;
     // The stored grant may be older than the connection's, and

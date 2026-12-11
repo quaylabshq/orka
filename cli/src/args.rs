@@ -7,7 +7,7 @@ use std::ffi::OsString;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DaemonAction {
-    Install,
+    Install { engine: bool, publish: bool },
     Status,
     Uninstall,
     Run,
@@ -35,6 +35,8 @@ pub enum Command {
         server: Option<String>,
         account: Option<String>,
         full: bool,
+        engine: bool,
+        publish: bool,
         wait: Option<String>,
     },
     Approve {
@@ -80,11 +82,11 @@ Commands:
   link [--project <id>]
                     Bind the current Git checkout to a project
   pull              Write the project's shared memory, instructions, skills and plans
-  sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]
+  sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--engine [--publish]] [--wait <seconds>]
                     Sync through Orka or refresh a linked checkout
   approve <skill> [--project <id>]
                     Approve the current scripts in a shared skill
-  daemon <install | status | uninstall>
+  daemon <enable [--engine [--publish]] | status | uninstall>
                     Manage background sync for this user's linked checkouts
   hook install|remove claude|codex
                     Manage a local prompt hook for the linked checkout
@@ -112,9 +114,9 @@ pub fn help(command: Option<&str>) -> String {
         Some("only-me") => "Usage: thencee only-me [status | review | off]\n\nStatus shows the account’s automatic Only me setting. Review asks for your\nchoice in a terminal. Off stops automatic saves across your devices.\n",
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
-        Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nThe optional --wait controls how long Orka waits for another operation.\n",
+        Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--engine [--publish]] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nUse --engine to run the optional standalone sync engine. Add --publish for\nautomatic Team sharing of local memories and skills in this checkout.\nThe optional --wait controls how long the full engine waits for another operation.\n",
         Some("approve") => "Usage: thencee approve <skill> [--project <id>]\n\nAsks for terminal confirmation before approving a shared skill's current scripts.\nUses the linked checkout's project unless you specify another granted project.\nUse the name or resource ID listed by thencee pull or sync.\n",
-        Some("daemon") => "Usage: thencee daemon <install | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUses the sign-in saved by thencee login. Install again after switching accounts\nor moving this thencee executable.\n",
+        Some("daemon") => "Usage: thencee daemon <enable [--engine [--publish]] | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUse --engine for checkouts set up with thencee sync --engine. Add --publish for\nbackground Team sharing of local memories and skills. Install is an alias for\nenable. Uses the sign-in saved by thencee login.\n",
         Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nRun thencee pull or sync to refresh authorized project memory locally.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
         Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
@@ -238,6 +240,8 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             server: options.value("--server")?,
             account: options.value("--account")?,
             full: options.flag("--full")?,
+            engine: options.flag("--engine")?,
+            publish: options.flag("--publish")?,
             wait: options.value("--wait")?,
         },
         "approve" => Command::Approve {
@@ -248,11 +252,18 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             project: options.value("--project")?,
         },
         "daemon" => Command::Daemon(match rest.first().map(String::as_str) {
-            Some("install") => DaemonAction::Install,
+            Some("enable" | "install") => {
+                let engine = options.flag("--engine")?;
+                let publish = options.flag("--publish")?;
+                if publish && !engine {
+                    return Err(Error::usage("--publish requires --engine."));
+                }
+                DaemonAction::Install { engine, publish }
+            }
             Some("status") => DaemonAction::Status,
             Some("uninstall") => DaemonAction::Uninstall,
             Some("run") => DaemonAction::Run,
-            _ => return Err(missing(&name, "install, status, or uninstall")),
+            _ => return Err(missing(&name, "enable, status, or uninstall")),
         }),
         "hook" => {
             let install = match rest.first().map(String::as_str) {

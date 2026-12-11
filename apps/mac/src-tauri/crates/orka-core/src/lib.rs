@@ -1,5 +1,6 @@
 //! Portable rules for identifying and validating the data Orka syncs.
 
+pub mod checkout;
 pub mod paths;
 pub mod sources;
 

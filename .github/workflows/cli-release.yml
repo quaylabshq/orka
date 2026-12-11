@@ -1,5 +1,5 @@
 name: thencee CLI release
-run-name: thencee ${{ inputs.version }}
+run-name: thencee ${{ inputs.version }} (${{ inputs.package }})
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +7,17 @@ on:
         description: Version to publish to npm; it must match cli/Cargo.toml
         type: string
         required: true
+      package:
+        description: CLI package to build and publish
+        type: choice
+        default: standard
+        options:
+          - standard
+          - full
+      build_only:
+        description: Build and assemble npm tarballs without publishing
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -15,7 +26,7 @@ concurrency:
 jobs:
   version:
     name: Check the version
-    if: github.ref == 'refs/heads/main'
+    if: inputs.build_only || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -28,18 +39,18 @@ jobs:
         run: |
           crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' cli/Cargo.toml | head -n 1)
           if [ "$crate" != "$VERSION" ]; then
-            echo "::error::cli/Cargo.toml is at $crate. Change it to $VERSION on main first."
+            echo "::error::cli/Cargo.toml is at $crate. Use the version recorded on the selected ref."
             exit 1
           fi
   build:
     name: Build ${{ matrix.target }}
     needs: version
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ inputs.package == 'full' && matrix.full_runner || matrix.runner }}
     # The macOS builds read the Mac app's Developer ID secrets.
-    environment: ${{ endsWith(matrix.target, '-apple-darwin') && 'macos-signing' || '' }}
-    timeout-minutes: 45
+    environment: ${{ !inputs.build_only && endsWith(matrix.target, '-apple-darwin') && 'macos-signing' || '' }}
+    timeout-minutes: ${{ inputs.package == 'full' && 90 || 45 }}
     strategy:
-      fail-fast: true
+      fail-fast: ${{ !inputs.build_only }}
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -50,8 +61,10 @@ jobs:
           # and later; the static musl builds run on any Linux.
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
+            full_runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-22.04-arm
+            full_runner: ubuntu-24.04-arm
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-24.04
             musl: true
@@ -73,16 +86,50 @@ jobs:
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
         with:
           targets: ${{ matrix.target }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.package == 'full' && !matrix.musl
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/setup
+        if: inputs.package == 'full' && !matrix.musl
+        with:
+          install: ${{ runner.os == 'Windows' && 'false' || 'true' }}
+      - name: Install frontend dependencies on Windows
+        if: inputs.package == 'full' && runner.os == 'Windows'
+        working-directory: .
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build assets required by the Rust desktop crate
+        if: inputs.package == 'full' && !matrix.musl
+        working-directory: apps/mac
+        run: bun run build
       - name: Install the musl C compiler
         if: matrix.musl
         run: |
           sudo apt-get update && sudo apt-get install --no-install-recommends -y musl-tools
           echo "TARGET_CC=musl-gcc" >> "$GITHUB_ENV"
       - run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Install native engine build dependencies on Linux
+        if: inputs.package == 'full' && runner.os == 'Linux' && !matrix.musl
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libayatana-appindicator3-dev libdbus-1-dev librsvg2-dev libwebkit2gtk-4.1-dev unzip zip
+      - name: Build the native engine companion
+        if: inputs.package == 'full' && !matrix.musl
+        working-directory: apps/mac/src-tauri
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo build --locked --release --target "$TARGET"
+          folder="$GITHUB_WORKSPACE/cli/target/$TARGET/release"
+          if [ "${{ runner.os }}" = Windows ]; then
+            cp "target/$TARGET/release/portable-workspace-mac.exe" "$folder/thencee-engine.exe"
+          else
+            cp "target/$TARGET/release/portable-workspace-mac" "$folder/thencee-engine"
+          fi
       # The keychain gives the stored credential without asking only to a
       # binary with the same Developer ID as the one that stored it.
       - name: Sign the macOS binary with the Developer ID
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !inputs.build_only
         env:
           TARGET: ${{ matrix.target }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -90,7 +137,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
-          binary="target/$TARGET/release/thencee"
+          folder="target/$TARGET/release"
           if [ -z "$APPLE_CERTIFICATE" ] || [ -z "$APPLE_CERTIFICATE_PASSWORD" ] || [ -z "$APPLE_SIGNING_IDENTITY" ]; then
             echo "::warning::The macos-signing environment has no Developer ID secrets, so the macOS binaries stay ad-hoc signed and macOS asks before each update reads the stored credential."
             exit 0
@@ -114,26 +161,74 @@ jobs:
           printf '%s' "$APPLE_CERTIFICATE" | base64 -D > "$work/signing.p12"
           security import "$work/signing.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
-          codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$binary"
-          codesign --verify --strict --verbose=2 "$binary"
+          binaries=("$folder/thencee")
+          if [ -f "$folder/thencee-engine" ]; then binaries+=("$folder/thencee-engine"); fi
+          for binary in "${binaries[@]}"; do
+            codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$binary"
+            codesign --verify --strict --verbose=2 "$binary"
+          done
       - name: Check that the binary runs
         env:
           VERSION: ${{ inputs.version }}
           TARGET: ${{ matrix.target }}
+          PACKAGES: ${{ inputs.package }}
+          MUSL: ${{ matrix.musl }}
         run: |
           binary="target/$TARGET/release/thencee"
           if [ -f "$binary.exe" ]; then binary="$binary.exe"; fi
           test "$("$binary" --version)" = "thencee $VERSION"
           mkdir -p "$RUNNER_TEMP/binary/$TARGET"
           cp "$binary" "$RUNNER_TEMP/binary/$TARGET/"
+          if [ "$PACKAGES" = full ] && [ "$MUSL" != true ]; then
+            engine="target/$TARGET/release/thencee-engine"
+            if [ -f "$engine.exe" ]; then engine="$engine.exe"; fi
+            "$engine" --thencee-engine-version | node -e 'const version = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (version.standaloneSync !== 1 || version.checkoutLease !== 1) process.exit(1)'
+            cp "$engine" "$RUNNER_TEMP/binary/$TARGET/"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
           path: ${{ runner.temp }}/binary/${{ matrix.target }}/
           if-no-files-found: error
+  assemble:
+    name: Assemble and check npm packages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/binaries
+      - name: Assemble and pack npm packages
+        env:
+          VERSION: ${{ inputs.version }}
+          PACKAGES: ${{ inputs.package }}
+        run: |
+          node --test 'cli/npm/test/*.mjs'
+          assemble=(--binaries "$RUNNER_TEMP/binaries" --out "$RUNNER_TEMP/packages")
+          if [ "$PACKAGES" = full ]; then
+            assemble+=(--engine-binaries "$RUNNER_TEMP/binaries")
+          fi
+          node cli/npm/assemble.mjs "$VERSION" "${assemble[@]}"
+          mkdir -p "$RUNNER_TEMP/tarballs"
+          for folder in "$RUNNER_TEMP/packages"/*; do
+            npm pack "$folder" --ignore-scripts --pack-destination "$RUNNER_TEMP/tarballs"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/tarballs/
+          if-no-files-found: error
   publish:
     name: Publish to npm
-    needs: build
+    if: ${{ !inputs.build_only }}
+    needs: assemble
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: npm
@@ -152,22 +247,17 @@ jobs:
             echo '::error::Add required reviewers to the npm environment before publishing.'
             exit 1
           fi
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ runner.temp }}/binaries
-      # Assembly sets the executable bit that artifact downloads drop.
-      - run: node cli/npm/assemble.mjs "$VERSION" --binaries "$RUNNER_TEMP/binaries" --out "$RUNNER_TEMP/packages"
+          name: npm-packages
+          path: ${{ runner.temp }}/tarballs
+      - name: Publish the platform packages, then the launcher
         env:
           VERSION: ${{ inputs.version }}
-      - name: Publish the platform packages, then thencee
-        env:
-          VERSION: ${{ inputs.version }}
+          PACKAGES: ${{ inputs.package }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           # With no NPM_TOKEN secret, npm uses trusted publishing through this job's OIDC identity.
@@ -177,15 +267,16 @@ jobs:
             echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/.npmrc"
             export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
           fi
-          for folder in "$RUNNER_TEMP"/packages/cli-* "$RUNNER_TEMP/packages/thencee"; do
-            name=$(node -p "require('$folder/package.json').name")
-            # The assembly gives prereleases the next tag, so `npx thencee` never picks one.
-            # Passing it here also makes npm's log name the tag it uses.
-            tag=$(node -p "require('$folder/package.json').publishConfig?.tag ?? 'latest'")
+          tag=latest
+          if [[ "$VERSION" == *-* ]]; then tag=next; fi
+          launcher="thencee-$VERSION.tgz"
+          if [ "$PACKAGES" = full ]; then launcher="thencee-full-$VERSION.tgz"; fi
+          for package in "$RUNNER_TEMP"/tarballs/thencee-cli-*.tgz "$RUNNER_TEMP/tarballs/$launcher"; do
+            name=$(tar -xOf "$package" package/package.json | jq -r '.name')
             # A rerun after a partial publish skips what is already there.
             if [ "$(npm view "$name@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
               echo "$name@$VERSION is already published."
               continue
             fi
-            npm publish "$folder" --provenance --access public --tag "$tag"
+            npm publish "$package" --provenance --access public --tag "$tag"
           done

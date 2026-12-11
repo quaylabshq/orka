@@ -3,7 +3,7 @@
 //! first. Both run before the Tauri builder, so they never open a window. A
 //! bare `--orka-sync` keeps its old behaviour in `main`.
 use crate::{
-    auth, db, projects, session_cleanup,
+    db, projects, session_cleanup,
     sync::{self, shorten},
     updates,
 };
@@ -362,7 +362,9 @@ impl Request {
 /// that fails or takes too long changes nothing.
 async fn report(scope: &Scope, projects: &[ProjectRun], error: Option<&str>) {
     let send = async {
-        let instance = auth::capabilities(scope.service.clone()).await?;
+        let instance = crate::host::get()
+            .capabilities(scope.service.clone())
+            .await?;
         if instance["syncHeartbeat"] != 1 {
             return Ok(());
         }
@@ -482,6 +484,23 @@ fn summary(
             Ok(ProjectRun { summary, failed })
         })
         .collect()
+}
+
+pub(crate) async fn standalone_summary(
+    account: &str,
+    origin: &str,
+    project: &str,
+    headless: &sync::Headless,
+) -> db::Result<Value> {
+    let scope = Scope {
+        cache: db::CacheScope::current()?,
+        account: account.to_owned(),
+        service: origin.to_owned(),
+    };
+    let projects = summary(&scope, Some(project), headless)?;
+    let ok = !projects.is_empty() && projects.iter().all(|run| run.failed == 0);
+    report(&scope, &projects, None).await;
+    Ok(json!({"ok":ok,"projects":projects.into_iter().map(|run| run.summary).collect::<Vec<_>>() }))
 }
 
 /// Prints the result, as one JSON line on stdout with `--json`, and returns

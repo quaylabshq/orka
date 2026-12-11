@@ -217,6 +217,15 @@ pub fn link_for(root: &Path) -> Result<Option<Link>> {
 
 /// Records `link`, replacing any earlier link for the same checkout.
 pub fn save_link(link: Link) -> Result<()> {
+    let root = paths::state_root()?;
+    paths::private_dir(&root)?;
+    let _lock = crate::exclude::Lock::on(
+        &root.join("links.lock"),
+        crate::exclude::WAIT,
+        false,
+        "Another command is saving a thencee link",
+    )?
+    .ok_or("Linked checkout settings need a file system that supports locking.")?;
     let mut links = links()?;
     links.retain(|existing| existing.root != link.root);
     links.push(link);

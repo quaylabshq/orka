@@ -260,7 +260,92 @@ pub fn mark(root: &Path, id: &str) -> Result<bool> {
 /// Holds the checkout at `root` for one pull, so a second one there waits
 /// for it: an OS lock on a file beside the record. `None` where the file
 /// system can't lock files.
-pub fn hold(root: &Path) -> Result<Option<Lock>> {
+pub struct CheckoutLock {
+    _binding: Option<Lock>,
+    _primary: Lock,
+    _companion: Option<Lock>,
+}
+
+pub fn hold(root: &Path) -> Result<Option<CheckoutLock>> {
+    hold_record(root, hold_binding(root)?)
+}
+
+fn hold_record(root: &Path, binding: Option<Lock>) -> Result<Option<CheckoutLock>> {
+    let Some(primary) = hold_primary(root)? else {
+        return Ok(None);
+    };
+    Ok(Some(CheckoutLock {
+        _binding: binding,
+        _primary: primary,
+        _companion: Some(hold_companion(root)?),
+    }))
+}
+
+pub struct LinkLock {
+    _binding: Option<Lock>,
+    pub has_record_lock: bool,
+    _record: Option<CheckoutLock>,
+}
+
+/// Serialize the link change with a first pull or engine launch without
+/// allocating a pull record for an untouched checkout.
+pub fn hold_for_link(root: &Path) -> Result<LinkLock> {
+    let binding = hold_binding(root)?;
+    let record = if record_folder(root)?.exists() {
+        hold_record(root, None)?
+    } else {
+        None
+    };
+    Ok(LinkLock {
+        _binding: binding,
+        has_record_lock: record.is_some(),
+        _record: record,
+    })
+}
+
+/// Keep the primary lock in the CLI while the child owns the companion lock.
+pub fn hold_for_engine(root: &Path) -> Result<CheckoutLock> {
+    let binding =
+        hold_binding(root)?.ok_or("The standalone engine needs a checkout with file locking.")?;
+    let primary =
+        hold_primary(root)?.ok_or("The standalone engine needs a checkout with file locking.")?;
+    // An earlier child can survive a stopped launcher. Wait for its actual
+    // native lifetime before starting a fresh claim.
+    drop(hold_companion(root)?);
+    Ok(CheckoutLock {
+        _binding: Some(binding),
+        _primary: primary,
+        _companion: None,
+    })
+}
+
+fn hold_binding(root: &Path) -> Result<Option<Lock>> {
+    let git = git::git_dir(root).ok_or("Can't find this checkout's Git folder")?;
+    let path = git.join("thencee-link.lock");
+    if fs::symlink_metadata(&path).is_ok_and(|metadata| !metadata.is_file()) {
+        return Err("The thencee link lock must be a local file.".into());
+    }
+    Lock::on(
+        &path,
+        crate::exclude::WAIT,
+        git::shared_with_group(root),
+        "Another thencee checkout operation is still running",
+    )
+}
+
+fn hold_companion(root: &Path) -> Result<Lock> {
+    Lock::on(
+        &record_folder(root)?.join("engine-process.lock"),
+        crate::exclude::WAIT,
+        git::shared_with_group(root),
+        "The standalone engine is still running in this checkout",
+    )?
+    .ok_or_else(|| {
+        Error::failed("The checkout operation needs a file system that supports locking.")
+    })
+}
+
+fn hold_primary(root: &Path) -> Result<Option<Lock>> {
     let folder = record_folder(root)?;
     fs::create_dir_all(&folder)
         .map_err(|error| Error::failed(format!("Can't create {}: {error}", display(&folder))))?;

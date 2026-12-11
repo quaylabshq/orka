@@ -1,7 +1,7 @@
 //! Background sync refreshes linked checkouts for one saved sign-in. Each
 //! scheduler tick is independent, including errors and sign-in changes.
 
-use super::{checkout_of, now, one_line, projects, pull, sync, Output, Signed};
+use super::{checkout_of, engine, now, one_line, projects, pull, sync, Output, Signed};
 use crate::{
     args::DaemonAction,
     config::{self, Config, Link},
@@ -28,6 +28,12 @@ struct Setup {
     account: String,
     device: String,
     binary: PathBuf,
+    #[serde(default)]
+    engine: bool,
+    #[serde(default)]
+    publish: bool,
+    #[serde(default)]
+    engine_connection: Option<String>,
 }
 
 impl Setup {
@@ -106,6 +112,9 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
         ));
     }
 
+    let DaemonAction::Install { engine, publish } = action else {
+        return Err(Error::usage("Use daemon enable, status, or uninstall."));
+    };
     desktop::refuse_writes()?;
     let mut signed = Signed::load_saved(config::load()?, true)?;
     let live = signed.refresh()?;
@@ -122,12 +131,28 @@ pub fn daemon(action: DaemonAction) -> Result<Output> {
                 .into(),
         });
     }
+    let engine_connection = if engine {
+        sync::require_desktop_grant(&signed.grant)?;
+        engine::verify_companion()?;
+        Some(
+            signed.grant["connectionId"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or("The service did not confirm an assistant connection for this sign-in.")?
+                .to_string(),
+        )
+    } else {
+        None
+    };
     let binary = current_binary()?;
     let settings = Setup {
         server: signed.credential.server.clone(),
         account,
         device: signed.device()?,
         binary,
+        engine,
+        publish,
+        engine_connection,
     };
     settings.check_sign_in(&config::load()?)?;
     let previous: Option<Setup> = paths::read_json(&setup)?;
@@ -223,6 +248,16 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
             "The service did not return a live project grant.",
         ));
     }
+    if setup.engine
+        && (setup.engine_connection.is_none()
+            || live["grant"]["connectionId"].as_str() != setup.engine_connection.as_deref())
+    {
+        return Err(Error {
+            kind: Kind::SignInMismatch,
+            message: "The assistant connection changed. Run thencee daemon enable --engine again."
+                .into(),
+        });
+    }
 
     let links: Vec<_> = config::links()?
         .into_iter()
@@ -257,6 +292,26 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
             ));
             continue;
         }
+        let owner_mismatch = if setup.engine {
+            !engine::is_managed(root)?
+        } else {
+            engine::has_claim(root)?
+        };
+        if checkout_matches(&link, root, project) && owner_mismatch {
+            let (code, next) = if setup.engine {
+                (
+                    "engine_checkout_required",
+                    "Run thencee sync --engine in this checkout to enable its full sync.",
+                )
+            } else {
+                (
+                    "engine_sync_required",
+                    "Use thencee daemon enable --engine to schedule this checkout.",
+                )
+            };
+            reports.push(skipped(&link, code, next));
+            continue;
+        }
         let check = || -> Result<()> {
             desktop::refuse_writes()?;
             setup.check_sign_in(&config::load()?)?;
@@ -273,22 +328,32 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
                 Err(Error::failed(RELINK_CHECKOUT))
             }
         };
-        match check()
-            .and_then(|()| pull::receive(root, &link, &signed, &setup.account, true, false, check))
-        {
+        let output = check().and_then(|()| {
+            if setup.engine {
+                engine::run_link(&link, &mut signed, setup.publish, 300, false, true, check)
+            } else {
+                pull::receive(root, &link, &signed, &setup.account, true, false, check)
+            }
+        });
+        match output {
             Ok(output) => {
                 if output.error.is_some() {
                     failure.get_or_insert(Kind::Failed);
                 }
-                let supported =
-                    report_supported.get_or_insert_with(|| sync::report_supported(&signed));
-                if *supported {
+                if !setup.engine
+                    && *report_supported.get_or_insert_with(|| sync::report_supported(&signed))
+                {
                     sync::report_checkout(&signed, &setup.device, &link.project_id, &output);
                 }
+                let held = if setup.engine {
+                    &output.json["projects"][0]["held"]
+                } else {
+                    &output.json["held"]
+                };
                 reports.push(json!({
                     "projectId":link.project_id,
-                    "outcome":if output.error.is_some() {"failed"} else if output.json["held"].as_array().is_some_and(|items| !items.is_empty()) {"held"} else {"synced"},
-                    "held":output.json["held"].as_array().map_or(0, Vec::len),
+                    "outcome":if output.error.is_some() {"failed"} else if held.as_array().is_some_and(|items| !items.is_empty()) {"held"} else {"synced"},
+                    "held":held.as_array().map_or(0, Vec::len),
                 }));
             }
             Err(error) if error.message == RELINK_CHECKOUT => {
@@ -322,7 +387,7 @@ fn refresh(setup: &Setup, setup_path: &Path) -> Result<Output> {
     Ok(output)
 }
 
-fn checkout_matches(link: &Link, root: &Path, project: &Value) -> bool {
+pub(super) fn checkout_matches(link: &Link, root: &Path, project: &Value) -> bool {
     let Some(bound) = &link.checkout_binding else {
         return false;
     };
@@ -360,6 +425,9 @@ mod tests {
             server: "https://orka.example".into(),
             device: "device".into(),
             binary: PathBuf::new(),
+            engine: false,
+            publish: false,
+            engine_connection: None,
         };
         let mut link = Link {
             root: "/checkout".into(),
