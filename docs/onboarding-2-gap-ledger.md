@@ -54,7 +54,7 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 - The sign-in right panel is drawn at 1440×900 scale and shown at 0.7× at 1160×800, as the frames do. Text inside it is nudged 1px at the smaller size because Chrome and Figma round scaled baselines differently.
 - A GitHub sign-in that fails in the browser has no designed state. The app stays on “Finish in your browser”, where “Reopen GitHub” and “Back” both work.
 - Thencee Cloud being unreachable has no designed state (the “Can’t reach your server” screen is for self-hosted). The app shows the “Couldn’t save your connection.” toast with “Try again”.
-- “02 Profile · 04 Name missing” is drawn with tighter spacing than the other five Profile frames (12px between fields instead of 20, 8px under the Name label instead of 12), at both sizes. The app keeps the spacing of the other five, so emptying the name does not move the form, and this one frame does not match. Needs a decision: redraw the frame, or make every Profile state use the tighter spacing.
+- “02 Profile · 04 Name missing” was drawn with tighter spacing than the other five Profile frames (12px between fields instead of 20, 8px under the Name label instead of 12), at both sizes. The app keeps the spacing of the other five, so emptying the name does not move the form. Decided 2026-12-11: the frame was redrawn with the spacing of the other five and re-exported, and the state now passes its pixel check at both sizes.
 - The main button on Profile is dimmed until name, role and at least one agent are chosen, as “01 Empty” to “03 Ready” show. When only the name is missing it stays dimmed but can be pressed, and that press (or Return) shows “Enter your name.”, which is the only way to reach “04 Name missing”.
 - A selected card on Setup choice gains a 1px border that is part of its layout in the frames: the card grows 2px and the card below moves down 2px. The app matches the frames, so the checklist line “No content drifts when a state changes” fails by those 2px.
 - The Company value is drawn pure white while the Name value is the normal text colour. Matched as drawn, with a new token `--onboarding-strong-text`, which the choice-card titles also use.
@@ -136,8 +136,8 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 
 ### Milestone 8 (Welcome, Home, background sync, join link)
 
-- Milestone 8 builds one Home. The four “10 Home” frames are one column at 1160×800. At 1440×900 “First run” draws Recent updates beside the checklist, but “Sharing off” and both “Sync” frames stay one column. The six background sync frames, at both sizes, draw a third version under the modal: two columns with a grey line under each step (“Paste it into your agent.”). The app is one column below 1440 wide and two columns from 1440, as in First run, with no step subtitles, and shows that same Home under the modal. The frames that draw another layout differ there.
-- Home sits in the existing app shell, which milestone 8 does not redesign. Against the frames: the sidebar has Inbox, “Join Project” and “Add project” where the frames say “Join project” and “Add projects”, the project switcher is at the bottom instead of the top, the header shows the usual “Connected” status where the frames show nothing, the header title sits 4px further right, and the floating feedback button is drawn on top.
+- Milestone 8 builds one Home. The four “10 Home” frames are one column at 1160×800. At 1440×900 “First run” draws Recent updates beside the checklist, but “Sharing off” and both “Sync” frames stay one column. The six background sync frames, at both sizes, draw a third version under the modal: two columns with a grey line under each step (“Paste it into your agent.”). The app is one column below 1440 wide and two columns from 1440, as in First run, with no step subtitles, and shows that same Home under the modal. The frames that draw another layout differ there. Decided 2026-12-11: the First run Home is right; the Home under the modal is out of date.
+- Home sits in the existing app shell, which milestone 8 does not redesign. Against the frames: the sidebar has Inbox, “Join Project” and “Add project” where the frames say “Join project” and “Add projects”, the project switcher is at the bottom instead of the top, the header shows the usual “Connected” status where the frames show nothing, the header title sits 4px further right, and the floating feedback button is drawn on top. Decided 2026-12-11: the app’s shell stays; the frames’ shell is out of date.
 - Home text is about 1% wider than drawn (“Finish setting up Thencee” is 2px longer). The frames set Home in the onboarding display Inter with optical sizes; the app shell has its own Inter, and the checklist keeps it so Home reads as one page. The background sync modal is onboarding UI and uses the onboarding face.
 - “Welcome to” is drawn as outlined text. Chrome strokes the variable font’s overlapping contours, so faint lines show inside some letters where Figma merges them first. The wordmark and the three cards match apart from font smoothing.
 - The background sync modal is centred. At 1440×900 the frames draw it 4px left of centre; at 1160×800 it is centred, as built.
@@ -160,7 +160,7 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 ### Milestone 9 (removal)
 
 - A setup saved by an older build opens on the step that replaced the one it was saved at. The mapping is in one place, `resumedDraft` in `flow.ts`, with a unit test for every old step name. Select and the steps before it are unchanged. Review opens Select what to share, with every folder given a destination as that step does and the old sharing switches read as Team shared. Sync, background and agent steps open Connect agents with the sync pill kept, and finish-setup and invite open Invite team. Sign-in steps and unknown names open Profile.
-- A setup an older build put off with “Set up later” reopens when the account has no project, keeping its chosen folders. With a project it stays closed and is not offered again, since nothing in the new app can resume it. Saving refuses the old step names.
+- A setup an older build put off with “Set up later” reopens when the account has no project, keeping its chosen folders. With a project it stays closed and is not offered again, since nothing in the new app can resume it (confirmed 2026-12-11). Saving refuses the old step names.
 - The sync panel’s “Resume” rows for a saved or paused setup are gone. A project that failed during setup keeps its “Retry” row, which now runs a normal sync: each sync already connects the folders setup chose. A changed folder connection, which “Resume setup” used to review, now has no action of its own; it belongs to the undesigned “Needs attention” detail.
 - Nothing now says which resource was kept on this Mac or how to fix it. The old “Some resources were kept local” screen did; that detail also belongs to “Needs attention”.
 - The test build’s own background message (“can’t be enabled in this test build”) now shows as the general “Couldn’t turn on background sync.” toast. Release builds are not affected.
@@ -170,9 +170,25 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 - `docs/design-system/components.html` is a generated snapshot that still holds the old onboarding styles and image links. It is refreshed with `bun run design:preview`, which CI does not run.
 - Several older UI specs still set a 900×640 window for their own layout checks. They pass, but test a size the app no longer allows.
 - Fixed while testing errors, layout and events: with three invites at 1160×800, Setup’s last card covered Back and the main button (the invite cards now scroll); four controls sent no event (Try again on “Thencee couldn’t start”, in the sign-in “Couldn’t save your connection.” toast and in the toast for a project that could not be made, and Dismiss invite on sign-in); a Terms or Privacy Policy link that would not open sent no toast event; and “Enter your name.” left after five seconds unlike every other bad-input toast.
-- Five failed-action toasts stay until Try again or a change: profile not saved, setup choice not saved, invite not joined, projects not checked, folder not made. The scope assumes failed-action toasts leave after a few seconds. The tests mark these as known differences until design confirms which is right.
-- The server address and Profile’s Name show no red outline with their toast, as their frames draw them. The scope asks for one on every bad field.
-- On Try a prompt, “Copied” is wider than “Copy”, as the frames draw it, so a long prompt wraps to another line when copied.
+- Five failed-action toasts stay until Try again or a change: profile not saved, setup choice not saved, invite not joined, projects not checked, folder not made. The scope assumed failed-action toasts leave after a few seconds. Decided 2026-12-11: they stay, and the tests now check it.
+- The server address and Profile’s Name showed no red outline with their toast, as their frames draw them. Decided 2026-12-11: both now have it.
+- On Try a prompt, “Copied” is wider than “Copy”, as the frames draw it, so a long prompt wrapped to another line when copied. Decided 2026-12-11: the row keeps its layout; see below.
+
+## Decided 2026-12-11
+
+1. “02 Profile · 04 Name missing” was redrawn with the spacing of the other Profile frames and re-exported. The app was right; the state now passes its pixel check at both sizes and differs from the frame only by the red outline of decision 5.
+2. Home is one column below 1440 wide and two columns from 1440, as “10 Home · First run” draws it and as built. The Home drawn under the background sync modal is out of date.
+3. Home keeps the app’s real sidebar and header. The shell in the Home frames is out of date.
+4. A toast for a failed action that holds up the step stays until Try again works or something on the step changes: profile not saved, setup choice not saved, invite not joined, projects not checked, folder not made. The scope now says so, and the tests check it.
+5. The server address (sign in and change server) and Profile’s Name get the red outline while their toast shows, like the sign-in email. The outline goes when the toast goes or the field is edited. The address keeps its grey text, as drawn.
+6. Copying a prompt on Try a prompt moves nothing. The button keeps its place: “Copy” is drawn as before (80px), and “Copied” (93px) grows to the left into the gap beside the prompt instead of narrowing it. Before, the prompt lost 12.6px of width when copied; at 1160×800 prompt 2 wrapped to a second line, its row grew 12px and the row below moved down 12px. The closest “Copied” now comes to a prompt is 6px (prompt 2 of the team set, at 1160×800). Home’s “Copy” and Connect agents’ “Set up” had no such problem: their labels are one short line, so nothing moves when the button changes.
+7. A setup an older build put off, on an account that already has projects, stays closed, as built.
+
+Accepted differences from these decisions, each with its frame to be updated:
+
+- “01 Sign in · 09 Server · Invalid address”: decided 2026-12-11: outline added; frame to be updated. At 1160×800 the pixel check now fails on it (2,420 pixels differ, against 1,856 allowed). At 1440×900 it still passes (1,684 of 2,592).
+- “02 Profile · 04 Name missing”: decided 2026-12-11: outline added; frame to be updated. It still passes at both sizes (1,150 and 1,284 pixels differ, against 1,856 and 2,592 allowed).
+- “07 Try a prompt · 02 Prompt copied” at 1440×900: the frame draws prompt 1 re-wrapped when copied (“auth,” moves to the second line). Decided 2026-12-11: the prompt keeps its lines; frame to be updated. It still passes (1,179 pixels differ, against 2,592 allowed).
 
 ## Follow-ups
 
@@ -190,9 +206,7 @@ Still open from building:
 - “Turn on” in the background sync modal should also turn on open at login and the menu bar item, as the scope assumes (app).
 - The server should send `invitedBy` and `teammates` in the invite preview, and list the `view` control value (api).
 - Backport orka-api #166, #176 and #178 to the GPL line and refresh `server/` (api).
-- “02 Profile · 04 Name missing” uses tighter spacing than the other Profile frames: redraw it, or use that spacing everywhere (design).
-- The frames draw two different Homes, one column and two columns (design).
-- The Home frames’ app shell differs from the app: project switcher on top, no Inbox, no “Connected” status (design, app).
+- Update the Home frames to the built Home and the app’s real shell (design).
 - Nothing says the address was copied after “Connect” on a hosted agent (design).
 - “Couldn’t copy” shows a long link cut short, so it cannot be copied by hand (design).
 - “Orka Public” in the background sync modal’s picture should become a sample name (design).
@@ -201,7 +215,4 @@ Still open from building:
 - Rename “Only me” and “Shared with team” to “Private cloud” and “Team shared” across the app and the web dashboard (app, design).
 - Give “Needs attention” a way to fix a changed folder connection and to explain what was kept on this Mac (design, app).
 - Name the real cause when Select what to share is reopened with no project chosen (app).
-- Confirm whether failed-action toasts should leave after a few seconds or stay until retried (design).
-- Decide whether the server address and Profile’s Name get a red outline with their toast (design).
-- Keep the prompt rows still when “Copy” becomes “Copied”, for example by giving the button a fixed width (design).
 - Setup choice with three or more invites scrolls its invite cards, and the last one is cut at the edge with no fade (design).

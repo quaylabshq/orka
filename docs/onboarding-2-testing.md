@@ -228,7 +228,7 @@ The scenario table and the four prompt sets are in `onboarding-2-scope.md`, unde
 ## Pixel check
 
 - [x] Every frame listed in `onboarding-2-frames.md` has a capture of the running app in that state, at 1160×800 and at 1440×900, compared with the Figma frame. `tests/pixel/onboarding-2.spec.ts` captures and compares all 95 frames at both sizes.
-- [ ] Differences in position, size, spacing, colour, radius, type size and weight, and copy are fixed. Font smoothing differences are the only ones allowed. Not all: 83 of 95 frames match at 1160×800 and 84 at 1440×900. The rest differ where the frames disagree with the app or with each other, each recorded in the gap ledger: the four Home frames (app shell and layout), the six background sync frames (a third Home drawn under the modal), “02 Profile · 04 Name missing” (tighter spacing), and Welcome at 1160×800 (outlined “Welcome to”).
+- [ ] Differences in position, size, spacing, colour, radius, type size and weight, and copy are fixed. Font smoothing differences are the only ones allowed. Not all: 83 of 95 frames match at 1160×800 and 85 at 1440×900. The rest differ where the frames are out of date or disagree with the app, each recorded in the gap ledger: the four Home frames (app shell and layout) and the six background sync frames (a third Home drawn under the modal), both out of date as decided on 2026-12-11; Welcome at 1160×800 (outlined “Welcome to”); and “01 Sign in · 09 Server · Invalid address” at 1160×800, whose frame does not draw the red outline decided on 2026-12-11. “02 Profile · 04 Name missing” matches at both sizes since its frame was redrawn on 2026-12-11.
 
 ## Home checklist and background sync
 
