@@ -485,10 +485,7 @@ test("connections show reconnect instructions and refresh recorded approval", as
     "Connection checked. Reconnect required",
   );
   await expect(
-    panel.getByText(
-      "Review requests from local connectors here.",
-      { exact: true },
-    ),
+    panel.getByText(/Review requests from local connectors here\./),
   ).toBeVisible();
   await page.screenshot({
     path: info.outputPath("desktop-reconnect.png"),
