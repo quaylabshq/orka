@@ -3627,8 +3627,8 @@ fn a_thencee_file_or_link_stops_a_pull_before_it_changes_anything() {
     }
 }
 
-/// One pull at a time changes a checkout: a second one waits for the first
-/// to finish.
+/// A second pull waits before fetching its snapshot, so it cannot apply an
+/// older snapshot after the first pull finishes.
 #[test]
 fn a_second_pull_in_a_checkout_waits_for_the_first() {
     let project = Project::start(false);
@@ -3647,6 +3647,14 @@ fn a_second_pull_in_a_checkout_waits_for_the_first() {
     std::thread::sleep(Duration::from_secs(1));
     assert!(child.try_wait().unwrap().is_none());
     assert!(!checkout.root.join("AGENTS.md").exists());
+    assert!(
+        !project
+            .server
+            .requests()
+            .iter()
+            .any(|request| request.path() == "/v2/sync/pull"),
+        "the second pull fetched its snapshot before it had the lock"
+    );
     lock.unlock().unwrap();
     let deadline = Instant::now() + Duration::from_secs(30);
     while child.try_wait().unwrap().is_none() {

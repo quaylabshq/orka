@@ -39,6 +39,9 @@ pub fn pull() -> Result<Output> {
         }
     }
     check_git_folder(&root)?;
+    // Fetch and apply snapshots in checkout lock order so an older snapshot
+    // cannot overwrite one a different pull already applied.
+    let _pulling = apply::hold(&root)?;
     let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
     let source = json!(link.source_id);
     let resources: Vec<Value> = snapshot
@@ -104,8 +107,6 @@ pub fn pull() -> Result<Output> {
         review: false,
     });
 
-    // One pull at a time in a checkout, from here on.
-    let _pulling = apply::hold(&root)?;
     // Without its record, every file here is yours. With it, the items that
     // a pull for another project put here stay that project's.
     let previous = apply::load(&root)?
