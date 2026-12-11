@@ -186,15 +186,15 @@ Debug builds and unit tests also read `THENCEE_TEST_CREATE_ERROR` to fail every 
 
 ## Releasing
 
-The [thencee CLI release workflow](../.github/workflows/cli-release.yml) builds the eight targets, assembles the packages with `node cli/npm/assemble.mjs <version> --binaries <folder>` and publishes them with provenance, platform packages first. The version must match `cli/Cargo.toml`, so change it there and merge that first.
+The release workflow builds eight targets for the standard `thencee` package and six for the full `@thencee/full` package. It publishes platform packages before their launcher and includes provenance. Choose the package in the workflow inputs, then use `build_only` to produce tarballs for review. The version must match `cli/Cargo.toml`. [thencee CLI release workflow](../.github/workflows/cli-release.yml)
 
 Before the first release, the repository owner sets up:
 
 1. The `thencee` organization on npmjs.com, which owns the `@thencee` scope, and the `thencee` package name.
 2. A GitHub environment named `npm` with required reviewers. The publish job waits for its approval.
 3. One way to publish:
-   - Trusted publishing: on npmjs.com, add this repository, the workflow file `cli-release.yml` and the environment `npm` as a trusted publisher for `thencee` and each `@thencee/cli-*` package. npm sets this up per package, so a package that doesn't exist yet may need one token-based release first.
-   - Or a token: an npm automation or granular token that can publish `thencee` and `@thencee/*`, saved as the `NPM_TOKEN` secret of the `npm` environment.
+   - For trusted publishing, configure this repository, `cli-release.yml` and environment `npm` for each package. The standard release uses `thencee` and eight `@thencee/cli-*` packages. The full release uses `@thencee/full` and six `@thencee/cli-*-full` packages. npm configures trusted publishing per package and may require a token-based first publish.
+   - For token-based publishing, save a token with access to the selected packages as the `NPM_TOKEN` secret of the `npm` environment.
 4. The Developer ID secrets of the Mac app's release, `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD` and `APPLE_SIGNING_IDENTITY` in the `macos-signing` environment, which the macOS builds use. The keychain gives the stored credential without asking only to a thencee signed like the one that stored it. Without the secrets the macOS binaries are ad-hoc signed, the workflow warns, and macOS asks before each update reads the credential.
 
 Then run the workflow from the Actions tab with the version. Prereleases, such as `1.2.0-beta.1`, go out under npm's `next` tag, so `npx thencee` keeps installing the latest release. Provenance needs a public repository.
