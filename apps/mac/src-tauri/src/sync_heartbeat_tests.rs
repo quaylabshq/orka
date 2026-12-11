@@ -58,7 +58,9 @@ impl Service {
                 }
                 let next = queue.lock().unwrap().pop_front();
                 let (status, reply) = next.unwrap_or((500, json!({"error": "Unexpected request"})));
-                respond(socket, status, &reply).await;
+                if status != 0 {
+                    respond(socket, status, &reply).await;
+                }
             }
         });
         Self {
@@ -208,21 +210,98 @@ async fn a_service_without_heartbeats_gets_presence_only_until_it_takes_them() {
     assert_eq!(service.routes(), Vec::<String>::new());
 
     // Then the service is asked again, and an updated one gets heartbeats.
-    let (origin, takes, until) = heartbeat.service.take().unwrap();
-    assert!(!takes);
-    assert!(until >= Instant::now() + RECHECK - Duration::from_secs(60));
-    heartbeat.service = Some((origin, false, Instant::now()));
+    let advertised = heartbeat.service.as_mut().unwrap();
+    assert!(!advertised.accepts);
+    assert!(advertised.recheck >= Instant::now() + RECHECK - Duration::from_secs(60));
+    advertised.recheck = Instant::now();
     due(&mut heartbeat);
     service.takes_heartbeats();
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), [INSTANCE, HEARTBEAT]);
 
-    // A service that takes heartbeats isn't asked again.
+    // During the next capability cache window there is only a heartbeat.
     due(&mut heartbeat);
     service.quiet();
     heartbeat.beat().await;
     assert_eq!(service.routes(), [HEARTBEAT]);
+}
+
+#[tokio::test]
+async fn intake_receipt_acknowledgements_survive_restart_and_a_lost_reply() {
+    let (fixture, service, mut heartbeat) = signed_in().await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
+    let next_token = uuid::Uuid::new_v4().to_string();
+    let mut receipt = json!({
+        "id": id,
+        "projectId": project(&fixture),
+        "requestId": uuid::Uuid::new_v4().to_string(),
+        "resourceId": uuid::Uuid::new_v4().to_string(),
+        "audience": "team",
+        "kind": "memory",
+        "outcome": "held",
+        "reason": "review",
+        "decidedAt": "2026-12-11T01:00:00Z",
+        "ackToken": token,
+    });
+    let capability = json!({"version": 1, "auth": {}, "syncHeartbeat": 1, "intake": 1});
+    let path = "POST /v2/sync/heartbeat?intake=1";
+    service.reply(200, capability.clone());
+    service.reply(200, answer(json!({"receipts": [receipt]})));
+    heartbeat.beat().await;
+    let first = service.take();
+    assert_eq!(first[0].0, INSTANCE);
+    assert_eq!(first[1].0, path);
+    assert!(first[1].1["receiptAcks"].is_null());
+    assert_eq!(
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&token)
+    );
+
+    // A reply that never confirms delivery must leave the prior token pending,
+    // including after recreating the heartbeat worker.
+    let mut heartbeat = Heartbeat::new();
+    service.reply(200, capability);
+    service.reply(0, Value::Null);
+    heartbeat.beat().await;
+    let retry = service.take();
+    assert_eq!(retry[0].0, INSTANCE);
+    assert_eq!(retry[1].0, path);
+    assert_eq!(retry[1].1["receiptAcks"], json!([token]));
+    assert_eq!(
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&token)
+    );
+
+    receipt["ackToken"] = json!(next_token);
+    receipt["outcome"] = json!("kept");
+    receipt["reason"] = Value::Null;
+    receipt["decidedAt"] = json!("2026-12-11T01:00:01Z");
+    service.reply(200, answer(json!({"receipts": [receipt]})));
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    let confirmed = service.take();
+    assert_eq!(confirmed[0].0, path);
+    assert_eq!(confirmed[0].1["receiptAcks"], json!([token]));
+    assert_eq!(
+        intake_receipts::pending(&fixture.db).unwrap().as_slice(),
+        std::slice::from_ref(&next_token)
+    );
+
+    service.reply(200, answer(json!({"receipts": []})));
+    due(&mut heartbeat);
+    heartbeat.beat().await;
+    assert_eq!(service.take()[0].1["receiptAcks"], json!([next_token]));
+    assert!(intake_receipts::pending(&fixture.db).unwrap().is_empty());
+    let stored = db::rows(
+        &fixture.db,
+        "SELECT value FROM intake_receipts WHERE id=?1",
+        &[&id],
+    )
+    .unwrap();
+    assert_eq!(stored[0]["outcome"], "kept");
+    assert!(stored[0].get("ackToken").is_none());
 }
 
 #[tokio::test]

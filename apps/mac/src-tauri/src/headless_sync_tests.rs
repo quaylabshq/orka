@@ -647,6 +647,35 @@ fn a_matching_account_syncs_and_summarizes_each_project() {
 }
 
 #[test]
+fn intake_push_of_an_unchanged_upload_needs_no_event() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    fs::write(f.root.join("AGENTS.md"), "# Agent instructions\n").unwrap();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.answer("GET /v2/projects/capabilities", json!({"intake": 1}));
+    let id = uuid::Uuid::new_v4().to_string();
+    let route = "POST /v2/sync/push?intake=1";
+    service.answer(
+        route,
+        json!({"id":id,"conflict":false,"outcome":"dropped","reason":"unchanged"}),
+    );
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    assert_eq!(output["projects"][0]["pushed"], 1);
+    assert!(service.routes().contains(&route.to_owned()));
+    assert!(db::rows(&f.db, "SELECT value FROM outbox", &[])
+        .unwrap()
+        .is_empty());
+    let receipts = db::rows(&f.db, "SELECT value FROM intake_receipts", &[]).unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0]["id"], id);
+    assert_eq!(receipts[0]["projectId"], project);
+    assert_eq!(receipts[0]["outcome"], "dropped");
+}
+
+#[test]
 fn pushed_counts_only_uploads_sent_to_the_service() {
     let mut f = Fixture::new();
     let project = f.project["id"].as_str().unwrap().to_owned();

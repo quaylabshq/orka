@@ -3057,6 +3057,7 @@ impl<'a> SyncPass<'a> {
             .to_string();
         let capabilities = register_device(owner, &origin, &device).await?;
         crate::agent_sessions::remember_service(db, &origin, &capabilities)?;
+        crate::intake_receipts::remember_service(db, &origin, capabilities["intake"] == 1)?;
         let projects = api_as(owner, "GET", crate::projects::CATALOG_PATH, None).await?;
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
@@ -3159,6 +3160,7 @@ impl<'a> SyncPass<'a> {
             .as_str()
             .unwrap_or("")
             .to_owned();
+        let intake = crate::intake_receipts::supported(db, &origin)?;
         let mut memory_decisions =
             crate::memory_upload_review::refresh_waiting(db, owner, p, &mut queued).await?;
         deferred.extend(
@@ -3354,23 +3356,19 @@ impl<'a> SyncPass<'a> {
                     )
                     .await;
                 }
-                let mode = memory_decisions.unwrap_or_default();
-                if q["path"] == "/v2/sync/push"
-                    && mode != crate::memory_upload_review::MemoryPush::Legacy
-                {
-                    crate::memory_upload_review::preserve_direct(db, &q)?;
-                    return crate::memory_upload_review::push(db, owner, &origin, &input, mode)
+                let path = q["path"].as_str().ok_or("Missing upload path")?;
+                if path == "/v2/sync/push" {
+                    let mode = memory_decisions.unwrap_or_default();
+                    if mode != crate::memory_upload_review::MemoryPush::Legacy {
+                        crate::memory_upload_review::preserve_direct(db, &q)?;
+                    }
+                    let path = mode.push_path(db, &input)?;
+                    let path = crate::intake_receipts::path(&path, intake);
+                    return api_at(owner, &origin, "POST", &path, Some(&input))
                         .await
                         .map(Some);
                 }
-                api_as(
-                    owner,
-                    "POST",
-                    q["path"].as_str().ok_or("Missing upload path")?,
-                    Some(&input),
-                )
-                .await
-                .map(Some)
+                api_as(owner, "POST", path, Some(&input)).await.map(Some)
             }
             .await;
             if let (Ok(Some(receipt)), Some(status)) = (&result, q["memoryDecisionStatus"].as_str())
@@ -3400,23 +3398,30 @@ impl<'a> SyncPass<'a> {
                 Ok(receipt) => {
                     let tx = db.transaction().map_err(|e| e.to_string())?;
                     if let Some(receipt) = receipt {
-                        if q["path"] == crate::global_skills::IMPORT_PATH
-                            || q["path"] == crate::context_sharing::QUEUE_PATH
-                        {
-                            crate::context_sharing::complete(&tx, &q, &receipt)?;
-                        } else {
-                            let outcome = crate::context_sharing::memory_outcome(&q, &receipt)?;
-                            crate::memory_upload_review::apply_memory_event(
-                                &tx, &receipt, outcome,
+                        let intake_push = intake && q["path"] == "/v2/sync/push";
+                        if intake_push {
+                            crate::intake_receipts::record_summary(&tx, &input, &receipt)?;
+                        }
+                        // A confirmed no-op has no event or new revision to apply.
+                        if !intake_push || !crate::intake_receipts::unchanged(&receipt) {
+                            if q["path"] == crate::global_skills::IMPORT_PATH
+                                || q["path"] == crate::context_sharing::QUEUE_PATH
+                            {
+                                crate::context_sharing::complete(&tx, &q, &receipt)?;
+                            } else {
+                                let outcome = crate::context_sharing::memory_outcome(&q, &receipt)?;
+                                crate::memory_upload_review::apply_memory_event(
+                                    &tx, &receipt, outcome,
+                                )?;
+                            }
+                            acknowledge_session(
+                                &tx,
+                                q["project"].as_str().ok_or("Missing project")?,
+                                q["path"].as_str().ok_or("Missing upload path")?,
+                                &input,
+                                &receipt,
                             )?;
                         }
-                        acknowledge_session(
-                            &tx,
-                            q["project"].as_str().ok_or("Missing project")?,
-                            q["path"].as_str().ok_or("Missing upload path")?,
-                            &input,
-                            &receipt,
-                        )?;
                     }
                     clear_session_copy(&tx, q["id"].as_str().ok_or("Missing request ID")?)?;
                     tx.execute("DELETE FROM outbox WHERE id=?", [q["id"].as_str()])
