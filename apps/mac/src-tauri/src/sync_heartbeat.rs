@@ -10,6 +10,7 @@
 
 use crate::{
     db::{self, Result},
+    intake_receipts,
     sync::{api_at, shorten, SyncError},
     sync_queue::{Job, Outcome, Priority, SyncQueue, WORKSPACE},
 };
@@ -30,7 +31,7 @@ const UNREGISTERED: &str = "403: Register this device first";
 const SPACING: Duration = Duration::from_secs(60);
 /// The least spacing from one early heartbeat to the next.
 const EARLY: Duration = Duration::from_secs(10);
-/// How long to believe a service that takes no heartbeats before asking again.
+/// How long to believe a service without heartbeats or intake before checking again.
 const RECHECK: Duration = Duration::from_secs(10 * 60);
 /// How long a stopping worker waits for a heartbeat that is out: past the 15
 /// seconds a session refresh may take, and well within the 30 seconds the
@@ -144,9 +145,7 @@ struct Heartbeat {
     /// Whether this Mac held sync requests after its last heartbeat. Only
     /// then does it look for one a job finished.
     holding: bool,
-    /// The service last asked, whether it takes heartbeats, and, if it
-    /// doesn't, when to ask again.
-    service: Option<(String, bool, Instant)>,
+    service: Option<HeartbeatService>,
     /// The account and service whose device a refused heartbeat registered
     /// since the service last took one.
     registered: Option<(String, String)>,
@@ -159,6 +158,13 @@ struct Heartbeat {
     failing: Option<String>,
     /// Whether the worker stopped the heartbeats.
     stopped: tokio::sync::watch::Receiver<bool>,
+}
+
+struct HeartbeatService {
+    origin: String,
+    accepts: bool,
+    intake: bool,
+    recheck: Instant,
 }
 
 /// An answer to a heartbeat, kept until this Mac records it and refreshes
@@ -298,9 +304,12 @@ impl Heartbeat {
         let until = Instant::now() + PATIENCE;
         self.save(&scope, owner, origin, until);
         let left = until.saturating_duration_since(Instant::now());
-        if origin.is_empty() || !self.accepts(owner, origin).await? {
+        if origin.is_empty() {
             return Ok(None);
         }
+        let Some(intake) = self.accepts(owner, origin).await? else {
+            return Ok(None);
+        };
         let until = Instant::now() + left;
         let (device, body) = {
             let db = patient(&scope, until)?;
@@ -321,35 +330,51 @@ impl Heartbeat {
                     body["lastRun"] = run;
                 }
             }
+            if intake {
+                let acks = intake_receipts::pending(&db).unwrap_or_default();
+                if !acks.is_empty() {
+                    body["receiptAcks"] = json!(acks);
+                }
+            }
             (device, body)
         };
         if self.stopping() {
             return Ok(None);
         }
         let left = until.saturating_duration_since(Instant::now());
-        let mut answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
+        let path = intake_receipts::path(PATH, intake);
+        let mut answer = api_at(owner, origin, "POST", &path, Some(&body)).await;
         if answer.as_ref().is_err_and(|error| error == UNREGISTERED)
             && self.register(owner, origin, &device).await
             && !self.stopping()
         {
-            answer = api_at(owner, origin, "POST", PATH, Some(&body)).await;
+            answer = api_at(owner, origin, "POST", &path, Some(&body)).await;
         }
         let answer = answer.inspect_err(|error| {
-            // A service rolled back to one without heartbeats answers 404.
-            if SyncError(error).status() == Some(404) {
-                self.service = None;
+            match SyncError(error).status() {
+                // Older servers can reject the receipt acknowledgement body
+                // even while they still accept ordinary heartbeats.
+                Some(404) => self.service = None,
+                Some(400) if intake => self.service = None,
+                _ => {}
             }
         })?;
         self.registered = None;
-        let sent = ["completed", "lastRun"]
+        let intake_accepted = intake && answer["receipts"].is_array();
+        if intake && !intake_accepted {
+            self.service = None;
+        }
+        let sent = ["completed", "lastRun", "receiptAcks"]
             .into_iter()
             .filter_map(|key| Some((key.to_owned(), body.get(key)?.clone())))
             .collect();
+        let mut sent = Value::Object(sent);
+        sent["intakeService"] = json!({"origin": origin, "enabled": intake_accepted});
         self.unsaved.push(Unsaved {
             owner: owner.to_owned(),
             origin: origin.to_owned(),
             at: Instant::now(),
-            sent: Value::Object(sent),
+            sent,
             answer: answer.clone(),
             recorded: false,
         });
@@ -436,18 +461,23 @@ impl Heartbeat {
         Ok(())
     }
 
-    /// Whether `origin` takes heartbeats. A service that does is believed
-    /// until a heartbeat gets 404.
-    async fn accepts(&mut self, owner: &str, origin: &str) -> Result<bool> {
-        if let Some((service, takes, until)) = &self.service {
-            if service == origin && (*takes || Instant::now() < *until) {
-                return Ok(*takes);
+    /// Whether `origin` takes heartbeats and offers intake receipt delivery.
+    async fn accepts(&mut self, owner: &str, origin: &str) -> Result<Option<bool>> {
+        if let Some(service) = &self.service {
+            if service.origin == origin && (service.intake || Instant::now() < service.recheck) {
+                return Ok(service.accepts.then_some(service.intake));
             }
         }
         let instance = api_at(owner, origin, "GET", "/v2/instance", None).await?;
-        let takes = instance["syncHeartbeat"] == 1;
-        self.service = Some((origin.to_owned(), takes, Instant::now() + RECHECK));
-        Ok(takes)
+        let accepts = instance["syncHeartbeat"] == 1;
+        let intake = accepts && instance["intake"] == 1;
+        self.service = Some(HeartbeatService {
+            origin: origin.to_owned(),
+            accepts,
+            intake,
+            recheck: Instant::now() + RECHECK,
+        });
+        Ok(accepts.then_some(intake))
     }
 }
 
@@ -821,6 +851,13 @@ fn completions(db: &Connection, now: i64) -> Result<Vec<Value>> {
 /// yet syncs after the workspace sync that adds it.
 fn answered(db: &Connection, sent: &Value, answer: &Value) -> Result<()> {
     let tx = immediate(db)?;
+    if let Some(origin) = sent["intakeService"]["origin"].as_str() {
+        let enabled = sent["intakeService"]["enabled"] == true;
+        intake_receipts::remember_service(&tx, origin, enabled)?;
+        if enabled {
+            intake_receipts::answered(&tx, sent, answer)?;
+        }
+    }
     let mut requests = load(&tx)?;
     for outcome in sent["completed"].as_array().into_iter().flatten() {
         requests.remove(outcome["requestId"].as_str().unwrap_or_default());
