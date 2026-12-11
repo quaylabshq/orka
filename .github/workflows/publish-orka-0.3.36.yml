@@ -1,0 +1,60 @@
+name: Publish Orka 0.3.36 downloads
+on:
+  push:
+    branches: [codex/publish-orka-0.3.36]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-orka-0.3.36
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'quaylabshq/orka'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: v0.3.36
+      RELEASE_COMMIT: 91bb1f62e40c53aa2601efb46805a51a41a9695d
+      BUILD_RUN: "48828131135"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v0.3.36
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate and publish the notarized downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          git merge-base --is-ancestor "$RELEASE_COMMIT" origin/main
+          gh run view "$BUILD_RUN" --json headSha,status,conclusion,jobs |
+            jq -e --arg commit "$RELEASE_COMMIT" '
+              .headSha == $commit and .status == "completed" and .conclusion == "success"
+              and any(.jobs[].steps[]; .name == "Notarize and verify installer" and .conclusion == "success")
+            ' > /dev/null
+          assets="$RUNNER_TEMP/release-assets"
+          receipts="$RUNNER_TEMP/notarization"
+          gh run download "$BUILD_RUN" --name orka-macos-universal-apple-darwin-notarized-43 --dir "$assets"
+          gh run download "$BUILD_RUN" --name orka-notarization-43 --dir "$receipts"
+          installer=Orka_0.3.36_x86_64_arm64.dmg
+          source_archive=orka-source-91bb1f62e40c.tar.gz
+          jq -e --arg commit "$RELEASE_COMMIT" --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" '
+            .commit == $commit and .version == "0.3.36" and .target == "universal-apple-darwin"
+            and .signing == "notarized" and .cloudUrl == "https://api.tryorka.ai" and .run == $run
+          ' "$assets/build.json" > /dev/null
+          (cd "$assets" && sha256sum --check --strict SHA256SUMS)
+          jq -e '.status == "Accepted"' "$receipts/$installer.status.json" > /dev/null
+          cp "$receipts/$installer.status.json" "$assets/notarization-status.json"
+          git archive --format=tar.gz --prefix=orka-91bb1f62e40c/             --output="$assets/$source_archive" "$RELEASE_COMMIT"
+          (
+            cd "$assets"
+            sha256sum -- "$installer" Orka-update.zip Orka.app.tar.gz build.json               notarization-status.json "$source_archive" > SHA256SUMS
+            sha256sum --check --strict SHA256SUMS
+          )
+          gh release view "$RELEASE_TAG" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$RELEASE_TAG" '.tagName == $tag and .isDraft and .isPrerelease' > /dev/null
+          gh release upload "$RELEASE_TAG"             "$assets/$installer" "$assets/Orka-update.zip" "$assets/Orka.app.tar.gz"             "$assets/build.json" "$assets/notarization-status.json" "$assets/$source_archive" "$assets/SHA256SUMS"
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease
