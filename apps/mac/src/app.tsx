@@ -79,6 +79,7 @@ import {
   type ReviewsView,
 } from "./components/sharing/reviews-page.js";
 import { ReviewStepper } from "./components/sharing/review-stepper.js";
+import { PrivateCaptureNotice } from "./components/sharing/private-capture-notice.js";
 import { SessionFilesNotice } from "./components/sharing/session-files-notice.js";
 import { RepositoryConnections } from "./components/projects/repository-connections.js";
 import { useBackgroundRepositoryAccess } from "./components/projects/use-repositories.js";
@@ -1767,6 +1768,16 @@ function WorkspaceApp({
             service={state.config.apiUrl}
           />
         )}
+        {!state.sessionFilesNoticePending &&
+          state.user &&
+          state.config?.apiUrl && (
+            <PrivateCaptureNotice
+              key={workspaceScope}
+              user={state.user}
+              service={state.config.apiUrl}
+              online={state.sync?.online}
+            />
+          )}
       </div>
     </ResourceMenuProvider>
   );

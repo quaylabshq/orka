@@ -114,6 +114,27 @@ pub async fn settings_command(
         )
         .await;
     }
+    if matches!(
+        action.as_str(),
+        "private-capture-settings" | "set-private-capture"
+    ) {
+        drop(db);
+        let input = if action == "set-private-capture" {
+            Some(
+                input
+                    .as_ref()
+                    .ok_or("Choose an automatic Only me setting")?,
+            )
+        } else {
+            None
+        };
+        return crate::private_cloud::capture::settings(
+            owner.as_str().ok_or("Sign in first")?,
+            service.as_str().ok_or("Choose a service")?,
+            input,
+        )
+        .await;
+    }
     let path = match action.as_str() {
         "capabilities" => "/v2/projects/capabilities",
         "devices" => "/v2/devices",
