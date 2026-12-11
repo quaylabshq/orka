@@ -1,20 +1,47 @@
 //! Explicit, app-less native session copies. Only readable turns from the
 //! selected Team snapshot become historical messages in a new local session.
 
-use super::{current_checkout, native_destination, pull, Output, Signed};
+use super::{current_checkout, native_destination, open::refusal, pull, Output, Signed};
 use crate::{
     config::Link,
     desktop,
     error::{Error, Result},
-    git, paths, snapshot,
+    git, paths,
 };
-use orka_sync::{compact_session, native_session, session_redaction::SessionRedactor};
+use orka_sync::{native_session, session_redaction::SessionRedactor};
+use reqwest::Method;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     io::Write,
     path::{Component, Path, PathBuf},
 };
 use uuid::Uuid;
+
+const SESSION_COPY: &str = "application/vnd.thencee.session-copy+json";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Copy {
+    project_id: String,
+    session_id: String,
+    revision: u64,
+    turns: Vec<Turn>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Turn {
+    role: Role,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Role {
+    User,
+    Assistant,
+}
 
 #[derive(Clone, Copy)]
 enum Provider {
@@ -38,9 +65,16 @@ impl Provider {
         }
     }
 
+    fn home_variable(self) -> &'static str {
+        match self {
+            Self::Codex => "CODEX_HOME",
+            Self::Claude => "CLAUDE_CONFIG_DIR",
+        }
+    }
+
     fn home(self, home: &Path) -> Result<PathBuf> {
         let provider_home = match self {
-            Self::Codex => std::env::var_os("CODEX_HOME")
+            Self::Codex => std::env::var_os(self.home_variable())
                 .map(PathBuf::from)
                 .unwrap_or_else(|| home.join(".codex")),
             Self::Claude => crate::layout::claude_home()?,
@@ -125,98 +159,78 @@ pub fn open(
         ));
     }
 
-    let snapshots = snapshot::fetch(&signed.api, project, signed.saved_session())?;
-    let resource = snapshots
-        .get(session)
-        .filter(|resource| {
-            resource["projectId"] == project
-                && resource["kind"] == "session"
-                && resource["deleted"] == false
-                && resource["access"]["mode"] != "hidden"
-        })
-        .ok_or("The Team session is unavailable to this sign-in.")?;
-    if resource["sessionFormat"] != compact_session::FORMAT {
-        return Err(Error::failed("This is an older Team session format. Open it as a Markdown handoff or ask its author to share a compact copy."));
-    }
-    let Some([file]) = resource["files"].as_array().map(Vec::as_slice) else {
-        return Err(Error::failed(
-            "The compact Team session has an invalid manifest.",
-        ));
-    };
-    let hash = file["hash"].as_str().filter(|value| {
-        value.len() == 64
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    });
-    let size = file["size"]
-        .as_u64()
-        .filter(|size| *size > 0 && *size <= compact_session::LIMIT as u64);
-    let (Some(hash), Some(size)) = (hash, size) else {
-        return Err(Error::failed(
-            "The compact Team session has an invalid digest or size.",
-        ));
-    };
-    if file["path"] != compact_session::PATH
-        || file["executable"] != false
-        || !matches!(
-            resource["source"].as_str(),
-            Some("codex" | "claude" | "pi" | "opencode" | "antigravity")
-        )
-    {
-        return Err(Error::failed(
-            "The compact Team session has an invalid manifest.",
-        ));
-    }
-    let bytes = signed
+    let reply = signed
         .api
-        .blob(project, hash, size)?
-        .map_err(Error::failed)?;
-    let compact = compact_session::decode(&bytes, &resource["source"])?;
-    let turns = readable_turns(&compact)?;
-    let id = Uuid::new_v4();
-    let path = save(provider, &root, &checkout, id, &turns)?;
-    let resume = provider.resume(id);
-    Ok(Output::new(
-        format!(
-            "Saved a new {} session to {}.\nFrom {}, run `{resume}`.\n",
-            provider.name(),
-            paths::display(&path),
-            paths::display(&root)
-        ),
-        json!({"from":"native-session","projectId":project,"sessionId":session,
-            "nativeId":id.to_string(),"provider":provider.name(),"path":path,"checkout":root,"resumeCommand":resume}),
-    ))
-}
-
-fn readable_turns(compact: &Value) -> Result<Vec<(&'static str, String)>> {
-    let mut turns = Vec::new();
-    for raw in compact["turns"]
-        .as_array()
-        .ok_or("Missing Team conversation.")?
-    {
-        let role = match raw["role"].as_str() {
-            Some("user") => "user",
-            Some("assistant") => "assistant",
-            _ => {
-                return Err(Error::failed(
-                    "The Team conversation has an unsupported role.",
-                ))
-            }
-        };
-        let text = raw["text"]
-            .as_str()
-            .ok_or("The Team conversation has an invalid message.")?;
-        if !text.trim().is_empty() {
-            turns.push((role, SessionRedactor::text(text)));
-        }
+        .send_accept(
+            Method::POST,
+            "/v2/cli/handoff",
+            Some(&json!({"projectId":project,"sessionId":session})),
+            Some(SESSION_COPY),
+        )
+        .map_err(|(_, error)| error)?;
+    if !(200..300).contains(&reply.status) {
+        return Err(refusal(
+            reply.status,
+            &reply.body,
+            project,
+            session,
+            &signed.credential.server,
+        ));
     }
+    if !reply
+        .content_type
+        .split(';')
+        .next()
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case(SESSION_COPY))
+    {
+        return Err(Error::failed(
+            "This server didn't return a native session copy. Run `thencee open` without `--native` for a Markdown handoff.",
+        ));
+    }
+    let invalid = || Error::failed("The server returned an invalid native session copy.");
+    let copy: Copy = serde_json::from_value(reply.body).map_err(|_| invalid())?;
+    if copy.project_id != project || copy.session_id != session || copy.revision == 0 {
+        return Err(invalid());
+    }
+    let turns: Vec<_> = copy
+        .turns
+        .into_iter()
+        .filter(|turn| !turn.text.trim().is_empty())
+        .map(|turn| {
+            let role = match turn.role {
+                Role::User => "user",
+                Role::Assistant => "assistant",
+            };
+            (role, SessionRedactor::text(&turn.text))
+        })
+        .collect();
     if turns.is_empty() {
         return Err(Error::failed(
             "The Team session has no readable conversation to copy.",
         ));
     }
-    Ok(turns)
+
+    let id = Uuid::new_v4();
+    let (path, provider_home) = save(provider, &root, &checkout, id, &turns)?;
+    let resume = provider.resume(id);
+    let mut result = json!({"from":"native-session","projectId":project,"sessionId":session,
+        "revision":copy.revision,"nativeId":id.to_string(),"provider":provider.name(),
+        "path":path,"checkout":root,"resumeCommand":resume});
+    let mut text = format!(
+        "Saved a new {} session to {}.\nFrom {}, run `{resume}`.\n",
+        provider.name(),
+        paths::display(&path),
+        paths::display(&root)
+    );
+    let home_variable = provider.home_variable();
+    if std::env::var_os(home_variable).is_some() {
+        text.push_str(&format!(
+            "Keep {home_variable} set to the same folder when resuming.\n"
+        ));
+        result["providerHomeVariable"] = json!(home_variable);
+        result["providerHome"] = json!(provider_home);
+    }
+    Ok(Output::new(text, result))
 }
 
 fn save(
@@ -225,7 +239,7 @@ fn save(
     checkout: &str,
     id: Uuid,
     turns: &[(&str, String)],
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, PathBuf)> {
     // The app might have been installed or the checkout moved while the
     // transcript was loading. Do not introduce a second native writer.
     desktop::refuse_writes()?;
@@ -259,17 +273,38 @@ fn save(
             paths::said(&error)
         ))
     };
+    native_destination::save(&path, |file| {
+        write_copy(file, provider, root, id, &timestamp, turns)?;
+        if !git::checkout_fingerprint(root).is_ok_and(|identity| identity == checkout) {
+            return Err(std::io::Error::other("the Git checkout moved"));
+        }
+        Ok(())
+    })
+    .map_err(failure)?;
+    Ok((path, provider_home))
+}
+
+fn write_copy(
+    file: &mut std::fs::File,
+    provider: Provider,
+    root: &Path,
+    id: Uuid,
+    timestamp: &str,
+    turns: &[(&str, String)],
+) -> std::io::Result<()> {
     let line = |record: Value, out: &mut std::fs::File| {
         serde_json::to_writer(&mut *out, &record).map_err(std::io::Error::other)?;
         writeln!(out)
     };
-    native_destination::save(&path, |file| {
     match provider {
         Provider::Codex => {
-            line(json!({"timestamp":timestamp,"type":"session_meta","payload":{
-                "id":id.to_string(),"timestamp":timestamp,"cwd":root,"originator":"codex_cli_rs",
-                "cli_version":"0.0.0","source":"cli","model_provider":"openai","history_mode":"legacy"
-            }}), file)?;
+            line(
+                json!({"timestamp":timestamp,"type":"session_meta","payload":{
+                    "id":id.to_string(),"timestamp":timestamp,"cwd":root,"originator":"codex_cli_rs",
+                    "cli_version":"0.0.0","source":"cli","model_provider":"openai","history_mode":"legacy"
+                }}),
+                file,
+            )?;
             for (role, text) in turns {
                 let (kind, event) = if *role == "user" {
                     ("input_text", "user_message")
@@ -281,15 +316,13 @@ fn save(
                         "type":"message","role":role,"content":[{"type":kind,"text":text}]
                     }}),
                     file,
-                )
-                ?;
+                )?;
                 line(
                     json!({"timestamp":timestamp,"type":"event_msg","payload":{
                         "type":event,"message":text
                     }}),
                     file,
-                )
-                ?;
+                )?;
             }
         }
         Provider::Claude => {
@@ -311,17 +344,10 @@ fn save(
                         "type":role,"uuid":message_id,"timestamp":timestamp,"message":message
                     }),
                     file,
-                )
-                ?;
+                )?;
                 parent = json!(message_id);
             }
         }
     }
-        if !git::checkout_fingerprint(root).is_ok_and(|identity| identity == checkout) {
-            return Err(std::io::Error::other("the Git checkout moved"));
-        }
-        Ok(())
-    })
-    .map_err(failure)?;
-    Ok(path)
+    Ok(())
 }

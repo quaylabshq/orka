@@ -124,13 +124,13 @@ mod platform {
     };
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
     };
 
     fn hold_directory(path: &Path) -> io::Result<File> {
         let file = OpenOptions::new()
             .access_mode(FILE_READ_ATTRIBUTES)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)?;
         let info = file.metadata()?;
@@ -152,8 +152,8 @@ mod platform {
         };
         let mut current = PathBuf::from(prefix.as_os_str());
         current.push(root.as_os_str());
-        // Windows sharing flags deny deletion and renaming of every verified
-        // directory until after publication, including replacement by junctions.
+        // Keep every verified directory open without write or delete sharing so
+        // no directory can be renamed or changed into a junction during publication.
         let mut held = vec![hold_directory(&current)?];
         for component in parts {
             let Component::Normal(name) = component else {

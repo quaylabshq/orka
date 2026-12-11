@@ -3,11 +3,9 @@
 mod common;
 
 use common::*;
-use flate2::{write::GzEncoder, Compression};
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -19,48 +17,35 @@ const SPONSORED: &str = "thencee_agent_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
 const REQUEST: &str = "Please review the parser.";
 const ANSWER: &str = "The parser now accepts Unicode.";
 
-fn service(grants_sessions: bool, legacy: bool, tampered: bool) -> Server {
-    let text = json!({
-        "format":"orka-transcript-v1","provider":"codex","includeToolCalls":true,
-        "files":["private-path-from-source"],"turns":[
-            {"role":"user","text":format!("{REQUEST}\nCredential: {SECRET}\nSponsored: {SPONSORED}")},
-            {"role":"assistant","text":"","tools":[{"name":"shell","input":"private tool command","output":"private tool output"}]},
-            {"role":"assistant","text":ANSWER}
-        ]
-    });
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(text.to_string().as_bytes()).unwrap();
-    let mut blob = encoder.finish().unwrap();
-    let hash = digest(&blob);
-    if tampered {
-        blob[5] ^= 1;
-    }
-    let event = |session, hash: &str| {
-        json!({"resource":{
-            "resourceId":session,"projectId":PROJECT,"kind":"session","source":"codex","revision":4,
-            "sessionFormat":if legacy {"legacy"} else {"orka-transcript-v1"},
-            "deleted":false,"access":{"mode":"read"},
-            "files":[{"path":"transcript.json.gz","executable":false,"size":blob.len(),"hash":hash}]
-        }})
-    };
-    let feed = json!({"events":[event(SESSION, &hash), event(OTHER, &"a".repeat(64))]});
+const SESSION_COPY: &str = "application/vnd.thencee.session-copy+json";
+
+fn copy() -> Value {
+    json!({"projectId":PROJECT,"sessionId":SESSION,"revision":4,"turns":[
+        {"role":"user","text":format!("{REQUEST}\nCredential: {SECRET}\nSponsored: {SPONSORED}")},
+        {"role":"assistant","text":ANSWER}
+    ]})
+}
+
+fn service(grants_sessions: bool, status: u16, content_type: &'static str, body: Value) -> Server {
     Server::start(move |request| {
         assert_eq!(request.bearer(), Some(CREDENTIAL));
-        assert_eq!(request.method, "GET");
-        match request.path() {
-            "/v2/cli/credential" => reply(
+        match (request.method.as_str(), request.path()) {
+            ("GET", "/v2/cli/credential") => reply(
                 200,
                 json!({"accountId":ACCOUNT,"grant":{
                     "projectIds":[PROJECT],"kinds":if grants_sessions {json!(["session"])} else {json!(["memory"])},
-                    "personal":false,"write":false
+                    "personal":false,"write":false,"sessionTools":false
                 }}),
             ),
-            "/v2/sync/pull" => {
-                assert_eq!(request.query("projectId").as_deref(), Some(PROJECT));
-                reply(200, feed.clone())
+            ("POST", "/v2/cli/handoff") => {
+                assert_eq!(request.headers.get("accept").unwrap(), SESSION_COPY);
+                assert_eq!(
+                    request.json(),
+                    json!({"projectId":PROJECT,"sessionId":SESSION})
+                );
+                reply(status, body.clone()).header("Content-Type", content_type)
             }
-            path if path == format!("/v2/blobs/{PROJECT}/{hash}") => bytes(&blob),
-            _ => reply(404, json!({"error":"Unexpected route"})),
+            _ => panic!("unexpected route: {} {}", request.method, request.path()),
         }
     })
 }
@@ -83,6 +68,7 @@ fn native(home: &Home, checkout: &Checkout, provider: &str) -> Run {
 fn imported(result: &Run) -> (PathBuf, String, Vec<Value>) {
     assert_eq!(result.code, 0, "{}{}", result.stdout, result.stderr);
     let output = result.json();
+    assert_eq!(output["revision"], 4);
     let path = PathBuf::from(output["path"].as_str().unwrap());
     let id = output["nativeId"].as_str().unwrap().to_owned();
     assert_ne!(id, SESSION);
@@ -119,7 +105,7 @@ fn imported(result: &Run) -> (PathBuf, String, Vec<Value>) {
 
 #[test]
 fn opens_only_the_named_team_session_as_fresh_codex_and_claude_history() {
-    let server = service(true, false, false);
+    let server = service(true, 200, SESSION_COPY, copy());
     let home = Home::new();
     home.sign_in(&server.origin, json!({"projectIds":[],"kinds":[]}));
     let checkout = Checkout::new("work", None);
@@ -153,43 +139,92 @@ fn opens_only_the_named_team_session_as_fresh_codex_and_claude_history() {
     assert_ne!(new_id, codex_id);
     assert_eq!(fs::read(existing).unwrap(), b"existing index\n");
     assert!(!checkout.root.join(".thencee").exists());
-    let blobs: Vec<_> = server
-        .requests()
-        .into_iter()
-        .filter(|request| request.path().starts_with("/v2/blobs/"))
-        .collect();
-    assert_eq!(blobs.len(), 3);
-    assert!(blobs.iter().all(|blob| blob.path() == blobs[0].path()));
+    assert_eq!(server.find("POST", "/v2/cli/handoff").len(), 3);
+    assert_eq!(server.requests().len(), 6);
 }
 
 #[test]
-fn refuses_unauthorized_legacy_and_corrupt_snapshots_before_creating_history() {
-    for (grants, legacy, tampered) in [
-        (false, false, false),
-        (true, true, false),
-        (true, false, true),
+fn unauthorized_legacy_and_invalid_copies_never_create_history() {
+    let mut wrong_session = copy();
+    wrong_session["sessionId"] = json!(OTHER);
+    let mut with_tool = copy();
+    with_tool["turns"][0]["tools"] = json!(["private tool command"]);
+    let mut malformed_role = copy();
+    malformed_role["turns"][1]["role"] = json!("tool");
+    for (granted, status, content_type, body, expected) in [
+        (false, 200, SESSION_COPY, copy(), 1),
+        (
+            true,
+            403,
+            "application/json",
+            json!({"code":"not_granted"}),
+            1,
+        ),
+        (
+            true,
+            401,
+            "application/json",
+            json!({"code":"credential_revoked"}),
+            3,
+        ),
+        (
+            true,
+            200,
+            "application/json",
+            json!({"markdown":"# A handoff"}),
+            1,
+        ),
+        (true, 200, SESSION_COPY, wrong_session, 1),
+        (true, 200, SESSION_COPY, with_tool, 1),
+        (true, 200, SESSION_COPY, malformed_role, 1),
     ] {
-        let server = service(grants, legacy, tampered);
+        let server = service(granted, status, content_type, body);
         let home = Home::new();
         home.sign_in(&server.origin, json!({}));
         let checkout = Checkout::new("work", None);
         let run = native(&home, &checkout, "codex");
-        assert_eq!(run.code, 1, "{}{}", run.stdout, run.stderr);
+        assert_eq!(run.code, expected, "{}{}", run.stdout, run.stderr);
         assert!(!home.path.join(".codex").exists());
-        let requests = server.requests();
         assert_eq!(
-            requests
-                .iter()
-                .filter(|request| request.path().starts_with("/v2/blobs/"))
-                .count(),
-            usize::from(tampered)
+            server.find("POST", "/v2/cli/handoff").len(),
+            usize::from(granted)
         );
+        assert_eq!(server.requests().len(), 1 + usize::from(granted));
+        if status == 200 && content_type == "application/json" {
+            assert!(run.json()["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Markdown handoff"));
+        }
     }
 }
 
 #[test]
+fn custom_provider_home_is_reported_for_resume() {
+    let server = service(true, 200, SESSION_COPY, copy());
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({}));
+    let checkout = Checkout::new("work", None);
+    let custom = home.path.join("custom provider home");
+    let vars = [("CODEX_HOME", custom.to_str().unwrap())];
+    let args = ["open", SESSION, "--project", PROJECT, "--native", "codex"];
+    let text = home.run_with(&checkout.root, &args, &vars);
+    assert_eq!(text.code, 0, "{}{}", text.stdout, text.stderr);
+    assert!(text
+        .stdout
+        .contains("Keep CODEX_HOME set to the same folder when resuming."));
+    let mut json_args = args.to_vec();
+    json_args.push("--json");
+    let output = home.run_with(&checkout.root, &json_args, &vars);
+    let (path, _, _) = imported(&output);
+    assert!(path.starts_with(&custom));
+    assert_eq!(output.json()["providerHomeVariable"], "CODEX_HOME");
+    assert_eq!(output.json()["providerHome"], json!(custom));
+}
+
+#[test]
 fn native_options_preserve_markdown_and_the_desktops_ownership() {
-    let server = service(true, false, false);
+    let server = service(true, 200, SESSION_COPY, copy());
     let home = Home::new();
     home.sign_in(&server.origin, json!({}));
     let checkout = Checkout::new("work", None);
@@ -217,7 +252,7 @@ fn native_options_preserve_markdown_and_the_desktops_ownership() {
 #[cfg(unix)]
 #[test]
 fn refuses_to_write_through_a_native_home_symlink() {
-    let server = service(true, false, false);
+    let server = service(true, 200, SESSION_COPY, copy());
     let home = Home::new();
     let elsewhere = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(elsewhere.path(), home.path.join(".codex")).unwrap();

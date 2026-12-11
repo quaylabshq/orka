@@ -302,7 +302,13 @@ fn prepare(session: &str, project: Option<String>, link: Option<&Link>) -> Resul
 
 /// The session route's refusals in words. Services from before the route
 /// refuse it as one thencee can't use, or don't know it.
-fn refusal(status: u16, body: &Value, project: &str, session: &str, server: &str) -> Error {
+pub(super) fn refusal(
+    status: u16,
+    body: &Value,
+    project: &str,
+    session: &str,
+    server: &str,
+) -> Error {
     let said = api::server_text(body);
     match (status, body["code"].as_str().unwrap_or_default()) {
         (403, "cli_route_unavailable") => Error::failed(NOT_OFFERED),

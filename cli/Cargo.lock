@@ -1874,7 +1874,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "dirs",
- "flate2",
  "keyring",
  "libc",
  "orka-core",
