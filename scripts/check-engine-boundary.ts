@@ -30,6 +30,7 @@ const engine = [
   "history",
   "host",
   "indexer",
+  "intake_receipts",
   "linux_platform",
   "local_resources",
   "memory_context",
