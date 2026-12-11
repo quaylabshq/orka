@@ -1546,6 +1546,43 @@ fn materialize_install(
     }
     let mut b = crate::repair::binding(db, resource, indexer::binding(db, id)?)?;
     let original_binding = b.clone();
+    if kind == "skill" {
+        let scripts = crate::skill_scripts::resource_manifest(resource);
+        if resource["deleted"] != true && !scripts.is_empty() {
+            let fingerprint = crate::skill_scripts::fingerprint(&scripts);
+            let previously_approved = b["approvedSkillScripts"]["projectId"] == project_id
+                && b["approvedSkillScripts"]["fingerprint"] == fingerprint;
+            if !reviewed
+                && !previously_approved
+                && !shared_script_approval(db, project_id, id, &fingerprint)?
+            {
+                b["availableRevision"] = resource["revision"].clone();
+                b["pendingSkillScripts"] = json!({
+                    "resourceId": id,
+                    "title": resource["logicalPath"],
+                    "revision": resource["revision"],
+                    "fingerprint": fingerprint,
+                    "scripts": scripts.keys().collect::<Vec<_>>(),
+                });
+                b["installationState"] = json!(if b["base"]["revision"].is_null() {
+                    "review_pending"
+                } else {
+                    "update_available"
+                });
+                if b != original_binding {
+                    db::upsert(db, "bindings", id, project_id, &b)?;
+                }
+                return Ok(());
+            }
+            if reviewed {
+                b["approvedSkillScripts"] =
+                    json!({"projectId":project_id,"fingerprint":fingerprint});
+            }
+        }
+        if let Some(fields) = b.as_object_mut() {
+            fields.remove("pendingSkillScripts");
+        }
+    }
     if kind == "skill" && resource["deleted"] == true && b["base"]["deleted"] == true {
         // A later deletion notice cannot claim a new private import of the same name.
         b["paths"] = json!([]);
@@ -1895,6 +1932,34 @@ fn materialize_install(
         }
     }
     Ok(())
+}
+
+fn shared_script_approval(
+    db: &rusqlite::Connection,
+    project: &str,
+    resource: &str,
+    fingerprint: &str,
+) -> Result<bool> {
+    let owner = db::get(db, "user")?;
+    let config = db::get(db, "config")?;
+    let (Some(owner), Some(service)) = (owner.as_str(), config["apiUrl"].as_str()) else {
+        return Ok(false);
+    };
+    let Ok(service) = db::validate_url(service.trim()) else {
+        return Ok(false);
+    };
+    let path = crate::skill_scripts::marker(
+        &db::home()?,
+        [
+            service.as_str().trim_end_matches('/'),
+            owner,
+            project,
+            resource,
+        ],
+        fingerprint,
+        "approved",
+    );
+    Ok(crate::skill_scripts::approved(&path))
 }
 pub(crate) fn progress(
     db: &rusqlite::Connection,
@@ -3701,7 +3766,12 @@ impl<'a> SyncPass<'a> {
                 return result.map(Continue);
             }
             if result.is_ok() && incoming.contains(id) {
-                count(&mut self.moved, project, |moved| moved.pulled += 1);
+                let held = r["kind"] == "skill"
+                    && indexer::binding(db, id)?["pendingSkillScripts"]["revision"]
+                        == r["revision"];
+                if !held {
+                    count(&mut self.moved, project, |moved| moved.pulled += 1);
+                }
             }
             record_result(db, id, result)?;
             if index + 1 == pending.len()
@@ -4649,6 +4719,7 @@ pub(crate) async fn run_mode(foreground: bool) {
     let _heartbeats = crate::sync_heartbeat::Heartbeats::start();
     let mut network_poll = Instant::now();
     let _worktrees = crate::worktree_integration::Poll::start();
+    let _private_capture = crate::private_cloud::capture::Worker::start();
     let mut network = String::new();
     loop {
         if !foreground && crate::host::get().update_pending() {
@@ -5673,6 +5744,61 @@ mod queue_tests {
             resource
         );
         assert_eq!(outbox.queued(&db).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn automatic_ungoverned_skill_updates_hold_new_scripts_and_keep_the_previous_copy() {
+        let (home, db) = outbox_db(&["a"]);
+        std::env::set_var("ORKA_TEST_HOME", home.path());
+        let root = home.path().canonicalize().unwrap();
+        let service = "https://api.example.test";
+        let owner = uuid::Uuid::new_v4().to_string();
+        let project_id = uuid::Uuid::new_v4().to_string();
+        let project = json!({"id":project_id,"governed":false,"path":root});
+        let id = uuid::Uuid::new_v4().to_string();
+        db::set(&db, "user", &json!(owner)).unwrap();
+        db::set(&db, "config", &json!({"apiUrl":service})).unwrap();
+        let bytes = b"# Previously installed skill\n";
+        let mut resource = json!({
+            "resourceId":id,"projectId":project_id,"kind":"skill","source":"shared",
+            "logicalPath":"example","revision":1,"deleted":false,"access":{"mode":"read"},
+            "files":[{"path":"SKILL.md","hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":false}]
+        });
+        materialize(&db, &project, &resource).unwrap();
+        resource["revision"] = json!(2);
+        let updated = b"# Updated skill\n";
+        let script = b"#!/bin/sh\necho test\n";
+        resource["files"] = json!([
+            {"path":"SKILL.md","hash":db::blob(updated).unwrap(),"size":updated.len(),"executable":false},
+            {"path":"scripts/check.sh","hash":db::blob(script).unwrap(),"size":script.len(),"executable":true}
+        ]);
+        materialize(&db, &project, &resource).unwrap();
+        for folder in [".agents", ".claude"] {
+            let skill = root.join(folder).join("skills/example");
+            assert_eq!(fs::read(skill.join("SKILL.md")).unwrap(), bytes);
+            assert!(!skill.join("scripts/check.sh").exists());
+        }
+        assert_eq!(indexer::binding(&db, &id).unwrap()["base"]["revision"], 1);
+        let approvals = |resource| {
+            crate::skill_scripts::marker(
+                &root,
+                [service, &owner, &project_id, &id],
+                &crate::skill_scripts::fingerprint(&crate::skill_scripts::resource_manifest(
+                    resource,
+                )),
+                "approved",
+            )
+        };
+        let marker = approvals(&resource);
+        fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, b"yes").unwrap();
+        materialize(&db, &project, &resource).unwrap();
+        for folder in [".agents", ".claude"] {
+            let skill = root.join(folder).join("skills/example");
+            assert_eq!(fs::read(skill.join("SKILL.md")).unwrap(), updated);
+            assert_eq!(fs::read(skill.join("scripts/check.sh")).unwrap(), script);
+        }
+        assert_eq!(indexer::binding(&db, &id).unwrap()["base"]["revision"], 2);
     }
 
     #[test]

@@ -67,6 +67,8 @@ mod settings;
 mod settings_lifecycle;
 mod skill_decision;
 mod skill_reconciliation;
+#[path = "../../../../cli/src/skill_scripts.rs"]
+mod skill_scripts;
 mod skill_usage;
 mod sources;
 mod sync;

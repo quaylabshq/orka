@@ -1517,6 +1517,47 @@ fn a_pass_reports_its_run_when_the_service_takes_reports() {
 }
 
 #[test]
+fn a_held_script_is_reported_without_counting_an_unwritten_skill_as_pulled() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    f.project["governed"] = json!(false);
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    let docs = b"# Review skill\n";
+    let script = b"#!/bin/sh\necho fixture\n";
+    let id = uuid::Uuid::new_v4().to_string();
+    let resource = json!({
+        "resourceId":id,"projectId":project,"kind":"skill","source":"shared",
+        "logicalPath":"fixture","revision":1,"deleted":false,"access":{"mode":"read"},
+        "files":[
+            {"path":"SKILL.md","hash":db::blob(docs).unwrap(),"size":docs.len(),"executable":false},
+            {"path":"scripts/check.sh","hash":db::blob(script).unwrap(),"size":script.len(),"executable":true}
+        ]
+    });
+    service.answer(
+        "GET /v2/sync/pull",
+        json!({
+            "events":[{"resource":resource,"conflicts":[],"related":[],"activity":null}],
+            "cursor":1,"hasMore":false,"policyRevision":1,"requests":[],"presence":[]
+        }),
+    );
+
+    let request = parse(&["--json", "--expect-account", &owner, "--project", &project]).unwrap();
+    let (code, result) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{result}");
+    assert_eq!(result["projects"][0]["pulled"], 0);
+    let held = &result["projects"][0]["held"][0];
+    assert_eq!(held["resourceId"], id);
+    assert_eq!(held["scripts"], json!(["scripts/check.sh"]));
+    assert!(!f.root.join(".agents/skills/fixture").exists());
+    let report = service.reports().pop().unwrap();
+    assert_eq!(report["outcome"], "held");
+    assert_eq!(report["projects"][0]["written"], 0);
+    assert_eq!(report["projects"][0]["held"], 1);
+}
+
+#[test]
 fn a_refused_upload_is_an_error_of_its_project() {
     let mut f = Fixture::new();
     fs::write(f.root.join("AGENTS.md"), "# Agents\n").unwrap();
@@ -1757,14 +1798,14 @@ fn a_report_fits_the_protocol_limits() {
 fn orka_version_names_the_app_version_and_sync_contract() {
     assert_eq!(
         version(),
-        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 1})
+        json!({"version": env!("CARGO_PKG_VERSION"), "syncContract": 2})
     );
     assert_eq!(
         printed(&["--orka-version"]),
         (
             Some(0),
             format!(
-                "{{\"syncContract\":1,\"version\":\"{}\"}}\n",
+                "{{\"syncContract\":2,\"version\":\"{}\"}}\n",
                 env!("CARGO_PKG_VERSION")
             ),
             String::new()

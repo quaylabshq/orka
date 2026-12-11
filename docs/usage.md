@@ -369,6 +369,13 @@ because it doesn't tell the service which project the item came from. The
 service refuses its updates to an item this version has filed under the
 project.
 
+On a service that offers automatic Only me saving, Orka shows a one-time notice
+before it saves anything automatically. Choose **Save automatically** to save
+unshared sessions, skills, and memories from connected projects every 15 minutes.
+Automatic session copies contain the readable conversation. You can pause
+automatic saving under **Settings → Connections**. Orka skips projects whose
+Owner turned Only me saving off and keeps manually saved copies.
+
 In **Settings → Connections**, open **Save all as Only me** to make a one-time
 copy of your items the team doesn't have, from connected projects. The bulk
 save keeps existing Only me copies and skips items waiting to be shared and
@@ -382,7 +389,7 @@ tool calls, so their preview doesn't offer the option. They need an updated
 service, and **Save all as Only me** skips them on an older one. Under
 **Settings → Profile**, change the default for future cloud copies on your
 account. This preference also applies to team shares on services that offer
-compact team sessions. Existing copies keep their saved contents until you
+compact team sessions. Manually saved copies keep their saved contents until you
 explicitly update or remove them.
 
 Cloud connections need separate authorization to read your Only me items. A
