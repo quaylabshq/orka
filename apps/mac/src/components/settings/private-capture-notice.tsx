@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { usePrivateCapture } from "../settings/use-private-capture.js";
+import { usePrivateCapture } from "./use-private-capture.js";
 import { Button } from "../ui/button.js";
 import { Modal } from "../ui/modal.js";
 
