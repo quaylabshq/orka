@@ -95,6 +95,281 @@ fn capabilities(one_space: bool) -> (&'static str, Value, u16, Value) {
     )
 }
 
+fn automatic_capabilities() -> (&'static str, Value, u16, Value) {
+    (
+        "GET /v2/projects/capabilities",
+        Value::Null,
+        200,
+        json!({"oneSpace":1,"automaticItemCapture":1}),
+    )
+}
+
+fn automatic_settings(enabled: bool, noticed: bool) -> (&'static str, Value, u16, Value) {
+    (
+        "GET /v2/cloud/private-cloud-settings",
+        Value::Null,
+        200,
+        json!({
+            "captureItems":enabled,"captureKinds":["skill"],
+            "captureNoticeAt":noticed.then_some("2026-12-10T09:00:00Z"),
+        }),
+    )
+}
+
+fn write_capture_skill(f: &Fixture, content: &str) {
+    let folder = f.root.join(".agents/skills/only-me");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("SKILL.md"), content).unwrap();
+}
+
+#[tokio::test]
+async fn automatic_capture_never_scans_before_the_notice_and_rechecks_opt_out_before_post() {
+    for noticed in [true, false] {
+        let f = local_only();
+        let service = Service::start(&f).await;
+        write_capture_skill(
+            &f,
+            "---\nname: only-me\ndescription: A local skill.\n---\n\nTest",
+        );
+        let (owner, origin) = (service.owner.clone(), service.origin.clone());
+        let mut requests = vec![automatic_capabilities(), automatic_settings(true, noticed)];
+        if noticed {
+            requests.push((
+                "GET /v2/cloud/private-items?limit=100&cursor=",
+                Value::Null,
+                200,
+                json!({"items":[]}),
+            ));
+            requests.push(automatic_settings(false, true));
+        }
+        let (_db, server) = service.expect(requests);
+        private_cloud::capture::save_due(&owner, &origin)
+            .await
+            .unwrap();
+        finished(server).await;
+    }
+}
+
+#[tokio::test]
+async fn automatic_capture_stops_before_post_when_a_skill_contains_a_credential() {
+    let f = local_only();
+    let service = Service::start(&f).await;
+    let token = format!("ghp_{}", "x".repeat(30));
+    write_capture_skill(
+        &f,
+        &format!("---\nname: only-me\ndescription: A local skill.\n---\n\n{token}"),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (_db, server) = service.expect(vec![
+        automatic_capabilities(),
+        automatic_settings(true, true),
+        (
+            "GET /v2/cloud/private-items?limit=100&cursor=",
+            Value::Null,
+            200,
+            json!({"items":[]}),
+        ),
+    ]);
+    private_cloud::capture::save_due(&owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+}
+
+#[tokio::test]
+async fn automatic_capture_posts_an_owned_project_item_once_in_the_interval() {
+    let f = local_only();
+    let service = Service::start(&f).await;
+    let content = "---\nname: only-me\ndescription: A local skill.\n---\n\nTest";
+    write_capture_skill(&f, content);
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let project = f.project["id"].clone();
+    let (listener, db) = (service.listener, service.db);
+    let server = tokio::spawn(async move {
+        for (path, body, status, answer) in [
+            automatic_capabilities(),
+            automatic_settings(true, true),
+            (
+                "GET /v2/cloud/private-items?limit=100&cursor=",
+                Value::Null,
+                200,
+                json!({"items":[]}),
+            ),
+            automatic_settings(true, true),
+        ] {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio::io::BufReader::new(socket);
+            let (line, actual) = read_request(&mut socket).await;
+            assert_eq!(line, path);
+            assert_eq!(actual, body);
+            respond(socket, status, &answer).await;
+        }
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = tokio::io::BufReader::new(socket);
+        let (route, body) = read_request(&mut socket).await;
+        assert_eq!(route, "POST /v2/cloud/private-items?metadata=1&automatic=1");
+        assert_eq!(body["projectId"], project);
+        assert_eq!(body["kind"], "skill");
+        assert_eq!(body["expectedRevision"], 0);
+        assert_eq!(body["content"]["files"][0]["content"], content);
+        let item = body["id"].clone();
+        respond(
+            socket,
+            200,
+            &json!({"id":item,"projectId":project,"revision":1}),
+        )
+        .await;
+        item
+    });
+    private_cloud::capture::save_due(&owner, &origin)
+        .await
+        .unwrap();
+    let id = tokio::time::timeout(std::time::Duration::from_secs(10), server)
+        .await
+        .expect("Capture did not post its owned skill")
+        .unwrap();
+    assert_eq!(private_cloud::saved(&db).unwrap(), json!([id]));
+    private_cloud::capture::save_due(&owner, &origin)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn automatic_capture_recovers_a_saved_item_after_losing_the_response() {
+    for (file_changed, remote_changed, enabled) in [
+        (false, false, true),
+        (true, false, true),
+        (true, true, true),
+        (false, false, false),
+    ] {
+        let f = local_only();
+        let service = Service::start(&f).await;
+        let original = "---\nname: only-me\ndescription: A local skill.\n---\n\nOriginal";
+        let updated = "---\nname: only-me\ndescription: A local skill.\n---\n\nUpdated";
+        write_capture_skill(&f, original);
+        let (owner, origin) = (service.owner.clone(), service.origin.clone());
+        let project = f.project["id"].clone();
+        let (listener, db) = (service.listener, service.db);
+        let server = tokio::spawn(async move {
+            async fn answer(
+                listener: &tokio::net::TcpListener,
+                (path, body, status, response): (&str, Value, u16, Value),
+            ) {
+                let mut socket = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+                let (line, actual) = read_request(&mut socket).await;
+                assert_eq!(line, path);
+                assert_eq!(actual, body);
+                respond(socket, status, &response).await;
+            }
+
+            const LIST: &str = "GET /v2/cloud/private-items?limit=100&cursor=";
+            const SAVE: &str = "POST /v2/cloud/private-items?metadata=1&automatic=1";
+            for request in [
+                automatic_capabilities(),
+                automatic_settings(true, true),
+                (LIST, Value::Null, 200, json!({"items":[]})),
+                automatic_settings(true, true),
+            ] {
+                answer(&listener, request).await;
+            }
+            let mut socket = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+            let (line, first) = read_request(&mut socket).await;
+            assert_eq!(line, SAVE);
+            assert_eq!(first["expectedRevision"], 0);
+            assert_eq!(first["content"]["files"][0]["content"], original);
+            let id = first["id"].clone();
+            let metadata = json!({"id":id,"projectId":project,"revision":1});
+            // The service committed the item and lost its response.
+            drop(socket);
+
+            answer(&listener, automatic_capabilities()).await;
+            answer(&listener, automatic_settings(enabled, true)).await;
+            if !enabled {
+                return id;
+            }
+            answer(
+                &listener,
+                (LIST, Value::Null, 200, json!({"items":[metadata]})),
+            )
+            .await;
+            answer(&listener, automatic_settings(true, true)).await;
+            if file_changed {
+                let mut item = metadata.clone();
+                item["title"] = first["title"].clone();
+                item["kind"] = first["kind"].clone();
+                item["content"] = first["content"].clone();
+                item["content"]["files"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("executable");
+                if remote_changed {
+                    item["title"] = json!("Independent update");
+                }
+                let path = format!(
+                    "GET /v2/cloud/private-items/{}?expectedRevision=1",
+                    id.as_str().unwrap()
+                );
+                answer(&listener, (&path, Value::Null, 200, item)).await;
+                if remote_changed {
+                    return id;
+                }
+            }
+            let mut socket = tokio::io::BufReader::new(listener.accept().await.unwrap().0);
+            let (line, replay) = read_request(&mut socket).await;
+            assert_eq!(line, SAVE);
+            if file_changed {
+                assert_eq!(replay["expectedRevision"], 1);
+                assert_eq!(replay["id"], id);
+                assert_eq!(replay["projectId"], project);
+                assert_eq!(replay["content"]["files"][0]["content"], updated);
+            } else {
+                assert_eq!(replay, first);
+            }
+            let revision = if file_changed { 2 } else { 1 };
+            respond(
+                socket,
+                200,
+                &json!({"id":id,"projectId":project,"revision":revision}),
+            )
+            .await;
+            id
+        });
+
+        let error = private_cloud::capture::save_due(&owner, &origin)
+            .await
+            .unwrap_err();
+        assert!(crate::sync::temporary_service_failure(&error), "{error}");
+        assert_eq!(private_cloud::saved(&db).unwrap(), json!([]));
+        let scope = db::digest(json!([owner, origin]).to_string().as_bytes());
+        db::set(&db, &format!("private-capture-cycle:{scope}"), &json!(0)).unwrap();
+        if file_changed {
+            write_capture_skill(&f, updated);
+        }
+        private_cloud::capture::save_due(&owner, &origin)
+            .await
+            .unwrap();
+        let id = tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .unwrap()
+            .unwrap();
+        let recovered = enabled && !remote_changed;
+        assert_eq!(
+            private_cloud::saved(&db).unwrap(),
+            if recovered { json!([id]) } else { json!([]) }
+        );
+        let key = format!(
+            "private-capture:{scope}:{}:{}",
+            f.project["id"].as_str().unwrap(),
+            id.as_str().unwrap()
+        );
+        let recorded = db::get(&db, &key).unwrap();
+        assert_eq!(recorded["pending"].is_null(), recovered);
+        if recovered {
+            assert_eq!(recorded["revision"], if file_changed { 2 } else { 1 });
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_only_me_save_names_its_project_when_the_service_files_items() {
     for one_space in [true, false] {

@@ -3,6 +3,7 @@ import type { Snapshot } from "../../types.js";
 import { invoke } from "../platform/product-command.js";
 import { Button } from "../ui/button.js";
 import { Switch } from "../ui/switch.js";
+import { usePrivateCapture } from "./use-private-capture.js";
 import { useSettingsQuery } from "./use-settings-query.js";
 
 type Preference = { allowMcpRead: boolean };
@@ -13,6 +14,45 @@ type BulkResult = {
   scanErrors: number;
   serviceUpdate?: string | null;
 };
+
+function AutomaticSaving({
+  user,
+  service,
+}: {
+  user?: string | null;
+  service?: string;
+}) {
+  const { data, pending, error, update } = usePrivateCapture(user, service);
+  if (!data) return null;
+  const enabled = data.captureItems && Boolean(data.captureNoticeAt);
+  return (
+    <div className="settings-row">
+      <div>
+        <h3>Save Only me items automatically</h3>
+        <p id="private-capture-hint">
+          Save unshared sessions, skills, and memories from connected projects.
+          Session copies leave out tool details.
+        </p>
+        {error && <p role="alert">{error}</p>}
+      </div>
+      <Switch
+        aria-label="Save Only me items automatically"
+        aria-describedby="private-capture-hint"
+        checked={enabled}
+        disabled={pending}
+        onChange={(event) => {
+          const captureItems = event.currentTarget.checked;
+          void update({
+            captureItems,
+            ...(captureItems && !data.captureNoticeAt
+              ? { noticeSeen: true }
+              : {}),
+          });
+        }}
+      />
+    </div>
+  );
+}
 
 export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
   const user = state.user;
@@ -79,6 +119,7 @@ export function SettingsPrivateCloud({ state }: { state: Snapshot }) {
       className="settings-group settings-private-cloud"
       aria-label="Only me items"
     >
+      <AutomaticSaving user={user} service={service} />
       <div className="settings-row">
         <div>
           <h3>Save all as Only me</h3>
