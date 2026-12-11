@@ -15,7 +15,7 @@ use std::{
     fs,
     path::Path,
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -2571,6 +2571,76 @@ fn a_token_needs_its_server_in_a_checkout_linked_elsewhere() {
         "{}",
         run.stdout
     );
+}
+
+#[test]
+fn a_pull_waiting_for_sign_in_cannot_read_a_project_the_checkout_left() {
+    let (entered, reached_credential) = mpsc::sync_channel(1);
+    let (release, wait_for_relink) = mpsc::sync_channel(1);
+    let wait_for_relink = Mutex::new(wait_for_relink);
+    let server = Server::start(move |request| match request.path() {
+        "/v2/projects" => reply(
+            200,
+            json!([
+                {"id":PROJECT,"name":"Original project","role":"owner","sources":[]},
+                {"id":OTHER,"name":"New project","role":"owner","sources":[]},
+            ]),
+        ),
+        "/v2/cli/credential" => {
+            assert_eq!(request.bearer(), Some(OTHER_CREDENTIAL));
+            entered.send(()).unwrap();
+            wait_for_relink
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(20))
+                .unwrap();
+            reply(
+                200,
+                json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT,OTHER]}}),
+            )
+        }
+        "/v2/sync/pull" => reply(200, json!({"events":[]})),
+        "/v2/projects/capabilities" | "/v2/instance" => reply(200, json!({})),
+        _ => unexpected(request),
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT,OTHER]}));
+    let checkout = Checkout::new("relinked", None);
+    let initial = home.run(&checkout.root, &["link", "--project", PROJECT]);
+    assert_eq!(initial.code, 0, "{}{}", initial.stdout, initial.stderr);
+    let old_pull = home
+        .command(
+            &checkout.root,
+            &["pull", "--json"],
+            &[
+                ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+                ("THENCEE_SERVER", &server.origin),
+            ],
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    reached_credential
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap();
+    let relinked = home.run(&checkout.root, &["link", "--project", OTHER]);
+    release.send(()).unwrap();
+    assert_eq!(relinked.code, 0, "{}{}", relinked.stdout, relinked.stderr);
+    let stopped = old_pull.wait_with_output().unwrap();
+    let answer = String::from_utf8_lossy(&stopped.stdout);
+    assert!(
+        !stopped.status.success() && answer.contains("checkout link changed"),
+        "{answer}"
+    );
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert!(!record(&checkout).exists());
+
+    let current = home.run(&checkout.root, &["pull", "--json"]);
+    assert_eq!(current.code, 0, "{}{}", current.stdout, current.stderr);
+    let reads = server.find("GET", "/v2/sync/pull");
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].query("projectId").as_deref(), Some(OTHER));
 }
 
 /// A deleted skill stays whole when you added a file to its folder, as the
