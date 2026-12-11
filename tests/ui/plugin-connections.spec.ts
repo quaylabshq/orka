@@ -486,7 +486,7 @@ test("connections show reconnect instructions and refresh recorded approval", as
   );
   await expect(
     panel.getByText(
-      "Review new requests here. Orka remembers access for verified assistants on this Mac.",
+      "Review requests from local connectors here.",
       { exact: true },
     ),
   ).toBeVisible();
