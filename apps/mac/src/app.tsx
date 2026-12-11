@@ -40,6 +40,7 @@ import type { IconGlyph } from "./components/ui/icons.js";
 import { useWebViewMenuPolicy } from "./hooks/use-web-view-menu-policy.js";
 import { ENV_ENABLED, isMemoryConflict } from "./lib/features.js";
 import { isTauri } from "@tauri-apps/api/core";
+import { onboardingEvents } from "./components/platform/onboarding-events.js";
 import { invoke } from "./components/platform/product-command.js";
 import { listen } from "@tauri-apps/api/event";
 import { Modal } from "./components/ui/modal.js";
@@ -107,7 +108,6 @@ import { Onboarding } from "./components/onboarding/onboarding.js";
 import { HomeSetup } from "./components/onboarding/home-setup.js";
 import { firstSyncPill } from "./components/onboarding/model.js";
 import { SyncPill } from "./components/ui/onboarding/sync-pill.js";
-import { onboardingCommand } from "./components/onboarding/use-onboarding.js";
 import { SignIn } from "./components/account/sign-in.js";
 import {
   OnboardingButton,
@@ -256,7 +256,10 @@ export function App() {
             <OnboardingButton
               variant="primary"
               wide
-              onClick={() => void workspace.refresh().catch(() => {})}
+              onClick={() => {
+                onboardingEvents.control("startup", "try_again");
+                void workspace.refresh().catch(() => {});
+              }}
             >
               Try again
             </OnboardingButton>
@@ -1061,16 +1064,6 @@ function WorkspaceApp({
         return act(
           () => invoke("retry_uploads", { projectId: action.projectId }),
           { errorTitle: "Couldn’t retry uploads" },
-        );
-      case "resumeSetup":
-        return act(
-          () =>
-            onboardingCommand(
-              "resume-setup",
-              {},
-              { user: state.user, service: state.config?.apiUrl },
-            ),
-          { errorTitle: "Couldn’t reopen project setup" },
         );
       case "reconnect":
         return act(() =>

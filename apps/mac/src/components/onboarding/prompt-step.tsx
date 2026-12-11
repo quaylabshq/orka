@@ -117,7 +117,7 @@ export function PromptStep({
   const heading = useRef<HTMLHeadingElement>(null);
   const [copied, setCopied] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useOnboardingStep("prompt");
+  const step = useOnboardingStep("prompt");
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
     return () => clearTimeout(timer.current);
@@ -153,6 +153,7 @@ export function PromptStep({
               className="ob-skip"
               onClick={() => {
                 onboardingEvents.control("prompt", "later");
+                step.skipped();
                 onLater();
               }}
             >
@@ -163,6 +164,7 @@ export function PromptStep({
             variant="primary"
             onClick={() => {
               onboardingEvents.control("prompt", "continue");
+              step.completed();
               onContinue();
             }}
           >
@@ -190,17 +192,10 @@ export function PromptStep({
                   </span>
                   <span>{text}</span>
                 </span>
-                {copied === index ? (
-                  <span className="ob-agents__done" role="status">
-                    <img
-                      src={onboardingArt("check-14.svg")}
-                      width={14}
-                      height={14}
-                      alt=""
-                    />
-                    Copied
-                  </span>
-                ) : (
+                <span
+                  className="ob-prompts__copy"
+                  data-copied={copied === index || undefined}
+                >
                   <button
                     type="button"
                     className="ob-agents__button"
@@ -210,7 +205,18 @@ export function PromptStep({
                     <CopyIcon {...icon} />
                     Copy
                   </button>
-                )}
+                  {copied === index && (
+                    <span className="ob-agents__done" role="status">
+                      <img
+                        src={onboardingArt("check-14.svg")}
+                        width={14}
+                        height={14}
+                        alt=""
+                      />
+                      Copied
+                    </span>
+                  )}
+                </span>
               </li>
             );
           })}
