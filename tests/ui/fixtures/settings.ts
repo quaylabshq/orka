@@ -49,6 +49,7 @@ export async function settingsFixture(
   options: {
     noProjects?: boolean;
     privateCloudBulk?: boolean;
+    automaticCapture?: { enabled: boolean; noticed: boolean };
     /** The service keeps Only me items in projects and offers the Owner switch. */
     oneSpace?: boolean;
     /** The service refuses the Owner's Only me saving change. */
@@ -474,6 +475,13 @@ export async function settingsFixture(
         governance: [{ projectId: "one", catalog: { members, access: {} } }],
       });
     let allowMcpRead = true;
+    const capture = options.automaticCapture && {
+      captureItems: options.automaticCapture.enabled,
+      captureNoticeAt: options.automaticCapture.noticed
+        ? "2026-12-10T09:00:00Z"
+        : null,
+      captureKinds: ["session", "skill", "memory"],
+    };
     const calls: { command: string; args: any }[] = [];
     const operations = new Map<string, unknown>();
     let failedSharing = false,
@@ -1058,6 +1066,15 @@ export async function settingsFixture(
             }
             if (args.action === "private-cloud-settings")
               return { allowMcpRead };
+            if (args.action === "private-capture-settings")
+              return capture ?? null;
+            if (args.action === "set-private-capture" && capture) {
+              if (typeof args.input.captureItems === "boolean")
+                capture.captureItems = args.input.captureItems;
+              if (args.input.noticeSeen && !capture.captureNoticeAt)
+                capture.captureNoticeAt = "2026-12-10T09:00:00Z";
+              return { ...capture };
+            }
             if (args.action === "set-private-mcp-access") {
               allowMcpRead = args.input.allowMcpRead;
               return { allowMcpRead };
