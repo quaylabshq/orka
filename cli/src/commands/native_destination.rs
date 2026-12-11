@@ -1,5 +1,6 @@
 //! Publish a private, complete native copy without replacing an existing file.
 
+#[cfg(unix)]
 use std::{fs::File, io, path::Path};
 
 #[cfg(unix)]
