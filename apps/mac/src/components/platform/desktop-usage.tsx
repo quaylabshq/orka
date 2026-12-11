@@ -136,8 +136,8 @@ class DesktopUsage {
 
 let foregroundUsage: DesktopUsage | undefined;
 
-export function productAction() {
-  const usage = isForeground() ? foregroundUsage : undefined;
+function productRecorder(scope: DesktopUsage | undefined) {
+  const usage = isForeground() ? scope : undefined;
   return (
     event: ProductEvent,
     ...dimensions: (string | number | boolean)[]
@@ -150,6 +150,15 @@ export function productAction() {
 }
 
 const UsageContext = createContext<DesktopUsage | undefined>(undefined);
+
+export function productAction() {
+  return productRecorder(foregroundUsage);
+}
+
+export function useProductAction() {
+  const usage = useContext(UsageContext);
+  return useCallback(() => productRecorder(usage), [usage]);
+}
 
 export function DesktopUsageProvider({
   state,
