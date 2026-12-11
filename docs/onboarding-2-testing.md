@@ -22,7 +22,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 - [x] The window cannot be resized to 900×640. `tests/window-size.test.ts`: the Mac, Linux and Windows windows all have a 1160×800 minimum.
 - [x] On every stacked screen the content starts 44px below the header, the heading is followed by content at 16px, and blocks are 12px apart. `tests/ui/onboarding-layout.spec.ts`, on 12 screens. Labelled groups follow their frames: 20px on Profile and between per-project groups on Sharing, 12px between the invite groups on Setup, 24px above “Invited”.
 - [x] Startup and location screens are full-window with one centred block and no visual panel.
-- [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps. Not met where the frames draw a change: the sync pill moves content 12px, a chosen Setup card grows 2px, a toast lifts the footer buttons 1px, and on Try a prompt “Copied” is wider than “Copy”, so a long prompt wraps. `tests/ui/onboarding-layout.spec.ts` checks every other change moves nothing, and that the footer buttons stay put. Overlap fixed in milestone 9: with three invites, Setup’s last card covered the footer.
+- [ ] No content drifts or overlaps when a state changes; the footer buttons stay in the same place across steps. Not met where the frames draw a change: the sync pill moves content 12px, a chosen Setup card grows 2px, and a toast lifts the footer buttons 1px. `tests/ui/onboarding-layout.spec.ts` checks every other change moves nothing, and that the footer buttons stay put. Copying a prompt on Try a prompt moved the rows below it and re-wrapped the prompt until 2026-12-11; it now moves nothing at either size. Overlap fixed in milestone 9: with three invites, Setup’s last card covered the footer.
 - [x] Long lists scroll inside their block and fade at the bottom, never cut off mid-row. `tests/ui/onboarding-layout.spec.ts`: projects, agents and the Invited list, at both sizes. The Invited list at 1160×800 cuts one row’s 1px divider just outside the fade.
 - [ ] Every right-panel visual is different from the others and shows none of the person’s real data. Not tested: no check compares the pictures with each other. They are fixed pictures with the sample names the frames draw, and none reads the person’s data.
 
@@ -115,7 +115,7 @@ What to verify once the new onboarding is built. Each check comes from a decisio
 
 ## Try a prompt
 
-- [x] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only.
+- [x] Three prompts are listed, and “Copy” puts the exact text on the clipboard and shows “Copied” on that row only. Nothing moves and no prompt re-wraps when it is copied (`tests/ui/onboarding-layout.spec.ts`, at 1160×800 and 1440×900).
 - [x] The pill reads “Waiting for your agent” until an agent makes a call, then “Agent connected”. **(gap: no first-call signal today)** A local agent’s calls are seen on the Mac; a hosted agent’s need orka-api with the agent activity endpoint.
 - [x] After a wait with no call, the pill reads “No call yet” and “Do this later” appears. **(assumed: wait length not chosen)** The wait is one minute.
 - [x] An expired agent sign-in shows “Agent sign-in expired”. Shown when the only agent is a hosted one whose connection has expired.

@@ -192,17 +192,10 @@ export function PromptStep({
                   </span>
                   <span>{text}</span>
                 </span>
-                {copied === index ? (
-                  <span className="ob-agents__done" role="status">
-                    <img
-                      src={onboardingArt("check-14.svg")}
-                      width={14}
-                      height={14}
-                      alt=""
-                    />
-                    Copied
-                  </span>
-                ) : (
+                <span
+                  className="ob-prompts__copy"
+                  data-copied={copied === index || undefined}
+                >
                   <button
                     type="button"
                     className="ob-agents__button"
@@ -212,7 +205,18 @@ export function PromptStep({
                     <CopyIcon {...icon} />
                     Copy
                   </button>
-                )}
+                  {copied === index && (
+                    <span className="ob-agents__done" role="status">
+                      <img
+                        src={onboardingArt("check-14.svg")}
+                        width={14}
+                        height={14}
+                        alt=""
+                      />
+                      Copied
+                    </span>
+                  )}
+                </span>
               </li>
             );
           })}

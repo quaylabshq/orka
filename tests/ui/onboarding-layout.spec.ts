@@ -408,22 +408,42 @@ test("Connect agents: connecting a row moves nothing; only the recorded 12px hea
   expect(await places(page, footer)).toEqual(buttons);
 });
 
-test("Try a prompt: copying a prompt moves nothing", async ({ page }) => {
-  test.fail(
-    true,
-    "The frames draw “Copied” wider than “Copy”, so a long prompt wraps to another line when copied.",
-  );
-  await open(page, prompt);
-  const watched =
-    ".ob-shell__title, .ob-agents > header, .ob-prompts__list > li, .ob-prompts__text, .ob-shell__footer > button";
-  const before = await rects(page, watched);
-  await page.getByRole("button", { name: "Copy prompt 2" }).click();
-  await expect(page.locator(".ob-prompts__list > li").nth(1)).toContainText(
-    "Copied",
-  );
-  await settle(page);
-  expect(await rects(page, watched)).toEqual(before);
-});
+for (const size of [
+  { width: 1160, height: 800 },
+  { width: 1440, height: 900 },
+])
+  test(`Try a prompt: copying a prompt moves nothing and re-wraps no prompt at ${size.width}×${size.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await open(page, prompt);
+    const watched =
+      ".ob-shell__title, .ob-agents > header, .ob-prompts__list > li, .ob-prompts__text, .ob-prompts__text > span:last-child, .ob-prompts__copy, .ob-shell__footer > button";
+    const before = await rects(page, watched);
+    const rows = await page.locator(".ob-prompts__list > li").all();
+    for (const [index, row] of rows.entries()) {
+      await page
+        .getByRole("button", { name: `Copy prompt ${index + 1}` })
+        .click();
+      const copied = row.getByRole("status");
+      await expect(copied).toHaveText("Copied");
+      await settle(page);
+      expect(await rects(page, watched)).toEqual(before);
+      const slot = await box(row.locator(".ob-prompts__copy"));
+      const pill = await box(copied);
+      expect(pill.x + pill.width).toBe(slot.x + slot.width);
+      const textEnd = await row
+        .locator(".ob-prompts__text > span:last-child")
+        .evaluate((node) => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          return Math.max(
+            ...[...range.getClientRects()].map((line) => line.right),
+          );
+        });
+      expect(textEnd).toBeLessThan(pill.x);
+    }
+  });
 
 for (const size of [
   { width: 1160, height: 800 },

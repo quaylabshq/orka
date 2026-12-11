@@ -114,7 +114,7 @@ Each line below is marked **Decided** (Pratham chose it), **Assumed** (the desig
 - **Assumed:** “Try a prompt” is disabled until at least one agent is connected. “Skip” is always available.
 - **Decided (2026-12-09):** For agents without a built-in connection (Cursor, GitHub Copilot, Gemini CLI, Windsurf, Cline, OpenCode, Zed), “Set up” copies a setup prompt and the row shows “Prompt copied”. **Gap:** the setup prompt for each agent has to be written.
 - **Assumed:** on a server with no hosted connection, the hosted rows stay in the list, dimmed, with “Not on this server” in place of the button.
-- **Assumed:** “Copy” on a prompt turns into a green “Copied” for a moment, on that row only.
+- **Assumed:** “Copy” on a prompt turns into a green “Copied” for a moment, on that row only. **Decided (2026-12-11):** the button keeps a fixed place in the row, so a long prompt never re-wraps and nothing moves when it is copied.
 - **Assumed:** the status pill on Try a prompt has four states: “Waiting for your agent”, “Agent connected”, “No call yet” (after a wait with no call; a “Do this later” link appears beside the main button), and “Agent sign-in expired”. The main button, “Invite team”, is enabled in all of them; this step never blocks.
 - **Assumed:** how long “Waiting for your agent” lasts before it becomes “No call yet” is not chosen.
 - **Decided (2026-12-09):** The prompts on Try a prompt depend on the path the person took, so every path has a prompt that can succeed and that Thencee can detect. There is one Try a prompt design; only the three prompt lines and the success signal change. This table is the source for which set to show; there are no separate frames per path.
