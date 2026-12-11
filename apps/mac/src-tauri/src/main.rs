@@ -26,6 +26,7 @@ mod history;
 mod host;
 mod inbox;
 mod indexer;
+mod intake_receipts;
 #[cfg(target_os = "linux")]
 mod linux_platform;
 mod local_resources;

@@ -4,7 +4,7 @@ use crate::{
     sync_heartbeat::Start,
     sync_schedule::{jitter, Interval},
 };
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{named_params, params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::LazyLock, time::Duration};
 
@@ -26,6 +26,21 @@ fn cancelled_at_key(project: &str) -> String {
 }
 
 const RUNNING: i64 = i64::MAX;
+
+/// How long a job the timer queued may wait, once ready, behind local jobs,
+/// such as for changes on the service that keep coming.
+const TIMER_WAIT: Duration = Duration::from_secs(60);
+
+/// How jobs line up: the highest priority first, the workspace first among
+/// equals, then the one waiting longest. A job the timer queued counts as a
+/// local one asked for once it has been ready for `:wait`, which is
+/// `TIMER_WAIT`, so local jobs that keep coming can't hold it back for good,
+/// and it doesn't go before local jobs asked for while it waited.
+const RANKING: &str = "
+    CASE WHEN priority=0 AND not_before<=:now-:wait THEN 1 ELSE priority END DESC,
+    project<>'*',
+    CASE WHEN priority=0 AND not_before<=:now-:wait THEN not_before+:wait ELSE requested_at END,
+    requested_at, project";
 
 const CAPTURE_INTERVAL_FACTOR: u32 = 4;
 
@@ -78,11 +93,20 @@ fn millis(duration: Duration) -> i64 {
     duration.as_millis() as i64
 }
 
+/// Whether `error` is SQLite's while another connection holds the database,
+/// which passes by itself.
+fn busy(error: &str) -> bool {
+    error.contains("database is locked") || error.contains("database table is locked")
+}
+
+/// Whether `error` says this Mac is offline or the service unavailable,
+/// which every project's job meets alike, so every project waits. A 408 or
+/// 429 answer may be the project's alone, so only the project waits.
 fn outage(error: &str) -> bool {
     let code = error
         .split_once(':')
         .and_then(|(code, _)| code.parse::<u16>().ok());
-    crate::sync::cloud_transport_error(error) || matches!(code, Some(408 | 500..=599))
+    crate::sync::cloud_transport_error(error) || matches!(code, Some(500..=599))
 }
 
 fn iso(at: i64) -> Option<String> {
@@ -393,6 +417,9 @@ impl SyncQueue {
         tx.commit().map_err(|e| e.to_string())
     }
 
+    /// The state of each project's job. Ready jobs come in the order `next`
+    /// runs them, and the others by their priority, then by when they were
+    /// asked for.
     pub(crate) fn states(db: &Connection, now: i64) -> Result<Value> {
         let mut query = db
             .prepare(&format!(
@@ -401,13 +428,18 @@ impl SyncQueue {
                  SELECT 1 FROM meta claim JOIN meta cancel ON cancel.value=claim.value
                  WHERE claim.key='syncClaim:'||project AND cancel.key='syncCancel:'||project
                  AND json_type(claim.value)='text') FROM sync_queue
-                 WHERE project<>?1 AND project NOT IN (SELECT id FROM projects WHERE {})
-                 ORDER BY priority DESC,requested_at,project",
+                 WHERE project<>:workspace AND project NOT IN (SELECT id FROM projects WHERE {})
+                 ORDER BY {RANKING}",
                 crate::projects::CAPTURE_ONLY
             ))
             .map_err(|e| e.to_string())?;
+        let ranking = named_params! {
+            ":workspace": WORKSPACE,
+            ":now": now,
+            ":wait": millis(TIMER_WAIT),
+        };
         let jobs = query
-            .query_map([WORKSPACE], |row| {
+            .query_map(ranking, |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, String>(1)?,
@@ -449,7 +481,14 @@ impl SyncQueue {
     }
 
     pub(crate) fn running(db: &Connection, project: &str) -> Result<bool> {
-        Ok(db::get(db, &claim_key(project))?.is_string())
+        Ok(Self::claim_of(db, project)?.is_some())
+    }
+
+    /// The claim of the job that runs for `project`, while one runs.
+    pub(crate) fn claim_of(db: &Connection, project: &str) -> Result<Option<String>> {
+        Ok(db::get(db, &claim_key(project))?
+            .as_str()
+            .map(str::to_owned))
     }
 
     pub(crate) fn queued(db: &Connection, project: &str) -> Result<bool> {
@@ -461,12 +500,25 @@ impl SyncQueue {
         .map_err(|e| e.to_string())
     }
 
+    /// Whether a job for `project` waits to run besides one that runs, as
+    /// when something asks for the project while its job runs.
+    pub(crate) fn queued_again(db: &Connection, project: &str) -> Result<bool> {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sync_queue WHERE project=?1 AND not_before<?2)",
+            params![project, RUNNING],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    /// The ready job to run next, as `RANKING` lines jobs up.
     pub(crate) fn next(db: &Connection, now: i64) -> Result<Option<Job>> {
         db.query_row(
-            "SELECT project,priority,reason,requested_at,not_before,attempts FROM sync_queue
-             WHERE not_before<=?1 AND not_before<?2
-             ORDER BY priority DESC, project<>'*', requested_at, project LIMIT 1",
-            params![now, RUNNING],
+            &format!(
+                "SELECT project,priority,reason,requested_at,not_before,attempts FROM sync_queue
+                 WHERE not_before<=:now AND not_before<:running ORDER BY {RANKING} LIMIT 1"
+            ),
+            named_params! {":now": now, ":running": RUNNING, ":wait": millis(TIMER_WAIT)},
             |r| {
                 Ok(Job {
                     project: r.get(0)?,
@@ -512,11 +564,14 @@ impl SyncQueue {
         Ok(Some(job))
     }
 
+    /// Settles `job` with `result` in one transaction. Given how the job
+    /// started, the heartbeat records how it ran in the same transaction, so
+    /// nothing changes when it can't, and `run_next` puts the job back.
     fn settle(
         &mut self,
         db: &Connection,
-        job: Job,
-        start: &Start,
+        job: &Job,
+        start: Option<&Start>,
         result: &Result<Outcome>,
         now: i64,
         interval: &Interval,
@@ -524,9 +579,9 @@ impl SyncQueue {
         let project = &job.project;
         let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        // The heartbeat records how the job ran in this same transaction, so
-        // a job whose ending it can't record stays claimed and runs again.
-        crate::sync_heartbeat::finished(&tx, &job, start, result)?;
+        if let Some(start) = start {
+            crate::sync_heartbeat::finished(&tx, job, start, result)?;
+        }
         // A cancel that lands after the job's last check still stops it, and it
         // stays recorded until the row is settled in this same transaction.
         let result = if Self::cancelled(&tx, project)? {
@@ -537,6 +592,15 @@ impl SyncQueue {
         // The job is over, so its claim and any cancel for it must not reach a
         // later request.
         Self::clear(&tx, project)?;
+        // A request made while the job ran lines up as of the job's end, so a
+        // project asked for again and again can't keep the place of its first
+        // request. A job that yielded keeps its place.
+        if !matches!(result, Ok(Outcome::Yielded)) {
+            sql(tx.execute(
+                "UPDATE sync_queue SET requested_at=?2 WHERE project=?1 AND not_before<?3",
+                params![project, now, RUNNING],
+            ))?;
+        }
         match result {
             Ok(Outcome::Skipped) => sql(tx.execute(
                 "DELETE FROM sync_queue WHERE project=?1 AND not_before=?2",
@@ -613,12 +677,18 @@ impl SyncQueue {
         if job.project != WORKSPACE {
             db.set_transaction_behavior(TransactionBehavior::Immediate);
         }
-        let start = Start::of(&db, &job)?;
+        let start = match Start::of(&db, &job) {
+            Ok(start) => start,
+            Err(error) => return self.put_back(&db, &job, "start", error, interval),
+        };
         let result = run(&mut db, &job).await;
         let manual = job.project != WORKSPACE
             && job.attempts == 0
             && matches!(job.reason.as_str(), "sync now" | "retry" | "folder");
-        let cancelled = self.settle(&db, job, &start, &result, Self::now(), interval)?;
+        let cancelled = match self.settle(&db, &job, Some(&start), &result, Self::now(), interval) {
+            Ok(cancelled) => cancelled,
+            Err(error) => return self.put_back(&db, &job, "finish", error, interval),
+        };
         if manual && !cancelled {
             match result {
                 Ok(Outcome::Synced) => scope.record_usage("sync_manual_completed"),
@@ -626,6 +696,31 @@ impl SyncQueue {
                 _ => {}
             }
         }
+        Ok(true)
+    }
+
+    /// Puts back a job that couldn't start, or whose ending couldn't be
+    /// recorded. While another process holds the database, the job stays
+    /// claimed, and the next tick's recovery queues it again. Any other
+    /// failure is likely to happen again, so the job waits as a failed one
+    /// does, rather than run again at each tick ahead of the jobs after it,
+    /// and the requests waiting on its project keep waiting. A job someone
+    /// cancelled ends cancelled, as it would have. The note says
+    /// which step failed, never the error, which may carry what the
+    /// database holds.
+    fn put_back(
+        &mut self,
+        db: &Connection,
+        job: &Job,
+        step: &str,
+        error: String,
+        interval: &Interval,
+    ) -> Result<bool> {
+        if busy(&error) {
+            return Err(error);
+        }
+        eprintln!("Orka sync: a job couldn't {step}, so it waits to run again");
+        self.settle(db, job, None, &Err(error), Self::now(), interval)?;
         Ok(true)
     }
 
@@ -663,7 +758,7 @@ mod tests {
             now: i64,
             interval: &Interval,
         ) -> Result<bool> {
-            self.settle(db, job, &Start::default(), result, now, interval)
+            self.settle(db, &job, Some(&Start::default()), result, now, interval)
         }
     }
 
@@ -929,6 +1024,63 @@ mod tests {
             .map(|job| job.project)
             .collect();
         assert_eq!(order, ["user", WORKSPACE, "local", "timer"]);
+    }
+
+    #[test]
+    fn a_project_asked_for_again_as_it_syncs_doesnt_keep_a_timed_sync_waiting() {
+        for result in [Ok(Outcome::Synced), Err("boom".to_owned())] {
+            let (_root, db) = queue_db(&["edited", "timed"]);
+            let mut queue = SyncQueue::new(0);
+            SyncQueue::enqueue(&db, "edited", Priority::Local, "indexer", 0).unwrap();
+            SyncQueue::enqueue(&db, "timed", Priority::Timer, "timer", 1).unwrap();
+            let mut ran = Vec::new();
+            for now in [2, 2 + MINUTE, 2 + 2 * MINUTE] {
+                let job = SyncQueue::claim(&db, now).unwrap().unwrap();
+                ran.push(job.project.clone());
+                // A change made while a project syncs asks for it again.
+                SyncQueue::enqueue(&db, "edited", Priority::Local, "indexer", now + 1).unwrap();
+                queue
+                    .settle_job(&db, job, &result, now + 2, &interval())
+                    .unwrap();
+            }
+            assert_eq!(ran, ["edited", "edited", "timed"], "{result:?}");
+        }
+    }
+
+    #[test]
+    fn a_timed_sync_lines_up_with_local_work_as_its_wait_ends() {
+        let timed = ["t0", "t1", "t2", "t3", "t4"];
+        let (_root, db) = queue_db(&[&timed[..], &["edited", "later"]].concat());
+        // A backlog of timed syncs, as at startup, then an edit.
+        for (at, project) in timed.iter().enumerate() {
+            SyncQueue::enqueue(&db, project, Priority::Timer, "timer", at as i64).unwrap();
+        }
+        SyncQueue::enqueue(&db, "edited", Priority::Local, "indexer", 5).unwrap();
+        // Another edit comes once each timed sync has waited a minute, while
+        // a long job still runs.
+        let now = 4 + MINUTE + 1;
+        SyncQueue::enqueue(&db, "later", Priority::Local, "indexer", now).unwrap();
+        let order: Vec<_> = std::iter::from_fn(|| SyncQueue::claim(&db, now).unwrap())
+            .map(|job| job.project)
+            .collect();
+        assert_eq!(order, ["edited", "t0", "t1", "t2", "t3", "t4", "later"]);
+    }
+
+    #[test]
+    fn a_job_that_yielded_keeps_its_place_when_asked_for_again() {
+        let (_root, db) = queue_db(&["yielded", "later"]);
+        let mut queue = SyncQueue::new(0);
+        SyncQueue::enqueue(&db, "yielded", Priority::Local, "local", 0).unwrap();
+        SyncQueue::enqueue(&db, "later", Priority::Local, "local", 1).unwrap();
+        let job = SyncQueue::claim(&db, 2).unwrap().unwrap();
+        SyncQueue::enqueue(&db, "yielded", Priority::Local, "local", 3).unwrap();
+        queue
+            .settle_job(&db, job, &Ok(Outcome::Yielded), 4, &interval())
+            .unwrap();
+        assert_eq!(
+            SyncQueue::claim(&db, 5).unwrap().unwrap().project,
+            "yielded"
+        );
     }
 
     #[test]
@@ -1201,8 +1353,12 @@ mod tests {
     }
 
     #[test]
-    fn authentication_and_rate_limit_failures_keep_per_project_backoff() {
-        for error in ["401: Sign in required", "429: Rate limited"] {
+    fn authentication_timeout_and_rate_limit_failures_keep_per_project_backoff() {
+        for error in [
+            "401: Sign in required",
+            "408: Request timed out",
+            "429: Rate limited",
+        ] {
             let (_root, db) = queue_db(&[]);
             let mut queue = SyncQueue::new(0);
             let interval = interval();
@@ -1549,6 +1705,27 @@ mod tests {
                 {"projectId":"due","state":"queued","reason":"timer","attempts":2,"notBefore":null},
             ])
         );
+    }
+
+    #[test]
+    fn queue_state_lists_a_timed_sync_that_waited_where_it_runs() {
+        let (_root, db) = queue_db(&["timed", "earlier", "later"]);
+        SyncQueue::enqueue(&db, "timed", Priority::Timer, "timer", 0).unwrap();
+        SyncQueue::enqueue(&db, "earlier", Priority::Local, "local", 1).unwrap();
+        let listed = |now| {
+            let states = SyncQueue::states(&db, now).unwrap();
+            let projects = states.as_array().unwrap().iter();
+            projects
+                .map(|entry| entry["projectId"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(2), ["earlier", "timed"]);
+        SyncQueue::enqueue(&db, "later", Priority::Local, "local", MINUTE + 1).unwrap();
+        assert_eq!(listed(MINUTE + 1), ["earlier", "timed", "later"]);
+        let order: Vec<_> = std::iter::from_fn(|| SyncQueue::claim(&db, MINUTE + 1).unwrap())
+            .map(|job| job.project)
+            .collect();
+        assert_eq!(order, ["earlier", "timed", "later"]);
     }
 
     #[test]
