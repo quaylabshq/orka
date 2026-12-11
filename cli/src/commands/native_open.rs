@@ -1,12 +1,12 @@
 //! Explicit, app-less native session copies. Only readable turns from the
 //! selected Team snapshot become historical messages in a new local session.
 
-use super::{current_checkout, pull, Output, Signed};
+use super::{current_checkout, native_destination, pull, Output, Signed};
 use crate::{
     config::Link,
     desktop,
     error::{Error, Result},
-    files, git, paths, snapshot,
+    git, paths, snapshot,
 };
 use orka_sync::{compact_session, native_session, session_redaction::SessionRedactor};
 use serde_json::{json, Value};
@@ -238,24 +238,20 @@ fn save(
     let canonical_home = paths::canonical(&home)
         .map_err(|_| Error::failed("Can't locate your home for a native copy."))?;
     let configured = provider.home(&home)?;
-    let (base, provider_home) = match configured.strip_prefix(&home) {
-        Ok(relative) => (canonical_home.clone(), canonical_home.join(relative)),
-        Err(_) => (
-            configured
-                .ancestors()
-                .last()
-                .ok_or("Missing provider drive.")?
-                .to_owned(),
-            configured,
-        ),
+    let provider_home = match configured.strip_prefix(&home) {
+        Ok(relative) => canonical_home.join(relative),
+        Err(_) if cfg!(windows) => {
+            return Err(Error::failed(
+                "Native session folders on Windows must be inside your user profile.",
+            ));
+        }
+        Err(_) => configured,
     };
 
     let when = chrono::Utc::now();
     let timestamp = when.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let date = when.format("%Y-%m-%dT%H-%M-%S").to_string();
     let path = provider.destination(&provider_home, root, &date, id)?;
-    let directory = path.parent().ok_or("Missing native session folder.")?;
-    files::safe_directory(&base, directory)?;
     let failure = |error: std::io::Error| {
         Error::failed(format!(
             "Can't save {}: {}",
@@ -263,17 +259,17 @@ fn save(
             paths::said(&error)
         ))
     };
-    let mut file = tempfile::NamedTempFile::new_in(directory).map_err(failure)?;
-    let line = |record: Value, out: &mut tempfile::NamedTempFile| {
+    let line = |record: Value, out: &mut std::fs::File| {
         serde_json::to_writer(&mut *out, &record).map_err(std::io::Error::other)?;
         writeln!(out)
     };
+    native_destination::save(&path, |file| {
     match provider {
         Provider::Codex => {
             line(json!({"timestamp":timestamp,"type":"session_meta","payload":{
                 "id":id.to_string(),"timestamp":timestamp,"cwd":root,"originator":"codex_cli_rs",
                 "cli_version":"0.0.0","source":"cli","model_provider":"openai","history_mode":"legacy"
-            }}), &mut file).map_err(failure)?;
+            }}), file)?;
             for (role, text) in turns {
                 let (kind, event) = if *role == "user" {
                     ("input_text", "user_message")
@@ -284,16 +280,16 @@ fn save(
                     json!({"timestamp":timestamp,"type":"response_item","payload":{
                         "type":"message","role":role,"content":[{"type":kind,"text":text}]
                     }}),
-                    &mut file,
+                    file,
                 )
-                .map_err(failure)?;
+                ?;
                 line(
                     json!({"timestamp":timestamp,"type":"event_msg","payload":{
                         "type":event,"message":text
                     }}),
-                    &mut file,
+                    file,
                 )
-                .map_err(failure)?;
+                ?;
             }
         }
         Provider::Claude => {
@@ -314,16 +310,18 @@ fn save(
                         "cwd":root,"sessionId":id.to_string(),"version":"2.0.0","gitBranch":"",
                         "type":role,"uuid":message_id,"timestamp":timestamp,"message":message
                     }),
-                    &mut file,
+                    file,
                 )
-                .map_err(failure)?;
+                ?;
                 parent = json!(message_id);
             }
         }
     }
-    file.as_file().sync_all().map_err(failure)?;
-    files::check_existing_directory(&base, directory)?;
-    file.persist_noclobber(&path)
-        .map_err(|error| failure(error.error))?;
+        if !git::checkout_fingerprint(root).is_ok_and(|identity| identity == checkout) {
+            return Err(std::io::Error::other("the Git checkout moved"));
+        }
+        Ok(())
+    })
+    .map_err(failure)?;
     Ok(path)
 }

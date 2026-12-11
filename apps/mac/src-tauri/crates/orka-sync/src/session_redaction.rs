@@ -12,7 +12,7 @@ static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|",
         r"AKIA[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|",
-        r"[sr]k_live_[A-Za-z0-9]{16,}|thencee_(?:cli|ticket)_[A-Za-z0-9_-]{43})"
+        r"[sr]k_live_[A-Za-z0-9]{16,}|thencee_(?:cli|ticket|agent)_[A-Za-z0-9_-]{43})"
     ))
     .unwrap()
 });
@@ -102,5 +102,22 @@ impl SessionRedactor {
         });
         let text = CREDENTIAL.replace_all(&text, "[REDACTED]");
         BEARER.replace_all(&text, "${1}[REDACTED]").into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SessionRedactor;
+
+    #[test]
+    fn sponsored_agent_credentials_are_redacted_and_block_upload() {
+        let credential = format!("thencee_agent_{}", "z".repeat(43));
+        let text = format!("The deployment command printed {credential} on its own.");
+        assert_eq!(
+            SessionRedactor::text(&text),
+            "The deployment command printed [REDACTED] on its own."
+        );
+        assert!(SessionRedactor::check_upload(text.as_bytes()).is_err());
+        assert!(SessionRedactor::check_upload(b"No credential is included.").is_ok());
     }
 }

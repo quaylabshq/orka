@@ -15,6 +15,7 @@ const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
 const SESSION: &str = "08fb012d-563e-4718-80c1-93befdedc887";
 const OTHER: &str = "33cb5952-341e-4cf6-8881-f1c147237072";
 const SECRET: &str = "thencee_cli_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
+const SPONSORED: &str = "thencee_agent_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD";
 const REQUEST: &str = "Please review the parser.";
 const ANSWER: &str = "The parser now accepts Unicode.";
 
@@ -22,7 +23,7 @@ fn service(grants_sessions: bool, legacy: bool, tampered: bool) -> Server {
     let text = json!({
         "format":"orka-transcript-v1","provider":"codex","includeToolCalls":true,
         "files":["private-path-from-source"],"turns":[
-            {"role":"user","text":format!("{REQUEST}\nCredential: {SECRET}")},
+            {"role":"user","text":format!("{REQUEST}\nCredential: {SECRET}\nSponsored: {SPONSORED}")},
             {"role":"assistant","text":"","tools":[{"name":"shell","input":"private tool command","output":"private tool output"}]},
             {"role":"assistant","text":ANSWER}
         ]
@@ -91,6 +92,7 @@ fn imported(result: &Run) -> (PathBuf, String, Vec<Value>) {
     assert!(native.contains("[REDACTED]"));
     for omitted in [
         SECRET,
+        SPONSORED,
         "private tool command",
         "private tool output",
         "private-path-from-source",

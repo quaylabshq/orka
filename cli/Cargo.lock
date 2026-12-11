@@ -1880,6 +1880,7 @@ dependencies = [
  "orka-core",
  "orka-sync",
  "reqwest",
+ "rustix",
  "secret-service",
  "security-framework 3.7.0",
  "serde",
