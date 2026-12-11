@@ -1,0 +1,317 @@
+//! A one-shot sync delegates to Orka when it owns sync on this machine.
+//! Otherwise we use the same checkout-safe receiver as `thencee pull`.
+
+use super::{current_checkout, linked_here, one_line, pull, Output, Signed};
+use crate::config;
+use crate::desktop::{self, Found, APP};
+use crate::error::{may_hold_secret, Error, Kind, Result};
+use serde_json::{json, Value};
+use std::{process::Command, time::Instant};
+use uuid::Uuid;
+
+pub struct SyncOptions {
+    pub project: Option<String>,
+    pub server: Option<String>,
+    pub account: Option<String>,
+    pub full: bool,
+    pub wait: Option<String>,
+}
+
+pub fn sync(mut options: SyncOptions, json: bool) -> Result<Output> {
+    options.project = id(options.project, "project")?;
+    options.account = id(options.account, "account")?;
+    options.server = options.server.as_deref().map(config::server).transpose()?;
+    let wait = options
+        .wait
+        .as_deref()
+        .map(|value| {
+            value
+                .parse::<u16>()
+                .ok()
+                .filter(|seconds| *seconds <= 3600)
+                .ok_or_else(|| Error::usage("--wait needs a number of seconds from 0 to 3600."))
+        })
+        .transpose()?;
+
+    if let Some(found) = desktop::installed() {
+        return delegate(found, options, wait);
+    }
+    if wait.is_some() {
+        return Err(Error::usage("--wait applies to sync through the Orka app."));
+    }
+    let root = current_checkout()?;
+    let link = pull::need_link(&root)?;
+    if options
+        .project
+        .as_ref()
+        .is_some_and(|id| id != &link.project_id)
+    {
+        return Err(Error::failed("This checkout is linked to a different project. Open a checkout linked to the requested project and try again."));
+    }
+    let mut signed = Signed::load(Some(&link.server))?;
+    let (account, server) = scope(&mut signed, &options)?;
+    let started = Instant::now();
+    let mut output = pull::receive(&root, &link, &signed, &account, json, options.full)?;
+    output.json["service"] = json!(server);
+    output.json["account"] = json!(account);
+    output.json["mode"] = json!("checkout");
+    output.json["durationMs"] = json!(elapsed(started));
+    report_checkout(&mut signed, &link.project_id, &output);
+    Ok(output)
+}
+
+/// A report is informational. Older servers and devices that cannot register
+/// still finish their local sync. It does not turn a pull into a contribution.
+fn report_checkout(signed: &mut Signed, project: &str, output: &Output) {
+    if !signed
+        .api
+        .get("/v2/instance")
+        .is_ok_and(|instance| instance["syncHeartbeat"] == 1)
+    {
+        return;
+    }
+    let Ok(device) = signed.device() else { return };
+    if super::share::register_device(signed, &device).is_err() {
+        return;
+    }
+    let held = output.json["held"].as_array().map_or(0, Vec::len);
+    let count = |field: &str| {
+        output.json["kinds"]
+            .as_object()
+            .into_iter()
+            .flat_map(|rows| rows.values())
+            .filter_map(|row| row[field].as_u64())
+            .sum::<u64>()
+    };
+    let error = output
+        .error
+        .as_ref()
+        .map(|error| error.message.chars().take(250).collect::<String>());
+    let outcome = if error.is_some() {
+        "failed"
+    } else if held > 0 {
+        "held"
+    } else {
+        "synced"
+    };
+    let body = json!({"deviceId":device,"outcome":outcome,"projects":[{
+        "projectId":project,"written":count("added") + count("updated"),"unchanged":count("unchanged"),
+        "held":held,"failed":count("failed"),
+    }],"error":error});
+    let _ = signed.api.post("/v2/sync/report", &body);
+}
+
+fn id(value: Option<String>, name: &str) -> Result<Option<String>> {
+    value
+        .map(|value| {
+            Uuid::parse_str(&value)
+                .map(|id| id.to_string())
+                .map_err(|_| Error::usage(format!("--{name} needs a {name} ID.")))
+        })
+        .transpose()
+}
+
+fn mismatch(message: &str) -> Error {
+    Error {
+        kind: Kind::SignInMismatch,
+        message: message.to_owned(),
+    }
+}
+
+fn scope(signed: &mut Signed, options: &SyncOptions) -> Result<(String, String)> {
+    let server = signed.credential.server.clone();
+    if options
+        .server
+        .as_ref()
+        .is_some_and(|wanted| wanted != &server)
+    {
+        return Err(mismatch(
+            "Thencee is signed in to a different server. Switch to the requested server first.",
+        ));
+    }
+    let account = signed
+        .account()?
+        .and_then(|id| Uuid::parse_str(&id).ok())
+        .ok_or_else(|| Error::failed("The sign-in did not identify an account."))?
+        .to_string();
+    if options
+        .account
+        .as_ref()
+        .is_some_and(|wanted| wanted != &account)
+    {
+        return Err(mismatch(
+            "Thencee is signed in to a different account. Switch to the requested account first.",
+        ));
+    }
+    Ok((account, server))
+}
+
+fn delegate(found: Found, options: SyncOptions, wait: Option<u16>) -> Result<Output> {
+    let binary = found.headless_binary()?;
+    let started = Instant::now();
+    let (account, server, projects) = match (&options.account, &options.server, &options.project) {
+        // MCP provides all three when it requests one project. Orka verifies
+        // the account and service itself before doing any work.
+        (Some(account), Some(server), Some(project)) => {
+            (account.clone(), server.clone(), vec![project.clone()])
+        }
+        _ => {
+            let mut signed = Signed::load(linked_here()?.as_deref())?;
+            let (account, server) = scope(&mut signed, &options)?;
+            // When the request names no project, run only the live thencee
+            // grant's projects. Orka's no-project option covers the whole
+            // account and may include projects this connection cannot use.
+            signed.refresh()?;
+            if signed
+                .account
+                .as_deref()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                != Uuid::parse_str(&account).ok()
+            {
+                return Err(mismatch(
+                    "The live thencee sign-in is for a different account.",
+                ));
+            }
+            let projects = signed.grant["projectIds"]
+                .as_array()
+                .ok_or("The server did not return this sign-in's projects.")?
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|id| Uuid::parse_str(id).ok())
+                .map(|id| id.to_string())
+                .filter(|id| {
+                    options
+                        .project
+                        .as_ref()
+                        .is_none_or(|requested| requested == id)
+                })
+                .collect::<Vec<_>>();
+            if projects.is_empty() {
+                return Err(Error::failed(
+                    "This thencee sign-in has no matching project to sync.",
+                ));
+            }
+            (account, server, projects)
+        }
+    };
+    let version = Command::new(&binary)
+        .env_remove("THENCEE_TOKEN")
+        .arg("--orka-version")
+        .output()
+        .ok()
+        .filter(|result| result.status.success())
+        .and_then(|result| serde_json::from_slice::<Value>(&result.stdout).ok());
+    if version
+        .as_ref()
+        .and_then(|value| value["syncContract"].as_u64())
+        != Some(1)
+    {
+        return Err(Error::desktop(format!(
+            "Update {APP} before running guarded sync."
+        )));
+    }
+
+    let mut reports = Vec::new();
+    let mut failure = None;
+    for project in projects {
+        let mut command = Command::new(&binary);
+        command.env_remove("THENCEE_TOKEN").args([
+            "--orka-sync",
+            "--json",
+            "--expect-account",
+            &account,
+            "--expect-service",
+            &server,
+            "--project",
+            &project,
+        ]);
+        if let Some(wait) = wait {
+            command.arg("--wait").arg(wait.to_string());
+        }
+        // The application's headless contract always runs a full sync.
+        let result = command
+            .output()
+            .map_err(|error| Error::desktop(format!("Can't start {APP} sync: {error}")))?;
+        let body = serde_json::from_slice::<Value>(&result.stdout).unwrap_or_default();
+        if !result.status.success() || body["ok"] != true {
+            failure = Some(desktop_failure(result.status.code(), &body["error"]));
+            break;
+        }
+        let per_project = body["projects"]
+            .as_array()
+            .ok_or("Orka returned an invalid sync report.")?;
+        if per_project.iter().any(|row| row["id"] != project) {
+            return Err(Error::failed(
+                "Orka returned a report for a different project.",
+            ));
+        }
+        reports.extend(per_project.iter().map(project_report));
+    }
+    let mut text = String::new();
+    for row in &reports {
+        text.push_str(&format!(
+            "{}: {} pulled, {} pushed, {} conflicts.\n",
+            row["name"].as_str().unwrap_or("Project"),
+            row["pulled"],
+            row["pushed"],
+            row["conflicts"]
+        ));
+    }
+    if let Some(error) = &failure {
+        text.push_str(&format!("{}\n", error.message));
+    } else if text.is_empty() {
+        text.push_str("Orka found no connected project folders to sync.\n");
+    }
+    let output = Output::new(
+        text,
+        json!({"mode":"desktop", "account":account,"service":server,
+        "projects":reports,"durationMs":elapsed(started),"held":[]}),
+    );
+    Ok(match failure {
+        Some(error) => output.failing(error),
+        None => output,
+    })
+}
+
+fn project_report(row: &Value) -> Value {
+    json!({
+        "id": row["id"],
+        "name": one_line(row["name"].as_str().unwrap_or("Project")),
+        "pulled": row["pulled"].as_u64().unwrap_or_default(),
+        "pushed": row["pushed"].as_u64().unwrap_or_default(),
+        "conflicts": row["conflicts"].as_u64().unwrap_or_default(),
+        "errors": row["errors"].as_array().into_iter().flatten().map(|error| {
+            safe_message(error.as_str(), "Orka reported a project error.")
+        }).collect::<Vec<_>>(),
+    })
+}
+
+fn desktop_failure(status: Option<i32>, error: &Value) -> Error {
+    let (kind, fallback) = match (status, error["code"].as_str()) {
+        (Some(2), _) => (Kind::Usage, "Orka refused the sync options."),
+        (Some(3), _) => (Kind::DesktopSignIn, "Open Orka and sign in before syncing."),
+        (Some(4), Some("account_mismatch" | "service_mismatch")) => (
+            Kind::DesktopMismatch, "Orka is signed in to a different account or server. Switch accounts in Orka and try again.",
+        ),
+        (Some(4), _) => (Kind::Desktop, "Orka refused the sync. Check its current account."),
+        (Some(5), _) => (Kind::DesktopUpdate, "Orka is updating. Try again after the update."),
+        (Some(6), _) => (Kind::DesktopBusy, "Orka is busy. Try again after the current operation."),
+        _ => (Kind::Failed, "Orka could not finish the guarded sync."),
+    };
+    let message = if kind == Kind::DesktopMismatch {
+        fallback.to_owned()
+    } else {
+        safe_message(error["message"].as_str(), fallback)
+    };
+    Error { kind, message }
+}
+
+fn safe_message(message: Option<&str>, fallback: &str) -> String {
+    message
+        .filter(|message| !message.is_empty() && !may_hold_secret(message))
+        .map_or_else(|| fallback.to_owned(), one_line)
+}
+
+fn elapsed(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}

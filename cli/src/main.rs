@@ -2,11 +2,13 @@
 
 mod api;
 mod apply;
+mod approvals;
 mod args;
 mod commands;
 mod config;
 mod credentials;
 mod desktop;
+mod download_cache;
 mod error;
 mod exclude;
 mod files;
@@ -29,14 +31,14 @@ use std::io::Write;
 fn main() {
     let words: Vec<_> = std::env::args_os().skip(1).collect();
     let json = words.iter().any(|word| word == "--json");
-    let code = match args::parse(words).and_then(|args| run(args.command)) {
+    let code = match args::parse(words).and_then(|args| run(args.command, args.json)) {
         Ok(output) => print(output, json),
         Err(error) => fail(error, json),
     };
     std::process::exit(code);
 }
 
-fn run(command: Command) -> error::Result<Output> {
+fn run(command: Command, json: bool) -> error::Result<Output> {
     match command {
         Command::Help(topic) => Ok(Output::new(
             args::help(topic.as_deref()),
@@ -55,7 +57,24 @@ fn run(command: Command) -> error::Result<Output> {
         Command::Logout => commands::logout(),
         Command::Status => commands::status(),
         Command::Link { project } => commands::link(project),
-        Command::Pull => commands::pull(),
+        Command::Pull => commands::pull(json),
+        Command::Sync {
+            project,
+            server,
+            account,
+            full,
+            wait,
+        } => commands::sync(
+            commands::SyncOptions {
+                project,
+                server,
+                account,
+                full,
+                wait,
+            },
+            json,
+        ),
+        Command::Approve { skill } => commands::approve(&skill, json),
         Command::Share { path, project } => commands::share(path, project),
         Command::Join { link } => commands::join(link),
         Command::Open {

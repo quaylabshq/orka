@@ -55,6 +55,10 @@ fn unexpected(request: &Request) -> Response {
 
 impl Project {
     fn start(governed: bool) -> Self {
+        Self::with_signed_links(governed, false)
+    }
+
+    fn with_signed_links(governed: bool, signed_links: bool) -> Self {
         let scenario = fixture("pull-scenario.json");
         let resources = Arc::new(Mutex::new(
             scenario["resources"].as_array().unwrap().clone(),
@@ -134,6 +138,35 @@ impl Project {
                     }
                     _ => unexpected(request),
                 };
+            }
+            if signed_links && path == "/v2/instance" {
+                return reply(200, json!({"blobLinks":1,"syncHeartbeat":1}));
+            }
+            if signed_links && path == "/v2/blobs/links" {
+                assert_eq!(request.method, "POST");
+                assert_eq!(request.bearer(), Some(CREDENTIAL));
+                let host = request.headers.get("host").unwrap();
+                let body = request.json();
+                let project = body["projectId"].as_str().unwrap();
+                let links = body["hashes"].as_array().unwrap().iter().map(|hash| {
+                    let hash = hash.as_str().unwrap();
+                    json!({"hash":hash,"url":format!("http://{host}/v2/blobs/signed/{project}/{hash}?sig=test")})
+                }).collect::<Vec<_>>();
+                return reply(200, json!({"links":links,"missing":[]}));
+            }
+            if let Some(hash) = path.strip_prefix(&format!("/v2/blobs/signed/{PROJECT}/")) {
+                assert!(
+                    request.bearer().is_none(),
+                    "signed downloads never send the CLI credential"
+                );
+                return stored
+                    .lock()
+                    .unwrap()
+                    .get(hash)
+                    .map_or_else(|| reply(404, json!({})), |content| bytes(content));
+            }
+            if path == "/v2/sync/report" {
+                return reply(200, json!({}));
             }
             // Enough of the service for `share`.
             match (request.method.as_str(), path) {
@@ -322,12 +355,108 @@ impl Project {
 }
 
 fn linked(project: &Project) -> (Home, Checkout) {
+    let result = linked_without_approval(project);
+    approve_fixture(&result.0, project, PROJECT, SKILL);
+    result
+}
+
+fn linked_without_approval(project: &Project) -> (Home, Checkout) {
     let home = Home::new();
     home.sign_in(&project.server.origin, json!({"write":true}));
     let checkout = Checkout::new("app", Some("https://github.com/org/app.git"));
     let run = home.run(&checkout.root, &["link"]);
     assert_eq!(run.code, 0, "{}", run.stderr);
     (home, checkout)
+}
+
+fn approve_fixture(home: &Home, project: &Project, project_id: &str, id: &str) {
+    let resources = if project_id == PROJECT {
+        &project.resources
+    } else {
+        &project.other_items
+    };
+    let resources = resources.lock().unwrap();
+    if let Some(item) = resources.iter().find(|item| item["resourceId"] == id) {
+        if let Some(script) = item["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["path"] == "scripts/check.sh")
+        {
+            home.approve_fixture_script(
+                &project.server.origin,
+                project_id,
+                id,
+                "scripts/check.sh",
+                script["hash"].as_str().unwrap(),
+                script["executable"] == true,
+            );
+        }
+    }
+}
+
+#[test]
+fn pull_and_sync_hold_unapproved_scripts_and_keep_the_prior_approved_version() {
+    let project = Project::start(false);
+    let (home, checkout) = linked_without_approval(&project);
+    let held = pull(&home, &checkout);
+    assert_eq!(held["held"][0]["resourceId"], SKILL);
+    assert!(held["held"][0]["next"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("thencee approve {SKILL}")));
+    let script = ".agents/skills/review/scripts/check.sh";
+    assert!(!checkout.root.join(script).exists());
+    let no_terminal = home.run(&checkout.root, &["approve", SKILL, "--json"]);
+    assert_eq!(no_terminal.code, 2);
+    assert_eq!(pull(&home, &checkout)["held"].as_array().unwrap().len(), 1);
+
+    approve_fixture(&home, &project, PROJECT, SKILL);
+    assert_eq!(pull(&home, &checkout)["held"], json!([]));
+    let prior = checkout.read(script);
+    project.update(SKILL, &[("scripts/check.sh", "exit 2\n")]);
+    let synced = home.run(&checkout.root, &["sync", "--json", "--project", PROJECT]);
+    assert_eq!(synced.code, 0, "{}{}", synced.stdout, synced.stderr);
+    assert_eq!(synced.json()["held"][0]["resourceId"], SKILL);
+    assert_eq!(checkout.read(script), prior);
+    approve_fixture(&home, &project, PROJECT, SKILL);
+    assert_eq!(pull(&home, &checkout)["held"], json!([]));
+    assert_eq!(checkout.read(script), "exit 2\n");
+}
+
+#[test]
+fn sync_and_pull_share_verified_signed_downloads_and_full_fetches_again() {
+    let project = Project::with_signed_links(false, true);
+    let (home, checkout) = linked(&project);
+    pull(&home, &checkout);
+    let downloaded = || {
+        project
+            .server
+            .requests()
+            .iter()
+            .filter(|request| {
+                request.method == "GET" && request.path().starts_with("/v2/blobs/signed/")
+            })
+            .count()
+    };
+    let first = downloaded();
+    assert!(first > 0);
+
+    let other = Checkout::new("another-app", Some("https://github.com/org/app.git"));
+    let link = home.run(&other.root, &["link"]);
+    assert_eq!(link.code, 0, "{}{}", link.stdout, link.stderr);
+    let synced = home.run(&other.root, &["sync", "--json", "--project", PROJECT]);
+    assert_eq!(synced.code, 0, "{}{}", synced.stdout, synced.stderr);
+    assert_eq!(synced.json()["mode"], "checkout");
+    assert_eq!(downloaded(), first);
+    assert_eq!(other.read("AGENTS.md"), checkout.read("AGENTS.md"));
+    let reports = project.server.find("POST", "/v2/sync/report");
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].json()["outcome"], "synced");
+    assert_eq!(reports[0].json()["projects"][0]["projectId"], PROJECT);
+    let full = home.run(&other.root, &["sync", "--json", "--full"]);
+    assert_eq!(full.code, 0, "{}{}", full.stdout, full.stderr);
+    assert!(downloaded() > first);
 }
 
 fn pull(home: &Home, checkout: &Checkout) -> Value {
@@ -2048,6 +2177,7 @@ fn a_staged_skill_keeps_its_project_after_relinking() {
         project.with_other(true);
         let original = project.add_other_review_skill(identical);
         let (home, checkout) = linked(&project);
+        approve_fixture(&home, &project, OTHER, OTHER_SKILL);
         for place in places(SKILL) {
             checkout.write(&format!("{place}/SKILL.md"), "My local skill.\n");
         }
@@ -4018,6 +4148,7 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
             ("scripts/check.sh", "exit 2\n"),
         ],
     );
+    approve_fixture(&home, &project, PROJECT, SKILL);
     pull(&home, &checkout);
     assert_eq!(
         checkout.read(".thencee/incoming/skills/review/SKILL.md"),
@@ -4030,6 +4161,7 @@ fn a_skill_a_killed_pull_was_staging_is_staged_whole_next_time() {
             ("scripts/check.sh", "exit 3\n"),
         ],
     );
+    approve_fixture(&home, &project, PROJECT, SKILL);
     let path = ".thencee/incoming/skills/review/scripts/check.sh";
     let writing = "incoming/skills/review/scripts/check.sh";
     stopped_before_moving(&home, &checkout, writing, "exit 3\n", Stop::Kill);
@@ -4076,6 +4208,7 @@ fn a_file_you_delete_from_a_skill_while_a_pull_updates_it_stays_deleted() {
                 ("scripts/check.sh", &script.1),
             ],
         );
+        approve_fixture(&home, &project, PROJECT, SKILL);
         let deleted = checkout.root.join(".agents/skills/review").join(file);
         let delete = || fs::remove_file(&deleted).unwrap();
         let replaced = ".agents/skills/review/SKILL.md";
@@ -4123,6 +4256,7 @@ fn a_skill_a_pull_could_write_only_part_of_is_written_whole_next_time() {
             ("scripts/check.sh", "exit 2\n"),
         ],
     );
+    approve_fixture(&home, &project, PROJECT, SKILL);
     // EIO, or on Windows ERROR_ACCESS_DENIED.
     let failing = [(
         "THENCEE_TEST_MOVE",

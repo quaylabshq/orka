@@ -2,7 +2,7 @@
 
 thencee brings a project's shared context into a Git checkout from the command line, and shares one local item back. It works with Orka Cloud and self-hosted Orka services. Orka is being renamed thencee; the CLI already uses the new name.
 
-This is an alpha. It pulls once when you ask; it doesn't keep folders in sync.
+This is an alpha. Without the desktop app, it refreshes a linked checkout when you ask. The installed app can run a guarded sync through thencee.
 
 ## Install
 
@@ -58,9 +58,17 @@ Every command takes `--json` and then prints one JSON object with `"ok"`. Every 
 | `thencee status`                                                                   | Shows the server, account, access, expiry, linked checkouts and whether the Orka desktop app is installed. Offline, it shows the last known state and says so; with `THENCEE_TOKEN` there is none, so it fails. |
 | `thencee link [--project <id>]`                                                    | Binds the current Git checkout to a project. Without `--project` it picks the project whose repository matches the checkout's Git remote.                                                                       |
 | `thencee pull`                                                                     | Writes the linked project's shared memory, instruction files, skills and plans into the checkout, once.                                                                                                         |
+| `thencee sync [--project <id>] [--full]` | Runs a guarded sync with the installed Orka app or refreshes the current linked checkout. |
+| `thencee approve <skill>` | Confirms the current script version of a shared skill in your own terminal. |
 | `thencee share <path> [--project <id>]`                                            | Shares one instruction file (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`), Claude memory file, Codex or Claude plan, or skill folder. Needs write access, which a project's consumers don't have.            |
 | `thencee join <invite link \| token>`                                              | Shows an invite's project, knowledge role and expiry, opens its join page in your browser and lists what to do next. Needs no sign-in.                                                                          |
 | `thencee open <handoff link \| session ID> [--project <id>] [--out <file>]`        | Saves a browser handoff link's prompt, or a team session as a handoff, as Markdown for a new conversation with your assistant.                                                                                  |
+
+With a compatible desktop app, `thencee sync` uses the app's current account and service and reports each requested project as JSON with `--json`. The app runs without opening a window. `--server <origin>` and `--account <id>` let the command verify the expected service and account. When no project is specified, it uses the current thencee sign-in's live project grant. `--wait <seconds>` sets how long the app may wait for another sync. The app always runs a full sync.
+
+Without the app, run `thencee sync` inside a linked checkout. It refreshes the shared items that `pull` can write. Both commands use verified downloads from a private cache shared between checkouts of the same project, account, and server. They use short-lived links on servers that offer them and authenticated downloads otherwise. `--full` verifies files against fresh downloads.
+
+Both commands hold a shared skill while it has scripts you haven't approved on this machine. A newer version leaves an earlier approved copy in place. A terminal may ask once for each new script version. For a held skill, run `thencee approve <skill>` in your own terminal, then run `pull` or `sync` to install it. Use the name or the resource ID from the report. With `--json`, the CLI never prompts and reports held scripts and their approval steps in `held`.
 
 `join` takes the invite link you were sent, from the service or the Orka Dashboard, the app's `orka://join/…` link or the bare token, which goes to `THENCEE_SERVER`, the signed-in server or Orka Cloud. It opens the Orka Dashboard's join page on Orka Cloud and the service's own page on a self-hosted server, where you sign in and join; thencee never joins for you, since the service joins an account only through its own sign-in. A page that doesn't join yet, the Dashboard's included, hands the invite to the Orka app. thencee opens the page with the program in `BROWSER`, or the system's opener: `open` on macOS, `xdg-open` in a Linux desktop session, the URL handler on Windows. Over SSH it leaves the system's opener alone on macOS and Windows, where it would open the page on that machine's screen. `join` prints the link as well, since it can't tell whether the page showed. It starts the program without input or output, so a terminal browser in `BROWSER`, for one, may not show the page. The link holds the invite, so keep it to yourself. With `--json` the link is in `joinUrl`, and `opened` says whether the program took it: it exited cleanly, or was still running after 5 seconds. Then join the project, add it to the assistant connection thencee signed in with using Choose projects, and run `thencee link --project <id>` in its checkout, or, where the Orka app is installed, connect its folder in the app.
 
@@ -87,7 +95,9 @@ A pull records an item where it writes it, and where it finds exactly what the l
 | 1         | Error                                                                 |
 | 2         | Usage error                                                           |
 | 3         | Sign-in needed, expired or revoked                                    |
-| 4         | Refused because the desktop app keeps folders on this machine in sync |
+| 4         | Sync blocked by the installed desktop app |
+| 5         | The desktop app is updating |
+| 6         | The desktop app is busy |
 
 ## What is written where
 
@@ -129,7 +139,7 @@ Git's exclude file is shared by all worktrees of a repository. Pulls take turns 
 
 ## The desktop app on the same machine
 
-When the Orka desktop app (Orka for Mac on macOS) is installed it keeps folders in sync, so thencee doesn't write into them: `link` and `pull` stop with exit code 4, name what they found and ask you to connect the folder in the app. `status`, `login`, `logout`, `share`, `join` and `open` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications` on macOS, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka\uninstall.exe` on Windows, and the app's data folder, `com.orka.v1` in the system's local data folder. The data folder can stay behind after you uninstall the app; if you don't need its data, removing it lets thencee write again.
+When the Orka desktop app (Orka for Mac on macOS) is installed it keeps folders in sync, so thencee delegates `sync` to the app. `link` and `pull` stop with exit code 4, name what they found and ask you to connect the folder in the app. `status`, `login`, `logout`, `share`, `join` and `open` still work. thencee looks for the app without touching its files or locks: `Orka.app` in `/Applications` or `~/Applications` on macOS, `/usr/bin/orka` on Linux, `%LOCALAPPDATA%\Orka\uninstall.exe` on Windows, and the app's data folder, `com.orka.v1` in the system's local data folder. The data folder can stay behind after you uninstall the app; if you don't need its data, removing it lets thencee write again.
 
 ## Development
 
