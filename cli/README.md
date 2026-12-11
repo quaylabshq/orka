@@ -56,13 +56,13 @@ Every command takes `--json` and then prints one JSON object with `"ok"`. Every 
 | `thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]` | Exchanges a ticket for a 30-day credential. The default server is `https://api.tryorka.ai`.                                                                                                                     |
 | `thencee logout`                                                                   | Revokes and removes the credential.                                                                                                                                                                             |
 | `thencee status`                                                                   | Shows the server, account, access, expiry, linked checkouts and whether the Orka desktop app is installed. Offline, it shows the last known state and says so; with `THENCEE_TOKEN` there is none, so it fails. |
-| `thencee only-me [status \| review \| off]` | Checks the account’s automatic Only me setting, shows the notice in a terminal, or turns automatic saving off. |
+| `thencee only-me [status \| review \| off]`                                        | Checks the account’s automatic Only me setting, shows the notice in a terminal, or turns automatic saving off.                                                                                                  |
 | `thencee link [--project <id>]`                                                    | Binds the current Git checkout to a project. Without `--project` it picks the project whose repository matches the checkout's Git remote.                                                                       |
 | `thencee pull`                                                                     | Writes the linked project's shared memory, instruction files, skills and plans into the checkout, once.                                                                                                         |
-| `thencee sync [--project <id>] [--full]` | Runs a guarded sync with the installed Orka app or refreshes the current linked checkout. |
-| `thencee approve <skill>` | Confirms the current script version of a shared skill in your own terminal. |
-| `thencee daemon <install \| status \| uninstall>` | Manages scheduled refreshes of this user's linked checkouts without the desktop app. |
-| `thencee hook install\|remove claude\|codex` | Manages an optional prompt hook in the linked checkout on macOS or Linux. |
+| `thencee sync [--project <id>] [--full]`                                           | Runs a guarded sync with the installed Orka app or refreshes the current linked checkout.                                                                                                                       |
+| `thencee approve <skill>`                                                          | Confirms the current script version of a shared skill in your own terminal.                                                                                                                                     |
+| `thencee daemon <install \| status \| uninstall>`                                  | Manages scheduled refreshes of this user's linked checkouts without the desktop app.                                                                                                                            |
+| `thencee hook install\|remove claude\|codex`                                       | Manages an optional prompt hook in the linked checkout on macOS or Linux.                                                                                                                                       |
 | `thencee share <path> [--project <id>]`                                            | Shares one instruction file (`AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`), Claude memory file, Codex or Claude plan, or skill folder. Needs write access, which a project's consumers don't have.            |
 | `thencee join <invite link \| token>`                                              | Shows an invite's project, knowledge role and expiry, opens its join page in your browser and lists what to do next. Needs no sign-in.                                                                          |
 | `thencee open <handoff link \| session ID> [--project <id>] [--out <file>]`        | Saves a browser handoff link's prompt, or a team session as a handoff, as Markdown for a new conversation with your assistant.                                                                                  |
@@ -104,15 +104,15 @@ Like the app, a share names the shared items it may draw on, so that what you wr
 
 A pull records an item where it writes it, and where it finds exactly what the last pull staged for it. A pull that stops on the way, or is killed, records a place it was writing once something is there, whatever it holds. A pull never replaces a staged copy you changed, so the third case lasts as long as your changes to it do, past the item's next pull too. Outside a governed project an instruction file is also a memory in `.thencee/memory/instructions/`, which counts as any memory does. A stop's advice works in each case: delete what is at the place, pull, then share again.
 
-| Exit code | Meaning                                                               |
-| --------- | --------------------------------------------------------------------- |
-| 0         | Done                                                                  |
-| 1         | Error                                                                 |
-| 2         | Usage error                                                           |
-| 3         | Sign-in needed, expired or revoked                                    |
+| Exit code | Meaning                                   |
+| --------- | ----------------------------------------- |
+| 0         | Done                                      |
+| 1         | Error                                     |
+| 2         | Usage error                               |
+| 3         | Sign-in needed, expired or revoked        |
 | 4         | Sync blocked by the installed desktop app |
-| 5         | The desktop app is updating |
-| 6         | The desktop app is busy |
+| 5         | The desktop app is updating               |
+| 6         | The desktop app is busy                   |
 
 ## What is written where
 

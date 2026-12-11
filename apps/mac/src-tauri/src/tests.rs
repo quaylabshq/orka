@@ -1879,7 +1879,9 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
             f.project["id"].as_str().unwrap(),
             accepted["resourceId"].as_str().unwrap(),
         ],
-        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(&accepted)),
+        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(
+            &accepted,
+        )),
         "approved",
     );
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
