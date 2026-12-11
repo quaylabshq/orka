@@ -4,99 +4,42 @@
 use crate::error::{Error, Result};
 use crate::paths::{display, said};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs, io,
     path::{Component, Path, PathBuf},
 };
 
-/// Mirrors `db::digest`: lowercase SHA-256 hex.
-pub fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-/// Mirrors `packages::is_env_path`.
-pub fn is_env_path(raw: &str) -> bool {
-    raw.split(['/', '\\']).any(|part| {
-        let name = part.to_ascii_lowercase();
-        name == ".env" || name.starts_with(".env.") || name.ends_with(".env")
-    })
-}
+pub use orka_core::digest;
+pub use orka_core::paths::is_env_path;
 
 pub const ENV_FILE_ERROR: &str =
     "Secret files cannot be included in shared content. Local files are preserved.";
 
-/// Mirrors `packages::safe_relative`: no empty, absolute, `..` or backslash paths.
 pub fn safe_relative(raw: &str) -> Result<PathBuf> {
-    let path = Path::new(raw);
-    if raw.is_empty()
-        || raw.contains('\\')
-        || raw.chars().any(char::is_control)
-        || path.is_absolute()
-        || path
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-    {
-        return Err(Error::failed(format!("Unsafe relative path: {raw:?}")));
-    }
-    #[cfg(windows)]
-    validate_windows_name(raw)?;
-    Ok(path.into())
-}
-
-/// Mirrors `packages::portable_relative`: forward slashes on every platform.
-pub fn portable_relative(path: &Path) -> Result<String> {
-    let mut names = Vec::new();
-    for part in path.components() {
-        let Component::Normal(name) = part else {
-            return Err(Error::failed("Unsafe relative path"));
-        };
-        names.push(name.to_str().ok_or("Unsupported file name encoding")?);
-    }
-    let relative = names.join("/");
-    safe_relative(&relative)?;
-    Ok(relative)
-}
-
-/// Mirrors `windows_platform::validate_relative_path`.
-pub fn validate_windows_name(relative: &str) -> Result<()> {
-    for part in relative.split('/') {
-        let stem = part
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(' ')
-            .to_ascii_uppercase();
-        let numbered_device = stem
-            .strip_prefix("COM")
-            .or_else(|| stem.strip_prefix("LPT"))
-            .is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            });
-        if part.is_empty()
-            || part.ends_with(['.', ' '])
-            || part.chars().any(|ch| {
-                ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*')
-            })
-            || matches!(
-                stem.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            )
-            || numbered_device
-        {
-            return Err(Error::failed(format!(
-                "Unsupported Windows file name: {relative:?}"
-            )));
+    orka_core::paths::safe_relative(raw).map_err(|error| match error {
+        orka_core::paths::RelativePathError::Unsafe => {
+            Error::failed(format!("Unsafe relative path: {raw:?}"))
         }
+        _ => relative_path_error(error),
+    })
+}
+
+pub fn portable_relative(path: &Path) -> Result<String> {
+    orka_core::paths::portable_relative(path).map_err(relative_path_error)
+}
+
+pub fn validate_windows_name(relative: &str) -> Result<()> {
+    orka_core::paths::validate_windows_name(relative).map_err(relative_path_error)
+}
+
+fn relative_path_error(error: orka_core::paths::RelativePathError) -> Error {
+    match error {
+        orka_core::paths::RelativePathError::WindowsName(name) => {
+            Error::failed(format!("Unsupported Windows file name: {name:?}"))
+        }
+        _ => Error::failed(error.to_string()),
     }
-    Ok(())
 }
 
 fn is_link(metadata: &fs::Metadata) -> bool {
@@ -172,6 +115,21 @@ pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         &|| Ok(true),
     )
     .map(|_| ())
+}
+
+/// Replaces the file only if it still has the bytes the caller inspected.
+pub(crate) fn replace_if(
+    path: &Path,
+    bytes: &[u8],
+    still: &dyn Fn() -> Result<bool>,
+) -> Result<bool> {
+    write(
+        path,
+        bytes,
+        Mode::Replace,
+        path.parent().ok_or("Missing parent folder")?,
+        still,
+    )
 }
 
 /// Like `atomic`, but never replaces anything at `path`, even something that

@@ -2,7 +2,7 @@ use super::{
     current_checkout, linked_here, now, one_line, project_named, project_summary, projects, Output,
     Signed,
 };
-use crate::config::{self, Link};
+use crate::config::{self, CheckoutBinding, Link};
 use crate::desktop;
 use crate::error::{Error, Result};
 use crate::git;
@@ -59,6 +59,13 @@ pub fn link(project: Option<String>) -> Result<Output> {
         }
     };
     let source = sources::matching_source(chosen, &root, &remotes.keys)?;
+    let checkout_binding = git::checkout_fingerprint(&root)
+        .ok()
+        .filter(|_| remotes.keys.is_ok())
+        .map(|fingerprint| CheckoutBinding {
+            fingerprint,
+            primary_remote: remotes.primary,
+        });
     let link = Link {
         root: root.to_string_lossy().into_owned(),
         server: signed.credential.server.clone(),
@@ -70,6 +77,7 @@ pub fn link(project: Option<String>) -> Result<Output> {
             .to_owned(),
         source_id: source.and_then(|source| source["id"].as_str().map(str::to_owned)),
         source_name: source.and_then(|source| source["name"].as_str().map(str::to_owned)),
+        checkout_binding,
         linked_at: now(),
     };
     config::save_link(link.clone())?;
@@ -78,9 +86,14 @@ pub fn link(project: Option<String>) -> Result<Output> {
         .as_deref()
         .map(|name| format!(" (repository “{}”)", one_line(name)))
         .unwrap_or_default();
+    let background = if link.checkout_binding.is_some() {
+        ""
+    } else {
+        "Git could not verify this checkout for background sync. Check its Git setup, then run `thencee link` again.\n"
+    };
     Ok(Output::new(
         format!(
-            "Linked {} to {}{repository}.\nRun `thencee pull` to write its shared items here.\n",
+            "Linked {} to {}{repository}.\nRun `thencee pull` to write its shared items here.\n{background}",
             display(&root),
             one_line(&link.project_name)
         ),

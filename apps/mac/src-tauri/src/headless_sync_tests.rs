@@ -362,12 +362,14 @@ fn sign_in(f: &mut Fixture, origin: &str) -> String {
 /// Only the thread that puts it in place sees it.
 pub(crate) struct Updates {
     pub(crate) installing: AtomicBool,
+    start_after_check: AtomicBool,
 }
 
 impl Updates {
     pub(crate) fn replace() -> (&'static Self, crate::host::Replaced) {
         let updates: &'static Self = Box::leak(Box::new(Self {
             installing: AtomicBool::new(false),
+            start_after_check: AtomicBool::new(false),
         }));
         (updates, crate::host::replace(updates))
     }
@@ -387,7 +389,11 @@ impl crate::host::Host for Updates {
         crate::test_host().record_usage(account, origin, name);
     }
     fn update_pending(&self) -> bool {
-        self.installing.load(Ordering::Relaxed)
+        let pending = self.installing.load(Ordering::Relaxed);
+        if self.start_after_check.swap(false, Ordering::Relaxed) {
+            self.installing.store(true, Ordering::Relaxed);
+        }
+        pending
     }
     fn profile(&self) -> &str {
         crate::test_host().profile()
@@ -1008,6 +1014,8 @@ fn an_update_that_starts_while_a_sync_waits_exits_5() {
     let mut f = Fixture::new();
     let service = Service::start(vec![f.project.clone()]);
     let owner = sign_in(&mut f, &service.origin);
+    service.advertise_heartbeat();
+    db::set(&f.db, "device", &json!(Uuid::new_v4().to_string())).unwrap();
     let (updates, _host) = Updates::replace();
     let request = parse(&["--json", "--expect-account", &owner, "--wait", "3"]).unwrap();
     // Another sync holds the slot, a project operation holds the workspace,
@@ -1018,19 +1026,16 @@ fn an_update_that_starts_while_a_sync_waits_exits_5() {
         wait_for_workspace,
     ];
     for hold in holds {
-        updates.installing.store(false, Ordering::Relaxed);
         let held = hold();
-        let installing = &updates.installing;
-        let install = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
-            installing.store(true, Ordering::Relaxed);
-        });
-        let started = Instant::now();
+        // The first wait check sees no update. It starts installing before the
+        // retry while the same lock still blocks the pass.
+        updates.installing.store(false, Ordering::Relaxed);
+        updates.start_after_check.store(true, Ordering::Relaxed);
         let (code, output) = exit(&request.execute(proceed));
         assert_eq!(code, 5, "{output}");
         assert_eq!(output["error"]["code"], "update_in_progress");
-        assert!(started.elapsed() < Duration::from_secs(2));
-        install.join().unwrap();
+        assert_eq!(output["error"]["message"], sync::UPDATE_PENDING);
+        assert!(service.reports().is_empty());
         drop(held);
         // The pass let go of the slot and the workspace.
         drop(hold_sync_slot());

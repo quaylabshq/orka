@@ -1,0 +1,291 @@
+#![cfg(debug_assertions)]
+
+mod common;
+
+use common::*;
+use serde_json::json;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
+const PROJECT: &str = "6f1c2b8e-1d2a-4c3b-9e8f-0a1b2c3d4e5f";
+const REMOVED: &str = "d9aa01ef-ebca-4647-b1ae-23fb46214df8";
+const DEVICE: &str = "6fd621bd-5551-40d4-87a8-f8cedfb8d2cf";
+
+fn setup(home: &Home, server: &str) {
+    let file = home.state("daemon/setup.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        file,
+        json!({
+            "server":server,"account":ACCOUNT,"device":DEVICE,
+            "binary":canonical(std::path::Path::new(env!("CARGO_BIN_EXE_thencee"))),
+        })
+        .to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn scheduled_sync_retries_failures_inside_the_live_grant_and_uses_the_saved_sign_in() {
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let server = Server::start(move |request| {
+        assert_eq!(request.bearer(), Some(CREDENTIAL));
+        match request.path() {
+            "/v2/projects" => reply(
+                200,
+                json!([
+                    {"id":PROJECT,"name":"Work","role":"owner","sources":[]},
+                    {"id":REMOVED,"name":"Removed","role":"owner","sources":[]}
+                ]),
+            ),
+            "/v2/cli/credential" => reply(
+                200,
+                json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT]}}),
+            ),
+            "/v2/sync/pull" => {
+                assert_eq!(request.query("projectId").as_deref(), Some(PROJECT));
+                if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+                    reply(503, json!({"error":"Try again"}))
+                } else {
+                    reply(200, json!({"events":[]}))
+                }
+            }
+            "/v2/instance" => reply(200, json!({})),
+            _ => reply(404, json!({"error":"Unexpected request"})),
+        }
+    });
+    let home = Home::new();
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT,REMOVED]}));
+    let checkout = Checkout::new("work", None);
+    let outside_grant = Checkout::new("removed", None);
+    for (root, project) in [(&checkout.root, PROJECT), (&outside_grant.root, REMOVED)] {
+        let link = home.run(root, &["link", "--project", project]);
+        assert_eq!(link.code, 0, "{}{}", link.stdout, link.stderr);
+    }
+    setup(&home, &server.origin);
+
+    let failed = home.run_with(
+        &home.path,
+        &["daemon", "run", "--json"],
+        &[
+            ("THENCEE_TOKEN", OTHER_CREDENTIAL),
+            ("THENCEE_SERVER", "not-a-url"),
+        ],
+    );
+    assert_eq!(failed.code, 1, "{}{}", failed.stdout, failed.stderr);
+    assert_eq!(failed.json()["projects"][0]["outcome"], "failed");
+    assert!(!checkout.root.join(".thencee/memory/index.md").exists());
+
+    let retried = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(retried.code, 0, "{}{}", retried.stdout, retried.stderr);
+    assert_eq!(retried.json()["projects"].as_array().unwrap().len(), 1);
+    assert!(checkout.root.join(".thencee/memory/index.md").is_file());
+    assert!(!outside_grant.root.join(".thencee/memory/index.md").exists());
+    assert_eq!(
+        home.read_state("daemon/last-run.json")["outcome"],
+        "finished"
+    );
+
+    home.install_desktop();
+    let requests = server.requests().len();
+    let paused = home.run(&home.path, &["daemon", "run", "--json"]);
+    assert_eq!(paused.code, 4);
+    assert_eq!(paused.json()["error"]["code"], "desktop_owns_sync");
+    assert_eq!(server.requests().len(), requests);
+}
+
+const SAME_REMOTE: &str = "https://github.com/example/work.git";
+const SOURCE: &str = "ed76b785-25b3-49cf-8fe8-3044b72531b0";
+const OTHER_SOURCE: &str = "1e5041b3-9f90-4c40-91a9-16bb8647ed0c";
+
+fn checkout_service(projects: impl Fn() -> serde_json::Value + Send + Sync + 'static) -> Server {
+    Server::start(move |request| match request.path() {
+        "/v2/projects" => reply(200, projects()),
+        "/v2/cli/credential" => reply(
+            200,
+            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT]}}),
+        ),
+        "/v2/sync/pull" => reply(200, json!({"events":[]})),
+        "/v2/instance" => reply(200, json!({})),
+        _ => reply(404, json!({"error":"Unexpected request"})),
+    })
+}
+
+fn link_checkout(home: &Home, root: &std::path::Path) {
+    let link = home.run(root, &["link", "--project", PROJECT]);
+    assert_eq!(link.code, 0, "{}{}", link.stdout, link.stderr);
+}
+
+fn run_daemon(home: &Home) -> Run {
+    home.run(&home.path, &["daemon", "run", "--json"])
+}
+
+fn assert_relink(run: &Run) {
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    let row = &run.json()["projects"][0];
+    assert_eq!(row["outcome"], "skipped");
+    assert_eq!(row["code"], "checkout_relink_required");
+    assert!(row["next"].as_str().unwrap().contains("thencee link"));
+}
+
+#[test]
+fn replacing_a_directory_at_the_same_path_does_not_reuse_its_link() {
+    let server =
+        checkout_service(|| json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[]}]));
+    let home = Home::new();
+    let checkout = Checkout::new("work", Some(SAME_REMOTE));
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    link_checkout(&home, &checkout.root);
+    setup(&home, &server.origin);
+
+    let saved = checkout.root.with_file_name("original");
+    std::fs::rename(&checkout.root, &saved).unwrap();
+    std::fs::create_dir(&checkout.root).unwrap();
+    git(&checkout.root, &["init", "--quiet"]);
+    git(&checkout.root, &["remote", "add", "origin", SAME_REMOTE]);
+    assert_relink(&run_daemon(&home));
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert!(!checkout.root.join(".thencee").exists());
+
+    std::fs::rename(&checkout.root, checkout.root.with_file_name("replacement")).unwrap();
+    std::fs::rename(&saved, &checkout.root).unwrap();
+    git(&checkout.root, &["checkout", "-b", "new-branch"]);
+    checkout.write("local.txt", "local work\n");
+    let restored = run_daemon(&home);
+    assert_eq!(restored.code, 0, "{}{}", restored.stdout, restored.stderr);
+    assert_eq!(restored.json()["projects"][0]["outcome"], "synced");
+    assert_eq!(checkout.read("local.txt"), "local work\n");
+    assert!(checkout.root.join(".thencee/memory/index.md").is_file());
+}
+
+#[test]
+fn a_worktree_cannot_borrow_another_worktrees_git_directory() {
+    let server =
+        checkout_service(|| json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[]}]));
+    let home = Home::new();
+    let main = Checkout::new("main", Some(SAME_REMOTE));
+    git(&main.root, &["commit", "--allow-empty", "-m", "Start"]);
+    let linked = main.root.with_file_name("linked");
+    let sibling = main.root.with_file_name("sibling");
+    for (folder, branch) in [(&linked, "linked"), (&sibling, "sibling")] {
+        git(
+            &main.root,
+            &["worktree", "add", "-b", branch, folder.to_str().unwrap()],
+        );
+    }
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    link_checkout(&home, &linked);
+    setup(&home, &server.origin);
+
+    let original = std::fs::read(linked.join(".git")).unwrap();
+    let borrowed = std::fs::read(sibling.join(".git")).unwrap();
+    std::fs::write(linked.join(".git"), borrowed).unwrap();
+    assert_relink(&run_daemon(&home));
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+    assert!(!linked.join(".thencee").exists());
+    assert!(!sibling.join(".thencee").exists());
+    assert!(!main.root.join(".git/worktrees/sibling/thencee").exists());
+
+    std::fs::write(linked.join(".git"), original).unwrap();
+    let restored = run_daemon(&home);
+    assert_eq!(restored.code, 0, "{}{}", restored.stdout, restored.stderr);
+    assert!(linked.join(".thencee/memory/index.md").is_file());
+    assert!(!sibling.join(".thencee").exists());
+}
+
+#[test]
+fn a_legacy_link_requires_explicit_confirmation_and_the_live_source_must_agree() {
+    let selected = Arc::new(AtomicUsize::new(0));
+    let server = checkout_service({
+        let selected = selected.clone();
+        move || {
+            let id = [SOURCE, OTHER_SOURCE][selected.load(Ordering::Relaxed)];
+            json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[{
+                "id":id, "name":"Work", "remoteKey":digest(b"orka-remote-v1:github.com/example/work")
+            }]}])
+        }
+    });
+    let home = Home::new();
+    let checkout = Checkout::new("work", Some(SAME_REMOTE));
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    link_checkout(&home, &checkout.root);
+    setup(&home, &server.origin);
+    let mut state = home.read_state("links.json");
+    state["links"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("checkoutBinding");
+    std::fs::write(home.state("links.json"), state.to_string()).unwrap();
+    assert_relink(&run_daemon(&home));
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+
+    link_checkout(&home, &checkout.root);
+    selected.store(1, Ordering::Relaxed);
+    assert_relink(&run_daemon(&home));
+    assert!(server.find("GET", "/v2/sync/pull").is_empty());
+
+    selected.store(0, Ordering::Relaxed);
+    git(
+        &checkout.root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "git@github.com:example/work.git",
+        ],
+    );
+    let run = run_daemon(&home);
+    assert_eq!(run.code, 0, "{}{}", run.stdout, run.stderr);
+    assert!(checkout.root.join(".thencee/memory/index.md").is_file());
+}
+
+#[test]
+fn replacing_the_checkout_during_pull_stops_before_writing_the_replacement() {
+    let home = Home::new();
+    // A linked worktree keeps its open pull lock in the primary repository,
+    // so Windows can rename the working directory during the HTTP request.
+    let repository = Checkout::new("main", Some(SAME_REMOTE));
+    git(
+        &repository.root,
+        &["commit", "--allow-empty", "-m", "Start"],
+    );
+    let checkout = repository.root.with_file_name("work");
+    git(
+        &repository.root,
+        &["worktree", "add", "-b", "work", checkout.to_str().unwrap()],
+    );
+    let root = checkout.clone();
+    let saved = root.with_file_name("original");
+    let lock = repository
+        .root
+        .join(".git/worktrees/work/thencee/pull.lock");
+    let server = Server::start(move |request| match request.path() {
+        "/v2/projects" => reply(
+            200,
+            json!([{"id":PROJECT,"name":"Work","role":"owner","sources":[]} ]),
+        ),
+        "/v2/cli/credential" => reply(
+            200,
+            json!({"accountId":ACCOUNT,"grant":{"projectIds":[PROJECT]}}),
+        ),
+        "/v2/sync/pull" => {
+            assert!(lock.is_file());
+            std::fs::rename(&root, &saved).unwrap();
+            std::fs::create_dir(&root).unwrap();
+            git(&root, &["init", "--quiet"]);
+            git(&root, &["remote", "add", "origin", SAME_REMOTE]);
+            reply(200, json!({"events":[]}))
+        }
+        _ => reply(404, json!({"error":"Unexpected request"})),
+    });
+    home.sign_in(&server.origin, json!({"projectIds":[PROJECT]}));
+    link_checkout(&home, &checkout);
+    setup(&home, &server.origin);
+
+    assert_relink(&run_daemon(&home));
+    assert_eq!(server.find("GET", "/v2/sync/pull").len(), 1);
+    assert!(!checkout.join(".thencee").exists());
+    assert!(!checkout.join(".git/thencee").exists());
+}

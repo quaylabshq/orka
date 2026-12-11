@@ -1,6 +1,5 @@
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,12 +11,7 @@ static BASE_ROOT: OnceLock<PathBuf> = OnceLock::new();
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
 /// The outbox path of a snapshot queued for one-off sharing.
 pub const SELECTED_SHARE_PATH: &str = "/local/selected-share";
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-pub fn digest(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
+pub use orka_core::{digest, hex};
 pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }

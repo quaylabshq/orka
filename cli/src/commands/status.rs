@@ -11,7 +11,7 @@ use reqwest::Method;
 use serde_json::{json, Value};
 
 pub fn status() -> Result<Output> {
-    let mut config = config::load()?;
+    let config = config::load()?;
     let links = config::links()?;
     let desktop = desktop::installed();
     let keyring = credentials::system_keyring();
@@ -42,6 +42,9 @@ pub fn status() -> Result<Output> {
     let live = api
         .send(Method::GET, "/v2/cli/credential", None)
         .map_err(|(_, error)| error);
+    if let (Some(session), Ok(reply)) = (&session, &live) {
+        crate::hook_context::observe(session, None, reply)?;
+    }
     let mut account = session.as_ref().map(|session| session.account_id.clone());
     let mut expires_at = session.as_ref().map(|session| session.expires_at.clone());
     let mut grant = session
@@ -109,11 +112,22 @@ pub fn status() -> Result<Output> {
     // the same way it refuses a revoked one.
     let state = if expired { "expired" } else { state };
     if state == "live" {
-        if let Some(session) = config.session.as_mut().filter(|_| session.is_some()) {
-            session.expires_at = expires_at.clone().unwrap_or_default();
-            session.grant = grant.clone();
-            session.checked_at = checked_at.clone();
-            config::save(&config)?;
+        if let (Some(previous), Ok(confirmed)) = (&session, &live) {
+            if previous.matches_confirmation(&confirmed.body) {
+                config::update(|config| {
+                    let Some(current) = config
+                        .session
+                        .as_mut()
+                        .filter(|current| current.same_sign_in(previous))
+                    else {
+                        return ((), false);
+                    };
+                    current.expires_at = expires_at.clone().unwrap_or_default();
+                    current.grant = grant.clone();
+                    current.checked_at = checked_at.clone();
+                    ((), true)
+                })?;
+            }
         }
     }
 

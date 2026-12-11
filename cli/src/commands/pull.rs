@@ -27,7 +27,7 @@ pub fn pull(json: bool) -> Result<Output> {
     let account = signed
         .account()?
         .ok_or("The sign-in did not identify an account.")?;
-    receive(&root, &link, &signed, &account, json, false)
+    receive(&root, &link, &signed, &account, json, false, || Ok(()))
 }
 
 pub(super) fn need_link(root: &Path) -> Result<config::Link> {
@@ -62,6 +62,7 @@ pub(super) fn receive(
     account: &str,
     json: bool,
     full: bool,
+    before_apply: impl Fn() -> Result<()>,
 ) -> Result<Output> {
     check_link(link, signed, account)?;
     if uuid::Uuid::parse_str(&link.project_id).is_err() {
@@ -73,7 +74,14 @@ pub(super) fn receive(
     // Lock before reading the feed. Otherwise a slow request for an older
     // snapshot could finish after a newer pull and put old files back.
     let _pulling = apply::hold(root)?;
-    let snapshot = snapshot::fetch(&signed.api, &link.project_id)?;
+    let session = signed.saved_session();
+    let authorization = session.and_then(|session| {
+        crate::hook_context::authorization(session, &link.project_id)
+            .ok()
+            .flatten()
+    });
+    let snapshot = snapshot::fetch(&signed.api, &link.project_id, session)?;
+    let held_memory = snapshot.held_memory;
     let source = json!(link.source_id);
     let resources: Vec<Value> = snapshot
         .resources
@@ -175,6 +183,7 @@ pub(super) fn receive(
 
     // Without its record, every file here is yours. With it, the items that
     // a pull for another project put here stay that project's.
+    before_apply()?;
     apply::ready_own_folder(root)?;
     // Git is asked about every place this pull may write, stage or remove.
     let mut places: Vec<String> = plan
@@ -202,6 +211,7 @@ pub(super) fn receive(
     record.project_id = link.project_id.clone();
     record.source_id = link.source_id.clone();
     record.pending = Some(decisions.pending.clone());
+    before_apply()?;
     apply::save(root, &record).map_err(|error| {
         Error::failed(format!(
             "{}. A pull saves its record there before it writes anything, so this one changed nothing.",
@@ -295,6 +305,20 @@ pub(super) fn receive(
     report.state.pulled_at = now();
     stop_for_tests();
     apply::save(root, &report.state)?;
+    if let Err(error) = crate::hook_context::refresh(
+        root,
+        link,
+        account,
+        &resources,
+        &held_memory,
+        &texts,
+        authorization.as_ref(),
+    ) {
+        warnings.push(format!(
+            "Couldn't refresh local prompt context: {}",
+            error.message
+        ));
+    }
 
     let hidden = excluded(&report.state, &tracked);
     let update = match exclude::link(root) {
@@ -508,7 +532,7 @@ fn download(
                         return None;
                     }
                     let bytes = fs::read(&path).ok()?;
-                    (bytes.len() as u64 == size && digest(&bytes) == hash).then_some(bytes)
+                    orka_sync::blob_matches(&bytes, hash, size).then_some(bytes)
                 })
                 .or_else(|| policy.cache?.read(hash, size));
             if let Some(bytes) = reused {

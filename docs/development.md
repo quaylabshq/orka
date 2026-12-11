@@ -24,7 +24,7 @@ Build the debug executable and run `bun run test:plugin-native`. The runner uses
 
 ## thencee CLI
 
-`cli/` holds thencee, a standalone command-line client for machines without the desktop app, such as cloud agents and CI. It is its own Cargo workspace with its own lock file and doesn't depend on the desktop crate. Until it links the shared engine crates, it carries copies of the app functions it must match, and each copy names its source. Its golden fixtures come from a second copy, so they can't tell when the app changes. `cli/mirror.lock` does: it records a hash of each app item thencee copies, and `bun run check:repository` fails when one changes. Then make the same change to thencee's copy where it applies, regenerate the fixtures and run `bun scripts/cli-mirror.ts --update`; the [CLI guide](../cli/README.md#development) has the commands.
+`cli/` holds thencee, a standalone command-line client for machines without the desktop app, such as cloud agents and CI. It has its own Cargo workspace and lock file and links the portable `orka-core` and `orka-sync` crates by path. Run their tests from the repository root with `cargo test --locked --manifest-path apps/mac/src-tauri/Cargo.toml -p orka-core -p orka-sync`. For behavior the hosts implement separately, `cli/mirror.lock` records a hash of each app item thencee copies or follows. If `bun run check:repository` detects a change, update the corresponding CLI code where it applies, regenerate the fixtures and run `bun scripts/cli-mirror.ts --update`. The [CLI guide](../cli/README.md#development) has the commands.
 
 ## Native session storage benchmark
 

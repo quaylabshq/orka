@@ -3,6 +3,7 @@
 //! (`sources::too_broad`), and keeping pulled files out of commits.
 
 use crate::error::{Error, Result};
+#[cfg(test)]
 use crate::files::digest;
 use crate::paths::{canonical, display};
 use std::{
@@ -168,41 +169,9 @@ fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
     Ok((origin, other))
 }
 
-/// Mirrors `discovery::normalize_remote`.
-pub fn normalize_remote(raw: &str) -> Option<String> {
-    let raw = raw.trim().trim_end_matches('/').trim_end_matches(".git");
-    let url = if raw.contains("://") {
-        reqwest::Url::parse(raw).ok()?
-    } else {
-        let (host, path) = raw.split_once(':')?;
-        reqwest::Url::parse(&format!("ssh://{}/{}", host.rsplit('@').next()?, path)).ok()?
-    };
-    if !["https", "http", "ssh", "git"].contains(&url.scheme()) {
-        return None;
-    }
-    let mut host = url.host_str()?.to_lowercase();
-    let path = url.path().trim_matches('/').trim_end_matches(".git");
-    let path = if host == "github.com" {
-        path.to_lowercase()
-    } else {
-        path.to_string()
-    };
-    if let Some(port) = url
-        .port()
-        .filter(|port| !matches!((url.scheme(), *port), ("ssh", 22) | ("git", 9418)))
-    {
-        host = format!("{host}:{port}");
-    }
-    if path.is_empty() {
-        return None;
-    }
-    Some(format!("{host}/{path}"))
-}
-
-/// Mirrors `discovery::key_for_remote`.
-pub fn key_for_remote(url: &str) -> Option<String> {
-    normalize_remote(url).map(|value| digest(format!("orka-remote-v1:{value}").as_bytes()))
-}
+pub use orka_core::sources::key_for_remote;
+#[cfg(test)]
+use orka_core::sources::normalize_remote;
 
 /// The checkout's remote keys, as `discovery::remote_keys` computes them,
 /// and its main key, as `discovery::remote_key` does.
@@ -588,6 +557,89 @@ pub fn common_dir(root: &Path) -> Option<PathBuf> {
 pub fn checkout_of(path: &Path, common: &Path) -> bool {
     rev_parse_paths(path, &["--git-common-dir", "--show-toplevel"])
         .is_ok_and(|found| found == [common, path])
+}
+
+/// Identify a working tree as Git sees it and bind its own administration
+/// directory and shared repository. Branch and file changes leave these
+/// directory identities alone. Recreating a checkout at the same name does
+/// not give it the old link, even when it uses the same remote.
+pub fn checkout_fingerprint(root: &Path) -> Result<String> {
+    let found = rev_parse_paths(root, &["--show-toplevel", "--git-dir", "--git-common-dir"])?;
+    let [worktree, directory, common] = found.as_slice() else {
+        return Err(Error::failed("Git did not identify this checkout."));
+    };
+    if worktree != root || git_dirs(root).as_ref() != Some(&(directory.clone(), common.clone())) {
+        return Err(Error::failed(
+            "Git identifies a different checkout or Git directory.",
+        ));
+    }
+    let identities = [worktree, directory, common].map(|path| {
+        directory_identity(path)
+            .map_err(|error| Error::failed(format!("Can't identify {}: {error}", display(path))))
+    });
+    let [worktree, directory, common] = identities;
+    Ok(crate::files::digest(
+        serde_json::json!(["checkout-v1", worktree?, directory?, common?])
+            .to_string()
+            .as_bytes(),
+    ))
+}
+
+#[cfg(unix)]
+fn directory_identity(path: &Path) -> std::io::Result<String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    let created = metadata
+        .created()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |time| time.as_nanos());
+    Ok(format!("{}:{}:{created}", metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn directory_identity(path: &Path) -> std::io::Result<String> {
+    use std::{
+        io,
+        os::windows::{fs::OpenOptionsExt as _, io::AsRawHandle as _},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES,
+    };
+
+    let file = fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // The handle remains live while Windows reads this directory's identity.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)
+        != FILE_ATTRIBUTE_DIRECTORY
+        || info.nFileIndexHigh == 0 && info.nFileIndexLow == 0
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(format!(
+        "{}:{}:{}:{}:{}",
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+        info.ftCreationTime.dwHighDateTime,
+        info.ftCreationTime.dwLowDateTime
+    ))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn directory_identity(_: &Path) -> std::io::Result<String> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// Git's exclude file for the checkout at `root`: `info/exclude` in the Git

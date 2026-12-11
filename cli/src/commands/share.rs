@@ -104,7 +104,7 @@ pub fn share(path: String, project: Option<String>) -> Result<Output> {
         None => sources::matching_source(row, &root, &git::remotes(&root).keys)?
             .and_then(|source| source["id"].as_str().map(str::to_owned)),
     };
-    let snapshot = snapshot::fetch(&signed.api, &project_id)?;
+    let snapshot = snapshot::fetch(&signed.api, &project_id, signed.saved_session())?;
     let governed = snapshot.governed || row["governed"] == true;
     let here = paths::canonical(&cwd).unwrap_or(cwd);
     let sources = context_sources(
@@ -1125,6 +1125,7 @@ mod tests {
             let snapshot = Snapshot {
                 resources: existing.into_iter().collect(),
                 governed: false,
+                held_memory: Default::default(),
             };
             let sources: Vec<String> =
                 serde_json::from_value(case["exposedSources"].clone()).unwrap();
@@ -1261,6 +1262,7 @@ mod tests {
                 item("e", &["shared"]),
             ],
             governed: false,
+            held_memory: Default::default(),
         };
         let mut resource = json!({"resourceId":"shared","contextSources":["a","c","f"]});
         keep_sources(&mut resource, &snapshot, false).unwrap();

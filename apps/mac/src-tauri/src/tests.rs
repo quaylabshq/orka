@@ -1871,7 +1871,7 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     let mirror = f.root.join(".claude/skills/test-skill");
     assert!(!mirror.join("scripts/run.sh").exists());
     let owner = db::get(&f.db, "user").unwrap();
-    let marker = crate::skill_scripts::marker(
+    let marker = orka_sync::skill_scripts::marker(
         &db::home().unwrap(),
         [
             service,
@@ -1879,7 +1879,9 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
             f.project["id"].as_str().unwrap(),
             accepted["resourceId"].as_str().unwrap(),
         ],
-        &crate::skill_scripts::fingerprint(&crate::skill_scripts::resource_manifest(&accepted)),
+        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(
+            &accepted,
+        )),
         "approved",
     );
     fs::create_dir_all(marker.parent().unwrap()).unwrap();

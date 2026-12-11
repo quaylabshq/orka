@@ -290,6 +290,7 @@ impl Home {
             .env_remove("THENCEE_TEST_LOCK_ERROR")
             .env_remove("THENCEE_TEST_STOP")
             .env_remove("THENCEE_TEST_MOVE")
+            .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_PROJECT_DIR_NAME");
         // The run gets none of your settings, and no browser of yours.
@@ -302,6 +303,54 @@ impl Home {
             command.env(name, value);
         }
         command
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn run_terminal(&self, args: &[&str], input: &[u8]) -> Run {
+        use std::{fs::File, os::fd::FromRawFd as _};
+
+        let mut master = -1;
+        let mut slave = -1;
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        assert_eq!(opened, 0);
+        let mut master = unsafe { File::from_raw_fd(master) };
+        let slave = unsafe { File::from_raw_fd(slave) };
+        let mut child = self
+            .command(&self.path, args, &[])
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::from(slave))
+            .spawn()
+            .unwrap();
+        master.write_all(input).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() > deadline {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("thencee {args:?} didn't finish on the terminal");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let mut output = String::new();
+        // After the slave closes, a Linux pty can answer EIO instead of EOF.
+        let _ = master.read_to_string(&mut output);
+        Run {
+            code: status.code().unwrap_or(1),
+            stdout: output,
+            stderr: String::new(),
+        }
     }
 
     pub fn run_with(&self, cwd: &Path, args: &[&str], variables: &[(&str, &str)]) -> Run {

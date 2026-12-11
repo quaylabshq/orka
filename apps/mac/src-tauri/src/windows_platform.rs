@@ -71,41 +71,9 @@ fn fixed_drive(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn validate_relative_path(relative: &str) -> io::Result<()> {
-    for part in relative.split('/') {
-        let stem = part
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .trim_end_matches(' ');
-        let stem = stem.to_ascii_uppercase();
-        let numbered_device = stem
-            .strip_prefix("COM")
-            .or_else(|| stem.strip_prefix("LPT"))
-            .is_some_and(|suffix| {
-                matches!(
-                    suffix,
-                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-                )
-            });
-        if part.is_empty()
-            || part.ends_with(['.', ' '])
-            || part.chars().any(|ch| {
-                ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*')
-            })
-            || matches!(
-                stem.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            )
-            || numbered_device
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Unsupported Windows file name",
-            ));
-        }
-    }
-    Ok(())
+fn validate_relative_path(relative: &str) -> io::Result<()> {
+    orka_core::paths::validate_windows_name(relative)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
 pub(crate) fn file_identity(path: &Path) -> io::Result<(u64, u64)> {

@@ -40,7 +40,7 @@ pub fn approve(skill: &str, project: Option<&str>, json: bool) -> Result<Output>
             "The current sign-in does not grant access to this project.",
         ));
     }
-    let snapshot = snapshot::fetch(&signed.api, &project)?;
+    let snapshot = snapshot::fetch(&signed.api, &project, signed.saved_session())?;
     approvals::approve(
         &signed.api.server,
         &account,

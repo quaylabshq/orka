@@ -41,7 +41,7 @@ impl Cache {
             .take(size + 1)
             .read_to_end(&mut bytes)
             .ok()?;
-        (bytes.len() as u64 == size && files::digest(&bytes) == hash).then_some(bytes)
+        orka_sync::blob_matches(&bytes, hash, size).then_some(bytes)
     }
 
     pub fn write(&self, hash: &str, bytes: &[u8]) {

@@ -1,7 +1,7 @@
 //! Exact script versions and approval markers shared by thencee and Orka.
 
+use orka_core::digest;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -48,13 +48,6 @@ fn script(path: &str, executable: bool) -> bool {
                         | "toml"
                 )
             })
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 pub fn fingerprint(manifest: &Manifest<'_>) -> String {
@@ -111,4 +104,42 @@ pub fn resource_manifest(resource: &serde_json::Value) -> Manifest<'_> {
                 )
             }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_to_the_shared_crate_preserves_existing_approval_markers() {
+        let scope = [
+            "https://orka.example.test",
+            "account",
+            "project",
+            "resource",
+        ];
+        let home = Path::new("home");
+        let before = manifest([
+            ("SKILL.md", "old-prose", false),
+            ("scripts/run.py", "old-digest", false),
+        ]);
+        let after = manifest([
+            ("SKILL.md", "new-prose", false),
+            ("scripts/run.py", "old-digest", false),
+        ]);
+        let stored = home
+            .join(".thencee/skill-approvals")
+            .join("6b6fa8bd3777680181a9984c7a618af8e66e335d2068592487c59eb06546a2b4");
+        for scripts in [&before, &after] {
+            assert_eq!(
+                marker(home, scope, &fingerprint(scripts), "approved"),
+                stored
+            );
+        }
+        let changed = manifest([("scripts/run.py", "new-digest", false)]);
+        assert_ne!(
+            marker(home, scope, &fingerprint(&changed), "approved"),
+            stored
+        );
+    }
 }

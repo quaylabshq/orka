@@ -6,6 +6,10 @@ license = "GPL-3.0-only"
 repository = "https://github.com/whysosaket/orka"
 default-run = "portable-workspace-mac"
 
+[workspace]
+members = ["crates/orka-core", "crates/orka-sync"]
+resolver = "2"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -37,6 +41,8 @@ zeroize = "1"
 zstd = { version = "0.14.3", default-features = false }
 ignore = "0.4"
 notify = "8.2"
+orka-core = { path = "crates/orka-core" }
+orka-sync = { path = "crates/orka-sync" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri = { version = "2", features = ["macos-private-api"] }

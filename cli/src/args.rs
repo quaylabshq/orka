@@ -2,7 +2,16 @@
 
 use crate::commands;
 use crate::error::{may_hold_secret, Error, Result};
+use crate::hooks::Provider;
 use std::ffi::OsString;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DaemonAction {
+    Install,
+    Status,
+    Uninstall,
+    Run,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -16,6 +25,7 @@ pub enum Command {
     },
     Logout,
     Status,
+    OnlyMe(commands::OnlyMeAction),
     Link {
         project: Option<String>,
     },
@@ -31,6 +41,11 @@ pub enum Command {
         skill: String,
         project: Option<String>,
     },
+    Daemon(DaemonAction),
+    Hook {
+        install: bool,
+        provider: Provider,
+    },
     Share {
         path: String,
         project: Option<String>,
@@ -42,6 +57,7 @@ pub enum Command {
         target: String,
         project: Option<String>,
         out: Option<String>,
+        native: Option<String>,
     },
 }
 
@@ -59,6 +75,8 @@ Commands:
                     Sign in with a ticket from an assistant connected to Hosted MCP
   logout            Revoke this machine's sign-in and forget it
   status            Show the sign-in, its access and expiry, and linked checkouts
+  only-me [status | review | off]
+                    View or change automatic Only me saving for your account
   link [--project <id>]
                     Bind the current Git checkout to a project
   pull              Write the project's shared memory, instructions, skills and plans
@@ -66,12 +84,16 @@ Commands:
                     Sync through Orka or refresh a linked checkout
   approve <skill> [--project <id>]
                     Approve the current scripts in a shared skill
+  daemon <install | status | uninstall>
+                    Manage background sync for this user's linked checkouts
+  hook install|remove claude|codex
+                    Manage a local prompt hook for the linked checkout
   share <path> [--project <id>]
                     Share one memory, instruction file, skill folder or plan
   join <invite link | token>
                     Preview a project invite and open it in the browser to join
-  open <handoff link | session ID> [--project <id>] [--out <file>]
-                    Save a browser handoff or a team session as Markdown
+  open <handoff link | session ID> [--project <id>] [--out <file> | --native <provider>]
+                    Save a Markdown handoff or make a native Team session copy
 
 Options:
   --json            Print machine-readable JSON
@@ -87,27 +109,32 @@ pub fn help(command: Option<&str>) -> String {
         Some("login") => "Usage: thencee login --ticket <ticket> [--server <origin>] [--label <text>] [--replace]\n\nSwaps a single-use ticket from your assistant for a 30-day credential and keeps it\nin the system keychain. --server defaults to THENCEE_SERVER or https://api.tryorka.ai.\n--replace switches to a different account or server.\n",
         Some("logout") => "Usage: thencee logout\n\nRevokes the stored credential on the server and removes it from this machine.\nLinked checkouts are kept.\n",
         Some("status") => "Usage: thencee status\n\nShows the server, account, access, expiry and linked checkouts. Works offline\nwith the last known state.\n",
+        Some("only-me") => "Usage: thencee only-me [status | review | off]\n\nStatus shows the account’s automatic Only me setting. Review asks for your\nchoice in a terminal. Off stops automatic saves across your devices.\n",
         Some("link") => "Usage: thencee link [--project <id>]\n\nBinds the current Git checkout to a project. Without --project, thencee finds the\nproject by the checkout's Git remote.\n",
         Some("pull") => "Usage: thencee pull\n\nWrites the linked project's shared memory, instructions, skills and plans into\nthis checkout. Files you changed are kept; incoming versions go next to them.\n",
         Some("sync") => "Usage: thencee sync [--project <id>] [--server <origin>] [--account <id>] [--full] [--wait <seconds>]\n\nSyncs through the installed Orka app, without opening a window. Without the app,\nrefreshes the current linked checkout. Use --full to fetch all files again.\nThe optional --wait controls how long Orka waits for another operation.\n",
         Some("approve") => "Usage: thencee approve <skill> [--project <id>]\n\nAsks for terminal confirmation before approving a shared skill's current scripts.\nUses the linked checkout's project unless you specify another granted project.\nUse the name or resource ID listed by thencee pull or sync.\n",
+        Some("daemon") => "Usage: thencee daemon <install | status | uninstall>\n\nManages background sync for your linked checkouts on a machine without Orka.\nUses the sign-in saved by thencee login. Install again after switching accounts\nor moving this thencee executable.\n",
+        Some("hook") => "Usage: thencee hook install|remove claude|codex\n\nInstalls or removes the provider's local prompt hook in this linked checkout.\nRun thencee pull or sync to refresh authorized project memory locally.\n",
         Some("share") => "Usage: thencee share <path> [--project <id>]\n\nShares one file or skill folder with the linked project, or with --project.\nNeeds a sign-in that can save changes.\n",
         Some("join") => "Usage: thencee join <invite link | token>\n\nShows the invite's project, role and expiry, opens the join page in your browser,\nand says what to do next. Joining happens in the browser; thencee never joins\nfor you. It prints the link too, in case the page doesn't show. A bare token goes\nto THENCEE_SERVER, the signed-in server or https://api.tryorka.ai.\n",
-        Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file>]\n\nSaves a browser handoff link's prompt, or a team session as a handoff, for a new\nconversation with your assistant. A link needs no sign-in; a session needs one\nthat includes sessions, and its project: the linked checkout's, or --project.\nIn a linked checkout it saves to .thencee/handoffs/ and never replaces a file.\n--out saves to that file instead; otherwise it prints the Markdown. A session's\nstarter prompt prints last.\n",
+        Some("open") => "Usage: thencee open <handoff link | session ID> [--project <id>] [--out <file> | --native <codex|claude>]\n\nSaves a browser handoff link's prompt, or a team session as a Markdown handoff,\nfor a new conversation with your assistant. A link needs no sign-in. A session\nneeds a sign-in with session access and its project from the checkout or --project.\nIn a linked checkout a handoff saves to .thencee/handoffs/ and preserves earlier files.\n--out saves to the named Markdown file. On a machine without Orka, --native\nmakes a new local Codex or Claude Code session from a Team session\nin the current Git checkout. It prints the resume command.\n",
         _ => USAGE,
     };
     text.into()
 }
 
-const COMMANDS: [&str; 10] = [
-    "login", "logout", "status", "link", "pull", "sync", "approve", "share", "join", "open",
+const COMMANDS: [&str; 13] = [
+    "login", "logout", "status", "only-me", "link", "pull", "sync", "approve", "daemon", "hook",
+    "share", "join", "open",
 ];
-const VALUE_OPTIONS: [&str; 7] = [
+const VALUE_OPTIONS: [&str; 8] = [
     "--ticket",
     "--server",
     "--label",
     "--project",
     "--out",
+    "--native",
     "--account",
     "--wait",
 ];
@@ -192,6 +219,16 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
         },
         "logout" => Command::Logout,
         "status" => Command::Status,
+        "only-me" => Command::OnlyMe(match rest.first().map(String::as_str) {
+            None | Some("status") => commands::OnlyMeAction::Status,
+            Some("review") => commands::OnlyMeAction::Review,
+            Some("off") => commands::OnlyMeAction::Off,
+            _ => {
+                return Err(Error::usage(
+                    "Use `thencee only-me status`, `review` or `off`.",
+                ))
+            }
+        }),
         "link" => Command::Link {
             project: options.value("--project")?,
         },
@@ -210,6 +247,25 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
                 .ok_or_else(|| missing(&name, "<skill>"))?,
             project: options.value("--project")?,
         },
+        "daemon" => Command::Daemon(match rest.first().map(String::as_str) {
+            Some("install") => DaemonAction::Install,
+            Some("status") => DaemonAction::Status,
+            Some("uninstall") => DaemonAction::Uninstall,
+            Some("run") => DaemonAction::Run,
+            _ => return Err(missing(&name, "install, status, or uninstall")),
+        }),
+        "hook" => {
+            let install = match rest.first().map(String::as_str) {
+                Some("install") => true,
+                Some("remove") => false,
+                _ => return Err(missing(&name, "install or remove")),
+            };
+            let provider = rest
+                .get(1)
+                .and_then(|value| Provider::parse(value))
+                .ok_or_else(|| missing(&name, "claude or codex"))?;
+            Command::Hook { install, provider }
+        }
         "join" => Command::Join {
             link: rest
                 .first()
@@ -223,6 +279,7 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
                 .ok_or_else(|| missing(&name, "a handoff link or session ID"))?,
             project: options.value("--project")?,
             out: options.value("--out")?,
+            native: options.value("--native")?,
         },
         _ => Command::Share {
             path: rest
@@ -232,10 +289,11 @@ pub fn parse(raw: impl IntoIterator<Item = OsString>) -> Result<Args> {
             project: options.value("--project")?,
         },
     };
-    let expected = usize::from(matches!(
-        name.as_str(),
-        "share" | "join" | "open" | "approve"
-    ));
+    let expected = match name.as_str() {
+        "hook" => 2,
+        "share" | "join" | "open" | "approve" | "only-me" | "daemon" => 1,
+        _ => 0,
+    };
     if rest.len() > expected {
         // Another link would hold its token, so it isn't repeated.
         return Err(Error::usage(match name.as_str() {
@@ -437,6 +495,7 @@ mod tests {
                 target: "s".into(),
                 project: Some("p".into()),
                 out: Some("a.md".into()),
+                native: None,
             }
         );
         for words in [

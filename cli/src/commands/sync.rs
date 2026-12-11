@@ -61,27 +61,32 @@ pub fn sync(mut options: SyncOptions, json: bool) -> Result<Output> {
         ));
     }
     let started = Instant::now();
-    let mut output = pull::receive(&root, &link, &signed, &account, json, options.full)?;
+    let mut output = pull::receive(&root, &link, &signed, &account, json, options.full, || {
+        Ok(())
+    })?;
     output.json["service"] = json!(server);
     output.json["account"] = json!(account);
     output.json["mode"] = json!("checkout");
     output.json["durationMs"] = json!(elapsed(started));
-    report_checkout(&mut signed, &link.project_id, &output);
+    if report_supported(&signed) {
+        if let Ok(device) = signed.device() {
+            report_checkout(&signed, &device, &link.project_id, &output);
+        }
+    }
     Ok(output)
 }
 
 /// A report is informational. Older servers and devices that cannot register
 /// still finish their local sync. It does not turn a pull into a contribution.
-fn report_checkout(signed: &mut Signed, project: &str, output: &Output) {
-    if !signed
+pub(super) fn report_supported(signed: &Signed) -> bool {
+    signed
         .api
         .get("/v2/instance")
         .is_ok_and(|instance| instance["syncHeartbeat"] == 1)
-    {
-        return;
-    }
-    let Ok(device) = signed.device() else { return };
-    if super::share::register_device(signed, &device).is_err() {
+}
+
+pub(super) fn report_checkout(signed: &Signed, device: &str, project: &str, output: &Output) {
+    if super::share::register_device(signed, device).is_err() {
         return;
     }
     let held = output.json["held"].as_array().map_or(0, Vec::len);
@@ -182,20 +187,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
             "This thencee sign-in has no matching project to sync.",
         ));
     }
-    // The desktop does not accept a filtered manifest or a download-only flag.
-    // A grant cannot authorize a native full pass if it excludes its work.
-    if grant["write"] != true
-        || grant["personal"] != true
-        || !grant["kinds"].as_array().is_some_and(|kinds| {
-            ["memory", "skill", "session", "plan"]
-                .iter()
-                .all(|kind| kinds.iter().any(|allowed| allowed == *kind))
-        })
-    {
-        return Err(Error::failed(
-            "This thencee sign-in cannot authorize the full Orka desktop sync. Its grant must allow writes, sessions, skills, memories, plans, and Only me items.",
-        ));
-    }
+    require_desktop_grant(&grant)?;
     let binary = found.headless_binary()?;
     let version = Command::new(&binary)
         .env_remove("THENCEE_TOKEN")
@@ -214,11 +206,19 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
         )));
     }
 
+    super::only_me::review_before_desktop_sync(&signed.api, &grant, json)?;
+
     let mut reports = Vec::new();
     let mut failure = None;
     let mut held = Vec::new();
     let mut notice = Vec::new();
     for project in projects {
+        // Waiting for a terminal choice or an earlier pass can take time. The
+        // desktop uses its own credential, so the CLI must check before each pass.
+        if let Err(error) = check_project_grant(&mut signed, &account, &project) {
+            failure = Some(error);
+            break;
+        }
         let mut command = Command::new(&binary);
         command.env_remove("THENCEE_TOKEN").args([
             "--orka-sync",
@@ -255,7 +255,7 @@ fn delegate(found: Found, options: SyncOptions, wait: Option<u16>, json: bool) -
                 continue;
             };
             let approved = if approvals::terminal(json) {
-                snapshot::fetch(&signed.api, &project)
+                snapshot::fetch(&signed.api, &project, signed.saved_session())
                     .and_then(|snapshot| {
                         approvals::prompt_for_desktop(
                             &server,
@@ -336,7 +336,63 @@ fn live_grant(signed: &mut Signed, account: &str) -> Result<Value> {
             "The live thencee sign-in is for a different account.",
         ));
     }
+    if signed
+        .saved_session()
+        .is_some_and(|saved| !saved.matches_confirmation(&live))
+    {
+        return Err(mismatch(
+            "The live thencee credential differs from the saved sign-in.",
+        ));
+    }
     Ok(live["grant"].clone())
+}
+
+fn check_project_grant(signed: &mut Signed, account: &str, project: &str) -> Result<()> {
+    let grant = live_grant(signed, account)?;
+    if let Some(previous) = signed.saved_session() {
+        if !config::load()?
+            .session
+            .as_ref()
+            .is_some_and(|current| current.same_sign_in(previous))
+        {
+            return Err(mismatch(
+                "The saved thencee sign-in changed before the desktop pass.",
+            ));
+        }
+    }
+    let target =
+        Uuid::parse_str(project).map_err(|_| Error::failed("Invalid desktop project ID."))?;
+    if !grant["projectIds"].as_array().is_some_and(|ids| {
+        ids.iter()
+            .any(|id| id.as_str().and_then(|id| Uuid::parse_str(id).ok()) == Some(target))
+    }) {
+        return Err(Error::failed(
+            "This thencee sign-in no longer grants access to the project.",
+        ));
+    }
+    require_desktop_grant(&grant)
+}
+
+fn require_desktop_grant(grant: &Value) -> Result<()> {
+    // The native pass can drain queued writes. It also uses the desktop's
+    // unfiltered Team feed and Only me state.
+    if grant["write"] != true {
+        return Err(Error::failed(
+            "This thencee sign-in is read-only. A full Orka desktop sync can send queued edits. In Orka, open this project and choose Sync now.",
+        ));
+    }
+    if grant["personal"] != true
+        || !grant["kinds"].as_array().is_some_and(|kinds| {
+            ["memory", "skill", "session", "plan"]
+                .iter()
+                .all(|kind| kinds.iter().any(|allowed| allowed == *kind))
+        })
+    {
+        return Err(Error::failed(
+            "This thencee sign-in cannot authorize the full Orka desktop sync. The pass reads Team sessions, skills, memories, plans, and Only me items. In Orka, open this project and choose Sync now.",
+        ));
+    }
+    Ok(())
 }
 
 fn project_report(row: &Value) -> Value {
