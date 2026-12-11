@@ -508,7 +508,7 @@ fn download(
                         return None;
                     }
                     let bytes = fs::read(&path).ok()?;
-                    (bytes.len() as u64 == size && digest(&bytes) == hash).then_some(bytes)
+                    orka_sync::blob_matches(&bytes, hash, size).then_some(bytes)
                 })
                 .or_else(|| policy.cache?.read(hash, size));
             if let Some(bytes) = reused {

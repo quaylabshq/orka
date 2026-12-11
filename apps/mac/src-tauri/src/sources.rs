@@ -178,29 +178,8 @@ pub fn start_source_sync(id: String, source_id: String) -> Result<()> {
 
 const PIN_MISMATCH: &str = "This folder does not match the source's saved Git repository. Choose the matching checkout, or ask a project owner to use Reset Git repository in Settings → Source folders.";
 
-fn linked_keys(repository: &Value) -> Vec<String> {
-    repository["cloneUrl"]
-        .as_str()
-        .into_iter()
-        .chain(
-            repository["previousCloneUrls"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str),
-        )
-        .filter_map(key_for_remote)
-        .collect()
-}
-
-fn matches_pin(pinned: &str, repository: &Value, keys: &[String]) -> bool {
-    if repository["cloneUrl"].is_string() {
-        let linked = linked_keys(repository);
-        linked.iter().any(|key| key == pinned) && linked.iter().any(|key| keys.contains(key))
-    } else {
-        keys.iter().any(|key| key == pinned)
-    }
-}
+pub(crate) use orka_core::sources::is_active_source;
+use orka_core::sources::{has_repository, linked_keys, matches_pin};
 
 fn check_pin(source: &Value, remotes: &Result<Vec<String>>) -> Result<()> {
     let Some(pinned) = source["remoteKey"].as_str() else {
@@ -303,14 +282,6 @@ fn current_repository_remote(source: &Value, remotes: &Result<Vec<String>>) -> b
 
 pub(crate) fn matches_current_remote(source: &Value, root: &Path) -> bool {
     current_repository_remote(source, &remote_keys(root))
-}
-
-fn has_repository(source: &Value) -> bool {
-    source["remoteKey"].is_string() || source["repository"]["cloneUrl"].is_string()
-}
-
-pub(crate) fn is_active_source(source: &Value) -> bool {
-    source["removedAt"].is_null() && source["mergedIntoSourceId"].is_null()
 }
 
 fn same_repository(source: &Value, remotes: &Result<Vec<String>>) -> bool {

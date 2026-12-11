@@ -17,7 +17,6 @@ mod layout;
 mod memory;
 mod paths;
 mod resources;
-mod skill_scripts;
 mod snapshot;
 mod sources;
 #[cfg(test)]

@@ -4,7 +4,6 @@
 
 use crate::credentials::Secret;
 use crate::error::{Error, Result};
-use crate::files::digest;
 use reqwest::{
     blocking::{Client, Response},
     Method,
@@ -267,8 +266,8 @@ impl Api {
             .take(size + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| self.unreachable())?;
-        if bytes.len() as u64 != size || digest(&bytes) != hash {
-            return Ok(Err("Downloaded blob failed verification".into()));
+        if !orka_sync::blob_matches(&bytes, hash, size) {
+            return Ok(Err(orka_sync::BLOB_VERIFICATION_ERROR.into()));
         }
         Ok(Ok(bytes))
     }

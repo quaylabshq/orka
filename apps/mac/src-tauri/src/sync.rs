@@ -369,8 +369,8 @@ async fn fetched_blob<T>(
         ));
     }
     let bytes = response.bytes().await.map_err(|_| "Blob download failed")?;
-    if bytes.len() as u64 != size || db::digest(&bytes) != hash {
-        return Err("Downloaded blob failed verification".into());
+    if !orka_sync::blob_matches(&bytes, hash, size) {
+        return Err(orka_sync::BLOB_VERIFICATION_ERROR.into());
     }
     consume(&bytes)
 }
@@ -1547,9 +1547,9 @@ fn materialize_install(
     let mut b = crate::repair::binding(db, resource, indexer::binding(db, id)?)?;
     let original_binding = b.clone();
     if kind == "skill" {
-        let scripts = crate::skill_scripts::resource_manifest(resource);
+        let scripts = orka_sync::skill_scripts::resource_manifest(resource);
         if resource["deleted"] != true && !scripts.is_empty() {
-            let fingerprint = crate::skill_scripts::fingerprint(&scripts);
+            let fingerprint = orka_sync::skill_scripts::fingerprint(&scripts);
             let previously_approved = b["approvedSkillScripts"]["projectId"] == project_id
                 && b["approvedSkillScripts"]["fingerprint"] == fingerprint;
             if !reviewed
@@ -1948,7 +1948,7 @@ fn shared_script_approval(
     let Ok(service) = db::validate_url(service.trim()) else {
         return Ok(false);
     };
-    let path = crate::skill_scripts::marker(
+    let path = orka_sync::skill_scripts::marker(
         &db::home()?,
         [
             service.as_str().trim_end_matches('/'),
@@ -1959,7 +1959,7 @@ fn shared_script_approval(
         fingerprint,
         "approved",
     );
-    Ok(crate::skill_scripts::approved(&path))
+    Ok(orka_sync::skill_scripts::approved(&path))
 }
 pub(crate) fn progress(
     db: &rusqlite::Connection,
@@ -5650,12 +5650,12 @@ mod queue_tests {
         }
         assert_eq!(indexer::binding(&db, &id).unwrap()["base"]["revision"], 1);
         let approvals = |resource| {
-            crate::skill_scripts::marker(
+            orka_sync::skill_scripts::marker(
                 &root,
                 [service, &owner, &project_id, &id],
-                &crate::skill_scripts::fingerprint(&crate::skill_scripts::resource_manifest(
-                    resource,
-                )),
+                &orka_sync::skill_scripts::fingerprint(
+                    &orka_sync::skill_scripts::resource_manifest(resource),
+                ),
                 "approved",
             )
         };

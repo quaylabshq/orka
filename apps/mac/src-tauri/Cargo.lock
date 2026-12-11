@@ -2889,6 +2889,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "orka-core"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sha2 0.11.0",
+ "url",
+]
+
+[[package]]
+name = "orka-sync"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "orka-core",
+ "serde_json",
+]
+
+[[package]]
 name = "pango"
 version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3111,6 +3129,8 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "orka-core",
+ "orka-sync",
  "png 0.18.1",
  "rand 0.10.3",
  "regex",

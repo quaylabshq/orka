@@ -7,8 +7,9 @@ use crate::{
     error::{Error, Result},
     files,
     layout::{Kind, Unit},
-    paths, skill_scripts,
+    paths,
 };
+use orka_sync::skill_scripts;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -3,6 +3,7 @@
 //! (`sources::too_broad`), and keeping pulled files out of commits.
 
 use crate::error::{Error, Result};
+#[cfg(test)]
 use crate::files::digest;
 use crate::paths::{canonical, display};
 use std::{
@@ -168,41 +169,9 @@ fn remote_urls(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
     Ok((origin, other))
 }
 
-/// Mirrors `discovery::normalize_remote`.
-pub fn normalize_remote(raw: &str) -> Option<String> {
-    let raw = raw.trim().trim_end_matches('/').trim_end_matches(".git");
-    let url = if raw.contains("://") {
-        reqwest::Url::parse(raw).ok()?
-    } else {
-        let (host, path) = raw.split_once(':')?;
-        reqwest::Url::parse(&format!("ssh://{}/{}", host.rsplit('@').next()?, path)).ok()?
-    };
-    if !["https", "http", "ssh", "git"].contains(&url.scheme()) {
-        return None;
-    }
-    let mut host = url.host_str()?.to_lowercase();
-    let path = url.path().trim_matches('/').trim_end_matches(".git");
-    let path = if host == "github.com" {
-        path.to_lowercase()
-    } else {
-        path.to_string()
-    };
-    if let Some(port) = url
-        .port()
-        .filter(|port| !matches!((url.scheme(), *port), ("ssh", 22) | ("git", 9418)))
-    {
-        host = format!("{host}:{port}");
-    }
-    if path.is_empty() {
-        return None;
-    }
-    Some(format!("{host}/{path}"))
-}
-
-/// Mirrors `discovery::key_for_remote`.
-pub fn key_for_remote(url: &str) -> Option<String> {
-    normalize_remote(url).map(|value| digest(format!("orka-remote-v1:{value}").as_bytes()))
-}
+pub use orka_core::sources::key_for_remote;
+#[cfg(test)]
+use orka_core::sources::normalize_remote;
 
 /// The checkout's remote keys, as `discovery::remote_keys` computes them,
 /// and its main key, as `discovery::remote_key` does.

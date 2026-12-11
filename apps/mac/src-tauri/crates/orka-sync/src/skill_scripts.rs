@@ -1,7 +1,7 @@
 //! Exact script versions and approval markers shared by thencee and Orka.
 
+use orka_core::digest;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
@@ -48,13 +48,6 @@ fn script(path: &str, executable: bool) -> bool {
                         | "toml"
                 )
             })
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 pub fn fingerprint(manifest: &Manifest<'_>) -> String {

@@ -1,0 +1,13 @@
+[package]
+name = "orka-sync"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+orka-core = { path = "../orka-core" }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

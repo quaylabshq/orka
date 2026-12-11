@@ -1,16 +1,11 @@
 use crate::db::{self, Result};
+pub use orka_core::paths::is_env_path;
 use serde_json::{json, Value};
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
 };
 use walkdir::WalkDir;
-pub fn is_env_path(raw: &str) -> bool {
-    raw.split(['/', '\\']).any(|part| {
-        let name = part.to_ascii_lowercase();
-        name == ".env" || name.starts_with(".env.") || name.ends_with(".env")
-    })
-}
 pub fn reject_env_files(files: &[Value]) -> Result<()> {
     if files
         .iter()
@@ -44,30 +39,11 @@ pub fn check_skill_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 pub fn safe_relative(raw: &str) -> Result<PathBuf> {
-    let p = Path::new(raw);
-    if raw.is_empty()
-        || raw.contains('\\')
-        || raw.chars().any(char::is_control)
-        || p.is_absolute()
-        || p.components().any(|c| !matches!(c, Component::Normal(_)))
-    {
-        return Err("Unsafe relative path".into());
-    }
-    #[cfg(windows)]
-    crate::windows_platform::validate_relative_path(raw).map_err(|error| error.to_string())?;
-    Ok(p.into())
+    orka_core::paths::safe_relative(raw).map_err(|error| error.to_string())
 }
+
 pub(crate) fn portable_relative(path: &Path) -> Result<String> {
-    let mut names = Vec::new();
-    for component in path.components() {
-        let Component::Normal(name) = component else {
-            return Err("Unsafe relative path".into());
-        };
-        names.push(name.to_str().ok_or("Unsupported file name encoding")?);
-    }
-    let relative = names.join("/");
-    safe_relative(&relative)?;
-    Ok(relative)
+    orka_core::paths::portable_relative(path).map_err(|error| error.to_string())
 }
 
 fn blocked_directory(metadata: &fs::Metadata) -> bool {
