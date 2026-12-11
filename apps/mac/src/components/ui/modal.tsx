@@ -14,6 +14,7 @@ interface DialogEvents {
   onCloseAutoFocus?: (event: Event) => void;
   onKeyDownCapture?: React.KeyboardEventHandler<HTMLDivElement>;
   dismissOnBackdrop?: boolean;
+  backdropClassName?: string;
 }
 
 export interface ModalProps extends DialogEvents {
@@ -155,6 +156,7 @@ function DialogFrame({
   onCloseAutoFocus,
   onKeyDownCapture,
   dismissOnBackdrop = false,
+  backdropClassName = "",
 }: DialogEvents & {
   onClose: () => void;
   className: string;
@@ -188,7 +190,7 @@ function DialogFrame({
           }
         >
           <motion.div
-            className="overlay-backdrop"
+            className={`overlay-backdrop ${backdropClassName}`.trim()}
             initial={reduced ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={transition}
