@@ -1060,8 +1060,9 @@ test("onboarding records one confirmed folder attachment after leaving progress"
     (await calls(page))
       .filter(({ command }) => command === "record_desktop_usage")
       .flatMap(({ args }) =>
-        (args.events as string[]).filter((event) =>
-          event.startsWith("feature:"),
+        (args.events as string[]).filter(
+          (event) =>
+            event === "source_connected" || event.startsWith("feature:"),
         ),
       );
   expect(await features()).toEqual([]);
@@ -1072,7 +1073,7 @@ test("onboarding records one confirmed folder attachment after leaving progress"
     confirm();
     confirm();
   });
-  await expect.poll(features).toEqual(["feature:source_connected"]);
+  await expect.poll(features).toEqual(["source_connected"]);
 });
 
 test("a failed profile save preserves edits and does not advance", async ({
