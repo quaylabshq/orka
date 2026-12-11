@@ -90,6 +90,12 @@ jobs:
         if: inputs.package == 'full' && !matrix.musl
         with:
           node-version-file: .node-version
+      - uses: ./.github/actions/setup
+        if: inputs.package == 'full' && !matrix.musl
+      - name: Build assets required by the Rust desktop crate
+        if: inputs.package == 'full' && !matrix.musl
+        working-directory: apps/mac
+        run: bun run build
       - name: Install the musl C compiler
         if: matrix.musl
         run: |
