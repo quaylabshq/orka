@@ -612,7 +612,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## golang.org/x/net v0.62.0 — LICENSE
+## golang.org/x/net v0.64.0 — LICENSE
 
 ```text
 Copyright 2009 The Go Authors.
@@ -644,7 +644,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/sync v0.24.0 — LICENSE
+## golang.org/x/sync v0.25.0 — LICENSE
 
 ```text
 Copyright 2009 The Go Authors.
@@ -676,7 +676,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-## golang.org/x/text v0.43.0 — LICENSE
+## golang.org/x/text v0.44.0 — LICENSE
 
 ```text
 Copyright 2009 The Go Authors.
