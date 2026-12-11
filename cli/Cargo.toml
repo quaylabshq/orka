@@ -42,7 +42,10 @@ security-framework = "3"
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
 # To keep thencee's output handles from the browser that `join` starts.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+] }
 
 # The Secret Service over zbus, in Rust: no libdbus to link, so the static
 # musl builds work. The `vendored` libdbus fails to link for aarch64 musl.
