@@ -12,7 +12,6 @@ import {
 import { RepositoryRequests } from "../projects/repository-connections.js";
 import { invoke } from "../platform/product-command.js";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   KnowledgeRole,
   Project,
@@ -21,6 +20,7 @@ import type {
 } from "../../types.js";
 import {
   governanceCall,
+  useGovernanceCatalog,
   type GovernanceCatalog,
 } from "../access/project-permissions.js";
 import { Button } from "../ui/button.js";
@@ -36,7 +36,6 @@ import { Modal } from "../ui/modal.js";
 import { LoadingRegion } from "../ui/loading-region.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { SettingsHeading } from "./settings-shared.js";
-import { useWorkspaceScope } from "../platform/workspace-cache.js";
 import { actionableRequest, visibleRequest } from "../../lib/features.js";
 
 export const sampleMembers: ProjectMember[] = [
@@ -232,62 +231,12 @@ export function SettingsMembers({
       governanceCall<T>(action, { projectId, ...input }),
     [projectId],
   );
-  const scope = useWorkspaceScope();
-  const client = useQueryClient();
   const stored = state.governance?.find(
     (entry) => entry.projectId === projectId,
   )?.catalog as Partial<GovernanceCatalog> | undefined;
-  const catalog = useQuery({
-    queryKey: ["governance-catalog", scope, projectId],
-    queryFn: async () => {
-      const catalog = await call<GovernanceCatalog>("catalog");
-      if (!Array.isArray(catalog.members))
-        throw new Error("The service returned an invalid member list.");
-      return { ...catalog, requests: catalog.requests ?? [] };
-    },
-    refetchOnMount: "always",
-  });
-  const { refetch } = catalog;
-  const revision = useRef([scope, projectId, project.policyRevision]);
-  useEffect(() => {
-    const [previousScope, id, value] = revision.current;
-    revision.current = [scope, projectId, project.policyRevision];
-    if (
-      previousScope !== scope ||
-      id !== projectId ||
-      value === project.policyRevision
-    )
-      return;
-    const filters = {
-      queryKey: ["governance-catalog", scope, projectId],
-      exact: true,
-    };
-    let active = true;
-    void client.cancelQueries(filters).then(() => {
-      if (active) void client.refetchQueries({ ...filters, type: "active" });
-    });
-    return () => {
-      active = false;
-    };
-  }, [client, scope, projectId, project.policyRevision]);
-  const [extended, setExtended] = useState(false);
-  useEffect(() => {
-    if (!catalog.isFetching) return;
-    const timer = setTimeout(() => setExtended(true), 8000);
-    return () => {
-      clearTimeout(timer);
-      setExtended(false);
-    };
-  }, [catalog.isFetching]);
-  const query = {
-    data: catalog.data ?? null,
-    loading: catalog.isFetching,
-    error: catalog.error ? String(catalog.error) : "",
-    extended,
-    refresh: () => refetch(),
-  };
+  const query = useGovernanceCatalog(projectId, project.policyRevision);
   const members =
-    catalog.data?.members ??
+    query.data?.members ??
     (Array.isArray(stored?.members) ? stored.members : null);
   const pendingInvites = query.data?.pendingInvites ?? [];
   const requests = (query.data?.requests ?? []).filter(
@@ -564,7 +513,7 @@ export function SettingsMembers({
           </ul>
         </section>
       )}
-      {query.error && members && (
+      {query.result.error && members && (
         <p role="alert">
           Couldn’t refresh members.{" "}
           <Button onClick={() => void query.refresh()}>Retry</Button>
