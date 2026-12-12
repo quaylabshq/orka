@@ -1,5 +1,5 @@
 import { setSharingMode } from "./fixtures/sharing-mode.js";
-import { test, expect, type Page } from "./support/test.js";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 
 test.describe("Retina artwork", () => {
@@ -80,6 +80,8 @@ async function fixture(
     blocked?: boolean;
     backgroundFailure?: boolean;
     backgroundError?: string;
+    /** Background registration waits for `window.resolveBackground()`. */
+    pauseBackground?: boolean;
     background?: boolean;
     connected?: boolean;
     location?: boolean;
@@ -483,6 +485,10 @@ async function fixture(
               if (options.backgroundFailure && args.enabled)
                 throw new Error(
                   "Enable Orka in macOS Login Items to start the sync service",
+                );
+              if (options.pauseBackground && args.enabled)
+                await new Promise((resolve) =>
+                  Object.assign(window, { resolveBackground: resolve }),
                 );
               background = args.enabled;
               return {};
@@ -1641,6 +1647,73 @@ test("fetching uses the Figma progress overlay and can finish without a fake per
   await page.evaluate(() => (window as any).resolveDiscovery());
   await expect(
     page.getByText("0 of 7 selected", { exact: true }),
+  ).toBeVisible();
+});
+
+/** Presses the pointer on the backdrop beside the dialog. */
+async function pressBeside(page: Page, dialog: Locator) {
+  const box = (await dialog.boundingBox())!;
+  await page.mouse.click(Math.max(8, box.x / 2), box.y + box.height / 2);
+}
+
+test("the project search overlay ignores outside presses and Escape while scanning", async ({
+  page,
+}) => {
+  await fixture(page, { step: "discover", pauseDiscovery: true });
+  await page
+    .getByRole("button", { name: "Find my projects", exact: true })
+    .click();
+  const progress = page.getByRole("dialog", { name: "Fetching your projects" });
+  await expect(progress).toBeVisible();
+  await pressBeside(page, progress);
+  await expect(progress).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(progress).toBeVisible();
+  await page.waitForFunction(() => "resolveDiscovery" in window);
+  await page.evaluate(() => (window as any).resolveDiscovery());
+  await expect(progress).toHaveCount(0);
+});
+
+test("the sync progress overlay ignores outside presses", async ({ page }) => {
+  await fixture(page, { step: "select", pauseSync: true });
+  await page.getByRole("button", { name: "Proceed", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Start Syncing", exact: true })
+    .click();
+  const progress = page.getByRole("dialog", { name: "Syncing your projects" });
+  await expect(progress).toBeVisible();
+  await pressBeside(page, progress);
+  await expect(progress).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "View sync progress", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("the background sync dialog ignores outside presses, and Escape while enabling", async ({
+  page,
+}) => {
+  await fixture(page, { step: "background", pauseBackground: true });
+  const dialog = page.getByRole("dialog", { name: "Keep projects synced" });
+  await expect(dialog).toBeVisible();
+  await pressBeside(page, dialog);
+  await expect(dialog).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Enable background sync", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("button", { name: "Not now", exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  expect(
+    (await calls(page))
+      .filter((call) => call.command === "background_agent")
+      .map((call) => call.args.enabled),
+  ).toEqual([true]);
+  await page.evaluate(() => (window as any).resolveBackground());
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "Invite teammates", exact: true }),
   ).toBeVisible();
 });
 
