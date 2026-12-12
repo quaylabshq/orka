@@ -326,12 +326,13 @@ test("a row's context menu paints over an active toast, and Escape closes the me
   await addSkillsCheckbox(page, "Code review").check();
   await button(popover, "Add 1 skill").click();
   await expect(popover).toHaveCount(0);
-  const toast = page.locator("[data-orka-toast]");
+  const toast = page.getByRole("status").filter({ hasText: "Code review" });
   await expect(toast).toBeVisible();
   // An inactive app holds the toast's timer.
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  // Right-click the list just left of the toast, clear of its icon, so the menu opens across it.
   const box = (await toast.boundingBox())!;
-  await page.mouse.click(box.x - 40, box.y + 8, { button: "right" });
+  await page.mouse.click(box.x - 80, box.y, { button: "right" });
   const menu = page.getByRole("menu", { name: "skill actions", exact: true });
   await expect(menu).toBeVisible();
   expect(await paintsOver(menu, toast)).toEqual([true, true]);

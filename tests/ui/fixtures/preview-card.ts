@@ -3,6 +3,10 @@ import { expect, type Locator, type Page } from "../support/test.js";
 /** The hover preview card, found at page level so it does not depend on where the card is mounted. */
 export const previewCard = (page: Page) => page.getByRole("tooltip");
 
+/** Moves focus forward; WebKit, like Safari, needs Option for Tab to reach buttons. */
+export const tab = (page: Page, browserName: string) =>
+  page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+
 /** The scrolling list body that every list row's preview card stays inside. */
 export const listBody = (page: Page) => page.locator(".resource-index-body");
 

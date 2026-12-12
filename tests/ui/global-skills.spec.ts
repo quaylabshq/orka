@@ -1,6 +1,11 @@
 import { test, expect, type Page } from "./support/test.js";
 import { AxeBuilder } from "@axe-core/playwright";
 import { expectPreviewOf, previewCard } from "./fixtures/preview-card.js";
+import {
+  addSkillsButton as trigger,
+  addSkillsCheckbox as pick,
+  addSkillsPopover as popover,
+} from "./fixtures/skills-index.js";
 
 async function fixture(page: Page, mode = "normal") {
   await page.addInitScript((mode) => {
@@ -443,15 +448,6 @@ async function fixture(page: Page, mode = "normal") {
   await page.getByRole("button", { name: /^Skills/ }).click();
 }
 
-const trigger = (page: Page) =>
-  page.getByRole("button", { name: /^Add (global )?skills$/i });
-const popover = (page: Page) =>
-  page.getByRole("dialog", { name: "Add global skills", exact: true });
-const pick = (page: Page, name: string) =>
-  popover(page).getByRole("checkbox", {
-    name: `Select skill: ${name}`,
-    exact: true,
-  });
 const rows = (page: Page) => page.locator(".index-table tbody tr");
 const calls = (page: Page, name: string) =>
   page.evaluate(

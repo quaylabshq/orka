@@ -11,6 +11,7 @@ import {
   listBody,
   previewCard,
   settled,
+  tab,
 } from "./fixtures/preview-card.js";
 
 /**
@@ -61,9 +62,6 @@ const hoverOpen = async (
 
 /** Long enough for a hover preview to have opened, measured from one that did. */
 const outwait = (page: Page, hover: number) => page.waitForTimeout(hover * 2);
-
-const tab = (page: Page, browserName: string) =>
-  page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
 
 const sessions = async (page: Page, count?: number) => {
   await timePreviews(page);

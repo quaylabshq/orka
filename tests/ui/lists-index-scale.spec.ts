@@ -3,6 +3,7 @@ import { listsIndexFixture, type ListsScene } from "./fixtures/lists-index.js";
 import {
   expectPreviewOf,
   previewCard as peek,
+  tab,
 } from "./fixtures/preview-card.js";
 
 const title = (page: Page, name: string) =>
@@ -65,9 +66,6 @@ const nextSnapshot = async (page: Page) => {
       ),
   );
 };
-
-const tab = (page: Page, browserName: string) =>
-  page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
 
 const peekWait = 600;
 
