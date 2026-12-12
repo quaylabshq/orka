@@ -513,7 +513,7 @@ export function SettingsMembers({
           </ul>
         </section>
       )}
-      {query.result.error && members && (
+      {query.result.error && query.result.isFetchedAfterMount && members && (
         <p role="alert">
           Couldn’t refresh members.{" "}
           <Button onClick={() => void query.refresh()}>Retry</Button>
