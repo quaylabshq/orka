@@ -644,3 +644,12 @@ export async function listsIndexFixture(page: Page, scene: ListsScene = {}) {
   }, scene);
   await page.goto("/");
 }
+
+/** Opens Plans for a scene whose shared plans are restricted, and returns the access pill. */
+export async function restrictedPlansPill(page: Page) {
+  await listsIndexFixture(page, { access: "hidden" });
+  await page.getByRole("button", { name: /^Plans/ }).click();
+  return page
+    .getByRole("group", { name: "plans tools" })
+    .getByRole("button", { name: "Restricted", exact: true });
+}
