@@ -87,7 +87,7 @@ export function MembersPage({
 }) {
   const {
     data: catalog,
-    result: { error: loadError },
+    error: loadError,
     reload: load,
   } = useGovernanceCatalog(project.id, project.policyRevision);
   const [member, setMember] = useState<string | null>(null);
@@ -95,9 +95,7 @@ export function MembersPage({
   const [actionError, setError] = useState("");
   const error =
     actionError ||
-    (loadError
-      ? `Could not load members and permissions. ${String(loadError)}`
-      : "");
+    (loadError ? `Could not load members and permissions. ${loadError}` : "");
   const setMessage = useToastNotice();
   const [removing, setRemoving] = useState<string | null>(null);
   const call = useCallback(
