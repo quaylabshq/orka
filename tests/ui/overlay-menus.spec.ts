@@ -10,8 +10,12 @@ import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 // Shift+F10 and focus return after Escape are pinned in resource-context-menu.spec.ts, Control-click
 // and dismissing a menu by clicking another row in lists-index.spec.ts, submenu ArrowRight in
 // item-menu.test.tsx and a nested menu closing before its picker in project-context-menu.spec.ts.
-// Not pinned: right-clicking a second row while a row's context menu is open leaves no menu open
-// today, because the first menu's focus return to its row dismisses the second.
+// Right-clicking a second row while a row's context menu is open leaves no menu open today, with
+// focus on the second row's name. That outcome is pinned below so a change in either direction is
+// noticed and decided, not slipped in.
+// Today a click in either menu cannot reach the row (the context menu renders outside the row's React
+// tree and the actions cell stops clicks), so the click half of the propagation test guards that
+// structure; its key half also guards the menus' own key handling.
 
 const row = (page: Page, name: string) =>
   page
@@ -45,6 +49,18 @@ test("right-clicking a row while another row's … menu is open opens the row's 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(opener(page, "pr-polish")).toBeFocused();
+});
+
+test("right-clicking a row while another row's context menu is open leaves no menu open and focuses the row clicked", async ({
+  page,
+}) => {
+  await skillsIndexFixture(page);
+  await rightClick(page, "code-review");
+  await expect(skillMenu(page)).toBeVisible();
+  await rightClick(page, "pr-polish");
+  await expect(opener(page, "pr-polish")).toBeFocused();
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(skillOpened(page)).toHaveCount(0);
 });
 
 test("clicks and keys inside an open menu stay in the menu and never reach the row", async ({
