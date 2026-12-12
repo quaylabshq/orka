@@ -252,15 +252,17 @@ test("filter checkboxes keep the menu open so several can be chosen", async ({
   await expect(filter(page)).toContainText("1");
 });
 
-test("clicking a text field outside an open menu closes the menu and keeps focus in the field", async ({
+test("pressing a text field outside an open menu closes the menu as the press starts and keeps focus in the field", async ({
   page,
 }) => {
   await skillsIndexFixture(page);
   const search = page.getByRole("searchbox", { name: "Search skills" });
   await sort(page).click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await search.click();
+  await search.hover();
+  await page.mouse.down();
   await expect(page.getByRole("menu")).toHaveCount(0);
+  await page.mouse.up();
   await expect(search).toBeFocused();
   await page.keyboard.type("re");
   await expect(search).toHaveValue("re");

@@ -6,7 +6,7 @@ export const previewCard = (page: Page) => page.getByRole("tooltip");
 /** The scrolling list body that every list row's preview card stays inside. */
 export const listBody = (page: Page) => page.locator(".resource-index-body");
 
-/** Waits for the element's own entry motion so its box is final. */
+/** Waits for the element's own running motion, entry or exit, so its box and presence are final. */
 export const settled = (element: Locator) =>
   element.evaluate((node) =>
     Promise.all(

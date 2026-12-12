@@ -9,6 +9,7 @@ import { skillFixture, detail } from "./fixtures/skill-detail.js";
 import { settingsFixture } from "./fixtures/settings.js";
 import { restrictedPlansPill } from "./fixtures/lists-index.js";
 import { syncAttentionFixture } from "./fixtures/sync-attention.js";
+import { settled } from "./fixtures/preview-card.js";
 
 // Popover behaviour that must survive a change of primitives: how each opens, where focus lands,
 // where it goes back to, and what dismisses it. Elements are found by role and name only.
@@ -53,14 +54,21 @@ test("Add skills opens by pointer and keyboard into its search and Escape return
   }
 });
 
-test("Add skills closes on an outside press without taking focus back to its trigger", async ({
+test("Add skills closes when an outside press ends, without taking focus back to its trigger", async ({
   page,
 }) => {
   await skillsIndexFixture(page);
   await addSkills(page).click();
-  await expect(addSkillsPopover(page)).toBeVisible();
-  await page.getByRole("heading", { name: "Skills", level: 1 }).click();
-  await expect(addSkillsPopover(page)).toHaveCount(0);
+  const popover = addSkillsPopover(page);
+  await expect(popover).toBeVisible();
+  await page.getByRole("heading", { name: "Skills", level: 1 }).hover();
+  await page.mouse.down();
+  // Unlike a menu, the popover stays open while the button is held, also past any exit motion.
+  await expect(popover).toBeVisible();
+  await settled(popover);
+  await expect(popover).toBeVisible();
+  await page.mouse.up();
+  await expect(popover).toHaveCount(0);
   await expectFocusOnPage(page);
 });
 
