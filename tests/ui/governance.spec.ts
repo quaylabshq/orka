@@ -336,7 +336,7 @@ async function fixture(
                         fail: () => reject(new Error("Network unavailable")),
                       });
                     });
-                  if (mode === "held-catalog")
+                  if (mode === "held-catalog" || (window as any).holdCatalog)
                     await new Promise<void>((resolve) => {
                       ((window as any).finishMemberLoads ??= []).push(resolve);
                     });
@@ -623,6 +623,44 @@ test("Settings Members opens activity logs, paginates, and returns to Members", 
   await expect(
     settings.getByRole("heading", { name: "Members", exact: true }),
   ).toBeVisible();
+});
+
+test("revisiting Reviews, Members and activity logs shows the last content while it refreshes", async ({
+  page,
+}) => {
+  await fixture(page);
+  const toDecide = rowButton(section(page, "To decide"), "Sample skill");
+  await expect(toDecide).toBeVisible();
+  await toMembers(page);
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const members = settings.getByRole("list").getByRole("listitem");
+  await expect(members).toHaveCount(2);
+  await settings
+    .getByRole("button", { name: "View logs", exact: true })
+    .click();
+  const logs = page.getByRole("region", { name: "Activity logs", exact: true });
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+
+  await page.evaluate(() => {
+    (window as unknown as { holdCatalog: boolean }).holdCatalog = true;
+  });
+  const reads = (await calls(page, "catalog")).length;
+  const loading = (scope: Locator) =>
+    scope.getByRole("status").filter({ hasText: /^Loading/ });
+  await page.getByRole("button", { name: "Reviews", exact: true }).click();
+  await expect(toDecide).toBeVisible();
+  await expect(loading(reviews(page))).toHaveCount(0);
+  await expect
+    .poll(async () => (await calls(page, "catalog")).length)
+    .toBeGreaterThan(reads);
+  await toMembers(page);
+  await expect(members).toHaveCount(2);
+  await expect(loading(settings)).toHaveCount(0);
+  await settings
+    .getByRole("button", { name: "View logs", exact: true })
+    .click();
+  await expect(logs).toContainText("Saket Rao approved Mira Shah's request");
+  await expect(loading(management(page))).toHaveCount(0);
 });
 
 test("historical encrypted sharing entries stay hidden in reviews and activity", async ({

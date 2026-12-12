@@ -1971,6 +1971,29 @@ test("slow loading stays inert, announces once, permits navigation, and ignores 
   await expect(settings.getByRole("listitem")).toHaveCount(0);
 });
 
+test("a revisited settings section shows the last content while it refreshes", async ({
+  page,
+}) => {
+  const settings = await settingsFixture(page);
+  const memories = settings.getByRole("combobox", {
+    name: "Member default memory access",
+    exact: true,
+  });
+  await button(settings, "Permissions").click();
+  await expect(memories).toHaveText("Reader");
+  await button(settings, "General").click();
+  await page.evaluate(() => {
+    (window as any).settingsControls.delay = 60_000;
+  });
+  await button(settings, "Permissions").click();
+  await expect(memories).toHaveText("Reader");
+  await expect(memories).toBeEnabled();
+  await expect(settings.locator('[aria-busy="true"]')).toHaveCount(0);
+  await expect(
+    settings.getByRole("status").filter({ hasText: /^Loading/ }),
+  ).toHaveCount(0);
+});
+
 test("initial errors end loading and Retry restores real rows", async ({
   page,
 }, info) => {
