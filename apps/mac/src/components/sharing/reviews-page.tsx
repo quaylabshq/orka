@@ -331,15 +331,21 @@ export function ReviewsPage({
       )
       .sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
   );
+  const revision = `${project.policyRevision}:${requestState}`;
   const {
     data: catalog,
-    result: { isError, isPending, errorUpdateCount },
-    reload: load,
-  } = useGovernanceCatalog(
-    project.id,
-    `${project.policyRevision}:${requestState}`,
-  );
-  const loadFailed = isError || (isPending && errorUpdateCount > 0);
+    result: { isError, isPending, isFetchedAfterMount },
+    reload,
+  } = useGovernanceCatalog(project.id, revision);
+  const [refreshFailedAt, setRefreshFailedAt] = useState<string>();
+  const load = useCallback(async () => {
+    const latest = await reload();
+    setRefreshFailedAt(undefined);
+    return latest;
+  }, [reload]);
+  const loadFailed =
+    refreshFailedAt === revision ||
+    ((isError || isPending) && isFetchedAfterMount);
   const focusView = useRef<ReviewsView | null>(null);
   useEffect(() => {
     if (!destination) return;
@@ -369,11 +375,13 @@ export function ReviewsPage({
       setBusy(false);
     }
   };
+  const refreshWorkspace = () =>
+    onRefresh().catch(() => setRefreshFailedAt(revision));
   const retry = async () => {
     if (busy) return;
     setBusy(true);
     await load()
-      .then(onRefresh)
+      .then(refreshWorkspace)
       .catch(() => {})
       .finally(() => setBusy(false));
   };
