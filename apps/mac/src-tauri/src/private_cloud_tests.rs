@@ -1741,3 +1741,36 @@ async fn a_skill_folder_git_tracks_gets_no_copy_and_no_exclude_rule() {
     let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
     assert!(!exclude.contains("skills/notes"), "{exclude}");
 }
+
+#[tokio::test]
+async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+    ]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The author shared it, and the team's version has changed since.
+    let shared = "---\nname: notes\ndescription: The team's version.\n---\n";
+    let resource = json!({
+        "resourceId":notes["id"],"projectId":f.project["id"],"kind":"skill","source":"shared",
+        "logicalPath":"notes","title":"notes","revision":2,"deleted":false,"access":{"mode":"read"},
+        "files":[{
+            "path":"SKILL.md","hash":db::blob(shared.as_bytes()).unwrap(),
+            "size":shared.len(),"executable":false,
+        }],
+    });
+    sync::materialize(&db, &f.project, &resource).unwrap();
+    for folder in [".agents", ".claude"] {
+        let skill = f.root.join(folder).join("skills/notes/SKILL.md");
+        assert_eq!(fs::read_to_string(skill).unwrap(), shared);
+    }
+    assert!(!private_cloud::delivery::delivered(notes["id"].as_str().unwrap()).unwrap());
+}

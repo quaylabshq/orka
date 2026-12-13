@@ -704,6 +704,33 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
     Ok(remaining)
 }
 
+/// Makes way for a Team skill in `paths`: removes the delivered copies there
+/// that still hold what delivery installed, so the team's version installs. A
+/// copy changed on this machine stays for review, as other local files do.
+pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
+    let original = read_ledger()?;
+    let mut ledger = original.clone();
+    let folders: Vec<Value> = paths.iter().map(|path| json!(path)).collect();
+    for (id, entry) in &original {
+        if !entry["paths"]
+            .as_array()
+            .is_some_and(|known| known.iter().any(|path| folders.contains(path)))
+        {
+            continue;
+        }
+        let remaining = remove_copies(db, entry)?;
+        if remaining.is_empty() {
+            ledger.remove(id);
+        } else if let Some(entry) = ledger.get_mut(id) {
+            entry["paths"] = json!(remaining);
+        }
+    }
+    if ledger != original {
+        write_ledger(&ledger)?;
+    }
+    Ok(())
+}
+
 /// Takes everything delivered to this account and service off this machine,
 /// and the skill copies other accounts left behind.
 pub(crate) fn withdraw(owner: &str, origin: &str) -> Result<()> {

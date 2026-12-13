@@ -1872,6 +1872,8 @@ fn materialize_install(
                 root.join(".agents/skills").join(&name),
                 root.join(".claude/skills").join(&name),
             ];
+            // A Team skill takes the place of an Only me copy delivered there.
+            crate::private_cloud::delivery::yield_to_team(db, &paths)?;
             guard_unbound_destinations(&b, resource, &root, &paths)?;
             packages::install_mirrors(db, project, id, &paths, files)?;
             paths
