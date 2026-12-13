@@ -156,6 +156,20 @@ fn projects_here(db: &Connection) -> Result<BTreeMap<String, Value>> {
     .collect())
 }
 
+/// The connected folders of the projects delivery reaches. A change to them
+/// has the account's items listed again, so a folder connected since the last
+/// listing gets its skills at the next sync.
+pub(crate) fn folders(db: &Connection) -> Result<Value> {
+    let mut folders: Vec<Value> = projects_here(db)?
+        .values()
+        .flat_map(sources::views)
+        .filter(|view| view["path"].is_string())
+        .map(|view| json!([view["id"], view["sourceId"], view["path"]]))
+        .collect();
+    folders.sort_by_key(Value::to_string);
+    Ok(json!(folders))
+}
+
 async fn deliver_memories(
     owner: &str,
     origin: &str,

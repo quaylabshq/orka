@@ -542,8 +542,10 @@ pub(crate) async fn reconcile(
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
     // Automatic sharing waits for the first listing, so each sync tries until
     // one succeeds. After that, a failed listing waits as long as a successful
-    // one before the next try.
+    // one before the next try, unless the connected folders changed since.
+    let folders = delivery::folders(db)?;
     if listing["complete"] == true
+        && listing["folders"] == folders
         && last.is_some_and(|at| {
             chrono::Utc::now().signed_duration_since(at)
                 < chrono::Duration::minutes(LISTING_MINUTES)
@@ -553,6 +555,7 @@ pub(crate) async fn reconcile(
     }
     let started = db::now();
     listing["listedAt"] = json!(started);
+    listing["folders"] = folders;
     db::set(db, LISTING, &listing)?;
     let items = match saved_items(owner, origin).await {
         Ok(items) => items,

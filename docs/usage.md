@@ -353,7 +353,8 @@ appear in the Library, where you can open and remove them.
 
 On such a service, your Only me memories and skills follow you to every Mac
 signed in to your account, for the projects that Mac has. Orka checks for them
-when it syncs, at most once every 15 minutes. A memory joins the context that
+when it syncs, at most once every 15 minutes, and at the next sync after you
+connect or disconnect a folder. A memory joins the context that
 hooks add to your prompts in its project, marked **Only me**. Orka doesn't
 write it into your repository or your assistants' memory files. A skill
 installs into the repository you saved it from, if that Mac has it connected,
