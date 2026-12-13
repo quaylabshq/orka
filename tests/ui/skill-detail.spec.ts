@@ -699,13 +699,14 @@ test("loading content keeps known metadata and disables content-dependent action
   page,
 }) => {
   await skillFixture(page, { open: false });
+  await expect.poll(() => calls(page, "inspect_resource")).toHaveLength(1);
+  await page.evaluate(() => {
+    (window as any).slowInspect = "SKILL.md";
+  });
   await page.locator(".index-table tbody tr").first().hover();
   await expect(page.locator(".index-table").getByRole("tooltip")).toContainText(
     "Act on an issue-investigate report",
   );
-  await page.evaluate(() => {
-    (window as any).slowInspect = "SKILL.md";
-  });
   await page.locator(".index-table tbody tr").first().click();
   const view = detail(page);
   await expect(view.locator(".skill-content-skeleton")).toBeVisible();
@@ -742,13 +743,14 @@ test("failed inspection preserves a summary already read in the collection", asy
   page,
 }) => {
   await skillFixture(page, { open: false });
+  await expect.poll(() => calls(page, "inspect_resource")).toHaveLength(1);
+  await page.evaluate(() => {
+    (window as any).failInspect = "SKILL.md";
+  });
   await page.locator(".index-table tbody tr").first().hover();
   const summary = page.locator(".index-table-peek-description");
   await expect(summary).toContainText("Act on an issue-investigate report");
   const description = await summary.textContent();
-  await page.evaluate(() => {
-    (window as any).failInspect = "SKILL.md";
-  });
   await page.locator(".index-table tbody tr").first().click();
   await expect(detail(page).locator(".reader-state-title")).toHaveText(
     "Couldn’t load SKILL.md",
