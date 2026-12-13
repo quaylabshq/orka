@@ -785,7 +785,7 @@ test("the collection summary and the open skill share one read of its metadata",
   ]);
 });
 
-test("hovering a skill row reads its SKILL.md for the reader, so opening it reads nothing again", async ({
+test("hovering a skill row reads its SKILL.md for the reader but not its local path, so opening it reads nothing again", async ({
   page,
 }) => {
   await skillFixture(page, { open: false });
@@ -793,6 +793,11 @@ test("hovering a skill row reads its SKILL.md for the reader, so opening it read
   await expect.poll(reads).toHaveLength(1);
   await page.locator(".index-table tbody tr").first().hover();
   await expect.poll(reads).toHaveLength(2);
+  expect(
+    (await calls(page, "resource_command")).filter(
+      (args: { action: string }) => args.action === "paths",
+    ),
+  ).toEqual([]);
   const warmed = await reads();
   await page.evaluate(() => {
     (window as any).slowInspect = "SKILL.md";
