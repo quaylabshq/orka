@@ -1393,7 +1393,7 @@ for (const size of [
         exact: true,
       });
       await files.click();
-      await expect(filesMenu).toHaveCSS("animation-duration", "0.16s");
+      await expect(filesMenu).toHaveCSS("animation-duration", "0.15s");
       await filesMenu
         .getByRole("button", { name: "references/tokens.md" })
         .click();
