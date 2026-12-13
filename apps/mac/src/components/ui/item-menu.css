@@ -26,11 +26,13 @@
   border-radius: var(--radius-detail);
   outline: none;
   cursor: default;
+  transition: background-color var(--motion-duration-150) var(--motion-ease);
 }
 
 .item-menu-action[data-highlighted],
 .item-menu-action[data-state="open"] {
   background: var(--surface-tertiary);
+  transition: none;
 }
 
 .item-menu-action[data-disabled] {
