@@ -785,6 +785,26 @@ test("the collection summary and the open skill share one read of its metadata",
   ]);
 });
 
+test("hovering a skill row reads its SKILL.md for the reader, so opening it reads nothing again", async ({
+  page,
+}) => {
+  await skillFixture(page, { open: false });
+  const reads = () => calls(page, "inspect_resource");
+  await expect.poll(reads).toHaveLength(1);
+  await page.locator(".index-table tbody tr").first().hover();
+  await expect.poll(reads).toHaveLength(2);
+  const warmed = await reads();
+  await page.evaluate(() => {
+    (window as any).slowInspect = "SKILL.md";
+  });
+  await page.locator(".index-table tbody tr").first().click();
+  await expect(
+    detail(page).getByRole("article", { name: "Rendered Markdown" }),
+  ).toContainText("Issue follow-up");
+  await expect(detail(page).locator(".skill-content-skeleton")).toHaveCount(0);
+  expect(await reads()).toEqual(warmed);
+});
+
 test("a file that has never been read does not invent a description", async ({
   page,
 }) => {
