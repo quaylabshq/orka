@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 #[path = "private_capture.rs"]
 pub(crate) mod capture;
+#[path = "private_delivery.rs"]
+pub(crate) mod delivery;
 
 const ITEMS: &str = "/v2/cloud/private-items";
 const FILED: &str = "/v2/cloud/private-items/projects";
@@ -512,10 +514,10 @@ fn unfiled(db: &Connection, items: &[Value]) -> Result<BTreeMap<String, Vec<Stri
     Ok(projects)
 }
 
-/// Refreshes this Mac's list of the account's Only me items and files the ones
-/// saved before projects, on a service that files them. The list is reused for
-/// a while between syncs. It also notes whether the service keeps Only me
-/// items, so automatic sharing waits for their first listing.
+/// Refreshes this Mac's list of the account's Only me items, files the ones
+/// saved before projects, on a service that files them, and delivers them. The
+/// list is reused for a while between syncs. It also notes whether the service
+/// keeps Only me items, so automatic sharing waits for their first listing.
 pub(crate) async fn reconcile(
     db: &Connection,
     capabilities: &Value,
@@ -529,7 +531,7 @@ pub(crate) async fn reconcile(
         db::set(db, LISTING, &listing)?;
     }
     if !one_space {
-        return Ok(());
+        return delivery::withdraw(owner, origin);
     }
     let last = listing["listedAt"]
         .as_str()
@@ -548,7 +550,15 @@ pub(crate) async fn reconcile(
     let started = db::now();
     listing["listedAt"] = json!(started);
     db::set(db, LISTING, &listing)?;
-    let items = saved_items(owner, origin).await?;
+    let items = match saved_items(owner, origin).await {
+        Ok(items) => items,
+        Err(error) => {
+            if delivery::refused(&error) {
+                delivery::withdraw(owner, origin)?;
+            }
+            return Err(error);
+        }
+    };
     if crate::host::get().standalone_project().is_none() {
         for (project, ids) in unfiled(db, &items)? {
             for ids in ids.chunks(FILED_LIMIT) {
@@ -564,7 +574,18 @@ pub(crate) async fn reconcile(
             }
         }
     }
-    record_listing(db, owner, origin, &ids(&items), &started)
+    record_listing(db, owner, origin, &ids(&items), &started)?;
+    delivery::deliver(owner, origin, &items).await
+}
+
+/// Has the next sync list the account's Only me items again.
+fn relist(db: &Connection) -> Result<()> {
+    let mut listing = db::get(db, LISTING)?;
+    if listing["listedAt"].is_null() {
+        return Ok(());
+    }
+    listing["listedAt"] = Value::Null;
+    db::set(db, LISTING, &listing)
 }
 
 fn ids(items: &[Value]) -> BTreeSet<String> {
@@ -712,14 +733,24 @@ pub(crate) async fn bulk_command(
             let allow = input
                 .and_then(|value| value["allowMcpRead"].as_bool())
                 .ok_or("Choose whether to allow read-only MCP access")?;
-            sync::api_at(
+            let result = sync::api_at(
                 owner,
                 origin,
                 "PUT",
                 SETTINGS,
                 Some(&json!({"allowMcpRead": allow})),
             )
-            .await
+            .await;
+            if result.is_ok() {
+                let db = check_account(owner, origin)?;
+                // A pause takes delivered memories out of prompts on this Mac
+                // at once. Either way, the next sync delivers anew.
+                if !allow {
+                    delivery::clear_memories(&db)?;
+                }
+                relist(&db)?;
+            }
+            result
         } else {
             sync::api_at(owner, origin, "GET", SETTINGS, None).await
         };

@@ -1287,3 +1287,209 @@ async fn a_service_without_only_me_items_shares_automatically_at_once() {
         1
     );
 }
+
+fn listed(items: Vec<Value>) -> (&'static str, Value, u16, Value) {
+    (
+        "GET /v2/cloud/private-items?limit=100&cursor=",
+        Value::Null,
+        200,
+        json!({ "items": items }),
+    )
+}
+
+fn reads_allowed(allowed: bool) -> (&'static str, Value, u16, Value) {
+    (
+        "GET /v2/cloud/private-cloud-settings",
+        Value::Null,
+        200,
+        json!({ "allowMcpRead": allowed }),
+    )
+}
+
+/// An Only me item as the service lists it, and the read of it in full.
+fn only_me(
+    project: &Value,
+    kind: &str,
+    title: &str,
+    content: Value,
+) -> (Value, (&'static str, Value, u16, Value)) {
+    let id = uuid::Uuid::new_v4().to_string();
+    let item = json!({"id":id,"kind":kind,"title":title,"revision":1,"projectId":project});
+    let mut full = item.clone();
+    full["content"] = content;
+    (
+        item,
+        (
+            route(format!("GET /v2/cloud/private-items/{id}")),
+            Value::Null,
+            200,
+            full,
+        ),
+    )
+}
+
+fn stale_listing(db: &rusqlite::Connection) {
+    let mut listing = db::get(db, "privateItems").unwrap();
+    listing["listedAt"] = json!("2026-01-01T00:00:00Z");
+    db::set(db, "privateItems", &listing).unwrap();
+}
+
+const RELEASE_NOTE: &str = "Tag a release only after the notarization check passes.";
+
+fn prompt_context(f: &Fixture, prompt: &str) -> String {
+    let output = native::hook(
+        "codex",
+        json!({
+            "cwd":f.root,"hook_event_name":"UserPromptSubmit","prompt":prompt,
+            "session_id":uuid::Uuid::new_v4().to_string(),
+        }),
+    )
+    .unwrap();
+    output["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn an_only_me_memory_reaches_prompts_on_its_authors_machines_only() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, read) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let id = memory["id"].as_str().unwrap().to_owned();
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![memory]), reads_allowed(true), read]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let question = "When can I tag a release after notarization?";
+    let context = prompt_context(&f, question);
+    assert!(
+        context.contains(&format!(
+            "\nRelease checklist\n{}\n{RELEASE_NOTE}\n",
+            private_cloud::delivery::LABEL
+        )),
+        "{context}"
+    );
+    // It isn't the team's, so no session or handoff names it as a source.
+    let naming: Vec<Value> = db::rows(
+        &db,
+        "SELECT json_array(key) FROM meta WHERE instr(value, ?1) > 0
+           AND key NOT LIKE 'only-me-memories:%' AND key NOT LIKE 'contextDelivery:%'
+           AND key != 'privateItems'",
+        &[&id],
+    )
+    .unwrap();
+    assert_eq!(naming, Vec::<Value>::new());
+    // Another account signed in here gets none of it.
+    db::set(&db, "user", &json!(uuid::Uuid::new_v4().to_string())).unwrap();
+    assert!(!prompt_context(&f, question).contains(RELEASE_NOTE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_read_after_the_account_changed_is_not_delivered() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, (read, ..)) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let full = json!({
+        "id":memory["id"],"kind":"memory","title":"Release checklist","revision":1,
+        "projectId":f.project["id"],"content":{"text":RELEASE_NOTE},
+    });
+    let answer: Answer = std::sync::Arc::new(move |route| match route {
+        "GET /v2/cloud/private-cloud-settings" => json!({"allowMcpRead":true}),
+        route if route == read => {
+            // Someone else signs in on this Mac while the item is on its way.
+            let db = db::open().unwrap();
+            db::set(&db, "user", &json!(uuid::Uuid::new_v4().to_string())).unwrap();
+            full.clone()
+        }
+        _ => json!({"items":[memory]}),
+    });
+    let server = tokio::spawn(serve_routes(service.listener, answer, None));
+    let error = private_cloud::reconcile(&service.db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap_err();
+    server.abort();
+    assert_eq!(error, "Account or service changed. Reopen Settings.");
+    db::set(&service.db, "user", &json!(owner)).unwrap();
+    assert!(private_cloud::delivery::memories(&service.db, &f.project)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_pause_or_an_older_service_takes_only_me_memories_out_of_prompts() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (memory, read) = only_me(
+        &f.project["id"],
+        "memory",
+        "Release checklist",
+        json!({ "text": RELEASE_NOTE }),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let pause = (
+        "PUT /v2/cloud/private-cloud-settings",
+        json!({"allowMcpRead":false}),
+        200,
+        json!({"allowMcpRead":false}),
+    );
+    let (db, server) = service.expect(vec![
+        listed(vec![memory.clone()]),
+        reads_allowed(true),
+        read.clone(),
+        listed(vec![memory.clone()]),
+        reads_allowed(true),
+        read,
+        pause,
+        // The pause had the next sync list the items again, and nothing is read.
+        listed(vec![memory]),
+        reads_allowed(false),
+    ]);
+    let delivered = || {
+        private_cloud::delivery::memories(&db, &f.project)
+            .unwrap()
+            .len()
+    };
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(delivered(), 1);
+    // A service without Only me items delivers none.
+    private_cloud::reconcile(&db, &capabilities(false).3, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(delivered(), 0);
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(delivered(), 1);
+    private_cloud::bulk_command(
+        "set-private-mcp-access",
+        &owner,
+        &origin,
+        Some(&json!({"allowMcpRead":false})),
+    )
+    .await
+    .unwrap();
+    assert_eq!(delivered(), 0);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(delivered(), 0);
+}

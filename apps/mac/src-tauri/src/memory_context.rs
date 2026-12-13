@@ -413,8 +413,12 @@ fn scoped_entries(db: &Connection, project: &Value, cwd: &Path) -> db::Result<Ve
     Ok(scoped)
 }
 
+/// A decision the team accepted. An Only me decision stays its author's note,
+/// as a decision not yet shared does on the machine that made it.
 fn accepted(entry: &Entry) -> bool {
-    entry.resource["revision"].as_u64().unwrap_or(0) > 0 && entry.resource["local"] != true
+    entry.resource["revision"].as_u64().unwrap_or(0) > 0
+        && entry.resource["local"] != true
+        && entry.resource["onlyMe"] != true
 }
 
 fn pickup_prompt(prompt: &str) -> bool {
@@ -454,8 +458,12 @@ pub fn select(
     if !pickup && query.is_some() && query_terms.is_empty() {
         return Ok(vec![]);
     }
+    let mut entries = scoped_entries(db, project, cwd)?;
+    // The signed-in account's own Only me memories, which follow it to each
+    // machine. Team memories come first when they rank the same.
+    entries.extend(crate::private_cloud::delivery::memories(db, project)?);
     let mut ranked = Vec::new();
-    for mut entry in scoped_entries(db, project, cwd)? {
+    for mut entry in entries {
         let decision = parse_decision(&entry.text);
         if decision.is_some() && !accepted(&entry) {
             continue;

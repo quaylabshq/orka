@@ -53,20 +53,27 @@ pub(crate) fn prepare_context(
     for entry in memory_context::select(db, project, cwd, query, native_resume)? {
         let r = entry.resource;
         let resource_id = r["resourceId"].as_str().ok_or("Missing resource")?;
+        // An Only me memory has no file here, and as it isn't the team's, no
+        // shared session or handoff names it as a source.
+        let only_me = r["onlyMe"] == true;
         if fingerprints[resource_id].as_str() != Some(&entry.fingerprint) {
-            let path = if governed(project) {
-                root.join(".orka/memory/resources")
-                    .join(resource_id)
-                    .join("content.md")
+            let reference = if only_me {
+                crate::private_cloud::delivery::LABEL.to_owned()
             } else {
-                root.join(".orka/memory").join(packages::safe_relative(
-                    r["logicalPath"].as_str().ok_or("Missing memory path")?,
-                )?)
+                let path = if governed(project) {
+                    root.join(".orka/memory/resources")
+                        .join(resource_id)
+                        .join("content.md")
+                } else {
+                    root.join(".orka/memory").join(packages::safe_relative(
+                        r["logicalPath"].as_str().ok_or("Missing memory path")?,
+                    )?)
+                };
+                format!("Reference: {}", path.display())
             };
             let block = format!(
-                "\n{}\nReference: {}\n{}\n",
+                "\n{}\n{reference}\n{}\n",
                 r["title"].as_str().unwrap_or("Knowledge"),
-                path.display(),
                 entry.text
             );
             if limit.is_some_and(|limit| text.len() + block.len() > limit) {
@@ -75,7 +82,9 @@ pub(crate) fn prepare_context(
             fingerprints[resource_id] = json!(entry.fingerprint);
             text.push_str(&block);
         }
-        sources.push(json!(resource_id));
+        if !only_me {
+            sources.push(json!(resource_id));
+        }
     }
     for r in db::rows(db, "SELECT value FROM resources WHERE project=?", &[&id])? {
         if !crate::sources::matches(project, &r) {

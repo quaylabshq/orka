@@ -3187,7 +3187,9 @@ impl<'a> SyncPass<'a> {
         }
         crate::projects::merge_catalog(db, &projects)?;
         let origin = origin.as_str();
-        // Only me items are listed for the Library. A failure leaves the last list.
+        // Only me items are listed for the Library and delivered to this
+        // machine. A failure leaves the last list, and what was delivered
+        // unless the account can no longer read the items.
         let _ = crate::private_cloud::reconcile(db, &capabilities, owner, origin).await;
         if !standalone {
             crate::sources::backfill_remote_pins(db, &capabilities, |body| async move {
