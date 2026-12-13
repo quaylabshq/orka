@@ -1942,6 +1942,83 @@ fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
     }
 }
 #[test]
+fn operating_system_metadata_is_no_part_of_a_skill() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    let listed = |copy: &Path| -> Vec<String> {
+        let mut files: Vec<String> = walkdir::WalkDir::new(copy)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                let relative = entry.path().strip_prefix(copy).unwrap();
+                relative.to_string_lossy().into_owned()
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    // Finder's, Explorer's and an archive's own files are never shared,
+    // `Icon\r` included, whose name no shared path may have.
+    fs::create_dir_all(directory.join("__MACOSX")).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    for metadata in [".DS_Store", "Icon\r", "Thumbs.db", "__MACOSX/._SKILL.md"] {
+        fs::write(directory.join(metadata), "metadata").unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = &f.outbox()[0]["resource"]["files"];
+    assert_eq!(queued.as_array().unwrap().len(), 1);
+    assert_eq!(queued[0]["path"], "SKILL.md");
+    let accepted = f.accept(&f.resources()[0]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // Nor does a change to them change the skill.
+    fs::write(directory.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join("desktop.ini"), "Explorer").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // A revision that an older app shared with them installs without them,
+    // whatever their executable bits, and is no local change once it has.
+    let file = |path: &str, bytes: &[u8], executable: bool| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":executable});
+    let mut update = accepted.clone();
+    update["revision"] = json!(2);
+    update["files"] = json!([
+        file(".DS_Store", b"Finder", false),
+        file("SKILL.md", b"skill update", false),
+        file("__MACOSX/._SKILL.md", b"AppleDouble", false),
+        file("scripts/._run.sh", b"AppleDouble", true),
+    ]);
+    let id = update["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &update,
+    )
+    .unwrap();
+    sync::materialize(&f.db, &f.project, &update).unwrap();
+    for copy in [&directory, &mirror] {
+        assert_eq!(listed(copy), ["SKILL.md"]);
+        assert_eq!(
+            fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "skill update"
+        );
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+    indexer::discover_handoff_skills(&f.db, &f.project).unwrap();
+    let local = crate::local_resources::discovered_skill(&f.db, &f.project, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(local["revision"], 2);
+    assert!(local["localChanges"].is_null());
+}
+#[test]
 fn deleting_a_skill_mirror_produces_one_tombstone() {
     let f = Fixture::new();
     let directory = f.root.join(".agents/skills/test-skill");

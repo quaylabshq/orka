@@ -280,6 +280,10 @@ fn snapshot_skill_dir(path: &Path) -> Option<Vec<(String, FileStamp)>> {
         if !entry.file_type().is_file() {
             continue;
         }
+        // As `packages::directory` leaves it out, a change to metadata keeps the cache.
+        if orka_core::paths::is_os_metadata_path(entry.path().strip_prefix(path).ok()?) {
+            continue;
+        }
         packages::safe_relative(&rel).ok()?;
         let meta = entry.metadata().ok()?;
         let stamp = FileStamp::from_metadata(&meta)?;

@@ -132,6 +132,44 @@ fn governed_skills_install_and_update_automatically_and_bind_conflict_review_to_
 }
 
 #[test]
+fn operating_system_metadata_never_drafts_a_governed_skill() {
+    let f = governed_fixture();
+    let mut r = shared(&f, "skill", "reviewed-skill", "Approved skill\n");
+    // As an older app shared it, with Finder's file.
+    let finder = b"Finder";
+    r["files"].as_array_mut().unwrap().insert(
+        0,
+        json!({"path":".DS_Store","hash":db::blob(finder).unwrap(),"size":finder.len(),"executable":false}),
+    );
+    persist(&f, &r);
+    sync::materialize(&f.db, &f.project, &r).unwrap();
+    let copies = [
+        f.root.join(".agents/skills/reviewed-skill"),
+        f.root.join(".claude/skills/reviewed-skill"),
+    ];
+    for copy in &copies {
+        assert_eq!(
+            fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "Approved skill\n"
+        );
+        assert!(!copy.join(".DS_Store").exists());
+    }
+    let drafts = || db::rows(&f.db, "SELECT value FROM drafts", &[]).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(drafts().is_empty());
+    // Nor are Finder's and Explorer's own files a local edit.
+    fs::write(copies[0].join(".DS_Store"), "Finder").unwrap();
+    fs::write(copies[1].join("Thumbs.db"), "Explorer").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(drafts().is_empty());
+    assert!(f.outbox().is_empty());
+    assert_eq!(
+        indexer::binding(&f.db, r["resourceId"].as_str().unwrap()).unwrap()["installationState"],
+        "current"
+    );
+}
+
+#[test]
 fn install_preview_identifies_binary_only_updates_without_confusing_literal_text() {
     let f = governed_fixture();
     let mut r = shared(&f, "skill", "binary-preview", "Unchanged instructions\n");

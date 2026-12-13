@@ -551,6 +551,25 @@ pub(crate) fn instruction_allowed(
 pub fn manifest_hash(files: &Value) -> String {
     db::digest(files.to_string().as_bytes())
 }
+/// The hash of what a local copy of a `kind` item holds when it has these
+/// shared files: for a skill, all but the operating-system metadata, which
+/// its walk never finds and installs skip.
+pub fn local_manifest_hash(kind: &str, files: &Value) -> String {
+    if kind == "skill" {
+        manifest_hash(&crate::packages::skill_files(files))
+    } else {
+        manifest_hash(files)
+    }
+}
+/// Whether a local copy whose files hash to `hash` is unchanged since
+/// `recorded` noted it. A note of the shared revision `base` also holds for a
+/// skill's copy that has every file of it but its operating-system metadata.
+pub fn unchanged_since(kind: &str, hash: &str, recorded: &str, base: &Value) -> bool {
+    hash == recorded
+        || (kind == "skill"
+            && recorded == manifest_hash(base)
+            && hash == local_manifest_hash(kind, base))
+}
 pub fn queue(db: &rusqlite::Connection, project: &str, path: &str, value: &Value) -> Result<()> {
     crate::projects::require_sharing(db, project, crate::projects::queued_kind(path, value))?;
     db.execute(
@@ -1021,12 +1040,12 @@ fn collect_with_session(
                     .as_u64()
                     .zip(existing["revision"].as_u64())
                     .is_some_and(|(base, current)| base < current)
-                && manifest_hash(&json!(files)) == manifest_hash(&b["base"]["files"])
+                && manifest_hash(&json!(files)) == local_manifest_hash(kind, &b["base"]["files"])
             {
                 return Ok(());
             }
             if !files.is_empty()
-                && manifest_hash(&json!(files)) != manifest_hash(&existing["files"])
+                && manifest_hash(&json!(files)) != local_manifest_hash(kind, &existing["files"])
             {
                 if let Some(content) = content {
                     content.persist()?;
@@ -1097,7 +1116,7 @@ fn collect_with_session(
         .and_then(|index| b["guards"][index].as_str())
         .or_else(|| b["lastSeenHash"].as_str())
         .unwrap_or("");
-    let changed = hash != last;
+    let changed = !unchanged_since(kind, &hash, last, &b["base"]["files"]);
     if b["paths"].is_null() {
         b["paths"] = json!(&paths);
         b["base"] = json!({"resourceId":id,"revision":0,"files":[],"kind":kind,"source":source,"logicalPath":logical,"title":title,"owner":db::get(db,"user")?,"projectId":project_id,"deleted":false});
@@ -2715,6 +2734,9 @@ fn scan_source(
                     b["mirrorReview"] = json!(false);
                     db::upsert(db, "bindings", &id, project_id, &b)?;
                 }
+                let unchanged = |files: &Value, noted: &str| {
+                    unchanged_since("skill", &manifest_hash(files), noted, &base["files"])
+                };
                 let changed = copies
                     .iter()
                     .filter(|(path, files)| {
@@ -2725,16 +2747,18 @@ fn scan_source(
                             })
                             .and_then(|index| b["guards"][index].as_str())
                             .or_else(|| b["lastSeenHash"].as_str());
-                        guard.is_some_and(|h| manifest_hash(files) != h)
+                        guard.is_some_and(|h| !unchanged(files, h))
                     })
                     .collect::<Vec<_>>();
                 let selected_index = changed
                     .first()
                     .and_then(|(path, _)| copies.iter().position(|(p, _)| p == path))
                     .or_else(|| {
-                        copies
-                            .iter()
-                            .position(|(_, files)| b["lastSeenHash"] == manifest_hash(files))
+                        copies.iter().position(|(_, files)| {
+                            b["lastSeenHash"]
+                                .as_str()
+                                .is_some_and(|last| unchanged(files, last))
+                        })
                     })
                     .unwrap_or(0);
                 let selected = copies[selected_index].0.clone();
@@ -3558,7 +3582,7 @@ fn scan_source(
                     let mut next = b.clone();
                     if crate::sync::live_hash(&b, kind, &root)?
                         .iter()
-                        .any(|h| h != &manifest_hash(&base["files"]))
+                        .any(|h| h != &local_manifest_hash(kind, &base["files"]))
                     {
                         next["installationState"] = json!("locally_modified");
                         db::upsert(
