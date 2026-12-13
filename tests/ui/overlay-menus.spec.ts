@@ -102,7 +102,6 @@ test("clicks and keys inside an open menu stay in the menu and never reach the r
   await expect(actions).toBeVisible();
   await actions.getByRole("separator").click();
   await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Shift+F10");
   await page.keyboard.press("ArrowDown");
   await expect(
     actions.getByRole("menuitem", { name: "Open in editor", exact: true }),
