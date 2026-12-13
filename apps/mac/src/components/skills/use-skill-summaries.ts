@@ -42,9 +42,10 @@ const settledSummary = (
 };
 
 export function useSkillMetadata(skill: Resource, scope: string) {
+  const key = skill.kind === "skill" ? skillSummaryKey(skill) : "";
   const { data } = useQuery({
-    ...skillMarkdown(scope, skill.resourceId, skillSummaryKey(skill)),
-    enabled: skill.kind === "skill",
+    ...skillMarkdown(scope, skill.resourceId, key),
+    enabled: Boolean(key),
   });
   return data ?? null;
 }
