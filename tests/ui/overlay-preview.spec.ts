@@ -15,13 +15,18 @@ import {
 } from "./fixtures/preview-card.js";
 
 /**
- * Records, in the page, how long each preview card took to appear after the last pointer or key
- * input. Timing in the page keeps Playwright's round trips out of the measurement, and comparing
- * hover with keyboard keeps the tests free of any particular delay value.
+ * Records, in the page, how long each preview card took to appear for a control after the last
+ * pointer or key input, whether it opened or moved there from another row. Timing in the page
+ * keeps Playwright's round trips out of the measurement, and comparing hover with keyboard keeps
+ * the tests free of any particular delay value.
  */
 const timePreviews = (page: Page) =>
   page.addInitScript(() => {
-    const log = { input: 0, open: false, latencies: [] as number[] };
+    const log = {
+      input: 0,
+      shown: null as Element | null,
+      latencies: [] as number[],
+    };
     Object.assign(window, { previewLog: log });
     const mark = () => {
       log.input = performance.now();
@@ -29,13 +34,17 @@ const timePreviews = (page: Page) =>
     for (const type of ["pointermove", "pointerover", "keydown", "keyup"])
       document.addEventListener(type, mark, true);
     new MutationObserver(() => {
-      const open = [...document.querySelectorAll('[role="tooltip"]')].some(
+      const card = [...document.querySelectorAll('[role="tooltip"]')].find(
         (card) =>
           card.getClientRects().length > 0 &&
           getComputedStyle(card).visibility !== "hidden",
       );
-      if (open && !log.open) log.latencies.push(performance.now() - log.input);
-      log.open = open;
+      const shown = card
+        ? document.querySelector(`[aria-describedby="${CSS.escape(card.id)}"]`)
+        : null;
+      if (shown && shown !== log.shown)
+        log.latencies.push(performance.now() - log.input);
+      log.shown = shown;
     }).observe(document, { subtree: true, childList: true, attributes: true });
   });
 
