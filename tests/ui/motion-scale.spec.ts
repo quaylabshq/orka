@@ -341,8 +341,8 @@ type OverlayLog = { entries: OverlayMotion[]; exits: OverlayMotion[] };
 
 /**
  * Records each menu and popover as it mounts, with what animates on it and its opacity before any
- * frame, and each exit that animates: a popover fading out in place, or the inert copy a closed
- * menu leaves fading out, read as the copy is added. Each gives its properties, duration and easing.
+ * frame, and each exit that animates: the inert copy a closed menu or popover leaves fading out,
+ * read as the copy is added. Each gives its properties, duration and easing.
  */
 async function recordOverlayMotion(page: Page) {
   await page.evaluate(() => {
@@ -388,14 +388,6 @@ async function recordOverlayMotion(page: Page) {
                   opacity: getComputedStyle(element).opacity,
                 });
     }).observe(document.body, { childList: true, subtree: true });
-    document.addEventListener("animationstart", ({ target }) => {
-      if (
-        target instanceof Element &&
-        target.matches(overlay) &&
-        !target.closest("[inert]")
-      )
-        exit(target);
-    });
   });
 }
 
@@ -433,6 +425,7 @@ test("action popovers appear at once and fade out over 50ms however they open an
   await expect(overlay).toHaveCount(0);
   const opened = { overlay: "Files", motion: [], opacity: "1" };
   const closed = { overlay: "Files", motion: [fadeOut] };
+  await expect.poll(async () => (await overlayLog(page)).exits).toHaveLength(2);
   expect(await overlayLog(page)).toEqual({
     entries: [opened, opened],
     exits: [closed, closed],
@@ -471,15 +464,22 @@ async function expectFadingWithoutPointer(page: Page, fading: Locator) {
   ).toBe(false);
 }
 
-test("reopening an action popover while it fades out leaves it open and fully opaque", async ({
+test("a fading action popover holds neither focus, the pointer nor the accessibility tree, and reopens fresh", async ({
   page,
 }) => {
   const { trigger, overlay } = await filesPopover(page);
   await stretchFadeOut(page);
-  await trigger.click();
-  await expect(overlay).toBeVisible();
-  await trigger.click();
-  expect((await motionState(overlay)).animations).toEqual(["running"]);
+  await trigger.press("Enter");
+  await expect(overlay.getByRole("button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  // The popover leaves at once for focus and assistive technology while it is still fading out:
+  // with the fade stretched to 3s, a popover that waited for it would still hold both.
+  await expect(overlay).toHaveCount(0, { timeout: 1000 });
+  await expect(trigger).toBeFocused({ timeout: 1000 });
+  const fading = page.getByRole("dialog", { includeHidden: true });
+  await expect(fading).toHaveCount(1);
+  await expectFadingWithoutPointer(page, fading);
+  // Opening it again during the fade gives a fresh popover: opaque and still.
   await trigger.click();
   await expect(overlay).toBeVisible();
   expect(await motionState(overlay)).toEqual({ opacity: "1", animations: [] });

@@ -1374,17 +1374,15 @@ for (const size of [
             `${element.getAttribute("aria-label")} ${style.animationDuration}`,
           );
       };
-      // A popover fades out in place; a closed menu leaves an inert copy that fades out.
-      document.addEventListener("animationstart", ({ target }) => {
-        if (target instanceof Element && !target.closest("[inert]"))
-          record(target);
-      });
+      // A closed menu or popover leaves an inert copy that fades out.
       new MutationObserver((records) => {
         for (const { addedNodes } of records)
           for (const node of addedNodes)
             if (node instanceof Element && node.matches("[inert]"))
-              for (const menu of node.querySelectorAll('[role="menu"]'))
-                record(menu);
+              for (const overlay of node.querySelectorAll(
+                '[role="menu"], [role="dialog"]',
+              ))
+                record(overlay);
       }).observe(document.body, { childList: true });
     });
     const fadeOuts = (): Promise<string[]> =>

@@ -855,10 +855,6 @@
   .resource-actions-popover {
     @apply z-50 flex min-w-48 max-w-[calc(100vw-32px)] flex-col gap-1 rounded-lg bg-raised p-1.5 shadow-2xl;
   }
-  .resource-actions-popover[data-state="closed"] {
-    animation: overlay-fade-out var(--motion-duration-50) var(--motion-ease);
-    pointer-events: none;
-  }
   .resource-actions-popover .ui-button {
     @apply w-full justify-start;
     background: transparent;
