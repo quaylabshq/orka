@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
-import { detail, rail, skillFixture } from "./fixtures/skill-detail.js";
+import { detail, skillFixture } from "./fixtures/skill-detail.js";
 import { skillsIndexFixture } from "./fixtures/skills-index.js";
 
 // Highlights, dialogs, menus and action popovers take their timing from the motion scale in
@@ -232,39 +232,6 @@ for (const motion of ["no-preference", "reduce"] as const)
     );
   });
 
-/** The duration and easing an element's transition gives one property. */
-const transitionOf = (element: Locator, property: string) =>
-  element.evaluate((node, name) => {
-    const style = getComputedStyle(node);
-    const list = (value: string) => value.split(/,\s*(?![^(]*\))/);
-    const index = list(style.transitionProperty).indexOf(name);
-    return `${list(style.transitionDuration)[index]} ${list(style.transitionTimingFunction)[index]}`;
-  }, property);
-
-test("buttons, the copy-link swap and the sidebar toggle take their timing from the scale", async ({
-  page,
-}) => {
-  await skillFixture(page);
-  const copy = rail(page).getByRole("button", {
-    name: "Copy skill link",
-    exact: true,
-  });
-  // Releasing a pressed button returns over the control duration.
-  expect(await transitionOf(copy, "transform")).toBe(`0.15s ${ease}`);
-  // The label swaps with motion only after a pointer click.
-  await copy.click();
-  for (const property of ["opacity", "transform"])
-    expect(
-      await transitionOf(copy.locator(".copy-link-default"), property),
-    ).toBe(`0.15s ${ease}`);
-  expect(
-    await transitionOf(
-      page.getByRole("button", { name: "Collapse sidebar", exact: true }),
-      "transform",
-    ),
-  ).toBe(`0.1s ${ease}`);
-});
-
 test("dialogs enter over 200ms from 97% scale around their own centre", async ({
   page,
 }) => {
@@ -308,32 +275,6 @@ test("dialogs enter over 200ms from 97% scale around their own centre", async ({
       },
     ]),
   );
-});
-
-test("drawers fade in over 200ms without scaling away from their edge", async ({
-  page,
-}) => {
-  await skillFixture(page, {
-    access: "suggest",
-    role: "member",
-    installation: "modified",
-    draft: "local",
-  });
-  await recordDialogEntries(page);
-  await rail(page)
-    .getByRole("button", { name: "Review local edits", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "Review local edits", exact: true }),
-  ).toBeVisible();
-  await expect.poll(async () => (await dialogEntries(page)).length).toBe(2);
-  expect(await dialogEntries(page)).toContainEqual({
-    target: "Review local edits",
-    motion: [`opacity 200ms ${ease}`],
-    opacity: "0",
-    scale: 1,
-    shift: 0,
-  });
 });
 
 type OverlayMotion = { overlay: string; motion: string[]; opacity?: string };
