@@ -1,6 +1,10 @@
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { listsIndexFixture } from "./fixtures/lists-index.js";
 import {
+  metadataLoadingFixture,
+  type MetadataWindow,
+} from "./fixtures/metadata-loading.js";
+import {
   addSkillsButton,
   addSkillsCheckbox as skill,
   addSkillsPopover,
@@ -248,5 +252,242 @@ test.describe("add skills preview", () => {
     await page.keyboard.press("Escape");
     await expect(previewCard(page)).toHaveCount(0);
     await expect(popover).toHaveCount(0);
+  });
+});
+
+const openDelay = 250;
+const closeDelay = 100;
+const ease = "cubic-bezier(0.165, 0.84, 0.44, 1)";
+
+type CardEntry = {
+  side?: string;
+  motion: string[];
+  opacity: string;
+  scale: number;
+  towardRow: number;
+};
+
+/**
+ * Records each preview card as it mounts: what animates, for how long and with which easing, its
+ * opacity on the first frame, and on that frame its width against its settled width and how far
+ * its edge facing the row sits toward that row.
+ */
+const recordCardEntries = (page: Page) =>
+  page.evaluate(() => {
+    const entries: CardEntry[] = [];
+    Object.assign(window, { cardEntries: entries });
+    // Waits up to ten frames for the entry to start, so a card that never animates is recorded too.
+    const record = (card: HTMLElement, frames = 0) => {
+      const animations = card.getAnimations();
+      if (!animations.length && frames < 10) {
+        requestAnimationFrame(() => record(card, frames + 1));
+        return;
+      }
+      for (const animation of animations) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+      const start = card.getBoundingClientRect();
+      const opacity = getComputedStyle(card).opacity;
+      for (const animation of animations) animation.finish();
+      const end = card.getBoundingClientRect();
+      const side = card.dataset.side;
+      const toward = {
+        below: end.top - start.top,
+        above: start.bottom - end.bottom,
+        left: start.right - end.right,
+        right: end.left - start.left,
+      }[side ?? "below"]!;
+      entries.push({
+        side,
+        motion: animations.map((animation) => {
+          const effect = animation.effect as KeyframeEffect;
+          const properties = new Set(
+            effect.getKeyframes().flatMap((keyframe) => Object.keys(keyframe)),
+          );
+          return [
+            [...properties]
+              .filter(
+                (key) =>
+                  !["offset", "computedOffset", "easing", "composite"].includes(
+                    key,
+                  ),
+              )
+              .sort()
+              .join(", "),
+            `${Number(effect.getComputedTiming().duration)}ms`,
+            getComputedStyle(card).animationTimingFunction,
+          ].join(" ");
+        }),
+        opacity,
+        scale: Math.round((start.width / end.width) * 100) / 100,
+        towardRow: Math.round(toward * 10) / 10,
+      });
+    };
+    new MutationObserver((records) => {
+      for (const { addedNodes } of records)
+        for (const node of addedNodes)
+          if (node instanceof HTMLElement && node.matches('[role="tooltip"]'))
+            record(node);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
+const cardEntries = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { cardEntries: CardEntry[] }).cardEntries,
+  );
+
+/** The same element as `card`, still the only preview card on the page. */
+const expectSameCard = async (page: Page, card: Locator, original: unknown) => {
+  await expect(previewCard(page)).toHaveCount(1);
+  expect(
+    await card.evaluate((element, original) => element === original, original),
+  ).toBe(true);
+};
+
+test.describe("one preview card per list", () => {
+  test("moves between list rows as one card, at once and without entering again", async ({
+    page,
+    browserName,
+  }) => {
+    await sessions(page);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await recordCardEntries(page);
+    const hover = await hoverOpen(page, title(page, first));
+    const card = previewCard(page);
+    const original = await card.elementHandle();
+    for (const name of [second, third, first]) {
+      await title(page, name).hover();
+      await expectPreviewOf(page, title(page, name));
+      await expectSameCard(page, card, original);
+      expect(await latency(page)).toBeLessThan(hover / 2);
+    }
+    await actions(page, first).focus();
+    await tab(page, browserName);
+    await expectPreviewOf(page, title(page, second));
+    await expectSameCard(page, card, original);
+    expect(await cardEntries(page)).toHaveLength(1);
+  });
+
+  test("moves between Add skills rows as one card, at once and without entering again", async ({
+    page,
+  }) => {
+    await addSkills(page);
+    await recordCardEntries(page);
+    const hover = await hoverOpen(page, skill(page, "Code review"), null);
+    const card = previewCard(page);
+    const original = await card.elementHandle();
+    await skill(page, "Writing guide").hover();
+    await expectPreviewOf(page, skill(page, "Writing guide"), null);
+    await expectSameCard(page, card, original);
+    expect(await latency(page)).toBeLessThan(hover / 2);
+    await skill(page, "Writing guide").focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(skill(page, "Code review")).toBeFocused();
+    await expectPreviewOf(page, skill(page, "Code review"), null);
+    await expectSameCard(page, card, original);
+    expect(await cardEntries(page)).toHaveLength(1);
+  });
+
+  test(`opens ${openDelay}ms after the pointer rests on a row, closes ${closeDelay}ms after it leaves, and moves to the next row at once`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await sessions(page);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    await title(page, first).hover();
+    await page.clock.runFor(openDelay - 1);
+    await expect(previewCard(page)).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expectPreviewOf(page, title(page, first));
+    await title(page, second).hover();
+    await expectPreviewOf(page, title(page, second));
+    await page.mouse.move(0, 0);
+    await page.clock.runFor(closeDelay - 1);
+    await expectPreviewOf(page, title(page, second));
+    await page.clock.runFor(1);
+    await expect(previewCard(page)).toHaveCount(0);
+    await title(page, third).hover();
+    await page.clock.runFor(openDelay - 1);
+    await expect(previewCard(page)).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expectPreviewOf(page, title(page, third));
+  });
+
+  test("enters over 100ms from 98% scale and 2px toward its row", async ({
+    page,
+  }) => {
+    await timePreviews(page);
+    await skillsIndexFixture(page);
+    await recordCardEntries(page);
+    await hoverOpen(
+      page,
+      page
+        .getByRole("table")
+        .getByRole("button", { name: "code-review", exact: true }),
+    );
+    await page.mouse.move(0, 0);
+    await expect(previewCard(page)).toHaveCount(0);
+    await addSkillsButton(page).click();
+    await hoverOpen(page, skill(page, "Writing guide"), null);
+    const entry = {
+      motion: [`opacity, transform 100ms ${ease}`],
+      opacity: "0",
+      scale: 0.98,
+      towardRow: 2,
+    };
+    expect(await cardEntries(page)).toEqual([
+      { side: "below", ...entry },
+      { side: "left", ...entry },
+    ]);
+  });
+
+  test("with reduced motion the card appears and moves without motion", async ({
+    page,
+  }) => {
+    await sessions(page);
+    await recordCardEntries(page);
+    await hoverOpen(page, title(page, first));
+    await title(page, second).hover();
+    const card = await expectPreviewOf(page, title(page, second));
+    await expect(card).toHaveCSS("animation-name", "none");
+    expect(await card.evaluate((element) => element.getAnimations())).toEqual(
+      [],
+    );
+    expect(await cardEntries(page)).toEqual([
+      { side: "below", motion: [], opacity: "1", scale: 1, towardRow: 0 },
+    ]);
+  });
+
+  test("moved to a row whose description is still loading, shows that row's placeholder, not the last row's description", async ({
+    page,
+  }) => {
+    await metadataLoadingFixture(page);
+    await page.getByRole("button", { name: /^Skills/ }).click();
+    const loading = title(page, "Review skill 2");
+    await expect(loading).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            typeof (window as unknown as MetadataWindow).metadata.finishes[
+              "skill-1"
+            ],
+        ),
+      )
+      .toBe("function");
+    await page.evaluate(() =>
+      (window as unknown as MetadataWindow).metadata.finishes["skill-1"](),
+    );
+    const loaded = title(page, "Interface review 1");
+    await loaded.hover();
+    const card = await expectPreviewOf(page, loaded);
+    await expect(card).toContainText(
+      "Review spacing, typography, and interaction states.",
+    );
+    await loading.hover();
+    await expectPreviewOf(page, loading);
+    await expect(card.locator(".loading-fade")).toHaveCount(1);
+    await expect(card).not.toContainText("Review spacing");
   });
 });
