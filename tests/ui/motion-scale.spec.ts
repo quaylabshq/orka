@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "./support/test.js";
+import { test, expect, type Locator, type Page } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { rail, skillFixture } from "./fixtures/skill-detail.js";
 import { skillsIndexFixture } from "./fixtures/skills-index.js";
@@ -168,60 +168,100 @@ test("menu item highlights appear at once, fade out over 150ms and never hold a 
   ).toBeFocused();
 });
 
-test("list hover highlights appear at once and fade out over 150ms", async ({
+for (const motion of ["no-preference", "reduce"] as const)
+  test(`list hover highlights appear at once and ${motion === "reduce" ? "leave at once with reduced motion" : "fade out over 150ms"}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion });
+    await skillsIndexFixture(page);
+    const nav = page.getByRole("navigation", { name: "Sidebar navigation" });
+    const highlight = nav.locator('[data-slot="fluid-hover-highlight"]');
+    // The fixture leaves the pointer on the Skills item, so start from outside the list.
+    await page.mouse.move(600, 400);
+    await expect(highlight).toHaveCount(0);
+    await nav.evaluate((element) => {
+      const log: { opacity: string; exit: unknown } = {
+        opacity: "",
+        exit: null,
+      };
+      (window as unknown as { log: typeof log }).log = log;
+      new MutationObserver((records) => {
+        for (const record of records)
+          for (const node of record.addedNodes)
+            if (
+              node instanceof HTMLElement &&
+              node.dataset.slot === "fluid-hover-highlight"
+            )
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  log.opacity = getComputedStyle(node).opacity;
+                }),
+              );
+      }).observe(element, { childList: true, subtree: true });
+      element.addEventListener("mouseleave", () => {
+        const shown = element.querySelector(
+          '[data-slot="fluid-hover-highlight"]',
+        );
+        const watch = () => {
+          const [fade] = shown?.getAnimations() ?? [];
+          if (fade)
+            log.exit = {
+              duration: fade.effect?.getComputedTiming().duration,
+              easing: fade.effect?.getTiming().easing,
+            };
+          else if (shown?.isConnected) requestAnimationFrame(watch);
+        };
+        watch();
+      });
+    });
+    const log = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { log: { opacity: string; exit: unknown } })
+            .log,
+      );
+    await nav.getByRole("button", { name: /^Memories/ }).hover();
+    // Two frames after it appears, an 80ms fade-in would still be part way.
+    await expect.poll(async () => (await log()).opacity).toBe("1");
+    await page.mouse.move(600, 400);
+    await expect(highlight).toHaveCount(0);
+    // Reduced motion removes the fade as well as the travel between rows.
+    expect((await log()).exit).toEqual(
+      motion === "reduce" ? null : { duration: 150, easing: ease },
+    );
+  });
+
+/** The duration and easing an element's transition gives one property. */
+const transitionOf = (element: Locator, property: string) =>
+  element.evaluate((node, name) => {
+    const style = getComputedStyle(node);
+    const list = (value: string) => value.split(/,\s*(?![^(]*\))/);
+    const index = list(style.transitionProperty).indexOf(name);
+    return `${list(style.transitionDuration)[index]} ${list(style.transitionTimingFunction)[index]}`;
+  }, property);
+
+test("buttons, the copy-link swap and the sidebar toggle take their timing from the scale", async ({
   page,
 }) => {
-  await skillsIndexFixture(page);
-  const nav = page.getByRole("navigation", { name: "Sidebar navigation" });
-  const highlight = nav.locator('[data-slot="fluid-hover-highlight"]');
-  // The fixture leaves the pointer on the Skills item, so start from outside the list.
-  await page.mouse.move(600, 400);
-  await expect(highlight).toHaveCount(0);
-  await nav.evaluate((element) => {
-    const log: { opacity: string; exit: unknown } = { opacity: "", exit: null };
-    (window as unknown as { log: typeof log }).log = log;
-    new MutationObserver((records) => {
-      for (const record of records)
-        for (const node of record.addedNodes)
-          if (
-            node instanceof HTMLElement &&
-            node.dataset.slot === "fluid-hover-highlight"
-          )
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => {
-                log.opacity = getComputedStyle(node).opacity;
-              }),
-            );
-    }).observe(element, { childList: true, subtree: true });
-    element.addEventListener("mouseleave", () => {
-      const shown = element.querySelector(
-        '[data-slot="fluid-hover-highlight"]',
-      );
-      const watch = () => {
-        const [fade] = shown?.getAnimations() ?? [];
-        if (fade)
-          log.exit = {
-            duration: fade.effect?.getComputedTiming().duration,
-            easing: fade.effect?.getTiming().easing,
-          };
-        else if (shown?.isConnected) requestAnimationFrame(watch);
-      };
-      watch();
-    });
+  await skillFixture(page);
+  const copy = rail(page).getByRole("button", {
+    name: "Copy skill link",
+    exact: true,
   });
-  const log = () =>
-    page.evaluate(
-      () =>
-        (window as unknown as { log: { opacity: string; exit: unknown } }).log,
-    );
-  await nav.getByRole("button", { name: /^Memories/ }).hover();
-  // Two frames after it appears, an 80ms fade-in would still be part way.
-  await expect.poll(async () => (await log()).opacity).toBe("1");
-  await page.mouse.move(600, 400);
-  await expect
-    .poll(async () => (await log()).exit)
-    .toEqual({ duration: 150, easing: ease });
-  await expect(highlight).toHaveCount(0);
+  // Releasing a pressed button returns over the control duration.
+  expect(await transitionOf(copy, "transform")).toBe(`0.15s ${ease}`);
+  // The label swaps with motion only after a pointer click.
+  await copy.click();
+  for (const property of ["opacity", "transform"])
+    expect(
+      await transitionOf(copy.locator(".copy-link-default"), property),
+    ).toBe(`0.15s ${ease}`);
+  expect(
+    await transitionOf(
+      page.getByRole("button", { name: "Collapse sidebar", exact: true }),
+      "transform",
+    ),
+  ).toBe(`0.1s ${ease}`);
 });
 
 test("dialogs enter over 200ms from 97% scale around their own centre", async ({
