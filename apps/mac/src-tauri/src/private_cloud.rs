@@ -437,8 +437,12 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
 
 /// Whether the signed-in account keeps an item as Only me, as the service last
 /// listed its items or this Mac saved one since. Until a service that keeps
-/// Only me items has listed them once, any item may be one of them.
+/// Only me items has listed them once, any item may be one of them. A copy that
+/// delivery placed here stays Only me too, for whichever account signs in.
 pub(crate) fn kept_only_me(db: &Connection, id: &str) -> Result<bool> {
+    if delivery::delivered(id)? {
+        return Ok(true);
+    }
     let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);
     let (Some(owner), Some(origin)) = (owner.as_str(), config["apiUrl"].as_str()) else {
         return Ok(false);

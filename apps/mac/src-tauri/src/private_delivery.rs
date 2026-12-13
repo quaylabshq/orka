@@ -1,27 +1,48 @@
-//! Delivers the signed-in account's Only me memories to each machine it signs
-//! in on, so a memory saved on one machine reaches prompts on the others.
+//! Delivers the signed-in account's Only me memories and skills to each
+//! machine it signs in on, so an item saved on one machine reaches the
+//! assistants on the others.
 //!
 //! A complete listing of the account's items drives delivery, and each write
 //! checks the account first. A memory joins its project's prompt context with
-//! the Only me label and is never written to a file. Delivery stops while the
-//! account keeps assistants and thencee from reading its Only me items, and
-//! what the listing no longer holds leaves again. A memory the team holds
-//! under the same ID is the team's.
+//! the Only me label, and stays out of the checkout. A skill installs into
+//! the project's checkout as a Team skill does, under the script rule: a
+//! version whose scripts this machine hasn't approved waits, and the previous
+//! one stays. Delivery stops while the account keeps assistants and thencee
+//! from reading its Only me items, and what the listing no longer holds leaves
+//! again. It removes only the copies it installed that nobody changed since.
+//!
+//! The team wins a collision. An item the team holds under the same ID, a
+//! skill whose folder a Team skill uses, and a folder delivery didn't install,
+//! such as the skill on the machine that saved it, stay as they are.
 
-use super::{check_account, ITEMS, SETTINGS};
+use super::{check_account, ACCOUNT_CHANGED, ITEMS, SETTINGS};
 use crate::{
     db::{self, Result},
-    memory_context, projects, sync,
+    git_artifacts::{Excludes, ProtectionError},
+    indexer, memory_context,
+    onboarding::discovery,
+    packages, projects, sources, sync,
 };
+use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::Connection;
-use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use serde_json::{json, Map, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
 
 /// A project's delivered memories, under `{MEMORIES}:{project}`.
 const MEMORIES: &str = "only-me-memories";
 /// The most memories, newest first, and the largest one a project receives.
 const MEMORY_ITEMS: usize = 128;
 const MEMORY_BYTES: usize = 64 * 1024;
+/// The skill copies delivery installed on this machine, for every account of
+/// the profile, so a sync of another account removes them too.
+const SKILLS: &str = "only-me-skills.json";
+const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
+/// A skill that failed to arrive, as `{project}:{FAILED}:{item}` in errors.
+const FAILED: &str = "only-me-skill";
 /// How Hosted MCP labels an Only me block in project context.
 pub(crate) const LABEL: &str = "Only me: visible only to you. Don't quote it into Team items.";
 
@@ -97,7 +118,7 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
     let listed: Vec<&Value> = items
         .iter()
         .filter(|item| {
-            item["kind"] == "memory"
+            matches!(item["kind"].as_str(), Some("memory" | "skill"))
                 && item["projectId"]
                     .as_str()
                     .is_some_and(|id| projects.contains_key(id))
@@ -111,6 +132,36 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
     if settings["allowMcpRead"] != true {
         return withdraw(owner, origin);
     }
+    deliver_memories(owner, origin, &projects, &listed).await?;
+    let original = read_ledger()?;
+    let mut ledger = original.clone();
+    let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
+    if ledger != original {
+        write_ledger(&ledger)?;
+    }
+    delivered
+}
+
+/// The active projects delivery reaches. A thencee engine reaches its own.
+fn projects_here(db: &Connection) -> Result<BTreeMap<String, Value>> {
+    let own = crate::host::get().standalone_project();
+    Ok(db::rows(
+        db,
+        &format!("SELECT value FROM projects WHERE {}", projects::ACTIVE),
+        &[],
+    )?
+    .into_iter()
+    .filter_map(|project| Some((project["id"].as_str()?.to_owned(), project)))
+    .filter(|(id, _)| own.is_none_or(|own| own == id))
+    .collect())
+}
+
+async fn deliver_memories(
+    owner: &str,
+    origin: &str,
+    projects: &BTreeMap<String, Value>,
+    listed: &[&Value],
+) -> Result<()> {
     let scope = scope(owner, origin);
     let mut delivered = BTreeMap::new();
     for project in projects.keys() {
@@ -132,7 +183,7 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
         // The listing is newest first.
         for item in listed
             .iter()
-            .filter(|item| item["projectId"] == project.as_str())
+            .filter(|item| item["kind"] == "memory" && item["projectId"] == project.as_str())
             .take(MEMORY_ITEMS)
         {
             let Some(id) = item["id"].as_str() else {
@@ -164,30 +215,23 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
     tx.commit().map_err(|error| error.to_string())
 }
 
-/// The active projects delivery reaches. A thencee engine reaches its own.
-fn projects_here(db: &Connection) -> Result<BTreeMap<String, Value>> {
-    let own = crate::host::get().standalone_project();
-    Ok(db::rows(
-        db,
-        &format!("SELECT value FROM projects WHERE {}", projects::ACTIVE),
-        &[],
-    )?
-    .into_iter()
-    .filter_map(|project| Some((project["id"].as_str()?.to_owned(), project)))
-    .filter(|(id, _)| own.is_none_or(|own| own == id))
-    .collect())
+/// A listed item in full, or `None` when the service no longer has it.
+async fn read(owner: &str, origin: &str, id: &str) -> Result<Option<Value>> {
+    if uuid::Uuid::parse_str(id).is_err() {
+        return Ok(None);
+    }
+    match sync::api_at(owner, origin, "GET", &format!("{ITEMS}/{id}"), None).await {
+        Ok(item) => Ok(Some(item)),
+        Err(error) if sync::SyncError(&error).status() == Some(404) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// A listed memory in full, or `None` when the service no longer has it or
 /// it is too large to deliver.
 async fn read_memory(owner: &str, origin: &str, project: &str, id: &str) -> Result<Option<Value>> {
-    if uuid::Uuid::parse_str(id).is_err() {
+    let Some(item) = read(owner, origin, id).await? else {
         return Ok(None);
-    }
-    let item = match sync::api_at(owner, origin, "GET", &format!("{ITEMS}/{id}"), None).await {
-        Ok(item) => item,
-        Err(error) if sync::SyncError(&error).status() == Some(404) => return Ok(None),
-        Err(error) => return Err(error),
     };
     Ok(item["content"]["text"]
         .as_str()
@@ -209,7 +253,468 @@ pub(super) fn clear_memories(db: &Connection) -> Result<()> {
     .map_err(|error| error.to_string())
 }
 
-/// Takes everything delivered to this account and service off this machine.
+fn clear_failures(db: &Connection) -> Result<()> {
+    db.execute(
+        "DELETE FROM errors WHERE source LIKE ?1",
+        [format!("%:{FAILED}:%")],
+    )
+    .map(drop)
+    .map_err(|error| error.to_string())
+}
+
+/// Installs the listed skills, and removes the copies delivery installed that
+/// the account no longer keeps here. A skill that fails to arrive keeps what
+/// it had and shows the failure until a later listing delivers it.
+async fn deliver_skills(
+    owner: &str,
+    origin: &str,
+    projects: &BTreeMap<String, Value>,
+    listed: &[&Value],
+    ledger: &mut Map<String, Value>,
+) -> Result<()> {
+    let scope = scope(owner, origin);
+    let mut kept = BTreeSet::new();
+    let mut failures = Vec::new();
+    for item in listed.iter().filter(|item| item["kind"] == "skill") {
+        let (Some(id), Some(project)) = (
+            item["id"].as_str(),
+            item["projectId"].as_str().and_then(|id| projects.get(id)),
+        ) else {
+            continue;
+        };
+        match deliver_skill(owner, origin, &scope, project, item, ledger).await {
+            Ok(true) => {
+                kept.insert(id.to_owned());
+            }
+            Ok(false) => {}
+            Err(error)
+                if sync::temporary_service_failure(&error)
+                    || refused(&error)
+                    || error == ACCOUNT_CHANGED
+                    || error == crate::host::CHECKOUT_CHANGED =>
+            {
+                return Err(error);
+            }
+            Err(error) => {
+                if ledger.contains_key(id) {
+                    kept.insert(id.to_owned());
+                }
+                failures.push((
+                    format!(
+                        "{}:{FAILED}:{id}",
+                        project["id"].as_str().unwrap_or_default()
+                    ),
+                    error,
+                ));
+            }
+        }
+    }
+    crate::host::get().check_checkout()?;
+    let db = check_account(owner, origin)?;
+    sweep(&db, &scope, &kept, ledger)?;
+    clear_failures(&db)?;
+    for (source, error) in failures {
+        sync::record_result(&db, &source, Err(error))?;
+    }
+    Ok(())
+}
+
+/// Delivers one listed skill, and returns whether this machine keeps the copy
+/// delivery has for it.
+async fn deliver_skill(
+    owner: &str,
+    origin: &str,
+    scope: &Value,
+    project: &Value,
+    item: &Value,
+    ledger: &mut Map<String, Value>,
+) -> Result<bool> {
+    let id = item["id"].as_str().ok_or("Missing Only me item")?;
+    let (Some(listed), Some((view, name))) = (item["revision"].as_u64(), placement(project, item))
+    else {
+        return Ok(false);
+    };
+    let project_id = view["id"].as_str().ok_or("Missing project")?;
+    let root = PathBuf::from(view["path"].as_str().ok_or("Connect a folder")?);
+    let paths: Vec<PathBuf> = SKILL_FOLDERS
+        .iter()
+        .map(|folder| root.join(folder).join(&name))
+        .collect();
+    let entry = match ledger.get(id) {
+        // Another account's copy stays until that copy is removed.
+        Some(entry) if entry["scope"] != *scope => return Ok(false),
+        Some(entry) => entry.clone(),
+        None => json!({}),
+    };
+    let db = check_account(owner, origin)?;
+    if team_claims(&db, &view, id, &name, &paths)? {
+        return Ok(false);
+    }
+    let ours = |path: &PathBuf| {
+        entry["paths"]
+            .as_array()
+            .is_some_and(|known| known.contains(&json!(path)))
+    };
+    if paths
+        .iter()
+        .any(|path| !ours(path) && fs::symlink_metadata(path).is_ok())
+    {
+        return Ok(ledger.contains_key(id));
+    }
+    if entry["revision"] == listed {
+        return Ok(true);
+    }
+    // A held version stays held until this machine approves its scripts.
+    if let Some(fingerprint) = entry["held"]["fingerprint"].as_str() {
+        if entry["held"]["revision"] == listed
+            && !sync::shared_script_approval(&db, project_id, id, fingerprint)?
+        {
+            return Ok(true);
+        }
+    }
+    let Some(full) = read(owner, origin, id).await? else {
+        return Ok(false);
+    };
+    if full["id"] != id
+        || full["kind"] != "skill"
+        || full["projectId"] != project_id
+        || full["title"] != name.as_str()
+    {
+        return Ok(false);
+    }
+    let revision = full["revision"].as_u64().ok_or("Missing skill revision")?;
+    let files = skill_files(&full)?;
+    let package = json!({ "files": files });
+    let scripts = orka_sync::skill_scripts::resource_manifest(&package);
+    let fingerprint =
+        (!scripts.is_empty()).then(|| orka_sync::skill_scripts::fingerprint(&scripts));
+    let mut record = entry.clone();
+    record["scope"] = scope.clone();
+    record["project"] = json!(project_id);
+    record["root"] = json!(root);
+    if record["paths"].is_null() {
+        record["paths"] = json!([]);
+    }
+    if let Some(fingerprint) = &fingerprint {
+        // The script rule: scripts this machine hasn't run before wait for its
+        // approval, and the version installed before stays.
+        if entry["scripts"] != *fingerprint
+            && !sync::shared_script_approval(&db, project_id, id, fingerprint)?
+        {
+            record["held"] = json!({
+                "revision":revision,"fingerprint":fingerprint,
+                "scripts":scripts.keys().collect::<Vec<_>>(),
+            });
+            ledger.insert(id.to_owned(), record);
+            return Ok(true);
+        }
+    }
+    let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
+        .into_iter()
+        .flatten()
+        .collect();
+    // A copy changed on this machine since delivery installed it stays as it is.
+    if paths
+        .iter()
+        .any(|path| fs::symlink_metadata(path).is_ok() && !unchanged(path, &root, &known))
+    {
+        return Ok(true);
+    }
+    crate::host::get().check_checkout()?;
+    sources::validate(&view)?;
+    if let Some((checkout, mut excludes)) = excludes(&root)? {
+        let mut added = Vec::new();
+        for path in &paths {
+            let relative = path
+                .strip_prefix(&checkout)
+                .map_err(|error| error.to_string())?;
+            let protected = excludes.protect(&checkout, relative, false);
+            if protected.is_ok() {
+                if !ours(path) {
+                    added.push(relative);
+                }
+                continue;
+            }
+            // Git would offer the copy for a commit, so it isn't delivered, and
+            // the rules added for it go again.
+            for relative in added {
+                excludes.release(relative)?;
+            }
+            return match protected {
+                Err(ProtectionError::Failed(error)) => Err(error),
+                _ => Ok(ledger.contains_key(id)),
+            };
+        }
+    }
+    // Recorded before the files change, so an interrupted install still
+    // counts as delivery's own.
+    let hash = indexer::manifest_hash(&package["files"]);
+    record["paths"] = json!(paths);
+    record["pending"] = json!(hash);
+    record["held"] = Value::Null;
+    ledger.insert(id.to_owned(), record.clone());
+    write_ledger(ledger)?;
+    check_account(owner, origin)?;
+    for path in &paths {
+        packages::install(&root, path, &files)?;
+    }
+    record["revision"] = json!(revision);
+    record["hash"] = json!(hash);
+    record["pending"] = Value::Null;
+    record["scripts"] = json!(fingerprint);
+    ledger.insert(id.to_owned(), record);
+    crate::codex_skills::queue(&db, &view, true)?;
+    Ok(true)
+}
+
+/// The connected repository of the project where an Only me skill belongs,
+/// and its folder name: the repository whose skill of that name has the
+/// item's ID, as on the machine that saved it.
+fn placement(project: &Value, item: &Value) -> Option<(Value, String)> {
+    let id = item["id"].as_str()?;
+    let name = item["title"].as_str()?;
+    if name.starts_with('.') || name.contains(['/', '\\']) || packages::safe_relative(name).is_err()
+    {
+        return None;
+    }
+    sources::views(project)
+        .into_iter()
+        .find(|view| {
+            view["path"].is_string()
+                && sources::resource_id(view, "skill", name).is_ok_and(|candidate| candidate == id)
+        })
+        .map(|view| (view, name.to_owned()))
+}
+
+/// Whether the team holds an item under this ID or a skill in this folder, or
+/// a Team skill installed here uses one of the folders.
+fn team_claims(
+    db: &Connection,
+    view: &Value,
+    id: &str,
+    name: &str,
+    paths: &[PathBuf],
+) -> Result<bool> {
+    let claimed: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM resources WHERE project=?1
+                AND coalesce(json_extract(value,'$.deleted'),0)=0
+                AND (id=?2 OR (json_extract(value,'$.kind')='skill'
+                  AND json_extract(value,'$.logicalPath')=?3
+                  AND coalesce(json_extract(value,'$.sourceId'),'')=?4)))",
+            rusqlite::params![
+                view["id"].as_str().ok_or("Missing project")?,
+                id,
+                name,
+                view["sourceId"].as_str().unwrap_or_default(),
+            ],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if claimed {
+        return Ok(true);
+    }
+    for path in paths {
+        if team_bound(db, path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn team_bound(db: &Connection, path: &Path) -> Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM bindings b, json_each(b.value,'$.paths') p
+            WHERE p.value=?1 AND coalesce(json_extract(b.value,'$.base.revision'),0)>0)",
+        [path.to_str().ok_or("Invalid skill folder")?],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// An Only me skill's files, saved for an install to read, under the limits
+/// of a shared skill.
+fn skill_files(item: &Value) -> Result<Vec<Value>> {
+    const LIMITS: &str = "Skill exceeds size limits";
+    let listed = item["content"]["files"]
+        .as_array()
+        .ok_or("Missing skill files")?;
+    if listed.len() > 200 {
+        return Err(LIMITS.into());
+    }
+    let mut files = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut total = 0;
+    for file in listed {
+        let path = packages::portable_relative(&packages::safe_relative(
+            file["path"].as_str().ok_or("Missing skill file path")?,
+        )?)?;
+        if !seen.insert(path.clone()) {
+            return Err("Skill lists a file twice".into());
+        }
+        let content = file["content"]
+            .as_str()
+            .ok_or("Missing skill file content")?;
+        let bytes = if file["encoding"] == "base64" {
+            STANDARD
+                .decode(content)
+                .map_err(|_| "Unreadable skill file")?
+        } else {
+            content.as_bytes().to_vec()
+        };
+        total += bytes.len();
+        if bytes.len() > 1_000_000 || total > 4_000_000 {
+            return Err(LIMITS.into());
+        }
+        files.push(json!({
+            "path":path,"hash":db::blob(&bytes)?,"size":bytes.len(),
+            "executable":file["executable"] == true,
+        }));
+    }
+    files.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    if !files.iter().any(|file| file["path"] == "SKILL.md") {
+        return Err("Skill is missing SKILL.md".into());
+    }
+    packages::reject_env_files(&files)?;
+    Ok(files)
+}
+
+/// Whether a skill folder still holds a version delivery installed there.
+fn unchanged(path: &Path, root: &Path, known: &[&str]) -> bool {
+    sync::live_hash(&json!({ "paths": [path] }), "skill", root)
+        .is_ok_and(|hashes| hashes.iter().all(|hash| known.contains(&hash.as_str())))
+}
+
+/// The Git excludes of the checkout holding `root`. They keep a delivered
+/// skill out of Git status, so it isn't committed by accident.
+fn excludes(root: &Path) -> Result<Option<(PathBuf, Excludes)>> {
+    let home = crate::worktrees::home()?;
+    discovery::enclosing_checkout(root, &home)
+        .map(|checkout| {
+            let common = discovery::registered_worktree(&checkout)
+                .map(|(_, common)| common)
+                .or_else(|| discovery::primary_common_dir(&checkout))
+                .ok_or("Cannot validate the skill folder's Git checkout")?;
+            let excludes = Excludes::open(&common)?;
+            Ok((checkout, excludes))
+        })
+        .transpose()
+}
+
+fn ledger_path() -> Result<PathBuf> {
+    Ok(db::root()?.join(SKILLS))
+}
+
+fn read_ledger() -> Result<Map<String, Value>> {
+    match fs::read(ledger_path()?) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(Value::Object(ledger)) => Ok(ledger),
+            _ => Err("Unreadable record of delivered Only me skills".into()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
+    let path = ledger_path()?;
+    if !ledger.is_empty() {
+        return db::atomic(&path, Value::Object(ledger.clone()).to_string().as_bytes());
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Whether delivery placed a copy of an item on this machine, for any account.
+/// Such a copy reaches the team only when someone shares it.
+pub(crate) fn delivered(id: &str) -> Result<bool> {
+    Ok(read_ledger()?.get(id).is_some_and(|entry| {
+        entry["paths"]
+            .as_array()
+            .is_some_and(|paths| !paths.is_empty())
+    }))
+}
+
+/// Removes the copies the account no longer keeps here: every copy of another
+/// account or service, and this account's copies of items not in `kept`.
+fn sweep(
+    db: &Connection,
+    scope: &Value,
+    kept: &BTreeSet<String>,
+    ledger: &mut Map<String, Value>,
+) -> Result<()> {
+    let ids: Vec<String> = ledger.keys().cloned().collect();
+    for id in ids {
+        let Some(entry) = ledger.get_mut(&id) else {
+            continue;
+        };
+        if entry["scope"] == *scope && kept.contains(&id) {
+            continue;
+        }
+        let remaining = remove_copies(db, entry)?;
+        if remaining.is_empty() {
+            ledger.remove(&id);
+        } else {
+            entry["paths"] = json!(remaining);
+            entry["held"] = Value::Null;
+        }
+    }
+    Ok(())
+}
+
+/// Removes an item's delivered copies that still hold what delivery installed,
+/// and returns the folders that stay: copies changed on this machine. A folder
+/// a Team skill now uses is the team's.
+fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
+    let root = PathBuf::from(entry["root"].as_str().ok_or("Missing skill folder")?);
+    let known: Vec<&str> = [entry["hash"].as_str(), entry["pending"].as_str()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut git = None;
+    let mut remaining = Vec::new();
+    let mut removed = false;
+    for path in entry["paths"].as_array().into_iter().flatten() {
+        let Some(path) = path.as_str().map(PathBuf::from) else {
+            continue;
+        };
+        if !team_bound(db, &path)? && fs::symlink_metadata(&path).is_ok() {
+            if !unchanged(&path, &root, &known) {
+                remaining.push(json!(path));
+                continue;
+            }
+            packages::check_existing_directory(&root, path.parent().ok_or("Missing parent")?)?;
+            fs::remove_dir_all(&path).map_err(|error| error.to_string())?;
+            removed = true;
+        }
+        if git.is_none() {
+            git = Some(excludes(&root)?);
+        }
+        if let Some(Some((checkout, excludes))) = &mut git {
+            if let Ok(relative) = path.strip_prefix(checkout.as_path()) {
+                excludes.release(relative)?;
+            }
+        }
+    }
+    if removed {
+        crate::codex_skills::queue(db, &json!({"id":entry["project"],"path":root}), true)?;
+    }
+    Ok(remaining)
+}
+
+/// Takes everything delivered to this account and service off this machine,
+/// and the skill copies other accounts left behind.
 pub(crate) fn withdraw(owner: &str, origin: &str) -> Result<()> {
-    clear_memories(&check_account(owner, origin)?)
+    let db = check_account(owner, origin)?;
+    clear_memories(&db)?;
+    clear_failures(&db)?;
+    let mut ledger = read_ledger()?;
+    if ledger.is_empty() {
+        return Ok(());
+    }
+    crate::host::get().check_checkout()?;
+    sweep(&db, &scope(owner, origin), &BTreeSet::new(), &mut ledger)?;
+    write_ledger(&ledger)
 }

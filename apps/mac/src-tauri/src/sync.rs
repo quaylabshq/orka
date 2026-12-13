@@ -1965,7 +1965,7 @@ fn materialize_install(
     Ok(())
 }
 
-fn shared_script_approval(
+pub(crate) fn shared_script_approval(
     db: &rusqlite::Connection,
     project: &str,
     resource: &str,

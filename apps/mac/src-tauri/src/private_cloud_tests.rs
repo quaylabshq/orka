@@ -1493,3 +1493,251 @@ async fn a_pause_or_an_older_service_takes_only_me_memories_out_of_prompts() {
     finished(server).await;
     assert_eq!(delivered(), 0);
 }
+
+/// An Only me skill saved from this project's folder of that name, as the
+/// service lists it, and the read of it in full.
+fn only_me_skill(
+    project: &Value,
+    name: &str,
+    files: Value,
+) -> (Value, (&'static str, Value, u16, Value)) {
+    let id = indexer::resource_id(project["id"].as_str().unwrap(), "skill", name);
+    let item = json!({"id":id,"kind":"skill","title":name,"revision":1,"projectId":project["id"]});
+    let mut full = item.clone();
+    full["content"] = json!({ "files": files });
+    (
+        item,
+        (
+            route(format!("GET /v2/cloud/private-items/{id}")),
+            Value::Null,
+            200,
+            full,
+        ),
+    )
+}
+
+fn skill_text(name: &str) -> String {
+    format!("---\nname: {name}\ndescription: A skill of mine.\n---\n\nUse it.\n")
+}
+
+fn skill_files(name: &str) -> Value {
+    json!([{ "path": "SKILL.md", "content": skill_text(name), "encoding": "utf8" }])
+}
+
+fn shared_skills(db: &rusqlite::Connection) -> Vec<Value> {
+    db::rows(
+        db,
+        "SELECT value FROM outbox WHERE json_extract(value,'$.resource.kind')='skill'",
+        &[],
+    )
+    .unwrap()
+}
+
+fn git(root: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[tokio::test]
+async fn only_me_skills_install_on_the_authors_machines_under_the_script_rule() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let script = "#!/bin/sh\necho deploy\n";
+    let (deploy, read_deploy) = only_me_skill(
+        &f.project,
+        "deploy",
+        json!([
+            {"path":"SKILL.md","content":skill_text("deploy"),"encoding":"utf8"},
+            {"path":"scripts/run.sh","content":script,"encoding":"utf8","executable":true},
+        ]),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let items = vec![notes, deploy.clone()];
+    let (db, server) = service.expect(vec![
+        listed(items.clone()),
+        reads_allowed(true),
+        read_notes,
+        read_deploy.clone(),
+        // Only the held skill is read again, once its scripts are approved.
+        listed(items),
+        reads_allowed(true),
+        read_deploy,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    for folder in [".agents", ".claude"] {
+        let skills = f.root.join(folder).join("skills");
+        assert_eq!(
+            fs::read_to_string(skills.join("notes/SKILL.md")).unwrap(),
+            skill_text("notes")
+        );
+        // Its scripts haven't run on this machine before.
+        assert!(!skills.join("deploy").exists());
+    }
+    // Git leaves the copy out, so it isn't committed by accident.
+    assert_eq!(git(&f.root, &["status", "--porcelain"]), "");
+    // A delivered skill stays Only me.
+    indexer::scan(&db, &f.project).unwrap();
+    assert_eq!(shared_skills(&db), Vec::<Value>::new());
+
+    let manifest = json!({"files":[
+        {"path":"scripts/run.sh","hash":db::blob(script.as_bytes()).unwrap(),"executable":true},
+    ]});
+    let marker = orka_sync::skill_scripts::marker(
+        &db::home().unwrap(),
+        [
+            origin.trim_end_matches('/'),
+            &owner,
+            f.project["id"].as_str().unwrap(),
+            deploy["id"].as_str().unwrap(),
+        ],
+        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(
+            &manifest,
+        )),
+        "approved",
+    );
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, b"yes").unwrap();
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    for folder in [".agents", ".claude"] {
+        let run = f.root.join(folder).join("skills/deploy/scripts/run.sh");
+        assert_eq!(fs::read_to_string(&run).unwrap(), script);
+        use std::os::unix::fs::PermissionsExt;
+        assert_ne!(fs::metadata(&run).unwrap().permissions().mode() & 0o111, 0);
+    }
+}
+
+#[tokio::test]
+async fn delivered_skills_leave_again_unless_changed_on_this_machine() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, read_tips) = only_me_skill(&f.project, "tips", skill_files("tips"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes, tips.clone()]),
+        reads_allowed(true),
+        read_notes,
+        read_tips,
+        // The notes were deleted, or moved to the team.
+        listed(vec![tips]),
+        reads_allowed(true),
+        // Another account signs in on this Mac and lists its own items.
+        listed(vec![]),
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    let copies = |name: &str| {
+        [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills").join(name).exists())
+    };
+    assert_eq!(copies("notes"), [true, true]);
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    assert_eq!(copies("notes"), [false, false]);
+    assert_eq!(copies("tips"), [true, true]);
+    let changed = f.root.join(".claude/skills/tips/SKILL.md");
+    fs::write(
+        &changed,
+        "---\nname: tips\ndescription: Changed here.\n---\n",
+    )
+    .unwrap();
+
+    let other = uuid::Uuid::new_v4().to_string();
+    crate::auth::test_session(
+        &json!({"user":{"id":other},"access_token":"fixture","refresh_token":"fixture"}),
+    )
+    .unwrap();
+    let theirs = db::open().unwrap();
+    db::set(&theirs, "user", &json!(other)).unwrap();
+    let project = f.project["id"].as_str().unwrap();
+    db::upsert(&theirs, "projects", project, "", &f.project).unwrap();
+    private_cloud::reconcile(&theirs, &one_space, &other, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // The unchanged copy leaves. The changed one stays, and stays Only me.
+    assert_eq!(copies("tips"), [false, true]);
+    assert_eq!(
+        git(&f.root, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    indexer::scan(&theirs, &f.project).unwrap();
+    assert_eq!(shared_skills(&theirs), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn the_team_wins_a_skill_folder_and_a_folder_delivery_did_not_install_stays() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (notes, _) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, _) = only_me_skill(&f.project, "tips", skill_files("tips"));
+    let project = f.project["id"].as_str().unwrap();
+    let team = uuid::Uuid::new_v4().to_string();
+    db::upsert(
+        &service.db,
+        "resources",
+        &team,
+        project,
+        &json!({"resourceId":team,"projectId":project,"kind":"skill","logicalPath":"notes","revision":1,"deleted":false}),
+    )
+    .unwrap();
+    // The skill this item was saved from, on this machine.
+    let original = f.root.join(".claude/skills/tips");
+    fs::create_dir_all(&original).unwrap();
+    fs::write(original.join("SKILL.md"), skill_text("tips")).unwrap();
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes, tips]), reads_allowed(true)]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(!f.root.join(".agents/skills/notes").exists());
+    assert!(!f.root.join(".claude/skills/notes").exists());
+    assert!(!f.root.join(".agents/skills/tips").exists());
+    assert_eq!(
+        fs::read_to_string(original.join("SKILL.md")).unwrap(),
+        skill_text("tips")
+    );
+}
+
+#[tokio::test]
+async fn a_skill_folder_git_tracks_gets_no_copy_and_no_exclude_rule() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    // Git tracks the folder in one of the two places, though it's gone here.
+    let tracked = f.root.join(".claude/skills/notes");
+    fs::create_dir_all(&tracked).unwrap();
+    fs::write(tracked.join("SKILL.md"), skill_text("notes")).unwrap();
+    git(&f.root, &["add", ".claude/skills/notes/SKILL.md"]);
+    fs::remove_dir_all(&tracked).unwrap();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(!f.root.join(".agents/skills/notes").exists());
+    assert!(!tracked.exists());
+    let exclude = fs::read_to_string(f.root.join(".git/info/exclude")).unwrap_or_default();
+    assert!(!exclude.contains("skills/notes"), "{exclude}");
+}
