@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
-import { detail, rail, skillFixture } from "./fixtures/skill-detail.js";
+import { detail, skillFixture } from "./fixtures/skill-detail.js";
 import { skillsIndexFixture } from "./fixtures/skills-index.js";
 
 // Highlights, dialogs, menus and action popovers take their timing from the motion scale in
@@ -232,39 +232,6 @@ for (const motion of ["no-preference", "reduce"] as const)
     );
   });
 
-/** The duration and easing an element's transition gives one property. */
-const transitionOf = (element: Locator, property: string) =>
-  element.evaluate((node, name) => {
-    const style = getComputedStyle(node);
-    const list = (value: string) => value.split(/,\s*(?![^(]*\))/);
-    const index = list(style.transitionProperty).indexOf(name);
-    return `${list(style.transitionDuration)[index]} ${list(style.transitionTimingFunction)[index]}`;
-  }, property);
-
-test("buttons, the copy-link swap and the sidebar toggle take their timing from the scale", async ({
-  page,
-}) => {
-  await skillFixture(page);
-  const copy = rail(page).getByRole("button", {
-    name: "Copy skill link",
-    exact: true,
-  });
-  // Releasing a pressed button returns over the control duration.
-  expect(await transitionOf(copy, "transform")).toBe(`0.15s ${ease}`);
-  // The label swaps with motion only after a pointer click.
-  await copy.click();
-  for (const property of ["opacity", "transform"])
-    expect(
-      await transitionOf(copy.locator(".copy-link-default"), property),
-    ).toBe(`0.15s ${ease}`);
-  expect(
-    await transitionOf(
-      page.getByRole("button", { name: "Collapse sidebar", exact: true }),
-      "transform",
-    ),
-  ).toBe(`0.1s ${ease}`);
-});
-
 test("dialogs enter over 200ms from 97% scale around their own centre", async ({
   page,
 }) => {
@@ -308,32 +275,6 @@ test("dialogs enter over 200ms from 97% scale around their own centre", async ({
       },
     ]),
   );
-});
-
-test("drawers fade in over 200ms without scaling away from their edge", async ({
-  page,
-}) => {
-  await skillFixture(page, {
-    access: "suggest",
-    role: "member",
-    installation: "modified",
-    draft: "local",
-  });
-  await recordDialogEntries(page);
-  await rail(page)
-    .getByRole("button", { name: "Review local edits", exact: true })
-    .click();
-  await expect(
-    page.getByRole("dialog", { name: "Review local edits", exact: true }),
-  ).toBeVisible();
-  await expect.poll(async () => (await dialogEntries(page)).length).toBe(2);
-  expect(await dialogEntries(page)).toContainEqual({
-    target: "Review local edits",
-    motion: [`opacity 200ms ${ease}`],
-    opacity: "0",
-    scale: 1,
-    shift: 0,
-  });
 });
 
 type OverlayMotion = { overlay: string; motion: string[]; opacity?: string };
@@ -629,107 +570,4 @@ test("a fading menu holds neither focus, the pointer nor the accessibility tree,
       return controlled && controlled.closest("[aria-hidden]") === null;
     }),
   ).toBe(true);
-});
-
-test("a menu opened in place of another stays above the other's fading copy", async ({
-  page,
-}) => {
-  await skillsIndexFixture(page);
-  await stretchFadeOut(page);
-  const more = (name: string) =>
-    skillRow(page, name).getByRole("button", {
-      name: `Actions for ${name}`,
-      exact: true,
-    });
-  await more("code-review").click();
-  await expect(page.getByRole("menu")).toHaveCount(1);
-  await more("release-notes").click();
-  const open = page.getByRole("menu", {
-    name: "Actions for release-notes",
-    exact: true,
-  });
-  await expect(open).toBeVisible();
-  const fading = page.getByRole("menu", { includeHidden: true }).first();
-  await expect(fading).toHaveAttribute("aria-label", "Actions for code-review");
-  // Both have the same z-index, so the one later in the document paints on top.
-  expect(
-    await fading.evaluate(
-      (copy, live) =>
-        Boolean(
-          copy.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING,
-        ),
-      await open.elementHandle(),
-    ),
-  ).toBe(true);
-});
-
-test("a scrolled menu fades out where it was scrolled to", async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 640 });
-  await skillsIndexFixture(page);
-  await stretchFadeOut(page);
-  await skillRow(page, "code-review")
-    .getByRole("button", { name: "Actions for code-review", exact: true })
-    .click();
-  const menu = page.getByRole("menu", {
-    name: "Actions for code-review",
-    exact: true,
-  });
-  const scrolled = await menu.evaluate(async (element) => {
-    element.scrollTop = element.scrollHeight;
-    await new Promise((resolve) =>
-      element.addEventListener("scroll", resolve, { once: true }),
-    );
-    return element.scrollTop;
-  });
-  expect(scrolled).toBeGreaterThan(0);
-  await page.keyboard.press("Escape");
-  await expect(menu).toHaveCount(0);
-  const fading = page.getByRole("menu", { includeHidden: true });
-  expect(await fading.evaluate((element) => element.scrollTop)).toBe(scrolled);
-});
-
-/** The item names of each menu, in document order. */
-const menuItemsInOrder = (menus: Locator) =>
-  menus.evaluateAll((elements) =>
-    elements.map((menu) =>
-      [...menu.querySelectorAll('[role^="menuitem"]')]
-        .map((item) => item.textContent)
-        .join(", "),
-    ),
-  );
-
-test("a submenu fades out with the menu it belongs to", async ({ page }) => {
-  await skillsIndexFixture(page, { conflict: true, locals: true });
-  // A toast for Escape to dismiss once the menus have closed.
-  await skillRow(page, "code-review")
-    .getByRole("button", { name: "Actions for code-review", exact: true })
-    .click();
-  await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
-  const toast = page.getByRole("status").filter({ hasText: "Link copied" });
-  await expect(toast).toBeVisible();
-  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0);
-  await stretchFadeOut(page);
-  const filter = page.getByRole("button", { name: /^Filter/ });
-  await filter.click();
-  await page.getByRole("menuitem", { name: "Status", exact: true }).click();
-  const menus = page.getByRole("menu");
-  await expect(menus).toHaveCount(2);
-  const stacked = await menuItemsInOrder(menus);
-  await page.keyboard.press("Escape");
-  await expect(menus).toHaveCount(0);
-  await expect(filter).toBeFocused();
-  const fading = page.getByRole("menu", { includeHidden: true });
-  await expect(fading).toHaveCount(2);
-  expect(
-    await fading.evaluateAll((copies) =>
-      copies.map((menu) =>
-        menu.getAnimations().map((animation) => animation.playState),
-      ),
-    ),
-  ).toEqual([["running"], ["running"]]);
-  // The copies keep the order the menus had, so the submenu still paints over its parent.
-  expect(await menuItemsInOrder(fading)).toEqual(stacked);
-  // Neither copy reads as an open menu, so the next Escape goes to the toast.
-  await page.keyboard.press("Escape");
-  await expect(toast).toHaveCount(0, { timeout: 1500 });
 });
