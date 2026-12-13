@@ -6,8 +6,15 @@ import { basename, dirname, join } from "node:path";
 // engine modules use each other and reach the app only through `crate::host`.
 // No engine code may use Tauri or a desktop module; the app's Tauri commands
 // for engine functions live in `engine_commands`. Test code is not checked.
+// thencee's engine is this crate built without the `desktop` feature, so the
+// crate root declares each other desktop module only with that feature.
 
-export type Boundary = { engine: string[]; desktop: string[] };
+export type Boundary = {
+  engine: string[];
+  desktop: string[];
+  /** Desktop modules that the engine build keeps. */
+  engineBuild: string[];
+};
 
 /** Indexing, local state, sync and the assistant integrations it serves. */
 const engine = [
@@ -99,9 +106,13 @@ const desktop = [
   "updates",
 ];
 
+/** The engine's entry point, and the `--orka-sync` host whose summary it prints. */
+const engineBuild = ["headless_sync", "standalone_engine"];
+
 type File = { module: string; path: string; depth: number; code: string };
 
 const testGate = /#\[cfg\(\s*(?:all\(\s*)?test\b[^\]]*\]/;
+const desktopGate = /#\[cfg\(\s*(?:all\(\s*)?feature\s*=\s*"desktop"/;
 const declarations =
   /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g;
 const blank = (text: string) => text.replace(/[^\n]/g, " ");
@@ -230,6 +241,8 @@ const pathStart = String.raw`(?<!\w|::\s*)`;
 export function check(source: string, boundary: Boundary) {
   const files: File[] = [];
   const testModules = new Set<string>();
+  /** The attributes of each module the crate root declares. */
+  const rootAttributes = new Map<string, string>();
 
   /** Follows `mod` declarations from `path`, skipping modules compiled only in tests. */
   const discover = (
@@ -249,6 +262,7 @@ export function check(source: string, boundary: Boundary) {
         if (testGate.test(attributes)) testModules.add(name);
     for (const match of code.matchAll(declarations)) {
       const attributes = kept.slice(match.index, match.index + match[1].length);
+      if (depth === 0) rootAttributes.set(match[2], attributes);
       const owner = depth === 0 ? match[2] : module;
       const chosen = [
         ...attributes.matchAll(
@@ -290,6 +304,15 @@ export function check(source: string, boundary: Boundary) {
   for (const module of [...boundary.engine, ...boundary.desktop])
     if (!modules.has(module))
       problems.push(`${module} is listed but not declared.`);
+  for (const [module, attributes] of rootAttributes)
+    if (
+      desktopModules.has(module) &&
+      !boundary.engineBuild.includes(module) &&
+      !desktopGate.test(attributes)
+    )
+      problems.push(
+        `${module} is a desktop module, so main.rs must declare it with #[cfg(feature = "desktop")].`,
+      );
 
   const found = new Map<string, string[]>();
   /** Module names that each engine module's root file brings into scope, by local name. */
@@ -421,7 +444,11 @@ export function check(source: string, boundary: Boundary) {
 }
 
 if (import.meta.main) {
-  const problems = check("apps/mac/src-tauri/src", { engine, desktop });
+  const problems = check("apps/mac/src-tauri/src", {
+    engine,
+    desktop,
+    engineBuild,
+  });
   if (problems.length) {
     console.error(
       [
