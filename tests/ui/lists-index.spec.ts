@@ -486,9 +486,11 @@ test("hovering a plan row warms its peek path, its content and the reader, so op
   expect(await reads()).toEqual([]);
   expect(readerRequests).toEqual([]);
   await name.hover();
+  await page.mouse.move(0, 0);
   await expect
     .poll(async () => (await reads()).sort())
     .toEqual([`content ${id}`, `path ${id}`]);
+  await expect(page.getByRole("tooltip")).toHaveCount(0);
   await expect.poll(() => readerRequests.length).toBeGreaterThan(0);
   await page.evaluate(() => {
     const w = window as any;
@@ -500,6 +502,7 @@ test("hovering a plan row warms its peek path, its content and the reader, so op
       return new Promise(() => {});
     };
   });
+  await name.hover();
   await expect(page.getByRole("tooltip")).toContainText(
     "~/.claude/plans/release-checklist-for-0-3-19.md",
   );
