@@ -427,16 +427,6 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .resource-command-progress-track > span {
-    animation: none;
-    transition: none;
-  }
-  .resource-command-progress .sync-activity-icon svg {
-    animation: none;
-  }
-}
-
 .modal.resource-command-dialog p[role="alert"] {
   color: var(--red-text);
 }
