@@ -166,6 +166,9 @@ function DialogFrame({
   entryScale?: number;
 }) {
   const { transition, reduced } = useUiMotion("--motion-duration-200");
+  const [hostsToasts, setHostsToasts] = React.useState(
+    reduced || entryScale === 1,
+  );
   const dismissToastOnEscape = useToastEscape();
   const [returnFocusTo] = React.useState(() =>
     document.activeElement instanceof HTMLElement
@@ -221,9 +224,10 @@ function DialogFrame({
             initial={reduced ? false : { opacity: 0, scale: entryScale }}
             animate={{ opacity: 1, scale: 1 }}
             transition={transition}
+            onAnimationComplete={() => setHostsToasts(true)}
           >
             {children}
-            <ToastViewport modal />
+            {hostsToasts && <ToastViewport modal />}
           </motion.div>
         </Dialog.Content>
       </Dialog.Portal>
