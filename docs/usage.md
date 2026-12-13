@@ -351,6 +351,26 @@ projects files each item under the project you saved it from. You keep the item
 if you leave that project. In the signed-in Dashboard, your Only me items
 appear in the Library, where you can open and remove them.
 
+On such a service, your Only me memories and skills follow you to every Mac
+signed in to your account, for the projects that Mac has. Orka checks for them
+when it syncs, at most once every 15 minutes. A memory joins the context that
+hooks add to your prompts in its project, marked **Only me**. Orka doesn't
+write it into your repository or your assistants' memory files. A skill
+installs into the repository you saved it from, if that Mac has it connected,
+in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
+committed by accident. A skill with scripts waits for you to approve its
+scripts on that Mac, which Orka can't do yet for Only me skills, and the
+version installed before stays.
+
+The team wins. Orka delivers no item the team holds, no skill to a folder a
+Team skill uses, and nothing to a folder Orka didn't install, such as the
+original skill on the Mac you saved it from. A Team skill replaces a delivered
+copy you haven't changed. Delivered items leave when you remove them, while
+**Allow read-only access via MCP** is off, and when another account syncs on
+that Mac. Orka removes only skill copies you haven't changed; a changed copy
+stays and isn't shared automatically. Another account never receives your
+items.
+
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A
 shared item stays with the team. When the team then holds the same content as

@@ -15,6 +15,14 @@ Mac holds the item, and the project Owner can turn Only me saves off under
 and an item already waiting to be shared can't be saved as Only me. Inbox messages read **Only me** or
 **Team** with the project name.
 
+Your Only me memories and skills now follow you to your other Macs. A memory
+joins the context that hooks add to prompts in its project, marked **Only me**.
+A skill installs into the repository you saved it from, unless it has scripts,
+which wait for an approval step that isn't available yet. The team's items
+win over yours, and pausing **Allow read-only access via MCP** takes your
+delivered items off your Macs again. See
+[Only me items](usage.md#only-me-items).
+
 ### Project sharing
 
 Memories and Skills default to automatic sharing when you create or join a
