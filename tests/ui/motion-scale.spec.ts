@@ -1,10 +1,11 @@
 import { test, expect, type Locator, type Page } from "./support/test.js";
 import { resourceLibraryFixture } from "./fixtures/resource-library.js";
-import { rail, skillFixture } from "./fixtures/skill-detail.js";
+import { detail, rail, skillFixture } from "./fixtures/skill-detail.js";
 import { skillsIndexFixture } from "./fixtures/skills-index.js";
 
-// Highlights and dialogs take their timing from the motion scale in design-system.css: a highlight
-// appears at once and fades out over 150ms, a dialog enters over 200ms. Each value is read as the
+// Highlights, dialogs and action popovers take their timing from the motion scale in
+// design-system.css: a highlight appears at once and fades out over 150ms, a dialog enters over
+// 200ms, an action popover appears at once and fades out over 50ms. Each value is read as the
 // motion starts, so a slow test run cannot miss a short transition.
 
 const ease = "cubic-bezier(0.165, 0.84, 0.44, 1)";
@@ -332,5 +333,138 @@ test("drawers fade in over 200ms without scaling away from their edge", async ({
     opacity: "0",
     scale: 1,
     shift: 0,
+  });
+});
+
+type OverlayMotion = { overlay: string; motion: string[]; opacity?: string };
+type OverlayLog = { entries: OverlayMotion[]; starts: OverlayMotion[] };
+
+/**
+ * Records each menu and popover as it mounts, with what animates on it and its opacity before any
+ * frame, and each animation that starts on one afterwards: its properties, duration and easing.
+ */
+async function recordOverlayMotion(page: Page) {
+  await page.evaluate(() => {
+    const log: OverlayLog = { entries: [], starts: [] };
+    (window as unknown as { overlayLog: OverlayLog }).overlayLog = log;
+    const overlay = '[role="menu"], [role="dialog"]';
+    const motionOf = (element: Element) =>
+      element.getAnimations().map((animation) => {
+        const effect = animation.effect as KeyframeEffect;
+        const properties = new Set(
+          effect.getKeyframes().flatMap((keyframe) => Object.keys(keyframe)),
+        );
+        return [
+          ...[...properties].filter(
+            (key) =>
+              !["offset", "computedOffset", "easing", "composite"].includes(
+                key,
+              ),
+          ),
+          `${Number(effect.getComputedTiming().duration)}ms`,
+          getComputedStyle(element).animationTimingFunction,
+        ].join(" ");
+      });
+    new MutationObserver((records) => {
+      for (const { addedNodes } of records)
+        for (const node of addedNodes)
+          if (node instanceof Element)
+            for (const element of [node, ...node.querySelectorAll(overlay)])
+              if (element.matches(overlay))
+                log.entries.push({
+                  overlay: element.getAttribute("aria-label") ?? "",
+                  motion: motionOf(element),
+                  opacity: getComputedStyle(element).opacity,
+                });
+    }).observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("animationstart", ({ target }) => {
+      if (target instanceof Element && target.matches(overlay))
+        log.starts.push({
+          overlay: target.getAttribute("aria-label") ?? "",
+          motion: motionOf(target),
+        });
+    });
+  });
+}
+
+const overlayLog = (page: Page) =>
+  page.evaluate(
+    () => (window as unknown as { overlayLog: OverlayLog }).overlayLog,
+  );
+
+const fadeOut = `opacity 50ms ${ease}`;
+
+/** The Files popover of a skill in a window narrow enough to fold the file list into it. */
+async function filesPopover(page: Page) {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await skillFixture(page);
+  return {
+    trigger: detail(page).getByRole("button", {
+      name: "Files, 4",
+      exact: true,
+    }),
+    overlay: page.getByRole("dialog", { name: "Files", exact: true }),
+  };
+}
+
+test("action popovers appear at once and fade out over 50ms however they open and close", async ({
+  page,
+}) => {
+  const { trigger, overlay } = await filesPopover(page);
+  await recordOverlayMotion(page);
+  await trigger.click();
+  await expect(overlay).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(overlay).toHaveCount(0);
+  await trigger.press("Enter");
+  await overlay.getByRole("button", { name: /SKILL\.md/ }).click();
+  await expect(overlay).toHaveCount(0);
+  const opened = { overlay: "Files", motion: [], opacity: "1" };
+  const closed = { overlay: "Files", motion: [fadeOut] };
+  expect(await overlayLog(page)).toEqual({
+    entries: [opened, opened],
+    starts: [closed, closed],
+  });
+});
+
+/** Slows the 50ms step of the scale so a test can act while an overlay is still fading out. */
+const stretchFadeOut = (page: Page) =>
+  page.addStyleTag({ content: ":root { --motion-duration-50: 3s; }" });
+
+/** The overlay's opacity and the play state of each animation running on it. */
+const motionState = (overlay: Locator) =>
+  overlay.evaluate((element) => ({
+    opacity: getComputedStyle(element).opacity,
+    animations: element.getAnimations().map((animation) => animation.playState),
+  }));
+
+test("reopening an action popover while it fades out leaves it open and fully opaque", async ({
+  page,
+}) => {
+  const { trigger, overlay } = await filesPopover(page);
+  await stretchFadeOut(page);
+  await trigger.click();
+  await expect(overlay).toBeVisible();
+  await trigger.click();
+  expect((await motionState(overlay)).animations).toEqual(["running"]);
+  await trigger.click();
+  await expect(overlay).toBeVisible();
+  expect(await motionState(overlay)).toEqual({ opacity: "1", animations: [] });
+});
+
+test("reduced motion closes action popovers at once", async ({ page }) => {
+  const { trigger, overlay } = await filesPopover(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await stretchFadeOut(page);
+  await recordOverlayMotion(page);
+  await trigger.click();
+  await expect(overlay).toBeVisible();
+  await page.keyboard.press("Escape");
+  // With the fade stretched to 3s, anything but an instant close would still be on the page.
+  await expect(overlay).toHaveCount(0, { timeout: 1000 });
+  await expect(trigger).toBeFocused();
+  expect(await overlayLog(page)).toEqual({
+    entries: [{ overlay: "Files", motion: [], opacity: "1" }],
+    starts: [],
   });
 });

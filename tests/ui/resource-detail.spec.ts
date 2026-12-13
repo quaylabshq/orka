@@ -1366,18 +1366,17 @@ for (const size of [
     await detailFixture(page);
     await page.getByRole("button", { name: /^Memories/ }).click();
     await page.evaluate(() => {
-      (window as any).popoverExits = 0;
-      document.addEventListener("animationend", (event) => {
-        if (event.animationName === "popover-disappear")
-          (window as any).popoverExits += 1;
-      });
+      (window as any).fadeOuts = [];
       document.addEventListener("animationstart", (event) => {
-        if (event.animationName === "popover-disappear")
-          (window as any).popoverExitDuration = getComputedStyle(
-            event.target as Element,
-          ).animationDuration;
+        const target = event.target as Element;
+        if (event.animationName === "overlay-fade-out")
+          (window as any).fadeOuts.push(
+            `${target.getAttribute("aria-label")} ${getComputedStyle(target).animationDuration}`,
+          );
       });
     });
+    const fadeOuts = (): Promise<string[]> =>
+      page.evaluate(() => (window as any).fadeOuts);
     const sort = page.getByRole("button", { name: /^Sort/ });
     await sort.click();
     await page
@@ -1399,14 +1398,12 @@ for (const size of [
         exact: true,
       });
       await files.click();
-      await expect(filesMenu).toHaveCSS("animation-duration", "0.15s");
+      await expect(filesMenu).toHaveCSS("animation-name", "none");
       await filesMenu
         .getByRole("button", { name: "references/tokens.md" })
         .click();
       await expect(filesMenu).toHaveCount(0);
-      expect(
-        await page.evaluate(() => (window as any).popoverExitDuration),
-      ).toBe("0.1s");
+      expect(await fadeOuts()).toContain("Files 0.05s");
       await expect(files).toBeFocused();
     } else {
       await page
@@ -1434,10 +1431,10 @@ for (const size of [
     await expect(more(page)).toBeFocused();
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
-    const exits = await page.evaluate(() => (window as any).popoverExits);
+    const exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
-    expect(await page.evaluate(() => (window as any).popoverExits)).toBe(exits);
+    expect(await fadeOuts()).toHaveLength(exits);
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     await more(page).click();
@@ -1445,7 +1442,7 @@ for (const size of [
     await menu(page).getByRole("menuitem", { name: "Show Markdown" }).click();
     await expect(menu(page)).toHaveCount(0);
     await expect(more(page)).toBeFocused();
-    expect(await page.evaluate(() => (window as any).popoverExits)).toBe(exits);
+    expect(await fadeOuts()).toHaveLength(exits);
   });
 }
 
