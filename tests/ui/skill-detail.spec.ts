@@ -758,6 +758,31 @@ test("failed inspection preserves a summary already read in the collection", asy
   );
 });
 
+test("the collection summary and the open skill share one read of its metadata", async ({
+  page,
+}) => {
+  await skillFixture(page, { open: false });
+  const skillReads = async () =>
+    (await calls(page, "inspect_resource")).filter(
+      (args: { file: string }) => args.file === "SKILL.md",
+    );
+  await expect(page.locator(".index-table-open")).toHaveText(
+    "issue-investigate-followup",
+  );
+  await expect.poll(skillReads).toHaveLength(1);
+  await page.locator(".index-table tbody tr").first().click();
+  await expect(detail(page).locator(".skill-description")).toContainText(
+    "Act on an issue-investigate report",
+  );
+  await expect(
+    detail(page).getByRole("article", { name: "Rendered Markdown" }),
+  ).toContainText("Issue follow-up");
+  expect(await skillReads()).toEqual([
+    { id: "skill-a", file: "SKILL.md", conflictId: null },
+    { id: "skill-a", file: "SKILL.md", conflictId: null, maxBytes: null },
+  ]);
+});
+
 test("a file that has never been read does not invent a description", async ({
   page,
 }) => {
