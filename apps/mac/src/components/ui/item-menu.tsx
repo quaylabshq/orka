@@ -130,6 +130,32 @@ function swallowDismissingClick() {
     document.addEventListener(type, listener, true);
 }
 
+function fadeOutClosedMenus(records: MutationRecord[]) {
+  for (const { removedNodes, nextSibling } of records)
+    for (const node of removedNodes) {
+      const menu = node instanceof HTMLElement && node.firstElementChild;
+      if (!menu || node.hasAttribute("inert")) continue;
+      if (!menu.classList.contains("item-menu-content")) continue;
+      const copy = node.cloneNode(true) as HTMLElement;
+      copy.setAttribute("inert", "");
+      copy.setAttribute("aria-hidden", "true");
+      for (const element of copy.querySelectorAll("[id]"))
+        element.removeAttribute("id");
+      const before = nextSibling?.parentNode === document.body;
+      document.body.insertBefore(copy, before ? nextSibling : null);
+      const fading = copy.firstElementChild!;
+      fading.scrollTop = menu.scrollTop;
+      void Promise.allSettled(
+        fading.getAnimations().map((animation) => animation.finished),
+      ).then(() => copy.remove());
+    }
+}
+
+if (typeof Element !== "undefined" && "getAnimations" in Element.prototype)
+  new MutationObserver(fadeOutClosedMenus).observe(document.body, {
+    childList: true,
+  });
+
 export function ItemContextMenu({
   actions,
   label,

@@ -1366,14 +1366,26 @@ for (const size of [
     await detailFixture(page);
     await page.getByRole("button", { name: /^Memories/ }).click();
     await page.evaluate(() => {
-      (window as any).fadeOuts = [];
-      document.addEventListener("animationstart", (event) => {
-        const target = event.target as Element;
-        if (event.animationName === "overlay-fade-out")
-          (window as any).fadeOuts.push(
-            `${target.getAttribute("aria-label")} ${getComputedStyle(target).animationDuration}`,
+      const fadeOuts: string[] = ((window as any).fadeOuts = []);
+      const record = (element: Element) => {
+        const style = getComputedStyle(element);
+        if (style.animationName === "overlay-fade-out")
+          fadeOuts.push(
+            `${element.getAttribute("aria-label")} ${style.animationDuration}`,
           );
+      };
+      // A popover fades out in place; a closed menu leaves an inert copy that fades out.
+      document.addEventListener("animationstart", ({ target }) => {
+        if (target instanceof Element && !target.closest("[inert]"))
+          record(target);
       });
+      new MutationObserver((records) => {
+        for (const { addedNodes } of records)
+          for (const node of addedNodes)
+            if (node instanceof Element && node.matches("[inert]"))
+              for (const menu of node.querySelectorAll('[role="menu"]'))
+                record(menu);
+      }).observe(document.body, { childList: true });
     });
     const fadeOuts = (): Promise<string[]> =>
       page.evaluate(() => (window as any).fadeOuts);
@@ -1426,16 +1438,23 @@ for (const size of [
 
     await more(page).press("Enter");
     await expect(menu(page)).toHaveCSS("animation-name", "none");
+    let exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     await expect(more(page)).toBeFocused();
+    await expect
+      .poll(async () => (await fadeOuts()).slice(exits))
+      .toEqual(["More resource actions 0.05s"]);
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
-    const exits = (await fadeOuts()).length;
+    exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
-    expect(await fadeOuts()).toHaveLength(exits);
+    await expect
+      .poll(async () => (await fadeOuts()).slice(exits))
+      .toEqual(["More resource actions 0.05s"]);
 
+    exits = (await fadeOuts()).length;
     await page.emulateMedia({ reducedMotion: "reduce" });
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");

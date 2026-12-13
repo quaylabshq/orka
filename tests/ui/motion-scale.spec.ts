@@ -3,10 +3,10 @@ import { resourceLibraryFixture } from "./fixtures/resource-library.js";
 import { detail, rail, skillFixture } from "./fixtures/skill-detail.js";
 import { skillsIndexFixture } from "./fixtures/skills-index.js";
 
-// Highlights, dialogs and action popovers take their timing from the motion scale in
+// Highlights, dialogs, menus and action popovers take their timing from the motion scale in
 // design-system.css: a highlight appears at once and fades out over 150ms, a dialog enters over
-// 200ms, an action popover appears at once and fades out over 50ms. Each value is read as the
-// motion starts, so a slow test run cannot miss a short transition.
+// 200ms, a menu or action popover appears at once and fades out over 50ms. Each value is read as
+// the motion starts, so a slow test run cannot miss a short transition.
 
 const ease = "cubic-bezier(0.165, 0.84, 0.44, 1)";
 
@@ -337,15 +337,16 @@ test("drawers fade in over 200ms without scaling away from their edge", async ({
 });
 
 type OverlayMotion = { overlay: string; motion: string[]; opacity?: string };
-type OverlayLog = { entries: OverlayMotion[]; starts: OverlayMotion[] };
+type OverlayLog = { entries: OverlayMotion[]; exits: OverlayMotion[] };
 
 /**
  * Records each menu and popover as it mounts, with what animates on it and its opacity before any
- * frame, and each animation that starts on one afterwards: its properties, duration and easing.
+ * frame, and each exit that animates: a popover fading out in place, or the inert copy a closed
+ * menu leaves fading out, read as the copy is added. Each gives its properties, duration and easing.
  */
 async function recordOverlayMotion(page: Page) {
   await page.evaluate(() => {
-    const log: OverlayLog = { entries: [], starts: [] };
+    const log: OverlayLog = { entries: [], exits: [] };
     (window as unknown as { overlayLog: OverlayLog }).overlayLog = log;
     const overlay = '[role="menu"], [role="dialog"]';
     const motionOf = (element: Element) =>
@@ -365,12 +366,22 @@ async function recordOverlayMotion(page: Page) {
           getComputedStyle(element).animationTimingFunction,
         ].join(" ");
       });
+    const exit = (element: Element) => {
+      const motion = motionOf(element);
+      if (motion.length)
+        log.exits.push({
+          overlay: element.getAttribute("aria-label") ?? "",
+          motion,
+        });
+    };
     new MutationObserver((records) => {
       for (const { addedNodes } of records)
         for (const node of addedNodes)
           if (node instanceof Element)
             for (const element of [node, ...node.querySelectorAll(overlay)])
-              if (element.matches(overlay))
+              if (!element.matches(overlay)) continue;
+              else if (element.closest("[inert]")) exit(element);
+              else
                 log.entries.push({
                   overlay: element.getAttribute("aria-label") ?? "",
                   motion: motionOf(element),
@@ -378,11 +389,12 @@ async function recordOverlayMotion(page: Page) {
                 });
     }).observe(document.body, { childList: true, subtree: true });
     document.addEventListener("animationstart", ({ target }) => {
-      if (target instanceof Element && target.matches(overlay))
-        log.starts.push({
-          overlay: target.getAttribute("aria-label") ?? "",
-          motion: motionOf(target),
-        });
+      if (
+        target instanceof Element &&
+        target.matches(overlay) &&
+        !target.closest("[inert]")
+      )
+        exit(target);
     });
   });
 }
@@ -423,7 +435,7 @@ test("action popovers appear at once and fade out over 50ms however they open an
   const closed = { overlay: "Files", motion: [fadeOut] };
   expect(await overlayLog(page)).toEqual({
     entries: [opened, opened],
-    starts: [closed, closed],
+    exits: [closed, closed],
   });
 });
 
@@ -452,7 +464,9 @@ test("reopening an action popover while it fades out leaves it open and fully op
   expect(await motionState(overlay)).toEqual({ opacity: "1", animations: [] });
 });
 
-test("reduced motion closes action popovers at once", async ({ page }) => {
+test("reduced motion closes menus and action popovers at once", async ({
+  page,
+}) => {
   const { trigger, overlay } = await filesPopover(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await stretchFadeOut(page);
@@ -463,8 +477,155 @@ test("reduced motion closes action popovers at once", async ({ page }) => {
   // With the fade stretched to 3s, anything but an instant close would still be on the page.
   await expect(overlay).toHaveCount(0, { timeout: 1000 });
   await expect(trigger).toBeFocused();
-  expect(await overlayLog(page)).toEqual({
-    entries: [{ overlay: "Files", motion: [], opacity: "1" }],
-    starts: [],
+  const more = detail(page).getByRole("button", {
+    name: "More skill actions",
+    exact: true,
   });
+  await more.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0, {
+    timeout: 1000,
+  });
+  await expect(more).toBeFocused();
+  expect(await overlayLog(page)).toEqual({
+    entries: [
+      { overlay: "Files", motion: [], opacity: "1" },
+      { overlay: "More skill actions", motion: [], opacity: "1" },
+    ],
+    exits: [],
+  });
+});
+
+const skillRow = (page: Page, name: string) =>
+  page
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name, exact: true }) });
+
+test("menus appear at once and fade out over 50ms however they close", async ({
+  page,
+}) => {
+  await skillsIndexFixture(page);
+  await recordOverlayMotion(page);
+  const row = skillRow(page, "code-review");
+  const context = page.getByRole("menu", {
+    name: "skill actions",
+    exact: true,
+  });
+  const more = row.getByRole("button", {
+    name: "Actions for code-review",
+    exact: true,
+  });
+  const actions = page.getByRole("menu", {
+    name: "Actions for code-review",
+    exact: true,
+  });
+  await row.click({ button: "right", position: { x: 40, y: 20 } });
+  await expect(context).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(context).toHaveCount(0);
+  await expect(
+    row.getByRole("button", { name: "code-review", exact: true }),
+  ).toBeFocused();
+  await more.press("Enter");
+  await actions
+    .getByRole("menuitem", { name: "Copy link", exact: true })
+    .press("Enter");
+  await expect(actions).toHaveCount(0);
+  await more.click();
+  await expect(actions).toBeVisible();
+  await page.getByRole("heading", { name: "Skills", level: 1 }).click();
+  await expect(actions).toHaveCount(0);
+  const opened = (overlay: string) => ({ overlay, motion: [], opacity: "1" });
+  const closed = (overlay: string) => ({ overlay, motion: [fadeOut] });
+  await expect.poll(async () => (await overlayLog(page)).exits).toHaveLength(3);
+  expect(await overlayLog(page)).toEqual({
+    entries: [
+      opened("skill actions"),
+      opened("Actions for code-review"),
+      opened("Actions for code-review"),
+    ],
+    exits: [
+      closed("skill actions"),
+      closed("Actions for code-review"),
+      closed("Actions for code-review"),
+    ],
+  });
+  // Nothing of a closed menu stays on the page once its fade has run.
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0, {
+    timeout: 1000,
+  });
+});
+
+test("a fading menu holds neither focus, the pointer nor the accessibility tree, and reopens fresh", async ({
+  page,
+}) => {
+  await skillsIndexFixture(page);
+  await stretchFadeOut(page);
+  const row = skillRow(page, "code-review");
+  const opener = row.getByRole("button", { name: "code-review", exact: true });
+  const menu = page.getByRole("menu", { name: "skill actions", exact: true });
+  const fading = page.getByRole("menu", { includeHidden: true });
+  await row.click({ button: "right", position: { x: 40, y: 20 } });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("c");
+  await page.keyboard.press("Escape");
+  // The menu leaves at once for focus and assistive technology while it is still fading out.
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await expect(fading).toHaveCount(1);
+  expect(await motionState(fading)).toMatchObject({ animations: ["running"] });
+  const box = (await fading.boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        Boolean(document.elementFromPoint(x, y)?.closest('[role="menu"]')),
+      [box.x + box.width / 2, box.y + box.height / 2],
+    ),
+  ).toBe(false);
+  // Opening it again during the fade gives a fresh menu: opaque, still and with its own typeahead.
+  await row.click({ button: "right", position: { x: 40, y: 20 } });
+  await expect(menu).toBeVisible();
+  expect(await motionState(menu)).toEqual({ opacity: "1", animations: [] });
+  await page.keyboard.press("e");
+  await expect(
+    menu.getByRole("menuitem", { name: "Export ZIP…", exact: true }),
+  ).toBeFocused();
+  await page.keyboard.press("Escape");
+
+  // A "…" menu opened again during its fade stays open.
+  const more = row.getByRole("button", {
+    name: "Actions for code-review",
+    exact: true,
+  });
+  const actions = page.getByRole("menu", {
+    name: "Actions for code-review",
+    exact: true,
+  });
+  await more.click();
+  await page.keyboard.press("Escape");
+  await more.click();
+  await expect(actions).toBeVisible();
+  expect(await motionState(actions)).toEqual({ opacity: "1", animations: [] });
+});
+
+test("a submenu fades out with the menu it belongs to", async ({ page }) => {
+  await skillsIndexFixture(page, { conflict: true, locals: true });
+  await stretchFadeOut(page);
+  const filter = page.getByRole("button", { name: /^Filter/ });
+  await filter.click();
+  await page.getByRole("menuitem", { name: "Status", exact: true }).click();
+  await expect(page.getByRole("menu")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(filter).toBeFocused();
+  const fading = page.getByRole("menu", { includeHidden: true });
+  await expect(fading).toHaveCount(2);
+  expect(
+    await fading.evaluateAll((menus) =>
+      menus.map((menu) =>
+        menu.getAnimations().map((animation) => animation.playState),
+      ),
+    ),
+  ).toEqual([["running"], ["running"]]);
 });
