@@ -7,12 +7,9 @@ import {
 import { invoke } from "../platform/product-command.js";
 import type { WorkspaceResource as Resource } from "../../types.js";
 import type { Inspection } from "../../types.js";
+import type { SkillMarkdown } from "./skill-markdown.js";
 
-export type SkillSummary = {
-  name: string;
-  description: string;
-  invalid: boolean;
-};
+export type SkillSummary = Omit<SkillMarkdown, "body">;
 export type SkillSummaries = Record<string, SkillSummary | null>;
 export const skillSummaryKey = (skill: Resource) =>
   `${skill.projectId}:${skill.resourceId}:${skill.revision}:${skill.files.find((file) => file.path === "SKILL.md")?.hash ?? ""}`;
