@@ -663,23 +663,73 @@ test("a menu opened in place of another stays above the other's fading copy", as
   ).toBe(true);
 });
 
+test("a scrolled menu fades out where it was scrolled to", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await skillsIndexFixture(page);
+  await stretchFadeOut(page);
+  await skillRow(page, "code-review")
+    .getByRole("button", { name: "Actions for code-review", exact: true })
+    .click();
+  const menu = page.getByRole("menu", {
+    name: "Actions for code-review",
+    exact: true,
+  });
+  const scrolled = await menu.evaluate(async (element) => {
+    element.scrollTop = element.scrollHeight;
+    await new Promise((resolve) =>
+      element.addEventListener("scroll", resolve, { once: true }),
+    );
+    return element.scrollTop;
+  });
+  expect(scrolled).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  const fading = page.getByRole("menu", { includeHidden: true });
+  expect(await fading.evaluate((element) => element.scrollTop)).toBe(scrolled);
+});
+
+/** The item names of each menu, in document order. */
+const menuItemsInOrder = (menus: Locator) =>
+  menus.evaluateAll((elements) =>
+    elements.map((menu) =>
+      [...menu.querySelectorAll('[role^="menuitem"]')]
+        .map((item) => item.textContent)
+        .join(", "),
+    ),
+  );
+
 test("a submenu fades out with the menu it belongs to", async ({ page }) => {
   await skillsIndexFixture(page, { conflict: true, locals: true });
+  // A toast for Escape to dismiss once the menus have closed.
+  await skillRow(page, "code-review")
+    .getByRole("button", { name: "Actions for code-review", exact: true })
+    .click();
+  await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
+  const toast = page.getByRole("status").filter({ hasText: "Link copied" });
+  await expect(toast).toBeVisible();
+  await expect(page.getByRole("menu", { includeHidden: true })).toHaveCount(0);
   await stretchFadeOut(page);
   const filter = page.getByRole("button", { name: /^Filter/ });
   await filter.click();
   await page.getByRole("menuitem", { name: "Status", exact: true }).click();
-  await expect(page.getByRole("menu")).toHaveCount(2);
+  const menus = page.getByRole("menu");
+  await expect(menus).toHaveCount(2);
+  const stacked = await menuItemsInOrder(menus);
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(menus).toHaveCount(0);
   await expect(filter).toBeFocused();
   const fading = page.getByRole("menu", { includeHidden: true });
   await expect(fading).toHaveCount(2);
   expect(
-    await fading.evaluateAll((menus) =>
-      menus.map((menu) =>
+    await fading.evaluateAll((copies) =>
+      copies.map((menu) =>
         menu.getAnimations().map((animation) => animation.playState),
       ),
     ),
   ).toEqual([["running"], ["running"]]);
+  // The copies keep the order the menus had, so the submenu still paints over its parent.
+  expect(await menuItemsInOrder(fading)).toEqual(stacked);
+  // Neither copy reads as an open menu, so the next Escape goes to the toast.
+  await page.keyboard.press("Escape");
+  await expect(toast).toHaveCount(0, { timeout: 1500 });
 });

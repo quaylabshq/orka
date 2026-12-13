@@ -131,9 +131,10 @@ function swallowDismissingClick() {
 }
 
 const fadingOverlays = ".item-menu-content, .resource-actions-popover";
+const scrollOffsets = new WeakMap<Element, number>();
 
 function fadeOutClosedOverlays(records: MutationRecord[]) {
-  for (const { removedNodes, nextSibling } of records)
+  for (const { removedNodes, previousSibling: previous } of records)
     for (const node of removedNodes) {
       const overlay = node instanceof HTMLElement && node.firstElementChild;
       if (!overlay || node.hasAttribute("inert")) continue;
@@ -143,20 +144,30 @@ function fadeOutClosedOverlays(records: MutationRecord[]) {
       copy.setAttribute("aria-hidden", "true");
       for (const element of copy.querySelectorAll("[id]"))
         element.removeAttribute("id");
-      const before = nextSibling?.parentNode === document.body;
-      document.body.insertBefore(copy, before ? nextSibling : null);
+      const after = previous?.parentNode === document.body;
+      document.body.insertBefore(copy, after ? previous.nextSibling : null);
       const fading = copy.firstElementChild!;
-      fading.scrollTop = overlay.scrollTop;
+      fading.setAttribute("data-state", "closed");
+      fading.scrollTop = scrollOffsets.get(overlay) ?? 0;
       void Promise.allSettled(
         fading.getAnimations().map((animation) => animation.finished),
       ).then(() => copy.remove());
     }
 }
 
-if (typeof Element !== "undefined" && "getAnimations" in Element.prototype)
+if (typeof Element !== "undefined" && "getAnimations" in Element.prototype) {
   new MutationObserver(fadeOutClosedOverlays).observe(document.body, {
     childList: true,
   });
+  document.addEventListener(
+    "scroll",
+    ({ target }) => {
+      if (target instanceof Element && target.matches(fadingOverlays))
+        scrollOffsets.set(target, target.scrollTop);
+    },
+    true,
+  );
+}
 
 export function ItemContextMenu({
   actions,
