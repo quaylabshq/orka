@@ -450,6 +450,27 @@ const motionState = (overlay: Locator) =>
     animations: element.getAnimations().map((animation) => animation.playState),
   }));
 
+/**
+ * Checks that an overlay still fading out is running its fade and that the pointer passes through
+ * it, also where WebKit has no `inert` (macOS 12.0 to 12.3).
+ */
+async function expectFadingWithoutPointer(page: Page, fading: Locator) {
+  expect(await motionState(fading)).toMatchObject({ animations: ["running"] });
+  await expect(fading).toHaveCSS("pointer-events", "none");
+  const box = (await fading.boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        Boolean(
+          document
+            .elementFromPoint(x, y)
+            ?.closest('[role="menu"], [role="dialog"]'),
+        ),
+      [box.x + box.width / 2, box.y + box.height / 2],
+    ),
+  ).toBe(false);
+}
+
 test("reopening an action popover while it fades out leaves it open and fully opaque", async ({
   page,
 }) => {
@@ -571,18 +592,10 @@ test("a fading menu holds neither focus, the pointer nor the accessibility tree,
   await page.keyboard.press("c");
   await page.keyboard.press("Escape");
   // The menu leaves at once for focus and assistive technology while it is still fading out.
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(opener).toBeFocused();
+  await expect(page.getByRole("menu")).toHaveCount(0, { timeout: 1000 });
+  await expect(opener).toBeFocused({ timeout: 1000 });
   await expect(fading).toHaveCount(1);
-  expect(await motionState(fading)).toMatchObject({ animations: ["running"] });
-  const box = (await fading.boundingBox())!;
-  expect(
-    await page.evaluate(
-      ([x, y]) =>
-        Boolean(document.elementFromPoint(x, y)?.closest('[role="menu"]')),
-      [box.x + box.width / 2, box.y + box.height / 2],
-    ),
-  ).toBe(false);
+  await expectFadingWithoutPointer(page, fading);
   // Opening it again during the fade gives a fresh menu: opaque, still and with its own typeahead.
   await row.click({ button: "right", position: { x: 40, y: 20 } });
   await expect(menu).toBeVisible();
@@ -607,6 +620,47 @@ test("a fading menu holds neither focus, the pointer nor the accessibility tree,
   await more.click();
   await expect(actions).toBeVisible();
   expect(await motionState(actions)).toEqual({ opacity: "1", animations: [] });
+  // Its button still names the open menu as the one it controls, not the copy fading out.
+  expect(
+    await more.evaluate((button) => {
+      const controlled = document.getElementById(
+        button.getAttribute("aria-controls")!,
+      );
+      return controlled && controlled.closest("[aria-hidden]") === null;
+    }),
+  ).toBe(true);
+});
+
+test("a menu opened in place of another stays above the other's fading copy", async ({
+  page,
+}) => {
+  await skillsIndexFixture(page);
+  await stretchFadeOut(page);
+  const more = (name: string) =>
+    skillRow(page, name).getByRole("button", {
+      name: `Actions for ${name}`,
+      exact: true,
+    });
+  await more("code-review").click();
+  await expect(page.getByRole("menu")).toHaveCount(1);
+  await more("release-notes").click();
+  const open = page.getByRole("menu", {
+    name: "Actions for release-notes",
+    exact: true,
+  });
+  await expect(open).toBeVisible();
+  const fading = page.getByRole("menu", { includeHidden: true }).first();
+  await expect(fading).toHaveAttribute("aria-label", "Actions for code-review");
+  // Both have the same z-index, so the one later in the document paints on top.
+  expect(
+    await fading.evaluate(
+      (copy, live) =>
+        Boolean(
+          copy.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING,
+        ),
+      await open.elementHandle(),
+    ),
+  ).toBe(true);
 });
 
 test("a submenu fades out with the menu it belongs to", async ({ page }) => {
