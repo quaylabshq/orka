@@ -360,13 +360,14 @@ export function IndexTable({
     const place = () => {
       const { top, bottom } = row.getBoundingClientRect();
       const end = view.getBoundingClientRect().bottom;
+      const below = top + row.cells[0].clientHeight - 4;
       const above =
         bottom + PEEK_ROOM > end ||
-        (bottom - 4 + tip.offsetHeight > end &&
+        (below + tip.offsetHeight > end &&
           top - head.getBoundingClientRect().bottom > end - bottom);
       tip.dataset.side = above ? "above" : "below";
       tip.style.left = `${name.getBoundingClientRect().left}px`;
-      tip.style.top = `${above ? top + 4 - tip.offsetHeight : bottom - 4}px`;
+      tip.style.top = `${above ? top + 4 - tip.offsetHeight : below}px`;
     };
     place();
     const resize = new ResizeObserver(place);
