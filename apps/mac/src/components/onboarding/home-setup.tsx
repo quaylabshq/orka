@@ -20,14 +20,16 @@ import {
 import { HomeChecklist, type HomeStep } from "./home-checklist.js";
 import {
   nothingShared,
+  promptActivity,
   promptSet,
   promptSets,
+  promptText,
   promptWorked,
   readableSelection,
   type AgentActivity,
   type OnboardingDraft,
 } from "./model.js";
-import { agentStatus, localAgents } from "./use-agents.js";
+import { agentStatus, beginAgentSetup, localAgents } from "./use-agents.js";
 import { onboardingCommand } from "./use-onboarding.js";
 import "./home.css";
 
@@ -70,7 +72,12 @@ function useGitHub(state: Snapshot) {
   return enabled;
 }
 
-function useSignals(scope: Scope, projectId: string) {
+function useSignals(
+  scope: Scope,
+  projectId: string,
+  kind: keyof AgentActivity,
+  promptProjectId?: string,
+) {
   const [agents, setAgents] = useState<{
     count: number;
     activity: AgentActivity | null;
@@ -82,7 +89,7 @@ function useSignals(scope: Scope, projectId: string) {
     const context = { user, service };
     const read = () => {
       void Promise.all([
-        agentStatus(context).catch(() => null),
+        agentStatus(context, kind, promptProjectId).catch(() => null),
         localAgents(),
       ]).then(([status, local]) => {
         if (live)
@@ -111,7 +118,7 @@ function useSignals(scope: Scope, projectId: string) {
       live = false;
       window.removeEventListener("focus", read);
     };
-  }, [user, service, projectId]);
+  }, [user, service, projectId, kind, promptProjectId]);
   return { agents, invited };
 }
 
@@ -176,7 +183,13 @@ function HomeSetupBody({
   const toast = useOnboardingToast();
   const scope = { user: state.user, service: state.config?.apiUrl };
   const key = `${scope.user}:${scope.service}`;
-  const { agents, invited } = useSignals(scope, project.id);
+  const chosen = readableSelection(home);
+  const set = promptSet(home);
+  const kind = promptActivity(set);
+  const promptProject = set === "c"
+    ? chosen.find((candidate) => candidate.projectId)
+    : undefined;
+  const { agents, invited } = useSignals(scope, project.id, kind, promptProject?.projectId);
   const github = useGitHub(state);
   const [copied, setCopied] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -211,10 +224,10 @@ function HomeSetupBody({
     setCopied(id);
     timer.current = setTimeout(() => setCopied(null), COPIED_MS);
   };
-  const set = promptSet(home);
   const copyPrompt = () => {
     onboardingEvents.control("home", "prompt_copy", "first");
-    void navigator.clipboard.writeText(promptSets[set][0]).then(
+    void beginAgentSetup(scope, kind, promptProject?.projectId).catch(() => {});
+    void navigator.clipboard.writeText(promptText(promptSets[set][0], promptProject?.name)).then(
       () => flash("prompt"),
       () => toast.show({ kind: "other", message: "Couldn’t copy the prompt." }),
     );
@@ -248,7 +261,6 @@ function HomeSetupBody({
     }
   };
 
-  const chosen = readableSelection(home);
   const sharingOff =
     chosen.length > 0 &&
     nothingShared(
