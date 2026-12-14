@@ -2181,6 +2181,13 @@ fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refus
     let files = packages::directory(&skill).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0]["path"], "SKILL.md");
+    // The scan cache keeps the folder, so the second read walks nothing.
+    let blobs = db::BlobStore::current().unwrap();
+    for _ in 0..2 {
+        let cached = crate::scan_cache::skill_directory(&f.db, &blobs, &skill).unwrap();
+        assert_eq!(cached, files);
+    }
+    assert_eq!(crate::scan_cache::skill_dir_reads(&skill), 1);
     fs::write(skill.join(".env"), "TOKEN=1").unwrap();
     assert!(packages::directory(&skill)
         .unwrap_err()
