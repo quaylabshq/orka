@@ -562,13 +562,11 @@ pub fn local_manifest_hash(kind: &str, files: &Value) -> String {
     }
 }
 /// Whether a local copy whose files hash to `hash` is unchanged since
-/// `recorded` noted it. A note of the shared revision `base` also holds for a
-/// skill's copy that has every file of it but its operating-system metadata.
+/// `recorded` noted it. A skill's copy that has every file of the shared
+/// revision `base` but its operating-system metadata has nothing to share
+/// either, whatever an older app noted with the metadata it walked.
 pub fn unchanged_since(kind: &str, hash: &str, recorded: &str, base: &Value) -> bool {
-    hash == recorded
-        || (kind == "skill"
-            && recorded == manifest_hash(base)
-            && hash == local_manifest_hash(kind, base))
+    hash == recorded || (kind == "skill" && hash == local_manifest_hash(kind, base))
 }
 pub fn queue(db: &rusqlite::Connection, project: &str, path: &str, value: &Value) -> Result<()> {
     crate::projects::require_sharing(db, project, crate::projects::queued_kind(path, value))?;

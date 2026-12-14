@@ -2019,6 +2019,42 @@ fn operating_system_metadata_is_no_part_of_a_skill() {
     assert!(local["localChanges"].is_null());
 }
 #[test]
+fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let accepted = f.accept(&f.resources()[0]);
+    // An older app noted its copies with Finder's file, which the shared
+    // revision lacks, as when the service dropped its upload as unchanged.
+    let mut noted = packages::directory(&directory).unwrap();
+    for copy in [&directory, &mirror] {
+        fs::write(copy.join(".DS_Store"), "Finder").unwrap();
+    }
+    noted.insert(
+        0,
+        json!({"path":".DS_Store","hash":db::blob(b"Finder").unwrap(),"size":6,"executable":false}),
+    );
+    let note = indexer::manifest_hash(&json!(noted));
+    let id = accepted["resourceId"].as_str().unwrap();
+    let mut binding = indexer::binding(&f.db, id).unwrap();
+    binding["lastSeenHash"] = json!(note);
+    binding["writeGuard"] = json!(note);
+    binding["guards"] = json!([note, note]);
+    db::upsert(
+        &f.db,
+        "bindings",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &binding,
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+#[test]
 fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refused() {
     let f = Fixture::new();
     let skill = f.root.join("skill");
