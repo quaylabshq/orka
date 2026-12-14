@@ -105,7 +105,7 @@ Items that are not Gap lines in the scope file but change what a reviewer should
 - A local agent still asks once, in Thencee, before its first call goes through (the existing approval). That window shows over onboarding.
 - Try a prompt: “Waiting for your agent” becomes “No call yet” after one minute. “Copied” lasts two seconds. Both were left open by the scope.
 - What counts as “it worked”: a read for sets A and B, a save for set C (the pill reads “Saved to your library”), any call for set D. Asking who is signed in or for connection status is a call but not a read.
-- Calls from a local agent count from the moment Connect agents first opened. Calls from a hosted agent count from the account’s first ever call, so a returning account with a hosted agent sees “Agent connected” at once.
+- The prompt starts a 15-minute setup window. Earlier agent activity leaves the prompt and Home checklist open. The save prompt verifies a fresh committed memory save in the selected project. Other tool writes leave the save prompt open.
 - “Agent sign-in expired” shows when the only agent is hosted and its connection has expired. The frame offers no way to sign in again, and none is built.
 - “Do this later” and the main button go to the same place; only the recorded control differs.
 - The sync pill is not shown on Try a prompt, as drawn. Sync keeps running.
