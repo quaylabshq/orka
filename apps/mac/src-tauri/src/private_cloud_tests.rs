@@ -2334,15 +2334,44 @@ fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_beside
     assert_eq!(shared_skills(&f.db), Vec::<Value>::new());
 }
 
-#[test]
-fn a_damaged_record_of_delivered_skills_never_stops_indexing() {
+#[tokio::test]
+async fn a_damaged_ledger_of_delivered_skills_holds_them_back_and_sign_out_removes_them() {
     let f = Fixture::new();
-    fs::write(db::root().unwrap().join("only-me-skills.json"), b"{damaged").unwrap();
-    let folder = f.root.join(".agents/skills/release");
-    fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("SKILL.md"), skill_text("release")).unwrap();
-    indexer::scan(&f.db, &f.project).unwrap();
-    assert_eq!(shared_skills(&f.db).len(), 1);
+    super::worktree_tests::init(&f.root);
+    let tree = crate::worktrees::home().unwrap().join("only-me");
+    super::worktree_tests::worktree(&f.root, &tree);
+    let own = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("release")).unwrap();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let copies = [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes"));
+    assert!(copies.iter().all(|copy| copy.join("SKILL.md").is_file()));
+    let ledger = db::root().unwrap().join("only-me-skills.json");
+    fs::write(&ledger, b"{damaged").unwrap();
+
+    // Indexing goes on, and only their own skill is shared.
+    indexer::scan(&db, &f.project).unwrap();
+    let shared = shared_skills(&db);
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0]["resource"]["title"], "release");
+    // Linked worktrees get their own skill, and no copy.
+    crate::worktree_integration::reconcile(&db, std::path::Path::new("/fixture/orka")).unwrap();
+    assert!(tree.join(".agents/skills/release/SKILL.md").is_file());
+    for folder in [".agents", ".claude"] {
+        assert!(!tree.join(folder).join("skills/notes").exists());
+    }
+    // Signing out still removes the copies, and the damaged ledger with them.
+    private_cloud::delivery::withdraw_everything().unwrap();
+    assert!(copies.iter().all(|copy| !copy.exists()));
+    assert!(!ledger.exists());
+    assert!(own.join("SKILL.md").is_file());
 }
 
 #[tokio::test]

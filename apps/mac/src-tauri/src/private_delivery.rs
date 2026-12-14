@@ -157,7 +157,7 @@ async fn deliver_listed(owner: &str, origin: &str, items: &[Value]) -> Result<()
         return memories;
     }
     // A memory that fails to arrive holds back no skill.
-    let original = ledger_file()?;
+    let original = read_ledger(&check_account(owner, origin)?)?;
     let mut ledger = original.clone();
     let delivered = deliver_skills(owner, origin, &projects, &listed, &mut ledger).await;
     write_ledger(&original, &ledger)?;
@@ -701,6 +701,55 @@ fn ledger_file() -> Result<Map<String, Value>> {
     }
 }
 
+/// The ledger, with the copies this profile recorded in its projects'
+/// folders that the ledger lacks, as when its file was damaged or lost. Those
+/// belong to no account, so the next delivery or withdrawal removes them
+/// unless they changed, and delivery installs again what the account keeps.
+fn read_ledger(db: &Connection) -> Result<Map<String, Value>> {
+    let mut ledger = match ledger_file() {
+        Err(error) if error == DAMAGED => Map::new(),
+        ledger => ledger?,
+    };
+    let me = profile()?;
+    let placed: BTreeSet<String> = ledger
+        .values()
+        .flat_map(|entry| entry["paths"].as_array().cloned().unwrap_or_default())
+        .filter_map(|path| path.as_str().map(str::to_owned))
+        .collect();
+    let mut rebuilt = Map::new();
+    for view in projects_here(db)?.values().flat_map(sources::views) {
+        let Some(root) = view["path"].as_str().map(PathBuf::from) else {
+            continue;
+        };
+        for (key, copy) in record(&root).unwrap_or_default() {
+            let folder = root.join(&key);
+            let Some(id) = copy["item"].as_str() else {
+                continue;
+            };
+            if copy["by"] != me.as_str()
+                || record_key(&root, &folder).as_deref() != Some(key.as_str())
+                || folder
+                    .to_str()
+                    .is_some_and(|folder| placed.contains(folder))
+                || ledger.contains_key(id)
+            {
+                continue;
+            }
+            let entry = rebuilt.entry(id).or_insert_with(|| {
+                json!({
+                    "scope":null,"project":view["id"],"root":root,"paths":[],
+                    "hash":copy["hash"],"pending":copy["pending"],
+                })
+            });
+            if let Some(paths) = entry["paths"].as_array_mut() {
+                paths.push(json!(folder));
+            }
+        }
+    }
+    ledger.extend(rebuilt);
+    Ok(ledger)
+}
+
 /// The ledger as passes that check many items read it: a scan asks about each
 /// item it finds, so the file is parsed again only once it changes. A ledger
 /// that can't be read counts as delivering nothing there, and says so once;
@@ -947,7 +996,7 @@ fn remove_copies(db: &Connection, entry: &Value) -> Result<Vec<Value>> {
 /// that still hold what delivery installed, so the team's version installs. A
 /// copy changed on this machine stays for review, as other local files do.
 pub(crate) fn yield_to_team(db: &Connection, paths: &[PathBuf]) -> Result<()> {
-    let original = ledger_file()?;
+    let original = read_ledger(db)?;
     let mut ledger = original.clone();
     let folders: Vec<Value> = paths.iter().map(|path| json!(path)).collect();
     for (id, entry) in &original {
@@ -986,12 +1035,11 @@ pub(crate) fn withdraw_everything() -> Result<()> {
 fn withdraw_from(db: &Connection) -> Result<()> {
     clear_memories(db)?;
     clear_failures(db)?;
-    let original = ledger_file()?;
-    if original.is_empty() {
-        return Ok(());
-    }
-    crate::host::get().check_checkout()?;
+    let original = read_ledger(db)?;
     let mut ledger = original.clone();
-    sweep(db, &Value::Null, &BTreeSet::new(), &mut ledger)?;
+    if !original.is_empty() {
+        crate::host::get().check_checkout()?;
+        sweep(db, &Value::Null, &BTreeSet::new(), &mut ledger)?;
+    }
     write_ledger(&original, &ledger)
 }
