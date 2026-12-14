@@ -562,12 +562,21 @@ pub fn local_manifest_hash(kind: &str, files: &Value) -> String {
     }
 }
 /// Whether a local copy whose files hash to `hash` is unchanged since
-/// `recorded` noted it. When the item `rests` on its shared revision, a
-/// skill's copy that has every file of that revision's `base` files but their
-/// operating-system metadata has nothing to share either, whatever an older
-/// app noted with the metadata it walked.
-pub fn unchanged_since(kind: &str, hash: &str, recorded: &str, base: &Value, rests: bool) -> bool {
-    hash == recorded || (kind == "skill" && rests && hash == local_manifest_hash(kind, base))
+/// `recorded` noted it. A skill's copy that has every file of its shared
+/// revision's `base` files but their operating-system metadata has nothing to
+/// share either, whatever an older app noted with the metadata it walked, if
+/// the item `rests` on that revision. Only such a copy calls `rests`.
+pub fn unchanged_since(
+    kind: &str,
+    hash: &str,
+    recorded: &str,
+    base: &Value,
+    rests: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
+    Ok(
+        hash == recorded
+            || (kind == "skill" && hash == local_manifest_hash(kind, base) && rests()?),
+    )
 }
 /// Whether item `id` rests on its binding's `base`: a revision the team
 /// shared, the latest this Mac knows, with no change of the item queued or
@@ -575,12 +584,16 @@ pub fn unchanged_since(kind: &str, hash: &str, recorded: &str, base: &Value, res
 /// captured since, such as an upload the team published that no pull has
 /// installed yet, and is a change of its own.
 fn rests_on(db: &rusqlite::Connection, id: &str, base: &Value, pending: bool) -> Result<bool> {
-    let revision = base["revision"].as_u64().unwrap_or(0);
+    let revision = base["revision"].as_i64().unwrap_or(0);
     if pending || revision == 0 {
         return Ok(false);
     }
-    let latest = db::rows(db, "SELECT value FROM resources WHERE id=?", &[&id])?;
-    Ok(latest.first().and_then(|r| r["revision"].as_u64()) == Some(revision))
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM resources WHERE id=? AND json_extract(value,'$.revision')=?)",
+        params![id, revision],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 pub fn queue(db: &rusqlite::Connection, project: &str, path: &str, value: &Value) -> Result<()> {
     crate::projects::require_sharing(db, project, crate::projects::queued_kind(path, value))?;
@@ -1128,8 +1141,9 @@ fn collect_with_session(
         .and_then(|index| b["guards"][index].as_str())
         .or_else(|| b["lastSeenHash"].as_str())
         .unwrap_or("");
-    let rests = kind == "skill" && rests_on(db, &id, &b["base"], pending)?;
-    let changed = !unchanged_since(kind, &hash, last, &b["base"]["files"], rests);
+    let changed = !unchanged_since(kind, &hash, last, &b["base"]["files"], || {
+        rests_on(db, &id, &b["base"], pending)
+    })?;
     if b["paths"].is_null() {
         b["paths"] = json!(&paths);
         b["base"] = json!({"resourceId":id,"revision":0,"files":[],"kind":kind,"source":source,"logicalPath":logical,"title":title,"owner":db::get(db,"user")?,"projectId":project_id,"deleted":false});
@@ -2747,34 +2761,41 @@ fn scan_source(
                     b["mirrorReview"] = json!(false);
                     db::upsert(db, "bindings", &id, project_id, &b)?;
                 }
-                let rests = rests_on(db, &id, &base, pending)?;
                 let unchanged = |files: &Value, noted: &str| {
-                    unchanged_since("skill", &manifest_hash(files), noted, &base["files"], rests)
+                    unchanged_since(
+                        "skill",
+                        &manifest_hash(files),
+                        noted,
+                        &base["files"],
+                        || rests_on(db, &id, &base, pending),
+                    )
                 };
-                let changed = copies
-                    .iter()
-                    .filter(|(path, files)| {
-                        let guard = b["paths"]
-                            .as_array()
-                            .and_then(|mapped| {
-                                mapped.iter().position(|p| p.as_str() == path.to_str())
-                            })
-                            .and_then(|index| b["guards"][index].as_str())
-                            .or_else(|| b["lastSeenHash"].as_str());
-                        guard.is_some_and(|h| !unchanged(files, h))
-                    })
-                    .collect::<Vec<_>>();
-                let selected_index = changed
+                let mut changed = Vec::new();
+                for copy in &copies {
+                    let (path, files) = copy;
+                    let guard = b["paths"]
+                        .as_array()
+                        .and_then(|mapped| mapped.iter().position(|p| p.as_str() == path.to_str()))
+                        .and_then(|index| b["guards"][index].as_str())
+                        .or_else(|| b["lastSeenHash"].as_str());
+                    if let Some(guard) = guard {
+                        if !unchanged(files, guard)? {
+                            changed.push(copy);
+                        }
+                    }
+                }
+                let mut selected_index = changed
                     .first()
-                    .and_then(|(path, _)| copies.iter().position(|(p, _)| p == path))
-                    .or_else(|| {
-                        copies.iter().position(|(_, files)| {
-                            b["lastSeenHash"]
-                                .as_str()
-                                .is_some_and(|last| unchanged(files, last))
-                        })
-                    })
-                    .unwrap_or(0);
+                    .and_then(|(path, _)| copies.iter().position(|(p, _)| p == path));
+                if let (None, Some(last)) = (selected_index, b["lastSeenHash"].as_str()) {
+                    for (index, (_, files)) in copies.iter().enumerate() {
+                        if unchanged(files, last)? {
+                            selected_index = Some(index);
+                            break;
+                        }
+                    }
+                }
+                let selected_index = selected_index.unwrap_or(0);
                 let selected = copies[selected_index].0.clone();
                 let selected_files = copies[selected_index]
                     .1
