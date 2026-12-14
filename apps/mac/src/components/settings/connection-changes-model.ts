@@ -66,12 +66,12 @@ export const kindNames: Record<RevertKind, string> = {
 };
 
 const reasons: Record<SkipReason, string> = {
-  unavailable: "This item is no longer available.",
-  edited_since: "Edited since this change.",
-  policy_changed: "The current project policy does not allow this revert.",
-  open_conflict: "Resolve the open conflict before reverting.",
-  history_unavailable: "The earlier version is unavailable.",
-  already_reverted: "This change was already reverted.",
+  unavailable: "This item is no longer available",
+  edited_since: "Edited since this change",
+  policy_changed: "The current project policy does not allow this revert",
+  open_conflict: "Resolve the open conflict before reverting",
+  history_unavailable: "The earlier version is unavailable",
+  already_reverted: "This change was already reverted",
 };
 
 export function changeDetail(item: RevertItem) {
@@ -79,7 +79,7 @@ export function changeDetail(item: RevertItem) {
   if (item.status === "skipped")
     return (
       (item.reason && reasons[item.reason]) ||
-      "This change could not be reverted."
+      "This change could not be reverted"
     );
   if (item.operation === "remove_creation") return "Remove the created item";
   if (item.operation === "restore_deletion") return "Restore the deleted item";
@@ -297,16 +297,15 @@ export const revertRetryable = (error: unknown) =>
   !refused(error) && !accountOrServiceChanged(error);
 
 export function applyFailure(error: unknown, finished: number, total: number) {
-  const progress = finished
-    ? ` It stopped after ${formatCount(finished)} of ${formatCount(total)} changes.`
-    : "";
   const problem = revertProblem(error);
-  if (refused(error))
-    return `You can no longer revert these changes: ${problem}.${progress}`;
-  const retry = revertRetryable(error)
-    ? " Try again. Changes already reverted aren’t reverted twice."
+  if (revertRetryable(error))
+    return `Couldn’t confirm the revert: ${problem}. Try again. Changes already reverted aren’t reverted twice.`;
+  const left = finished
+    ? ` It stopped with ${countLabel(total - finished, "change", "changes")} left.`
     : "";
-  return `Couldn’t confirm the revert: ${problem}.${progress}${retry}`;
+  return refused(error)
+    ? `You can no longer revert these changes: ${problem}.${left}`
+    : `Couldn’t confirm the revert: ${problem}.${left}`;
 }
 
 export function ownConnections(

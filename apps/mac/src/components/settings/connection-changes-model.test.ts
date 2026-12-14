@@ -360,12 +360,8 @@ describe("connection changes", () => {
         more,
       ]),
     ).toEqual([
-      [
-        "Edited since this change.",
-        ["Change 0", "Change 1", "Change 2"],
-        1_997,
-      ],
-      ["Resolve the open conflict before reverting.", ["Change 5000"], 0],
+      ["Edited since this change", ["Change 0", "Change 1", "Change 2"], 1_997],
+      ["Resolve the open conflict before reverting", ["Change 5000"], 0],
     ]);
   });
 
@@ -421,9 +417,9 @@ describe("connection changes", () => {
       "Restore the deleted item",
     );
     // Another of the same person's connections may be the editor, so it doesn't say who.
-    expect(changeDetail(skipped(1))).toBe("Edited since this change.");
+    expect(changeDetail(skipped(1))).toBe("Edited since this change");
     expect(changeDetail({ ...skipped(1), reason: "open_conflict" })).toBe(
-      "Resolve the open conflict before reverting.",
+      "Resolve the open conflict before reverting",
     );
     expect(changeDetail({ ...eligible(1), status: "reverted" })).toBe(
       "Reverted",
@@ -453,8 +449,9 @@ describe("connection changes", () => {
   });
 
   it("explains a stopped revert and when trying again is safe", () => {
+    // Trying again offers the rest, so the message doesn't count them again.
     expect(applyFailure("The service didn’t answer", 100, 150)).toBe(
-      "Couldn’t confirm the revert: The service didn’t answer. It stopped after 100 of 150 changes. Try again. Changes already reverted aren’t reverted twice.",
+      "Couldn’t confirm the revert: The service didn’t answer. Try again. Changes already reverted aren’t reverted twice.",
     );
     expect(applyFailure("403: Project access denied.", 0, 2)).toBe(
       "You can no longer revert these changes: Project access denied.",
@@ -463,7 +460,7 @@ describe("connection changes", () => {
     expect(
       applyFailure("403: not_member: Project access denied", 100, 150),
     ).toBe(
-      "You can no longer revert these changes: Project access denied. It stopped after 100 of 150 changes.",
+      "You can no longer revert these changes: Project access denied. It stopped with 50 changes left.",
     );
     expect(revertProblem("404: project_deleted: Project not found")).toBe(
       "Project not found",

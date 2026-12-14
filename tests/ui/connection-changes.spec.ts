@@ -159,8 +159,8 @@ test("Settings → Connections reverts this account's connection changes and lis
   ).toContainText("Plan · Remove the created item · Orka");
   const skipped = dialog.getByRole("list", { name: "Skipped changes" });
   await expect(skipped.getByRole("listitem")).toHaveText([
-    /Team conventionsInstructions · Edited since this change\./,
-    /Launch retroMemory · Resolve the open conflict before reverting\./,
+    "Team conventionsInstructions · Edited since this change · Orka",
+    "Launch retroMemory · Resolve the open conflict before reverting · Orka",
   ]);
 
   await ready.getByRole("checkbox", { name: /Website copy/ }).uncheck();
@@ -189,7 +189,7 @@ test("Settings → Connections reverts this account's connection changes and lis
   // Someone edited it after the preview, so the service skipped it.
   await expect(
     outcomes.getByRole("listitem").filter({ hasText: "Pricing notes" }),
-  ).toContainText("Edited since this change.");
+  ).toContainText("Memory · Edited since this change · Orka");
   await expect(
     outcomes.getByRole("listitem").filter({ hasText: "Deploy skill" }),
   ).toContainText("Skill · Reverted");
@@ -263,7 +263,7 @@ test("a refused revert shows what it reverted before it stopped, without a retry
     dialog.getByRole("heading", { name: "Revert results" }),
   ).toBeFocused();
   await expect(dialog.getByRole("alert")).toHaveText(
-    "You can no longer revert these changes: Project access denied. It stopped after 100 of 150 changes.",
+    "You can no longer revert these changes: Project access denied. It stopped with 50 changes left.",
   );
   await expect(dialog.getByRole("status")).toHaveText(
     "100 reverted · 0 skipped",
@@ -295,8 +295,15 @@ test("a revert that stops midway shows what it reverted and finishes when tried 
     .getByRole("button", { name: "Revert 150 changes", exact: true })
     .click();
   await expect(dialog.getByRole("alert")).toHaveText(
-    "Couldn’t confirm the revert: Service unavailable. It stopped after 100 of 150 changes. Try again. Changes already reverted aren’t reverted twice.",
+    "Couldn’t confirm the revert: Service unavailable. Try again. Changes already reverted aren’t reverted twice.",
   );
+  // What's left to revert is counted once, and so is what's done.
+  await expect(dialog).toContainText(
+    "Revert the remaining 50 selected changes in Orka?",
+  );
+  await expect(dialog.locator(".connection-changes-effects li")).toHaveText([
+    "50 items go back to an earlier version",
+  ]);
   await expect(dialog.getByRole("status")).toHaveText(
     "So far: 100 reverted · 0 skipped",
   );
@@ -490,10 +497,10 @@ test("a review reaches changes past thousands of skips and lists the first few o
     .getByRole("list", { name: "Skipped changes" })
     .getByRole("listitem");
   await expect(skips).toHaveText([
-    /^Edited memory 1Memory · Edited since this change\./,
-    /^Edited memory 2Memory · Edited since this change\./,
-    /^Edited memory 3Memory · Edited since this change\./,
-    "And 2,097 moreEdited since this change.",
+    "Edited memory 1Memory · Edited since this change · Orka",
+    "Edited memory 2Memory · Edited since this change · Orka",
+    "Edited memory 3Memory · Edited since this change · Orka",
+    "And 2,097 moreEdited since this change",
   ]);
   await skips.last().scrollIntoViewIfNeeded();
   await capture(page, "dialog-skips");
@@ -718,7 +725,7 @@ test("a deleted connection's changes stay revertible, and a review of only skips
   );
   await expect(
     dialog.getByRole("list", { name: "Skipped changes" }),
-  ).toContainText("Archived planPlan · The earlier version is unavailable.");
+  ).toContainText("Archived planPlan · The earlier version is unavailable");
   await dialog.getByRole("button", { name: "Revert 1 change…" }).click();
   await dialog
     .getByRole("button", { name: "Revert 1 change", exact: true })

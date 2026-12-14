@@ -236,8 +236,12 @@ export function ConnectionChangesReview({
     confirm: "Confirm revert",
     results: "Revert results",
   };
+  const finishedKeys = new Set(results.map(({ key }) => key));
+  const remaining = chosen.filter((change) => !finishedKeys.has(change.key));
   const selectedProjects = listFormat.format(
-    [...new Set(chosen.map((change) => projectName(change.projectId)))].sort(),
+    [
+      ...new Set(remaining.map((change) => projectName(change.projectId))),
+    ].sort(),
   );
 
   return (
@@ -446,13 +450,17 @@ export function ConnectionChangesReview({
       {step === "confirm" && (
         <>
           <p>
-            Revert{" "}
-            {countLabel(chosen.length, "selected change", "selected changes")}{" "}
+            Revert {results.length > 0 && "the remaining "}
+            {countLabel(
+              remaining.length,
+              "selected change",
+              "selected changes",
+            )}{" "}
             in {selectedProjects}? The service skips items edited or made
             unavailable after this preview.
           </p>
           <ul className="connection-changes-effects">
-            {revertEffects(chosen).map((line) => (
+            {revertEffects(remaining).map((line) => (
               <li key={line}>{line}</li>
             ))}
           </ul>
