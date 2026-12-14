@@ -859,6 +859,133 @@ fn an_upload_waiting_for_the_owner_s_review_counts_as_pushed() {
     assert_eq!(waiting, 1, "the edit waits for the owner's decision");
 }
 
+/// Runs `each` once for each way a headless pass reaches a project: over the
+/// workspace, and over the project alone as the thencee engine syncs. The
+/// fixture's project is governed by a service whose owner the account is,
+/// and shares new memories and skills, as `--publish` sets it.
+fn governed_passes(mut each: impl FnMut(&Fixture, &Service, &Request)) {
+    for project_only in [false, true] {
+        let mut f = Fixture::new();
+        f.project["governed"] = json!(true);
+        f.project["sharing"] = json!({"memory": true, "skill": true});
+        let service = Service::start(vec![f.project.clone()]);
+        service.answer(
+            "POST /v2/governance/action",
+            json!({"owner": true, "policyRevision": 1, "requests": []}),
+        );
+        let owner = sign_in(&mut f, &service.origin);
+        let project = f.project["id"].as_str().unwrap().to_owned();
+        let mut flags = vec!["--json", "--expect-account", &owner];
+        if project_only {
+            flags.extend(["--project", &project]);
+        }
+        each(&f, &service, &parse(&flags).unwrap());
+    }
+}
+
+/// Adds a skill and a Claude memory to the fixture's project.
+fn add_skill_and_memory(f: &Fixture) {
+    let skill = f.root.join(".agents/skills/release/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "# Release\nTag, then publish.\n").unwrap();
+    let memory = crate::indexer::claude_memory(&f.root).unwrap();
+    fs::create_dir_all(&memory).unwrap();
+    fs::write(memory.join("MEMORY.md"), "Releases ship on Fridays.\n").unwrap();
+}
+
+/// The kinds of the resources uploaded to the service, sorted.
+fn uploaded_kinds(service: &Service) -> Vec<String> {
+    let mut kinds: Vec<String> = service
+        .received
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, path, _)| method == "POST" && path == "/v2/sync/push")
+        .map(|(_, _, body)| body["resource"]["kind"].as_str().unwrap().to_owned())
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+#[test]
+fn a_governed_project_publishes_a_new_skill_and_memory_in_one_pass() {
+    governed_passes(|f, service, request| {
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["pushed"], 0, "{output}");
+
+        add_skill_and_memory(f);
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["pushed"], 2, "{output}");
+        assert_eq!(uploaded_kinds(service), ["memory", "skill"]);
+    });
+}
+
+#[test]
+fn a_fresh_cache_publishes_a_new_skill_and_memory_on_its_first_pass() {
+    governed_passes(|f, service, request| {
+        add_skill_and_memory(f);
+        let (code, output) = exit(&request.execute(proceed));
+        assert_eq!(code, 0, "{output}");
+        assert_eq!(output["projects"][0]["pushed"], 2, "{output}");
+        assert_eq!(uploaded_kinds(service), ["memory", "skill"]);
+    });
+}
+
+/// Queues an upload of `logical_path`, a shared memory or instructions.
+fn queue_upload(db: &rusqlite::Connection, project: &str, logical_path: &str) {
+    let id = Uuid::new_v4().to_string();
+    let bytes = b"Ship on Friday.\n";
+    let resource = json!({"resourceId": Uuid::new_v4().to_string(), "projectId": project, "kind": "memory", "source": "shared", "logicalPath": logical_path, "title": "Launch", "deleted": false, "files": [{"path": "content.md", "executable": false, "size": bytes.len(), "hash": db::blob(bytes).unwrap()}]});
+    db.execute(
+        "INSERT INTO outbox(id,project,path,value) VALUES(?1,?2,'/v2/sync/push',?3)",
+        rusqlite::params![
+            id,
+            project,
+            json!({"id": id, "projectId": project, "resource": resource}).to_string()
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_pass_sends_an_upload_queued_while_it_pulls_but_no_upload_twice() {
+    let mut f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap().to_owned();
+    let service = Service::start(vec![f.project.clone()]);
+    let owner = sign_in(&mut f, &service.origin);
+    // The service defers every memory upload, which stays queued for a later
+    // pass to retry.
+    service.answer_with_status(
+        "POST /v2/sync/push",
+        503,
+        json!({"error": "Memory consolidation pending: jev_network"}),
+    );
+    queue_upload(&f.db, &project, "knowledge/launch.md");
+    // Instructions queued while the pass pulls.
+    let mut pulling = Some(project.clone());
+    service.before("GET /v2/sync/pull", move || {
+        if let Some(project) = pulling.take() {
+            queue_upload(&db::open().unwrap(), &project, "instructions/AGENTS.md");
+        }
+    });
+
+    let request = parse(&["--json", "--expect-account", &owner]).unwrap();
+    let (code, output) = exit(&request.execute(proceed));
+    assert_eq!(code, 0, "{output}");
+    let pushes = service
+        .routes()
+        .iter()
+        .filter(|r| *r == "POST /v2/sync/push")
+        .count();
+    assert_eq!(pushes, 2, "one try for each upload");
+    let queued: i64 =
+        f.db.query_row("SELECT count(*) FROM outbox", [], |row| row.get(0))
+            .unwrap();
+    assert_eq!(queued, 2);
+}
+
 #[test]
 fn a_failed_pass_exits_1() {
     let mut f = Fixture::new();

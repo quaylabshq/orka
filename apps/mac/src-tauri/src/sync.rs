@@ -2872,6 +2872,9 @@ struct SyncPass<'a> {
     /// What a headless pass moved, by project. Only headless passes count.
     moved: Option<&'a mut HashMap<String, Moved>>,
     project_feed_read: bool,
+    /// The uploads this pass has tried, which a later drain of it leaves to
+    /// the next pass.
+    tried: HashSet<Value>,
 }
 
 /// Counts one change in `project` for a headless pass.
@@ -2963,6 +2966,7 @@ impl<'a> SyncPass<'a> {
             reconciliation_progress: HashMap::new(),
             moved: None,
             project_feed_read: false,
+            tried: HashSet::new(),
         }
     }
 
@@ -2994,6 +2998,7 @@ impl<'a> SyncPass<'a> {
             || self.drain_outbox(p).await?.is_break()
             || self.pull_project(p).await?.is_break()
             || boundary(self.db, project)?.is_break()
+            || self.drain_untried(p).await?.is_break()
         {
             return Ok(Break(()));
         }
@@ -3283,6 +3288,7 @@ impl<'a> SyncPass<'a> {
             return Ok(Continue(()));
         }
         let blocked_projects = &mut self.blocked;
+        let tried = &mut self.tried;
         let mut outbox = ProjectOutbox::open(db, project)?;
         let mut queued = outbox.eligible(db, p)?;
         let origin = db::get(db, "config")?["apiUrl"]
@@ -3303,12 +3309,17 @@ impl<'a> SyncPass<'a> {
                 })
                 .map(|q| q["id"].clone()),
         );
-        let uploads = outbox.batch(&queued);
+        let uploads: Vec<_> = outbox
+            .batch(&queued)
+            .into_iter()
+            .filter(|q| !tried.contains(&q["id"]))
+            .collect();
         let mut team_session_capabilities = None;
         if !uploads.is_empty() {
             self.preflight_at.remove(project);
         }
         for (index, original) in uploads.iter().enumerate() {
+            tried.insert(original["id"].clone());
             let mut q = (*original).clone();
             if crate::projects::foreground_waiting()? || SyncQueue::cancelled(db, project)? {
                 return Ok(Break(()));
@@ -3694,6 +3705,26 @@ impl<'a> SyncPass<'a> {
         Ok(Continue(()))
     }
 
+    /// Sends the uploads of `p` that a headless pass queued but hasn't tried
+    /// once it has pulled, such as the memories and skills that sharing queues
+    /// after the pull. The pass may be the last, as a CI job's is. The app's
+    /// worker sends them with the project's next job.
+    async fn drain_untried(&mut self, p: &Value) -> Stage {
+        if self.moved.is_none() {
+            return Ok(Continue(()));
+        }
+        let project = p["id"].as_str().ok_or("Missing project")?;
+        let queued = db::rows(
+            self.db,
+            &format!("SELECT json_quote(o.id) FROM outbox o WHERE o.project=?1 AND {UNSENT}"),
+            &[&project, &crate::memory_upload_review::LOCAL_REVIEW],
+        )?;
+        if queued.iter().all(|id| self.tried.contains(id)) {
+            return Ok(Continue(()));
+        }
+        self.drain_outbox(p).await
+    }
+
     async fn pull_project(&mut self, p: &Value) -> Stage {
         if boundary(&*self.db, p["id"].as_str().unwrap_or(""))?.is_break() {
             return Ok(Break(()));
@@ -4036,6 +4067,11 @@ async fn sync_workspace(
             return Ok(WorkspaceSync::Yielded);
         }
     }
+    for (p, _) in &local {
+        if pass.drain_untried(p).await?.is_break() {
+            return Ok(WorkspaceSync::Yielded);
+        }
+    }
     pass.finish().await?;
     let db = pass.db;
     let has_errors: bool = db
@@ -4047,9 +4083,9 @@ async fn sync_workspace(
 }
 
 /// A headless pass over one project, like the daemon's project job: it checks
-/// the project's files, sends its queued uploads and pulls its updates. It
-/// registers the device and refreshes the project list first, so it finds a
-/// project joined since the last full pass.
+/// the project's files, sends its queued uploads and pulls its updates, then
+/// sends what the pull queued. It registers the device and refreshes the
+/// project list first, so it finds a project joined since the last full pass.
 async fn sync_one_project(
     db: &mut rusqlite::Connection,
     owner: &str,
@@ -5681,6 +5717,8 @@ mod queue_tests {
         assert_eq!(queued[0]["value"]["expectedRevision"], 1);
         assert!(indexer::binding(pass.db, &other_resource).unwrap()["copyRequest"].is_null());
 
+        // The job runs again, in a pass of its own.
+        let mut pass = SyncPass::new(&mut db, &owner, None);
         assert_eq!(
             pass.sync_project(&project).await.unwrap_err(),
             "Configure the service"
