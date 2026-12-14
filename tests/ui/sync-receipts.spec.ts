@@ -94,6 +94,22 @@ test("Recent says what became of the latest uploads, and the keyboard opens a ch
   ).toBeVisible();
 });
 
+test("only a row with a button lights up under the pointer", async ({
+  page,
+}) => {
+  const dialog = await openPanel(page, "recent");
+  await dialog.getByRole("tab", { name: "Recent" }).click();
+  const rows = dialog
+    .getByRole("list", { name: "Recent uploads" })
+    .getByRole("listitem");
+  const background = (index: number) =>
+    rows.nth(index).evaluate((row) => getComputedStyle(row).backgroundColor);
+  await rows.nth(2).hover();
+  expect(await background(2)).toBe("rgba(0, 0, 0, 0)");
+  await rows.nth(0).hover();
+  expect(await background(0)).not.toBe("rgba(0, 0, 0, 0)");
+});
+
 test("Resolve on a held session opens its choice", async ({ page }) => {
   const dialog = await openPanel(page, "recent");
   await dialog.getByRole("tab", { name: "Recent" }).click();

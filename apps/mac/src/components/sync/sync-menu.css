@@ -366,7 +366,7 @@
   border-radius: var(--radius-control);
 }
 
-.sync-needs-row:hover {
+.sync-needs-row:has(.sync-row-action):hover {
   background: var(--state-pressed);
 }
 
