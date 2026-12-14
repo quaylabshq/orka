@@ -2814,7 +2814,14 @@ async fn no_record_or_rule_outlives_the_copies_it_covers() {
             "{repository}"
         );
         assert!(!legacy.exists(), "{repository}");
-        assert!(!f.root.join(".git/info/orka-only-me.json").exists());
+        let left: Vec<_> = fs::read_dir(f.root.join(".git/info"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name())
+            .filter(|name| name.to_string_lossy().contains("only-me"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
         assert!(!exclude().contains("only-me"), "{}", exclude());
     }
 }

@@ -1063,10 +1063,11 @@ fn write_record(
     if !next.is_empty() {
         return db::atomic(&place.file, Value::Object(next).to_string().as_bytes());
     }
-    // Nothing of a folder outside Git's record stays once it names no copy.
-    let mut files = vec![place.file.clone()];
+    // Nothing of the record stays once it names no copy. A pass waiting on
+    // its lock then starts again with a new one.
+    let mut files = vec![place.file.clone(), place.file.with_extension("lock")];
     if !place.git {
-        files.extend([ignore, place.file.with_extension("lock")]);
+        files.push(ignore);
     }
     for file in files {
         match fs::remove_file(file) {
