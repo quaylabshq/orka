@@ -334,18 +334,26 @@ export function ProjectConnectionChanges({
       {query.error && query.data && (
         <FailedCheck error={query.error} onRetry={() => void query.refresh()} />
       )}
+      {query.extended && (
+        <p>Still checking cloud connections. You can use the other settings.</p>
+      )}
       {review && (
         <ConnectionChangesReview
           call={call}
           source={review}
           projectName={() => projectLabel(project)}
-          connectionLabel={(id) =>
-            connectionName(
+          connectionLabel={(id) => {
+            const name = connectionName(
               review.connections.find(
                 (connection) => connection.connectionId === id,
               ) ?? {},
-            )
-          }
+            );
+            const shared = review.connections.some(
+              (other) =>
+                other.connectionId !== id && connectionName(other) === name,
+            );
+            return shared ? `${name} · ID ${id.slice(0, 8)}` : name;
+          }}
           onClose={() => setReview(null)}
         />
       )}

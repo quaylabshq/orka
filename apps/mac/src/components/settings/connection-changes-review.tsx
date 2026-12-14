@@ -316,7 +316,13 @@ export function ConnectionChangesReview({
               <p role="alert">
                 Couldn’t check the changes: {loadError}.{" "}
                 {loadRetryable && (
-                  <Button size="sm" onClick={() => void load()}>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      heading.current?.focus();
+                      void load();
+                    }}
+                  >
                     Try again
                   </Button>
                 )}

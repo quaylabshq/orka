@@ -539,6 +539,55 @@ test("a former member's seat says so and its changes stay reviewable", async ({
   );
 });
 
+test("project settings say when the connection check is slow", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await settingsPage(page, "Members", revertScene({ pending: "list" }));
+  const slow = changes(page).getByText(
+    "Still checking cloud connections. You can use the other settings.",
+  );
+  await expect(changes(page)).toBeVisible();
+  await expect(slow).toHaveCount(0);
+  await page.clock.runFor(8_000);
+  await expect(slow).toBeVisible();
+});
+
+test("a seat review tells apart connections with the same name", async ({
+  page,
+}) => {
+  const second = "c0ffee06-0000-4000-8000-000000000006";
+  const scene = revertScene();
+  scene.connections.one?.push({
+    connectionId: second,
+    authorId: "owner",
+    revoked: false,
+    client: "Cursor",
+  });
+  scene.changes[`one/${second}`] = manyChanges(1);
+  await settingsPage(page, "Members", scene);
+  await changes(page)
+    .getByRole("listitem")
+    .filter({ hasText: "Morgan Taylor" })
+    .getByRole("button", { name: "Revert changes…" })
+    .click();
+  const rows = review(page)
+    .getByRole("list", { name: "Changes to revert" })
+    .getByRole("listitem");
+  await expect(rows.filter({ hasText: "Imported memory 1" })).toContainText(
+    "Memory · Restore revision 2 · Cursor · ID c0ffee06",
+  );
+  await expect(rows.filter({ hasText: "Onboarding plan" })).toContainText(
+    `Plan · Remove the created item · Cursor · ID ${cursor.slice(0, 8)}`,
+  );
+  await expect(rows.filter({ hasText: "Session summary" })).toContainText(
+    "Session · Restore revision 2 · Claude",
+  );
+  await expect(rows.filter({ hasText: "Session summary" })).not.toContainText(
+    "ID",
+  );
+});
+
 test("a Member reverts only their own connection's changes", async ({
   page,
 }) => {
@@ -614,6 +663,10 @@ test("a deleted connection's changes stay revertible, and a review of only skips
     dialog.getByRole("button", { name: "Revert changes…" }),
   ).toBeDisabled();
   await alert.getByRole("button", { name: "Try again" }).click();
+  // The button goes away while the preview loads, so focus stays on the step.
+  await expect(
+    dialog.getByRole("heading", { name: "Preview changes" }),
+  ).toBeFocused();
   await expect(dialog.getByRole("status")).toHaveText(
     "1 change can be reverted · 1 skipped",
   );
