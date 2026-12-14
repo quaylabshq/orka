@@ -1050,8 +1050,8 @@ export function resolveSyncPanel(
                   pill: skill.installed ? "Earlier version" : "Not installed",
                   tone: "neutral" as const,
                   title: skill.installed
-                    ? "Its new version has scripts, so this Mac keeps the earlier version for now."
-                    : "Has scripts, so it isn’t installed on this Mac yet.",
+                    ? "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now."
+                    : "This Only me skill has scripts, so it isn’t installed on this Mac yet.",
                 },
               ]
             : [];

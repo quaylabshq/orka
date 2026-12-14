@@ -2569,8 +2569,8 @@ async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
     assert_eq!(
         issues,
         [
-            json!({"item":"broken","error":"It has no SKILL.md, so it isn’t a skill Orka can install."}),
-            json!({"item":"secrets","error":"It holds a secrets file, which Orka doesn’t install."}),
+            json!({"item":"broken","error":"This Only me skill has no SKILL.md, so Orka can’t install it."}),
+            json!({"item":"secrets","error":"This Only me skill holds a secrets file, which Orka doesn’t install."}),
         ]
     );
 }

@@ -1243,7 +1243,7 @@ const states: Record<string, State> = {
               source:
                 "one:only-me-skill:6f1c2b9e-8d4a-5e3f-9b7c-2a1d0e4f5c6b:deploy-notarized-release-builds-and-publish-the-changelog",
               error:
-                "Orka couldn’t install it on this Mac, and tries again at the next sync.",
+                "Orka couldn’t install this Only me skill on this Mac, and tries again later.",
             },
           ],
           onlyMeHeld: [

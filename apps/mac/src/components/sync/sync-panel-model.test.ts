@@ -1136,7 +1136,7 @@ describe("Needs you", () => {
 
   test("an Only me skill that didn't arrive says why without offering a retry", () => {
     const failed =
-      "Orka couldn’t install it on this Mac, and tries again at the next sync.";
+      "Orka couldn’t install this Only me skill on this Mac, and tries again later.";
     const result = panel({
       projects: [base.projects[0]],
       errors: [
@@ -1332,13 +1332,13 @@ describe("Up next", () => {
         "deploy",
         "Not installed",
         "neutral",
-        "Has scripts, so it isn’t installed on this Mac yet.",
+        "This Only me skill has scripts, so it isn’t installed on this Mac yet.",
       ],
       [
         "Docs · notes",
         "Earlier version",
         "neutral",
-        "Its new version has scripts, so this Mac keeps the earlier version for now.",
+        "The new version of this Only me skill has scripts, so this Mac keeps the earlier version for now.",
       ],
     ]);
     expect(result.defaultTab).toBe("upNext");
