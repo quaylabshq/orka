@@ -43,6 +43,8 @@ const MEMORY_BYTES: usize = 64 * 1024;
 /// The skill copies delivery installed on this machine, for every account of
 /// the profile, so a sync of another account removes them too.
 const SKILLS: &str = "only-me-skills.json";
+/// How records of delivered copies name this profile.
+const PROFILE: &str = "only-me-profile";
 const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 /// Each folder delivery installs skills into has a record of the copies
 /// there, for every profile on this machine: a profile without them in its
@@ -815,9 +817,37 @@ fn write_ledger(previous: &Map<String, Value>, ledger: &Map<String, Value>) -> R
     }
 }
 
-/// This profile, as records of delivered copies name it.
+/// This profile, as records of delivered copies name it: a random ID kept
+/// with its own data, which no one can work out from this machine's user or
+/// folders. Passes that start at once keep the first ID written.
 fn profile() -> Result<String> {
-    Ok(db::digest(db::root()?.to_string_lossy().as_bytes()))
+    let path = db::root()?.join(PROFILE);
+    let kept = || {
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|id| uuid::Uuid::parse_str(id.trim()).ok())
+            .map(|id| id.to_string())
+    };
+    if let Some(id) = kept() {
+        return Ok(id);
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut staged = tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing parent")?)
+        .map_err(|error| error.to_string())?;
+    std::io::Write::write_all(&mut staged, id.as_bytes()).map_err(|error| error.to_string())?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    if staged.persist_noclobber(&path).is_ok() {
+        return Ok(id);
+    }
+    match kept() {
+        Some(id) => Ok(id),
+        // A damaged ID is replaced. The copies the old one named stay out of
+        // Team sharing, as another profile's.
+        None => db::atomic(&path, id.as_bytes()).map(|_| id),
+    }
 }
 
 /// Where the record of the copies delivered into a folder lives.

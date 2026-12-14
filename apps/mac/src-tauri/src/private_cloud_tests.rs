@@ -2463,6 +2463,50 @@ async fn a_record_git_carries_neither_removes_nor_holds_back_a_teammates_skill()
 }
 
 #[tokio::test]
+async fn records_name_this_profile_by_a_random_id_it_keeps() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, read_tips) = only_me_skill(&f.project, "tips", skill_files("tips"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![notes, tips]),
+        reads_allowed(true),
+        read_tips,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    let record: Value =
+        serde_json::from_slice(&fs::read(f.root.join(".git/info/orka-only-me.json")).unwrap())
+            .unwrap();
+    let mut names: Vec<String> = record
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|copy| copy["by"].as_str().unwrap().to_owned())
+        .collect();
+    names.dedup();
+    // One name for every copy, which nobody can work out from this Mac's user
+    // name or folders.
+    assert_eq!(names.len(), 1, "{record}");
+    let by = uuid::Uuid::parse_str(&names[0]).unwrap();
+    assert_eq!(by.get_version_num(), 4);
+    let path = db::root().unwrap();
+    assert_ne!(names[0], db::digest(path.to_string_lossy().as_bytes()));
+}
+
+#[tokio::test]
 async fn only_this_profiles_ledger_lets_delivery_remove_a_folder() {
     let f = Fixture::new();
     git(&f.root, &["init", "--quiet", "--template="]);
