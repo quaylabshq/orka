@@ -187,7 +187,7 @@ function HomeSetupBody({
   const set = promptSet(home);
   const kind = promptActivity(set);
   const promptProject = set === "c"
-    ? chosen.find((candidate) => candidate.projectId)
+    ? chosen.find((candidate) => candidate.status !== "skipped")
     : undefined;
   const { agents, invited } = useSignals(scope, project.id, kind, promptProject?.projectId);
   const github = useGitHub(state);
