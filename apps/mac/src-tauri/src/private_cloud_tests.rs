@@ -1892,7 +1892,9 @@ async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
         let skill = f.root.join(folder).join("skills/notes/SKILL.md");
         assert_eq!(fs::read_to_string(skill).unwrap(), shared);
     }
-    assert!(!private_cloud::delivery::delivered(notes["id"].as_str().unwrap()).unwrap());
+    assert!(!private_cloud::delivery::delivered(
+        notes["id"].as_str().unwrap()
+    ));
 }
 
 #[tokio::test]
@@ -1994,4 +1996,15 @@ async fn another_accounts_capture_leaves_a_delivered_copy_on_this_mac() {
         .unwrap();
     finished(server).await;
     assert_eq!(private_cloud::saved(&theirs).unwrap(), json!([]));
+}
+
+#[test]
+fn a_damaged_record_of_delivered_skills_never_stops_indexing() {
+    let f = Fixture::new();
+    fs::write(db::root().unwrap().join("only-me-skills.json"), b"{damaged").unwrap();
+    let folder = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("SKILL.md"), skill_text("release")).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(shared_skills(&f.db).len(), 1);
 }

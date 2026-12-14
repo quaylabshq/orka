@@ -630,6 +630,34 @@ fn read_ledger() -> Result<Map<String, Value>> {
     }
 }
 
+/// The ledger as passes that check many items read it: a scan asks about each
+/// item it finds, so the file is parsed again only once it changes. A ledger
+/// that can't be read counts as delivering nothing there, and says so once,
+/// so a damaged file never stops indexing.
+fn known_copies() -> std::sync::Arc<Map<String, Value>> {
+    type Stamp = (PathBuf, u64, std::time::SystemTime);
+    type Read = (Option<Stamp>, std::sync::Arc<Map<String, Value>>);
+    static LAST: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let stamp = ledger_path().ok().and_then(|path| {
+        let info = fs::metadata(&path).ok()?;
+        Some((path, info.len(), info.modified().ok()?))
+    });
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((read, ledger)) = last.as_ref() {
+        if *read == stamp && stamp.is_some() {
+            return ledger.clone();
+        }
+    }
+    let ledger = std::sync::Arc::new(read_ledger().unwrap_or_else(|error| {
+        eprintln!("Orka Only me delivery: {error}; treating it as empty");
+        Map::new()
+    }));
+    *last = Some((stamp, ledger.clone()));
+    ledger
+}
+
 fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
     let path = ledger_path()?;
     if !ledger.is_empty() {
@@ -643,8 +671,12 @@ fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
 
 /// Whether delivery placed a copy of an item on this machine, for any account.
 /// Such a copy reaches the team only when someone shares it.
-pub(crate) fn delivered(id: &str) -> Result<bool> {
-    delivered_copy(id, &Value::Null)
+pub(crate) fn delivered(id: &str) -> bool {
+    known_copies().get(id).is_some_and(|entry| {
+        entry["paths"]
+            .as_array()
+            .is_some_and(|paths| !paths.is_empty())
+    })
 }
 
 /// Whether the item `id`, or a folder in `paths`, is a copy delivery placed on

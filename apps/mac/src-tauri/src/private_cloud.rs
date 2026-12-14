@@ -447,7 +447,7 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
 /// Only me items has listed them once, any item may be one of them. A copy that
 /// delivery placed here stays Only me too, for whichever account signs in.
 pub(crate) fn kept_only_me(db: &Connection, id: &str) -> Result<bool> {
-    if delivery::delivered(id)? {
+    if delivery::delivered(id) {
         return Ok(true);
     }
     let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);
