@@ -250,6 +250,43 @@ async fn an_install_for_an_assistant_waits_for_every_sync() {
 }
 
 #[tokio::test]
+async fn memory_session_and_plan_catalogs_wait_for_every_sync() {
+    let mut f = Fixture::new();
+    let request = local_project(&mut f, "https://plugin.example");
+    // Their scans hold SQLite's write lock while they walk the repository or
+    // read the assistants' history, which would stall other projects' syncs.
+    let other = sync(Some(&Uuid::new_v4().to_string()));
+    let calls: Vec<_> = [
+        ("list_local_resources", "memory"),
+        ("list_local_resources", "session"),
+        ("list_local_resources", "plan"),
+        ("preview_share", "memory"),
+    ]
+    .into_iter()
+    .map(|(action, kind)| {
+        let mut request = request.clone();
+        request["kind"] = json!(kind);
+        request["resourceId"] = json!(Uuid::new_v4().to_string());
+        (action, tool(action, &request))
+    })
+    .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(calls.iter().all(|(_, call)| !call.is_finished()));
+    drop(other);
+    for (action, call) in calls {
+        let result = finished(call).await;
+        if action == "preview_share" {
+            assert_eq!(
+                result.unwrap_err(),
+                "Local resource unavailable; list this category again"
+            );
+        } else {
+            assert!(result.is_ok(), "{result:?}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_share_and_its_projects_sync_take_turns() {
     let mut f = Fixture::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

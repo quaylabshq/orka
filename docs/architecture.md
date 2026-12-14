@@ -11,7 +11,7 @@ The native daemon indexes selected categories and uses a persistent outbox and p
 
 ## Locks
 
-The app, the sync daemon and assistants' tools coordinate through file locks in the profile's data folder. A project's sync holds the workspace shared and that project's lock, so work on other projects continues beside it. An account-wide sync, and a change of account or service, hold the whole workspace. Assistants' tools take only the lock their local work needs and wait a few seconds for it. Tools that the service answers take none. The order in which an operation takes the locks, and when it may hold one across a request to the service, is documented beside them in `projects.rs`.
+The app, the sync daemon and assistants' tools coordinate through file locks in Orka's data folder. A project's sync holds the workspace shared and that project's lock, so work on other projects continues beside it. An account-wide sync, and a change of account or service, hold the whole workspace. Assistants' tools take only the lock their local work needs and wait a few seconds for it. Tools that the service answers take none. A refresh of the local catalog holds SQLite's write lock while it scans, so only skill scans, which are short, run beside other projects' syncs. The order in which an operation takes the locks, and when it may hold one across a request to the service, is documented beside them in `projects.rs`.
 
 ## Project lifecycle
 

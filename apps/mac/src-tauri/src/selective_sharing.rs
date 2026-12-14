@@ -960,6 +960,14 @@ async fn command_bound(
         matches!(action, "preview_share" | "share_selected")
             && project["knowledgeRole"] == "consumer"
     };
+    // Listing and previewing refresh the catalog, which holds SQLite's write
+    // lock while it scans. Skills scan only skill folders, so they refresh
+    // beside other projects' syncs, as handoff skill discovery does. Memories
+    // walk the repository, and sessions and plans read the assistants'
+    // history, so, as in the Library, they refresh with the whole workspace.
+    let long_scan =
+        matches!(action, "list_local_resources" | "preview_share") && input["kind"] != "skill";
+    let workspace = |project: &Value| long_scan || consumer(project);
     let project = context(&db::open()?, input)?;
     let mut prepared = input.clone();
     let configured = action == "preview_share" && !consumer(&project);
@@ -967,7 +975,7 @@ async fn command_bound(
         // Ask the service what it accepts before waiting for the project.
         configure_team_preview(&mut prepared).await;
     }
-    let (_lock, mut project) = hold(input, project, consumer, check).await?;
+    let (_lock, mut project) = hold(input, project, workspace, check).await?;
     let mut db = db::open()?;
     // A sync of another project can write between this tool's reads and writes.
     db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
@@ -1044,29 +1052,28 @@ async fn command_bound(
 }
 
 /// Waits a few seconds for the project's lock, or for the whole workspace
-/// when `consumer` says the project needs it, and returns the project as it
-/// is once held.
+/// when `workspace` says the work needs it, and returns the project as it is
+/// once held.
 async fn hold(
     input: &Value,
     mut project: Value,
-    consumer: impl Fn(&Value) -> bool,
+    workspace: impl Fn(&Value) -> bool,
     check: impl Fn() -> Result<()>,
 ) -> Result<(projects::OperationLock, Value)> {
     let deadline = std::time::Instant::now() + projects::TOOL_WAIT;
-    let mut workspace = consumer(&project);
+    let mut whole = workspace(&project);
     loop {
         let id = project["id"].as_str().ok_or("Missing project")?;
         let wait = deadline.saturating_duration_since(std::time::Instant::now());
-        let lock =
-            projects::wait_for_scope_async((!workspace).then(|| id.to_owned()), wait).await?;
+        let lock = projects::wait_for_scope_async((!whole).then(|| id.to_owned()), wait).await?;
         check()?;
         project = context(&db::open()?, input)?;
-        if workspace || !consumer(&project) {
+        if whole || !workspace(&project) {
             return Ok((lock, project));
         }
         // A sync changed the role while this waited.
         drop(lock);
-        workspace = true;
+        whole = true;
     }
 }
 

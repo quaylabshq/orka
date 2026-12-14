@@ -213,9 +213,10 @@ pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a s
     }
 }
 
-// The locks in the profile's data folder, in the order an operation takes
-// them. Nothing waits for a lock while it holds one later in this list, so the
-// app, the sync worker and assistants' tools can't deadlock.
+// Orka's file locks, in the order an operation takes them. Nothing waits for a
+// lock while it holds one later in this list, so the app, the sync worker and
+// assistants' tools can't deadlock. Each is in the profile's data folder,
+// except the sync slot, which all profiles share.
 //
 // 1. `sync-slot.lock`: the one sync that runs at a time, across profiles.
 // 2. `workspace-waiters.lock`: held shared by an operation waiting for the
@@ -230,10 +231,14 @@ pub(crate) fn queued_resource_kind<'a>(path: &str, resource: &'a Value) -> &'a s
 //    that must not land in the middle of one.
 // 6. `plugin-connection.lock`: connector sessions and approvals.
 //
-// SQLite's write lock comes last. Outside syncs, an operation holds no lock
-// across a request to the service when it can read what it needs first and
-// check the binding or account again afterwards. A share keeps its project
-// while it sends, or the sync it requested could send the same item too.
+// SQLite's write lock comes last. Work that holds only its project keeps its
+// write transactions short, since other projects' syncs wait for them.
+//
+// Outside syncs, an operation holds no lock across a request to the service
+// when it can read what it needs first and check the binding or account again
+// afterwards. Work that records what the service answers keeps its lock while
+// it waits. A share, for one, keeps its project, or the sync it requested
+// could send the same item too.
 fn lock_file(name: &str) -> Result<File> {
     OpenOptions::new()
         .read(true)
