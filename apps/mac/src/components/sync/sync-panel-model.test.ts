@@ -1628,8 +1628,8 @@ describe("Recent", () => {
         heading: "Docs · a",
         reason: "Needs your choice",
         decidedAt,
-        label: "Resolve",
-        accessibleLabel: "Resolve a in Docs",
+        label: "View",
+        accessibleLabel: "View a in Docs",
         action: { kind: "open", projectId: "two", resourceId: "a" },
       },
     ]);

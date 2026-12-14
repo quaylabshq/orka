@@ -1016,7 +1016,7 @@ export function resolveSyncPanel(
     for (const { sessions } of episodes)
       for (const { id } of sessions)
         live.set(`${project.id}:${id}`, {
-          label: "Resolve",
+          label: "View",
           action: { kind: "open", projectId: project.id, resourceId: id },
         });
     const rows = [
