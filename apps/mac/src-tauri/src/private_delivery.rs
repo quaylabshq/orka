@@ -658,6 +658,16 @@ fn known_copies() -> std::sync::Arc<Map<String, Value>> {
     ledger
 }
 
+/// The skill folders delivery placed on this machine, for any account, as
+/// passes that leave them alone read them.
+pub(crate) fn delivered_folders() -> BTreeSet<PathBuf> {
+    known_copies()
+        .values()
+        .flat_map(|entry| entry["paths"].as_array().cloned().unwrap_or_default())
+        .filter_map(|path| path.as_str().map(PathBuf::from))
+        .collect()
+}
+
 fn write_ledger(ledger: &Map<String, Value>) -> Result<()> {
     let path = ledger_path()?;
     if !ledger.is_empty() {

@@ -2008,3 +2008,28 @@ fn a_damaged_record_of_delivered_skills_never_stops_indexing() {
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(shared_skills(&f.db).len(), 1);
 }
+
+#[tokio::test]
+async fn linked_worktrees_get_no_copy_of_a_delivered_skill() {
+    let f = Fixture::new();
+    super::worktree_tests::init(&f.root);
+    let tree = crate::worktrees::home().unwrap().join("only-me");
+    super::worktree_tests::worktree(&f.root, &tree);
+    let own = f.root.join(".claude/skills/own");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("SKILL.md"), skill_text("own")).unwrap();
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![listed(vec![notes]), reads_allowed(true), read_notes]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+    crate::worktree_integration::reconcile(&db, std::path::Path::new("/fixture/orka")).unwrap();
+    assert!(tree.join(".claude/skills/own/SKILL.md").is_file());
+    for folder in [".agents", ".claude"] {
+        assert!(!tree.join(folder).join("skills/notes").exists());
+    }
+}

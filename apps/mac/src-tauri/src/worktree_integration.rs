@@ -308,6 +308,13 @@ struct SkillFile {
 
 fn skills(root: &Path) -> Result<BTreeMap<PathBuf, SkillFile>> {
     let mut files = BTreeMap::new();
+    // A skill delivered from Only me items stays in the checkout it went to.
+    // Copies here would outlive its withdrawal, which only that checkout's
+    // record of delivered copies covers.
+    let delivered: BTreeSet<PathBuf> = crate::private_cloud::delivery::delivered_folders()
+        .iter()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
     for folder in SKILL_DIRECTORIES {
         let directory = root.join(folder);
         match directory.canonicalize() {
@@ -319,6 +326,7 @@ fn skills(root: &Path) -> Result<BTreeMap<PathBuf, SkillFile>> {
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             if !entry.file_type().map_err(|e| e.to_string())?.is_dir()
+                || delivered.contains(&entry.path())
                 || entry.file_name().to_string_lossy().starts_with('.')
                 || !fs::symlink_metadata(entry.path().join("SKILL.md")).is_ok_and(|m| m.is_file())
             {
