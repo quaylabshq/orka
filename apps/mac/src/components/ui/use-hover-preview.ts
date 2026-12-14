@@ -11,6 +11,7 @@ export function useHoverPreview<T>() {
     const after = (delay: number, next?: T) => {
       window.clearTimeout(timer.current);
       const apply = () => {
+        timer.current = 0;
         shown.current = next !== undefined;
         setTarget(next);
       };
@@ -21,11 +22,12 @@ export function useHoverPreview<T>() {
       show: (next: T, hover = false) =>
         after(hover && !shown.current ? PREVIEW_OPEN_DELAY : 0, next),
       leave: () => after(PREVIEW_CLOSE_DELAY),
-      hide: () => after(0),
+      hide: () => {
+        if (timer.current || shown.current) after(0);
+      },
     };
   }, []);
   useEffect(() => {
-    if (target === undefined) return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === "Escape") preview.hide();
     };
@@ -35,7 +37,7 @@ export function useHoverPreview<T>() {
       window.removeEventListener("keydown", dismiss);
       window.removeEventListener("scroll", preview.hide, true);
     };
-  }, [target, preview]);
+  }, [preview]);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   return [target, preview] as const;
 }
