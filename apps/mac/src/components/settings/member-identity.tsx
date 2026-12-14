@@ -27,12 +27,16 @@ export function MemberIdentity({
   member,
   user,
   userEmail,
+  detail,
 }: {
   member: ProjectMember;
   user: string | null;
   userEmail?: string;
+  detail?: string;
 }) {
-  const email = memberEmail(member, user, userEmail);
+  const secondary = [detail, memberEmail(member, user, userEmail)]
+    .filter(Boolean)
+    .join(" · ");
   const name = memberName(member, user, userEmail);
   const photo = member.avatarData ?? member.avatarUrl;
   return (
@@ -51,7 +55,7 @@ export function MemberIdentity({
             <span className="settings-device-label">You</span>
           )}
         </div>
-        {email && <p title={email}>{email}</p>}
+        {secondary && <p title={secondary}>{secondary}</p>}
       </div>
     </>
   );

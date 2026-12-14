@@ -484,6 +484,31 @@ for (const role of ["owner", "admin"] as const)
     ]);
   });
 
+test("seat rows keep members' names whole in the smallest window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 640 });
+  await settingsPage(page, "Members", revertScene());
+  const seats = changes(page).getByRole("listitem");
+  await expect(seats).toHaveCount(2);
+  for (const [name, count] of [
+    ["Morgan Taylor", "3 connections"],
+    ["Jamie Rivera", "1 connection"],
+  ]) {
+    const seat = seats.filter({ hasText: name });
+    await expect(seat).toContainText(count);
+    expect(
+      await seat
+        .getByText(name, { exact: true })
+        .evaluate((node) => node.scrollWidth <= node.clientWidth),
+    ).toBe(true);
+  }
+  await changes(page).evaluate((node) =>
+    node.scrollIntoView({ block: "center" }),
+  );
+  await capture(page, "members-seats-compact");
+});
+
 test("a Member reverts only their own connection's changes", async ({
   page,
 }) => {

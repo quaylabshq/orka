@@ -296,15 +296,13 @@ export function ProjectConnectionChanges({
                     member={member}
                     user={state.user}
                     userEmail={email}
+                    detail={countLabel(
+                      seat.connections.length,
+                      "connection",
+                      "connections",
+                    )}
                   />
                   <div className="settings-member-controls">
-                    <span className="settings-seat-role">
-                      {countLabel(
-                        seat.connections.length,
-                        "connection",
-                        "connections",
-                      )}
-                    </span>
                     <Button
                       size="sm"
                       onClick={() =>
