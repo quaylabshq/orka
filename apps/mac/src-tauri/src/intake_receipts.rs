@@ -11,9 +11,13 @@ const QUEUE_SERVICE: &str = "intakeQueueService";
 const MAX_ACKS: usize = 200;
 const RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
 const RECENT: usize = 20;
-/// The newest receipts read for the latest upload of each of `RECENT` items,
-/// so an item that uploads often can't fill the list alone.
-const RECENT_WINDOW: usize = 200;
+/// The most receipts read to find the latest upload of `RECENT` items. A few
+/// sessions that upload all day can hold hundreds of the newest receipts, and
+/// the list still fills from the items behind them.
+const RECENT_WALK: usize = 2000;
+/// When the service decided a receipt, in microseconds, or the second this Mac
+/// saw a summary. `intake_receipts_decided` indexes this expression.
+const DECIDED: &str = "coalesce(decided_at,seen_at*1000000)";
 
 /// Remember support only for the service that supplied the capability.
 pub(crate) fn remember_service(db: &Connection, origin: &str, enabled: bool) -> Result<()> {
@@ -184,28 +188,56 @@ pub(crate) fn recent(db: &Connection, origin: &str, projects: &str) -> Result<Va
     if !supported(db, origin)? {
         return Ok(Value::Null);
     }
-    let mut items = HashSet::new();
-    Ok(db::rows(db, &recent_query(projects), &[])?
-        .into_iter()
-        .filter(|row| items.insert(format!("{}:{}", row["projectId"], row["resourceId"])))
-        .take(RECENT)
-        .collect())
+    let mut walk = db
+        .prepare(&recent_walk(projects))
+        .map_err(|error| error.to_string())?;
+    let mut receipts = walk.query([]).map_err(|error| error.to_string())?;
+    let (mut items, mut latest) = (HashSet::new(), Vec::new());
+    while latest.len() < RECENT {
+        let Some(receipt) = receipts.next().map_err(|error| error.to_string())? else {
+            break;
+        };
+        let item: (String, Option<String>) = (
+            receipt.get(1).map_err(|error| error.to_string())?,
+            receipt.get(2).map_err(|error| error.to_string())?,
+        );
+        if items.insert(item) {
+            latest.push(
+                receipt
+                    .get::<_, i64>(0)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+    }
+    let rowids = latest
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(db::rows(
+        db,
+        &format!(
+            "SELECT json_object('id',id,'projectId',project,
+                'resourceId',json_extract(value,'$.resourceId'),'kind',json_extract(value,'$.kind'),
+                'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'),
+                'decidedAt',strftime('%Y-%m-%dT%H:%M:%SZ',{DECIDED}/1000000,'unixepoch'))
+             FROM intake_receipts WHERE rowid IN ({rowids})
+             ORDER BY {DECIDED} DESC,project DESC,rowid DESC"
+        ),
+        &[],
+    )?
+    .into())
 }
 
 /// The snapshot runs this every few seconds, so it walks the
-/// `intake_receipts_recent` index newest first instead of sorting the table. A
-/// decision carries the service's time in microseconds; a summary only the
-/// second this Mac saw it.
-fn recent_query(projects: &str) -> String {
+/// `intake_receipts_decided` index newest first instead of sorting the table,
+/// and skips other projects' receipts in the index. It reads only what tells
+/// the items apart; `recent` builds the JSON for the receipts it keeps.
+fn recent_walk(projects: &str) -> String {
     format!(
-        "SELECT json_object('id',id,'projectId',project,
-            'resourceId',json_extract(value,'$.resourceId'),'kind',json_extract(value,'$.kind'),
-            'outcome',json_extract(value,'$.outcome'),'reason',json_extract(value,'$.reason'),
-            'decidedAt',strftime('%Y-%m-%dT%H:%M:%SZ',
-                coalesce(decided_at,seen_at*1000000)/1000000,'unixepoch'))
-         FROM intake_receipts
+        "SELECT rowid,project,json_extract(value,'$.resourceId') FROM intake_receipts
          WHERE project IN ({projects}) AND json_extract(value,'$.outcome')<>'queued'
-         ORDER BY coalesce(decided_at,seen_at*1000000) DESC,rowid DESC LIMIT {RECENT_WINDOW}"
+         ORDER BY {DECIDED} DESC,project DESC,rowid DESC LIMIT {RECENT_WALK}"
     )
 }
 
@@ -606,13 +638,63 @@ mod tests {
     }
 
     #[test]
+    fn recent_fills_the_list_from_items_behind_busy_ones() {
+        let root = tempfile::tempdir().unwrap();
+        let db = db::open_at(root.path()).unwrap();
+        let origin = "https://service.example";
+        remember_service(&db, origin, true).unwrap();
+        let project = Uuid::new_v4().to_string();
+        db::upsert(&db, "projects", &project, "", &json!({"id": project})).unwrap();
+        let items = |count: usize| -> Vec<String> {
+            (0..count).map(|_| Uuid::new_v4().to_string()).collect()
+        };
+        let (quiet, busy) = (items(40), items(3));
+        let upload = |resource: &str, second: usize| {
+            let mut decision = receipt();
+            decision["projectId"] = json!(project);
+            decision["resourceId"] = json!(resource);
+            decision["outcome"] = json!("kept");
+            decision["reason"] = Value::Null;
+            decision["decidedAt"] = json!(format!(
+                "2026-12-11T00:{:02}:{:02}Z",
+                second / 60,
+                second % 60
+            ));
+            decision
+        };
+        // 40 items uploaded once, then three sessions that upload all day.
+        let once: Vec<Value> = (0..40).map(|n| upload(&quiet[n], n)).collect();
+        let often: Vec<Value> = (0..210).map(|n| upload(&busy[n % 3], 100 + n)).collect();
+        for receipts in [&once[..], &often[..100], &often[100..]] {
+            answered(&db, &Value::Null, &json!({"receipts": receipts})).unwrap();
+        }
+
+        let listed = recent(&db, origin, "SELECT id FROM projects").unwrap();
+        let expected: Vec<Value> = busy
+            .iter()
+            .rev()
+            .chain(quiet[23..].iter().rev())
+            .map(|item| json!(item))
+            .collect();
+        assert_eq!(
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["resourceId"].clone())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[test]
     fn recent_walks_an_index_instead_of_sorting_every_receipt() {
         let root = tempfile::tempdir().unwrap();
         let db = db::open_at(root.path()).unwrap();
         let mut plan = db
             .prepare(&format!(
                 "EXPLAIN QUERY PLAN {}",
-                recent_query("SELECT id FROM projects")
+                recent_walk("SELECT id FROM projects")
             ))
             .unwrap();
         let steps = plan
@@ -623,7 +705,7 @@ mod tests {
         assert!(
             steps
                 .iter()
-                .any(|step| step == "SCAN intake_receipts USING INDEX intake_receipts_recent"),
+                .any(|step| step == "SCAN intake_receipts USING INDEX intake_receipts_decided"),
             "{steps:?}"
         );
         assert!(
