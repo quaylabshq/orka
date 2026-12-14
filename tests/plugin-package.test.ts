@@ -262,10 +262,12 @@ await test("desktop shared-tool catalog matches the bundled service contract", a
   ) as { name: string; scope: string }[];
   const service = JSON.parse(
     await readFile("server/internal/server/mcp-tools.json", "utf8"),
-  );
+  ) as { name: string }[];
+  // The desktop defines its browser handoff tools in plugin_mcp/handoff_tools.rs.
+  const desktopHandoffTools = new Set(["list_handoffs", "create_handoff"]);
   assert.deepEqual(
     native.filter((tool) => tool.name !== "get_profile"),
-    service,
+    service.filter((tool) => !desktopHandoffTools.has(tool.name)),
   );
   assert.equal(native.length, 19);
   assert.equal(new Set(native.map((tool) => tool.name)).size, 19);
