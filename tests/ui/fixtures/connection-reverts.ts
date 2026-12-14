@@ -40,8 +40,8 @@ export interface RevertService {
   failApply?: { after: number; error: string; once?: boolean };
   /** The service applies the first revert, but its answer is lost. */
   loseFirstApply?: boolean;
-  /** Lists or previews never finish. */
-  pending?: "list" | "preview";
+  /** Lists, previews or reverts never finish. */
+  pending?: "list" | "preview" | "apply";
   /** Milliseconds each revert takes. */
   applyDelay?: number;
 }
@@ -269,6 +269,7 @@ export async function connectionRevertFixture(
             );
             return { items: slice, nextAfterResourceId: next };
           }
+          if (fixture.pending === "apply") return never();
           await new Promise((done) =>
             setTimeout(done, fixture.applyDelay ?? 0),
           );

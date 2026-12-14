@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { createRequestId } from "../../lib/request-id.js";
 import { ActivityIndicator } from "../ui/activity-indicator.js";
 import { Button } from "../ui/button.js";
@@ -28,6 +35,7 @@ import {
   type Review,
   type ReviewChange,
 } from "./connection-changes-model.js";
+import { RevertInFlight } from "./settings-shared.js";
 
 export interface ReviewSource {
   label: string;
@@ -106,6 +114,12 @@ export function ConnectionChangesReview({
       active.current = false;
     };
   }, []);
+
+  const markReverting = useContext(RevertInFlight);
+  useEffect(() => {
+    markReverting(applying);
+    return () => markReverting(false);
+  }, [applying, markReverting]);
 
   const load = useCallback(async () => {
     setReview(null);
@@ -204,6 +218,18 @@ export function ConnectionChangesReview({
           item: { ...previewed.get(key), ...item, projectId, connectionId },
         };
       }),
+  );
+  const outcomeList = results.length > 0 && (
+    <ul className="connection-changes-list" aria-label="Revert outcomes">
+      {results.map(({ key, item }) => (
+        <li key={key} className="connection-change">
+          <ChangeText
+            title={changeTitle(item)}
+            meta={meta(item, changeDetail(item))}
+          />
+        </li>
+      ))}
+    </ul>
   );
   const revertSent = batches !== null;
   const titles = {
@@ -425,6 +451,14 @@ export function ConnectionChangesReview({
               <li key={line}>{line}</li>
             ))}
           </ul>
+          {outcomeList && (
+            <div className="connection-changes-group">
+              <p role="status" className="connection-changes-label">
+                So far: {outcomeSummary(results.map(({ item }) => item))}
+              </p>
+              {outcomeList}
+            </div>
+          )}
         </>
       )}
       {step === "results" && (
@@ -434,21 +468,7 @@ export function ConnectionChangesReview({
               ? outcomeSummary(results.map(({ item }) => item))
               : "No changes were reverted."}
           </p>
-          {results.length > 0 && (
-            <ul
-              className="connection-changes-list"
-              aria-label="Revert outcomes"
-            >
-              {results.map(({ key, item }) => (
-                <li key={key} className="connection-change">
-                  <ChangeText
-                    title={changeTitle(item)}
-                    meta={meta(item, changeDetail(item))}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
+          {outcomeList}
         </>
       )}
     </Modal>

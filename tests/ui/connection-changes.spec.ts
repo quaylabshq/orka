@@ -279,6 +279,101 @@ test("a refused revert shows what it reverted before it stopped, without a retry
   await expect(dialog).toHaveCount(0);
 });
 
+test("a revert that stops midway shows what it reverted and finishes when tried again", async ({
+  page,
+}) => {
+  const scene = revertScene({
+    failApply: { after: 1, error: "503: Service unavailable", once: true },
+  });
+  scene.changes[`one/${cursor}`] = manyChanges(150);
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await dialog.getByRole("button", { name: "Revert 150 changes…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 150 changes", exact: true })
+    .click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Couldn’t confirm the revert: Service unavailable. It stopped after 100 of 150 changes. Try again. Changes already reverted aren’t reverted twice.",
+  );
+  await expect(dialog.getByRole("status")).toHaveText(
+    "So far: 100 reverted · 0 skipped",
+  );
+  const outcomes = dialog
+    .getByRole("list", { name: "Revert outcomes" })
+    .getByRole("listitem");
+  await expect(outcomes).toHaveCount(100);
+  await capture(page, "dialog-partial");
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Revert results" }),
+  ).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "150 reverted · 0 skipped",
+  );
+  await expect(outcomes).toHaveCount(150);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  // With nothing in flight any more, Settings closes without asking.
+  await page.evaluate(() =>
+    (window as any).settingsEmit("settings-close-requested", "close"),
+  );
+  await expect
+    .poll(async () =>
+      (await settingsCalls(page))
+        .filter((call) => call.command === "finish_settings_close")
+        .map((call) => call.args.quit),
+    )
+    .toEqual([false]);
+});
+
+test("Settings asks before closing while a revert is in flight", async ({
+  page,
+}) => {
+  await settingsPage(page, "Connections", revertScene({ pending: "apply" }));
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await dialog.getByRole("button", { name: /^Revert \d+ changes…$/ }).click();
+  await dialog.getByRole("button", { name: /^Revert \d+ changes$/ }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Reverting changes…" }),
+  ).toBeDisabled();
+  const finished = async () =>
+    (await settingsCalls(page))
+      .filter((call) => call.command === "finish_settings_close")
+      .map((call) => call.args.quit);
+  await page.evaluate(() =>
+    (window as any).settingsEmit("settings-close-requested", "close"),
+  );
+  const guard = page.getByRole("dialog", {
+    name: "Leave before the revert finishes?",
+  });
+  await expect(guard).toContainText(
+    "Some changes may already be reverted. To check, review the connection again.",
+  );
+  await expect(
+    guard.getByRole("button", { name: "Leave and check later" }),
+  ).toBeVisible();
+  await expect(guard.getByRole("button", { name: "Save" })).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () =>
+        !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+    ),
+  ).toBe(true);
+  await guard.getByRole("button", { name: "Stay" }).click();
+  await expect(guard).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Reverting changes…" }),
+  ).toBeVisible();
+  expect(await finished()).toEqual([]);
+  await page.evaluate(() =>
+    (window as any).settingsEmit("settings-close-requested", "quit"),
+  );
+  await guard.getByRole("button", { name: "Leave and check later" }).click();
+  await expect.poll(finished).toEqual([true]);
+});
+
 test("a refused preview explains itself without a retry that can't help", async ({
   page,
 }) => {

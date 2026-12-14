@@ -40,7 +40,11 @@ import { SettingsProfile } from "./settings-profile.js";
 import { SettingsMembers } from "./settings-members.js";
 import { isConsumer } from "../access/knowledge-roles.js";
 import { SettingsPermissions } from "./settings-permissions.js";
-import { SettingsHeading, type SettingsEditor } from "./settings-shared.js";
+import {
+  RevertInFlight,
+  SettingsHeading,
+  type SettingsEditor,
+} from "./settings-shared.js";
 
 import { SettingsUpdates } from "./settings-updates.js";
 import { SettingsPrivateCloud } from "./settings-private-cloud.js";
@@ -156,6 +160,8 @@ export const SettingsModal = forwardRef<
   const [serviceDirty, setServiceDirty] = useState(false),
     [draftVersion, setDraftVersion] = useState(0);
   const [pending, setPending] = useState<Destination | null>(null);
+  const [reverting, setReverting] = useState(false),
+    [leavingRevert, setLeavingRevert] = useState(false);
   const [focusTarget, setFocusTarget] = useState<{
     section: SettingsSection;
   } | null>(() =>
@@ -207,11 +213,12 @@ export const SettingsModal = forwardRef<
     scheduleDirty ||
     sync.memoryNewestEditWins !== savedSync.memoryNewestEditWins;
   const dirty = () =>
-    section === "general"
+    reverting ||
+    (section === "general"
       ? nameDirty
       : section === "sync"
         ? syncDirty
-        : serviceDirty || Boolean(editor.current?.dirty);
+        : serviceDirty || Boolean(editor.current?.dirty));
   const queued = state.outbox.filter(
     (item) => item.project === projectId,
   ).length;
@@ -354,6 +361,7 @@ export const SettingsModal = forwardRef<
     if (locked.current || pending || confirmation) return;
     if (dirty()) {
       guardCloseAutoFocus.current = onGuardClose;
+      setLeavingRevert(reverting);
       setPending(() => destination);
     } else navigate(destination);
   };
@@ -721,7 +729,7 @@ export const SettingsModal = forwardRef<
       signout: "Sign out",
     }[confirmation.action];
   return (
-    <>
+    <RevertInFlight.Provider value={setReverting}>
       <section className="settings-workspace" aria-label="Settings">
         <DesktopUsageScreen screen="settings_viewed" />
         <DesktopUsageScreen
@@ -1225,7 +1233,13 @@ export const SettingsModal = forwardRef<
       </section>
       {pending !== null && (
         <Modal
-          title={serviceDirty ? "Discard service setup?" : "Save your changes?"}
+          title={
+            leavingRevert
+              ? "Leave before the revert finishes?"
+              : serviceDirty
+                ? "Discard service setup?"
+                : "Save your changes?"
+          }
           className="settings-confirm"
           onCloseAutoFocus={(event) => {
             const restore = guardCloseAutoFocus.current;
@@ -1252,16 +1266,16 @@ export const SettingsModal = forwardRef<
                 size="sm"
                 disabled={saving}
                 onClick={() => {
-                  if (!editor.current?.pendingSave)
+                  if (!leavingRevert && !editor.current?.pendingSave)
                     productAction()("settings_draft_discarded");
                   navigate(pending);
                 }}
               >
-                {editor.current?.pendingSave
+                {leavingRevert || editor.current?.pendingSave
                   ? "Leave and check later"
                   : "Discard"}
               </Button>
-              {!serviceDirty && (
+              {!serviceDirty && !leavingRevert && (
                 <Button
                   size="sm"
                   variant="primary"
@@ -1279,6 +1293,12 @@ export const SettingsModal = forwardRef<
             </>
           }
         >
+          {leavingRevert && (
+            <p>
+              Some changes may already be reverted. To check, review the
+              connection again.
+            </p>
+          )}
           {serviceDirty && <p>Your current service will stay connected.</p>}
           {editor.current?.pendingSave && (
             <p>
@@ -1352,6 +1372,6 @@ export const SettingsModal = forwardRef<
             : error && <p role="alert">{error}</p>}
         </Modal>
       )}
-    </>
+    </RevertInFlight.Provider>
   );
 });
