@@ -114,6 +114,7 @@ const refused = (error: unknown) => {
 
 export async function listConnections(call: RevertCall, projectId: string) {
   const connections: RevertConnection[] = [];
+  const followed = new Set<string>();
   let after: string | null = null;
   do {
     const result: {
@@ -125,44 +126,103 @@ export async function listConnections(call: RevertCall, projectId: string) {
       ...(after && { afterConnectionId: after }),
     });
     if (!Array.isArray(result?.connections)) invalid("connection list");
-    const next = result.nextAfterConnectionId ?? null;
-    if (next !== null && (next === after || !result.connections.length))
-      invalid("connection list");
     connections.push(...result.connections);
-    after = next;
+    if (after) followed.add(after);
+    after = result.nextAfterConnectionId ?? null;
+    if (after !== null && followed.has(after)) invalid("connection list");
   } while (after);
   return connections;
+}
+
+interface ReviewRead {
+  target: RevertTarget;
+  after: string | null;
+  followed: ReadonlySet<string>;
+  done: boolean;
+  refusal?: unknown;
+}
+
+export interface ReviewWalk {
+  reads: readonly ReviewRead[];
 }
 
 export interface Review {
   changes: ReviewChange[];
   more: boolean;
   unchecked: boolean;
+  refused: { projectId: string; problem: string }[];
+  walk: ReviewWalk;
 }
 
-export async function loadReview(
-  call: RevertCall,
-  targets: RevertTarget[],
-): Promise<Review> {
-  const reads = targets.map((target) => ({
+const CHECK_PAGES = CHECK_LIMIT / 100;
+
+export const startReview = (targets: RevertTarget[]): ReviewWalk => ({
+  reads: targets.map((target) => ({
     target,
-    after: null as string | null,
-    checked: 0,
-    changes: [] as ReviewChange[],
+    after: null,
+    followed: new Set<string>(),
+    done: false,
+  })),
+});
+
+function stopIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted)
+    throw signal.reason ?? new DOMException("Review stopped", "AbortError");
+}
+
+const eligibleCount = (changes: ReviewChange[]) =>
+  changes.filter((change) => change.status === "eligible").length;
+
+/**
+ * Continues every connection where the walk stopped, and never rereads what
+ * it passed. That is safe because the service pages a connection's changes in
+ * resource ID order and this dialog already listed everything before that
+ * point; its own reverts only turn those into skips. Changes made elsewhere
+ * meanwhile show when the review opens again.
+ */
+export async function continueReview(
+  call: RevertCall,
+  walk: ReviewWalk,
+  previous: Review | null = null,
+  signal?: AbortSignal,
+): Promise<Review> {
+  const reads = walk.reads.map((read) => ({
+    ...read,
+    followed: new Set(read.followed),
+    pages: 0,
+    found: [] as ReviewChange[],
   }));
-  const changes = () => reads.flatMap((read) => read.changes);
-  let open = reads;
-  let eligible = 0;
-  let unchecked = false;
-  let refusal: unknown;
-  let refusals = 0;
+  let kept = previous ? [...previous.changes] : [];
+  const changes = () => [...kept, ...reads.flatMap((read) => read.found)];
+  let eligible = eligibleCount(kept);
+  const finish = (more: boolean): Review => {
+    const refusals = reads.filter((read) => read.done && read.refusal);
+    if (refusals.length === reads.length) throw refusals[0].refusal;
+    const refused = new Map(
+      refusals.map((read) => [
+        read.target.projectId,
+        revertProblem(read.refusal),
+      ]),
+    );
+    return {
+      changes: changes(),
+      more,
+      unchecked: !more && reads.some((read) => !read.done),
+      refused: [...refused].map(([projectId, problem]) => ({
+        projectId,
+        problem,
+      })),
+      walk: {
+        reads: reads.map(({ pages: _pages, found: _found, ...read }) => read),
+      },
+    };
+  };
+  let open = reads.filter((read) => !read.done);
   while (open.length) {
-    const unfinished: typeof reads = [];
-    for (const [index, read] of open.entries()) {
-      if (read.checked >= CHECK_LIMIT) {
-        unchecked = true;
-        continue;
-      }
+    for (const read of open) {
+      stopIfAborted(signal);
+      if (read.after !== null && read.followed.has(read.after))
+        invalid("preview");
       let result: {
         items?: RevertItem[];
         nextAfterResourceId?: string | null;
@@ -174,44 +234,50 @@ export async function loadReview(
           ...(read.after && { afterResourceId: read.after }),
         });
       } catch (error) {
+        stopIfAborted(signal);
         if (!refused(error)) throw error;
-        if (!refusals++) refusal = error;
-        eligible -= read.changes.filter(
-          (change) => change.status === "eligible",
-        ).length;
-        read.changes = [];
+        read.refusal = error;
+        read.done = true;
+        read.found = [];
+        kept = kept.filter(
+          (change) =>
+            change.projectId !== read.target.projectId ||
+            change.connectionId !== read.target.connectionId,
+        );
+        eligible = eligibleCount(changes());
         continue;
       }
+      stopIfAborted(signal);
       if (!Array.isArray(result?.items)) invalid("preview");
-      const after = result.nextAfterResourceId ?? null;
-      if (after !== null && (after === read.after || !result.items.length))
-        invalid("preview");
+      if (read.after !== null) read.followed.add(read.after);
+      read.pages++;
+      const next = result.nextAfterResourceId ?? null;
       for (const [position, item] of result.items.entries()) {
-        read.changes.push({
+        read.found.push({
           ...item,
           ...read.target,
           key: changeKey(read.target, item.resourceId),
         });
-        if (item.status === "eligible" && ++eligible === REVIEW_LIMIT)
-          return {
-            changes: changes(),
-            more:
-              position < result.items.length - 1 ||
-              after !== null ||
-              unfinished.length > 0 ||
-              index < open.length - 1,
-            unchecked,
-          };
+        if (item.status === "eligible" && ++eligible === REVIEW_LIMIT) {
+          const last = position === result.items.length - 1;
+          read.after = last ? next : item.resourceId;
+          read.done = last && next === null;
+          return finish(reads.some((other) => !other.done));
+        }
       }
-      read.checked += result.items.length;
-      read.after = after;
-      if (after) unfinished.push(read);
+      read.after = next;
+      read.done = next === null;
     }
-    open = unfinished;
+    open = open.filter((read) => !read.done && read.pages < CHECK_PAGES);
   }
-  if (refusals === reads.length) throw refusal;
-  return { changes: changes(), more: false, unchecked };
+  return finish(false);
 }
+
+export const loadReview = (
+  call: RevertCall,
+  targets: RevertTarget[],
+  signal?: AbortSignal,
+) => continueReview(call, startReview(targets), null, signal);
 
 export function skipGroups(changes: ReviewChange[]) {
   const groups = new Map<string, ReviewChange[]>();

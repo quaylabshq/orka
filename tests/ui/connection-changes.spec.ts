@@ -469,7 +469,7 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
     "500 changes can be reverted · 0 skipped",
   );
   await expect(dialog).toContainText(
-    "There are more changes than one review shows. Revert these, then review again for the rest.",
+    "There are more changes than one review shows. Revert these, then review the rest.",
   );
   await capture(page, "dialog-limit");
   await dialog.getByRole("button", { name: "Revert 500 changes…" }).click();
@@ -485,11 +485,111 @@ test("one review offers at most 500 changes and reverts them 100 at a time", asy
   ]);
   expect(new Set(requests.map((request) => request.requestId)).size).toBe(5);
 
-  // The next review reaches the rest; the reverted ones now show as edited.
-  await dialog.getByRole("button", { name: "Done" }).click();
+  // The same dialog reviews the rest from where it stopped, without starting over.
+  const previews = async () =>
+    (await revertRequests(page)).filter(
+      (request) => request.action === "preview",
+    );
+  const before = (await previews()).length;
+  await capture(page, "dialog-review-more");
+  await dialog.getByRole("button", { name: "Review more changes" }).click();
+  await expect(
+    dialog.getByRole("heading", { name: "Preview changes" }),
+  ).toBeFocused();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "150 changes can be reverted · 0 skipped",
+  );
+  expect(
+    (await previews()).slice(before).map((request) => request.afterResourceId),
+  ).toEqual([resourceId(599), resourceId(699)]);
+
+  // A new review starts over, so it also catches changes made meanwhile.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await reviewRow(page, "Orka, Website").click();
   await expect(review(page).getByRole("status")).toHaveText(
     "150 changes can be reverted · 500 skipped",
+  );
+});
+
+test("a review checks further past 10,000 changes from where it stopped", async ({
+  page,
+}) => {
+  const scene = revertScene();
+  scene.changes[`one/${cursor}`] = [...manySkips(10_050), ...manyChanges(1)];
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "0 changes can be reverted · 10,000 skipped",
+  );
+  await expect(dialog).toContainText(
+    "Each check reads up to 10,000 recorded changes per connection, and there are more to check.",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Revert changes…" }),
+  ).toBeDisabled();
+  await capture(page, "dialog-check-further");
+  const previews = async () =>
+    (await revertRequests(page)).filter(
+      (request) => request.action === "preview",
+    );
+  const before = (await previews()).length;
+  await dialog.getByRole("button", { name: "Check further" }).click();
+  await expect(dialog.getByRole("status")).toHaveText(
+    "1 change can be reverted · 10,050 skipped",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Check further" }),
+  ).toHaveCount(0);
+  const further = (await previews()).slice(before);
+  expect(further).toHaveLength(1);
+  expect(further[0]?.afterResourceId).toBe(resourceId(5_000 + 9_999));
+  await dialog.getByRole("button", { name: "Revert 1 change…" }).click();
+  await dialog
+    .getByRole("button", { name: "Revert 1 change", exact: true })
+    .click();
+  await expect(dialog.getByRole("status")).toHaveText("1 reverted · 0 skipped");
+});
+
+test("closing a review stops its check, and reopening checks once", async ({
+  page,
+}) => {
+  const scene = revertScene({ previewDelay: 40 });
+  scene.changes[`one/${cursor}`] = manySkips(3_000);
+  scene.changes[`two/${cursor}`] = [];
+  await settingsPage(page, "Connections", scene);
+  const previews = async () =>
+    (await revertRequests(page)).filter(
+      (request) => request.action === "preview",
+    ).length;
+  await reviewRow(page, "Orka, Website").click();
+  await expect.poll(previews).toBeGreaterThan(3);
+  await review(page).getByRole("button", { name: "Cancel" }).click();
+  const stopped = await previews();
+  await reviewRow(page, "Orka, Website").click();
+  await expect(review(page).getByRole("status")).toHaveText(
+    "0 changes can be reverted · 3,000 skipped",
+  );
+  // One full check is 31 pages; the closed one sent at most one more after closing.
+  expect(await previews()).toBeLessThanOrEqual(stopped + 1 + 31);
+});
+
+test("a review says which project it couldn't check, and why", async ({
+  page,
+}) => {
+  await settingsPage(
+    page,
+    "Connections",
+    revertScene({ refusePreview: "two" }),
+  );
+  await reviewRow(page, "Orka, Website").click();
+  const dialog = review(page);
+  await expect(dialog.getByRole("status")).toHaveText(
+    "4 changes can be reverted · 2 skipped",
+  );
+  await expect(dialog).toContainText(
+    "Couldn’t check Website: Project access denied.",
   );
 });
 

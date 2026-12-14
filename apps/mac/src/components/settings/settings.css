@@ -1115,7 +1115,8 @@
   .connection-changes-group {
     @apply flex flex-col gap-2;
   }
-  .connection-skip-head {
+  .connection-skip-head,
+  .connection-changes-further {
     @apply flex min-h-6 flex-row items-center justify-between gap-3;
   }
   .connection-skip-list > li {

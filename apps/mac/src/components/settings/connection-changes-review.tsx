@@ -22,20 +22,22 @@ import {
   CHECK_LIMIT,
   countLabel,
   formatCount,
+  continueReview,
   kindNames,
-  loadReview,
   outcomeSummary,
   revertBatches,
   revertEffects,
   revertProblem,
   revertRetryable,
   skipGroups,
+  startReview,
   type RevertBatch,
   type RevertCall,
   type RevertItem,
   type RevertTarget,
   type Review,
   type ReviewChange,
+  type ReviewWalk,
 } from "./connection-changes-model.js";
 import { RevertInFlight } from "./settings-shared.js";
 
@@ -60,6 +62,8 @@ const sampleReview: Review = {
   changes: [sampleChange(1), sampleChange(2), sampleChange(3)],
   more: false,
   unchecked: false,
+  refused: [],
+  walk: startReview([]),
 };
 
 const listFormat = new Intl.ListFormat("en", {
@@ -156,6 +160,7 @@ export function ConnectionChangesReview({
   const [review, setReview] = useState<Review | null>(null);
   const [loadError, setLoadError] = useState("");
   const [loadRetryable, setLoadRetryable] = useState(true);
+  const [checking, setChecking] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [step, setStep] = useState<"preview" | "confirm" | "results">(
     "preview",
@@ -171,6 +176,11 @@ export function ConnectionChangesReview({
   const heading = useRef<HTMLHeadingElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const focusAfterStep = useRef<"heading" | "primary" | null>(null);
+  const loading = useRef<AbortController | null>(null);
+  const lastLoad = useRef<{
+    walk: ReviewWalk;
+    previous: Review | null;
+  } | null>(null);
   const { targets } = source;
 
   useEffect(() => {
@@ -183,29 +193,50 @@ export function ConnectionChangesReview({
   const markReverting = useContext(RevertInFlight);
   useEffect(() => () => markReverting(false), [markReverting]);
 
-  const load = useCallback(async () => {
-    setReview(null);
-    setLoadError("");
-    try {
-      const loaded = await loadReview(call, targets);
-      if (!active.current) return;
-      setReview(loaded);
-      setSelected(
-        new Set(
-          loaded.changes
-            .filter((change) => change.status === "eligible")
-            .map((change) => change.key),
-        ),
-      );
-    } catch (error) {
-      if (!active.current) return;
-      setLoadError(revertProblem(error));
-      setLoadRetryable(revertRetryable(error));
-    }
-  }, [call, targets]);
+  useEffect(() => () => loading.current?.abort(), []);
+  const load = useCallback(
+    async (walk: ReviewWalk, previous: Review | null) => {
+      loading.current?.abort();
+      const controller = new AbortController();
+      loading.current = controller;
+      lastLoad.current = { walk, previous };
+      if (previous) setChecking(true);
+      else setReview(null);
+      setLoadError("");
+      try {
+        const loaded = await continueReview(
+          call,
+          walk,
+          previous,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const known = new Set(previous?.changes.map((change) => change.key));
+        setReview(loaded);
+        setSelected((current) => {
+          const next = new Set(previous ? current : []);
+          for (const change of loaded.changes)
+            if (change.status === "eligible" && !known.has(change.key))
+              next.add(change.key);
+          return next;
+        });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setLoadError(revertProblem(error));
+        setLoadRetryable(revertRetryable(error));
+      } finally {
+        if (!controller.signal.aborted) setChecking(false);
+      }
+    },
+    [call],
+  );
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(startReview(targets), null);
+  }, [load, targets]);
+  const loadAgain = () => {
+    const attempt = lastLoad.current;
+    if (attempt) void load(attempt.walk, attempt.previous);
+  };
 
   useEffect(() => {
     if (focusAfterStep.current === "heading") heading.current?.focus();
@@ -246,6 +277,13 @@ export function ConnectionChangesReview({
   const goTo = (next: typeof step, focus: "heading" | "primary") => {
     focusAfterStep.current = focus;
     setStep(next);
+  };
+  const reviewMore = (walk: ReviewWalk) => {
+    setBatches(null);
+    setOutcomes(new Map());
+    setApplyError("");
+    goTo("preview", "heading");
+    void load(walk, null);
   };
 
   async function apply() {
@@ -339,9 +377,16 @@ export function ConnectionChangesReview({
       }}
       footer={
         step === "results" ? (
-          <Button size="sm" variant="primary" ref={primary} onClick={onClose}>
-            Done
-          </Button>
+          <>
+            {review && !applyError && (review.more || review.unchecked) && (
+              <Button size="sm" onClick={() => reviewMore(review.walk)}>
+                Review more changes
+              </Button>
+            )}
+            <Button size="sm" variant="primary" ref={primary} onClick={onClose}>
+              Done
+            </Button>
+          </>
         ) : (
           <>
             <Button
@@ -357,7 +402,7 @@ export function ConnectionChangesReview({
               size="sm"
               variant="primary"
               ref={primary}
-              disabled={applying || chosen.length === 0}
+              disabled={applying || checking || chosen.length === 0}
               onClick={() =>
                 step === "preview" ? goTo("confirm", "heading") : void apply()
               }
@@ -391,7 +436,11 @@ export function ConnectionChangesReview({
           data={review}
           sample={sampleReview}
           loading={!review && !loadError}
-          empty={review?.changes.length === 0}
+          empty={
+            review?.changes.length === 0 &&
+            !review.unchecked &&
+            review.refused.length === 0
+          }
           emptyMessage={<p>No changes are available to revert.</p>}
           error={
             loadError ? (
@@ -402,7 +451,7 @@ export function ConnectionChangesReview({
                     size="sm"
                     onClick={() => {
                       heading.current?.focus();
-                      void load();
+                      loadAgain();
                     }}
                   >
                     Try again
@@ -424,18 +473,32 @@ export function ConnectionChangesReview({
                   {countLabel(ready.length, "change", "changes")} can be
                   reverted · {formatCount(shown.length - ready.length)} skipped
                 </p>
+                {loaded.refused.map(({ projectId, problem }) => (
+                  <p key={projectId}>
+                    Couldn’t check {projectName(projectId)}: {problem}.
+                  </p>
+                ))}
                 {loaded.more && (
                   <p>
                     There are more changes than one review shows. Revert these,
-                    then review again for the rest.
+                    then review the rest.
                   </p>
                 )}
                 {loaded.unchecked && (
-                  <p>
-                    This review checked only the first{" "}
-                    {formatCount(CHECK_LIMIT)} recorded changes of each
-                    connection.
-                  </p>
+                  <div className="connection-changes-further">
+                    <p>
+                      Each check reads up to {formatCount(CHECK_LIMIT)} recorded
+                      changes per connection, and there are more to check.
+                    </p>
+                    <Button
+                      size="sm"
+                      disabled={checking}
+                      onClick={() => void load(loaded.walk, loaded)}
+                    >
+                      {checking && <ActivityIndicator />}
+                      {checking ? "Checking…" : "Check further"}
+                    </Button>
+                  </div>
                 )}
                 {ready.length > 0 && (
                   <div className="connection-changes-group">

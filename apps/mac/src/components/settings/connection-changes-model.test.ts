@@ -4,6 +4,7 @@ import {
   applyFailure,
   changeDetail,
   CHECK_LIMIT,
+  continueReview,
   listConnections,
   listOwnConnections,
   loadReview,
@@ -14,9 +15,11 @@ import {
   revertRetryable,
   REVIEW_LIMIT,
   skipGroups,
+  startReview,
   type RevertCall,
   type RevertConnection,
   type RevertItem,
+  type Review,
 } from "./connection-changes-model.js";
 
 const resource = (n: number) =>
@@ -241,27 +244,33 @@ describe("connection changes", () => {
     expect(exact.more).toBe(false);
   });
 
-  it("keeps reaching the rest of a connection's changes, round after round", async () => {
+  it("continues each round where the last stopped, reading every page once", async () => {
     const reverted = new Set<string>();
     // A reverted change's revert is now its latest edit, so the service skips it.
-    const { call } = livePages(() =>
-      Array.from({ length: 2_600 }, (_, n) =>
+    const { call, requests } = livePages(() =>
+      Array.from({ length: 2_650 }, (_, n) =>
         reverted.has(resource(n)) ? skipped(n) : eligible(n),
       ),
     );
-    const offered: number[] = [];
-    let more = true;
-    for (let round = 0; round < 8 && offered.at(-1) !== 0; round++) {
-      const review = await loadReview(call, [
-        { projectId: "one", connectionId: "cursor" },
-      ]);
+    const revertAll = (review: Review) => {
       const ready = eligibleIn(review.changes);
-      offered.push(ready.length);
-      more = review.more;
       for (const change of ready) reverted.add(change.resourceId);
+      return ready.length;
+    };
+    let review = await loadReview(call, [
+      { projectId: "one", connectionId: "cursor" },
+    ]);
+    const offered = [revertAll(review)];
+    while (review.more) {
+      review = await continueReview(call, review.walk);
+      offered.push(revertAll(review));
     }
-    expect(offered).toEqual([500, 500, 500, 500, 500, 100, 0]);
-    expect(more).toBe(false);
+    expect(offered).toEqual([500, 500, 500, 500, 500, 150]);
+    // 27 pages, each read once: no round starts over.
+    expect(requests).toHaveLength(27);
+    expect(
+      new Set(requests.map((request) => request.afterResourceId)).size,
+    ).toBe(27);
   });
 
   it("reviews every connection, however many skips another one has", async () => {
@@ -304,6 +313,20 @@ describe("connection changes", () => {
     expect(
       eligibleIn(review.changes).map((change) => change.connectionId),
     ).toEqual(["cli"]);
+
+    // Checking further reads on from there and keeps what it found.
+    const further = await continueReview(call, review.walk, review);
+    expect(requests.at(-1)).toEqual({
+      action: "preview",
+      projectId: "one",
+      connectionId: "cursor",
+      afterResourceId: resource(CHECK_LIMIT - 1),
+    });
+    expect(further).toMatchObject({ more: false, unchecked: false });
+    expect(further.changes).toHaveLength(CHECK_LIMIT + 52);
+    expect(
+      eligibleIn(further.changes).map((change) => change.connectionId),
+    ).toEqual(["cli", "cursor"]);
   });
 
   it("leaves out a project that refuses the preview, unless every one does", async () => {
@@ -329,6 +352,9 @@ describe("connection changes", () => {
       "one",
       "one",
     ]);
+    expect(review.refused).toEqual([
+      { projectId: "two", problem: "Project access denied" },
+    ]);
     await expect(
       loadReview(service(() => new Error(refused)).call, [
         { projectId: "one", connectionId: "cursor" },
@@ -340,6 +366,86 @@ describe("connection changes", () => {
         { projectId: "one", connectionId: "cursor" },
       ]),
     ).rejects.toBe("503: Service unavailable");
+  });
+
+  it("follows empty pages and stops when a cursor comes back", async () => {
+    // The service leaves out what the account can no longer read, so a page can be empty.
+    const connection = { connectionId: "b", authorId: "owner", revoked: false };
+    const sparse = service((input) =>
+      input.afterConnectionId
+        ? { connections: [connection], nextAfterConnectionId: null }
+        : { connections: [], nextAfterConnectionId: "a" },
+    );
+    expect(await listConnections(sparse.call, "project")).toEqual([connection]);
+    const items = service((input) =>
+      input.afterResourceId
+        ? { items: [eligible(2)], nextAfterResourceId: null }
+        : { items: [], nextAfterResourceId: resource(1) },
+    );
+    expect(
+      (await loadReview(items.call, [{ projectId: "one", connectionId: "c" }]))
+        .changes,
+    ).toHaveLength(1);
+
+    // A cursor that alternates between two values would never end.
+    const capped = (answer: (input: Record<string, unknown>) => unknown) =>
+      service((input) => {
+        if (capped.calls++ > 10) return new Error("Too many requests");
+        return answer(input);
+      });
+    capped.calls = 0;
+    const flip = (after: unknown) => (after === "a" ? "b" : "a");
+    await expect(
+      listConnections(
+        capped((input) => ({
+          connections: [connection],
+          nextAfterConnectionId: flip(input.afterConnectionId),
+        })).call,
+        "project",
+      ),
+    ).rejects.toThrow("The service returned an invalid connection list.");
+    capped.calls = 0;
+    await expect(
+      loadReview(
+        capped((input) => ({
+          items: [skipped(1)],
+          nextAfterResourceId: flip(input.afterResourceId),
+        })).call,
+        [{ projectId: "one", connectionId: "c" }],
+      ),
+    ).rejects.toThrow("The service returned an invalid preview.");
+  });
+
+  it("stops asking once the review is cancelled, and a failed check can be tried again", async () => {
+    const live = pages({
+      cursor: Array.from({ length: 500 }, (_, n) => skipped(n)),
+    });
+    const controller = new AbortController();
+    const { call, requests } = service((input) => {
+      if (requests.length === 2) controller.abort();
+      return live.call(input);
+    });
+    const target = { projectId: "one", connectionId: "cursor" };
+    await expect(
+      loadReview(call, [target], controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(requests).toHaveLength(2);
+
+    let failed = false;
+    const flaky = service((input) => {
+      if (input.afterResourceId === resource(199) && !failed) {
+        failed = true;
+        return new Error("503: Service unavailable");
+      }
+      return live.call(input);
+    });
+    const walk = startReview([target]);
+    await expect(continueReview(flaky.call, walk)).rejects.toBe(
+      "503: Service unavailable",
+    );
+    // The walk only moves when a check succeeds, so trying again loses no page.
+    const retried = await continueReview(flaky.call, walk);
+    expect(retried.changes).toHaveLength(500);
   });
 
   it("groups every skipped change by its reason", () => {

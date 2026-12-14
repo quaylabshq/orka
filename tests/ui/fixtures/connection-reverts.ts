@@ -34,6 +34,10 @@ export interface RevertService {
   listError?: string;
   /** The first preview fails with this error. */
   previewError?: string;
+  /** Previews in this project are refused, as when the account lost access to it. */
+  refusePreview?: string;
+  /** Milliseconds each preview takes. */
+  previewDelay?: number;
   /** Every revert fails with this error. */
   applyError?: string;
   /** Reverts after the first `after` fail with `error`, or only the next one with `once`. */
@@ -249,6 +253,12 @@ export async function connectionRevertFixture(
               : [];
           if (input.action === "preview") {
             if (fixture.pending === "preview") return never();
+            if (fixture.previewDelay)
+              await new Promise((done) =>
+                setTimeout(done, fixture.previewDelay),
+              );
+            if (input.projectId === fixture.refusePreview)
+              throw "403: not_member: Project access denied";
             if (fixture.previewError && !previewFailed) {
               previewFailed = true;
               throw fixture.previewError;
