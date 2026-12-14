@@ -951,32 +951,39 @@ async fn command_bound(
     input: &Value,
     binding: Option<&dyn crate::host::AssistantConnection>,
 ) -> Result<Value> {
-    let _lock = projects::lock()?;
-    if let Some(binding) = binding {
-        binding.check_current()?;
+    let check = || binding.map_or(Ok(()), |binding| binding.check_current());
+    check()?;
+    // The service refuses a consumer's share, so nothing is prepared or
+    // queued unless the service says this user contributes now. That check
+    // can rewrite every project, so it holds the whole workspace.
+    let consumer = |project: &Value| {
+        matches!(action, "preview_share" | "share_selected")
+            && project["knowledgeRole"] == "consumer"
+    };
+    let project = context(&db::open()?, input)?;
+    let mut prepared = input.clone();
+    let configured = action == "preview_share" && !consumer(&project);
+    if configured {
+        // Ask the service what it accepts before waiting for the project.
+        configure_team_preview(&mut prepared).await;
     }
-    let db = db::open()?;
-    let mut project = context(&db, input)?;
-    if matches!(action, "preview_share" | "share_selected")
-        && project["knowledgeRole"] == "consumer"
-    {
-        // The service refuses a consumer's share, so nothing is prepared or
-        // queued unless the service says this user contributes now.
+    let (_lock, mut project) = hold(input, project, consumer, check).await?;
+    let mut db = db::open()?;
+    // A sync of another project can write between this tool's reads and writes.
+    db.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
+    if consumer(&project) {
         let owner = input["accountId"].as_str().ok_or("Sign in required")?;
         project = projects::refuse_consumer(&db, owner, project).await?;
         context(&db::open()?, input)?;
-        if let Some(binding) = binding {
-            binding.check_current()?;
-        }
+        check()?;
     }
     match action {
         "list_local_resources" => catalog(&db, &project, input),
         "preview_share" => {
-            let mut prepared = input.clone();
-            configure_team_preview(&mut prepared).await;
-            context(&db::open()?, input)?;
-            if let Some(binding) = binding {
-                binding.check_current()?;
+            if !configured {
+                configure_team_preview(&mut prepared).await;
+                context(&db::open()?, input)?;
+                check()?;
             }
             preview(&db, &project, &prepared)
         }
@@ -988,9 +995,7 @@ async fn command_bound(
             {
                 let result = replay_review(&db, input, receipt).await?;
                 context(&db::open()?, input)?;
-                if let Some(binding) = binding {
-                    binding.check_current()?;
-                }
+                check()?;
                 return Ok(result);
             }
             if receipt["status"] != "queued" {
@@ -1006,6 +1011,8 @@ async fn command_bound(
                     json!({"requestId":id,"status":"queued","error":queued["error"],"automaticSharingChanged":false}),
                 );
             }
+            // Still holding the project, so the sync this share requested
+            // can't send the same item.
             let attempt = send(&db, owner, &queued).await;
             match attempt {
                 Ok(result) => {
@@ -1033,6 +1040,33 @@ async fn command_bound(
             }
         }
         _ => Err("Unknown local sharing operation".into()),
+    }
+}
+
+/// Waits a few seconds for the project's lock, or for the whole workspace
+/// when `consumer` says the project needs it, and returns the project as it
+/// is once held.
+async fn hold(
+    input: &Value,
+    mut project: Value,
+    consumer: impl Fn(&Value) -> bool,
+    check: impl Fn() -> Result<()>,
+) -> Result<(projects::OperationLock, Value)> {
+    let deadline = std::time::Instant::now() + projects::TOOL_WAIT;
+    let mut workspace = consumer(&project);
+    loop {
+        let id = project["id"].as_str().ok_or("Missing project")?;
+        let wait = deadline.saturating_duration_since(std::time::Instant::now());
+        let lock =
+            projects::wait_for_scope_async((!workspace).then(|| id.to_owned()), wait).await?;
+        check()?;
+        project = context(&db::open()?, input)?;
+        if workspace || !consumer(&project) {
+            return Ok((lock, project));
+        }
+        // A sync changed the role while this waited.
+        drop(lock);
+        workspace = true;
     }
 }
 

@@ -4738,26 +4738,34 @@ impl Presence {
 
     async fn send(bodies: Vec<Value>, post: impl AsyncFn(Value) -> Result<()>) -> Result<()> {
         for body in bodies {
-            if crate::projects::foreground_waiting()? {
-                break;
-            }
             let _ = post(body).await;
         }
         Ok(())
     }
 }
 
+/// Tells the service which projects and sessions are active on this Mac. It
+/// reads them with the workspace held shared, beside project syncs, and
+/// sends them holding no lock: each request is for the account and service
+/// it read them for, and none is sent once either changes.
 async fn heartbeat() -> Result<()> {
     if crate::projects::foreground_waiting()? {
         return Ok(());
     }
-    let _lock = crate::projects::lock()?;
-    let db = db::open()?;
-    let user = db::get(&db, "user")?;
-    let owner = user.as_str().ok_or("Sign in required")?;
-    let bodies = Presence::bodies(&db)?;
+    let (owner, origin, bodies) = {
+        let _lock = crate::projects::wait_for_shared_lock(Duration::ZERO)?
+            .ok_or("A sync or account change is in progress")?;
+        let db = db::open()?;
+        let owner = db::get(&db, "user")?;
+        let owner = owner.as_str().ok_or("Sign in required")?.to_owned();
+        let origin = db::get(&db, "config")?["apiUrl"]
+            .as_str()
+            .ok_or("Configure the service")?
+            .to_owned();
+        (owner, origin, Presence::bodies(&db)?)
+    };
     Presence::send(bodies, async |body| {
-        api_as(owner, "POST", "/v2/presence", Some(&body))
+        api_at(&owner, &origin, "POST", "/v2/presence", Some(&body))
             .await
             .map(|_| ())
     })
