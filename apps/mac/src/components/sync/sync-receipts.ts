@@ -3,7 +3,7 @@ import type { Snapshot, SyncReceipt } from "../../types.js";
 export const needsChoice = "Needs your choice";
 
 const held = new Map([
-  ["conflict", needsChoice],
+  ["conflict", "Someone changed it first"],
   ["review", "Waiting for the Owner"],
   ["memory_hold", "Waiting for evidence"],
 ]);
@@ -15,11 +15,11 @@ const dropped = new Map([
   ["stale_in_review", "Changed during review"],
 ]);
 
-export function receiptStatus({
-  outcome,
-  reason,
-  kind,
-}: SyncReceipt): string | null {
+export const awaitsChoice = ({ outcome, reason }: SyncReceipt) =>
+  (outcome === "held" && reason === "conflict") ||
+  (outcome === "rejected" && reason === "skill_merge_conflict");
+
+export function receiptStatus({ outcome, reason }: SyncReceipt): string | null {
   switch (outcome) {
     case "kept":
       return "Kept";
@@ -30,8 +30,8 @@ export function receiptStatus({
     case "dropped":
       return dropped.get(reason ?? "") ?? null;
     case "rejected":
-      return kind === "skill" && reason === "skill_merge_conflict"
-        ? needsChoice
+      return reason === "skill_merge_conflict"
+        ? "Couldn’t merge with a teammate’s edit"
         : "Upload refused";
     default:
       return null;

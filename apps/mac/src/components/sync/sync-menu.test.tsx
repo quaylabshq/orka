@@ -236,8 +236,20 @@ test("an empty tab is a quiet empty state", () => {
   expect(screen.getByRole("tabpanel").textContent).toBe("No recent uploads");
 });
 
-test("Recent says what became of each upload, and a choice opens its review", () => {
+test("Recent says what became of each upload, and a choice acts like its Needs you row", () => {
   const onAction = vi.fn();
+  const refused: Snapshot = {
+    ...failedUpload,
+    outbox: [
+      {
+        id: "up",
+        project: "two",
+        resourceId: "guide",
+        error:
+          "409: Skill files changed in both versions; review the overlapping changes",
+      },
+    ],
+  };
   const receipts: Snapshot["receipts"] = [
     {
       id: "kept",
@@ -256,9 +268,12 @@ test("Recent says what became of each upload, and a choice opens its review", ()
       reason: "skill_merge_conflict",
     },
   ];
-  render(menu({ ...failedUpload, receipts }, [], onAction));
+  render(menu({ ...refused, receipts }, [], onAction));
   const needsYou = screen.getByRole("tab", { name: /Needs you/ });
   expect(needsYou.getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByRole("tabpanel").textContent).toContain(
+    "Rejected by server · 409: Skill files changed in both versions",
+  );
   fireEvent.keyDown(needsYou, { key: "End" });
   const recent = screen.getByRole("tab", { name: "Recent" });
   expect(recent.getAttribute("aria-selected")).toBe("true");
@@ -270,13 +285,15 @@ test("Recent says what became of each upload, and a choice opens its review", ()
     within(list)
       .getAllByRole("listitem")
       .map((row) => row.textContent),
-  ).toEqual(["MemoryKept", "Docs · Writing guideNeeds your choiceReview"]);
+  ).toEqual(["MemoryKept", "Docs · Writing guideNeeds your choiceView"]);
   fireEvent.click(
-    within(list).getByRole("button", { name: "Review Writing guide in Docs" }),
+    within(list).getByRole("button", { name: "View Writing guide in Docs" }),
   );
-  expect(onAction).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ kind: "review", projectId: "two" }),
-  );
+  expect(onAction).toHaveBeenCalledExactlyOnceWith({
+    kind: "open",
+    projectId: "two",
+    resourceId: "guide",
+  });
 });
 
 test("Cancel targets its project and focus moves on when the row leaves", () => {

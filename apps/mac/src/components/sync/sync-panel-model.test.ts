@@ -1347,7 +1347,6 @@ describe("Recent", () => {
       receipt("skill-merge", "rejected", "skill_merge_conflict", {
         kind: "skill",
       }),
-      receipt("memory-merge", "rejected", "skill_merge_conflict"),
       receipt("held-later", "held", "a_later_reason"),
       receipt("dropped-later", "dropped", "a_later_reason"),
       receipt("queued", "queued"),
@@ -1359,14 +1358,13 @@ describe("Recent", () => {
       ["receipt:merged", "Merged with a teammate’s edit"],
       ["receipt:review", "Waiting for the Owner"],
       ["receipt:memory-hold", "Waiting for evidence"],
-      ["receipt:conflict", "Needs your choice"],
+      ["receipt:conflict", "Someone changed it first"],
       ["receipt:unchanged", "Already up to date"],
       ["receipt:superseded", "Another version kept"],
       ["receipt:rejected-in-review", "Rejected in review"],
       ["receipt:stale-in-review", "Changed during review"],
       ["receipt:credential", "Upload refused"],
-      ["receipt:skill-merge", "Needs your choice"],
-      ["receipt:memory-merge", "Upload refused"],
+      ["receipt:skill-merge", "Couldn’t merge with a teammate’s edit"],
     ]);
   });
 
@@ -1409,6 +1407,66 @@ describe("Recent", () => {
       ["Deploy keys", null],
       ["Docs · Launch plan", null],
       ["Session", null],
+    ]);
+  });
+
+  test("a refused skill merge is a choice only while Needs you lists the skill", () => {
+    const guide = resource("guide", "one", "skill", "Writing guide");
+    const refused = receipt("refused", "rejected", "skill_merge_conflict", {
+      resourceId: "guide",
+      kind: "skill",
+    });
+    const refusal = panel({
+      resources: [guide],
+      outbox: [
+        {
+          id: "upload",
+          project: "one",
+          resourceId: "guide",
+          error:
+            "409: Skill files changed in both versions; review the overlapping changes",
+        },
+      ],
+      receipts: [refused],
+    });
+    const [needs] = rows(refusal);
+    expect(needs).toMatchObject({
+      kind: "uploadRejected",
+      label: "View",
+      action: { kind: "open", projectId: "one", resourceId: "guide" },
+    });
+    expect(refusal.recent).toEqual([
+      {
+        key: "receipt:refused",
+        heading: "Writing guide",
+        reason: "Needs your choice",
+        label: "View",
+        accessibleLabel: "View Writing guide",
+        action: needs.action,
+      },
+    ]);
+
+    const later = panel({
+      resources: [guide],
+      receipts: [
+        receipt("later", "kept", null, { resourceId: "guide", kind: "skill" }),
+        refused,
+      ],
+    });
+    expect(later.needsYouCount).toBe(0);
+    expect(later.recent).toEqual([
+      {
+        key: "receipt:later",
+        heading: "Writing guide",
+        reason: "Kept",
+        action: null,
+      },
+      {
+        key: "receipt:refused",
+        heading: "Writing guide",
+        reason: "Couldn’t merge with a teammate’s edit",
+        action: null,
+      },
     ]);
   });
 
@@ -1462,13 +1520,35 @@ describe("Recent", () => {
       accessibleLabel: "Resolve Implementation session",
       action: needs("conflict"),
     });
-    // Nothing is left to review for this one, so it opens the skill.
-    expect(settled).toMatchObject({
-      label: "Review",
-      action: { kind: "open", projectId: "one", resourceId: "settled" },
+    expect(settled).toEqual({
+      key: "receipt:settled",
+      heading: "Skill",
+      reason: "Someone changed it first",
+      action: null,
     });
     // Receipts repeat what Needs you already counts.
     expect(result.needsYouCount).toBe(2);
+
+    const grouped = panel({
+      ...recoverySessions(["a", "b"], "two"),
+      receipts: [
+        receipt("held", "held", "conflict", {
+          projectId: "two",
+          resourceId: "a",
+          kind: "session",
+        }),
+      ],
+    });
+    expect(grouped.recent).toEqual([
+      {
+        key: "receipt:held",
+        heading: "Docs · a",
+        reason: "Needs your choice",
+        label: "Resolve",
+        accessibleLabel: "Resolve a in Docs",
+        action: { kind: "open", projectId: "two", resourceId: "a" },
+      },
+    ]);
   });
 
   test("Recent joins the lists and opens first only when nothing else is there", () => {

@@ -27,7 +27,12 @@ import {
   retryIn,
   queueScheduleTitle,
 } from "./sync-queue.js";
-import { needsChoice, receiptStatus, receiptTitles } from "./sync-receipts.js";
+import {
+  awaitsChoice,
+  needsChoice,
+  receiptStatus,
+  receiptTitles,
+} from "./sync-receipts.js";
 
 export type NowState =
   | { kind: "signedOut" }
@@ -420,18 +425,22 @@ const rowKinds: {
 };
 const kindOrder = Object.keys(rowKinds) as RowKind[];
 
-export interface PanelRow {
+interface ListRow {
   key: string;
   heading: string;
   reason: string;
-  label?: string;
+}
+
+export interface ActionRow extends ListRow {
+  label: string;
   accessibleLabel?: string;
   action: SyncPanelAction | null;
 }
 
-export interface NeedsYouRow extends PanelRow {
+export type PanelRow = ActionRow | (ListRow & { action: null });
+
+export interface NeedsYouRow extends ActionRow {
   kind: RowKind;
-  label: string;
 }
 
 export interface SessionRecoveryRow {
@@ -921,54 +930,46 @@ export function indexSyncPanelAttention(
   );
 }
 
+type LiveRow = Pick<ActionRow, "label" | "accessibleLabel" | "action">;
+
 function recentRows(
   receipts: SyncReceipt[],
   {
     projectId,
     projects,
-    attention,
+    live,
     title,
   }: {
     projectId?: string;
     projects: Map<string, Project>;
-    attention: ReturnType<typeof indexSyncPanelAttention>;
+    live: Map<string, LiveRow>;
     title: ReturnType<typeof receiptTitles>;
   },
 ): PanelRow[] {
   return receipts.flatMap((receipt): PanelRow[] => {
     const project = projects.get(receipt.projectId);
-    const reason = receiptStatus(receipt);
-    if (!project || !reason) return [];
+    const status = receiptStatus(receipt);
+    if (!project || !status) return [];
     const name = title(receipt);
     const elsewhere = project.id !== projectId;
-    const row: PanelRow = {
-      key: `receipt:${receipt.id}`,
-      heading: elsewhere ? `${projectLabel(project)} · ${name}` : name,
-      reason,
-      action: null,
-    };
-    if (reason !== needsChoice) return [row];
-    const label = receipt.kind === "skill" ? "Review" : "Resolve";
-    const item =
-      receipt.kind === "skill"
-        ? attention
-            .find((entry) => entry.project.id === project.id)
-            ?.items.find((entry) => entry.resourceId === receipt.resourceId)
-        : undefined;
+    const key = `receipt:${receipt.id}`;
+    const heading = elsewhere ? `${projectLabel(project)} · ${name}` : name;
+    const choice = awaitsChoice(receipt)
+      ? live.get(`${project.id}:${receipt.resourceId}`)
+      : undefined;
+    if (!choice) return [{ key, heading, reason: status, action: null }];
     return [
       {
-        ...row,
-        label,
-        accessibleLabel: elsewhere
-          ? `${label} ${name} in ${projectLabel(project)}`
-          : `${label} ${name}`,
-        action: item
-          ? { kind: "review", projectId: project.id, item }
-          : {
-              kind: "open",
-              projectId: project.id,
-              resourceId: receipt.resourceId,
-            },
+        key,
+        heading,
+        reason: needsChoice,
+        label: choice.label,
+        accessibleLabel:
+          choice.accessibleLabel ??
+          (elsewhere
+            ? `${choice.label} ${name} in ${projectLabel(project)}`
+            : `${choice.label} ${name}`),
+        action: choice.action,
       },
     ];
   });
@@ -999,8 +1000,15 @@ export function resolveSyncPanel(
       )
       .map((entry) => entry.projectId),
   );
+  const live = new Map<string, LiveRow>();
   const projectGroups = attention.flatMap(({ project, items, episodes }) => {
     const folders = folderRows(project);
+    for (const { sessions } of episodes)
+      for (const { id } of sessions)
+        live.set(`${project.id}:${id}`, {
+          label: "Resolve",
+          action: { kind: "open", projectId: project.id, resourceId: id },
+        });
     const rows = [
       ...episodes.map((episode): SessionRecoveryRow => ({
         kind: "sessionRecovery",
@@ -1008,11 +1016,18 @@ export function resolveSyncPanel(
         projectId: project.id,
         episode,
       })),
-      ...items.flatMap(
-        (item) =>
-          itemRow(project, item, input, retrying.has(project.id), folders) ??
-          [],
-      ),
+      ...items.flatMap((item) => {
+        const row = itemRow(
+          project,
+          item,
+          input,
+          retrying.has(project.id),
+          folders,
+        );
+        if (row && item.resourceId)
+          live.set(`${project.id}:${item.resourceId}`, row);
+        return row ?? [];
+      }),
     ].sort((a, b) => rowPriority(a.kind) - rowPriority(b.kind));
     return folders.length || rows.length
       ? [
@@ -1092,7 +1107,7 @@ export function resolveSyncPanel(
     ? recentRows(receipts, {
         projectId: input.projectId,
         projects,
-        attention,
+        live,
         title: receiptTitle ?? receiptTitles(receipts, state),
       })
     : null;
