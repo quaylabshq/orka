@@ -1,8 +1,11 @@
 .modal.toast-host-modal.ui-modal.plugin-authorization {
-  width: min(440px, calc(100vw - 48px));
-  height: min(456px, calc(100vh - 48px));
   background: var(--surface-secondary);
   color: var(--text-primary);
+}
+
+.modal.toast-host-modal.ui-modal.plugin-authorization--consent {
+  width: min(440px, calc(100vw - 48px));
+  height: min(456px, calc(100vh - 48px));
   --consent-tile: var(--consent-dark-tile);
   --consent-brand-tile: var(--consent-dark-brand-tile);
   --consent-art-scrim: var(--consent-dark-art-scrim);
@@ -27,7 +30,7 @@
     --state-pressed: var(--consent-light-pressed);
   }
 
-  .modal.toast-host-modal.ui-modal.plugin-authorization {
+  .modal.toast-host-modal.ui-modal.plugin-authorization--consent {
     --consent-tile: var(--consent-light-tile);
     --consent-brand-tile: var(--consent-light-brand-tile);
     --consent-art-scrim: var(--consent-light-art-scrim);
@@ -35,28 +38,28 @@
   }
 }
 
-.plugin-authorization .ui-modal-header {
+.plugin-authorization--consent .ui-modal-header {
   @apply absolute right-3 top-3 z-10 border-0 p-0;
 }
 
-.plugin-authorization .ui-modal-header > h2 {
+.plugin-authorization--consent .ui-modal-header > h2 {
   @apply sr-only;
 }
 
-.plugin-authorization .ui-modal-header .ui-icon-button {
+.plugin-authorization--consent .ui-modal-header .ui-icon-button {
   background: var(--surface-secondary);
 }
 
-.plugin-authorization .ui-modal-body {
+.plugin-authorization--consent .ui-modal-body {
   @apply overflow-hidden p-0;
 }
 
-.plugin-authorization .ui-modal-footer {
+.plugin-authorization--consent .ui-modal-footer {
   @apply justify-between gap-2 px-4 py-3;
   border-top: 1px solid var(--border-default);
 }
 
-.plugin-authorization .ui-modal-footer > :last-child {
+.plugin-authorization--consent .ui-modal-footer > :last-child {
   margin-inline-start: auto;
 }
 
@@ -74,7 +77,7 @@
   @apply m-4 text-body-sm text-secondary;
 }
 
-.plugin-authorization .ui-modal-body > .connector-feedback {
+.plugin-authorization--consent .ui-modal-body > .connector-feedback {
   @apply m-2 max-h-24 shrink-0 overflow-y-auto p-3 pr-12;
   border-radius: var(--radius-control);
   background: var(--surface-tertiary);

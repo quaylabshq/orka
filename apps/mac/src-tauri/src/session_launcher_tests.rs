@@ -150,8 +150,7 @@ impl Host for FakeHost {
 #[test]
 fn local_library_launcher_resumes_private_native_session_without_publishing_or_forking() {
     let mut f = Fixture::new();
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     db::upsert(
         &f.db,
         "projects",
@@ -2943,15 +2942,16 @@ fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
     db::upsert(&f.db, "resources", &decision_id, project_id, &decision).unwrap();
     let catalog = crate::local_resources::catalog(&f.db, &f.project, "session").unwrap();
     let id = catalog["resources"][0]["resourceId"].as_str().unwrap();
-    let snapshot = crate::commands::inspection_source(&f.db, id, None)
+    let snapshot = crate::transcript::inspection_source(&f.db, id, None)
         .unwrap()
         .read(&f.db)
         .unwrap();
     assert!(snapshot.is_live());
-    let hash = crate::commands::session_snapshot_hash(&snapshot.resource);
+    let hash = crate::transcript::session_snapshot_hash(&snapshot.resource);
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let copy = |conflict_id| {
-        let selected = crate::commands::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
+        let selected =
+            crate::transcript::SessionSnapshotSelection::hashed(conflict_id, hash.clone());
         runtime
             .block_on(crate::commands::session_handoff_prompt(
                 id.into(),
@@ -2984,8 +2984,7 @@ fn copying_a_reader_selection_uses_only_the_confirmed_live_folder() {
 fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
     let mut f = Fixture::new();
     super::worktree_tests::init(&f.root);
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     db::upsert(
         &f.db,
         "projects",
@@ -3078,8 +3077,7 @@ fn own_sessions_open_where_they_last_worked_and_fall_back_to_their_checkout() {
 fn recorded_folders_must_still_route_to_the_session_source() {
     let mut f = Fixture::new();
     super::worktree_tests::init(&f.root);
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     db::upsert(
         &f.db,
         "projects",

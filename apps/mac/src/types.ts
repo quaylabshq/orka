@@ -38,9 +38,10 @@ export type ProjectResource = WorkspaceResource & {
   localForkId?: string;
   nativeForkParentId?: string;
 };
-export type ProjectPage =
-  "home" | "env" | "members" | "reviews" | Resource["kind"];
-export type ProjectSharing = Record<Resource["kind"] | "env", boolean>;
+export type ProjectPage = "home" | "members" | "reviews" | Resource["kind"];
+export type ProjectSharing = Record<Resource["kind"], boolean>;
+// Adapted from the knowledge roles API contract; the next protocol vendor update replaces this type.
+export type KnowledgeRole = "contributor" | "consumer";
 export interface ProjectMember {
   id: string;
   role: string;
@@ -49,6 +50,8 @@ export interface ProjectMember {
   email?: string | null;
   avatarUrl?: string | null;
   avatarData?: string | null;
+  // Adapted from the knowledge roles API contract; the next protocol vendor update replaces this field.
+  knowledgeRole?: KnowledgeRole | null;
 }
 export interface Project {
   id: string;
@@ -75,6 +78,9 @@ export interface Project {
   governed?: boolean;
   privateSaving?: boolean;
   rolePolicies?: RolePolicies | null;
+  // Adapted from the knowledge roles API contract; the next protocol vendor update replaces these fields.
+  knowledgeRoles?: boolean;
+  knowledgeRole?: KnowledgeRole | null;
   policyRevision?: number;
   lifecycleRevision?: number;
   archivedAt?: string | null;
@@ -116,8 +122,18 @@ export interface SyncQueueEntry {
   notBefore: string | null;
   cancelRequested?: boolean;
 }
+export interface SyncReceipt {
+  id: string;
+  projectId: string;
+  resourceId: string;
+  kind: "memory" | "instructions" | "plan" | "skill" | "session";
+  outcome: "kept" | "merged" | "held" | "dropped" | "rejected";
+  reason: string | null;
+  decidedAt: string;
+}
 export interface Snapshot {
   sessionFilesNoticePending?: boolean;
+  syncMinutesMigrated?: boolean;
   onboarding?: import("./components/onboarding/model.js").OnboardingInfo;
   accountProfile?:
     import("./components/onboarding/model.js").AccountProfile | null;
@@ -138,6 +154,7 @@ export interface Snapshot {
   config: {
     apiUrl: string;
     syncMinutes: number;
+    syncMinutesChosen?: boolean;
     mode?: ServiceMode;
     cloudUrl?: string;
     selfHostedUrl?: string;
@@ -166,6 +183,7 @@ export interface Snapshot {
     /** Native identified a temporary upload failure eligible for automatic retry. */
     transientFailure?: boolean;
   }[];
+  receipts?: SyncReceipt[] | null;
   errors: { source: string; error: string }[];
   sync: {
     online: boolean;

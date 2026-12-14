@@ -193,6 +193,9 @@ export function PluginAuthorization({
   const contentRef = useCallback((node: HTMLDivElement | null) => {
     setBoundary(node?.closest<HTMLElement>(".plugin-authorization") ?? null);
   }, []);
+  const focusDone = useCallback((button: HTMLButtonElement | null) => {
+    button?.focus();
+  }, []);
   const changed = request.scope !== scope;
   const scopes =
     preview?.scopes.filter(
@@ -262,16 +265,14 @@ export function PluginAuthorization({
   }, [automatic, request.requestId, changed, approved, busy, onClose]);
   const close = async () => {
     if (busy) return;
-    if (!approved) {
-      setBusy(true);
-      try {
-        await invoke("plugin_authorization", {
-          operation: "cancel",
-          input: { requestId: request.requestId },
-        });
-      } catch {
-        // Unapproved requests also expire in the native broker.
-      }
+    setBusy(true);
+    try {
+      await invoke("plugin_authorization", {
+        operation: "cancel",
+        input: { requestId: request.requestId },
+      });
+    } catch {
+      // Unapproved requests also expire in the native broker.
     }
     onClose();
   };
@@ -296,19 +297,37 @@ export function PluginAuthorization({
     }
   };
   useProductView(preview ? "connector_consent_viewed" : undefined);
+  if (approved)
+    return (
+      <Modal
+        title="Connection approved"
+        size="compact"
+        onClose={onClose}
+        className="plugin-authorization"
+        closeLabel="Close connection"
+        footer={
+          <Button variant="primary" ref={focusDone} onClick={onClose}>
+            Done
+          </Button>
+        }
+      >
+        <p role="status">Return to your assistant to use Orka.</p>
+      </Modal>
+    );
+
   return (
     <Modal
       title="Connect to Orka"
       onClose={() => void close()}
-      className="plugin-authorization"
+      className="plugin-authorization plugin-authorization--consent"
       closeLabel="Close connection"
       closeDisabled={busy}
       footer={
         <>
           <Button disabled={busy} onClick={() => void close()}>
-            {approved ? "Done" : "Cancel"}
+            Cancel
           </Button>
-          {error && !changed && !approved && (
+          {error && !changed && (
             <Button
               disabled={busy}
               onClick={() => {
@@ -320,19 +339,17 @@ export function PluginAuthorization({
               Retry connection
             </Button>
           )}
-          {!approved && (
-            <Button
-              variant="primary"
-              disabled={!preview || busy || changed || Boolean(error)}
-              onClick={() => void approve()}
-            >
-              {busy ? "Connecting…" : "Allow connection"}
-            </Button>
-          )}
+          <Button
+            variant="primary"
+            disabled={!preview || busy || changed || Boolean(error)}
+            onClick={() => void approve()}
+          >
+            {busy ? "Connecting…" : "Allow connection"}
+          </Button>
         </>
       }
     >
-      {!approved && error && (
+      {error && (
         <p role="alert" className="connector-feedback" tabIndex={0}>
           {error}
         </p>
@@ -345,61 +362,52 @@ export function PluginAuthorization({
         aria-label="Connection details"
         tabIndex={0}
       >
-        {approved ? (
-          <p role="status">
-            Connection approved. Return to your assistant to use Orka.
-          </p>
-        ) : (
+        {!preview && !error && (
+          <p role="status">Checking connection request…</p>
+        )}
+        {preview && (
           <>
-            {!preview && !error && (
-              <p role="status">Checking connection request…</p>
-            )}
-            {preview && (
-              <>
-                <ConsentArtwork preview={preview} />
-                <div className="connector-consent-details">
-                  <h3>Connect {preview.client.name}</h3>
-                  <p className="connector-consent-summary" aria-live="polite">
-                    {describeAccess(scopes)}
-                  </p>
-                  <dl
-                    className="connector-consent-account"
-                    aria-label="Account and service on this Mac"
-                  >
-                    <div>
-                      <dt className="sr-only">Account</dt>
-                      <dd>
-                        {preview.account.displayName ||
-                          preview.account.email ||
-                          preview.account.id}
-                        {preview.account.email &&
-                          preview.account.displayName && (
-                            <span>{preview.account.email}</span>
-                          )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="sr-only">Service</dt>
-                      <dd>{preview.serviceOrigin}</dd>
-                    </div>
-                  </dl>
-                  {boundary && (
-                    <ConsentPermissions
-                      preview={preview}
-                      scopes={scopes}
-                      setScopes={setSelectedScopes}
-                      busy={busy}
-                      boundary={boundary}
-                    />
-                  )}
-                  <p className="connector-consent-note">
-                    {preview.verified
-                      ? "Orka verified this app and remembers your access on this Mac. Changing accounts or services requires approval again."
-                      : "This app provided its name. Access ends when it quits."}
-                  </p>
+            <ConsentArtwork preview={preview} />
+            <div className="connector-consent-details">
+              <h3>Connect {preview.client.name}</h3>
+              <p className="connector-consent-summary" aria-live="polite">
+                {describeAccess(scopes)}
+              </p>
+              <dl
+                className="connector-consent-account"
+                aria-label="Account and service on this Mac"
+              >
+                <div>
+                  <dt className="sr-only">Account</dt>
+                  <dd>
+                    {preview.account.displayName ||
+                      preview.account.email ||
+                      preview.account.id}
+                    {preview.account.email && preview.account.displayName && (
+                      <span>{preview.account.email}</span>
+                    )}
+                  </dd>
                 </div>
-              </>
-            )}
+                <div>
+                  <dt className="sr-only">Service</dt>
+                  <dd>{preview.serviceOrigin}</dd>
+                </div>
+              </dl>
+              {boundary && (
+                <ConsentPermissions
+                  preview={preview}
+                  scopes={scopes}
+                  setScopes={setSelectedScopes}
+                  busy={busy}
+                  boundary={boundary}
+                />
+              )}
+              <p className="connector-consent-note">
+                {preview.verified
+                  ? "Orka verified this app and remembers your access on this Mac. Changing accounts or services requires approval again."
+                  : "This app provided its name. Access ends when it quits."}
+              </p>
+            </div>
           </>
         )}
       </div>
