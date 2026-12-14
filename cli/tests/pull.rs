@@ -803,6 +803,62 @@ fn operating_system_metadata_is_no_part_of_a_pulled_skill() {
     assert_eq!(untracked(&checkout), Vec::<String>::new());
 }
 
+/// An earlier thencee wrote and recorded the metadata that an older app
+/// shared with a skill, and Finder may have changed it since. It keeps no
+/// skill: a new version updates the skill, and the next pull finds it
+/// unchanged, or a deletion removes it but for the metadata. Either way the
+/// record holds the metadata no more.
+#[test]
+fn metadata_an_earlier_thencee_recorded_keeps_no_skill() {
+    for deleted in [false, true] {
+        let project = Project::start(false);
+        let (home, checkout) = linked(&project);
+        pull(&home, &checkout);
+        let finder = "Finder's view settings\n";
+        let mut state = pull_state(&checkout);
+        for folder in [".agents/skills/review", ".claude/skills/review"] {
+            let path = format!("{folder}/.DS_Store");
+            checkout.write(&path, finder);
+            state["files"][path.as_str()] = json!(digest(finder.as_bytes()));
+        }
+        fs::write(record(&checkout), state.to_string()).unwrap();
+        checkout.write(
+            ".agents/skills/review/.DS_Store",
+            "Finder's newer settings\n",
+        );
+        if deleted {
+            project.delete(SKILL);
+            let output = pull(&home, &checkout);
+            assert_eq!(output["kept"], json!([]));
+            for folder in [".agents/skills/review", ".claude/skills/review"] {
+                assert!(!checkout.root.join(folder).join("SKILL.md").exists());
+                assert!(checkout.root.join(folder).join(".DS_Store").exists());
+            }
+        } else {
+            let skill =
+                "---\nname: review\ndescription: Review a change\n---\nRead the tests first.\n";
+            project.update(SKILL, &[("SKILL.md", skill)]);
+            let output = pull(&home, &checkout);
+            assert_eq!(output["kinds"]["skills"], counts(0, 1, 0, 0));
+            for folder in [".agents/skills/review", ".claude/skills/review"] {
+                assert_eq!(checkout.read(&format!("{folder}/SKILL.md")), skill);
+            }
+            let output = pull(&home, &checkout);
+            assert_eq!(output["kinds"]["skills"], counts(0, 0, 1, 0));
+            assert_eq!(output["staged"], json!([]));
+        }
+        let files = pull_state(&checkout)["files"].clone();
+        assert!(
+            files
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|path| !path.ends_with("/.DS_Store")),
+            "{files}"
+        );
+    }
+}
+
 /// Git still sees what thencee didn't write: a committed copy of a shared
 /// skill, and a file of yours that already has the text of an item, at the
 /// first pull and once thencee holds files in the checkout.
