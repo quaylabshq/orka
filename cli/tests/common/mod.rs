@@ -245,8 +245,33 @@ pub struct Home {
     _folder: tempfile::TempDir,
 }
 
+/// Stops each test before it runs anything when the thencee under test would
+/// register background sync with the real launchd, systemd or Task Scheduler
+/// and use your real home folder, as a release build or an older one does.
+fn check_test_support() {
+    static CHECKED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    CHECKED.get_or_init(|| {
+        let home = tempfile::tempdir().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_thencee"))
+            .args(["daemon", "status", "--json"])
+            .env("THENCEE_TEST_HOME", home.path())
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join(".config"))
+            .env_remove("THENCEE_LAUNCHER")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let status: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
+        assert_eq!(
+            status["scheduler"], "recorded",
+            "This thencee doesn't keep background sync in the test home: it would register it with your service manager. Run the tests with a debug build of this code.\n{output:?}"
+        );
+    });
+}
+
 impl Home {
     pub fn new() -> Self {
+        check_test_support();
         let folder = tempfile::tempdir().unwrap();
         Self {
             path: canonical(folder.path()),

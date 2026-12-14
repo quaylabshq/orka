@@ -34,11 +34,14 @@ use std::io::Write;
 
 fn main() {
     let words: Vec<_> = std::env::args_os().skip(1).collect();
+    let json = words.iter().any(|word| word == "--json");
+    if let Err(error) = paths::refuse_test_home() {
+        std::process::exit(fail(error, json));
+    }
     if words.first().is_some_and(|word| word == hooks::RUN_FLAG) {
         hooks::run(&words[1..]);
         return;
     }
-    let json = words.iter().any(|word| word == "--json");
     let code = match args::parse(words).and_then(|args| {
         // A newer thencee that npm started updates the pinned copy first.
         // `install` and `uninstall` change it themselves.

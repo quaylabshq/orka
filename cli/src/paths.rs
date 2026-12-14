@@ -16,6 +16,18 @@ pub fn test_home() -> Option<PathBuf> {
     None
 }
 
+/// A build without test support would ignore `THENCEE_TEST_HOME` and use
+/// your real home folder, keychain and service manager, so a test that runs
+/// one gets this error instead, before thencee does anything.
+pub fn refuse_test_home() -> Result<()> {
+    if cfg!(any(debug_assertions, test)) || std::env::var_os("THENCEE_TEST_HOME").is_none() {
+        return Ok(());
+    }
+    Err(Error::failed(
+        "THENCEE_TEST_HOME is set, and this release build of thencee can't use a test home: it would use your own home folder, keychain and service manager. Run tests with a debug build.",
+    ))
+}
+
 pub fn home() -> Result<PathBuf> {
     test_home()
         .or_else(dirs::home_dir)
