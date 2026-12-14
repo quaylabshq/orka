@@ -19,6 +19,8 @@ mod claude_memory_tests;
 mod codex_rollout_tests;
 #[path = "codex_trust_live_tests.rs"]
 mod codex_trust_live_tests;
+#[path = "connection_revert_tests.rs"]
+mod connection_revert_tests;
 #[path = "context_sharing_tests.rs"]
 mod context_sharing_tests;
 #[cfg(target_os = "macos")]
@@ -375,6 +377,8 @@ mod governance_tests;
 mod handoff_tests;
 #[path = "hook_capture_tests.rs"]
 mod hook_capture_tests;
+#[path = "knowledge_role_tests.rs"]
+mod knowledge_role_tests;
 #[path = "local_resource_tests.rs"]
 mod local_resource_tests;
 #[path = "memory_context_tests.rs"]
@@ -423,81 +427,7 @@ mod updates_tests;
 mod upload_review_tests;
 
 #[test]
-fn disabled_env_commands_stop_before_credentials_network_and_file_access() {
-    if crate::env::enabled() {
-        return;
-    }
-    let f = Fixture::new();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    for action in [
-        "capabilities",
-        "enable",
-        "list",
-        "import",
-        "pull",
-        "publish",
-        "reveal",
-        "preview",
-        "apply",
-        "approve",
-        "approval_info",
-        "request",
-        "access",
-        "retry",
-        "discard",
-        "delete",
-        "compare",
-        "rebase",
-        "exclude",
-    ] {
-        assert_eq!(
-            runtime
-                .block_on(crate::env::env_command(action.into(), json!({})))
-                .unwrap_err(),
-            "ENV support is disabled",
-            "{action} must stop before reading credentials or validating input"
-        );
-    }
-    assert_eq!(
-        runtime
-            .block_on(crate::env::env_command("clear".into(), json!({})))
-            .unwrap(),
-        json!({})
-    );
-    for action in [
-        "request-access",
-        "policy",
-        "inherit",
-        "access",
-        "replace-env",
-    ] {
-        assert_eq!(
-            runtime
-                .block_on(crate::governance::governance_command(
-                    action.into(),
-                    json!({"class":"env"})
-                ))
-                .unwrap_err(),
-            "ENV support is disabled"
-        );
-    }
-    assert_eq!(
-        runtime
-            .block_on(crate::governance::governance_command(
-                "request-access".into(),
-                json!({"class":"skill"})
-            ))
-            .unwrap_err(),
-        "Choose a project"
-    );
-    assert!(f.outbox().is_empty());
-}
-
-#[test]
-fn disabled_env_ignores_saved_opt_in_and_preserves_pending_data() {
-    if crate::env::enabled() {
-        return;
-    }
+fn retired_sharing_preference_preserves_pending_data() {
     let f = Fixture::new();
     let mut project = f.project.clone();
     project["sharing"] = json!({"env":true,"memory":true,"skill":true,"session":true,"plan":true});
@@ -589,6 +519,30 @@ fn project_setup_wait_signals_sync_and_stops_when_cancelled() {
     let _lock =
         crate::projects::wait_for_lock_unless(std::time::Duration::from_millis(20), || false)
             .unwrap();
+}
+
+#[test]
+fn shared_workspace_wait_runs_beside_project_syncs_and_gives_up_on_exclusive_holders() {
+    let f = Fixture::new();
+    let project_sync = crate::projects::try_lock_scope(f.project["id"].as_str())
+        .unwrap()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let shared = crate::projects::wait_for_shared_lock(std::time::Duration::from_secs(5)).unwrap();
+    assert!(shared.is_some() && started.elapsed() < std::time::Duration::from_secs(1));
+    drop((shared, project_sync));
+    let exclusive = crate::projects::lock().unwrap();
+    let waiter = std::thread::spawn(|| {
+        crate::projects::wait_for_shared_lock(std::time::Duration::from_millis(300))
+            .map(|lock| lock.is_some())
+    });
+    // It doesn't ask the holder to yield, as a foreground wait does.
+    while !waiter.is_finished() {
+        assert!(!crate::projects::foreground_waiting().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!waiter.join().unwrap().unwrap());
+    drop(exclusive);
 }
 
 #[test]
@@ -1134,7 +1088,7 @@ async fn deleting_a_project_during_another_projects_sync() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     db::set(&f.db, "config", &json!({"apiUrl":url})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap().as_str().unwrap().to_owned();
     crate::auth::test_session(&json!({
         "user":{"id":owner},"access_token":"expired","refresh_token":"old","expires_at":0
@@ -1253,7 +1207,7 @@ async fn deleting_a_project_during_another_projects_sync() {
             )
             .unwrap();
             let pending = delete(&b.to_uppercase()).await.unwrap_err();
-            assert!(pending.contains("before deleting this project"));
+            assert!(pending.contains("The encrypted data remains on this device."));
             db.execute("DELETE FROM meta WHERE key='env:fixture:pending:1'", [])
                 .unwrap();
 
@@ -1563,15 +1517,15 @@ fn forwarded_webview_events_do_not_repeat_native_sign_in_delivery() {
     assert!(!bob.join("focus").exists());
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _lock: MutexGuard<'static, ()>,
     _home: tempfile::TempDir,
-    root: PathBuf,
-    db: rusqlite::Connection,
-    project: Value,
+    pub(crate) root: PathBuf,
+    pub(crate) db: rusqlite::Connection,
+    pub(crate) project: Value,
 }
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_home(tempfile::tempdir().unwrap())
     }
 
@@ -1675,8 +1629,7 @@ fn sync_progress_local_scan_reports_the_file_without_an_estimated_total() {
     let f = Fixture::new();
     fs::write(f.root.join("AGENTS.md"), "Project instructions\n").unwrap();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":true,"skill":false,"plan":false,"session":false,"env":false});
+    project["sharing"] = json!({"memory":true,"skill":false,"plan":false,"session":false});
     indexer::scan(&f.db, &project).unwrap();
     assert_eq!(db::get(&f.db, "syncProgress").unwrap(), Value::Null);
     indexer::scan_with_progress(&f.db, &project).unwrap();
@@ -1904,6 +1857,8 @@ fn divergent_skill_recovery_preserves_queued_bytes_before_removing_uploads() {
 fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
+    let service = "https://service.example";
+    db::set(&f.db, "config", &json!({"apiUrl":service})).unwrap();
     let directory = f.root.join(".agents/skills/test-skill");
     fs::create_dir_all(directory.join("scripts")).unwrap();
     fs::write(directory.join("SKILL.md"), "skill").unwrap();
@@ -1914,8 +1869,26 @@ fn skills_preserve_assets_modes_and_both_locations_without_feedback_uploads() {
     )
     .unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
-    f.accept(&f.resources()[0]);
+    let accepted = f.accept(&f.resources()[0]);
     let mirror = f.root.join(".claude/skills/test-skill");
+    assert!(!mirror.join("scripts/run.sh").exists());
+    let owner = db::get(&f.db, "user").unwrap();
+    let marker = orka_sync::skill_scripts::marker(
+        &db::home().unwrap(),
+        [
+            service,
+            owner.as_str().unwrap(),
+            f.project["id"].as_str().unwrap(),
+            accepted["resourceId"].as_str().unwrap(),
+        ],
+        &orka_sync::skill_scripts::fingerprint(&orka_sync::skill_scripts::resource_manifest(
+            &accepted,
+        )),
+        "approved",
+    );
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(marker, b"yes").unwrap();
+    sync::materialize(&f.db, &f.project, &accepted).unwrap();
     assert_eq!(
         fs::read(directory.join("scripts/run.sh")).unwrap(),
         fs::read(mirror.join("scripts/run.sh")).unwrap()
@@ -1969,6 +1942,263 @@ fn acknowledged_skill_edits_settle_both_mirrors_without_requeuing() {
         indexer::scan(&f.db, &f.project).unwrap();
         assert!(f.outbox().is_empty());
     }
+}
+#[test]
+fn operating_system_metadata_is_no_part_of_a_skill() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    let listed = |copy: &Path| -> Vec<String> {
+        let mut files: Vec<String> = walkdir::WalkDir::new(copy)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                let relative = entry.path().strip_prefix(copy).unwrap();
+                relative.to_string_lossy().into_owned()
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    // Finder's, Explorer's and an archive's own files are never shared,
+    // `Icon\r` included, whose name no shared path may have.
+    fs::create_dir_all(directory.join("__MACOSX")).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    for metadata in [".DS_Store", "Icon\r", "Thumbs.db", "__MACOSX/._SKILL.md"] {
+        fs::write(directory.join(metadata), "metadata").unwrap();
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    let queued = &f.outbox()[0]["resource"]["files"];
+    assert_eq!(queued.as_array().unwrap().len(), 1);
+    assert_eq!(queued[0]["path"], "SKILL.md");
+    let accepted = f.accept(&f.resources()[0]);
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // Nor does a change to them change the skill.
+    fs::write(directory.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join(".DS_Store"), "Finder").unwrap();
+    fs::write(mirror.join("desktop.ini"), "Explorer").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+
+    // A revision that an older app shared with them installs without them,
+    // whatever their executable bits, and is no local change once it has.
+    let file = |path: &str, bytes: &[u8], executable: bool| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":executable});
+    let mut update = accepted.clone();
+    update["revision"] = json!(2);
+    update["files"] = json!([
+        file(".DS_Store", b"Finder", false),
+        file("SKILL.md", b"skill update", false),
+        file("__MACOSX/._SKILL.md", b"AppleDouble", false),
+        file("scripts/._run.sh", b"AppleDouble", true),
+    ]);
+    let id = update["resourceId"].as_str().unwrap();
+    db::upsert(
+        &f.db,
+        "resources",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &update,
+    )
+    .unwrap();
+    sync::materialize(&f.db, &f.project, &update).unwrap();
+    for copy in [&directory, &mirror] {
+        assert_eq!(listed(copy), ["SKILL.md"]);
+        assert_eq!(
+            fs::read_to_string(copy.join("SKILL.md")).unwrap(),
+            "skill update"
+        );
+    }
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+    indexer::discover_handoff_skills(&f.db, &f.project).unwrap();
+    let local = crate::local_resources::discovered_skill(&f.db, &f.project, id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(local["revision"], 2);
+    assert!(local["localChanges"].is_null());
+}
+#[test]
+fn a_note_an_older_app_took_of_metadata_queues_no_upload() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/test-skill");
+    let mirror = f.root.join(".claude/skills/test-skill");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "skill").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let accepted = f.accept(&f.resources()[0]);
+    // An older app noted its copies with Finder's file, which the shared
+    // revision lacks, as when the service dropped its upload as unchanged.
+    let mut noted = packages::directory(&directory).unwrap();
+    for copy in [&directory, &mirror] {
+        fs::write(copy.join(".DS_Store"), "Finder").unwrap();
+    }
+    noted.insert(
+        0,
+        json!({"path":".DS_Store","hash":db::blob(b"Finder").unwrap(),"size":6,"executable":false}),
+    );
+    let note = indexer::manifest_hash(&json!(noted));
+    let id = accepted["resourceId"].as_str().unwrap();
+    let mut binding = indexer::binding(&f.db, id).unwrap();
+    binding["lastSeenHash"] = json!(note);
+    binding["writeGuard"] = json!(note);
+    binding["guards"] = json!([note, note]);
+    db::upsert(
+        &f.db,
+        "bindings",
+        id,
+        f.project["id"].as_str().unwrap(),
+        &binding,
+    )
+    .unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert!(f.outbox().is_empty());
+}
+/// The project as a capture-only scan sees it after the team deleted it.
+fn capture_only(f: &Fixture) -> Value {
+    let mut deleted = f.project.clone();
+    deleted["deletedAt"] = json!("2026-11-18T00:00:00Z");
+    deleted["archivedAt"] = deleted["deletedAt"].clone();
+    deleted["purgeAfter"] = json!((chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339());
+    let id = deleted["id"].as_str().unwrap();
+    db::upsert(&f.db, "projects", id, "", &deleted).unwrap();
+    deleted["captureOnly"] = json!(true);
+    deleted
+}
+/// Each queued or held skill upload: whether it deletes the skill, and the
+/// text of its one file.
+fn queued_skill(f: &Fixture) -> Vec<(Value, String)> {
+    f.outbox()
+        .iter()
+        .map(|change| {
+            let files = &change["resource"]["files"];
+            let text = files[0]["hash"].as_str().map_or_else(String::new, |hash| {
+                String::from_utf8(db::blob_read(hash).unwrap()).unwrap()
+            });
+            (change["resource"]["deleted"].clone(), text)
+        })
+        .collect()
+}
+#[test]
+fn a_skill_deleted_before_its_first_revision_installs_is_deleted() {
+    let f = Fixture::new();
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Shared once").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the first upload, but no pull installed it, so the
+    // skill's base is still the placeholder, which has no files.
+    let mut published = f.resources()[0].clone();
+    published["revision"] = json!(1);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":published,"conflicts":[]})).unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+    assert!(sync::materialize(&f.db, &f.project, &published).is_err());
+    assert!(!directory.exists());
+}
+#[test]
+fn a_revert_of_an_edit_the_team_has_but_no_pull_installed_is_queued() {
+    let f = Fixture::new();
+    let skill = f.root.join(".agents/skills/release/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    let first = f.accept(&f.resources()[0]);
+    fs::write(&skill, "Edited").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // The team published the edit as revision 2, but no pull installed it.
+    let mut edited = first.clone();
+    edited["files"] = f.outbox()[0]["resource"]["files"].clone();
+    edited["revision"] = json!(2);
+    f.db.execute("DELETE FROM outbox", []).unwrap();
+    sync::apply_event(&f.db, &json!({"resource":edited,"conflicts":[]})).unwrap();
+    fs::write(&skill, "First").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    // This checks only that the revert is queued and no pull overwrites it.
+    // The upload carries base revision 1, because only a pull moves a skill's
+    // base, so the service merges it with the edit and drops it as unchanged,
+    // and the next pull restores the edit. That end-to-end result depends on a
+    // separate follow-up.
+    assert_eq!(queued_skill(&f), [(json!(false), "First".to_string())]);
+    assert!(sync::materialize(&f.db, &f.project, &edited).is_err());
+    assert_eq!(fs::read_to_string(&skill).unwrap(), "First");
+}
+#[test]
+fn a_held_skill_deleted_before_a_restore_holds_its_deletion() {
+    let f = Fixture::new();
+    let deleted = capture_only(&f);
+    let directory = f.root.join(".agents/skills/release");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("SKILL.md"), "Held").unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held".to_string())]);
+    fs::remove_dir_all(&directory).unwrap();
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(true), String::new())]);
+}
+#[test]
+fn a_held_skill_edit_reverted_before_a_restore_holds_the_revert() {
+    let f = Fixture::new();
+    let copies =
+        [".agents", ".claude"].map(|tool| f.root.join(tool).join("skills/release/SKILL.md"));
+    fs::create_dir_all(copies[0].parent().unwrap()).unwrap();
+    fs::write(&copies[0], "Shared").unwrap();
+    indexer::scan(&f.db, &f.project).unwrap();
+    f.accept(&f.resources()[0]);
+    let deleted = capture_only(&f);
+    for copy in &copies {
+        fs::write(copy, "Held edit").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Held edit".to_string())]);
+    for copy in &copies {
+        fs::write(copy, "Shared").unwrap();
+    }
+    indexer::scan(&f.db, &deleted).unwrap();
+    assert_eq!(queued_skill(&f), [(json!(false), "Shared".to_string())]);
+}
+#[test]
+fn a_retained_mirror_that_differs_only_in_metadata_detaches_no_draft() {
+    let f = Fixture::new();
+    let project = f.project["id"].as_str().unwrap();
+    let file = |path: &str, bytes: &[u8]| json!({"path":path,"hash":db::blob(bytes).unwrap(),"size":bytes.len(),"executable":false});
+    // An older app recorded the mirror with Finder's file.
+    let mirror = json!([file(".DS_Store", b"Finder"), file("SKILL.md", b"base")]);
+    let retained = json!({"id":"retained","status":"retained","resource":{"resourceId":"skill","kind":"skill","files":mirror},"baseFiles":[file("SKILL.md", b"base")],"sharedFiles":[file("SKILL.md", b"shared")],"mirrors":[{"path":".agents/skills/skill","files":mirror}]});
+    db::upsert(&f.db, "drafts", "retained", project, &retained).unwrap();
+    crate::skill_reconciliation::detach_retained(&f.db, project, "skill").unwrap();
+    assert!(
+        db::rows(&f.db, "SELECT value FROM drafts WHERE id='retained'", &[])
+            .unwrap()
+            .is_empty()
+    );
+}
+#[test]
+fn an_apple_double_file_is_metadata_whatever_its_name_but_a_secret_file_is_refused() {
+    let f = Fixture::new();
+    let skill = f.root.join("skill");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(skill.join("SKILL.md"), "skill").unwrap();
+    // As thencee has it: `._.env` is the AppleDouble file of one, no secret.
+    fs::write(skill.join("._.env"), "AppleDouble").unwrap();
+    let files = packages::directory(&skill).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], "SKILL.md");
+    // The scan cache keeps the folder, so the second read walks nothing.
+    let blobs = db::BlobStore::current().unwrap();
+    for _ in 0..2 {
+        let cached = crate::scan_cache::skill_directory(&f.db, &blobs, &skill).unwrap();
+        assert_eq!(cached, files);
+    }
+    assert_eq!(crate::scan_cache::skill_dir_reads(&skill), 1);
+    fs::write(skill.join(".env"), "TOKEN=1").unwrap();
+    assert!(packages::directory(&skill)
+        .unwrap_err()
+        .starts_with("Secret files"));
 }
 #[test]
 fn deleting_a_skill_mirror_produces_one_tombstone() {
@@ -3098,11 +3328,7 @@ fn env_skill_guards_run_before_caching_and_preserve_local_secrets() {
             .iter()
             .any(|e| e["error"]
                 .as_str()
-                .is_some_and(|e| e.contains(if crate::env::enabled() {
-                    "ENV"
-                } else {
-                    "Secret files"
-                })))
+                .is_some_and(|e| e.contains("Secret files")))
     );
     assert!(f.outbox().is_empty());
     assert!(!db::blob_path(&db::digest(b"KEY=ENV_CANARY_DO_NOT_CACHE"))
@@ -3125,92 +3351,6 @@ fn env_skill_guards_run_before_caching_and_preserve_local_secrets() {
     .unwrap();
     assert!(bundles::export(&f.db, &id, &f.root.join("unsafe.zip")).is_err());
     assert!(!f.root.join("unsafe.zip").exists());
-}
-
-#[test]
-fn env_file_merge_preserves_unrelated_values_and_checks_git_and_concurrent_writes() {
-    use crate::env::{dotenv, files};
-    use std::{os::unix::fs::PermissionsExt, process::Command};
-    let f = Fixture::new();
-    assert!(Command::new("git")
-        .arg("init")
-        .arg(&f.root)
-        .output()
-        .unwrap()
-        .status
-        .success());
-    fs::write(
-        f.root.join(".env.local"),
-        "# local comment\nKEEP=yes\nTOKEN=old # retain\n",
-    )
-    .unwrap();
-    let input = dotenv::parse("TOKEN='new value'\nADDED=${LITERAL}\n".into()).unwrap();
-    let entries: Vec<_> = input.assignments.into_iter().map(|a| a.entry).collect();
-    let before = files::preview(&f.root, ".env.local", &entries).unwrap();
-    assert_eq!(before["ignored"], false);
-    assert!(files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries
-    )
-    .is_err());
-    files::exclude(&f.root, ".env.local").unwrap();
-    files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries,
-    )
-    .unwrap();
-    let result = fs::read_to_string(f.root.join(".env.local")).unwrap();
-    assert_eq!(
-        result,
-        "# local comment\nKEEP=yes\nTOKEN='new value' # retain\nADDED=${LITERAL}\n"
-    );
-    assert_eq!(
-        fs::metadata(f.root.join(".env.local"))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777,
-        0o600
-    );
-    assert!(files::apply(
-        &f.root,
-        ".env.local",
-        before["fingerprint"].as_str().unwrap(),
-        &entries
-    )
-    .unwrap_err()
-    .contains("changed"));
-    assert!(files::target(&f.root, "../.env").is_err());
-    assert!(files::target(&f.root, ".agents/.env").is_err());
-    assert!(files::target(&f.root, ".Git/.env").is_err());
-    assert!(files::target(&f.root, "AGENTS.md").is_err());
-    std::os::unix::fs::symlink(f.root.join(".env.local"), f.root.join(".env.link")).unwrap();
-    assert!(files::target(&f.root, ".env.link").is_err());
-    fs::write(f.root.join(".env.tracked"), "TRACKED=yes\n").unwrap();
-    assert!(Command::new("git")
-        .arg("-C")
-        .arg(&f.root)
-        .args(["add", ".env.tracked"])
-        .output()
-        .unwrap()
-        .status
-        .success());
-    assert!(files::preview(&f.root, ".env.tracked", &entries)
-        .unwrap_err()
-        .contains("tracked"));
-    let previous_index = std::env::var_os("GIT_INDEX_FILE");
-    std::env::set_var("GIT_INDEX_FILE", f.root.join("missing-index"));
-    let result = files::preview(&f.root, ".env.tracked", &entries);
-    if let Some(previous) = previous_index {
-        std::env::set_var("GIT_INDEX_FILE", previous);
-    } else {
-        std::env::remove_var("GIT_INDEX_FILE");
-    }
-    assert!(result.unwrap_err().contains("tracked"));
 }
 
 #[test]
@@ -3344,6 +3484,119 @@ for line in sys.stdin:
 }
 
 #[test]
+fn configuration_saves_use_the_workspace_lock_even_for_the_current_service() {
+    let f = Fixture::new();
+    let config = json!({"apiUrl":"https://service.example","syncMinutes":5});
+    db::set(&f.db, "config", &config).unwrap();
+    let _lock = crate::projects::lock().unwrap();
+
+    let result =
+        crate::commands::configure(json!({"apiUrl":"https://service.example","syncMinutes":10}));
+
+    assert!(result.unwrap_err().contains("operation is in progress"));
+    assert_eq!(db::get(&f.db, "config").unwrap(), config);
+}
+
+#[test]
+fn an_interval_picked_in_settings_stays_picked_until_it_changes() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let configure = |config: Value| {
+        crate::commands::configure(config).unwrap();
+        db::get(&f.db, "config").unwrap()
+    };
+    let service = "https://service.example";
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    assert_eq!(configure(picked)["syncMinutesChosen"], true);
+    // Saving the same interval again, as sign-in does, keeps it picked.
+    let saved = configure(json!({"apiUrl":service,"syncMinutes":15}));
+    assert_eq!(saved["syncMinutesChosen"], true);
+    // An interval saved without being picked isn't.
+    let other = configure(json!({"apiUrl":service,"syncMinutes":5}));
+    assert_eq!(other.get("syncMinutesChosen"), None);
+}
+
+/// A profile still on 15 minutes, the former default, moves to five as the
+/// app starts, once. The move and the note that it happened are one write
+/// of the configuration, and a Settings save keeps the note.
+#[test]
+fn a_profile_on_the_former_default_interval_moves_to_five_minutes_once() {
+    use crate::sync_schedule::MIGRATED;
+    let f = Fixture::new();
+    let root = db::root().unwrap();
+    let service = "https://service.example";
+    let fifteen = json!({"apiUrl":service,"syncMinutes":15});
+    let picked = json!({"apiUrl":service,"syncMinutes":15,"syncMinutesChosen":true});
+    for (stored, moved) in [
+        (fifteen.clone(), true),
+        (json!({"apiUrl":service,"syncMinutes":1}), false),
+        (json!({"apiUrl":service,"syncMinutes":5}), false),
+        (picked, false),
+    ] {
+        db::set(&f.db, "config", &stored).unwrap();
+        crate::prepare_profile(&f.db);
+        let mut expected = stored.clone();
+        if moved {
+            expected["syncMinutes"] = json!(5);
+        }
+        expected[MIGRATED] = json!(moved);
+        assert_eq!(db::get(&f.db, "config").unwrap(), expected, "{stored}");
+        let snapshot = crate::commands::snapshot().unwrap();
+        assert_eq!(snapshot["syncMinutesMigrated"], moved, "{stored}");
+    }
+
+    // A profile without a configuration has nothing to move.
+    fs::remove_file(root.join("config.json")).unwrap();
+    crate::prepare_profile(&f.db);
+    assert_eq!(db::get(&f.db, "config").unwrap(), Value::Null);
+
+    // It moves once, so 15 saved again in Settings stays.
+    db::set(&f.db, "config", &fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    crate::commands::configure(fifteen).unwrap();
+    crate::prepare_profile(&f.db);
+    let config = db::get(&f.db, "config").unwrap();
+    assert_eq!(
+        (&config["syncMinutes"], &config[MIGRATED]),
+        (&json!(15), &json!(true))
+    );
+    assert_eq!(
+        crate::commands::snapshot().unwrap()["syncMinutesMigrated"],
+        true
+    );
+}
+
+/// Only the app moves the interval, as it starts and before it takes a
+/// Settings save. The background worker, which may run in another process,
+/// never rewrites the configuration, so the two can't race.
+#[test]
+fn the_background_worker_leaves_the_former_default_interval_alone() {
+    let f = Fixture::new();
+    db::set(&f.db, "user", &Value::Null).unwrap();
+    let fifteen = json!({"apiUrl":"https://service.example","syncMinutes":15});
+    db::set(&f.db, "config", &fifteen).unwrap();
+    db::set(&f.db, "background", &json!(false)).unwrap();
+    let worker = std::thread::spawn(|| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(crate::sync::run_mode(true));
+    });
+    let started = std::time::Instant::now();
+    while db::get(&f.db, "daemon").unwrap()["running"] != true
+        && started.elapsed() < std::time::Duration::from_secs(10)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    db::set(&f.db, "background", &json!(true)).unwrap();
+    worker.join().unwrap();
+
+    assert_eq!(db::get(&f.db, "daemon").unwrap()["running"], true);
+    assert_eq!(db::get(&f.db, "config").unwrap(), fifteen);
+}
+
+#[test]
 fn service_profiles_isolate_same_identity_and_preserve_legacy_cache() {
     let _f = Fixture::new();
     let id = uuid::Uuid::new_v4().to_string();
@@ -3431,7 +3684,7 @@ fn onboarding_refuses_a_folder_bound_to_a_different_project() {
                 "connect".into(),
                 json!({
                     "path":f.root,"name":"Project","existingId":destination,
-                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false,"env":false}
+                    "sharing":{"session":true,"plan":false,"memory":false,"skill":false}
                 }),
                 None,
             ))
@@ -3470,8 +3723,7 @@ fn oversized_transcript_only_marks_its_project_even_with_plan_only_sharing() {
         .set_len(size)
         .unwrap();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":true});
     indexer::scan(&f.db, &project).unwrap();
     let owner = project["id"].clone();
     project["id"] = json!(uuid::Uuid::new_v4().to_string());
@@ -3540,7 +3792,7 @@ fn dismissed_missing_folder_does_not_block_an_existing_projects_first_scan() {
     )
     .unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let error = runtime.block_on(sync::once()).unwrap_err();
     assert_eq!(error, "Sync authentication: Sign in required");
     assert_eq!(db::get(&f.db, "sync").unwrap()["reason"], "signedOut");

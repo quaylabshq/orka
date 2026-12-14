@@ -31,6 +31,7 @@ type Options = {
   skillFailure?: "error" | "null content";
   memberCatalog?: "cached" | "fetch" | "unavailable";
   slowMemberCatalog?: boolean;
+  knowledgeRole?: "consumer";
 };
 
 async function detailFixture(page: Page, options: Options = {}) {
@@ -268,7 +269,9 @@ async function detailFixture(page: Page, options: Options = {}) {
                   id: "one",
                   name: "Orka",
                   path: options.disconnected ? null : "/test/orka",
-                  role: "owner",
+                  // The project's Owner always contributes.
+                  role: options.knowledgeRole ? "member" : "owner",
+                  knowledgeRole: options.knowledgeRole,
                 },
                 {
                   id: "two",
@@ -1036,6 +1039,40 @@ test("a conflict panel sits above the session content with its actions", async (
     ]);
 });
 
+test("a consumer reads a session conflict but can’t resolve or copy it", async ({
+  page,
+}) => {
+  await detailFixture(page, { knowledgeRole: "consumer" });
+  await page.getByRole("button", { name: /^Sessions/ }).click();
+  await page
+    .getByRole("button", { name: "Polish navigation", exact: true })
+    .click();
+  const conflict = page.locator(".conflict");
+  await expect(conflict).toContainText("Two session versions conflict.");
+  await expect(
+    conflict.getByText(
+      "You can view either version. To decide which one to keep, ask the project’s Owner or an Admin to make you a contributor.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(conflict).toContainText(
+    "You’re a consumer in this project. You can read and post in the Inbox, but not publish.",
+  );
+  await expect(conflict.getByRole("button")).toHaveText([
+    "View shared version",
+    "View incoming version",
+  ]);
+  await conflict
+    .getByRole("button", { name: "View incoming version", exact: true })
+    .click();
+  await expect
+    .poll(() => calls(page, "session_messages"))
+    .toContainEqual(
+      expect.objectContaining({ id: "session-c", conflictId: "conflict-1" }),
+    );
+  expect(await calls(page, "session_action")).toEqual([]);
+});
+
 test("reader downloads pin the selected session version in its buttons and menus", async ({
   page,
 }) => {
@@ -1329,12 +1366,27 @@ for (const size of [
     await detailFixture(page);
     await page.getByRole("button", { name: /^Memories/ }).click();
     await page.evaluate(() => {
-      (window as any).popoverExits = 0;
-      document.addEventListener("animationend", (event) => {
-        if (event.animationName === "popover-disappear")
-          (window as any).popoverExits += 1;
-      });
+      const fadeOuts: string[] = ((window as any).fadeOuts = []);
+      const record = (element: Element) => {
+        const style = getComputedStyle(element);
+        if (style.animationName === "overlay-fade-out")
+          fadeOuts.push(
+            `${element.getAttribute("aria-label")} ${style.animationDuration}`,
+          );
+      };
+      // A closed menu or popover leaves an inert copy that fades out.
+      new MutationObserver((records) => {
+        for (const { addedNodes } of records)
+          for (const node of addedNodes)
+            if (node instanceof Element && node.matches("[inert]"))
+              for (const overlay of node.querySelectorAll(
+                '[role="menu"], [role="dialog"]',
+              ))
+                record(overlay);
+      }).observe(document.body, { childList: true });
     });
+    const fadeOuts = (): Promise<string[]> =>
+      page.evaluate(() => (window as any).fadeOuts);
     const sort = page.getByRole("button", { name: /^Sort/ });
     await sort.click();
     await page
@@ -1356,11 +1408,12 @@ for (const size of [
         exact: true,
       });
       await files.click();
-      await expect(filesMenu).toHaveCSS("animation-duration", "0.16s");
+      await expect(filesMenu).toHaveCSS("animation-name", "none");
       await filesMenu
         .getByRole("button", { name: "references/tokens.md" })
         .click();
       await expect(filesMenu).toHaveCount(0);
+      expect(await fadeOuts()).toContain("Files 0.05s");
       await expect(files).toBeFocused();
     } else {
       await page
@@ -1383,23 +1436,30 @@ for (const size of [
 
     await more(page).press("Enter");
     await expect(menu(page)).toHaveCSS("animation-name", "none");
+    let exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
     await expect(more(page)).toBeFocused();
+    await expect
+      .poll(async () => (await fadeOuts()).slice(exits))
+      .toEqual(["More resource actions 0.05s"]);
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
-    const exits = await page.evaluate(() => (window as any).popoverExits);
+    exits = (await fadeOuts()).length;
     await page.keyboard.press("Escape");
     await expect(menu(page)).toHaveCount(0);
-    expect(await page.evaluate(() => (window as any).popoverExits)).toBe(exits);
+    await expect
+      .poll(async () => (await fadeOuts()).slice(exits))
+      .toEqual(["More resource actions 0.05s"]);
 
+    exits = (await fadeOuts()).length;
     await page.emulateMedia({ reducedMotion: "reduce" });
     await more(page).click();
     await expect(menu(page)).toHaveCSS("animation-name", "none");
     await menu(page).getByRole("menuitem", { name: "Show Markdown" }).click();
     await expect(menu(page)).toHaveCount(0);
     await expect(more(page)).toBeFocused();
-    expect(await page.evaluate(() => (window as any).popoverExits)).toBe(exits);
+    expect(await fadeOuts()).toHaveLength(exits);
   });
 }
 

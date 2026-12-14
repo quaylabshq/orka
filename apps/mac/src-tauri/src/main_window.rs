@@ -4,7 +4,10 @@ const SCHEME: &str = "orka";
 pub fn route_opened(urls: &[tauri::Url], current: &str) -> (bool, Option<String>) {
     let mut reveal = false;
     let mut routing_error = None;
-    for url in urls.iter().filter(|url| url.scheme() == SCHEME) {
+    for url in urls
+        .iter()
+        .filter(|url| url.scheme() == SCHEME && url.host_str() != Some("env"))
+    {
         match crate::auth::callback_profile(url.as_str()) {
             Ok(owner) => {
                 if let Err(error) =
@@ -35,7 +38,7 @@ pub(crate) fn startup_link(arguments: &[String]) -> Option<tauri::Url> {
         || url.port().is_some()
         || !matches!(
             url.host_str(),
-            Some("auth" | "join" | "project" | "env" | "connectors")
+            Some("auth" | "join" | "project" | "connectors")
         )
     {
         return None;
@@ -58,6 +61,7 @@ mod tests {
         assert!(super::startup_link(&args("orka://auth/callback?profile=test")).is_some());
         assert!(super::startup_link(&args("https://example.com")).is_none());
         assert!(super::startup_link(&args("orka://unknown/token")).is_none());
+        assert!(super::startup_link(&args("orka://env/project/set")).is_none());
         assert!(super::startup_link(&args("orka://user@join/token")).is_none());
         let mut extra = args("orka://join/token").to_vec();
         extra.push("extra".into());
@@ -76,6 +80,7 @@ mod tests {
             "alice"
         ));
         assert!(!reveals(&[], "default"));
+        assert!(!reveals(&["orka://env/project/set"], "default"));
         assert!(!reveals(
             &["https://orka.example/join/token", "http://orka.example/"],
             "default"

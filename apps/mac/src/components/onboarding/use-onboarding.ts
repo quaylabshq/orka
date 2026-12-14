@@ -4,7 +4,6 @@ import { Channel } from "@tauri-apps/api/core";
 import { invoke } from "../platform/product-command.js";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Snapshot } from "../../types.js";
-import { useDesktopFeature } from "../platform/desktop-usage.js";
 import {
   destinationCandidates,
   initialDraft,
@@ -17,6 +16,7 @@ import {
   type PendingInvite,
   defaultShare,
   shareFor,
+  sharingPaths,
   suggestedSource,
   type ShareChoice,
   type OnboardingPlace,
@@ -117,7 +117,6 @@ export function useOnboarding(
   refresh: () => Promise<void>,
   onComplete: (projectId: string) => void,
 ) {
-  const startFeature = useDesktopFeature();
   const scope = useRef({ user: state.user, service: state.config?.apiUrl });
   const command = useCallback(
     <T>(
@@ -639,9 +638,7 @@ export function useOnboarding(
   };
   const proceed = () => void run(reviewSelection);
   const sync = (retry = false) => {
-    const recordConnected = retry
-      ? undefined
-      : startFeature("feature:source_connected");
+    const recordConnected = retry ? undefined : productAction();
     void run(async () => {
       if (!retry) {
         const selected = readableSelection(current.current).map(
@@ -653,12 +650,15 @@ export function useOnboarding(
           at: "agents",
           selected,
           reviewed: true,
-          sharing: { ...current.current.sharing, env: false },
+          sharing: current.current.sharing,
         });
       } else await checkpoint({ step: "retrying" });
+      let recorded = false;
       const connected = recordConnected
         ? new Channel<boolean>((confirmed) => {
-            if (confirmed) recordConnected();
+            if (!confirmed || recorded) return;
+            recorded = true;
+            recordConnected("source_connected");
           })
         : undefined;
       const record = productAction();
@@ -743,7 +743,14 @@ export function useOnboarding(
         const choice = shareFor(value, path);
         const next = { ...choice, [kind]: { ...choice[kind], ...change } };
         return value.perProject && path
-          ? { shareEach: { ...value.shareEach, [path]: next } }
+          ? {
+              shareEach: {
+                ...value.shareEach,
+                ...Object.fromEntries(
+                  sharingPaths(value, path).map((folder) => [folder, next]),
+                ),
+              },
+            }
           : { share: next };
       }),
     setPerProject: (perProject: boolean) =>
@@ -766,7 +773,7 @@ export function useOnboarding(
       enabled: boolean,
     ) =>
       updateChoices((value) => ({
-        sharing: { ...value.sharing, [kind]: enabled, env: false },
+        sharing: { ...value.sharing, [kind]: enabled },
       })),
     find: () => void run(() => find()),
     chooseFolder,

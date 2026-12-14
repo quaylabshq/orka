@@ -43,8 +43,7 @@ fn resources(f: &Fixture) -> Vec<Value> {
 
 fn session_project(f: &Fixture) -> Value {
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":true,"plan":false,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":true,"plan":false});
     project
 }
 
@@ -195,8 +194,7 @@ fn negative_history_cache_rechecks_changed_root_and_source() {
 fn plan_only_scan_skips_unrelated_codex_histories_before_parsing_their_bodies() {
     let f = Fixture::new();
     let mut project = f.project.clone();
-    project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":true,"env":false});
+    project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":true});
     let id = uuid::Uuid::new_v4().to_string();
     write_session(
         &f,
@@ -587,7 +585,7 @@ fn incoming_plans_materialize_export_import_and_guard_concurrent_edits() {
         bundles::export(&f.db, &id, &bundle).unwrap();
         let other_project = uuid::Uuid::new_v4().to_string();
         db::upsert(&f.db, "projects", &other_project, &other_project,
-            &json!({"id":other_project,"name":"Import destination","sharing":{"memory":false,"skill":false,"session":false,"plan":true,"env":false}})).unwrap();
+            &json!({"id":other_project,"name":"Import destination","sharing":{"memory":false,"skill":false,"session":false,"plan":true}})).unwrap();
         let imported_id = bundles::import(&f.db, &other_project, &bundle).unwrap();
         assert_ne!(imported_id, id);
         let queued = f.outbox().remove(0);
@@ -779,11 +777,10 @@ impl PlanService {
 /// A signed-in Mac whose project syncs with a `PlanService` and shares nothing itself.
 fn connected() -> (Fixture, PlanService, tokio::runtime::Runtime) {
     let mut f = Fixture::new();
-    f.project["sharing"] =
-        json!({"memory":false,"skill":false,"session":false,"plan":false,"env":false});
+    f.project["sharing"] = json!({"memory":false,"skill":false,"session":false,"plan":false});
     let service = PlanService::start(&f.project);
     db::set(&f.db, "config", &json!({"apiUrl":service.url})).unwrap();
-    crate::env::test_support::install_memory_keychain();
+    crate::test_support::install_memory_keychain();
     let owner = db::get(&f.db, "user").unwrap();
     crate::auth::test_session(&json!({
         "user":{"id":owner},"access_token":"plan-test","refresh_token":"unused","expires_at":i64::MAX
