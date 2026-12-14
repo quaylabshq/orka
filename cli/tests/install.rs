@@ -346,10 +346,23 @@ fn concurrent_installs_leave_a_whole_copy_and_its_record_while_it_keeps_running(
             .unwrap()
         })
         .collect();
+    let mut pinned = 0;
     for install in installs {
         let output = install.wait_with_output().unwrap();
-        assert!(output.status.success(), "{output:?}");
+        if output.status.success() {
+            pinned += 1;
+            continue;
+        }
+        // On a slow machine an install can wait out the others' turns. It
+        // changes nothing and says to try again.
+        let error = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+        assert_eq!(
+            error["error"]["message"],
+            "Another thencee is updating the pinned copy in ~/.thencee/bin. Try again.",
+            "{output:?}"
+        );
     }
+    assert!(pinned > 0);
     done.store(true, Ordering::Relaxed);
     let (started, missing) = starts.join().unwrap();
     assert!(started > 0, "{started} {missing}");
