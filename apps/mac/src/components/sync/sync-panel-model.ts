@@ -932,6 +932,12 @@ export function indexSyncPanelAttention(
 }
 
 type LiveRow = Pick<ActionRow, "label" | "accessibleLabel" | "action">;
+const choiceKinds = new Set<RowKind>([
+  "conflict",
+  "skillCopies",
+  "review",
+  "uploadRejected",
+]);
 
 function recentRows(
   receipts: SyncReceipt[],
@@ -1028,7 +1034,7 @@ export function resolveSyncPanel(
           retrying.has(project.id),
           folders,
         );
-        if (row && item.resourceId)
+        if (row && item.resourceId && choiceKinds.has(row.kind))
           live.set(`${project.id}:${item.resourceId}`, row);
         return row ?? [];
       }),

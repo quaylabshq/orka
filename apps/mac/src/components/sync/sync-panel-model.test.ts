@@ -1518,6 +1518,40 @@ describe("Recent", () => {
     ]);
   });
 
+  test("a choice borrows only a button that resolves it", () => {
+    const result = panel({
+      resources: [
+        resource("session", "one", "session", "Implementation session"),
+      ],
+      outbox: [
+        {
+          id: "upload",
+          project: "one",
+          resourceId: "session",
+          error: "503: Service unavailable",
+        },
+      ],
+      receipts: [
+        receipt("held", "held", "conflict", {
+          resourceId: "session",
+          kind: "session",
+        }),
+      ],
+    });
+    expect(rows(result).map(({ kind, label }) => [kind, label])).toEqual([
+      ["uploadFailed", "Retry project uploads"],
+    ]);
+    expect(result.recent).toEqual([
+      {
+        key: "receipt:held",
+        heading: "Implementation session",
+        reason: "Changed elsewhere first",
+        decidedAt,
+        action: null,
+      },
+    ]);
+  });
+
   test("a choice opens the skill's local review or the session's conflict", () => {
     const result = panel({
       ...conflicted,
