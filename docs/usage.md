@@ -397,11 +397,13 @@ the record: in the checkout's Git folder, or in `.orka/only-me` in a folder
 outside Git. Every account and Orka profile on that Mac, including thencee's
 engine, reads that record, so none of them shares a delivered copy with its
 team automatically or saves it as its own Only me item, changed or not. Someone
-who can open that folder can still share a copy on purpose. Orka removes or
-updates a copy only when its own list of what it delivered, kept with its other
-data on that Mac, names it. If that list is lost or damaged, the copies stay,
-still held back from your team, and Orka stops updating them. Delete such a
-skill's folders to have it delivered again.
+who can open that folder can still share a copy on purpose. If Orka can't read
+that record, it holds back every skill in the folder, lists them under **Needs
+you**, and leaves the record as it is. Orka removes or updates a copy only when
+its own list of what it delivered, kept with its other data on that Mac, names
+it. If that list is lost or damaged, the copies stay, still held back from your
+team, and Orka stops updating them. Delete such a skill's folders to have it
+delivered again.
 
 Saving as Only me does not publish to any team project. Choose
 **Share with team…** to publish an item under the project's sharing policy. A

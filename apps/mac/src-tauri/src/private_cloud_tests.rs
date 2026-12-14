@@ -2136,10 +2136,9 @@ async fn a_team_skill_takes_the_place_of_a_delivered_copy() {
         assert_eq!(fs::read_to_string(skill).unwrap(), shared);
     }
     let folders = [".agents", ".claude"].map(|folder| f.root.join(folder).join("skills/notes"));
-    assert!(!private_cloud::delivery::delivered_copy(
-        notes["id"].as_str().unwrap(),
-        &folders
-    ));
+    assert!(
+        !private_cloud::delivery::delivered_copy(notes["id"].as_str().unwrap(), &folders).unwrap()
+    );
 }
 
 #[tokio::test]
@@ -2328,7 +2327,7 @@ async fn no_project_account_or_profile_here_shares_a_delivered_copy_with_its_tea
     let refused = private_cloud::delivery::delivered_copy(&saved, std::slice::from_ref(&changed));
     std::env::set_var("ORKA_TEST_HOME", &home);
     assert_eq!(shared, Vec::<Value>::new());
-    assert!(refused);
+    assert_eq!(refused, Ok(true));
 
     // A skill of their own in that folder is theirs to share.
     let own = copy(".agents", "notes");
@@ -2341,7 +2340,7 @@ async fn no_project_account_or_profile_here_shares_a_delivered_copy_with_its_tea
 }
 
 #[test]
-fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_beside_it() {
+fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_it_covers_and_says_so() {
     let f = Fixture::new();
     let skill = f.root.join(".claude/skills/release");
     fs::create_dir_all(&skill).unwrap();
@@ -2350,6 +2349,65 @@ fn a_record_of_delivered_copies_that_cannot_be_read_holds_back_the_skills_beside
     fs::write(f.root.join(".orka/only-me/copies.json"), b"{damaged").unwrap();
     indexer::scan(&f.db, &f.project).unwrap();
     assert_eq!(shared_skills(&f.db), Vec::<Value>::new());
+    let rows = db::rows(
+        &f.db,
+        "SELECT json_object('source',source,'error',error) FROM errors",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0]["source"]
+        .as_str()
+        .unwrap()
+        .ends_with(":scan:skills/release"));
+    assert_eq!(
+        rows[0]["error"],
+        "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there."
+    );
+}
+
+#[tokio::test]
+async fn delivery_never_rewrites_a_record_it_cannot_read() {
+    let f = Fixture::new();
+    git(&f.root, &["init", "--quiet", "--template="]);
+    let service = Service::start(&f).await;
+    let (notes, read_notes) = only_me_skill(&f.project, "notes", skill_files("notes"));
+    let (tips, read_tips) = only_me_skill(&f.project, "tips", skill_files("tips"));
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![notes.clone()]),
+        reads_allowed(true),
+        read_notes,
+        listed(vec![notes, tips]),
+        reads_allowed(true),
+        read_tips,
+    ]);
+    let one_space = capabilities(true).3;
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    // The record is cut short, past another profile's copies.
+    let path = f.root.join(".git/info/orka-only-me.json");
+    let mut damaged = fs::read_to_string(&path).unwrap();
+    damaged.pop();
+    damaged.push_str(r#","/elsewhere":{"item":"theirs","by":"another profile"}"#);
+    fs::write(&path, &damaged).unwrap();
+    stale_listing(&db);
+    private_cloud::reconcile(&db, &one_space, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
+    assert!(!f.root.join(".claude/skills/tips").exists());
+    assert!(f.root.join(".claude/skills/notes/SKILL.md").is_file());
+    let issues =
+        crate::onboarding::project_sync_status(&db, f.project["id"].as_str().unwrap(), None)
+            .unwrap()["issues"]
+            .clone();
+    assert_eq!(
+        issues,
+        json!([{"item":"tips","error":"Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one."}])
+    );
 }
 
 /// Scans `project`'s folder as another profile on this Mac, such as

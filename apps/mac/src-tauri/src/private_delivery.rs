@@ -56,6 +56,11 @@ const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 const GIT_RECORD: &str = "info/orka-only-me.json";
 const RECORD: &str = ".orka/only-me";
 const RECORD_FILE: &str = "copies.json";
+/// A folder whose record can't be read keeps every skill there out of Team
+/// sharing, gets no copy, and keeps its record as it is: rewriting it would
+/// lose the copies other profiles recorded.
+pub(crate) const UNREADABLE_RECORD: &str =
+    "Orka can’t read its record of the Only me skills in this folder, so it holds back the skills there.";
 /// A skill that failed to arrive, as `{project}:{FAILED}:{item}:{title}` in
 /// errors. The Sync panel heads the row with the title.
 const FAILED: &str = "only-me-skill";
@@ -362,6 +367,9 @@ fn didnt_arrive(error: &str) -> &'static str {
         }
         error if error == packages::env_file_error() => {
             "This Only me skill holds a secrets file, which Orka doesn’t install."
+        }
+        UNREADABLE_RECORD => {
+            "Orka can’t read its record of the Only me skills in this folder, so it doesn’t install this one."
         }
         _ => "Orka couldn’t install this Only me skill on this Mac.",
     }
@@ -984,7 +992,7 @@ fn record(place: &Place) -> Option<Map<String, Value>> {
 /// `ours`, the copies in `root` now. A copy the record names as this profile's
 /// that neither does, as after its ledger was lost, stays named while its
 /// folder is there: no ledger shows it is delivery's to remove, and it still
-/// stays out of Team sharing. A record that can't be read is replaced.
+/// stays out of Team sharing. A record that can't be read stays as it is.
 fn write_record(
     place: &Place,
     root: &Path,
@@ -1007,14 +1015,14 @@ fn write_record(
     if place.common.is_none() && fs::symlink_metadata(&ignore).is_err() {
         fs::write(&ignore, "*\n").map_err(|error| error.to_string())?;
     }
-    let current = record(place);
-    let mut next = current.clone().unwrap_or_default();
+    let current = record(place).ok_or(UNREADABLE_RECORD)?;
+    let mut next = current.clone();
     next.retain(|key, copy| {
         copy["by"] != me
             || !before.contains_key(key) && fs::symlink_metadata(place.base.join(key)).is_ok()
     });
     next.extend(ours);
-    if current.as_ref() == Some(&next) {
+    if current == next {
         return Ok(());
     }
     if place.common.is_some() {
@@ -1133,35 +1141,53 @@ fn remove_legacy(place: &Place, root: &Path) -> Result<()> {
 /// placed on this machine, for any account or profile. Such a copy reaches
 /// the team only when someone shares it. Another account's project can give
 /// the same folder another item ID, and another profile keeps another
-/// ledger, so the folders count too.
-pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> bool {
-    known_copies().get(id).is_some_and(|entry| {
+/// ledger, so the folders count too. A folder whose record can't be read
+/// fails with `UNREADABLE_RECORD`, unless another shows it's a copy.
+pub(crate) fn delivered_copy(id: &str, folders: &[PathBuf]) -> Result<bool> {
+    if known_copies().get(id).is_some_and(|entry| {
         entry["paths"]
             .as_array()
             .is_some_and(|paths| !paths.is_empty())
-    }) || folders.iter().any(|folder| delivered_folder(folder))
+    }) {
+        return Ok(true);
+    }
+    let mut delivered = Ok(false);
+    for folder in folders {
+        match delivered_folder(folder) {
+            Ok(false) => {}
+            Ok(true) => return Ok(true),
+            unreadable => delivered = unreadable,
+        }
+    }
+    delivered
 }
 
 /// Whether `folder` holds a skill copy delivery placed on this machine, as
 /// this profile's ledger or the folder's record says. A record that can't be
-/// read counts every skill folder it covers.
-pub(crate) fn delivered_folder(folder: &Path) -> bool {
-    let recorded = folder.ancestors().nth(3).is_some_and(|root| {
-        skill_folder(root, folder)
-            && place(root).map_or(true, |place| {
-                record_key(&place, root, folder).is_some_and(|key| {
-                    record(&place).is_none_or(|record| record.contains_key(&key))
-                })
-            })
-    });
-    recorded
-        || known_copies().values().any(|entry| {
-            entry["paths"].as_array().is_some_and(|paths| {
-                paths
-                    .iter()
-                    .any(|path| path.as_str().is_some_and(|path| Path::new(path) == folder))
-            })
+/// read fails with `UNREADABLE_RECORD` for every skill folder it covers.
+pub(crate) fn delivered_folder(folder: &Path) -> Result<bool> {
+    if known_copies().values().any(|entry| {
+        entry["paths"].as_array().is_some_and(|paths| {
+            paths
+                .iter()
+                .any(|path| path.as_str().is_some_and(|path| Path::new(path) == folder))
         })
+    }) {
+        return Ok(true);
+    }
+    let Some(root) = folder
+        .ancestors()
+        .nth(3)
+        .filter(|root| skill_folder(root, folder))
+    else {
+        return Ok(false);
+    };
+    let place = place(root).map_err(|_| UNREADABLE_RECORD.to_owned())?;
+    let Some(key) = record_key(&place, root, folder) else {
+        return Ok(false);
+    };
+    let record = record(&place).ok_or(UNREADABLE_RECORD)?;
+    Ok(record.contains_key(&key))
 }
 
 /// Removes the copies the account no longer keeps here: every copy of another

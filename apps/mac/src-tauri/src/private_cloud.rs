@@ -196,7 +196,7 @@ fn snapshot(input: &Value, mode: SnapshotMode) -> Result<Value> {
         .flatten()
         .filter_map(|path| path.as_str().map(PathBuf::from))
         .collect();
-    if resource["kind"] == "skill" && delivery::delivered_copy(&id, &folders) {
+    if resource["kind"] == "skill" && delivery::delivered_copy(&id, &folders)? {
         return Err(DELIVERED.into());
     }
     if resource["projectId"] != project["id"]
@@ -457,7 +457,7 @@ fn listing(db: &Connection, owner: &str, origin: &str) -> Result<Value> {
 /// copy that delivery placed here, under the item's ID or in one of its
 /// `folders`, stays Only me too, for whichever account or profile scans it.
 pub(crate) fn kept_only_me(db: &Connection, id: &str, folders: &[PathBuf]) -> Result<bool> {
-    if delivery::delivered_copy(id, folders) {
+    if delivery::delivered_copy(id, folders)? {
         return Ok(true);
     }
     let (owner, config) = (db::get(db, "user")?, db::get(db, "config")?);
