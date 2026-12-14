@@ -15,6 +15,7 @@ export const skillSummaryKey = (skill: Resource) =>
   `${skill.projectId}:${skill.resourceId}:${skill.revision}:${skill.files.find((file) => file.path === "SKILL.md")?.hash ?? ""}`;
 const skillMarkdown = (scope: string, id: string, key: string) => ({
   queryKey: ["skill-markdown", scope, key],
+  staleTime: Infinity,
   gcTime: Infinity,
   queryFn: async (): Promise<SkillSummary | null> => {
     const value = await invoke<Inspection>("inspect_resource", {

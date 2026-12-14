@@ -760,9 +760,10 @@ test("failed inspection preserves a summary already read in the collection", asy
   );
 });
 
-test("the collection summary and the open skill share one read of its metadata", async ({
+test("the collection summary and the open skill still share one metadata read after 30 seconds", async ({
   page,
 }) => {
+  await page.clock.install();
   await skillFixture(page, { open: false });
   const skillReads = async () =>
     (await calls(page, "inspect_resource")).filter(
@@ -772,6 +773,7 @@ test("the collection summary and the open skill share one read of its metadata",
     "issue-investigate-followup",
   );
   await expect.poll(skillReads).toHaveLength(1);
+  await page.clock.fastForward(31_000);
   await page.locator(".index-table tbody tr").first().click();
   await expect(detail(page).locator(".skill-description")).toContainText(
     "Act on an issue-investigate report",
