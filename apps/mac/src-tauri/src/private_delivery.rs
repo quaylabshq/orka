@@ -50,13 +50,13 @@ const SKILL_FOLDERS: [&str; 2] = [".agents/skills", ".claude/skills"];
 /// installed and the profile that installed it.
 const RECORD: &str = ".orka/only-me";
 const RECORD_FILE: &str = "copies.json";
-/// A skill that failed to arrive, or whose scripts wait for approval, as
-/// `{project}:{FAILED}:{item}:{title}` in errors. The Sync panel heads the
-/// row with the title.
+/// A skill that failed to arrive, as `{project}:{FAILED}:{item}:{title}` in
+/// errors. The Sync panel heads the row with the title.
 const FAILED: &str = "only-me-skill";
-/// Why a version of an Only me skill doesn't install on this machine yet.
-const HELD: &str =
-    "Scripts in this Only me skill wait for approval on this Mac. Orka can’t approve them yet.";
+/// The account's skills whose version with scripts this machine doesn't
+/// install yet, as nothing approves scripts in Only me skills. The Sync panel
+/// notes them, and they are no sync issue.
+const HELD: &str = "only-me-held";
 /// How Hosted MCP labels an Only me block in project context.
 pub(crate) const LABEL: &str = "Only me: visible only to you. Don't quote it into Team items.";
 
@@ -324,8 +324,36 @@ fn clear_failures(db: &Connection) -> Result<()> {
         "DELETE FROM errors WHERE source LIKE ?1",
         [format!("%:{FAILED}:%")],
     )
-    .map(drop)
-    .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?;
+    db::set(db, HELD, &Value::Null)
+}
+
+/// The account's skills this machine holds back, each with its project and
+/// whether an earlier version stays installed.
+pub(crate) fn held(db: &Connection) -> Result<Value> {
+    let held = db::get(db, HELD)?;
+    if held.is_null() || held["scope"] != signed_in(db)? {
+        return Ok(json!([]));
+    }
+    Ok(held["items"].clone())
+}
+
+/// The skill title in a source that records a failed delivery.
+pub(crate) fn failed_skill(source: &str) -> Option<&str> {
+    let (_, item) = source.split_once(&format!(":{FAILED}:"))?;
+    item.split_once(':').map(|(_, title)| title)
+}
+
+/// Why a listed skill didn't arrive, as a person reads it.
+fn didnt_arrive(error: &str) -> &'static str {
+    match error {
+        "Skill exceeds size limits" => "It’s larger than a skill Orka can install.",
+        "Skill is missing SKILL.md" => "It has no SKILL.md, so it isn’t a skill Orka can install.",
+        error if error == packages::env_file_error() => {
+            "It holds a secrets file, which Orka doesn’t install."
+        }
+        _ => "Orka couldn’t install it on this Mac, and tries again at the next sync.",
+    }
 }
 
 /// Installs the listed skills, and removes the copies delivery installed that
@@ -341,6 +369,7 @@ async fn deliver_skills(
 ) -> Result<()> {
     let scope = scope(owner, origin);
     let mut kept = BTreeSet::new();
+    let mut held = Vec::new();
     let mut failures = Vec::new();
     for item in listed.iter().filter(|item| item["kind"] == "skill") {
         let (Some(id), Some(project)) = (
@@ -357,11 +386,11 @@ async fn deliver_skills(
         match deliver_skill(owner, origin, &scope, project, item, ledger).await {
             Ok(true) => {
                 kept.insert(id.to_owned());
-                if ledger
-                    .get(id)
-                    .is_some_and(|entry| entry["held"].is_object())
-                {
-                    failures.push((source, HELD.to_owned()));
+                if let Some(entry) = ledger.get(id).filter(|entry| entry["held"].is_object()) {
+                    held.push(json!({
+                        "projectId":project["id"],"id":id,"title":item["title"],
+                        "installed":entry["revision"].is_u64(),
+                    }));
                 }
             }
             Ok(false) => {}
@@ -378,7 +407,8 @@ async fn deliver_skills(
                 if ledger.contains_key(id) {
                     kept.insert(id.to_owned());
                 }
-                failures.push((source, format!("This Only me skill didn’t arrive: {error}")));
+                eprintln!("Orka Only me delivery: {error}");
+                failures.push((source, didnt_arrive(&error).to_owned()));
             }
         }
     }
@@ -388,6 +418,9 @@ async fn deliver_skills(
     clear_failures(&db)?;
     for (source, error) in failures {
         sync::record_result(&db, &source, Err(error))?;
+    }
+    if !held.is_empty() {
+        db::set(&db, HELD, &json!({"scope":scope,"items":held}))?;
     }
     Ok(())
 }

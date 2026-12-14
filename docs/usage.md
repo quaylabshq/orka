@@ -364,10 +364,11 @@ in `.agents/skills` and `.claude/skills`, and Git ignores the copy so it isn't
 committed by accident. Where Orka can't add that rule, such as a folder inside
 a home folder kept in Git, the skill arrives only if Git already ignores it.
 It stays in that checkout: Orka doesn't copy it into the repository's linked
-worktrees. A version whose scripts that Mac hasn't run before waits for
-approval, and the version installed before stays. Orka can't approve scripts in
-Only me skills yet, so the Sync panel lists such a skill under **Needs you**,
-with any skill that didn't arrive.
+worktrees. Orka can't approve scripts in Only me skills yet, so a version with
+scripts that Mac hasn't run before isn't installed there, and the version
+installed before stays. The Sync panel notes such a skill under **Up next**; it
+isn't a sync issue. A skill that didn't arrive is listed under **Needs you**,
+with the reason.
 
 The team wins. Orka delivers no item the team holds, no skill to a folder a
 Team skill uses, and nothing to a folder Orka didn't install, such as the

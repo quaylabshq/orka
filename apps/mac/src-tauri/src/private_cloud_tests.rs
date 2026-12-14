@@ -1881,16 +1881,27 @@ async fn only_me_skills_install_on_the_authors_machines_under_the_script_rule() 
             {"path":"scripts/run.sh","content":script,"encoding":"utf8","executable":true},
         ]),
     );
+    // Its next version adds a script.
+    let (mut revised, mut read_revised) = only_me_skill(
+        &f.project,
+        "notes",
+        json!([
+            {"path":"SKILL.md","content":skill_text("notes"),"encoding":"utf8"},
+            {"path":"scripts/check.sh","content":script,"encoding":"utf8","executable":true},
+        ]),
+    );
+    revised["revision"] = json!(2);
+    read_revised.3["revision"] = json!(2);
     let (owner, origin) = (service.owner.clone(), service.origin.clone());
-    let items = vec![notes, deploy.clone()];
     let (db, server) = service.expect(vec![
-        listed(items.clone()),
+        listed(vec![notes, deploy.clone()]),
         reads_allowed(true),
         read_notes,
         read_deploy.clone(),
-        // Only the held skill is read again, once its scripts are approved.
-        listed(items),
+        // The held skill is read again once its scripts are approved.
+        listed(vec![revised, deploy.clone()]),
         reads_allowed(true),
+        read_revised,
         read_deploy,
     ]);
     let one_space = capabilities(true).3;
@@ -1906,27 +1917,22 @@ async fn only_me_skills_install_on_the_authors_machines_under_the_script_rule() 
         // Its scripts haven't run on this machine before.
         assert!(!skills.join("deploy").exists());
     }
-    // The held skill says why it isn't here.
-    let rows = || {
-        db::rows(
-            &db,
-            "SELECT json_array(source, error) FROM errors WHERE source LIKE '%:only-me-skill:%'",
-            &[],
-        )
-        .unwrap()
-    };
-    let held = format!(
-        "{}:only-me-skill:{}:deploy",
-        f.project["id"].as_str().unwrap(),
-        deploy["id"].as_str().unwrap()
-    );
+    // The Sync panel notes the held skill, which is no sync issue: the issue
+    // count that the menu bar and the doctor read, and setup's project rows,
+    // stay clean.
+    let held = |id: &Value, title: &str, installed: bool| json!([{"projectId":f.project["id"],"id":id,"title":title,"installed":installed}]);
     assert_eq!(
-        rows(),
-        [json!([
-            held,
-            "Scripts in this Only me skill wait for approval on this Mac. Orka can’t approve them yet."
-        ])]
+        private_cloud::delivery::held(&db).unwrap(),
+        held(&deploy["id"], "deploy", false)
     );
+    let clean = || {
+        let issues = sync::Summary::read(&db, false).unwrap().issues;
+        let setup =
+            crate::onboarding::project_sync_status(&db, f.project["id"].as_str().unwrap(), None)
+                .unwrap();
+        assert_eq!((issues, &setup["issues"]), (0, &json!([])), "{setup}");
+    };
+    clean();
     // Git leaves the copy out, so it isn't committed by accident.
     assert_eq!(git(&f.root, &["status", "--porcelain"]), "");
     // A delivered skill stays Only me.
@@ -1956,13 +1962,25 @@ async fn only_me_skills_install_on_the_authors_machines_under_the_script_rule() 
         .await
         .unwrap();
     finished(server).await;
-    assert_eq!(rows(), Vec::<Value>::new());
     for folder in [".agents", ".claude"] {
         let run = f.root.join(folder).join("skills/deploy/scripts/run.sh");
         assert_eq!(fs::read_to_string(&run).unwrap(), script);
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(fs::metadata(&run).unwrap().permissions().mode() & 0o111, 0);
+        // The notes' new version waits, and the earlier one stays.
+        let notes = f.root.join(folder).join("skills/notes");
+        assert_eq!(
+            fs::read_to_string(notes.join("SKILL.md")).unwrap(),
+            skill_text("notes")
+        );
+        assert!(!notes.join("scripts").exists());
     }
+    let notes_id = indexer::resource_id(f.project["id"].as_str().unwrap(), "skill", "notes");
+    assert_eq!(
+        private_cloud::delivery::held(&db).unwrap(),
+        held(&json!(notes_id), "notes", true)
+    );
+    clean();
 }
 
 #[tokio::test]
@@ -2511,6 +2529,50 @@ async fn a_pause_on_this_mac_wins_over_a_sync_that_already_read_the_setting() {
     finished(server).await;
     let context = prompt_context(&f, "When can I tag a release after notarization?");
     assert!(!context.contains(RELEASE_NOTE), "{context}");
+}
+
+#[tokio::test]
+async fn a_skill_that_cannot_arrive_says_why_under_its_name() {
+    let f = Fixture::new();
+    let service = Service::start(&f).await;
+    let (broken, read_broken) = only_me_skill(
+        &f.project,
+        "broken",
+        json!([{ "path": "README.md", "content": "Use it.\n", "encoding": "utf8" }]),
+    );
+    let (secrets, read_secrets) = only_me_skill(
+        &f.project,
+        "secrets",
+        json!([
+            {"path":"SKILL.md","content":skill_text("secrets"),"encoding":"utf8"},
+            {"path":".env","content":"TOKEN=fixture\n","encoding":"utf8"},
+        ]),
+    );
+    let (owner, origin) = (service.owner.clone(), service.origin.clone());
+    let (db, server) = service.expect(vec![
+        listed(vec![broken, secrets]),
+        reads_allowed(true),
+        read_broken,
+        read_secrets,
+    ]);
+    private_cloud::reconcile(&db, &capabilities(true).3, &owner, &origin)
+        .await
+        .unwrap();
+    finished(server).await;
+    // Each is a sync issue, named by the skill in setup as in the Sync panel.
+    assert_eq!(sync::Summary::read(&db, false).unwrap().issues, 2);
+    let setup =
+        crate::onboarding::project_sync_status(&db, f.project["id"].as_str().unwrap(), None)
+            .unwrap();
+    let mut issues = setup["issues"].as_array().unwrap().clone();
+    issues.sort_by_key(|issue| issue["item"].to_string());
+    assert_eq!(
+        issues,
+        [
+            json!({"item":"broken","error":"It has no SKILL.md, so it isn’t a skill Orka can install."}),
+            json!({"item":"secrets","error":"It holds a secrets file, which Orka doesn’t install."}),
+        ]
+    );
 }
 
 #[tokio::test]

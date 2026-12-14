@@ -1037,6 +1037,25 @@ export function resolveSyncPanel(
             tone: "neutral" as const,
           })),
         ),
+        ...(state.onlyMeHeld ?? []).flatMap((skill) => {
+          const project = projects.get(skill.projectId);
+          return project
+            ? [
+                {
+                  key: `only-me:${project.id}:${skill.id}`,
+                  name:
+                    project.id === input.projectId
+                      ? skill.title
+                      : `${projectLabel(project)} · ${skill.title}`,
+                  pill: skill.installed ? "Earlier version" : "Not installed",
+                  tone: "neutral" as const,
+                  title: skill.installed
+                    ? "Its new version has scripts, so this Mac keeps the earlier version for now."
+                    : "Has scripts, so it isn’t installed on this Mac yet.",
+                },
+              ]
+            : [];
+        }),
       ];
 
   const tabs: SyncTab[] = hideQueue

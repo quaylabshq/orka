@@ -1135,13 +1135,11 @@ describe("Needs you", () => {
   });
 
   test("an Only me skill that didn't arrive says why without offering a retry", () => {
-    const held =
-      "Scripts in this Only me skill wait for approval on this Mac. Orka can’t approve them yet.";
-    const failed = "This Only me skill didn’t arrive: Package contains symlink";
+    const failed =
+      "Orka couldn’t install it on this Mac, and tries again at the next sync.";
     const result = panel({
       projects: [base.projects[0]],
       errors: [
-        { source: "one:only-me-skill:deploy-id:deploy", error: held },
         { source: "one:only-me-skill:tools-id:team:tools", error: failed },
         { source: "one:only-me-skill:notes-id:", error: failed },
       ],
@@ -1154,7 +1152,6 @@ describe("Needs you", () => {
         row.action,
       ]),
     ).toEqual([
-      ["onlyMeSkill", "deploy", held, null],
       ["onlyMeSkill", "team:tools", failed, null],
       ["onlyMeSkill", "Only me skill", failed, null],
     ]);
@@ -1309,6 +1306,40 @@ describe("Up next", () => {
       ["Docs", "Starts in 5 min", "blue", "two"],
       ["Team guide", "Waiting on team", "neutral", undefined],
       ["Docs · Team guide", "Waiting on team", "neutral", undefined],
+    ]);
+    expect(result.defaultTab).toBe("upNext");
+  });
+
+  test("an Only me skill held for its scripts is a note, not something that needs you", () => {
+    const result = panel({
+      onlyMeHeld: [
+        {
+          projectId: "one",
+          id: "deploy-id",
+          title: "deploy",
+          installed: false,
+        },
+        { projectId: "two", id: "notes-id", title: "notes", installed: true },
+        { projectId: "gone", id: "old-id", title: "old", installed: false },
+      ],
+    });
+    expect(result.needsYouCount).toBe(0);
+    expect(result.chip.count).toBe(0);
+    expect(
+      result.upNext.map((row) => [row.name, row.pill, row.tone, row.title]),
+    ).toEqual([
+      [
+        "deploy",
+        "Not installed",
+        "neutral",
+        "Has scripts, so it isn’t installed on this Mac yet.",
+      ],
+      [
+        "Docs · notes",
+        "Earlier version",
+        "neutral",
+        "Its new version has scripts, so this Mac keeps the earlier version for now.",
+      ],
     ]);
     expect(result.defaultTab).toBe("upNext");
   });
